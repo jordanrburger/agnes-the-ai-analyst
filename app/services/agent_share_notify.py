@@ -6,6 +6,8 @@ import threading
 from collections.abc import Collection
 from typing import Any
 
+from src.notification_wording import person_name, row_body
+
 logger = logging.getLogger(__name__)
 
 
@@ -58,7 +60,81 @@ def notify_decision(row: dict[str, Any]) -> None:
         _inbox_decision(snapshot)
     except Exception:
         logger.warning("agent-share: inbox notice failed for %s", row.get("id"), exc_info=True)
+    if snapshot.get("resource_type") == "agent" and snapshot.get("resource_id"):
+        sync_owner_declines(str(snapshot["resource_id"]))
     threading.Thread(target=_notify_decision_safely, args=(snapshot,), daemon=True).start()
+
+
+def owner_declines_event_key(agent_id: str) -> str:
+    return f"agent_share_declined:{agent_id}"
+
+
+def sync_owner_declines(agent_id: str) -> None:
+    try:
+        _sync_owner_declines(agent_id)
+    except Exception:
+        logger.warning("agent-share: declines notice sync failed for %s", agent_id, exc_info=True)
+
+
+def _sync_owner_declines(agent_id: str) -> None:
+    from app.notifications import publish_notification, resolve_notifications
+    from app.services.library_sharing import unseen_declines
+    from src.repositories import agents_repo, users_repo
+
+    key = owner_declines_event_key(agent_id)
+    agent = agents_repo().get_by_id(agent_id) or {}
+    owner = users_repo().get_by_id(str(agent.get("owner_user_id") or "")) if agent else None
+    declines = unseen_declines("agent", agent_id) if agent and agent.get("deleted_at") is None else []
+    if not declines or owner is None or owner.get("active") is False:
+        resolve_notifications(key, "No declines left to act on")
+        return
+    names = [_one_line(d.get("group_name") or d["group_id"]) for d in declines]
+    if len(declines) == 1:
+        decider = declines[0].get("decided_by_name")
+        note = _one_line(declines[0].get("note") or "")
+        body = row_body(
+            f"Share with {names[0]} declined",
+            person_name({"name": decider, "email": decider} if decider else None, "An admin"),
+            f"“{note}”" if note else None,
+        )
+    else:
+        body = row_body(f"Share with {len(names)} groups declined", ", ".join(sorted(names, key=str.lower)))
+    title = _one_line(agent.get("name") or "your agent")
+    if _open_notice_says(str(owner["id"]), agent_id, title, body):
+        return
+    publish_notification(
+        str(owner["id"]),
+        {
+            "kind": "agent_share_declined",
+            "title": title,
+            "body": body,
+            "url": f"/agents?open={agent_id}&share=1",
+            "event_key": key,
+            "target_type": "agent",
+            "target_id": agent_id,
+        },
+        reopen=True,
+    )
+
+
+def _open_notice_says(owner_id: str, agent_id: str, title: str, body: str) -> bool:
+    from app.notifications import INBOX_BODY_MAX, INBOX_TITLE_MAX, clip_text
+
+    title, body = clip_text(title, INBOX_TITLE_MAX) or "", clip_text(body, INBOX_BODY_MAX) or ""
+    try:
+        from src.repositories import RequiresPostgresBackend, notifications_inbox_repo
+
+        try:
+            rows = notifications_inbox_repo().open_target_rows("agent_share_declined", "agent")
+        except RequiresPostgresBackend:
+            return False
+    except Exception:
+        logger.warning("agent-share: could not read the open declines item for %s", agent_id, exc_info=True)
+        return False
+    return any(
+        str(r["user_id"]) == owner_id and str(r["target_id"]) == agent_id and r["title"] == title and r["body"] == body
+        for r in rows
+    )
 
 
 def _agent_display_name(agent_id: str) -> tuple[str, bool]:
@@ -70,7 +146,7 @@ def _agent_display_name(agent_id: str) -> tuple[str, bool]:
 
 
 def _inbox_decision(row: dict[str, Any]) -> None:
-    if row.get("resource_type") != "agent" or row.get("status") not in ("approved", "rejected"):
+    if row.get("resource_type") != "agent" or row.get("status") != "approved":
         return
     if row.get("decided_by") == row.get("requested_by"):
         return
@@ -84,17 +160,13 @@ def _inbox_decision(row: dict[str, Any]) -> None:
     if not live:
         return
     group = _group_label(row)
-    if row["status"] == "approved":
-        title = f"{'Everyone' if group == 'everyone' else group} can now use “{agent_name}”"
-        body = None
-    else:
-        title = f"Sharing “{agent_name}” with {group} was declined"
-        body = _one_line(row.get("note") or "") or None
+    group_label = "Everyone" if group == "everyone" else group
+    body = f"Shared with {group_label}"
     publish_notification(
         str(requester["id"]),
         {
             "kind": "agent_share_decision",
-            "title": title,
+            "title": agent_name,
             "body": body,
             "url": f"/agents?open={row['resource_id']}",
             "event_key": f"agent_share_decision:{row['id']}",
@@ -102,13 +174,6 @@ def _inbox_decision(row: dict[str, Any]) -> None:
             "target_id": row["resource_id"],
         },
     )
-
-
-_VIA_WORDS = {
-    "access_page": "on the Access page",
-    "admin": "from Share",
-    "group_deleted": "when the group was deleted",
-}
 
 
 def notify_owner_share_changed(agent_id: str, group_id: str, *, actor_id: str, via: str, added: bool) -> None:
@@ -133,16 +198,14 @@ def notify_owner_share_changed(agent_id: str, group_id: str, *, actor_id: str, v
             group = "Everyone"
         else:
             group = _one_line((user_groups_repo().get(group_id) or {}).get("name") or "a group")
-        actor = _display_name(users_repo().get_by_id(actor_id) if actor_id else None)
-        title = f"{group} can now use “{name}”" if added else f"{group} can no longer use “{name}”"
-        where = _VIA_WORDS.get(via, "")
-        body = f"Changed by {actor}{' ' + where if where else ''}."
+        event = f"Shared with {group}" if added else f"Removed from {group}"
+        body = row_body(event, person_name(users_repo().get_by_id(actor_id) if actor_id else None, "An admin"))
         stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%f")
         publish_notification(
             str(owner_id),
             {
                 "kind": "agent_share_changed",
-                "title": title,
+                "title": name,
                 "body": body,
                 "url": f"/agents?open={agent_id}",
                 "event_key": f"agent_share_changed:{agent_id}:{group_id}:{'added' if added else 'removed'}:{stamp}",

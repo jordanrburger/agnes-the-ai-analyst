@@ -23,6 +23,7 @@ sweeps' ``_PG_ONLY_ROUTE_EXEMPTIONS``.
 from __future__ import annotations
 
 import logging
+from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
@@ -58,6 +59,56 @@ class SsoConfigBody(BaseModel):
 
 class SsoSecretBody(BaseModel):
     value: str
+
+
+class SsoIdpRegistration(BaseModel):
+    """What the identity provider's admin registers for one preset."""
+
+    preset: str
+    label: str
+    app_type: str
+    redirect_uri: str
+    scopes: str
+    subject_claim: str
+    realm_claim: str
+    required_claims: list[str]
+    assignment: str
+    admin_enters: str
+
+
+class SsoConfigStatus(BaseModel):
+    """Config status for the admin panel. Never carries the client secret."""
+
+    configured: bool
+    enabled: bool
+    preset: str | None
+    provider_type: str | None
+    tenant_id: str | None
+    issuer: str | None
+    client_id: str | None
+    display_name: str | None
+    allowed_email_domains: list[str]
+    has_client_secret: bool
+    vault_key_configured: bool
+    updated_at: Any = None
+    updated_by: str | None
+    idp_registration: dict[str, SsoIdpRegistration]
+
+
+def _text(value: Any) -> str | None:
+    return value if isinstance(value, str) else (None if value is None else str(value))
+
+
+class SsoTestConfigResult(BaseModel):
+    """Outcome of the discovery probe: ``ok`` plus ``error`` on a failure, or the
+    provider's published endpoints on success. Keys a branch does not set are absent."""
+
+    ok: bool
+    preset: str | None = None
+    error: str | None = None
+    issuer: str | None = None
+    authorization_endpoint: str | None = None
+    token_endpoint: str | None = None
 
 
 def _audit(actor_id: str, action: str, resource: str) -> None:
@@ -152,7 +203,7 @@ def _config_response(request: Request) -> dict:
     }
 
 
-@router.get("/config")
+@router.get("/config", response_model=SsoConfigStatus)
 async def get_sso_config(request: Request, user: dict = Depends(require_admin)):
     """Config status for the admin panel. Never returns the secret.
 
@@ -162,7 +213,7 @@ async def get_sso_config(request: Request, user: dict = Depends(require_admin)):
     return _config_response(request)
 
 
-@router.put("/config")
+@router.put("/config", response_model=SsoConfigStatus)
 async def put_sso_config(body: SsoConfigBody, request: Request, user: dict = Depends(require_admin)):
     """Upsert the singleton config. ``entra`` validates ``tenant_id`` via the
     imported single-tenant validator; ``okta`` and ``generic`` validate
@@ -282,7 +333,7 @@ def _stored_locator_problem(cfg: dict) -> str | None:
     return f"tenant_id invalid: {problem}" if problem else None
 
 
-@router.post("/test-config")
+@router.post("/test-config", response_model=SsoTestConfigResult, response_model_exclude_unset=True)
 async def test_sso_config(user: dict = Depends(require_admin)):
     """Server-side reachability probe: locator validation, secret presence +
     decryptability, then the provider's OIDC discovery document. For an
@@ -323,7 +374,7 @@ async def test_sso_config(user: dict = Depends(require_admin)):
         logger.warning("SSO test-config discovery fetch failed: %r", str(exc)[:500])
         return {"ok": False, "error": f"discovery fetch failed: {str(exc)[:200]}"}
 
-    published = sso_presets.normalize_issuer(str(doc.get("issuer") or ""))
+    published = sso_presets.normalize_issuer(str(_text(doc.get("issuer")) or ""))
     expected = sso_presets.normalize_issuer(cfg["issuer"])
     if issuer_located and published != expected:
         return {
@@ -340,9 +391,9 @@ async def test_sso_config(user: dict = Depends(require_admin)):
     return {
         "ok": True,
         "preset": cfg["preset"],
-        "issuer": doc.get("issuer"),
-        "authorization_endpoint": doc.get("authorization_endpoint"),
-        "token_endpoint": doc.get("token_endpoint"),
+        "issuer": _text(doc.get("issuer")),
+        "authorization_endpoint": _text(doc.get("authorization_endpoint")),
+        "token_endpoint": _text(doc.get("token_endpoint")),
     }
 
 

@@ -1,9 +1,9 @@
-# Corporate memory v2 — item store, review queue and improvement agent (M2a, M2b)
+# Corporate memory v2 — item store, review queue, improvement agent and delivery (M2a, M2b, M3)
 
 The rebuilt Corporate Memory: an item store with full revision history and a
 review queue that admins and domain curators decide proposals through.
 Off by default (`corporate_memory_v2.enabled`), Postgres-only. This
-page covers what M2a and M2b ship. Nothing is imported from the legacy
+page covers what M2a, M2b and M3 ship. Nothing is imported from the legacy
 corporate-memory store (knowledge items, duplicate candidates, the
 `/api/memory` admin surface, `agnes admin memory tree/edit/approve/...`): the
 new store starts empty and fills only through reviewed proposals. Turning
@@ -37,9 +37,8 @@ is deleted in the clean-up right after M2.
   a curator sees the revisions written while the item was in a domain they
   curate; an admin sees every revision.
 Nothing in M2a creates a proposal on its own. The improvement agent that
-turns memory signals into proposals is M2b; nothing is delivered to agents
-from `memory_items` until M3 wires up selection and retrieval. Until then
-this store only accumulates history that M2b and M3 will build on.
+turns memory signals into proposals is M2b. Delivery to agents is described
+in [Delivery (M3)](#delivery-m3).
 
 ## Configuration
 
@@ -233,10 +232,51 @@ profile to git. Cost lands in the `llm_calls` ledger under workload
 
 ## What is out of scope here
 
-- **M3** — delivery: selecting items for an agent, building per-domain
-  bundles, and `knowledge_search` reading from `memory_items`.
 - **M4** — memory checks, the only path that can ever mark a proposal
   `verified`, and so the only way `approval_policy: auto` becomes reachable.
 
 See [`session-analysis.md`](session-analysis.md) for the signal source the improvement
 agent builds memory proposals from.
+
+## Delivery (M3)
+
+With `corporate_memory_v2.enabled` on and the Postgres app-state backend, every
+delivery surface reads `memory_items` through one selection
+(`src/corporate_memory/delivery.py`); with it off, or on the DuckDB backend,
+they read the legacy store exactly as before.
+
+**Who receives an item.** Every active item whose audience includes the
+caller: its audience is `all` or a group the caller belongs to, and it sits in
+at least one memory domain the caller is granted. Admins are granted every
+domain but still need group membership for a group audience. An item with no
+domain reaches every unrestricted caller in its audience. A scoped agent or a
+co-session receives only items in its own domain scope (never a domainless
+item), with the groups shared by every person it acts for. There is no vote,
+no "required" flag and no `distribution_mode` on this path: approved means
+delivered.
+
+**Where it arrives.**
+
+| Surface | What it gets |
+|---|---|
+| `GET /api/memory/bundle`, the chat sandbox rules, the engine workspace | The core set, rendered into `.claude/rules/km_approved.md`; each note names its item id and revision |
+| `GET /api/memory/bundle?domain=<slug>` (`agnes pull`) | Every selected item in that domain |
+| `GET /api/sync/manifest` → `memory_domains[].md5` | The md5 of exactly the per-domain body above |
+| `knowledge_search` | Every selected item, ranked lexically (no embeddings needed) |
+
+**The core set.** The core set is chosen within the existing 6,000-token
+bundle budget, estimated over each item's title and statement. Items are ranked by the number of distinct people whose
+conversations support them, then by how many conversations retrieved them
+through `knowledge_search` in the last 30 days, then by recency; anything that does not fit stays reachable
+through `knowledge_search`. Personal Memory Notes (`agnes_memory.md`) keep
+their own budget; one allocator across both is separate work (spec §8.3).
+
+**Attribution.** `memory_item_usage` records, per chat conversation, the item
+revisions it was delivered (when its rules are materialised for a solo or
+agent session, natively or in the engine workspace; co-sessions are not
+recorded) and retrieved (when it calls `knowledge_search` from the
+sandbox). Analyst sessions on a laptop are not attributed yet.
+
+**Not in M3.** Dismissing an item (no dismissal store exists yet for memory
+items), the user-facing `/memory` view, Library and overview counts, and the
+analyst corpus's attribution arrive with M6.

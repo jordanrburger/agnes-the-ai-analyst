@@ -2845,3 +2845,71 @@ def test_import_button_is_admin_only_and_only_while_examples_are_missing(
     for example in shipped_examples():
         _import_example(fake_service, fake_imports, example.slug)
     assert 'id="cs-import-examples"' not in web_client.get("/artifacts/content-systems", headers=admin).text
+
+
+def _make_public_pub(fake_service, title="Public doc"):
+    return fake_service.create(
+        actor={"id": "analyst1"},
+        title=title,
+        content={"markdown": "# Hi"},
+        visibility="public",
+        instance_audience="shared",
+        reader_menu=True,
+        password=None,
+        design_system_ref=None,
+    )
+
+
+PUBLIC_DRAWER_OPTION = "Public — anyone with the link"
+
+
+def test_new_artifact_drawer_offers_the_public_option_while_links_are_allowed(web_client, owner_headers):
+    text = web_client.get("/artifacts", headers=owner_headers).text
+    assert PUBLIC_DRAWER_OPTION in text
+
+
+def test_new_artifact_drawer_omits_the_public_option_when_links_are_denied(web_client, owner_headers, fake_config):
+    fake_config["external_access"] = "deny"
+    fake_config["default_visibility"] = "instance"
+    text = web_client.get("/artifacts", headers=owner_headers).text
+    assert PUBLIC_DRAWER_OPTION not in text
+    assert "Instance — everyone signed in (per sharing)" in text
+
+
+def test_list_does_not_call_a_stored_public_artifact_open_to_anyone_when_links_are_denied(
+    web_client, owner_headers, fake_service, fake_config
+):
+    _make_public_pub(fake_service)
+    allowed = web_client.get("/artifacts", headers=owner_headers).text
+    assert "anyone with the URL can open it" in allowed
+    fake_config["external_access"] = "deny"
+    denied = web_client.get("/artifacts", headers=owner_headers).text
+    assert "anyone with the URL can open it" not in denied
+    assert "Anyone with the URL can open it" not in denied
+    assert "public links are turned off on this instance" in denied.lower()
+
+
+def test_detail_page_share_panel_offers_public_only_while_links_are_allowed(
+    web_client, owner_headers, fake_service, fake_config
+):
+    pub = _make_pub(fake_service, "Private-ish doc")
+    allowed = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
+    assert 'data-reach-card="public"' in allowed
+    fake_config["external_access"] = "deny"
+    denied = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
+    assert 'data-reach-card="public"' not in denied
+    assert 'data-reach-card="everyone"' in denied
+
+
+def test_detail_page_explains_a_stored_public_artifact_when_links_are_denied(
+    web_client, owner_headers, fake_service, fake_config
+):
+    pub = _make_public_pub(fake_service)
+    allowed = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
+    assert 'id="pd-access-public-off"' not in allowed
+    fake_config["external_access"] = "deny"
+    denied = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
+    assert 'id="pd-access-public-off"' in denied
+    assert "only signed-in people it is shared with can open it" in denied
+    assert 'data-reach-card="public"' not in denied
+    assert 'data-reach="public"' in denied

@@ -79,7 +79,7 @@ const APPROVED_ONE = {
   created_resource_id: 'd1',
 }
 
-function mount(overrides: Record<string, Handler> = {}) {
+function mount(overrides: Record<string, Handler> = {}, path = PILOT) {
   handlers.set('GET /api/admin/authoring-suggestions', (req) => {
     const status = new URL(req.url).searchParams.get('status')
     if (status === 'approved') return json([APPROVED_ONE])
@@ -98,7 +98,7 @@ function mount(overrides: Record<string, Handler> = {}) {
     route: PILOT,
     routes: [{ path: PILOT, spa: true }],
   }
-  const router = createAppRouter(bootstrap, api, createMemoryHistory({ initialEntries: [PILOT] }))
+  const router = createAppRouter(bootstrap, api, createMemoryHistory({ initialEntries: [path] }))
   return render(
     <QueryClientProvider client={queryClient}>
       <RouterProvider router={router} />
@@ -119,6 +119,60 @@ describe('StudioSuggestionsPage', () => {
     expect(screen.getByText(/"name": "Local tools"/)).toBeInTheDocument()
     expect(within(rowOf('mcp')).getByRole('button', { name: 'Approve' })).toBeInTheDocument()
     expect(within(rowOf('mcp')).getByRole('button', { name: 'Reject' })).toBeInTheDocument()
+  })
+
+  it('highlights and scrolls to the suggestion a notification opened', async () => {
+    const scrolled = vi.fn()
+    Element.prototype.scrollIntoView = scrolled
+    mount(
+      {
+        'GET /api/admin/authoring-suggestions': () =>
+          json([PENDING_ONE, { ...PENDING_ONE, id: 's3', domain: 'data-package' }]),
+      },
+      PILOT + '?suggestion=s3',
+    )
+    const target = (await screen.findByText('data-package')).closest('tr') as HTMLElement
+    expect(target).toHaveClass('index-row--target')
+    expect(rowOf('mcp')).not.toHaveClass('index-row--target')
+    await waitFor(() => expect(scrolled).toHaveBeenCalled())
+    expect(screen.getByRole('radio', { name: 'Pending' })).toHaveAttribute('aria-checked', 'true')
+  })
+
+  it('switches to the tab that holds a suggestion that was already handled', async () => {
+    mount({}, PILOT + '?suggestion=s2')
+    await screen.findByText('corporate-memory')
+    await waitFor(() =>
+      expect(screen.getByRole('radio', { name: 'Approved' })).toHaveAttribute(
+        'aria-checked',
+        'true',
+      ),
+    )
+    expect(rowOf('corporate-memory')).toHaveClass('index-row--target')
+  })
+
+  it('lets the admin go back to pending after landing on a handled suggestion', async () => {
+    mount({}, PILOT + '?suggestion=s2')
+    await waitFor(() =>
+      expect(screen.getByRole('radio', { name: 'Approved' })).toHaveAttribute(
+        'aria-checked',
+        'true',
+      ),
+    )
+    await userEvent.click(screen.getByRole('radio', { name: 'Pending' }))
+    await screen.findByText('mcp')
+    expect(screen.getByRole('radio', { name: 'Pending' })).toHaveAttribute('aria-checked', 'true')
+  })
+
+  it('stays on pending when the suggestion cannot be found anywhere', async () => {
+    mount({}, PILOT + '?suggestion=missing')
+    await screen.findByText('mcp')
+    await waitFor(() =>
+      expect(
+        calls.filter((c) => c.path === '/api/admin/authoring-suggestions').length,
+      ).toBeGreaterThanOrEqual(3),
+    )
+    expect(screen.getByRole('radio', { name: 'Pending' })).toHaveAttribute('aria-checked', 'true')
+    expect(document.querySelector('.index-row--target')).toBeNull()
   })
 
   it('switches tabs and refetches by status', async () => {
@@ -199,23 +253,6 @@ describe('StudioSuggestionsPage', () => {
     await screen.findByText('mcp')
     await userEvent.click(within(rowOf('mcp')).getByRole('button', { name: 'Approve' }))
     await screen.findByText(/Failed:/)
-  })
-
-  it('runs memory mining, reports the result and resets to the pending tab', async () => {
-    mount()
-    await screen.findByText('mcp')
-    await userEvent.click(screen.getByRole('radio', { name: 'Approved' }))
-    await screen.findByText('corporate-memory')
-    handlers.set('POST /api/admin/memory-mining/run', () =>
-      json({ created: ['s3'], skipped_pii: 1, skipped_existing: 0, authors: 2 }),
-    )
-    await userEvent.click(screen.getByRole('button', { name: 'Run memory mining' }))
-    await screen.findByText('Mining run: 1 candidate(s), 1 skipped (PII)')
-    expect(toasts.at(-1)).toEqual({
-      msg: 'Mining run: 1 candidate(s), 1 skipped (PII)',
-      kind: 'success',
-    })
-    expect(screen.getByRole('radio', { name: 'Pending' })).toHaveAttribute('aria-checked', 'true')
   })
 
   it('switches to the cards view with the same actions and remembers it', async () => {

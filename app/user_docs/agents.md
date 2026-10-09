@@ -21,8 +21,9 @@ Two rules hold for every agent:
   conversation that helps you build an agent works on your whole access, like
   your chat. The finished agent reaches only the data packages, memory and
   files you attach under **Data & resources**, plus the semantic models you
-  hold or that belong to an attached data package. Data you can see in chat
-  but did not attach is out of its reach.
+  hold or that belong to an attached data package. Semantic models you hold
+  directly are not narrowed by what you attach. Any other data you can see in
+  chat but did not attach is out of its reach.
 - **Outside its scope it says it cannot help**, rather than guessing from
   data it was not given.
 
@@ -197,8 +198,9 @@ An agent shared with one of your groups appears on [Agents](/agents) under
 **Shared with you**, apart from the agents you built. Each card names its
 owner and how it reached you (`Dana Novak · via Sales Ops`, or `shared with
 everyone`). You can chat with it, but only the owner can change or delete it,
-so a shared card has no menu. A draft someone else is still working on shows
-as **Draft · may still change**. Its **Chat** button opens [Chat](/chat) with
+or dismiss its runs that are asking for attention, so a shared card has no
+menu. A draft someone else is still working on shows as
+**Draft · may still change**. Its **Chat** button opens [Chat](/chat) with
 the agent's name at the top. If the share was removed or the agent was
 deleted, Chat says "Agent unavailable or you lack access." and stays on your
 usual chat.
@@ -215,25 +217,30 @@ Open a shared agent to see its **About** page. It is read-only and tells you:
 - **How it's instructed**, collapsed, in the owner's own words.
 
 **Preview** on that page runs the saved agent, and **Chat** starts a
-conversation. If the owner's account is deactivated the page warns that the
-agent may stop answering; ask an admin who should look after it.
+conversation. If the owner's account is deactivated the agent is paused: it
+starts no new chats, turns or calls until an admin reassigns or removes it, and
+its About page and past conversations stay readable.
 
 To share one of your agents, open **Share** from the card's **⋮** menu, from
-the sharing status on the card, or from the builder header. Tick the groups
-that should use it; you can share only with groups you are in, or with
-everyone.
+the sharing status on the card, or from the builder header. Search for a group
+under **Add a group**; you can share only with groups you are in, or with
+everyone. **Who can use it** lists the groups that have the agent, are waiting
+for approval, were declined, or are about to be added. Nothing changes until you
+save, and the line next to **Save** says what saving will do.
 
 - **Instant or waiting.** If you are an admin, or your instance has no
-  approval step, a tick takes effect right away. Otherwise a group you add
+  approval step, a group you add gets the agent when you save. Otherwise it
   waits for an admin to approve it, and the card shows it as waiting. Groups
   that already had the agent keep it meanwhile.
-- **You are told.** When an admin approves or declines, the decision lands in
-  your notifications (and by email or chat where your instance has those set
-  up).
-- **Withdraw by unticking.** Unticking a waiting group cancels the request;
-  unticking a group that has the agent removes its access immediately.
-- **Declined shares say why.** A declined group shows the admin's reason in
-  the Share dialog until you ask for that group again or dismiss it.
+- **You are told.** An approval lands in your Inbox under Updates. A decline
+  waits in **Needs you**, one item per agent with the admin's reason, until you
+  ask again or dismiss it. Email or chat follow where your instance has those
+  set up.
+- **Remove or withdraw.** **Withdraw** cancels a waiting request; **Remove**
+  takes the agent away from a group when you save. Either can be undone before
+  saving. A group an admin added is shown locked; only an admin can remove it.
+- **Declined shares say why.** A declined group shows the admin's reason, with
+  **Ask again** and **Dismiss**.
 - **Edits reach colleagues right away.** People you share with use the
   current version of the agent, so a change you save applies to them
   immediately.
@@ -531,6 +538,20 @@ where others should not read it. A link stops working when the person who made
 it is deactivated or loses access to chat. The list in `agent_ask`'s result
 leaves out uploaded files and helper scripts, and `agnes agent ask` leaves out
 uploaded files; `agent_session_files` and `agnes agent files` list everything.
+
+### Extra egress hosts
+
+`agnes agent profile set <slug> --egress-host <host>` asks for an extra network
+host the agent's sandbox may reach (kai engine on E2B only, DNS names, no IP
+addresses). Two different things are involved: your request, and the instance
+ceiling `agents.execution.allowed_egress_hosts`, which the operator sets in
+`instance.yaml`. It is not editable in [Server config](/admin/server-config)
+today. A request outside the ceiling is refused, and the message tells you
+whether the ceiling is empty (no extra host is allowed at all) or lists what it
+allows. `agnes agent profile show <slug>` prints the ceiling and where it comes
+from; ask your operator to widen it. If the operator's list contains an entry
+that can never match (an IP address, or a DNS name spelling one), `show` prints
+a warning; the entry is still kept.
 
 ## Handing a request to another agent
 

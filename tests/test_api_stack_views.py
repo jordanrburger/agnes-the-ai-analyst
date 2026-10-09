@@ -46,8 +46,12 @@ def _create_package(slug: str = "view-pkg") -> str:
 
     conn = get_system_db()
     pkg_id = DataPackagesRepository(conn).create(
-        name="ViewPkg", slug=slug, description="d",
-        icon="📦", color="#abc", created_by="test",
+        name="ViewPkg",
+        slug=slug,
+        description="d",
+        icon="📦",
+        color="#abc",
+        created_by="test",
     )
     conn.close()
     return pkg_id
@@ -83,8 +87,12 @@ def _create_domain(slug: str = "view-dom") -> str:
 
     conn = get_system_db()
     did = MemoryDomainsRepository(conn).create(
-        name="ViewDom", slug=slug, description="d",
-        icon="🎯", color="#dcfce7", created_by="test",
+        name="ViewDom",
+        slug=slug,
+        description="d",
+        icon="🎯",
+        color="#dcfce7",
+        created_by="test",
     )
     conn.close()
     return did
@@ -115,8 +123,7 @@ def _tag_items(domain_id: str, items: list[tuple[str, str, bool, str]]) -> None:
 def _telemetry_count(event_type: str, user_id: str, slug: str) -> int:
     conn = get_system_db()
     rows = conn.execute(
-        "SELECT friction_tags FROM usage_events "
-        "WHERE event_type = ? AND user_id = ? AND source = 'server'",
+        "SELECT friction_tags FROM usage_events WHERE event_type = ? AND user_id = ? AND source = 'server'",
         [event_type, user_id],
     ).fetchall()
     conn.close()
@@ -171,7 +178,6 @@ class TestDataPackageView:
 
 
 class TestDataPackageDetailView:
-
     def test_admin_can_view_any(self, seeded_app):
         _create_package("admin-detail")
         resp = seeded_app["client"].get(
@@ -226,6 +232,46 @@ class TestDataPackageDetailView:
         assert [t["name"] for t in body["tables"]] == ["Detail Table"]
         after = _telemetry_count("data_package.view", "analyst1", "detail-granted")
         assert after == before + 1
+
+    def test_tables_carry_their_synced_row_count(self, seeded_app):
+        from src.repositories.data_packages import DataPackagesRepository
+        from src.repositories.sync_state import SyncStateRepository
+        from src.repositories.table_registry import TableRegistryRepository
+
+        synced = f"t-{uuid.uuid4().hex[:8]}"
+        unsynced = f"t-{uuid.uuid4().hex[:8]}"
+        conn = get_system_db()
+        for table_id, name in ((synced, "Synced"), (unsynced, "Unsynced")):
+            TableRegistryRepository(conn).register(
+                id=table_id,
+                name=name,
+                source_type="keboola",
+                bucket="in.c-test",
+                source_table=table_id,
+                query_mode="local",
+            )
+        SyncStateRepository(conn).update_sync(synced, rows=4820, file_size_bytes=1_800_000, hash="h")
+        TableRegistryRepository(conn).update_docs(
+            synced,
+            platforms=["web", 7],
+            gotchas=[{"key": True, "body": "ids repeat"}, {"key": True}, "not a gotcha"],
+        )
+        conn.close()
+        pkg_id = _create_package("detail-rows")
+        repo = DataPackagesRepository(get_system_db())
+        repo.add_table(pkg_id, synced, added_by="test")
+        repo.add_table(pkg_id, unsynced, added_by="test")
+
+        resp = seeded_app["client"].get(
+            "/api/data-packages/detail-rows/detail",
+            headers=_auth(seeded_app["admin_token"]),
+        )
+        assert resp.status_code == 200, resp.text
+        rows = {t["name"]: t["rows"] for t in resp.json()["tables"]}
+        assert rows == {"Synced": 4820, "Unsynced": None}
+        synced_table = next(t for t in resp.json()["tables"] if t["name"] == "Synced")
+        assert synced_table["gotchas"] == [{"key": True, "body": "ids repeat"}]
+        assert synced_table["platforms"] == ["web", "7"]
 
     def test_unknown_slug_404(self, seeded_app):
         resp = seeded_app["client"].get(

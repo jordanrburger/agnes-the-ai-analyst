@@ -278,11 +278,8 @@ Every consumer that builds an extractor through `connectors/llm/factory.py`
 `vertex_config_or_none` + `create_vertex_extractor`) is Vertex-capable with no
 further code changes — that's the whole point of routing through the factory
 instead of constructing `anthropic.Anthropic(...)` directly. As of this sweep
-that covers: `services/corporate_memory/collector.py` and its downstream
-callers (`tagger.py`, `entities.py`, `contradiction.py`, `governance.py`,
-`confidence.py` — all take an injected `StructuredExtractor`),
-`services/verification_detector` (via `build_verification_processor`),
-`src/store_guardrails/` (guardrails LLM review — see `llm_review.py` /
+that covers: `services/corporate_memory/tagger.py` (takes an injected
+`StructuredExtractor`), `src/store_guardrails/` (guardrails LLM review — see `llm_review.py` /
 `craft_review.py` / `runner.py::default_api_key_loader`),
 `src/table_autodoc.py` + `cli/commands/admin_autodoc.py`,
 `src/knowledge_digests.py`, `app/api/admin_usage.py` (`POST /api/admin/telemetry/ask`),
@@ -365,8 +362,7 @@ only — no code change and no manual install:
 2. Set the matching secret in `.env` — `ANTHROPIC_API_KEY` for the direct
    provider, `LLM_API_KEY` for an OpenAI-compatible proxy
    (both documented in `config/.env.template`)
-3. Restart the service and verify with a dry run:
-   `python -m services.corporate_memory.collector --dry-run`
+3. Restart the service.
 
 **Rollback**: revert the `ai:` section. The legacy `ai.anthropic_api_key`
 config shape is still honored, so an instance that never moved off it keeps

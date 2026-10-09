@@ -83,6 +83,7 @@ from app.auth.access import (
     require_agent_profiles_enabled,
     require_wallet_spending_enabled,
 )
+from app.auth.agent_file_link import file_link_expired, mint_file_link_token, verify_file_link_token
 from app.auth.dependencies import (
     _get_db,
     get_current_user,
@@ -90,10 +91,9 @@ from app.auth.dependencies import (
     require_human_credential,
     require_session_token,
 )
-from app.auth.agent_file_link import file_link_expired, mint_file_link_token, verify_file_link_token
 from app.auth.pat_resolver import agent_id_from_request, session_revoked
-from app.auth.session_binding import request_chat_session_id
 from app.auth.public_url import shareable_origin
+from app.auth.session_binding import request_chat_session_id
 from app.auth.session_principal import PRINCIPAL_TYPES
 from app.chat import agent_jobs, agent_outcome
 from app.chat.agent_run_close import close_run_with_outcome_fallback, measured_cost_usd, reconcile_run_with_job
@@ -121,8 +121,8 @@ from src.agent_runs import (
     TRIGGER_KINDS,
     asks_owner,
     cleared_by,
-    end_reason,
     completion_verified,
+    end_reason,
     failure_attention_reason,
     fix_for,
     needs_attention,
@@ -131,8 +131,9 @@ from src.agent_runs import (
     unattended_denial_outcome,
     unattended_denied_tool,
 )
-from src.audit_helpers import log_safe
 from src.agent_tool_preflight import SNAPSHOT_KEYS, ToolsetOut, resolve_agent_toolset
+from src.audit_helpers import log_safe
+from src.notification_wording import person_name
 from src.repositories import (
     RequiresPostgresBackend,
     agent_runs_repo,
@@ -313,6 +314,13 @@ def require_agent_runtime_principal(
     return AgentRuntimePrincipal(user=user, agent=agent)
 
 
+def refuse_paused_agent(agent: dict | None, caller_id: Any = None) -> None:
+    from app.auth.run_identity import agent_owner_paused
+
+    if agent_owner_paused(agent, caller_id):
+        raise HTTPException(status_code=403, detail={"code": "agent_owner_deactivated"})
+
+
 def _is_agent_not_found(exc: HTTPException) -> bool:
     return exc.status_code == 404 and isinstance(exc.detail, dict) and exc.detail.get("code") == "agent_not_found"
 
@@ -324,7 +332,9 @@ def require_agent_creation_principal(
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ) -> AgentRuntimePrincipal:
     try:
-        return require_agent_runtime_principal(slug, request, user, conn)
+        principal = require_agent_runtime_principal(slug, request, user, conn)
+        refuse_paused_agent(principal.agent, (principal.user or {}).get("id"))
+        return principal
     except HTTPException as exc:
         if (
             _is_agent_not_found(exc)
@@ -379,6 +389,11 @@ def require_agent_usage_principal(
         raise HTTPException(status_code=403, detail={"code": "chat_access_denied"})
 
     return AgentRuntimePrincipal(user=user, agent=agent)
+
+
+def _require_chat_access(user: dict) -> None:
+    if not can_access(user["id"], ResourceType.CHAT.value, "chat"):
+        raise HTTPException(status_code=403, detail={"code": "chat_access_denied"})
 
 
 def _job_payload_owner_id(job: dict) -> str | None:
@@ -2023,12 +2038,27 @@ async def acknowledge_agent_run(
     Does NOT change `status`: acknowledging is about the reader, not about
     rewriting what the run did, so a failed run stays failed and simply
     stops asking. Idempotent — a second call is not a second event.
+
+    Owner only: the owner's session or PAT, or this agent's own agent PAT. A
+    run asks its owner, so only its owner may say it has been seen; a grantee
+    who may RUN a shared agent, admin included, may not silence the owner's
+    notice. One they started themselves is `403 agent_run_acknowledge_owner_only`;
+    anyone else's run is a `404 run_not_found`.
     """
     row = _load_own_run(principal.agent, run_id)
+    if principal.agent.get("owner_user_id") != principal.user["id"]:
+        if row.get("triggered_by_user_id") != principal.user["id"]:
+            raise HTTPException(status_code=404, detail={"code": "run_not_found"})
+        raise HTTPException(status_code=403, detail={"code": "agent_run_acknowledge_owner_only"})
     repo = agent_runs_repo()
     repo.acknowledge(row["id"], principal.user["id"])
     if row.get("trigger_kind") == "schedule":
-        resolve_if_settled(row.get("trigger_ref"), principal.user["id"], "Dismissed")
+        resolve_if_settled(
+            row.get("trigger_ref"),
+            principal.user["id"],
+            f"Dismissed by {person_name(principal.user)}",
+            by_user_id=str(principal.user["id"]),
+        )
     acknowledged = _load_own_run(principal.agent, run_id)
     return _serialize_run(acknowledged, await _conversation_links(principal.user, [acknowledged]))
 
@@ -2392,7 +2422,9 @@ async def acknowledge_agent_run_attention(
     repo = agent_runs_repo()
     schedule_id = body.schedule_id if body else None
     acknowledged = repo.acknowledge_attention_for_owner(user["id"], user["id"], trigger_ref=schedule_id)
-    resolve_schedule_attention(schedule_id, "Dismissed", owner_id=user["id"])
+    resolve_schedule_attention(
+        schedule_id, f"Dismissed by {person_name(user)}", owner_id=user["id"], by_user_id=str(user["id"])
+    )
     return {"acknowledged": acknowledged, "count": repo.count_attention_for_owner(user["id"])}
 
 
@@ -2637,6 +2669,7 @@ async def list_agent_job_files(
         raise HTTPException(status_code=404, detail={"code": "job_not_found"})
 
     job = _owned_job_or_404(job_id, request, user)
+    _require_chat_access(user)
     chat_id = _job_session_id(job)
     if chat_id is None:
         return SessionFilesResponse(files=[], truncated=False)
@@ -2681,6 +2714,7 @@ async def download_agent_job_file(
         raise HTTPException(status_code=404, detail={"code": "job_not_found"})
 
     job = _owned_job_or_404(job_id, request, user)
+    _require_chat_access(user)
     rel = _validate_rel_path(path)
     chat_id = _job_session_id(job)
     if chat_id is None:
@@ -2750,6 +2784,7 @@ def _session_not_found() -> HTTPException:
 def _owned_chat_session_or_404(session_id: str, request: Request, user: dict, *, mint: bool = False) -> Any:
     if isinstance(user, PRINCIPAL_TYPES) or not isinstance(user, dict) or not user.get("email"):
         raise _session_not_found()
+    _require_chat_access(user)
     try:
         validate_chat_session_id(session_id)
     except ValueError:

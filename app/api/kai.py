@@ -1474,6 +1474,10 @@ def _memory_rule_members(
         conn=conn,
         now=getattr(session, "started_at", None),
     )
+    if files:
+        from app.chat.memory_rules import record_session_memory_delivery
+
+        record_session_memory_delivery(session, owner=owner)
     return {f"{RULES_SUBDIR}/{name}": text.encode("utf-8") for name, text in (files or {}).items()}
 
 
@@ -2295,7 +2299,8 @@ def _build_workspace_archive_once(
     # how many members the engine must list, how many bytes it must move — are
     # logged per fetch rather than left to be guessed at from a stopwatch.
     logger.info(
-        "kai workspace archive built: members=%d bytes=%d in %d ms",
+        "kai workspace archive built: session=%s members=%d bytes=%d in %d ms",
+        str(getattr(session, "id", "") or "")[:12],
         members,
         len(archive),
         int((time.monotonic() - started) * 1000),
@@ -2338,7 +2343,8 @@ def _build_workspace_archive(
                 sandbox_uploads.clear_archive_uploads(str(getattr(session, "id", "") or ""))
             continue
         logger.info(
-            "kai workspace archive verified: attempt=%d bytes=%d sha256=%s",
+            "kai workspace archive verified: session=%s attempt=%d bytes=%d sha256=%s",
+            str(getattr(session, "id", "") or "")[:12],
             attempt,
             len(archive),
             hashlib.sha256(archive).hexdigest()[:16],

@@ -38,6 +38,7 @@ _CHANNEL_PREFIX = "notify:"
 INBOX_TITLE_MAX = 200
 INBOX_BODY_MAX = 500
 INBOX_KEY_MAX = 200
+BELL_COUNT_CAP = 99
 
 _REASONS: dict[str, str] = {
     "artifact_access_request": "You own this artifact",
@@ -54,6 +55,7 @@ _REASONS: dict[str, str] = {
     "issue_support_reply": "You reported this issue",
     "admin_queue": "You are an admin on this instance",
     "agent_share_decision": "You asked to share this agent",
+    "agent_share_declined": "You asked to share this agent",
     "agent_share_changed": "You own this agent",
     "agent_shared_with_you": "You're in a group it was shared with",
     "folder_reindex": "You asked to reindex this folder",
@@ -63,6 +65,7 @@ NEEDS_YOU_KINDS: frozenset[str] = frozenset(
         "admin_queue",
         "artifact_access_request",
         "agent_schedule_attention",
+        "agent_share_declined",
         "artifact_expiry",
         "artifact_code_review",
     }
@@ -204,16 +207,20 @@ def bell_counts(user_id: str) -> dict[str, int]:
         return dict(_EMPTY_BELL)
 
 
+def capped_count(count: int) -> str:
+    return str(count) if count < BELL_COUNT_CAP + 1 else f"{BELL_COUNT_CAP}+"
+
+
 def bell_label(counts: dict[str, int]) -> str:
     parts = []
     if counts.get("needs_you"):
-        parts.append(f"{counts['needs_you']} need you")
+        parts.append(f"{capped_count(counts['needs_you'])} need you")
         if counts.get("needs_you_new"):
-            parts.append(f"{counts['needs_you_new']} new")
+            parts.append(f"{capped_count(counts['needs_you_new'])} new")
     if counts.get("updates_unread"):
         noun = "update" if counts["updates_unread"] == 1 else "updates"
         parts.append(f"{counts['updates_unread']} unread {noun}")
-    return "Notifications — " + ", ".join(parts) if parts else "Notifications"
+    return "Inbox — " + ", ".join(parts) if parts else "Inbox"
 
 
 def admin_recipients() -> list[dict[str, Any]]:
@@ -231,7 +238,7 @@ def admin_recipients() -> list[dict[str, Any]]:
     ]
 
 
-def resolve_notifications(event_key: str, resolution: str | None = None) -> None:
+def resolve_notifications(event_key: str, resolution: str | None = None, *, by_user_id: str | None = None) -> None:
     try:
         from src.repositories import RequiresPostgresBackend, notifications_inbox_repo
 
@@ -239,9 +246,22 @@ def resolve_notifications(event_key: str, resolution: str | None = None) -> None
             repo = notifications_inbox_repo()
         except RequiresPostgresBackend:
             return
-        repo.resolve(event_key, clip_text(resolution, INBOX_TITLE_MAX))
+        repo.resolve(event_key, clip_text(resolution, INBOX_TITLE_MAX), by_user_id)
     except Exception:
         logger.warning("notification resolve failed for %s", event_key, exc_info=True)
+
+
+def reopen_notification(event_key: str, resolution: str) -> None:
+    try:
+        from src.repositories import RequiresPostgresBackend, notifications_inbox_repo
+
+        try:
+            repo = notifications_inbox_repo()
+        except RequiresPostgresBackend:
+            return
+        repo.reopen(event_key, clip_text(resolution, INBOX_TITLE_MAX) or resolution)
+    except Exception:
+        logger.warning("notification reopen failed for %s", event_key, exc_info=True)
 
 
 def resolve_target_notifications(
@@ -252,6 +272,7 @@ def resolve_target_notifications(
     *,
     user_id: str | None = None,
     except_event_key: str | None = None,
+    by_user_id: str | None = None,
 ) -> None:
     try:
         from src.repositories import RequiresPostgresBackend, notifications_inbox_repo
@@ -260,7 +281,9 @@ def resolve_target_notifications(
             repo = notifications_inbox_repo()
         except RequiresPostgresBackend:
             return
-        repo.resolve_target(kind, target_type, target_id, clip_text(resolution, INBOX_TITLE_MAX), user_id, except_event_key)
+        repo.resolve_target(
+            kind, target_type, target_id, clip_text(resolution, INBOX_TITLE_MAX), user_id, except_event_key, by_user_id
+        )
     except Exception:
         logger.warning("notification resolve failed for %s %s:%s", kind, target_type, target_id, exc_info=True)
 

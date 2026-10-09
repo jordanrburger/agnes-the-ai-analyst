@@ -1210,7 +1210,7 @@ def test_server_config_still_renders_after_iw_relocation(web_client):
     /admin/server-config must not break its render, and it must leave a
     working cross-link to the new page."""
     headers = _make_admin(web_client)
-    r = web_client.get("/admin/server-config", headers=headers)
+    r = web_client.get("/admin/server-config/classic", headers=headers)
     assert r.status_code == 200, r.text
     # The heavy IW lifecycle JS is gone …
     assert "const IW_API" not in r.text

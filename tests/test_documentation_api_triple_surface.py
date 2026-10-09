@@ -46,6 +46,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/notifications/unread-count": ("notifications list", "notifications_list"),
     "/api/notifications/{notification_id}/read": ("notifications read", "notification_mark_read"),
     "/api/notifications/read-all": ("notifications read", "notification_mark_read"),
+    "/api/notifications/{notification_id}/unread": ("notifications unread", "notification_mark_unread"),
     # Ask Agnes in Artifacts, phase 1 (spec 2026-09-27): an agent's read
     # surface over one artifact's document text and its live-data query
     # results (Task 2 REST, Task 3 MCP, Task 4 CLI).
@@ -765,12 +766,6 @@ _AUTHORING_SUGGESTIONS_REASON = (
     "CLI/MCP analogue (mirrors the grandfathered /api/memory-domain-suggestions "
     "moderation queue); the real domain create endpoints carry the contract."
 )
-_MEMORY_MINING_REASON = (
-    "Corporate-memory mining (v81) — privacy-gated web/admin flow. Users manage "
-    "their own opt-in consent from a web toggle; an admin triggers a mining run "
-    "from the moderation UI. Candidates route through the authoring-suggestions "
-    "queue (itself exempt). No analyst CLI/MCP analogue."
-)
 _BUILTIN_DISABLE_REASON = (
     "admin-only per-plugin disable toggle — web UI at /admin/marketplaces plus "
     "`agnes admin marketplace disable-plugin/enable-plugin` (parity case in "
@@ -1217,6 +1212,14 @@ _EXEMPT: dict[str, str] = {
     "/api/admin/store/submissions/{submission_id}/retry": (
         "re-queuing a review spends LLM budget and is a human admin action; "
         "`agnes admin store submissions retry`, no MCP tool"
+    ),
+    "/api/notifications/seen": (
+        "the Inbox page's own 'I looked' marker that clears the bell's new badge; an agent has no bell, "
+        "so there is no CLI command or MCP tool"
+    ),
+    "/api/notifications/{notification_id}": (
+        "deleting one of your own notifications is a person's inbox housekeeping, reached by "
+        "`agnes notifications delete`; an agent marks an item read instead, so there is no MCP tool"
     ),
     "/api/collections/{collection_id}/folder-reindex/{job_id}": (
         "progress of a folder reindex for the Library page and `agnes collections reindex-folder --job`; "
@@ -1920,8 +1923,7 @@ _EXEMPT: dict[str, str] = {
         "PIN-protected agent, so setting it is session-only and never an agent's action"
     ),
     "/api/me/phone-calls": (
-        "caller's own recent phone calls, the spoofing mitigation of the voice "
-        "design - profile page only (spec 4.6)"
+        "caller's own recent phone calls, the spoofing mitigation of the voice design - profile page only (spec 4.6)"
     ),
     "/api/me/phone-calls/{call_id}/report": (
         "reporting a phone call the caller did not make - profile page only, "
@@ -2141,6 +2143,41 @@ _EXEMPT: dict[str, str] = {
         "the existing grandfathered GET/POST /api/admin/server-config, "
         "which the same reasoning already covers"
     ),
+    "/api/admin/server-config/settings": (
+        "typed, flat settings list behind the redesigned /admin/server-config "
+        "page: presentation plus resolved value, source and env locks for every "
+        "server-config field. A web-page read model for the admin screen, "
+        "deliberately never MCP-exposed for the same reason as the "
+        "GET /api/admin/server-config it mirrors (a one-call map of the "
+        "instance's configuration is reconnaissance in a prompt-injected chat "
+        "session); `agnes admin config export` already covers the CLI side"
+    ),
+    "/api/admin/server-config/overview": (
+        "attention items, area statuses, setup progress and pending restarts for "
+        "the redesigned /admin/server-config page: a web-page read model for "
+        "the admin screen, deliberately never MCP-exposed (a one-call map of what "
+        "is and is not configured is reconnaissance in a prompt-injected chat "
+        "session); the underlying checks are covered by `agnes admin doctor`"
+    ),
+    "/api/admin/server-config/connection-tests": (
+        "latest connection-test result per card on the redesigned "
+        "/admin/server-config page (read) and recording a result the page "
+        "just ran (write), both a formatted view of audit rows; a web-page "
+        "model for the admin screen, deliberately never MCP-exposed, same "
+        "reasoning as /api/admin/server-config/settings"
+    ),
+    "/api/admin/ai/key": (
+        "AI key presence/set/clear (write-only vault row ai/api_key), "
+        "deliberately never MCP-exposed per the 'admin credential-provisioning "
+        "writes' standing exemption in CONTRIBUTING.md; the CLI reaches it "
+        "through `agnes admin ai-key`"
+    ),
+    "/api/admin/server-config/history": (
+        "plain-language configuration change list for the redesigned "
+        "/admin/server-config page, a formatted view of audit rows the "
+        "audit log API and `agnes admin audit` already expose; deliberately "
+        "never MCP-exposed, same reasoning as /api/admin/server-config/settings"
+    ),
     "/api/admin/doctor/new-instance": (
         "deployment-gate doctor (post-deploy smoke checks) — CLI-reachable via "
         "`agnes admin doctor --new-instance` and called by "
@@ -2160,6 +2197,17 @@ _EXEMPT: dict[str, str] = {
         "enumerates build fingerprints, schema state and secret PRESENCE — "
         "one-call reconnaissance in a prompt-injected agent session, not an "
         "agent affordance"
+    ),
+    "/api/admin/mcp-tools/{tool_id}": (
+        "read, partial update and delete of one registered MCP tool. CLI-reachable: "
+        "`agnes admin mcp tool list|update|delete`. Deliberately never MCP-exposed: "
+        "`mutating` is the flag that sends a tool through the approval gate, and the "
+        "description and input schema are what the model reads, so a tool an agent "
+        "can call that edits them lets a prompt-injected session switch off its own "
+        "approval card or rewrite what it is told about a tool - the same "
+        "privilege-escalation seam as the standing exemption for admin "
+        "credential-provisioning writes in CONTRIBUTING.md and the source-grant "
+        "exemption above"
     ),
     "/api/admin/mcp-tools/{tool_id}/projection-map": (
         "names which of a lister tool's columns carry an app's id, URL and "
@@ -2497,8 +2545,6 @@ _EXEMPT: dict[str, str] = {
     "/api/collections/{collection_id}/files": _COLLECTIONS_FILES_REASON,
     "/api/collections/{collection_id}/files/{file_id}": _COLLECTIONS_FILES_REASON,
     "/api/collections/{collection_id}/files/{file_id}/raw": _LIBRARY_RAW_REASON,
-    "/api/studio/memory-mining/consent": _MEMORY_MINING_REASON,
-    "/api/admin/memory-mining/run": _MEMORY_MINING_REASON,
     "/api/memory/admin/bulk-reject": (
         "admin governance action (issue #1957) — mirrors the grandfathered "
         "/api/memory/admin/bulk-update, which carries no CLI/MCP surface "
@@ -2966,11 +3012,6 @@ _EXEMPT: dict[str, str] = {
     # admin diagnostic trigger, neither an analyst query surface.
     "/api/memory/admin/detection-runs": (
         "run history for the memory-curator detection panel — admin display primitive, no analyst CLI/MCP analogue"
-    ),
-    "/api/memory/admin/detection-dry-run": (
-        "admin-triggered dry run of the detection pipeline that writes nothing to "
-        "knowledge_items — admin maintenance/diagnostic op, mirrors the "
-        "run-corporate-memory exemption; no analyst CLI/MCP analogue"
     ),
     "/api/memory/signals": (
         "memory-signal review data for admins, CLI-reachable (agnes admin memory signals list) "

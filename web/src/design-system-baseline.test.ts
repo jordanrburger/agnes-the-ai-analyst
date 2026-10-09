@@ -19,7 +19,7 @@ const NATIVE_ELEMENT_CEILING: Record<string, number> = {
   'src/features/studio-suggestions/columns.tsx': 2,
   'src/features/tokens/columns.tsx': 1,
 }
-const PAGE_STYLESHEETS = 14
+const PAGE_STYLESHEETS = 13
 const PATTERN_STYLESHEETS = new Set(['css/filter_toolbar.css'])
 
 const nativeElementCounts = baseline.native_elements as Record<string, number>

@@ -109,6 +109,47 @@ def missing_package_grants(package_ids: list[str], group_ids: list[str]) -> dict
     return missing
 
 
+_RISK_SCAN_LIMIT = 100000
+
+
+def _share_risk_kind(row: Mapping[str, Any]) -> str | None:
+    from src.data_apps.identity import data_identity_of
+
+    if row.get("state") == "linked_hidden":
+        return None
+    if row.get("repo_mode") == "linked":
+        return "linked"
+    return "hosted" if data_identity_of(row) == "owner" else None
+
+
+def broad_share_risks_for_table(table_id: str) -> list[dict[str, Any]]:
+    from src.grant_scopes import group_ids_for_resource
+    from src.repositories import data_apps_repo, data_packages_repo
+
+    apps = [
+        (row, kind, declared)
+        for row in data_apps_repo().list(include_drafts=False, limit=_RISK_SCAN_LIMIT)
+        if (kind := _share_risk_kind(row)) and (declared := declared_package_ids_of(row))
+    ]
+    if not apps:
+        return []
+    packages = data_packages_repo()
+    containing: dict[str, bool] = {}
+    for _, _, declared in apps:
+        for package_id in declared:
+            if package_id not in containing:
+                containing[package_id] = any(t.get("id") == table_id for t in packages.list_tables(package_id))
+    risks: list[dict[str, Any]] = []
+    for row, kind, declared in apps:
+        affected = [p for p in declared if containing.get(p)]
+        if not affected:
+            continue
+        group_ids = group_ids_for_resource("data_app", row["slug"])
+        if broad_share_risk(affected, "owner", group_ids):
+            risks.append({"slug": row["slug"], "kind": kind, "group_ids": group_ids, "package_ids": affected})
+    return risks
+
+
 def packages_with_row_policy(package_ids: list[str]) -> list[str]:
     if not package_ids:
         return []

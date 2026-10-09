@@ -1127,7 +1127,9 @@ def test_queued_request_sends_no_per_request_admin_notification(tmp_path, monkey
     assert _inbox("admin1", "agent_share_request") == []
 
 
-def test_decision_lands_in_the_requesters_inbox_with_reason(tmp_path, monkeypatch, pg_engine):
+def test_a_decline_lands_in_the_owners_needs_you_once_per_agent_with_the_reason(tmp_path, monkeypatch, pg_engine):
+    from app.notifications import needs_you
+
     client, admin_token = _pg_client(tmp_path, monkeypatch, pg_engine)
     env = _make_owner_and_group()
     agent_id = _create_agent(client, env["owner_token"], name="Monthly close checker")
@@ -1138,11 +1140,74 @@ def test_decision_lands_in_the_requesters_inbox_with_reason(tmp_path, monkeypatc
         json={"decision": "reject", "note": "Finance data stays with finance"},
         headers=_auth(admin_token),
     )
-    [item] = _inbox("owner1", "agent_share_decision")
-    assert item["title"] == "Sharing “Monthly close checker” with c6-group was declined"
-    assert item["body"] == "Finance data stays with finance"
-    assert item["url"] == f"/agents?open={agent_id}"
-    assert item["event_key"] == f"agent_share_decision:{request_id}"
+    assert _inbox("owner1", "agent_share_decision") == []
+    [item] = _inbox("owner1", "agent_share_declined")
+    assert needs_you(item)
+    assert item["title"] == "Monthly close checker"
+    assert item["body"].startswith("Share with c6-group declined · ")
+    assert item["body"].endswith(" · \u201cFinance data stays with finance\u201d")
+    assert item["url"] == f"/agents?open={agent_id}&share=1"
+    assert item["event_key"] == f"agent_share_declined:{agent_id}"
+
+
+def test_an_unchanged_declines_item_is_not_announced_again(tmp_path, monkeypatch, pg_engine):
+    from src.repositories import notifications_inbox_repo
+
+    client, admin_token = _pg_client(tmp_path, monkeypatch, pg_engine)
+    env = _make_owner_and_group()
+    agent_id = _create_agent(client, env["owner_token"], name="Monthly close checker")
+    request_id = _share_and_get_request(client, env, admin_token, agent_id)
+    client.patch(f"/api/admin/share-requests/{request_id}", json={"decision": "reject"}, headers=_auth(admin_token))
+    [item] = _inbox("owner1", "agent_share_declined")
+    notifications_inbox_repo().mark_read("owner1", item["id"])
+
+    from app.services.agent_share_notify import sync_owner_declines
+
+    sync_owner_declines(agent_id)
+    [again] = _inbox("owner1", "agent_share_declined")
+    assert again["read_at"] is not None
+
+
+def test_the_declines_item_counts_groups_and_clears_on_dismiss_or_asking_again(tmp_path, monkeypatch, pg_engine):
+    from app.notifications import needs_you
+    from src.repositories import user_group_members_repo, user_groups_repo
+
+    client, admin_token = _pg_client(tmp_path, monkeypatch, pg_engine)
+    env = _make_owner_and_group()
+    other = user_groups_repo().create(name="c6-other", created_by="admin1")
+    user_group_members_repo().add_member("owner1", other["id"], source="admin", added_by="admin1")
+    agent_id = _create_agent(client, env["owner_token"], name="Monthly close checker")
+    client.put(
+        f"/api/sharing/agent/{agent_id}",
+        json={"group_ids": [env["group_id"], other["id"]]},
+        headers=_auth(env["owner_token"]),
+    )
+    for req in client.get("/api/admin/share-requests?status=pending", headers=_auth(admin_token)).json()["data"]:
+        client.patch(f"/api/admin/share-requests/{req['id']}", json={"decision": "reject"}, headers=_auth(admin_token))
+
+    [item] = _inbox("owner1", "agent_share_declined")
+    assert item["body"] == "Share with 2 groups declined · c6-group, c6-other"
+    assert needs_you(item)
+
+    client.post(
+        f"/api/sharing/agent/{agent_id}/declines/seen",
+        json={"group_id": other["id"]},
+        headers=_auth(env["owner_token"]),
+    )
+    [item] = _inbox("owner1", "agent_share_declined")
+    assert item["body"].startswith("Share with c6-group declined · ")
+    assert needs_you(item)
+
+    client.put(
+        f"/api/sharing/agent/{agent_id}", json={"group_ids": [env["group_id"]]}, headers=_auth(env["owner_token"])
+    )
+    [item] = _inbox("owner1", "agent_share_declined")
+    assert not needs_you(item)
+
+    [req] = client.get("/api/admin/share-requests?status=pending", headers=_auth(admin_token)).json()["data"]
+    client.patch(f"/api/admin/share-requests/{req['id']}", json={"decision": "reject"}, headers=_auth(admin_token))
+    [item] = _inbox("owner1", "agent_share_declined")
+    assert needs_you(item)
 
 
 def test_approval_via_access_page_and_admin_unticking_notify_the_owner(tmp_path, monkeypatch, pg_engine):
@@ -1167,11 +1232,11 @@ def test_approval_via_access_page_and_admin_unticking_notify_the_owner(tmp_path,
     )
     client.put(f"/api/sharing/agent/{agent_id}", json={"group_ids": [env["group_id"]]}, headers=_auth(admin_token))
 
-    titles = sorted(i["title"] for i in _inbox("owner1", "agent_share_decision"))
-    assert titles == [
-        "Sharing “Monthly close checker” with c6-other was declined",
-        "c6-group can now use “Monthly close checker”",
-    ]
+    [approved] = _inbox("owner1", "agent_share_decision")
+    assert (approved["title"], approved["body"]) == ("Monthly close checker", "Shared with c6-group")
+    [declined] = _inbox("owner1", "agent_share_declined")
+    assert declined["title"] == "Monthly close checker"
+    assert declined["body"].startswith("Share with c6-other declined · ")
 
 
 def test_owner_is_told_when_an_admin_adds_or_removes_a_group_on_access(tmp_path, monkeypatch, pg_engine):
@@ -1186,11 +1251,11 @@ def test_owner_is_told_when_an_admin_adds_or_removes_a_group_on_access(tmp_path,
     client.delete(f"/api/admin/grants/{grant['id']}", headers=_auth(admin_token))
 
     items = _inbox("owner1", "agent_share_changed")
-    assert sorted(i["title"] for i in items) == [
-        "c6-group can no longer use “Monthly close checker”",
-        "c6-group can now use “Monthly close checker”",
-    ]
-    assert all(i["body"].endswith("on the Access page.") for i in items)
+    assert {i["title"] for i in items} == {"Monthly close checker"}
+    bodies = sorted(i["body"] for i in items)
+    assert bodies[0].startswith("Removed from c6-group · ")
+    assert bodies[1].startswith("Shared with c6-group · ")
+    assert not any("@" in body for body in bodies)
     assert all(i["url"] == f"/agents?open={agent_id}" for i in items)
     # The owner's own changes never notify the owner.
     client.put(f"/api/sharing/agent/{agent_id}", json={"group_ids": []}, headers=_auth(env["owner_token"]))
@@ -1318,8 +1383,8 @@ def test_access_page_grant_does_not_approve_a_stale_request(tmp_path, monkeypatc
     ).json()["data"]
     assert [h["status"] for h in history] == ["rejected"]
     assert "approved" not in [h["status"] for h in history]
-    [item] = _inbox("owner1", "agent_share_decision")
-    assert item["event_key"] == f"agent_share_decision:{history[0]['id']}"
+    [item] = _inbox("owner1", "agent_share_declined")
+    assert item["event_key"] == f"agent_share_declined:{agent_id}"
 
 
 def test_access_page_grant_stands_when_the_request_cannot_be_closed(tmp_path, monkeypatch, pg_engine):
@@ -1393,3 +1458,37 @@ def test_inventory_lists_every_pending_request_beyond_one_page(tmp_path, monkeyp
     listed = {s["request_id"] for r in inventory["rows"] for s in r["pending_shares"]}
     assert len(listed) == 2 == inventory["pending_total"]
     assert {agent_id, other_id} == {r["id"] for r in inventory["rows"] if r["pending_shares"]}
+
+
+def test_an_approved_request_credits_the_owner_until_an_admin_regrants_later(tmp_path, monkeypatch, pg_engine):
+    client, admin_token = _pg_client(tmp_path, monkeypatch, pg_engine)
+    env = _make_owner_and_group()
+    agent_id = _create_agent(client, env["owner_token"], name="Monthly close checker")
+    _share_and_get_request(client, env, admin_token, agent_id)
+    granted = client.post(
+        "/api/admin/grants",
+        json={"group_id": env["group_id"], "resource_type": "agent", "resource_id": agent_id},
+        headers=_auth(admin_token),
+    )
+    assert granted.status_code in (200, 201), granted.text
+
+    row = client.get(f"/api/v1/agents/{agent_id}", headers=_auth(env["grantee_token"])).json()
+    [via] = row["card"]["ownership"]["via_groups"]
+    assert via["added_by"] is None
+
+    import sqlalchemy as sa
+
+    with pg_engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE share_requests SET decided_at = decided_at - interval '1 day' WHERE resource_id = :a"),
+            {"a": agent_id},
+        )
+    client.delete(f"/api/admin/grants/{granted.json()['id']}", headers=_auth(admin_token))
+    client.post(
+        "/api/admin/grants",
+        json={"group_id": env["group_id"], "resource_type": "agent", "resource_id": agent_id},
+        headers=_auth(admin_token),
+    )
+    row = client.get(f"/api/v1/agents/{agent_id}", headers=_auth(env["grantee_token"])).json()
+    [via] = row["card"]["ownership"]["via_groups"]
+    assert via["added_by"] is not None

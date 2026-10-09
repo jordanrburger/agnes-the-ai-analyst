@@ -4,8 +4,10 @@ import argparse
 import dataclasses
 import json
 import re
+import shlex
 import subprocess
 import sys
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -24,6 +26,42 @@ BRIDGE_WORKFLOW = "devin-clean-approves.yml"
 REQUIRED_CHECKS = ("test", "docker-build")
 FAILED_OUTCOMES = frozenset({"FAILURE", "ERROR", "CANCELLED", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE"})
 DONE_OUTCOMES = frozenset({"SUCCESS", "SKIPPED", "NEUTRAL"})
+WATCH_INTERVAL = timedelta(seconds=60)
+WATCH_LIMIT = timedelta(minutes=60)
+WATCH_FAILURES = 3
+WATCH_GAVE_UP = (
+    "\n--watch stopped: still WAIT [{state}] after 60 minutes. Do not start another watch. Tell the human you work "
+    "for: 'PR #{n} has been waiting in {state} for over an hour.'"
+)
+HOOK_ATTEMPTS = 6
+HOOK_RETRY_SECONDS = 4.0
+READY_CREATE_RE = re.compile(r"\bgh\s+pr\s+create\b(?![^;&|]*\s(?:--draft|-d)\b)")
+OPENED_READY_NOTE = (
+    "You opened this PR ready, not as a draft: Devin, the approval and the merge queue can now land it with no "
+    "further human step. If the person you work for has not shown they want this change shipped, run gh pr ready {n} "
+    "--undo and ask them.\n"
+)
+PUSH_RE = re.compile(r"\bgit\s+push\b")
+PR_COMMAND_RE = re.compile(r"\b(?:git\s+push|gh\s+pr\s+(?:create|ready|merge))\b")
+PR_SEGMENT_SPLIT_RE = re.compile(r"&&|\|\||[;|\n]")
+PR_ARGUMENT_RE = re.compile(r"^#?(\d+)$|/pull/(\d+)")
+REDIRECT_RE = re.compile(r"^\d*(?:[<>]|&>)")
+REDIRECT_ONLY_RE = re.compile(r"^\d*(?:>>?|<|&>)$")
+GH_VALUE_FLAGS = frozenset(
+    {
+        "--body",
+        "-b",
+        "--body-file",
+        "-F",
+        "--subject",
+        "-t",
+        "--match-head-commit",
+        "--author-email",
+        "-A",
+        "--repo",
+        "-R",
+    }
+)
 
 DEVIN_SETTLE = timedelta(seconds=120)
 DEVIN_START_TIMEOUT = timedelta(minutes=10)
@@ -131,7 +169,7 @@ class Signals:
     checks: tuple[Check, ...]
     devin_status: DevinStatus | None
     threads: tuple[Thread, ...]
-    bridge_last_run_at: datetime | None
+    bridge_last_success_at: datetime | None
     devin_verdict: DevinVerdict | None = None
     devin_retry_at: datetime | None = None
     approved_at: datetime | None = None
@@ -257,7 +295,7 @@ def _devin_is(state: str) -> Predicate:
 def _bridge_stalled(s: Signals, now: datetime) -> bool:
     if s.review_decision == "APPROVED":
         return False
-    return s.bridge_last_run_at is None or now - s.bridge_last_run_at > BRIDGE_STALE_AFTER
+    return s.bridge_last_success_at is None or now - s.bridge_last_success_at > BRIDGE_STALE_AFTER
 
 
 TELL = "Tell the human you work for: "
@@ -301,8 +339,9 @@ RULES: tuple[Rule, ...] = (
         Verdict.ACT,
         lambda s, now: s.ejection == "failed_checks",
         "The merge queue ejected it on failed checks. Read the merge-group run: "
-        "gh run list --workflow ci.yml --event merge_group --limit 5. Your change: fix and push; auto-merge "
-        "re-enqueues it. Not your change: gh pr merge {n} --merge --auto",
+        "gh run list --workflow ci.yml --event merge_group --limit 5. The ejection turned auto-merge off. Your "
+        "change: fix and push, and this command leads you back to arming it. Not your change: name the failing "
+        "test in the PR body and arm it again: gh pr merge {n} --merge --auto",
     ),
     Rule(
         State.QUEUE_EJECTED_CONFLICT,
@@ -452,11 +491,12 @@ RULES: tuple[Rule, ...] = (
         State.BRIDGE_STALLED,
         Verdict.ESCALATE,
         _bridge_stalled,
-        "The Devin approval bridge has not run for over 30 minutes (gh run list --workflow "
+        "The Devin approval bridge has had no successful scheduled run for over 30 minutes: it is not running, "
+        "or every run fails (gh run list --workflow "
         + BRIDGE_WORKFLOW
         + " --limit 3). "
         + TELL
-        + "'The Devin approval bridge is not running; PR #{n} waits on it.'",
+        + "'The Devin approval bridge is not running or keeps failing; PR #{n} waits on it.'",
     ),
     Rule(
         State.AWAITING_APPROVAL,
@@ -523,13 +563,31 @@ def _context(s: Signals, now: datetime) -> dict[str, object]:
     }
 
 
+REPAIR_STATES = frozenset(
+    {
+        State.CONFLICTS,
+        State.CI_FAILED,
+        State.CHANGES_REQUESTED,
+        State.DEVIN_FINDINGS_OPEN,
+        State.DEVIN_VERDICT_UNTHREADED,
+    }
+)
+DISARM_FIRST = (
+    "Auto-merge is armed. Before you change anything, disarm it: gh pr merge {n} --disable-auto. "
+    "This command leads you back to arming it once the fix is through. Then: "
+)
+
+
 def classify(s: Signals, *, now: datetime) -> Decision:
     rule = next((r for r in RULES if r.applies(s, now)), FALLBACK)
     context = _context(s, now)
     deadline = rule.deadline(s) if rule.deadline else None
     if deadline is not None and now > deadline and rule.escalation:
         return Decision(s.number, s.head_sha, rule.state, rule.overdue, rule.escalation.format(**context), None)
-    return Decision(s.number, s.head_sha, rule.state, rule.verdict, rule.step.format(**context), deadline)
+    step = rule.step.format(**context)
+    if rule.state in REPAIR_STATES and (s.auto_merge_since is not None or s.queued_since is not None):
+        step = DISARM_FIRST.format(n=s.number) + step
+    return Decision(s.number, s.head_sha, rule.state, rule.verdict, step, deadline)
 
 
 class SignalsUnavailable(RuntimeError):
@@ -630,7 +688,7 @@ def parse_signals(
     pr: dict,
     *,
     pushed_at: datetime,
-    bridge_last_run_at: datetime | None,
+    bridge_last_success_at: datetime | None,
     default_branch: str = "main",
     parent_pr: int | None = None,
 ) -> Signals:
@@ -682,7 +740,7 @@ def parse_signals(
         checks=checks,
         devin_status=devin,
         threads=threads,
-        bridge_last_run_at=bridge_last_run_at,
+        bridge_last_success_at=bridge_last_success_at,
         devin_verdict=_devin_verdict(reviews),
         devin_retry_at=max(retries, default=None),
         approved_at=max(approvals, default=None),
@@ -709,7 +767,7 @@ def terminal_signals(pr: dict) -> Signals:
         checks=(),
         devin_status=None,
         threads=(),
-        bridge_last_run_at=None,
+        bridge_last_success_at=None,
     )
 
 
@@ -761,13 +819,15 @@ def collect(repo: str, number: int) -> Signals:
             BRIDGE_WORKFLOW,
             "--event",
             "schedule",
+            "--status",
+            "success",
             "--limit",
             "1",
             "--json",
             "createdAt",
         )
     )
-    bridge_last_run_at = _ts(runs[0]["createdAt"]) if runs else None
+    bridge_last_success_at = _ts(runs[0]["createdAt"]) if runs else None
     default_branch = repository["defaultBranchRef"]["name"]
     parent_pr = None
     if pr["baseRefName"] != default_branch:
@@ -778,7 +838,7 @@ def collect(repo: str, number: int) -> Signals:
     return parse_signals(
         pr,
         pushed_at=pushed_at,
-        bridge_last_run_at=bridge_last_run_at,
+        bridge_last_success_at=bridge_last_success_at,
         default_branch=default_branch,
         parent_pr=parent_pr,
     )
@@ -804,12 +864,197 @@ def render(decision: Decision, *, as_json: bool, unpushed: int = 0) -> str:
     return text
 
 
+def watch(
+    collect_signals: Callable[[], Signals],
+    *,
+    clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+    sleep: Callable[[float], None] = time.sleep,
+    interval: timedelta = WATCH_INTERVAL,
+    limit: timedelta = WATCH_LIMIT,
+) -> tuple[Decision, Signals, bool]:
+    started = clock()
+    failures = 0
+    while True:
+        try:
+            signals = collect_signals()
+        except SignalsUnavailable:
+            failures += 1
+            if failures >= WATCH_FAILURES:
+                raise
+            sleep(interval.total_seconds())
+            continue
+        failures = 0
+        now = clock()
+        decision = classify(signals, now=now)
+        if decision.verdict != Verdict.WAIT:
+            return decision, signals, False
+        if now - started >= limit:
+            return decision, signals, True
+        sleep(interval.total_seconds())
+
+
+def _hook_command(payload: dict) -> str:
+    tool_input = payload.get("tool_input")
+    command = tool_input.get("command") if isinstance(tool_input, dict) else None
+    return command if isinstance(command, str) else ""
+
+
+def _tokens(segment: str) -> list[str]:
+    try:
+        return shlex.split(segment)
+    except ValueError:
+        return segment.split()
+
+
+def _positional(args: list[str]) -> str | None:
+    skip = False
+    for token in args:
+        if skip:
+            skip = False
+            continue
+        if REDIRECT_RE.match(token):
+            skip = bool(REDIRECT_ONLY_RE.match(token))
+            continue
+        if token.startswith("-"):
+            skip = "=" not in token and token in GH_VALUE_FLAGS
+            continue
+        return token
+    return None
+
+
+def _named_pr(token: str) -> tuple[int | None, str | None]:
+    match = PR_ARGUMENT_RE.search(token)
+    if match:
+        return int(match.group(1) or match.group(2)), None
+    return None, token
+
+
+def _head_option(args: list[str]) -> str | None:
+    for j, token in enumerate(args):
+        if token.startswith("--head="):
+            return token.split("=", 1)[1]
+        if token in ("--head", "-H") and j + 1 < len(args):
+            return args[j + 1]
+    return None
+
+
+def pr_target(command: str) -> tuple[int | None, str | None]:
+    target: tuple[int | None, str | None] = (None, None)
+    for segment in PR_SEGMENT_SPLIT_RE.split(command):
+        tokens = _tokens(segment)
+        for i in range(len(tokens) - 2):
+            if tokens[i : i + 2] != ["gh", "pr"]:
+                continue
+            verb, rest = tokens[i + 2], tokens[i + 3 :]
+            if verb in ("ready", "merge"):
+                positional = _positional(rest)
+                target = _named_pr(positional) if positional else (None, None)
+            elif verb == "create":
+                target = (None, _head_option(rest))
+    return target
+
+
+def _branch_pr(cwd: str | None, head: str | None = None) -> int | None:
+    proc = subprocess.run(
+        ["gh", "pr", "view", *([head] if head else []), "--json", "number", "-q", ".number"],
+        capture_output=True,
+        text=True,
+        check=False,
+        cwd=cwd,
+    )
+    number = proc.stdout.strip()
+    return int(number) if proc.returncode == 0 and number.isdigit() else None
+
+
+def hook_context(
+    payload: dict,
+    *,
+    branch_pr: Callable[[str | None, str | None], int | None] = _branch_pr,
+    decide: Callable[[int], str] | None = None,
+    sleep: Callable[[float], None] = time.sleep,
+) -> str | None:
+    command = _hook_command(payload)
+    if not PR_COMMAND_RE.search(command):
+        return None
+    cwd = payload.get("cwd") if isinstance(payload.get("cwd"), str) else None
+    named, head = pr_target(command)
+    number = named if named is not None else branch_pr(cwd, head)
+    if number is None:
+        return None
+    expected_head = _local_head(cwd) if PUSH_RE.search(command) else None
+    run = decide or (lambda n: _decide_text(n, cwd, expected_head))
+    for attempt in range(HOOK_ATTEMPTS):
+        try:
+            note = OPENED_READY_NOTE.format(n=number) if READY_CREATE_RE.search(command) else ""
+            return "pr_next_step after `" + command.strip()[:120] + "`:\n" + note + run(number)
+        except SignalsUnavailable:
+            if attempt + 1 < HOOK_ATTEMPTS:
+                sleep(HOOK_RETRY_SECONDS)
+    return (
+        f"pr_next_step could not read PR #{number} yet. Run python3 scripts/dev/pr_next_step.py {number} "
+        "before you wait on it."
+    )
+
+
+def _local_head(cwd: str | None) -> str | None:
+    try:
+        proc = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True, check=False, cwd=cwd)
+    except OSError:
+        return None
+    return proc.stdout.strip() if proc.returncode == 0 else None
+
+
+def _decide_text(number: int, cwd: str | None, expected_head: str | None = None) -> str:
+    repo = _repo(cwd)
+    signals = collect(repo, number)
+    if expected_head and signals.state == "OPEN" and signals.head_sha != expected_head:
+        raise SignalsUnavailable(f"GitHub still shows {signals.head_sha[:9]} as the head, not {expected_head[:9]}")
+    decision = classify(signals, now=datetime.now(UTC))
+    text = render(decision, as_json=False, unpushed=unpushed_commits(signals.head_ref, signals.head_sha))
+    return text + _watch_hint(decision)
+
+
+def _repo(cwd: str | None = None) -> str:
+    proc = subprocess.run(
+        ["gh", "repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner"],
+        capture_output=True,
+        text=True,
+        check=False,
+        cwd=cwd,
+    )
+    if proc.returncode != 0:
+        raise SignalsUnavailable(f"gh repo view failed: {proc.stderr.strip()}")
+    return proc.stdout.strip()
+
+
+def _watch_hint(decision: Decision) -> str:
+    if decision.verdict != Verdict.WAIT:
+        return ""
+    return (
+        f"\nTo wait, run python3 scripts/dev/pr_next_step.py {decision.pr} --watch in the background: it checks "
+        "every minute and exits when there is something to do or the wait runs out. Do not end your turn "
+        "without it."
+    )
+
+
+def run_hook(stream=sys.stdin) -> int:
+    try:
+        payload = json.load(stream)
+        context = hook_context(payload) if isinstance(payload, dict) else None
+    except Exception:  # noqa: BLE001
+        return 0
+    if context:
+        output = {"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": context}}
+        sys.stdout.write(json.dumps(output) + "\n")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="Read a pull request's CI, Devin, approval and merge-queue signals and say whether to "
         "WAIT, ACT or ESCALATE, and the exact next step."
     )
-    parser.add_argument("pr", type=int)
+    parser.add_argument("pr", type=int, nargs="?")
     parser.add_argument("--repo", default=None, help="owner/name; defaults to the current checkout's repository")
     parser.add_argument("--json", action="store_true")
     parser.add_argument(
@@ -817,10 +1062,31 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="the person you work for has shown they want this change shipped; a draft then gets ACT gh pr ready",
     )
+    parser.add_argument(
+        "--watch",
+        action="store_true",
+        help="re-check every minute until the verdict is not WAIT, or for at most 60 minutes",
+    )
+    parser.add_argument(
+        "--hook", action="store_true", help="read a PostToolUse hook payload on stdin and print the hook output"
+    )
     args = parser.parse_args(argv)
+    if args.hook:
+        return run_hook()
+    if args.pr is None:
+        parser.error("the PR number is required")
     try:
-        repo = args.repo or _gh("repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner").strip()
-        signals = dataclasses.replace(collect(repo, args.pr), ship_intent=args.ship)
+        repo = args.repo or _repo()
+
+        def read() -> Signals:
+            return dataclasses.replace(collect(repo, args.pr), ship_intent=args.ship)
+
+        gave_up = False
+        if args.watch:
+            decision, signals, gave_up = watch(read)
+        else:
+            signals = read()
+            decision = classify(signals, now=datetime.now(UTC))
     except SignalsUnavailable as exc:
         message = f"ESCALATE [signals-unavailable] PR #{args.pr}\nCould not read the PR's signals ({exc}). Do not wait."
         print(
@@ -829,8 +1095,13 @@ def main(argv: list[str] | None = None) -> int:
             else message
         )
         return 2
-    decision = classify(signals, now=datetime.now(UTC))
-    print(render(decision, as_json=args.json, unpushed=unpushed_commits(signals.head_ref, signals.head_sha)))
+    text = render(decision, as_json=args.json, unpushed=unpushed_commits(signals.head_ref, signals.head_sha))
+    if args.json:
+        print(json.dumps({**json.loads(text), "watch_gave_up": gave_up}) if args.watch else text)
+    elif gave_up:
+        print(text + WATCH_GAVE_UP.format(n=decision.pr, state=decision.state))
+    else:
+        print(text + _watch_hint(decision))
     return 0
 
 

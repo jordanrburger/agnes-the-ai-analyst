@@ -2000,6 +2000,68 @@ persona/memories when the session is bound to an agent, and the chat
 profile's persona and skill when it has one) — never from the
 user's on-host workspace tree.
 
+## Durable turns
+
+`features.chat_durable_turns` (default off, Postgres only, live) makes a web
+chat turn a recorded thing instead of an in-memory one. See
+[`feature-flags.md`](feature-flags.md).
+
+- **Ownership.** `chat_owner` holds, per chat, the gateway that may run it, an
+  ownership generation that only grows, a lease, and the quiesce flag. A
+  gateway acquires ownership when it makes a session live; acquisition is
+  refused while another gateway's lease is live (`503 chat_owned_elsewhere`),
+  and every acquisition bumps the generation. The lease (`chat.durable_turn_lease_seconds`, default 120) is renewed on the
+  reaper tick and by every dispatch; finished turn records are deleted after
+  `chat.durable_turn_retention_days` (default 30) by an hourly sweep. A gateway whose renewal finds another
+  generation is fenced: it stops its session locally and every later write of
+  its is refused by the generation check.
+- **Turns.** `chat_turns` has three independent groups per delivered user
+  message. Execution (`reserved`, `delivered`, `ambiguous`, `ended`,
+  `quiesced`) advances to `ended` only at that turn's own `done`, so an answer
+  persisted before `done` leaves the turn `delivered`. The outcome
+  (`completed`, `failed`, `interrupted`, `not_answered`) is set once, in the
+  same transaction as its transcript row. Evidence (`unknown`, `unverified`,
+  `verified`) only ever rises. Sequence numbers are reserved under the
+  session's stdin lock immediately before the write, so they follow stdin
+  order. Turns that belong to an agent job keep their own bookkeeping and get
+  no row.
+- **Recovery.** A new owner (or the same gateway when it shuts down) recovers
+  turns that no longer have a live runner in three steps, holding and renewing
+  ownership throughout. Quiesce: set `quiesce_generation` and
+  `quiesce_sandbox_id`, which makes every gateway refuse dispatch. Stop: destroy
+  exactly that sandbox by id and verify (the K1 teardown, so it also covers a
+  session that was already paused and has no live handle). Recover: a separate
+  transaction authorized for the new owner, matching the old generation and
+  that sandbox, marks every non-ended turn `quiesced` with `verified` evidence,
+  writes an `interrupted` outcome plus a transcript row only for turns that
+  have no outcome, and clears the quiesce flag and the session's sandbox
+  reference. The reference is kept until the stop is verified. When the stop
+  cannot be verified the conversation answers `503 chat_turn_quiescing` and the
+  next attach starts over from the persisted sandbox id.
+- **Fencing.** Every turn write takes a shared lock on the ownership row and
+  checks owner and generation under it; dispatch extends the lease under the
+  exclusive lock, and recovery additionally needs a live lease. A renewal that
+  keeps failing past the lease fences the session. A database failure while
+  recording an outcome drops the write instead of falling back to an unfenced
+  transcript append, and a crash respawn interrupts the unfinished turn
+  through the same recovery instead of redelivering it. The session cleanup
+  (reference clearing) runs before ownership is released.
+- **kai-agent.** The provider cannot verify termination. It declares
+  `isolates_turns_on_new_handle` (proven by a test that a fresh handle never
+  yields frames of a message the previous handle started), and only then does
+  recovery proceed after an unverified stop: turns are `quiesced` with
+  `unverified` evidence and the next turn runs on a fresh handle.
+- **Shutdown.** With the switch on, a deploy does not pause a session that has
+  an unfinished turn. The quiesce flag is set first, then the runner is stopped
+  and the sandbox verified gone, and only then is the turn closed with its
+  partial output as the interrupted answer; nothing is replayed.
+  Idle sessions and sessions parked with no unfinished turn keep today's pause.
+  If the drain budget runs out first, the quiesce flag and the sandbox
+  reference stay and the next owner finishes the recovery.
+- **Reading.** `GET /api/chat/sessions/{chat_id}/status?turn_ids=a,b` returns,
+  next to the running indicator, every pending turn and the turns asked for,
+  so a page can learn how a turn it showed ended.
+
 ## Known limitations (v1)
 
 - No cloud↔local workspace sync. A user with local Claude Code and

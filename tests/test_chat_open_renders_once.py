@@ -125,6 +125,10 @@ def _run_reconcile(
     harness = f"""
     "use strict";
     let _openGeneration = 7;
+    let _submitCounter = 0;
+    let _turnInFlight = false;
+    let _localSubmitPending = false;
+    const reconcileStillValid = (s) => s.genAtStart === s.genNow && s.markAtStart === s.markNow && !s.turnInFlight && !s.submitPending;
     const reloads = [];
     const handed = [];
     const expired = [];

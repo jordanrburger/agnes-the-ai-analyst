@@ -50,7 +50,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable, Collection
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import datetime
 from typing import Any
 
 from app.resource_types import ResourceType
@@ -302,6 +302,22 @@ def visibility_from_group_ids(granted: set[str] | frozenset[str]) -> str:
     return "shared"
 
 
+def artifact_audience(resource_id: str) -> str | None:
+    try:
+        from src.repositories import artifacts_repo
+
+        row = artifacts_repo().get(resource_id) or {}
+    except Exception:
+        return None
+    if row.get("status") == "trashed":
+        return None
+    if row.get("visibility") == "instance" and row.get("instance_audience") == "everyone":
+        return "everyone"
+    if row.get("visibility") == "public":
+        return "public_link"
+    return None
+
+
 def visibility_for(resource_type: str, resource_id: str) -> str:
     """``private`` | ``shared`` | ``workspace`` for one resource.
 
@@ -325,6 +341,8 @@ def visibility_for(resource_type: str, resource_id: str) -> str:
     table (DuckDB app-state) rather than raising through a caller that has
     nothing to do with the A3 ratchet.
     """
+    if resource_type == "artifact" and artifact_audience(resource_id) == "everyone":
+        return "workspace"
     visibility = visibility_from_group_ids(current_share_group_ids(resource_type, resource_id))
     if visibility == "private" and resource_type == "artifact":
         try:
@@ -443,12 +461,16 @@ def unseen_declines(resource_type: str, resource_id: str) -> list[dict[str, Any]
     deciders = users_repo().get_info_by_ids(
         sorted({str(r["decided_by"]) for r in by_group.values() if r.get("decided_by")})
     )
+    from src.repositories import user_groups_repo
+
+    groups = user_groups_repo()
     out = []
     for gid, row in sorted(by_group.items()):
         decider = deciders.get(str(row.get("decided_by") or "")) or {}
         out.append(
             {
                 "group_id": gid,
+                "group_name": "Everyone" if gid == EVERYONE_TARGET_ID else ((groups.get(gid) or {}).get("name") or gid),
                 "decided_by_name": decider.get("name") or decider.get("email"),
                 "decided_at": row["decided_at"].isoformat() if row.get("decided_at") else None,
                 "note": row.get("note"),

@@ -1036,6 +1036,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "agent_attention",
     "notifications_list",
     "notification_mark_read",
+    "notification_mark_unread",
     # Owner-wide schedule listing — triple-surface with
     # GET /api/v1/agent-schedules + `agnes agent schedule list`.
     "agent_schedules",
@@ -1614,6 +1615,7 @@ def _share_state_dict(state: dict, available: list[dict]) -> dict:
     group_ids = state.get("group_ids") or []
     return {
         "visibility": state.get("visibility"),
+        "audience": state.get("audience"),
         "group_ids": group_ids,
         "groups": [{"id": gid, "name": names_by_id.get(gid, gid)} for gid in group_ids],
         "pending_group_ids": state.get("pending_group_ids") or [],
@@ -2034,8 +2036,8 @@ def register_foundation_tools(
 
         Fans out server-side over Collections chunks (hybrid lexical+vector),
         corporate-memory knowledge items (fulltext), table catalog cards,
-        business metrics, and the glossary — all RBAC-filtered (glossary is
-        public). Results are typed ``chunk | knowledge | table | metric | glossary | plugin``;
+        business metrics, and the glossary — all RBAC-filtered (an agent or
+        session sees only glossary terms of semantic models it can read). Results are typed ``chunk | knowledge | table | metric | glossary | plugin``;
         a ``table`` hit means structured data: pivot to SQL via the ``query``
         tool with the hit's ``table_id`` instead of reading text chunks.
         A ``metric`` hit links to /semantic-layer?tab=all_metrics; a ``glossary``
@@ -2084,7 +2086,7 @@ def register_foundation_tools(
         """Search business-term definitions (glossary), from any semantic model source.
 
         Relevance-ranked (BM25) search across term + definition, RBAC tier
-        matches knowledge_search (any authenticated user). Use this to
+        matches knowledge_search (an agent or session sees only terms of semantic models it can read). Use this to
         resolve business terminology (e.g. "what does MRR mean here?")
         before assuming a term's meaning.
 
@@ -2107,7 +2109,7 @@ def register_foundation_tools(
         """Read one business-term definition (glossary) by its id.
 
         Use the `id` a `glossary_search` hit carries. Same RBAC tier as
-        `glossary_search` (any authenticated user). Mirrors
+        `glossary_search` (an agent or session sees only terms of semantic models it can read). Mirrors
         `GET /api/glossary/{id}` and `agnes glossary show`.
 
         Args:
@@ -6906,7 +6908,7 @@ def register_foundation_tools(
         Args:
             kind:            Registered job kind (e.g. "data-refresh",
                              "marketplaces-sync", "session-collector",
-                             "corporate-memory", "jira-refresh").
+                             "jira-refresh").
             payload:         Job-specific payload dict. Defaults to empty.
             idempotency_key: Dedup key — if a queued/running job already has
                              this key, that job is returned unchanged instead
@@ -7891,6 +7893,25 @@ def register_foundation_tools(
         async with httpx.AsyncClient() as c:
             r = await c.post(
                 f"{base_url}{path}", params={"section": section} if section else None, headers=headers_fn(), timeout=30
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False, idempotent=True, title="Update Notification As Unread")
+    async def notification_mark_unread(notification_id: str) -> dict:
+        """Mark one of your notifications as unread again.
+
+        Args:
+            notification_id: The item's ``id`` from ``notifications_list``.
+
+        Returns ``{"id", "read": false}``. Mirrors
+        ``POST /api/notifications/{id}/unread`` and ``agnes notifications unread``.
+        """
+        async with httpx.AsyncClient() as c:
+            r = await c.post(
+                f"{base_url}/api/notifications/{_path_segment(notification_id)}/unread",
+                headers=headers_fn(),
+                timeout=30,
             )
             _raise_for_status_with_detail(r)
             return r.json()
@@ -10670,13 +10691,16 @@ def register_foundation_tools(
         Args:
             artifact_id: The artifact's id, share id, or reader link.
 
-        Returns ``{"visibility", "group_ids", "groups": [{"id", "name"}],
+        Returns ``{"visibility", "audience", "group_ids", "groups": [{"id", "name"}],
         "levels": {<group id>: "contribute"|"manage"}, "pending_group_ids",
         "available_groups", "users": [{"user_id", "email", "name",
         "level"}]}`` — ``contribute`` is the Commenter role, ``manage``
         the Editor role; a group or person absent from ``levels``/``users``
-        is a Reader. Mirrors ``GET /api/sharing/artifact/{id}`` and
-        ``agnes artifact share`` (no flags).
+        is a Reader. ``audience`` is ``"everyone"`` when every signed-in
+        account can open it, ``"public_link"`` when anyone with the link can
+        (not workspace access), else null. Mirrors
+        ``GET /api/sharing/artifact/{id}`` and ``agnes artifact share``
+        (no flags).
         """
         artifact_id = await _artifact_id(artifact_id)
         state = await _artifact_call("get", f"/api/sharing/artifact/{_path_segment(artifact_id)}")

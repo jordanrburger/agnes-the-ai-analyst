@@ -57,6 +57,7 @@ function DataPackageDetailRoute() {
     <DetailPage<PackageOverview>
       query={query}
       header={(overview) => ({
+        eyebrow: 'Data package',
         title: overview.package.name,
         subtitle:
           overview.package.description ||

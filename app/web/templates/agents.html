@@ -136,23 +136,15 @@
   .ag-card-side, .ag-card-attn, .ag-card-foot { position: relative; z-index: 1; pointer-events: none; }
   .ag-card-attn, .ag-card-side :is(a, button), .ag-card-foot :is(a, button), .ag-card-foot [data-tip] { pointer-events: auto; }
   .ag-card-role { font-size: 13px; color: var(--ds-text-secondary); line-height: 1.5; min-height: 39px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-  /* One fixed-height line: sharing status on the left, one real button on the
-     right. Fixed so every card's footer sits at the same height and a long
-     status can never push the button onto a second line. */
   .ag-card-foot { display: flex; flex-wrap: nowrap; align-items: center; justify-content: space-between; gap: 8px; box-sizing: border-box; height: 44px; border-top: 1px solid var(--ds-border); padding-top: 11px; margin-top: auto; }
   .ag-card-foot > :last-child { flex: 0 0 auto; margin-left: auto; }
-  /* What the agent holds (knowledge, tools, schedules): a muted line ABOVE the
-     footer divider, only when something is non-zero. It never shares a row
-     with the footer, so it cannot push it onto a second line. */
-  .ag-card-facts { position: relative; z-index: 1; pointer-events: none; }
-  .ag-facts { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; min-width: 0; }
+  .ag-facts { display: flex; flex-wrap: nowrap; align-items: center; gap: 12px; min-width: 0; overflow: hidden; padding: 4px 6px; margin: -4px -6px; }
   .ag-fact { display: inline-flex; align-items: center; gap: 4px; font-size: 12.5px; font-weight: 500; color: var(--ds-text-muted); font-variant-numeric: tabular-nums; white-space: nowrap; pointer-events: auto; }
   .ag-fact .ui-ico { width: 14px; height: 14px; color: var(--ds-text-muted); flex: 0 0 auto; }
-  .ag-fact.is-zero { opacity: 0.6; }
-  .ag-share-status { display: inline-flex; align-items: center; gap: 5px; flex: 0 0 auto; border: 0; background: none; padding: 4px 6px; margin: -4px -6px; border-radius: 6px; font: inherit; font-size: 12.5px; font-weight: 600; line-height: 1.2; white-space: nowrap; color: var(--ds-text-secondary); cursor: pointer; pointer-events: auto; }
+  .ag-share-slot { display: inline-flex; align-items: center; gap: 4px; }
+  .ag-share-status { display: inline-flex; align-items: center; gap: 12px; flex: 0 0 auto; border: 0; background: none; padding: 4px 6px; margin: -4px -6px; border-radius: 6px; font: inherit; font-size: 12.5px; font-weight: 500; line-height: 1.2; white-space: nowrap; color: var(--ds-text-muted); font-variant-numeric: tabular-nums; cursor: pointer; pointer-events: auto; }
   .ag-share-status .ui-ico { width: 14px; height: 14px; flex: 0 0 auto; }
   .ag-share-status:hover, .ag-share-status:focus-visible { background: var(--ds-surface-sunken); }
-  .ag-share-status--none { color: var(--ds-text-muted); font-weight: 500; }
   .ag-share-status--waiting { color: var(--ds-accent-warn-ink); }
   .ag-share-status--declined { color: var(--ds-accent-danger-ink); }
   .ag-card-attn { display: inline-flex; align-items: center; gap: 6px; margin-top: 6px; font-size: 12.5px; font-weight: 600; color: var(--ds-text-secondary); text-decoration: none; }
@@ -429,6 +421,7 @@
    use — one component, so Delete sits behind the same control everywhere. #}
 <script src="{{ static_url('js/components/chat_row_menu.js') }}" defer></script>
 <script src="{{ static_url('js/components/share_dialog.js') }}" defer></script>
+{{ spa_island_tags('src/islands/share-dialog/main.tsx') }}
 <script>
 (function () {
   'use strict';
@@ -773,36 +766,21 @@
     };
   }
   function agentCounts(a) {
-    /* The card's footprint: THREE FIXED SLOTS — knowledge, tools, schedules —
-       each an icon and a number, plus a fourth for planned surfaces only when
-       there is one. Fixed, so every card has the same scaffold and two cards
-       can be compared at a glance; a footer that listed only non-zero facts
-       made "4 tools" and "3 knowledge · 2 tools · 3 schedules" the same slot
-       in two shapes and left a new agent with an empty bar. Icons, so the
-       line never wraps at 280px or at "48 · 17 · 20". A zero stays visible
-       but muted: it reads as "nothing yet", never as "nothing here". The
-       slot's name is on hover and for a screen reader — the icon is the one
-       the builder section of the same name wears, which is what makes it
-       learnable in a single visit. "web chat" is gone from the line: it is
-       true of every agent there is, so on a card it said nothing. */
     var c = cardOf(a).counts;
-    var planned = plannedSurfaces(a);
     function slot(n, key, one, many) {
+      if (!n) return '';
       var label = n + ' ' + (n === 1 ? one : many);
       // `data-tip`, the shared fast tooltip (js/components/tooltip.js), never
       // `title`: the browser's own bubble arrives 600ms+ late and looks like
       // nothing else in the product, and for an icon-only slot the tooltip IS
       // the label.
-      return '<span class="ag-fact' + (n ? '' : ' is-zero') + '" data-tip="' + esc(label) + '" aria-label="' + esc(label) + '">' +
+      return '<span class="ag-fact" data-tip="' + esc(label) + '" aria-label="' + esc(label) + '">' +
         FACT_ICONS[key] + '<span class="ag-fact-n">' + n + '</span></span>';
     }
-    var out = slot(c.knowledge, 'knowledge', 'knowledge source', 'knowledge sources') +
+    return slot(c.knowledge, 'knowledge', 'knowledge source', 'knowledge sources') +
       slot(c.tools, 'tools', 'tool', 'tools') +
-      slot(c.schedules || 0, 'schedules', 'schedule', 'schedules');
-    if (planned) out += slot(planned, 'planned', 'planned surface', 'planned surfaces');
-    // Nothing yet on any slot: the card says nothing (the About page has them).
-    if (!c.knowledge && !c.tools && !(c.schedules || 0) && !planned) return '';
-    return '<span class="ag-facts">' + out + '</span>';
+      slot(c.schedules || 0, 'schedules', 'schedule', 'schedules') +
+      slot(plannedSurfaces(a), 'planned', 'planned surface', 'planned surfaces');
   }
 
   /* The agent's mark and its display name, both from the shared component
@@ -848,9 +826,9 @@
     schedules: {{ ico.icon('clock', 14) | tojson }},
     planned: {{ ico.icon('layers', 14) | tojson }},
     sharing: {{ ico.icon('users', 14) | tojson }},
-    lock: {{ ico.icon('lock', 14) | tojson }},
-    waiting: {{ ico.icon('clock', 14) | tojson }},
+    waiting: {{ ico.icon('hourglass', 14) | tojson }},
     warning: {{ ico.icon('warning', 14) | tojson }},
+    declined: {{ ico.icon('blocked', 14) | tojson }},
     chat: {{ ico.icon('chat', 14) | tojson }},
     phone: {{ ico.icon('phone', 14) | tojson }}
   };
@@ -963,30 +941,30 @@
       return '<span class="ag-share-chip ag-share-chip--' + c.tone + '">' + esc(c.label) + '</span>';
     }).join('');
   }
-  /* The card footer's sharing status: icon + one word + count, the worst state
-     winning (declined, then waiting, then shared, then "Only you"). A button
-     that opens the Share dialog; `title` and `aria-label` list the groups per
-     state. The word never truncates (`white-space: nowrap`, no shrink). */
   function sharingStatusHtml(a) {
     if (cardOf(a).ownership.kind !== 'mine') return '';
     var s = sharingSummary(a);
     if (!s) return '';
     var sh = cardOf(a).sharing;
-    var st;
-    if (s.rejected.length) st = { word: 'Declined \u00b7 ' + s.rejected.length, tone: 'declined', icon: FACT_ICONS.warning };
-    else if (s.pending.length) st = { word: 'Waiting \u00b7 ' + s.pending.length, tone: 'waiting', icon: FACT_ICONS.waiting };
-    else if (sh.visibility === 'workspace') st = { word: 'Shared \u00b7 Everyone', tone: 'shared', icon: FACT_ICONS.sharing };
-    else if (s.groups.length) st = { word: 'Shared \u00b7 ' + s.groups.length, tone: 'shared', icon: FACT_ICONS.sharing };
-    else st = { word: 'Only you', tone: 'none', icon: FACT_ICONS.lock };
+    var slots = [];
+    if (sh.visibility === 'workspace') slots.push({ n: 'Everyone', tone: 'shared', icon: FACT_ICONS.sharing });
+    else if (s.groups.length) slots.push({ n: s.groups.length, tone: 'shared', icon: FACT_ICONS.sharing });
+    if (s.pending.length) slots.push({ n: s.pending.length, tone: 'waiting', icon: FACT_ICONS.waiting });
+    if (s.rejected.length) slots.push({ n: s.rejected.length, tone: 'declined', icon: FACT_ICONS.declined });
+    if (!slots.length) return '';
     var parts = [];
-    if (s.groups.length) parts.push('Shared with ' + s.groups.join(', ') + '.');
-    else parts.push('Only you can use it.');
-    if (s.pending.length) parts.push('Waiting: ' + s.pending.join(', ') + '.');
+    if (sh.visibility === 'workspace') parts.push('Shared with everyone.');
+    else if (s.groups.length) parts.push('Shared with ' + s.groups.join(', ') + '.');
+    else parts.push('Not shared yet.');
+    if (s.pending.length) parts.push('Waiting for approval: ' + s.pending.join(', ') + '.');
     if (s.rejected.length) parts.push('Declined: ' + s.rejected.join(', ') + '.');
     var tip = parts.join(' ');
-    return '<button type="button" class="ag-share-status ag-share-status--' + st.tone + '" data-ag-share="' + esc(a.id) +
-      '" title="' + esc(tip) + '" aria-label="' + esc('Sharing: ' + tip + ' Change sharing.') + '">' +
-      st.icon + '<span>' + esc(st.word) + '</span></button>';
+    return '<button type="button" class="ag-share-status" data-ag-share="' + esc(a.id) +
+      '" data-tip="' + esc(tip) + '" aria-label="' + esc('Sharing: ' + tip + ' Change sharing.') + '">' +
+      slots.map(function (st) {
+        return '<span class="ag-share-slot ag-share-status--' + st.tone + '">' + st.icon +
+          '<span class="ag-fact-n">' + esc(String(st.n)) + '</span></span>';
+      }).join('') + '</button>';
   }
 
   function shareAgent(a, trigger) {
@@ -1189,7 +1167,7 @@
       if (canChatWith(a)) alt = '<a class="cc-btn ag-chat" href="/chat?agent=' + encodeURIComponent(a.slug) + '">' + FACT_ICONS.chat + 'Chat</a>';
       alt = callButtonHtml(a, a.mine ? a.slug : a.id) + alt;
     }
-    var facts = isRecipient(a) ? '' : agentCounts(a);
+    var facts = isRecipient(a) ? '' : sharingStatusHtml(a) + agentCounts(a);
     var name = agentName(a);
     // A draft is unfinished, and the card says so as a whole: a sunken surface
     // under the pill, so the difference reads from across the room and not
@@ -1211,9 +1189,8 @@
       (isRecipient(a) && cardOf(a).status !== 'ready'
         ? '<div class="ag-card-warnrow"><span class="ag-status ag-status--draft">Draft · may still change</span></div>' : '') +
       withheldCardLine(a) +
-      (facts ? '<div class="ag-card-facts">' + facts + '</div>' : '') +
-      ((sharingStatusHtml(a) || alt) ? '<div class="ag-card-foot">' +
-        sharingStatusHtml(a) +
+      ((facts || alt) ? '<div class="ag-card-foot">' +
+        (facts ? '<span class="ag-facts">' + facts + '</span>' : '') +
         '<span class="ag-card-acts">' + alt + '</span>' +
       '</div>' : '') +
     '</div>';
@@ -3926,10 +3903,24 @@
   }
 
   function aboutViaLineHtml(a) {
+    var o = cardOf(a).ownership || {};
     var ol = ownerLabel(a) || 'a colleague';
-    var g = viaGroupsText(a);
-    if (g) return 'Shared with you by <b>' + esc(ol) + '</b> · via <b>' + esc(g) + '</b>';
-    if (viaEveryone(a)) return 'Shared with everyone by <b>' + esc(ol) + '</b>';
+    var groups = o.via_groups || [];
+    var byOwner = groups.filter(function (v) { return v && !v.added_by; });
+    var byAdmin = groups.filter(function (v) { return v && v.added_by; });
+    function names(list) {
+      var n = list.map(function (v) { return v.name; });
+      if (n.length <= 2) return n.join(' and ');
+      return n[0] + ' +' + (n.length - 1);
+    }
+    if (byOwner.length) return 'Shared with you by <b>' + esc(ol) + '</b> · via <b>' + esc(names(byOwner)) + '</b>';
+    if (viaEveryone(a) && !o.via_everyone_added_by) return 'Shared with everyone by <b>' + esc(ol) + '</b>';
+    if (byAdmin.length) {
+      var admins = byAdmin.map(function (v) { return v.added_by; }).filter(function (n, i, all) { return all.indexOf(n) === i; });
+      return 'Shared with you via <b>' + esc(names(byAdmin)) + '</b> · added by ' +
+        (admins.length === 1 ? '<b>' + esc(admins[0]) + '</b>' : 'admins');
+    }
+    if (viaEveryone(a)) return 'Shared with everyone · added by <b>' + esc(o.via_everyone_added_by) + '</b>';
     return 'Shared with you by <b>' + esc(ol) + '</b>';
   }
 

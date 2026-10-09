@@ -111,6 +111,7 @@ __all__ = [
     "notifications_script_repo",
     "notifications_inbox_repo",
     "admin_queue_notification_state_repo",
+    "admin_queue_items_repo",
     # Telemetry
     "session_processor_state_repo",
     "observability_views_repo",
@@ -132,7 +133,6 @@ __all__ = [
     # Data packages / memory / recipes / subscriptions
     "data_packages_repo",
     "authoring_suggestions_repo",
-    "memory_mining_consent_repo",
     "memory_domain_suggestions_repo",
     "memory_domains_repo",
     "recipes_repo",
@@ -215,10 +215,13 @@ __all__ = [
     "semantic_health_mutes_repo",
     # Per-chat upload visibility (TEAG-212) — Postgres-only
     "chat_uploads_repo",
+    "chat_upload_conversions_repo",
+    "chat_turns_repo",
     # Corporate-memory detection run logs (issue #1971 Part 3) — Postgres-only
     "memory_detection_runs_repo",
     "memory_signals_repo",
     "memory_items_repo",
+    "memory_item_usage_repo",
     "improvement_proposals_repo",
     # SharePoint crawl/facts per-connection state — Postgres-only
     "sharepoint_state_repo",
@@ -550,10 +553,6 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
         DUCKDB: ("src.repositories.authoring_suggestions", "AuthoringSuggestionsRepository"),
         PG: ("src.repositories.authoring_suggestions_pg", "AuthoringSuggestionsPgRepository"),
     },
-    "memory_mining_consent": {
-        DUCKDB: ("src.repositories.memory_mining_consent", "MemoryMiningConsentRepository"),
-        PG: ("src.repositories.memory_mining_consent_pg", "MemoryMiningConsentPgRepository"),
-    },
     "recipes": {
         DUCKDB: ("src.repositories.recipes", "RecipesRepository"),
         PG: ("src.repositories.recipes_pg", "RecipesPgRepository"),
@@ -822,6 +821,12 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "chat_uploads": {
         PG: ("src.repositories.chat_uploads_pg", "ChatUploadsPgRepository"),
     },
+    "chat_upload_conversions": {
+        PG: ("src.repositories.chat_upload_conversions_pg", "ChatUploadConversionsPgRepository"),
+    },
+    "chat_turns": {
+        PG: ("src.repositories.chat_turns_pg", "ChatTurnsPgRepository"),
+    },
     # Per-assistant-turn token usage — POSTGRES-ONLY, same reasoning. Note
     # the neighbour: "usage" above is the frozen session-grain pair; this is
     # a separate, finer-grained table, not a second backend for it.
@@ -870,6 +875,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "memory_items": {
         PG: ("src.repositories.memory_items_pg", "MemoryItemsPgRepository"),
+    },
+    "memory_item_usage": {
+        PG: ("src.repositories.memory_item_usage_pg", "MemoryItemUsagePgRepository"),
     },
     "improvement_proposals": {
         PG: ("src.repositories.improvement_proposals_pg", "ImprovementProposalsPgRepository"),
@@ -976,6 +984,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "admin_queue_notification_state": {
         PG: ("src.repositories.admin_queue_notification_state_pg", "AdminQueueNotificationStatePgRepository"),
+    },
+    "admin_queue_items": {
+        PG: ("src.repositories.admin_queue_items_pg", "AdminQueueItemsPgRepository"),
     },
     "design_systems": {
         PG: ("src.repositories.design_systems_pg", "DesignSystemsPgRepository"),
@@ -1313,10 +1324,6 @@ def authoring_suggestions_repo() -> Any:
     return _build("authoring_suggestions")
 
 
-def memory_mining_consent_repo() -> Any:
-    return _build("memory_mining_consent")
-
-
 def recipes_repo() -> Any:
     return _build("recipes")
 
@@ -1607,6 +1614,14 @@ def chat_uploads_repo() -> Any:
     return _build("chat_uploads")
 
 
+def chat_turns_repo() -> Any:
+    return _build("chat_turns")
+
+
+def chat_upload_conversions_repo() -> Any:
+    return _build("chat_upload_conversions")
+
+
 # Corporate-memory detection run logs (issue #1971 Part 3) — POSTGRES-ONLY.
 # Raises RequiresPostgresBackend on a DuckDB-backed instance; callers write
 # through src.memory_detection_logging.record_detection_run, which catches
@@ -1622,6 +1637,10 @@ def memory_signals_repo() -> Any:
 
 def memory_items_repo() -> Any:
     return _build("memory_items")
+
+
+def memory_item_usage_repo() -> Any:
+    return _build("memory_item_usage")
 
 
 def improvement_proposals_repo() -> Any:
@@ -1765,6 +1784,11 @@ def notifications_inbox_repo() -> Any:
 def admin_queue_notification_state_repo() -> Any:
     """Last announced count per admin queue (PG-only)."""
     return _build("admin_queue_notification_state")
+
+
+def admin_queue_items_repo() -> Any:
+    """Read-only view of the items waiting in each admin decision queue (PG-only)."""
+    return _build("admin_queue_items")
 
 
 def artifact_comments_repo() -> Any:

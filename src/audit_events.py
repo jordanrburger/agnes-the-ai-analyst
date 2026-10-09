@@ -259,6 +259,18 @@ CATALOG: dict[str, AuditEvent] = {
     "notification.read_all": AuditEvent(
         "notification.read_all", "mutation", "A user marked every notification in their own inbox as read."
     ),
+    "notification.seen": AuditEvent(
+        "notification.seen", "mutation", "A user recorded that they looked at their own Inbox."
+    ),
+    "notification.unread": AuditEvent(
+        "notification.unread", "mutation", "A user marked one of their own inbox notifications as unread."
+    ),
+    "notification.delete": AuditEvent(
+        "notification.delete", "mutation", "A user deleted one of their own inbox notifications."
+    ),
+    "notification.delete_read": AuditEvent(
+        "notification.delete_read", "mutation", "A user deleted every read update in their own inbox."
+    ),
     "analytics.migrate": AuditEvent("analytics.migrate", "mutation", "The analytics DuckDB schema was migrated."),
     "authoring_suggestion.approved": AuditEvent(
         "authoring_suggestion.approved", "mutation", "A semantic-layer authoring suggestion was approved."
@@ -279,6 +291,8 @@ CATALOG: dict[str, AuditEvent] = {
     ),
     "chat.question_answer": AuditEvent("chat.question_answer", "mutation", "A chat Q&A turn completed."),
     "chat.secrets.update": AuditEvent("chat.secrets.update", "mutation", "A chat sandbox's secrets were updated."),
+    "ai.key.update": AuditEvent("ai.key.update", "mutation", "The AI key saved from the admin page was set or removed."),
+    "ai.key.read": AuditEvent("ai.key.read", "read", "Whether an AI key is saved from the admin page was read."),
     "chat.session_killed": AuditEvent("chat.session_killed", "mutation", "A chat session was force-killed."),
     "chat.tool_call": AuditEvent("chat.tool_call", "mutation", "A chat sandbox tool call ran."),
     "co_session_fork": AuditEvent("co_session_fork", "mutation", "A co-presence chat session was forked."),
@@ -853,6 +867,11 @@ CATALOG: dict[str, AuditEvent] = {
         "slack.message", "read", "The Slack bot accepted an inbound DM or channel mention from a bound user."
     ),
     "slack.command": AuditEvent("slack.command", "mutation", "A Slack slash command was dispatched."),
+    "chat_upload.pdf_conversion": AuditEvent(
+        "chat_upload.pdf_conversion",
+        "mutation",
+        "A chat upload that could not be read was converted to PDF, or the conversion was refused or failed.",
+    ),
     "chat.session.create": AuditEvent("chat.session.create", "mutation", "A chat session was created."),
     "chat.session.open_in_full_chat": AuditEvent(
         "chat.session.open_in_full_chat",
@@ -1138,6 +1157,11 @@ CATALOG: dict[str, AuditEvent] = {
     ),
     "chat.secrets.test": AuditEvent(
         "chat.secrets.test", "read", "An admin tested the configured chat-engine secrets' connectivity."
+    ),
+    "connection.test": AuditEvent(
+        "connection.test",
+        "mutation",
+        "The server config page reported the result of a connection test an admin ran (a key or an address).",
     ),
     "chat.session.tail_ticket_issue": AuditEvent(
         "chat.session.tail_ticket_issue",
@@ -1951,6 +1975,12 @@ CATALOG: dict[str, AuditEvent] = {
         "A hosted data app's data identity (owner|viewer — whose grants it "
         "reads data with) was changed by its owner or an Admin; params carry "
         "from/to and whether the container was redeployed.",
+    ),
+    "data_app.broad_share_risk_on_policy": AuditEvent(
+        "data_app.broad_share_risk_on_policy",
+        "mutation",
+        "An admin set or changed a table access policy while a shared data app in owner data identity "
+        "declares a package containing that table; params carry the table id, package ids and group ids.",
     ),
     "data_app.set_data_package_ids": AuditEvent(
         "data_app.set_data_package_ids",

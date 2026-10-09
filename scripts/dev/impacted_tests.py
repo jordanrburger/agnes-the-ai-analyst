@@ -74,6 +74,40 @@ MAX_FILES_PER_TOKEN = 40
 # count because 40 database-building files cost more than 200 parser ones.
 MAX_SELECTED_TIME_SHARE = 0.25
 
+ALWAYS_RUN = (
+    "tests/test_changelog_integrity.py",
+    "tests/test_document_links.py",
+    "tests/test_verify_syncmap.py",
+)
+REPO_WIDE_GATES = (
+    "tests/test_openapi_snapshot.py",
+    "tests/test_api_design_rules.py",
+    "tests/test_api_response_typing_ratchet.py",
+    "tests/test_exhaustiveness_gate.py",
+    "tests/db_pg/test_get_status_parity_sweep.py",
+    "tests/db_pg/test_mutation_status_parity_sweep.py",
+)
+SMOKE_TESTS = (
+    "tests/test_main_startup_warmup.py",
+    "tests/test_fixtures_smoke.py",
+    "tests/test_smoke_scripts_hit_real_routes.py",
+    "tests/test_api_docs_coverage.py",
+    "tests/test_cli.py",
+    "tests/test_cli_help_panels.py",
+    "tests/test_cli_api_parity.py",
+    "tests/test_mcp_tool_parity.py",
+    "tests/test_audit_catalog.py",
+    "tests/test_audit_route_posture.py",
+    "tests/test_audit_read_posture.py",
+    "tests/test_repository_registry.py",
+    "tests/test_repository_registry_pg_first_ratchet.py",
+    "tests/test_backend_split_guard.py",
+    "tests/test_db_schema_version_frozen.py",
+    "tests/test_switches.py",
+    "tests/test_contributing_sync_map.py",
+    "tests/test_workflow_action_pins.py",
+)
+
 _TEST_FILE = re.compile(r"(^|/)(test_[^/]+|[^/]+_test)\.py$")
 
 TREE_TESTS = {
@@ -213,7 +247,18 @@ def tree_tests(repo: Path, path: str) -> set[str]:
 
 def select(repo: Path, base: str) -> tuple[list[str], str]:
     """Return ``(paths, reason)`` for the diff of ``base``..working tree."""
-    return select_for_paths(repo, changed_paths(repo, base))
+    paths, reason = select_for_paths(repo, changed_paths(repo, base))
+    if paths or paths is TOO_BROAD:
+        return paths, reason
+    return repo_wide_gates(repo), f"{reason}; running the repo-wide gates instead"
+
+
+def repo_wide_gates(repo: Path) -> list[str]:
+    return [path for path in (*ALWAYS_RUN, *REPO_WIDE_GATES) if (repo / path).is_file()]
+
+
+def smoke_tests(repo: Path) -> list[str]:
+    return [*repo_wide_gates(repo), *(path for path in SMOKE_TESTS if (repo / path).is_file())]
 
 
 def select_for_paths(repo: Path, changed: list[str]) -> tuple[list[str], str]:
@@ -243,8 +288,7 @@ def select_for_paths(repo: Path, changed: list[str]) -> tuple[list[str], str]:
         return (
             [],
             f"no test file names any of the {len(changed)} changed paths — "
-            "either the change is untested or its tests reach it indirectly; "
-            "run the test files you changed and let CI cover the rest",
+            "either the change is untested or its tests reach it indirectly",
         )
 
     share = recorded_time_share(repo, selected)

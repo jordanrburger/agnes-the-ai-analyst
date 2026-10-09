@@ -90,7 +90,7 @@ active.
    - Status: `--ds-accent-{info,warn,success,danger}-{bg,ink,line}`.
 5. **Shape contrast is meaningful.** Every labelled button — primary,
    secondary, ghost, toolbar CTA, detail-header CTA — wears
-   `--ds-radius-btn` (9px), the same radius as the toolbar controls and
+   `--ds-radius-btn` (12px), the same radius as the toolbar controls and
    inputs it stands beside. Pill radius (`--ds-radius-pill`) is the
    BADGE language: category tags, status chips, counters, avatars, dots,
    and circular icon-only buttons. Never on a labelled button, never on

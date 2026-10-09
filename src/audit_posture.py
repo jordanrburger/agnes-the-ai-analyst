@@ -89,7 +89,6 @@ POSTURE: dict[str, str] = {
     "POST /api/admin/upgrade-freeze": "upgrade_freeze.set",
     "DELETE /api/admin/upgrade-freeze": "upgrade_freeze.lift",
     "POST /api/admin/run-blocked-purge": "run_blocked_purge",
-    "POST /api/admin/run-corporate-memory": "run_corporate_memory",
     "POST /api/admin/run-jira-consistency-check": "run_jira_consistency_check",
     "POST /api/admin/run-jira-sla-poll": "run_jira_sla_poll",
     "POST /api/admin/run-knowledge-digests": "run_knowledge_digests",
@@ -100,16 +99,20 @@ POSTURE: dict[str, str] = {
     "POST /api/admin/run-session-collector": "run_session_collector",
     "POST /api/admin/run-session-processor": "run_session_processor:dynamic",
     "POST /api/admin/server-config": "instance_config.update",
+    "POST /api/admin/server-config/connection-tests": "connection.test",
     "POST /api/admin/store/submissions/{submission_id}/override": "store.submission.overridden",
     "POST /api/admin/store/submissions/{submission_id}/rescan": "store.submission.rescan",
     "POST /api/admin/store/submissions/{submission_id}/retry": "store.submission.retry",
     "PUT /api/admin/registry/{table_id}": "update_table",
+    "PUT /api/admin/ai/key": "ai.key.update",
+    "DELETE /api/admin/ai/key": "ai.key.update",
     # -- app.api.admin_analytics -----------------------------------------------
     "POST /api/admin/analytics/migrate": "analytics.migrate",
     # -- app.api.admin_bigquery_test -------------------------------------------
     "POST /api/admin/bigquery/test-connection": "data_source.bigquery_connection_test",
     # -- app.api.admin_chat ----------------------------------------------------
     "DELETE /admin/chat/{chat_id}": "chat.session.admin_kill",
+    "DELETE /admin/chat/secrets/anthropic_api_key": "chat.secrets.update",
     "POST /admin/chat/secrets": "chat.secrets.update",
     "POST /admin/chat/secrets/test": "chat.secrets.test",
     "POST /admin/chat/{chat_id}/tail-ticket": "chat.session.tail_ticket_issue",
@@ -437,7 +440,11 @@ POSTURE: dict[str, str] = {
     "DELETE /api/v1/agents/{agent_id}": "agent.delete",
     "POST /api/v1/agents/{agent_id}/memories": "agent.memory.create",
     "POST /api/notifications/read-all": "notification.read_all",
+    "POST /api/notifications/seen": "notification.seen",
     "POST /api/notifications/{notification_id}/read": "notification.read",
+    "POST /api/notifications/{notification_id}/unread": "notification.unread",
+    "DELETE /api/notifications/{notification_id}": "notification.delete",
+    "DELETE /api/notifications": "notification.delete_read",
     "DELETE /api/v1/agents/{agent_id}/memories/{memory_id}": "agent.memory.delete",
     "PATCH /api/v1/agents/{agent_id}/memories/{memory_id}": "agent.memory.dynamic",
     "POST /api/v1/agents": "agent.create",
@@ -681,13 +688,6 @@ POSTURE: dict[str, str] = {
     "POST /api/memory/admin/bulk-update": "corporate_memory.dynamic",
     "POST /api/memory/admin/contradictions": "corporate_memory.contradiction_create",
     "POST /api/memory/admin/contradictions/{contradiction_id}/resolve": "corporate_memory.dynamic",
-    # A dry-run diagnostic that writes nothing to knowledge_items by design
-    # (issue #1971 Part 4) — the canonical "noise" exemption example in this
-    # module's own docstring above. It DOES try to record an observability
-    # row (memory_detection_runs, dry_run=True), but that write goes through
-    # src.memory_detection_logging.record_detection_run, which is best-effort
-    # and never the reason this call succeeds or fails.
-    "POST /api/memory/admin/detection-dry-run": "exempt:noise",
     "POST /api/memory/admin/duplicate-candidates/resolve": "corporate_memory.dynamic",
     "POST /api/memory/admin/edit": "corporate_memory.dynamic",
     "POST /api/memory/admin/mandate": "memory_item.set_required",
@@ -710,9 +710,6 @@ POSTURE: dict[str, str] = {
     "POST /api/admin/memory-domains/{domain_id}/items": "memory_domain.add_item",
     "POST /api/admin/memory-domains/{domain_id}/restore": "memory_domain.restore",
     "PUT /api/admin/memory-domains/{domain_id}": "memory_domain.update",
-    # -- app.api.memory_mining -------------------------------------------------
-    "POST /api/admin/memory-mining/run": "memory_mining.run",
-    "POST /api/studio/memory-mining/consent": "memory_mining.consent_set",
     # -- app.api.metadata ------------------------------------------------------
     "POST /api/admin/metadata/{table_id}": "table_metadata.save",
     "POST /api/admin/metadata/{table_id}/push": "table_metadata.push",
@@ -1172,6 +1169,10 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/registry/{table_id}/policy/revisions": "access_policy.revisions_view",
     "GET /api/admin/server-config": "server_config.read",
     "GET /api/admin/server-config/overlay": "server_config.read",
+    "GET /api/admin/server-config/connection-tests": "server_config.read",
+    "GET /api/admin/server-config/history": "server_config.read",
+    "GET /api/admin/server-config/overview": "server_config.read",
+    "GET /api/admin/server-config/settings": "server_config.read",
     # Same fold the /admin/data-sources template inlines at render time, for
     # the page's own repaint — no data content, secrets, or other users' data.
     "GET /api/admin/source-pipelines": "exempt:ui_support",
@@ -1329,6 +1330,7 @@ READ_POSTURE: dict[str, str] = {
     # `split-plan` above; same disclosure class (folder counts, never
     # document content).
     "GET /api/admin/sharepoint/connections/{connection_id}/shard-plan": "sharepoint_connection.shard_plan_read",
+    "GET /api/admin/ai/key": "ai.key.read",
     # -- app.api.admin_slack_secrets --
     "GET /api/admin/slack-secrets": "slack.secret.read",
     "GET /api/admin/wallet/secrets": "wallet.secrets.read",
@@ -1785,8 +1787,6 @@ READ_POSTURE: dict[str, str] = {
     # -- app.api.memory_domains --
     "GET /api/admin/memory-domains": "exempt:ui_support",
     "GET /api/admin/memory-domains/{domain_id}": "exempt:ui_support",
-    # -- app.api.memory_mining --
-    "GET /api/studio/memory-mining/consent": "exempt:self",
     # -- app.api.metadata --
     "GET /api/admin/metadata/{table_id}": "exempt:ui_support",
     # -- app.api.metrics --
@@ -2008,6 +2008,9 @@ READ_POSTURE: dict[str, str] = {
     "GET /admin/semantic-layer": "exempt:ui_support",
     "GET /admin/semantic-sources": "exempt:ui_support",
     "GET /admin/server-config": "exempt:ui_support",
+    "GET /admin/server-config/classic": "exempt:ui_support",
+    "GET /admin/server-config/history": "exempt:ui_support",
+    "GET /admin/server-config/{area}": "exempt:ui_support",
     "GET /admin/session-analysis": "exempt:ui_support",
     "GET /admin/sessions": "exempt:ui_support",
     "GET /admin/sessions/{username}/{session_file}": "exempt:ui_support",
@@ -2016,6 +2019,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /admin/store/submissions": "exempt:ui_support",
     "GET /_legacy/admin/store/submissions": "exempt:ui_support",
     "GET /_legacy/admin/mcp-sources/{source_id}": "exempt:ui_support",
+    "GET /_legacy/admin/users": "exempt:ui_support",
     "GET /admin/store/submissions/{submission_id}": "exempt:ui_support",
     "GET /admin/studio": "exempt:ui_support",
     "GET /admin/studio/suggestions": "exempt:ui_support",
@@ -2120,8 +2124,8 @@ READ_POSTURE: dict[str, str] = {
     "GET /me/issues": "exempt:ui_support",
     "GET /me/artifact-watches": "exempt:ui_support",
     "GET /me/mcp": "exempt:ui_support",
-    "GET /me/memory-mining": "exempt:ui_support",
     "GET /me/memories": "exempt:ui_support",
+    "GET /inbox": "exempt:ui_support",
     "GET /notifications": "exempt:ui_support",
     "GET /me/profile": "exempt:ui_support",
     "GET /me/stats": "exempt:ui_support",
@@ -2133,6 +2137,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /memory/d/{slug}": "exempt:ui_support",
     "GET /news": "exempt:ui_support",
     "GET /privacy": "exempt:ui_support",
+    "GET /_legacy/privacy": "exempt:ui_support",
     "GET /profile/sessions": "exempt:ui_support",
     "GET /profile/sessions/{filename}": "session_download",
     "GET /semantic-layer": "exempt:ui_support",
@@ -2507,7 +2512,6 @@ JOB_POSTURE: dict[str, str] = {
     "data-refresh": "job.run",
     "marketplaces-sync": "job.run",
     "session-collector": "job.run",
-    "corporate-memory": "job.run",
     "corporate-memory-improve": "job.run",
     "jira-refresh": "job.run",
     "jira-org-refresh": "job.run",
@@ -2538,13 +2542,8 @@ JOB_POSTURE: dict[str, str] = {
     # already writes is the only one, so there is nothing more specific to
     # name (see "Supplements" above).
     "session-facets": "job.run",
+    "chat-upload-pdf-convert": "chat_upload.pdf_conversion",
     "client-session-projection": "job.run",
-    # next-action-mining (spec 2026-09-16 §3) proposes pending knowledge
-    # items through the repository factory and writes no `log_safe` row of
-    # its own -- the generic `job.run` row `dispatch_job` writes is the only
-    # one, so there is nothing more specific to name (same reasoning as
-    # `corporate-memory` and `session-facets` above).
-    "next-action-mining": "job.run",
     # Conversation-topic clustering (design 2026-09-16, Task 8), both halves
     # -- same posture as session-facets directly above: neither
     # `run_assign` nor `run_fit` (app/worker/kinds_session_topics.py) writes
@@ -2818,6 +2817,7 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "agent_attention": "exempt:self",
     "notifications_list": "exempt:self",
     "notification_mark_read": "notification.read",
+    "notification_mark_unread": "notification.unread",
     # The caller's own schedules across their own agents — a read of their
     # own stack, like the runs tools beside it.
     "agent_schedules": "exempt:self",

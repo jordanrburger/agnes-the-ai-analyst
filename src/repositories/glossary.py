@@ -66,8 +66,10 @@ class GlossaryRepository:
         result = self.conn.execute("SELECT * FROM glossary_terms WHERE id = ?", [glossary_id]).fetchone()
         return self._row_to_dict(result)
 
-    def list(self, limit: int = 100) -> List[Dict[str, Any]]:
-        rows = self.conn.execute("SELECT * FROM glossary_terms ORDER BY term LIMIT ?", [limit]).fetchall()
+    def list(self, limit: int = 100, offset: int = 0) -> List[Dict[str, Any]]:
+        rows = self.conn.execute(
+            "SELECT * FROM glossary_terms ORDER BY term, id LIMIT ? OFFSET ?", [limit, offset]
+        ).fetchall()
         return self._rows_to_dicts(rows)
 
     def find_by_term(self, term: str) -> Optional[Dict[str, Any]]:
@@ -81,7 +83,7 @@ class GlossaryRepository:
         self.conn.execute("DELETE FROM glossary_terms WHERE id = ?", [glossary_id])
         return True
 
-    def search(self, query: str, limit: int = 20) -> List[Dict[str, Any]]:
+    def search(self, query: str, limit: int = 20, offset: int = 0) -> List[Dict[str, Any]]:
         """Relevance-ranked search across term + definition. Uses DuckDB FTS
         BM25 when the extension/index is available; falls back to a
         non-ranked ILIKE query (ORDER BY term) otherwise — same degradation
@@ -91,19 +93,19 @@ class GlossaryRepository:
         pattern = f"%{query}%"
         ilike_sql = (
             "SELECT *, NULL AS bm25_score FROM glossary_terms "
-            "WHERE (term ILIKE ? OR definition ILIKE ?) ORDER BY term LIMIT ?"
+            "WHERE (term ILIKE ? OR definition ILIKE ?) ORDER BY term, id LIMIT ? OFFSET ?"
         )
-        ilike_params = [pattern, pattern, limit]
+        ilike_params = [pattern, pattern, limit, offset]
 
         if ensure_fts_loaded(self.conn):
             fts_sql = (
                 "SELECT *, fts_main_glossary_terms.match_bm25(id, ?) AS bm25_score "
                 "FROM glossary_terms "
                 "WHERE fts_main_glossary_terms.match_bm25(id, ?) IS NOT NULL "
-                "ORDER BY bm25_score DESC, term LIMIT ?"
+                "ORDER BY bm25_score DESC, term, id LIMIT ? OFFSET ?"
             )
             try:
-                rows = self.conn.execute(fts_sql, [query, query, limit]).fetchall()
+                rows = self.conn.execute(fts_sql, [query, query, limit, offset]).fetchall()
                 return self._rows_to_dicts(rows)
             except duckdb.Error as e:
                 import logging

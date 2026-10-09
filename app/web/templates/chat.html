@@ -37,6 +37,7 @@
   {% if voice_presence is defined and voice_presence %}
   <link rel="stylesheet" href="{{ static_url('css/voice_call.css') }}" />
   <script src="{{ static_url('js/voice_call.js') }}"></script>
+  <script type="application/json" id="ag-voice-config">{{ {'available': voice_state.available if voice_state is defined and voice_state else false, 'ready': voice_state.ready if voice_state is defined and voice_state else false, 'worklet_url': static_url('js/voice_worklet.js')} | tojson }}</script>
   {% endif %}
   <script src="{{ static_url('vendor/marked.min.js') }}"></script>
   {# The one markdown sanitizer (AgnesMarkdown) — classic, after marked and
@@ -773,6 +774,9 @@
          thread badge is withheld for the default agent: that is the plain
          chat, and badging the ordinary case is how a badge stops being read. #}
       <div class="cloud-chat-form-actions">
+        {% if voice_presence is defined and voice_presence %}
+        <button type="button" id="chat-call-btn" class="cloud-chat-call-btn" aria-label="Call" hidden>{{ ico.icon('phone', 18) }}</button>
+        {% endif %}
         <button type="button" id="cancel-btn"
                 class="btn btn-danger cloud-chat-stop-btn" hidden>Stop</button>
         {# Circular send button matching the /ask composer (paper pill +
@@ -1231,11 +1235,12 @@
      TEAG-215 follow-up). Runs before chat.js's module import graph, which is
      what matters: a module script always defers to after parsing, same as
      `defer`, so document order here is enough. #}
-  <script>window.AGNES_BRAND_SHORT = {{ (instance_brand_short or 'Agnes') | tojson }};</script>
+  <script>window.AGNES_BRAND_SHORT = {{ (instance_brand_short or 'Agnes') | tojson }}; window.AGNES_ARTIFACT_PUBLIC_LINKS = {{ (artifact_public_links is not false) | tojson }};</script>
   {# window.GroundedSelection — a user row copied from an artifact companion
      carries the server's grounded selection block; chat.js shows it as the
      quote chip + the question. Classic script, defined before the module. #}
   <script src="{{ static_url('js/grounded_selection.js') }}"></script>
+  <script src="{{ static_url('js/chat_conversion_badge.js') }}"></script>
   <script src="{{ static_url('js/chat_artifact_picker.js') }}"></script>
   <script src="{{ static_url('js/artifact_selection_panel.js') }}"></script>
   <script src="{{ static_url('js/artifact_dock.js') }}"></script>

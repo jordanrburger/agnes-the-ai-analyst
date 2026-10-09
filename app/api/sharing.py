@@ -66,6 +66,7 @@ from app.auth.dependencies import get_current_user
 from app.services.journey import mark_journey
 from app.services.library_sharing import (
     SHAREABLE_TYPES,
+    artifact_audience,
     current_share_group_ids,
     is_shareable,
     mark_declines_seen,
@@ -285,6 +286,7 @@ class ShareUserOut(BaseModel):
 
 class DeclinedShareOut(BaseModel):
     group_id: str
+    group_name: str | None = Field(default=None, description="Display name; `Everyone` for the workspace.")
     decided_by_name: str | None = None
     decided_at: str | None = None
     note: str | None = None
@@ -314,6 +316,10 @@ class ShareStateResponse(BaseModel):
     resource_id: str
     visibility: str = Field(description="private | shared | workspace")
     group_ids: list[str] = Field(default_factory=list)
+    audience: str | None = Field(
+        default=None,
+        description="Artifacts only: everyone (every signed-in account) | public_link | null (grants only)",
+    )
     # Track C6: groups an owner requested but that await admin approval —
     # always empty for resource types outside the approval-gated set
     # (currently only `agent`). A group here is NOT in `group_ids` yet.
@@ -418,9 +424,6 @@ async def list_share_targets(user: dict = Depends(get_current_user)):
 
 
 def _locked_groups(resource_type: str, group_ids: set[str], user: dict) -> list[dict[str, str]] | None:
-    """Granted groups the caller cannot share into, with their names (agents)."""
-    if resource_type != "agent":
-        return None
     from src.repositories import user_groups_repo
 
     outside = group_ids - shareable_group_ids(user["id"], is_admin=is_user_admin(user["id"]))
@@ -446,6 +449,7 @@ async def get_share_state(
         "resource_id": resource_id,
         "visibility": visibility_for(resource_type, resource_id),
         "group_ids": sorted(granted),
+        "audience": artifact_audience(resource_id) if resource_type == "artifact" else None,
         "pending_group_ids": sorted(pending_share_group_ids(resource_type, resource_id)),
         "levels": _artifact_levels(resource_id) if resource_type == "artifact" else None,
         "users": _share_users(resource_id) if resource_type == "artifact" else None,
@@ -476,6 +480,10 @@ async def mark_share_declines_seen(
         until=payload.until if payload else None,
         group_id=payload.group_id if payload else None,
     )
+    if count and resource_type == "agent":
+        from app.services.agent_share_notify import sync_owner_declines
+
+        sync_owner_declines(resource_id)
     if count:
         log_safe(
             user_id=user["id"],
@@ -1045,6 +1053,12 @@ def _emit_share_telemetry(
         logger.warning("sharing: usage telemetry failed for %s", resource_id, exc_info=True)
 
 
+def _reconcile_access_request_notices(artifact_id: str) -> None:
+    from src.artifacts.access_requests import reconcile_open_notices
+
+    reconcile_open_notices(artifact_id=artifact_id)
+
+
 def _after_share_commit(resource_id: str, diff: GrantDiff | None, sharer: dict, background: BackgroundTasks) -> None:
     """Post-commit hook for an artifact share: the ONE place that acts on
     the committed direct-grant diff (telling a person they were given access,
@@ -1202,6 +1216,10 @@ async def put_share_state(
                 logger.exception("sharing: could not release deferred review for %s", resource_id)
     if result["queued_group_ids"]:
         response.status_code = 202
+    if resource_type == "agent":
+        from app.services.agent_share_notify import sync_owner_declines
+
+        sync_owner_declines(resource_id)
     levels = _artifact_levels(resource_id) if resource_type == "artifact" else None
     users = _share_users(resource_id) if resource_type == "artifact" else None
     if resource_type == "artifact":
@@ -1222,6 +1240,7 @@ async def put_share_state(
                 "removed_user_ids": sorted(uid for uid, _level in (diff.removed if diff else [])),
             },
         )
+        _reconcile_access_request_notices(resource_id)
         _after_share_commit(resource_id, diff, user, background)
         _emit_share_telemetry(resource_id, result, users, diff, user)
     return {
@@ -1229,6 +1248,7 @@ async def put_share_state(
         "resource_id": resource_id,
         "visibility": result["visibility"],
         "group_ids": result["group_ids"],
+        "audience": artifact_audience(resource_id) if resource_type == "artifact" else None,
         "pending_group_ids": result["pending_group_ids"],
         "levels": levels,
         "users": users,

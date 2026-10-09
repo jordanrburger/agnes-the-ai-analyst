@@ -6,6 +6,8 @@ import {
   groupsUpdate,
   levelItems,
   reachCalls,
+  reachHelp,
+  reachItems,
   reachOf,
   rolesNote,
   readerAccessText,
@@ -13,6 +15,7 @@ import {
   shareUpdate,
 } from './ArtifactSharing'
 import { quoteOf } from './ArtifactDrawer'
+import { accessHint, accessShort, publicLinksOn } from './columns'
 import { isValidTag, normalizeTag, pickerTags } from './TagsField'
 import { DEFAULT_DISPLAY, groupRows, parseDisplay } from './Display'
 import { hasViewChanges, sameDisplay, sameSearch, viewSearch } from './Views'
@@ -24,7 +27,7 @@ function row(extra: Partial<ArtifactRowData>): ArtifactRowData {
     title: 'Plan',
     owner_user_id: 'u-owner',
     owner_name: 'Grace Hopper',
-    capabilities: { edit: false, share: false, ask_agnes: false },
+    capabilities: { edit: false, share: false, ask_agnes: false, public_links: true },
     ...extra,
   } as ArtifactRowData
 }
@@ -90,7 +93,7 @@ describe('sharing', () => {
       readerAccessText(
         row({
           via_group_ids: ['g-eng'],
-          capabilities: { edit: true, share: false, ask_agnes: false },
+          capabilities: { edit: true, share: false, ask_agnes: false, public_links: true },
         }),
         'u-me',
         names,
@@ -280,5 +283,53 @@ describe('stored settings', () => {
       group: 'owner',
       hidden: ['tags'],
     })
+  })
+})
+
+describe('public links turned off on the instance', () => {
+  const off = { edit: true, share: true, ask_agnes: false, public_links: false }
+  const publicRow = row({ visibility: 'public', access_label: 'only_owner', capabilities: off })
+
+  it('labels a stored public row by its grants and explains why', () => {
+    expect(publicLinksOn(publicRow)).toBe(false)
+    expect(accessShort(publicRow)).toBe('Private')
+    expect(
+      accessShort(row({ visibility: 'public', access_label: 'selected', capabilities: off })),
+    ).toBe('Selected')
+    expect(accessHint(publicRow, 'u-me')).toContain('Public links are turned off')
+  })
+
+  it('describes the grants in the hint of a stored public row', () => {
+    const ownerOnly = accessHint(publicRow, 'u-me')
+    expect(ownerOnly).toContain('Public links are turned off')
+    expect(ownerOnly).not.toContain('people and groups')
+    const everyone = accessHint(
+      row({ visibility: 'public', access_label: 'everyone', capabilities: off }),
+      'u-me',
+    )
+    expect(everyone).toContain('Everyone signed in can open it')
+    const selected = accessHint(
+      row({ visibility: 'public', access_label: 'selected', capabilities: off }),
+      'u-me',
+    )
+    expect(selected).toContain('people and groups it is shared with')
+  })
+
+  it('keeps the public label while public links are on', () => {
+    const on = row({ visibility: 'public', access_label: 'public' })
+    expect(publicLinksOn(on)).toBe(true)
+    expect(accessShort(on)).toBe('Public link')
+  })
+
+  it('offers no public choice and explains the stored one', () => {
+    expect(reachItems(false).map((item) => item.value)).toEqual(['shared', 'everyone'])
+    expect(reachItems(true).map((item) => item.value)).toContain('public')
+    expect(reachHelp('public', false)).toContain('turned off')
+    expect(reachHelp('public', true)).toContain('without signing in')
+  })
+
+  it('does not claim everyone signed in can open a stored public artifact', () => {
+    expect(rolesNote('public', true, false)).toBeNull()
+    expect(readerAccessText(publicRow, 'u-me', []).access).not.toContain('everyone signed in')
   })
 })

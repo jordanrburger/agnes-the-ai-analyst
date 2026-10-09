@@ -10,7 +10,16 @@ import {
 import { initChatDashboard, showSuggestionFailure, updateDashboardSuggestions } from "./chat_dashboard.js";
 import { applyInlineIcons, iconEl } from "./chat_icons.js";
 import { loadFoldCommentPrefill } from "./chat_fold_comment.js";
-import { TURN_COPY, assistantIdFromFingerprint, createTurnStatusWatcher } from "./chat_turn_status.js";
+import {
+  QUIESCE_COPY,
+  TURN_COPY,
+  TURN_OUTCOME_COPY,
+  assistantIdFromFingerprint,
+  createTurnStatusWatcher,
+  quiesceRetryDelay,
+  reconcileStillValid,
+  turnStateReconcileAction,
+} from "./chat_turn_status.js";
 import {
   chatErrorCopy,
   chatErrorTone,
@@ -551,6 +560,7 @@ function _clearPendingAgent() {
   _pendingAgentPicked = false;
   _pendingMemoryOff = false;
   _memoryAdoptedFor = null;
+  if (typeof _syncCallButton === "function") _syncCallButton();
 }
 
 const _userMemoryOn = !!(document.body && document.body.dataset && document.body.dataset.userMemory === "1");
@@ -1066,7 +1076,9 @@ function handleExpiredSession(err) {
     setStatus(
       err.code === "view_as_read_only"
         ? SAY.viewAsReadOnly
-        : "You do not have access to chat — ask an administrator to grant it.",
+        : err.code === "agent_owner_deactivated"
+          ? "This agent is paused: its owner's account is deactivated."
+          : "You do not have access to chat — ask an administrator to grant it.",
       "error",
     );
     return true;
@@ -1145,7 +1157,7 @@ function _scheduleWsReconnect(chatId) {
       // when THEY asked to open the conversation, not for a recovery they
       // never saw start. A server coming back up usually refuses the first
       // ticket and serves the second.
-      const t = await api(`/api/chat/sessions/${chatId}/ticket`, { method: "POST" });
+      const t = await api(`/api/chat/sessions/${chatId}/ticket`, { method: "POST", headers: { "X-Turn-Ids": _turnWatcher.trackedIds(chatId).join(",") } });
       if (gen !== _wsReconnectGen) return;
       if (currentChatId !== chatId) return;
       // The watermark is dropped by `openSession` itself now, for every caller
@@ -5342,6 +5354,37 @@ function _agentLabel(a) {
   return a.name || "Untitled agent";
 }
 
+function _callableAgent() {
+  if (_boundDiscussMeta()) return null;
+  const agent = _selectedAgent();
+  if (!agent || !agent.voice_enabled || !agent.slug) return null;
+  const voice = window.AgnesVoiceCall;
+  return voice && voice.available() ? agent : null;
+}
+
+function _syncCallButton() {
+  const btn = $("chat-call-btn");
+  if (!btn) return;
+  if (!btn.dataset.bound) {
+    btn.dataset.bound = "1";
+    btn.addEventListener("click", () => {
+      const key = btn.getAttribute("data-ag-call");
+      if (key && window.AgnesVoiceCall) window.AgnesVoiceCall.start(key, btn.getAttribute("data-ag-call-name"));
+    });
+  }
+  const agent = _callableAgent();
+  btn.hidden = !agent;
+  if (!agent) {
+    btn.removeAttribute("data-ag-call");
+    return;
+  }
+  const name = _agentLabel(agent);
+  btn.setAttribute("data-ag-call", _agentPostKey(agent));
+  btn.setAttribute("data-ag-call-name", name);
+  btn.setAttribute("aria-label", `Call ${name}`);
+  btn.title = `Call ${name}`;
+}
+
 function _agentById(id) {
   if (!id) return null;
   return _agentsCache.find(a => a.id === id) || _runnableAgents.find(a => a.id === id) || _knownAgents.find(a => a.id === id) || null;
@@ -5386,6 +5429,7 @@ function _syncAgentIdentity() {
   // for the life of a conversation, once the hero is off screen.
   _renderAgentHero();
   _syncMemoryControl();
+  _syncCallButton();
   const sharedMeta = $("chat-thread-agent-meta");
   if (sharedMeta) {
     const sharedNow = _boundDiscussMeta() ? null : _namedAgentForSession();
@@ -5638,6 +5682,7 @@ function _renderAgentSelectMenu(filter) {
       _syncAgentSelect();
       _syncMemoryControl();
       _renderAgentHero({ animate: true });
+      if (typeof _syncCallButton === "function") _syncCallButton();
     };
     li.addEventListener("click", choose);
     li.addEventListener("keydown", (e) => {
@@ -6869,6 +6914,7 @@ function _fnv1a(str) {
  *  good transcript had just been fetched (review on this change). */
 async function reconcileHistory(chatId) {
   const gen = _openGeneration;
+  const mark = _submitCounter;
   let history;
   try {
     history = await api(`/api/chat/sessions/${chatId}/messages`);
@@ -6884,6 +6930,20 @@ async function reconcileHistory(chatId) {
     _renderedHistory.fingerprint === _historyFingerprint(history)
   ) {
     return { ok: true, error: null, count: history.length, unchanged: true };
+  }
+  if (
+    !reconcileStillValid({
+      genAtStart: gen,
+      genNow: _openGeneration,
+      markAtStart: mark,
+      markNow: _submitCounter,
+      turnInFlight: _turnInFlight,
+      submitPending: _localSubmitPending,
+    })
+  ) {
+    return gen === _openGeneration
+      ? { ok: false, error: "a turn started while the history was loading", count: 0, unchanged: true }
+      : { ok: true, error: null, count: 0, superseded: true };
   }
   return loadAndRenderHistory(chatId, { prefetched: history });
 }
@@ -7049,6 +7109,7 @@ async function loadAndRenderHistory(chatId, { prefetched = null, switching = fal
       renderMessage(m);
       if (m.role === "user") {
         lastUserText = m.content || "";
+        const recalled = ChatAttachments.splitUploadLines(lastUserText).rest;
         // Recall is "this conversation's own sent messages" — a co-drive
         // peer's prompt (sender_email set and not ours) must not surface
         // under MY ArrowUp, matching submitUserMessage's live-send path,
@@ -7058,10 +7119,11 @@ async function loadAndRenderHistory(chatId, { prefetched = null, switching = fal
         // live session would have ended up with, not re-materialize
         // duplicates the live path would have collapsed).
         if (
+          recalled &&
           (!m.sender_email || m.sender_email === currentUserEmail) &&
-          _promptHistory[_promptHistory.length - 1] !== lastUserText
+          _promptHistory[_promptHistory.length - 1] !== recalled
         ) {
-          _promptHistory.push(lastUserText);
+          _promptHistory.push(recalled);
         }
       }
     }
@@ -7265,7 +7327,10 @@ function _applyWatchedTurnState(state, chatId) {
 }
 
 const _turnWatcher = createTurnStatusWatcher({
-  fetchStatus: (chatId) => api(`/api/chat/sessions/${chatId}/status`),
+  fetchStatus: (chatId, tracked = []) => {
+    const query = tracked.length ? `?turn_ids=${encodeURIComponent(tracked.slice(0, 20).join(","))}` : "";
+    return api(`/api/chat/sessions/${chatId}/status${query}`);
+  },
   now: () => Date.now(),
   setTimer: (fn, ms) => setTimeout(fn, ms),
   clearTimer: (id) => clearTimeout(id),
@@ -7277,8 +7342,94 @@ const _turnWatcher = createTurnStatusWatcher({
   renderedAssistantId: (chatId) => (_renderedHistory.chatId === chatId ? assistantIdFromFingerprint(_renderedHistory.fingerprint) : undefined),
   reconcile: (chatId) => reconcileHistory(chatId),
   onState: _applyWatchedTurnState,
+  onTurnOutcome: (turn, chatId) => {
+    const copy = TURN_OUTCOME_COPY[turn.state];
+    if (copy && chatId === currentChatId) setStatus(copy, "info");
+  },
   onRefused: (err) => { handleExpiredSession(err); },
 });
+
+let _quiesceChatId = null;
+let _quiesceStartedAt = 0;
+let _quiesceAttempt = 0;
+let _quiesceLastAt = 0;
+const QUIESCE_IDLE_RESET_MS = 30000;
+
+function _resetQuiesceRetry() {
+  _quiesceChatId = null;
+  _quiesceStartedAt = 0;
+  _quiesceAttempt = 0;
+}
+
+function _giveUpOnQuiesce(chatId) {
+  _resetQuiesceRetry();
+  _stopTurnWatcher();
+  setTurnInFlight(false);
+  onboardingNoteTurnEnded();
+  _restoreUndeliveredSubmits(chatId);
+  setStatus(WS_RECONNECT_FAILED_COPY, "error");
+}
+
+function _scheduleQuiesceRetry(chatId, reason) {
+  const now = Date.now();
+  if (_quiesceChatId !== chatId || now - _quiesceLastAt > QUIESCE_IDLE_RESET_MS) {
+    _quiesceChatId = chatId;
+    _quiesceStartedAt = now;
+    _quiesceAttempt = 0;
+  }
+  const delay = quiesceRetryDelay(_quiesceStartedAt, now, _quiesceAttempt);
+  if (delay === null) {
+    _giveUpOnQuiesce(chatId);
+    return;
+  }
+  _quiesceAttempt++;
+  _quiesceLastAt = now;
+  setStatus(QUIESCE_COPY[reason], "info");
+  const gen = _wsReconnectGen;
+  if (_wsReconnectTimer !== null) clearTimeout(_wsReconnectTimer);
+  _wsReconnectTimer = setTimeout(async () => {
+    _wsReconnectTimer = null;
+    if (gen !== _wsReconnectGen || currentChatId !== chatId) return;
+    if (ws && ws.readyState === 1) return;
+    try {
+      const t = await api(`/api/chat/sessions/${chatId}/ticket`, { method: "POST", headers: { "X-Turn-Ids": _turnWatcher.trackedIds(chatId).join(",") } });
+      if (gen !== _wsReconnectGen || currentChatId !== chatId) return;
+      await openSession(chatId, t.ws_url, {
+        reconnecting: true,
+        turnInFlight: !!(t && t.turn_in_flight),
+        turnStatus: t && t.turn_status ? t.turn_status : null,
+      });
+    } catch (err) {
+      if (gen !== _wsReconnectGen) return;
+      if (err && WS_MINT_FATAL_STATUS.has(err.status)) {
+        _giveUpOnQuiesce(chatId);
+        return;
+      }
+      _scheduleQuiesceRetry(chatId, reason);
+    }
+  }, delay);
+}
+
+let _submitCounter = 0;
+
+function applyTurnStateFrame(frame, attempt = 0) {
+  const copy = TURN_OUTCOME_COPY[frame.outcome];
+  if (copy && currentChatId) setStatus(copy, "info");
+  if (!currentChatId) return;
+  const action = turnStateReconcileAction({
+    outcome: frame.outcome,
+    late: frame.late === true,
+    turnInFlight: _turnInFlight,
+    submitPending: _localSubmitPending,
+  });
+  if (action === "defer") {
+    const chatId = currentChatId;
+    setTimeout(() => {
+      if (chatId === currentChatId) applyTurnStateFrame(frame, attempt + 1);
+    }, 2000);
+  }
+  if (action === "now") Promise.resolve(reconcileHistory(currentChatId)).catch(() => {});
+}
 
 function _stopTurnWatcher() {
   _turnWatcher.stop();
@@ -7522,7 +7673,7 @@ async function openSession(chatId, wsUrlOverride, { restoring = false, reconnect
   let turnStatus = turnStatusHint || (turnInFlightHint === true ? { state: "running" } : null);
   if (!wsUrl) {
     try {
-      const t = await api(`/api/chat/sessions/${chatId}/ticket`, { method: "POST" });
+      const t = await api(`/api/chat/sessions/${chatId}/ticket`, { method: "POST", headers: { "X-Turn-Ids": _turnWatcher.trackedIds(chatId).join(",") } });
       if (openGen !== _openGeneration) return; // superseded while minting
       wsUrl = t.ws_url;
       // #1973: the server knows whether an answer is being written right now.
@@ -7631,6 +7782,10 @@ async function openSession(chatId, wsUrlOverride, { restoring = false, reconnect
       _restoreUndeliveredSubmits(currentChatId);
       return;
     }
+    if (ev.code === 1013 && QUIESCE_COPY[ev.reason]) {
+      _scheduleQuiesceRetry(chatId, ev.reason);
+      return;
+    }
     // Everything below is connection state, which the reader is not asked to
     // care about: clear the line rather than leave stale text behind.
     setStatus("");
@@ -7682,6 +7837,7 @@ function handleFrame(frame) {
     case "ready":
     case "runner_ready":
       _stopTurnWatcher();
+      if (typeof _resetQuiesceRetry === "function") _resetQuiesceRetry();
       // Connected is the NORMAL state, and so is having reconnected — the
       // permanent "Connected." pill, the "Disconnected" one and the transient
       // "Resuming session…" line all told the reader about infrastructure
@@ -7850,6 +8006,9 @@ function handleFrame(frame) {
       break;
     case "session_renamed":
       applySessionRename(frame);
+      break;
+    case "turn_state":
+      applyTurnStateFrame(frame);
       break;
     case "approval_request":
       renderApprovalRequest(frame);
@@ -8536,7 +8695,7 @@ function renderMessage(m) {
     const article = createMessageShell({ role: m.role, createdAt: m.created_at });
     const body = article.querySelector(".msg-body");
     if (attachedItems && window.ChatArtifactPicker) body.appendChild(_artifactChipsNode(attachedItems));
-    if (uploadFiles.length) body.appendChild(_uploadChipsNode(uploadFiles));
+    if (uploadFiles.length) body.appendChild(_uploadChipsNode(uploadFiles, m.created_at));
     if (grounded) {
       const quote = document.createElement("span");
       quote.className = "msg-selection-quote";
@@ -13279,6 +13438,7 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
   // unrelated turn that finished while this chat was disconnected. Only from
   // here on is there an unpersisted bubble the reconciliation could wipe.
   _localSubmitPending = true;
+  _submitCounter++;
   if (echo) renderMessage({ role: "user", content: text });
   // The optimistic bubble just drawn — kept only so that a submit the server
   // never persisted can take it back out of the transcript when the text
@@ -13536,7 +13696,15 @@ function _artifactChipsNode(items) {
   return chips;
 }
 
-function _uploadChipsNode(files) {
+const _sentConversions =
+  typeof ChatConversionBadge !== "undefined"
+    ? ChatConversionBadge.sentTracker({
+        fetchList: () => api("/api/chat/uploads"),
+        getChatId: () => currentChatId,
+      })
+    : null;
+
+function _uploadChipsNode(files, createdAt) {
   const chips = document.createElement("div");
   chips.className = "msg-artifact-chips msg-upload-chips";
   for (const file of files) {
@@ -13547,6 +13715,7 @@ function _uploadChipsNode(files) {
     label.textContent = file.name;
     chip.appendChild(label);
     chips.appendChild(chip);
+    if (_sentConversions) _sentConversions.track(chip, file.name, createdAt);
   }
   return chips;
 }
@@ -14531,6 +14700,9 @@ const ChatAttachments = (() => {
     label.setAttribute("data-tip", item.error || item.uploadName);
     chip.appendChild(label);
 
+    const conversion = typeof ChatConversionBadge !== "undefined" ? ChatConversionBadge.render(item.conversion) : null;
+    if (conversion) chip.appendChild(conversion);
+
     if (item.status === "uploading") {
       const spin = document.createElement("span");
       spin.className = "cloud-chat-upload-spinner";
@@ -14576,6 +14748,63 @@ const ChatAttachments = (() => {
     }
     strip.replaceChildren(...nodes);
     strip.hidden = _items.length === 0;
+    _scheduleConversionPoll();
+  }
+
+  let _conversionTimer = null;
+
+  const FAST_CONVERSION_POLLS = 30;
+
+  function _watchesConversion(item) {
+    return typeof ChatConversionBadge !== "undefined" && ChatConversionBadge.needsPolling(item);
+  }
+
+  function _conversionPollDelay() {
+    const watched = _items.filter(_watchesConversion);
+    return watched.some((item) => (item.conversionPolls || 0) < FAST_CONVERSION_POLLS) ? 10000 : 60000;
+  }
+
+  let _conversionTimerDelay = 0;
+
+  function _scheduleConversionPoll() {
+    if (!_items.some(_watchesConversion)) return;
+    const delay = _conversionPollDelay();
+    if (_conversionTimer !== null) {
+      if (delay >= _conversionTimerDelay) return;
+      clearTimeout(_conversionTimer);
+    }
+    _conversionTimerDelay = delay;
+    _conversionTimer = setTimeout(_refreshConversions, delay);
+  }
+
+  async function _refreshConversions() {
+    _conversionTimer = null;
+    const watched = _items.filter(_watchesConversion);
+    if (!watched.length) return;
+    for (const item of watched) item.conversionPolls = (item.conversionPolls || 0) + 1;
+    let listed = null;
+    try {
+      listed = await api("/api/chat/uploads");
+    } catch (_err) {
+      listed = null;
+    }
+    if (Array.isArray(listed)) {
+      const byId = new Map(listed.map((u) => [u.id, u.conversion || null]));
+      let changed = false;
+      for (const item of watched) {
+        if (!byId.has(item.uploadId)) continue;
+        const next = byId.get(item.uploadId);
+        if (next && next !== item.conversion) {
+          item.conversion = next;
+          changed = true;
+        }
+      }
+      if (changed) {
+        _render();
+        return;
+      }
+    }
+    _scheduleConversionPoll();
   }
 
   // ── upload ───────────────────────────────────────────────────────────────
@@ -15942,6 +16171,8 @@ if (_recoveredDraftAttachments.length) {
     name.className = "cloud-chat-existing-upload-name";
     name.textContent = upload.filename;
     info.appendChild(name);
+    const conversion = typeof ChatConversionBadge !== "undefined" ? ChatConversionBadge.render(upload.conversion) : null;
+    if (conversion) info.appendChild(conversion);
 
     const meta = document.createElement("span");
     meta.className = "cloud-chat-existing-upload-meta";
@@ -16068,6 +16299,7 @@ if (_recoveredDraftAttachments.length) {
           previewUrl: null,
           error: null,
           deliveryWarning: data.delivery_warning || null,
+          conversion: upload.conversion || null,
           warningShown: true,
         },
       ]);
@@ -16352,7 +16584,7 @@ if (_recoveredDraftAttachments.length) {
         '<select id="pub-dlg-visibility">' +
         '<option value="">Instance default</option>' +
         '<option value="instance">Instance — everyone signed in (per sharing)</option>' +
-        '<option value="public">Public — anyone with the link</option>' +
+        (window.AGNES_ARTIFACT_PUBLIC_LINKS === false ? "" : '<option value="public">Public — anyone with the link</option>') +
         '</select>' +
         '<label for="pub-dlg-design-system">Design system</label>' +
         '<select id="pub-dlg-design-system"><option value="">None</option></select>';

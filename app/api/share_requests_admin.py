@@ -35,6 +35,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from app.auth.access import require_admin
+from app.services.admin_queue_notify import refreshes_admin_queue
 from app.services.agent_share_notify import notify_agent_shared_with_you, notify_decision
 from src.grant_scopes import EVERYONE, carrier_group_id
 from src.repositories import (
@@ -249,6 +250,7 @@ def _decide(request_id: str, *, decision: str, user: dict, note: Optional[str] =
 
 
 @router.patch("/{request_id}", response_model=ShareRequestItem)
+@refreshes_admin_queue
 async def decide_share_request(
     request_id: str,
     payload: ShareRequestDecisionRequest,

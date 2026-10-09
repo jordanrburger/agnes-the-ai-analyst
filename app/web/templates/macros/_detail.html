@@ -727,6 +727,7 @@
 {% macro share_assets() %}
 <link rel="stylesheet" href="{{ static_url('css/share_dialog.css') }}">
 <script src="{{ static_url('js/components/share_dialog.js') }}" defer></script>
+{{ spa_island_tags('src/islands/share-dialog/main.tsx') }}
 {% endmacro %}
 
 {# ── Owner / admin tools ───────────────────────────────────────────────
