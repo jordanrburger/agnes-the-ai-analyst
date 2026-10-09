@@ -91,6 +91,17 @@ def test_a_generated_file_changed_by_hand_is_not_overwritten(kit, capsys):
     assert (kit / ".codex" / "agents" / "rev.toml").read_text() == "edited\n"
 
 
+def test_an_edited_output_of_a_removed_source_is_refused_and_stays_recorded(kit, capsys):
+    _apply(kit)
+    _write(kit / ".codex" / "agents" / "rev.toml", "edited\n")
+    (kit / ".claude" / "agents" / "rev.md").unlink()
+    assert sync.main(["--check", "--repo", str(kit)]) == 1
+    assert sync.main(["--repo", str(kit)]) == 2
+    assert "source in .claude/ is gone; remove it by hand" in capsys.readouterr().err
+    assert (kit / ".codex" / "agents" / "rev.toml").read_text() == "edited\n"
+    assert ".codex/agents/rev.toml" in sync.recorded(kit)
+
+
 def test_a_lost_manifest_is_rebuilt_from_unchanged_outputs(kit):
     _apply(kit)
     (kit / sync.MANIFEST).unlink()

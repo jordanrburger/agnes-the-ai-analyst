@@ -219,6 +219,14 @@ def existing_generated(repo: Path) -> set[str]:
     return found
 
 
+def _orphan_collisions(repo: Path, outputs: dict[str, Output]) -> list[str]:
+    return [
+        f"{rel}: changed by hand since this script wrote it, and its source in .claude/ is gone; remove it by hand"
+        for rel in sorted(recorded(repo).keys() - outputs.keys())
+        if (repo / rel).is_file() and not (repo / rel).is_symlink() and not _is_generated_file(repo, rel)
+    ]
+
+
 def drift(repo: Path, outputs: dict[str, Output]) -> list[str]:
     problems = []
     for rel, want in sorted(outputs.items()):
@@ -233,6 +241,7 @@ def drift(repo: Path, outputs: dict[str, Output]) -> list[str]:
             problems.append(f"{rel}: out of date")
     for rel in sorted(existing_generated(repo) - outputs.keys()):
         problems.append(f"{rel}: stale, its source in .claude/ is gone")
+    problems += _orphan_collisions(repo, outputs)
     manifest = repo / MANIFEST
     collision = _manifest_collision(repo)
     if collision:
@@ -256,6 +265,7 @@ def _prune_empty(repo: Path, directory: Path) -> None:
 
 def apply(repo: Path, outputs: dict[str, Output]) -> list[str]:
     collisions = [c for rel, want in sorted(outputs.items()) if (c := _collision(repo, rel, want))]
+    collisions += _orphan_collisions(repo, outputs)
     manifest_collision = _manifest_collision(repo)
     if manifest_collision:
         collisions.append(manifest_collision)

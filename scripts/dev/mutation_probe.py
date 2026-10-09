@@ -45,9 +45,12 @@ arith_swap). Each mutant runs its covering tests in a disposable git worktree
 anything else = excluded with the reason. Target lines no candidate test runs
 are listed as uncovered and do not count in the score.
 
-Acting on the report: kill each survivor with an assertion that fails on the
-mutated line, or argue in the PR that it is equivalent (no input tells the two
-lines apart).
+Reading the report: a survivor is a change no test caught. It is information
+for deciding whether the code is protected, not a task; never add a test only
+to kill a mutant, and the score is never a target.
+
+Relative --paths and --tests are read from the repository root, whatever the
+current directory.
 
 Examples:
   python3 scripts/dev/mutation_probe.py
@@ -160,7 +163,7 @@ def area_targets(repo: Path, paths: list[str]) -> tuple[dict[str, set[int]], lis
     targets: dict[str, set[int]] = {}
     skipped: list[str] = []
     for raw in paths:
-        resolved = Path(raw).resolve()
+        resolved = under_repo(repo, raw)
         files = sorted(resolved.rglob("*.py")) if resolved.is_dir() else [resolved]
         for file in files:
             try:
@@ -595,7 +598,7 @@ def render_summary(report: Report) -> str:
         )
     ]
     if report.survivors:
-        lines.append("Survivors (kill each with an assertion, or argue it is equivalent):")
+        lines.append("Survivors (changes no test caught):")
         for mutant in report.survivors:
             lines.append(f"  {mutant.file}:{mutant.line} {mutant.operator} ({len(mutant.covering)} covering tests)")
             lines.append(f"    - {mutant.original.strip()}")
@@ -618,75 +621,20 @@ def render_summary(report: Report) -> str:
     return "\n".join(lines)
 
 
-def escape_data(value: str) -> str:
-    return value.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
-
-
-def escape_property(value: str) -> str:
-    return escape_data(value).replace(":", "%3A").replace(",", "%2C")
-
-
-def annotation(mutant: Mutant) -> str:
-    message = (
-        f"{mutant.operator}: {mutant.original.strip()} -> {mutant.mutated.strip()} "
-        f"({len(mutant.covering)} covering tests). "
-        "Kill it with an assertion or argue it is equivalent in the PR description."
-    )
-    return (
-        f"::warning file={escape_property(mutant.file)},line={mutant.line},"
-        f"title={escape_property('Surviving mutant')}::{escape_data(message)}"
-    )
-
-
-def markdown_code(text: str) -> str:
-    return "`" + text.strip().replace("`", "'").replace("|", "\\|") + "`"
-
-
-def render_markdown(report: Report) -> str:
-    totals = report.totals
-    shown = "n/a" if report.score is None else f"{report.score:.0%}"
-    uncovered = sum(len(lines) for lines in report.uncovered_lines.values())
-    lines = [
-        "## Mutation probe",
-        "",
-        (
-            f"Score **{shown}**: {totals.killed} killed, {totals.survived} survived, {totals.excluded} excluded "
-            f"({totals.mutants} mutants on {totals.mutable_lines} mutable covered lines)."
-        ),
-        "",
-        f"Uncovered changed lines: {uncovered}.",
-    ]
-    if report.survivors:
-        lines += [
-            "",
-            "| File | Line | Operator | Original | Mutated | Covering tests |",
-            "| --- | --- | --- | --- | --- | --- |",
-        ]
-        lines += [
-            f"| {markdown_code(m.file)} | {m.line} | {m.operator} | {markdown_code(m.original)} "
-            f"| {markdown_code(m.mutated)} | {len(m.covering)} |"
-            for m in report.survivors
-        ]
-    return "\n".join(lines) + "\n"
-
-
-def write_outputs(report: Report, json_path: str | None, github: bool) -> None:
+def write_outputs(report: Report, json_path: str | None) -> None:
     if json_path:
         Path(json_path).write_text(json.dumps(asdict(report), indent=2) + "\n", encoding="utf-8")
     print(render_summary(report))
-    if not github:
-        return
-    for mutant in report.survivors:
-        print(annotation(mutant))
-    summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
-    if summary_path:
-        with open(summary_path, "a", encoding="utf-8") as handle:
-            handle.write(render_markdown(report))
+
+
+def under_repo(repo: Path, raw: str) -> Path:
+    path = Path(raw)
+    return (path if path.is_absolute() else repo / path).resolve()
 
 
 def normalize_test_arg(repo: Path, raw: str) -> str:
     path, sep, node = raw.partition("::")
-    return Path(path).resolve().relative_to(repo).as_posix() + sep + node
+    return under_repo(repo, path).relative_to(repo).as_posix() + sep + node
 
 
 def default_workers() -> int:
@@ -715,11 +663,6 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     )
     parser.add_argument("--json", metavar="PATH", help="Write the full report as JSON to PATH.")
     parser.add_argument("--repo", default=".", help="Any directory inside the repository (default: current).")
-    parser.add_argument(
-        "--github",
-        action="store_true",
-        help="Also print a GitHub warning annotation per survivor and append a report to $GITHUB_STEP_SUMMARY.",
-    )
     args = parser.parse_args(argv)
     if args.max_mutants < 1 or args.workers < 1:
         parser.error("--max-mutants and --workers must be at least 1")
@@ -753,7 +696,7 @@ def probe(repo: Path, args: argparse.Namespace) -> int:
     empty_map = LineMap()
     if not targets:
         print("mutation_probe: no product Python lines to target", file=sys.stderr)
-        write_outputs(build_report(mode, args.base, {}, [], "no targets", [], 0, {}, empty_map), args.json, args.github)
+        write_outputs(build_report(mode, args.base, {}, [], "no targets", [], 0, {}, empty_map), args.json)
         return 0
 
     refused = False
@@ -768,11 +711,11 @@ def probe(repo: Path, args: argparse.Namespace) -> int:
             file=sys.stderr,
         )
     if not tests and refused:
-        write_outputs(build_report(mode, args.base, targets, [], reason, [], 0, {}, empty_map), args.json, args.github)
+        write_outputs(build_report(mode, args.base, targets, [], reason, [], 0, {}, empty_map), args.json)
         return 2
     if not tests:
         print(f"mutation_probe: no candidate tests found ({reason})", file=sys.stderr)
-        write_outputs(build_report(mode, args.base, targets, [], reason, [], 0, {}, empty_map), args.json, args.github)
+        write_outputs(build_report(mode, args.base, targets, [], reason, [], 0, {}, empty_map), args.json)
         return 0
 
     python = python_for(repo)
@@ -806,7 +749,6 @@ def probe(repo: Path, args: argparse.Namespace) -> int:
     write_outputs(
         build_report(mode, args.base, targets, tests, reason, mutants, pool_size, uncovered, line_map),
         args.json,
-        args.github,
     )
     return 0
 
