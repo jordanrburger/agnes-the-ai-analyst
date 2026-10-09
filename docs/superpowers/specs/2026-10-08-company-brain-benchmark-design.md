@@ -163,17 +163,29 @@ All of this is set through the instance's own configuration and admin APIs, neve
 2. **Upload each conversation** as its author with `POST /api/upload/sessions`.
    - Each file is one Claude Code-shaped session with a globally unique `sessionId`.
    - Per-event `timestamp`s carry the lesson's `at`, so evidence order and staleness are real.
-3. **Run session analysis** with `POST /api/admin/session-analysis/run?corpus=analyst`. This writes facets and
-   signals. The endpoint returns per-batch stats (`scanned`, `processed`, `skipped`, `errors`, `capped`), not a
-   pending count, so the drain condition is explicit:
-   - repeat the call while `capped` is above 0;
-   - any batch with `errors` above 0 fails the ingest step;
-   - once `capped` is 0, check every uploaded thread with
-     `GET /api/admin/session-analysis/facets/analyst/{thread_id}/extraction`. A thread with no facets row fails the
-     ingest step, by name.
+3. **Run session analysis** with `POST /api/admin/session-analysis/run?corpus=analyst`. This writes facets, then
+   captures signals.
+   - **The response** is `{started, detail}`, not a flat batch: the analyst batch is the `detail` entry with
+     `corpus: "analyst"`. A batch that ran carries `stats` (`scanned`, `processed`, `skipped`, `errors`, `capped`).
+     A batch that could not start carries only a `reason`.
+   - **The drain loop:**
+     - a call whose analyst entry has no `stats` did not drain anything. "A facets pass is already running" means
+       wait and call again; any other `reason` (the feature is off, no LLM is configured, the corpus is not
+       enabled) fails the ingest step with that reason;
+     - `stats.errors` above 0 fails the ingest step;
+     - repeat while `stats.capped` is above 0.
+   - **Then check every uploaded thread at both stages**, because a facets row is stored before signal capture runs
+     and can survive a failed capture:
+     - **facets:** `GET /api/admin/session-analysis/facets/analyst/{thread_id}/extraction` returns a row;
+     - **capture:** the thread's `memory_signal_captures` row for the current signals prompt version has status
+       `stored`. No API exposes it, so the harness reads it in-process against the instance's Postgres, as the memory
+       benchmark reads notebooks.
 
-   `skipped` counts threads already extracted or not eligible. It is not a failure on its own, and the per-thread
-   check is what tells a drained queue from work that never ran.
+     A missing facets row, or a capture that is `pending`, `abandoned` or absent, fails the ingest step by thread
+     name. It is never scored as "no signal". A `stored` capture with zero signals is a real result: it is what the
+     no-signal lessons expect.
+   - `stats.skipped` counts threads already extracted or not eligible. It is not a failure on its own; the
+     per-thread checks are what tell a drained queue from work that never ran.
 4. **Run the improvement agent.** Use the `corporate-memory-improve` job (M2b). Until it has an HTTP trigger, the
    harness enqueues it through the worker API, or calls `run_improvement` in-process against the instance's Postgres,
    as the notebook reader does today.
@@ -291,8 +303,9 @@ the ledger, grouped by `workload` (`session_analysis`, `corporate_memory`, chat)
   until #3821 implements §5.10's rule per dataset. The CBB includes the probe now; it will fail until that lands, and
   it should.
 - **`auto` approves nothing before M4**, so §5.3's scripted reviewer is required until then.
-- **There is no HTTP trigger for the improvement job.** The harness uses the worker API or an in-process call, and
-  says so.
+- **There is no HTTP trigger for the improvement job,** and no API that reports a thread's signal-capture status.
+  The harness uses the worker API or an in-process call for the first and reads `memory_signal_captures` in-process
+  for the second, and says so.
 - **The labelled corpus does not exist yet.** It is an M6 deliverable (#3837). The CBB's synthetic lessons can be
   written now. The rebuild's 40+ conversations join when they exist, and must be synthetic too, because the pilot's
   hand scores are customer data and stay out of the repository.
