@@ -207,7 +207,7 @@ describe('Agents → Requests tab', () => {
     expect(within(sales).getByText('Revenue helper')).toBeInTheDocument()
     expect(within(everyone).getByText('140 people')).toBeInTheDocument()
     expect(within(everyone).getByText('Pipeline notes')).toBeInTheDocument()
-    expect(within(finance).getByText('12 people')).toBeInTheDocument()
+    expect(within(finance).getByText('12 people besides Dana')).toBeInTheDocument()
     expect(within(finance).getByText('Dana Novak')).toBeInTheDocument()
     expect(screen.getByTestId('request-summary')).toHaveTextContent(
       '3 waiting · oldest 5 days · 1 for everyone',
@@ -266,15 +266,16 @@ describe('Agents → Requests tab', () => {
       },
     })
     const [, , finance] = (await waitingRows()) as HTMLElement[]
-    await userEvent.click(within(finance!).getByText('12 people'))
+    await userEvent.click(within(finance!).getByText('12 people besides Dana'))
     await userEvent.click(await screen.findByRole('button', { name: 'Approve…' }))
     const confirm = await screen.findByRole('dialog', {
       name: 'Approve “Pipeline notes” for Finance?',
     })
     await userEvent.click(within(confirm).getByRole('button', { name: 'Approve' }))
-    expect(
-      await screen.findByText('Finance can now use “Pipeline notes”. Dana gets a notification.'),
-    ).toBeInTheDocument()
+    // The agent has another waiting request: the drawer moves on and says so in a strip.
+    expect(await screen.findByTestId('review-notice')).toHaveTextContent(
+      'Finance approved · Next for this agent: Everyone (1 left)',
+    )
     expect(body).toEqual({ decision: 'approve' })
     await waitFor(() => expect(refetched).toBeGreaterThan(1))
   })
@@ -289,13 +290,15 @@ describe('Agents → Requests tab', () => {
       },
     })
     const [, , finance] = (await waitingRows()) as HTMLElement[]
-    await userEvent.click(within(finance!).getByText('12 people'))
+    await userEvent.click(within(finance!).getByText('12 people besides Dana'))
     await userEvent.click(await screen.findByRole('button', { name: 'Decline…' }))
     const dialogs = await screen.findAllByRole('dialog')
     const dialog = dialogs.at(-1)!
     await userEvent.type(within(dialog).getByRole('textbox'), 'Not ready yet')
     await userEvent.click(within(dialog).getByRole('button', { name: 'Decline' }))
-    await screen.findByText('Declined. Dana gets a notification with your reason.')
+    expect(await screen.findByTestId('review-notice')).toHaveTextContent(
+      'Finance declined · Next for this agent: Everyone (1 left)',
+    )
     expect(body).toEqual({ decision: 'reject', note: 'Not ready yet' })
   })
 })

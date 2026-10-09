@@ -11,7 +11,9 @@ a shared **default** agent keeps its owner label. It was RE-RECORDED on
 meta line under the name, a three-slot icon-and-number footer, Delete behind the row menu — so
 from that point it pins the redesigned card, and a6's "Owned by Dana" remains
 the case it guards. Re-record deliberately (the `rendered` fixture below is
-the recorder), never to clear a red run you did not mean.
+the recorder). Re-recorded again for the one-line footer: sharing status on the
+left, a real Chat / Continue button on the right, the counters moved to a muted
+line above the divider and hidden when all zero, never to clear a red run you did not mean.
 
 This test extracts the CURRENT versions of the same functions (plus
 `cardOf`/`metaLineHtml`/`trailingControlHtml`), attaches each row's `card`
@@ -84,7 +86,7 @@ def rendered() -> dict:
             # `FACT_ICONS` is rendered by the `ico` macro at template time, so
             # the raw source holds Jinja, not JavaScript; the snapshot records
             # the slots with empty icons and pins everything around them.
-            "var FACT_ICONS = { knowledge: '', tools: '', schedules: '', planned: '', sharing: '' };",
+            "var FACT_ICONS = { knowledge: '', tools: '', schedules: '', planned: '', sharing: '', lock: '', waiting: '', warning: '', chat: '' };",
             extract_function(template_src, "cardOf"),
             extract_function(template_src, "plannedSurfaces"),
             extract_function(template_src, "agentCounts"),
@@ -92,7 +94,7 @@ def rendered() -> dict:
             extract_function(template_src, "ownedByHtml"),
             extract_function(template_src, "sharingSummary"),
             extract_function(template_src, "sharingTip"),
-            extract_function(template_src, "sharingFactHtml"),
+            extract_function(template_src, "sharingStatusHtml"),
             extract_function(template_src, "metaLineHtml"),
             extract_function(template_src, "trailingControlHtml"),
             extract_function(template_src, "agentMarkHtml"),

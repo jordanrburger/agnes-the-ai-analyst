@@ -304,6 +304,11 @@ class DeclinesSeenResponse(BaseModel):
     acknowledged: int
 
 
+class LockedGroupOut(BaseModel):
+    group_id: str
+    name: str
+
+
 class ShareStateResponse(BaseModel):
     resource_type: str
     resource_id: str
@@ -322,6 +327,11 @@ class ShareStateResponse(BaseModel):
     # here so the response model does not drop it.
     users: list[ShareUserOut] | None = None
     declined: list[DeclinedShareOut] | None = None
+    # Agents only: groups that already hold the agent but that the caller
+    # cannot pick (an admin added them and the caller is not a member), with
+    # their names, so the Share dialog can show them as locked rows. A save
+    # keeps them untouched (see ``set_shares``).
+    locked_groups: list[LockedGroupOut] | None = None
 
 
 class ShareUser(BaseModel):
@@ -407,6 +417,21 @@ async def list_share_targets(user: dict = Depends(get_current_user)):
     return [t.as_dict() for t in share_targets(user["id"], is_admin=admin)]
 
 
+def _locked_groups(resource_type: str, group_ids: set[str], user: dict) -> list[dict[str, str]] | None:
+    """Granted groups the caller cannot share into, with their names (agents)."""
+    if resource_type != "agent":
+        return None
+    from src.repositories import user_groups_repo
+
+    outside = group_ids - shareable_group_ids(user["id"], is_admin=is_user_admin(user["id"]))
+    repo = user_groups_repo()
+    out: list[dict[str, str]] = []
+    for gid in sorted(outside):
+        row = repo.get(gid)
+        out.append({"group_id": gid, "name": (row or {}).get("name") or gid})
+    return out
+
+
 @router.get("/{resource_type}/{resource_id}", response_model=ShareStateResponse)
 async def get_share_state(
     resource_type: str,
@@ -415,15 +440,17 @@ async def get_share_state(
 ):
     """Current sharing state of one Library item."""
     _require_owned(resource_type, resource_id, user)
+    granted = current_share_group_ids(resource_type, resource_id)
     return {
         "resource_type": resource_type,
         "resource_id": resource_id,
         "visibility": visibility_for(resource_type, resource_id),
-        "group_ids": sorted(current_share_group_ids(resource_type, resource_id)),
+        "group_ids": sorted(granted),
         "pending_group_ids": sorted(pending_share_group_ids(resource_type, resource_id)),
         "levels": _artifact_levels(resource_id) if resource_type == "artifact" else None,
         "users": _share_users(resource_id) if resource_type == "artifact" else None,
         "declined": unseen_declines(resource_type, resource_id) if resource_type == "agent" else None,
+        "locked_groups": _locked_groups(resource_type, granted, user),
     }
 
 

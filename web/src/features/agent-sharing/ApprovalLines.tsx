@@ -72,3 +72,12 @@ export function ApprovalLines({
     </div>
   )
 }
+
+/** One muted line under the approval lines: approving is not re-reviewed later. */
+export function ApprovalScope({ owner, flat = false }: { owner: string; flat?: boolean }) {
+  return (
+    <p className="rd-later" data-flat={flat ? '' : undefined} data-testid="approval-scope">
+      Approval also covers changes {owner} makes to this agent later.
+    </p>
+  )
+}
