@@ -1260,3 +1260,33 @@ def test_a_finalizer_that_commits_after_the_deadline_announces_its_outcome_as_la
 
     late = asyncio.run(run())
     assert [(f["turn_id"], f["outcome"]) for f in late] == [("t1", "completed")]
+
+
+def test_the_switch_on_with_the_duckdb_backend_never_resolves_the_durable_repository(tmp_path, monkeypatch):
+    from app import switches
+
+    monkeypatch.setattr(switches, "switch_value", lambda name: name == "chat_durable_turns")
+    monkeypatch.setattr(durable_turns, "use_pg", lambda: False)
+
+    def forbidden():
+        raise AssertionError("the durable repository must not be resolved on the DuckDB backend")
+
+    monkeypatch.setattr(durable_turns, "chat_turns_repo", forbidden)
+    provider = VerifyingProvider()
+    mgr = _manager(tmp_path, provider)
+
+    async def run():
+        session, _ws, live = await _open(mgr)
+        await mgr.send_user_message(session.id, "q1", sender_email="u@x", turn_id="t1")
+        live.handle.emit({"type": "assistant_message", "content": "a"})
+        live.handle.emit({"type": "done"})
+        await _wait_until(lambda: not live.turns_undone)
+        status = durable_turns.turn_records(session.id, [])
+        await mgr.shutdown()
+        return live.owner_generation, status
+
+    generation, status = asyncio.run(run())
+    assert durable_turns.enabled() is False
+    assert (generation, status) == (None, None)
+    for handle in provider.spawned:
+        handle.emit_eof()
