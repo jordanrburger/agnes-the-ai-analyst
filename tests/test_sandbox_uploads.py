@@ -386,7 +386,7 @@ def test_a_document_too_big_for_a_turn_is_offered_as_extracted_text(uploads, mon
     from app.chat import sandbox_uploads
     from app.chat.sandbox_uploads import sidecar_part, text_sidecars
 
-    monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path: "Revenue grew 12% year over year.")
+    monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path, *_: "Revenue grew 12% year over year.")
     entry = _entry(uploads, "cim.pdf", 5000)
 
     (sidecar,) = text_sidecars([entry], _room(100_000)).sidecars
@@ -401,7 +401,7 @@ def test_a_sidecar_that_exceeds_the_room_arrives_as_the_first_of_several_parts(u
     from app.chat import sandbox_uploads
     from app.chat.sandbox_uploads import sidecar_note, text_sidecars
 
-    monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path: "ž" * 5000)
+    monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path, *_: "ž" * 5000)
     entry = _entry(uploads, "cim.pdf", 5000)
 
     (sidecar,) = text_sidecars([entry], _room(2048)).sidecars
@@ -417,7 +417,7 @@ def test_a_document_too_large_even_in_parts_is_capped_not_endless(uploads, monke
     from app.chat import sandbox_uploads
     from app.chat.sandbox_uploads import sidecar_note, text_sidecars
 
-    monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path: "x" * 10_000)
+    monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path, *_: "x" * 10_000)
     entry = _entry(uploads, "cim.pdf", 5000)
 
     progress: dict = {}
@@ -441,34 +441,44 @@ def test_a_document_too_large_even_in_parts_is_capped_not_endless(uploads, monke
     assert "was not sent" in sidecar_note([sidecar])
 
 
-def test_a_sidecar_the_extractor_capped_is_flagged_even_with_room_to_spare(uploads, monkeypatch, fresh_extractions):
-    from app.chat import sandbox_uploads
-    from app.chat.sandbox_uploads import text_sidecars
-
-    monkeypatch.setattr(sandbox_uploads, "_MAX_EXTRACTED_TEXT_BYTES", 4096)
-    monkeypatch.setattr(sandbox_uploads, "_child_extract", lambda path: b"x" * 4097)
-    entry = _entry(uploads, "cim.pdf", 5000)
-
-    (sidecar,) = text_sidecars([entry], _room(100_000)).sidecars
-
-    assert sidecar.truncated is True
-    assert sidecar.capped is True
-    assert sidecar.has_more is False
-
-
-def test_a_sidecar_the_extractor_did_not_cap_is_not_flagged_even_near_the_cap(uploads, monkeypatch, fresh_extractions):
+def test_capping_is_flagged_exactly_at_the_extractors_byte_ceiling(uploads, monkeypatch, fresh_extractions):
     from app.chat import sandbox_uploads
     from app.chat.sandbox_uploads import sidecar_note, text_sidecars
 
-    monkeypatch.setattr(sandbox_uploads, "_MAX_EXTRACTED_TEXT_BYTES", 4096)
-    monkeypatch.setattr(sandbox_uploads, "_child_extract", lambda path: b"x" * 4096)
+    monkeypatch.setattr(sandbox_uploads, "_NOTE_ALLOWANCE_BYTES", 0)
+    monkeypatch.setattr(sandbox_uploads, "MAX_TURN_UPLOAD_BYTES", 4096)
     entry = _entry(uploads, "cim.pdf", 5000)
 
-    (sidecar,) = text_sidecars([entry], _room(100_000)).sidecars
+    monkeypatch.setattr(sandbox_uploads, "_child_extract", lambda path, max_bytes: b"x" * 4097)
+    (over,) = text_sidecars([entry], _room(100_000), max_parts=1).sidecars
+    assert over.truncated is True
+    assert over.capped is True
+    assert over.has_more is False
+    assert "rest was not sent" in sidecar_note([over])
 
-    assert sidecar.truncated is False
-    assert sidecar.capped is False
-    assert "cut at the size limit" not in sidecar_note([sidecar])
+    sandbox_uploads._extractions.clear()
+    monkeypatch.setattr(sandbox_uploads, "_child_extract", lambda path, max_bytes: b"x" * 4096)
+    (at_cap,) = text_sidecars([entry], _room(100_000), max_parts=1).sidecars
+    assert at_cap.truncated is False
+    assert at_cap.capped is False
+    assert "rest was not sent" not in sidecar_note([at_cap])
+
+
+def test_a_higher_live_part_cap_raises_the_extraction_ceiling_too(uploads, monkeypatch, fresh_extractions):
+    from app.chat import sandbox_uploads
+    from app.chat.sandbox_uploads import text_sidecars
+
+    monkeypatch.setattr(sandbox_uploads, "_NOTE_ALLOWANCE_BYTES", 0)
+    monkeypatch.setattr(sandbox_uploads, "MAX_TURN_UPLOAD_BYTES", 4096)
+    monkeypatch.setattr(sandbox_uploads, "_child_extract", lambda path, max_bytes: b"x" * max_bytes)
+    entry = _entry(uploads, "cim.pdf", 5000)
+
+    (low,) = text_sidecars([entry], _room(100_000), max_parts=1).sidecars
+    assert low.total_bytes == 4096
+
+    sandbox_uploads._extractions.clear()
+    (high,) = text_sidecars([entry], _room(100_000), max_parts=2).sidecars
+    assert high.total_bytes == 8192
 
 
 def test_a_lowered_part_cap_refuses_a_resumed_document_instead_of_sending_one_more_chunk(
@@ -477,7 +487,7 @@ def test_a_lowered_part_cap_refuses_a_resumed_document_instead_of_sending_one_mo
     from app.chat import sandbox_uploads
     from app.chat.sandbox_uploads import text_sidecars
 
-    monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path: "x" * 10_000)
+    monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path, *_: "x" * 10_000)
     entry = _entry(uploads, "cim.pdf", 5000)
     progress = {entry.name: {"stamp": list(entry.stamp), "offset": 4096, "part": 2}}
 
@@ -492,7 +502,7 @@ def test_only_documents_get_a_text_sidecar(uploads, monkeypatch, fresh_extractio
     from app.chat import sandbox_uploads
     from app.chat.sandbox_uploads import text_sidecars
 
-    monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path: "text")
+    monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path, *_: "text")
     sheet = _entry(uploads, "sales.csv", 5000)
     image = _entry(uploads, "chart.png", 5000)
 
@@ -506,7 +516,7 @@ def test_a_document_with_no_room_left_is_deferred_not_failed(uploads, monkeypatc
     from app.chat import sandbox_uploads
     from app.chat.sandbox_uploads import text_sidecars
 
-    monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path: "text")
+    monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path, *_: "text")
     entry = _entry(uploads, "cim.pdf", 5000)
 
     plan = text_sidecars([entry], _room(512))
@@ -519,7 +529,7 @@ def test_a_document_deferred_before_its_first_part_still_gets_a_cursor(uploads, 
     from app.chat import sandbox_uploads
     from app.chat.sandbox_uploads import text_sidecars
 
-    monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path: "text")
+    monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path, *_: "text")
     entry = _entry(uploads, "cim.pdf", 5000)
 
     plan = text_sidecars([entry], _room(512))
@@ -532,7 +542,7 @@ def test_a_malformed_cursor_is_discarded_not_raised(uploads, monkeypatch, fresh_
     from app.chat import sandbox_uploads
     from app.chat.sandbox_uploads import text_sidecars
 
-    monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path: "text")
+    monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path, *_: "text")
     entry = _entry(uploads, "cim.pdf", 5000)
     progress = {entry.name: {"stamp": list(entry.stamp)}}
 
@@ -547,7 +557,7 @@ def test_a_sidecar_never_replaces_a_file_the_user_already_has(uploads, monkeypat
     from app.chat import sandbox_uploads
     from app.chat.sandbox_uploads import text_sidecars
 
-    monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path: "text")
+    monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path, *_: "text")
     entry = _entry(uploads, "cim.pdf", 5000)
     _write(uploads, "cim.pdf.txt", b"the user's own notes")
 
@@ -568,7 +578,7 @@ def test_a_turn_carries_at_most_a_bounded_number_of_sidecars(uploads, monkeypatc
     from app.chat import sandbox_uploads
     from app.chat.sandbox_uploads import text_sidecars
 
-    monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path: "text")
+    monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path, *_: "text")
     entries = [_entry(uploads, f"doc{i}.pdf", 5000) for i in range(12)]
 
     plan = text_sidecars(entries, _room(500_000))
@@ -591,7 +601,7 @@ def test_a_text_extraction_that_runs_too_long_yields_no_sidecar(uploads, monkeyp
     from app.chat.sandbox_uploads import text_sidecars
 
     monkeypatch.setattr(sandbox_uploads, "EXTRACTION_TIMEOUT_S", 0.05)
-    monkeypatch.setattr(sandbox_uploads, "_child_extract", lambda path: time.sleep(0.5))
+    monkeypatch.setattr(sandbox_uploads, "_child_extract", lambda path, max_bytes: time.sleep(0.5))
     entry = _entry(uploads, "cim.pdf", 5000)
 
     assert text_sidecars([entry], _room(100_000)).unreadable == [entry]
@@ -605,7 +615,7 @@ def test_a_slow_extraction_is_shared_by_later_turns_not_restarted(uploads, monke
     started = []
     release = threading.Event()
 
-    def slow(path):
+    def slow(path, max_bytes):
         started.append(path)
         release.wait(5)
         return b"finally"
@@ -628,7 +638,7 @@ def test_a_sidecar_never_replaces_a_visible_file_stored_elsewhere(uploads, monke
     from app.chat import sandbox_uploads
     from app.chat.sandbox_uploads import text_sidecars
 
-    monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path: "text")
+    monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path, *_: "text")
     entry = _entry(uploads, "cim.pdf", 5000)
 
     plan = text_sidecars([entry], _room(100_000), frozenset({"cim.pdf", "cim.pdf.txt"}))
@@ -662,7 +672,7 @@ def test_a_large_document_is_delivered_in_numbered_parts_across_calls(uploads, m
     from app.chat.sandbox_uploads import text_sidecars
 
     full_text = "revenue " * 2000
-    monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path: full_text)
+    monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path, *_: full_text)
     entry = _entry(uploads, "cim.pdf", 5000)
     full_bytes = full_text.encode("utf-8")
 
@@ -714,7 +724,7 @@ def test_a_multibyte_character_straddling_a_chunk_boundary_is_not_corrupted(uplo
     from app.chat.sandbox_uploads import text_sidecars
 
     full_text = "a" * 2047 + "žž" + "b" * 2047
-    monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path: full_text)
+    monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path, *_: full_text)
     entry = _entry(uploads, "cim.pdf", 5000)
     full_bytes = full_text.encode("utf-8")
 
@@ -739,7 +749,7 @@ def test_a_sidecar_that_would_collide_with_a_real_upload_fails_instead_of_overwr
     from app.chat import sandbox_uploads
     from app.chat.sandbox_uploads import text_sidecars
 
-    monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path: "x" * 5000)
+    monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path, *_: "x" * 5000)
     entry = _entry(uploads, "cim.pdf", 5000)
     _write(uploads, "cim.pdf.part2.txt", b"someone else's real upload")
 
@@ -760,7 +770,7 @@ def test_a_single_chunk_delivery_reports_no_pending_progress(uploads, monkeypatc
     from app.chat import sandbox_uploads
     from app.chat.sandbox_uploads import text_sidecars
 
-    monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path: "short text")
+    monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path, *_: "short text")
     entry = _entry(uploads, "cim.pdf", 5000)
 
     plan = text_sidecars([entry], _room(100_000))
@@ -774,7 +784,7 @@ def test_a_replaced_file_restarts_its_chunk_delivery(uploads, monkeypatch, fresh
     from app.chat import sandbox_uploads
     from app.chat.sandbox_uploads import text_sidecars
 
-    monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path: "x" * 5000)
+    monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path, *_: "x" * 5000)
     entry = _entry(uploads, "cim.pdf", 5000)
 
     stale_progress = {entry.name: {"stamp": [999999, 999999, 999999], "offset": 4000, "part": 7}}
@@ -797,7 +807,7 @@ def test_a_stalled_extraction_does_not_stop_finished_ones_being_evicted(uploads,
     sandbox_uploads._extractions[("stalled", 0, 0)] = stalled
     release = threading.Event()
     monkeypatch.setattr(
-        sandbox_uploads._extraction_pool, "submit", lambda fn, path: _finished_future(path), raising=False
+        sandbox_uploads._extraction_pool, "submit", lambda fn, path, max_bytes: _finished_future(path), raising=False
     )
     for i in range(30):
         sandbox_uploads._extraction_future(uploads / f"doc{i}.pdf")
@@ -829,7 +839,7 @@ def test_extraction_is_not_capped_so_the_whole_document_can_be_chunked(uploads, 
     from app.chat import sandbox_uploads
 
     monkeypatch.setattr(sandbox_uploads, "MAX_TURN_UPLOAD_BYTES", 4096)
-    monkeypatch.setattr(sandbox_uploads, "_child_extract", lambda path: ("é" * 10_000).encode("utf-8"))
+    monkeypatch.setattr(sandbox_uploads, "_child_extract", lambda path, max_bytes: ("é" * 10_000).encode("utf-8"))
     entry = _entry(uploads, "huge.pdf", 5000)
 
     text = sandbox_uploads._document_text(entry.path)
@@ -921,7 +931,7 @@ def test_a_failing_child_is_logged_as_a_warning(tmp_path, monkeypatch, caplog):
     monkeypatch.setattr(
         sandbox_uploads,
         "_child_command",
-        lambda path, memory: [
+        lambda path, memory, max_bytes: [
             sys.executable,
             "-c",
             "import sys; sys.stderr.write('ModuleNotFoundError: x'); sys.exit(1)",
@@ -947,7 +957,9 @@ def test_a_timed_out_child_is_logged_as_a_warning(tmp_path, monkeypatch, caplog)
     monkeypatch.setattr(sandbox_uploads, "EXTRACTION_TIMEOUT_S", 0.2)
     monkeypatch.setattr(sandbox_uploads, "_CHILD_KILL_GRACE_S", 0)
     monkeypatch.setattr(
-        sandbox_uploads, "_child_command", lambda path, memory: [sys.executable, "-c", "import time; time.sleep(60)"]
+        sandbox_uploads,
+        "_child_command",
+        lambda path, memory, max_bytes: [sys.executable, "-c", "import time; time.sleep(60)"],
     )
     with caplog.at_level(logging.INFO, logger=sandbox_uploads.logger.name), pytest.raises(subprocess.TimeoutExpired):
         sandbox_uploads._child_extract(str(tmp_path / "x.docx"))
@@ -971,7 +983,9 @@ def test_a_child_that_outlives_the_timeout_is_killed(tmp_path, monkeypatch):
     monkeypatch.setattr(sandbox_uploads, "EXTRACTION_TIMEOUT_S", 0.2)
     monkeypatch.setattr(sandbox_uploads, "_CHILD_KILL_GRACE_S", 0)
     monkeypatch.setattr(
-        sandbox_uploads, "_child_command", lambda path, memory: [sys.executable, "-c", "import time; time.sleep(60)"]
+        sandbox_uploads,
+        "_child_command",
+        lambda path, memory, max_bytes: [sys.executable, "-c", "import time; time.sleep(60)"],
     )
     started = time.monotonic()
 
@@ -1010,19 +1024,20 @@ def test_a_capped_extraction_stays_flagged_when_its_cache_entry_is_evicted_meanw
     from app.chat import sandbox_uploads
     from app.chat.sandbox_uploads import text_sidecars
 
-    monkeypatch.setattr(sandbox_uploads, "_MAX_EXTRACTED_TEXT_BYTES", 4096)
-    monkeypatch.setattr(sandbox_uploads, "_child_extract", lambda path: b"x" * 4097)
+    monkeypatch.setattr(sandbox_uploads, "_NOTE_ALLOWANCE_BYTES", 0)
+    monkeypatch.setattr(sandbox_uploads, "MAX_TURN_UPLOAD_BYTES", 4096)
+    monkeypatch.setattr(sandbox_uploads, "_child_extract", lambda path, max_bytes: b"x" * 4097)
     real_document_text = sandbox_uploads._document_text
 
-    def document_text_then_evict(path):
-        text = real_document_text(path)
+    def document_text_then_evict(path, max_bytes):
+        text = real_document_text(path, max_bytes)
         sandbox_uploads._extractions.clear()
         return text
 
     monkeypatch.setattr(sandbox_uploads, "_document_text", document_text_then_evict)
     entry = _entry(uploads, "cim.pdf", 5000)
 
-    (sidecar,) = text_sidecars([entry], _room(100_000)).sidecars
+    (sidecar,) = text_sidecars([entry], _room(100_000), max_parts=1).sidecars
 
     assert sidecar.truncated is True
     assert sidecar.capped is True

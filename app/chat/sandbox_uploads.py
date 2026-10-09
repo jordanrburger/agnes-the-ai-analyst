@@ -655,22 +655,22 @@ class ExtractedText(str):
 _MAX_EXTRACTED_TEXT_BYTES = DEFAULT_SIDECAR_MAX_PARTS * MAX_TURN_UPLOAD_BYTES
 
 
-def _extraction_key(path: Path) -> tuple[str, int, int, int, int]:
+def _extraction_key(path: Path, max_bytes: int = _MAX_EXTRACTED_TEXT_BYTES) -> tuple[str, int, int, int, int, int]:
     from src.ingest.convert import ooxml_total_limit_mb
 
     limits = (_child_memory_mb(), ooxml_total_limit_mb())
     try:
         stat = path.stat()
-        return (str(path), stat.st_size, stat.st_mtime_ns, *limits)
+        return (str(path), stat.st_size, stat.st_mtime_ns, *limits, max_bytes)
     except OSError:
-        return (str(path), 0, 0, *limits)
+        return (str(path), 0, 0, *limits, max_bytes)
 
 
 _CHILD_KILL_GRACE_S = 5
 
 
-def _child_command(path: str, memory_bytes: int) -> list[str]:
-    return [sys.executable, "-m", "src.ingest.extract_cli", path, str(memory_bytes), str(_MAX_EXTRACTED_TEXT_BYTES)]
+def _child_command(path: str, memory_bytes: int, max_bytes: int) -> list[str]:
+    return [sys.executable, "-m", "src.ingest.extract_cli", path, str(memory_bytes), str(max_bytes)]
 
 
 _DEFAULT_CHILD_MEMORY_MB = 4096
@@ -686,10 +686,10 @@ def _child_memory_mb() -> int:
     return _DEFAULT_CHILD_MEMORY_MB if memory_mb < 0 else memory_mb
 
 
-def _child_extract(path: str) -> bytes:
+def _child_extract(path: str, max_bytes: int = _MAX_EXTRACTED_TEXT_BYTES) -> bytes:
     try:
         result = subprocess.run(
-            _child_command(path, _child_memory_mb() * 1024 * 1024),
+            _child_command(path, _child_memory_mb() * 1024 * 1024, max_bytes),
             capture_output=True,
             timeout=EXTRACTION_TIMEOUT_S + _CHILD_KILL_GRACE_S,
             check=False,
@@ -712,19 +712,17 @@ def _child_extract(path: str) -> bytes:
     return result.stdout
 
 
-def _extract_capped_text(path: str) -> ExtractedText:
-    data = _child_extract(path)
-    return ExtractedText(
-        data[:_MAX_EXTRACTED_TEXT_BYTES].decode("utf-8", "ignore"), len(data) > _MAX_EXTRACTED_TEXT_BYTES
-    )
+def _extract_capped_text(path: str, max_bytes: int = _MAX_EXTRACTED_TEXT_BYTES) -> ExtractedText:
+    data = _child_extract(path, max_bytes)
+    return ExtractedText(data[:max_bytes].decode("utf-8", "ignore"), len(data) > max_bytes)
 
 
-def _extraction_future(path: Path) -> Future:
-    key = _extraction_key(path)
+def _extraction_future(path: Path, max_bytes: int = _MAX_EXTRACTED_TEXT_BYTES) -> Future:
+    key = _extraction_key(path, max_bytes)
     with _extractions_lock:
         future = _extractions.get(key)
         if future is None:
-            future = _extraction_pool.submit(_extract_capped_text, str(path))
+            future = _extraction_pool.submit(_extract_capped_text, str(path), max_bytes)
             _extractions[key] = future
             finished = [k for k, f in _extractions.items() if f.done()]
             for k in finished[: max(0, len(finished) - _FINISHED_EXTRACTIONS_KEPT)]:
@@ -732,8 +730,8 @@ def _extraction_future(path: Path) -> Future:
         return future
 
 
-def _document_text(path: Path) -> str | None:
-    future = _extraction_future(path)
+def _document_text(path: Path, max_bytes: int = _MAX_EXTRACTED_TEXT_BYTES) -> str | None:
+    future = _extraction_future(path, max_bytes)
     try:
         return future.result(timeout=EXTRACTION_TIMEOUT_S)
     except FuturesTimeout:
@@ -779,6 +777,7 @@ def text_sidecars(
 
     remaining = budget_bytes - _NOTE_ALLOWANCE_BYTES
     channel_has_room = MAX_TURN_UPLOAD_BYTES - _NOTE_ALLOWANCE_BYTES >= _MIN_SIDECAR_BYTES
+    max_extracted_bytes = max_parts * MAX_TURN_UPLOAD_BYTES
     for entry in too_big:
         directly_readable = has_text_sidecar_extension(entry.name)
         convertible = conversions is not None and has_convertible_extension(entry.name)
@@ -811,7 +810,7 @@ def text_sidecars(
         converted_to = None
         extraction_capped = False
         if directly_readable:
-            text = _document_text(entry.path)
+            text = _document_text(entry.path, max_extracted_bytes)
             if text is None:
                 deferred.append(entry)
                 if not resuming:
@@ -832,7 +831,7 @@ def text_sidecars(
                 continue
             if outcome.kind == "ready" and outcome.derived is not None:
                 converted_to = outcome.derived.name
-                text = _document_text(outcome.derived.path)
+                text = _document_text(outcome.derived.path, max_extracted_bytes)
                 if text is None:
                     deferred.append(entry)
                     if not resuming:
@@ -897,7 +896,13 @@ def sidecar_part(sidecar: TextSidecar) -> dict[str, str]:
 def sidecar_note(sidecars: list[TextSidecar]) -> str:
     lines = []
     for sidecar in sidecars:
-        if sidecar.part == 1 and not sidecar.has_more:
+        if sidecar.capped and sidecar.part == 1:
+            line = (
+                f"uploads/{sidecar.name} carries {sidecar.source.name}'s extracted text, but the document is too "
+                "large to deliver in full and the rest was not sent. Tell the user only part of the document "
+                "arrived."
+            )
+        elif sidecar.part == 1 and not sidecar.has_more:
             if sidecar.converted_to:
                 line = (
                     f"{sidecar.source.name} could not be read directly, so it was converted to "

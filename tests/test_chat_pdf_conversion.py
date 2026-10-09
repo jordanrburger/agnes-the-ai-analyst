@@ -216,7 +216,7 @@ class TestTriggerClassification:
         assert conversions.asked == []
 
     def test_a_docx_with_extractable_text_is_not_converted(self, objects_dir, monkeypatch):
-        monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path: "hello")
+        monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path, *_: "hello")
         entry = _entry(objects_dir, "report.docx")
         conversions = _Conversions(pdf_conversion.PENDING)
 
@@ -226,7 +226,7 @@ class TestTriggerClassification:
         assert conversions.asked == []
 
     def test_an_unreadable_docx_goes_to_conversion(self, objects_dir, monkeypatch):
-        monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path: "")
+        monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path, *_: "")
         entry = _entry(objects_dir, "report.docx")
         conversions = _Conversions(pdf_conversion.PENDING)
 
@@ -236,7 +236,7 @@ class TestTriggerClassification:
         assert plan.unreadable == []
 
     def test_a_pdf_is_never_converted(self, objects_dir, monkeypatch):
-        monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path: "")
+        monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path, *_: "")
         entry = _entry(objects_dir, "scan.pdf")
         conversions = _Conversions(pdf_conversion.PENDING)
 
@@ -268,7 +268,7 @@ class TestTriggerClassification:
         entry = _entry(objects_dir, "old.doc")
         derived = _entry(objects_dir, "old.doc.pdf")
         seen = []
-        monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path: seen.append(path) or "converted text")
+        monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path, *_: seen.append(path) or "converted text")
 
         plan = text_sidecars(
             [entry], _room(), frozenset(), conversions=_Conversions(ConversionOutcome("ready", derived))
@@ -284,7 +284,7 @@ class TestTriggerClassification:
     def test_a_converted_sidecar_never_takes_the_name_of_a_visible_upload(self, objects_dir, monkeypatch):
         entry = _entry(objects_dir, "old.doc")
         derived = _entry(objects_dir, "old.doc.pdf")
-        monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path: "converted text")
+        monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path, *_: "converted text")
 
         plan = text_sidecars(
             [entry],
@@ -317,7 +317,7 @@ class TestTriggerClassification:
     def test_a_ready_conversion_with_no_text_is_unreadable(self, objects_dir, monkeypatch):
         entry = _entry(objects_dir, "old.doc")
         derived = _entry(objects_dir, "old.doc.pdf")
-        monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path: "")
+        monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path, *_: "")
 
         plan = text_sidecars(
             [entry], _room(), frozenset(), conversions=_Conversions(ConversionOutcome("ready", derived))

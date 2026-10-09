@@ -4445,7 +4445,7 @@ def test_a_document_too_big_for_a_turn_reaches_a_running_sandbox_as_text(tmp_pat
     from app.chat import sandbox_uploads
 
     monkeypatch.setattr(sandbox_uploads, "MAX_TURN_UPLOAD_BYTES", 64 * 1024)
-    monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path: "EBITDA margin 31%")
+    monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path, *_: "EBITDA margin 31%")
 
     async def _run():
         engine = FakeEngine()
@@ -4525,7 +4525,7 @@ def test_wallet_purchase_runs_on_the_mandate_without_a_card(approvals):
 def test_a_document_that_found_no_room_is_retried_on_a_later_shorter_turn(tmp_path, monkeypatch):
     from app.chat import sandbox_uploads
 
-    monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path: "EBITDA margin 31%")
+    monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path, *_: "EBITDA margin 31%")
 
     async def _run():
         engine = FakeEngine()
@@ -4593,7 +4593,7 @@ def test_a_finished_turn_asks_for_a_continuation_while_a_document_is_still_chunk
     monkeypatch.setattr(sandbox_uploads, "MAX_TURN_UPLOAD_BYTES", 2048)
     monkeypatch.setattr(sandbox_uploads, "_NOTE_ALLOWANCE_BYTES", 0)
     full_text = "x" * 5000
-    monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path: full_text)
+    monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path, *_: full_text)
 
     async def _run():
         engine = FakeEngine()
@@ -4642,7 +4642,7 @@ def test_the_streak_cap_does_not_cross_documents(tmp_path, monkeypatch):
     monkeypatch.setattr(sandbox_uploads, "MAX_TURN_UPLOAD_BYTES", 2048)
     monkeypatch.setattr(sandbox_uploads, "_NOTE_ALLOWANCE_BYTES", 0)
     texts = {"a.pdf": "a" * 5000, "b.pdf": "b" * 5000}
-    monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path: texts[path.name])
+    monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path, *_: texts[path.name])
 
     async def _run():
         engine = FakeEngine()
@@ -4695,7 +4695,7 @@ def test_the_streak_cap_does_not_cross_documents(tmp_path, monkeypatch):
 def test_no_continuation_is_asked_for_once_the_document_is_fully_delivered(tmp_path, monkeypatch):
     from app.chat import sandbox_uploads
 
-    monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path: "EBITDA margin 31%")
+    monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path, *_: "EBITDA margin 31%")
 
     async def _run():
         engine = FakeEngine()
@@ -4811,7 +4811,7 @@ def test_a_stop_of_an_unrelated_later_turn_still_drops_a_continuation_requested_
 
     monkeypatch.setattr(sandbox_uploads, "MAX_TURN_UPLOAD_BYTES", 2048)
     monkeypatch.setattr(sandbox_uploads, "_NOTE_ALLOWANCE_BYTES", 0)
-    monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path: "x" * 5000)
+    monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path, *_: "x" * 5000)
 
     async def _run():
         engine = FakeEngine()
@@ -4865,7 +4865,7 @@ def test_a_failed_turn_does_not_ask_for_a_continuation(tmp_path, monkeypatch):
 
     monkeypatch.setattr(sandbox_uploads, "MAX_TURN_UPLOAD_BYTES", 2048)
     monkeypatch.setattr(sandbox_uploads, "_NOTE_ALLOWANCE_BYTES", 0)
-    monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path: "x" * 5000)
+    monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path, *_: "x" * 5000)
 
     async def _run():
         engine = FakeEngine()
@@ -4903,7 +4903,7 @@ def test_a_cancelled_turn_does_not_ask_for_a_continuation(tmp_path, monkeypatch)
 
     monkeypatch.setattr(sandbox_uploads, "MAX_TURN_UPLOAD_BYTES", 2048)
     monkeypatch.setattr(sandbox_uploads, "_NOTE_ALLOWANCE_BYTES", 0)
-    monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path: "x" * 5000)
+    monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path, *_: "x" * 5000)
 
     async def _run():
         engine = FakeEngine()
@@ -4938,7 +4938,7 @@ def test_a_chunked_delivery_stops_asking_once_the_cap_is_hit(tmp_path, monkeypat
     monkeypatch.setattr(sandbox_uploads, "MAX_TURN_UPLOAD_BYTES", 2048)
     monkeypatch.setattr(sandbox_uploads, "_NOTE_ALLOWANCE_BYTES", 0)
     full_text = "x" * 5000
-    monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path: full_text)
+    monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path, *_: full_text)
 
     async def _run():
         engine = FakeEngine()
@@ -4986,7 +4986,7 @@ def test_a_persistent_coordination_outage_still_completes_delivery(tmp_path, mon
     monkeypatch.setattr(sandbox_uploads, "load_sidecar_progress", lambda chat_id, **kwargs: {})
     monkeypatch.setattr(sandbox_uploads, "save_sidecar_progress", lambda chat_id, progress, **kwargs: None)
     full_text = "x" * 5000
-    monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path: full_text)
+    monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path, *_: full_text)
 
     async def _run():
         engine = FakeEngine()
@@ -5031,7 +5031,7 @@ def test_a_rejected_turns_post_does_not_skip_its_document_part(tmp_path, monkeyp
     monkeypatch.setattr(sandbox_uploads, "MAX_TURN_UPLOAD_BYTES", 2048)
     monkeypatch.setattr(sandbox_uploads, "_NOTE_ALLOWANCE_BYTES", 0)
     full_text = "x" * 5000
-    monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path: full_text)
+    monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path, *_: full_text)
 
     async def _run():
         engine = FakeEngine()
@@ -5076,7 +5076,7 @@ def test_a_stale_stored_cursor_does_not_replay_an_already_delivered_part(tmp_pat
     monkeypatch.setattr(sandbox_uploads, "MAX_TURN_UPLOAD_BYTES", 2048)
     monkeypatch.setattr(sandbox_uploads, "_NOTE_ALLOWANCE_BYTES", 0)
     full_text = "x" * 5000
-    monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path: full_text)
+    monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path, *_: full_text)
     real_save = sandbox_uploads.save_sidecar_progress
     skip_next_save = [False]
 
@@ -5130,7 +5130,7 @@ def test_an_expired_in_memory_cursor_is_not_reused_past_its_ttl(tmp_path, monkey
     monkeypatch.setattr(sandbox_uploads, "MAX_TURN_UPLOAD_BYTES", 2048)
     monkeypatch.setattr(sandbox_uploads, "_NOTE_ALLOWANCE_BYTES", 0)
     full_text = "x" * 5000
-    monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path: full_text)
+    monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path, *_: full_text)
     monkeypatch.setattr(sandbox_uploads, "load_sidecar_progress", lambda chat_id, **kwargs: {})
     monkeypatch.setattr(sandbox_uploads, "save_sidecar_progress", lambda chat_id, progress, **kwargs: None)
 
@@ -5174,7 +5174,7 @@ def test_a_stored_cursor_outside_a_lowered_live_ttl_is_not_resumed(tmp_path, mon
     monkeypatch.setattr(sandbox_uploads, "MAX_TURN_UPLOAD_BYTES", 2048)
     monkeypatch.setattr(sandbox_uploads, "_NOTE_ALLOWANCE_BYTES", 0)
     full_text = "x" * 5000
-    monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path: full_text)
+    monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path, *_: full_text)
 
     async def _run():
         engine = FakeEngine()
@@ -5232,7 +5232,7 @@ def test_a_non_advancing_continuation_stops_instead_of_retrying(tmp_path, monkey
 
     monkeypatch.setattr(sandbox_uploads, "MAX_TURN_UPLOAD_BYTES", 2048)
     monkeypatch.setattr(sandbox_uploads, "_NOTE_ALLOWANCE_BYTES", 0)
-    monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path: "x" * 5000)
+    monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path, *_: "x" * 5000)
 
     async def _run():
         engine = FakeEngine()
@@ -5265,7 +5265,7 @@ def test_a_refused_continuation_does_not_ask_for_another_one(tmp_path, monkeypat
     monkeypatch.setattr(sandbox_uploads, "MAX_TURN_UPLOAD_BYTES", 2048)
     monkeypatch.setattr(sandbox_uploads, "_NOTE_ALLOWANCE_BYTES", 0)
     full_text = "x" * 5000
-    monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path: full_text)
+    monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path, *_: full_text)
 
     async def _run():
         engine = FakeEngine()
@@ -5304,7 +5304,7 @@ def test_a_continuation_that_finds_nothing_left_to_deliver_never_reaches_the_eng
     from app.chat import kai_engine_provider as kep
     from app.chat import sandbox_uploads
 
-    monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path: "EBITDA margin 31%")
+    monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path, *_: "EBITDA margin 31%")
 
     async def _run():
         engine = FakeEngine()
@@ -5339,7 +5339,7 @@ def test_a_continuation_deferred_by_pending_extraction_keeps_being_retried(tmp_p
     full_text = "x" * 3000
     calls = {"n": 0}
 
-    def _text(path):
+    def _text(path, max_bytes):
         calls["n"] += 1
         return None if calls["n"] == 2 else full_text
 
