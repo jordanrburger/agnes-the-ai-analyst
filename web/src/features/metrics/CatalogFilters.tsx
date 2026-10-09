@@ -45,7 +45,7 @@ export function CatalogFilters({ search, facets, governance, onChange }: Catalog
           }
         />
       )}
-      <div className="tw:w-48">
+      <div className="tw:w-56">
         <Select
           aria-label="Filter by domain"
           sizing="medium"
@@ -54,7 +54,7 @@ export function CatalogFilters({ search, facets, governance, onChange }: Catalog
           onValueChange={(value) => onChange({ domain: value === ANY ? undefined : String(value) })}
         />
       </div>
-      <div className="tw:w-48">
+      <div className="tw:w-56">
         <Select
           aria-label="Filter by source"
           sizing="medium"

@@ -238,7 +238,15 @@ def _ids(payload):
 
 
 def _untabled(repo):
-    return create_metric(repo, id="ops/tickets", name="tickets", category="ops", table_name=None, expression=None)
+    return create_metric(
+        repo,
+        id="ops/tickets",
+        name="tickets",
+        display_name="Tickets",
+        category="ops",
+        table_name=None,
+        expression=None,
+    )
 
 
 def test_catalog_summary_filters_and_attention_preset(approvals_env):
