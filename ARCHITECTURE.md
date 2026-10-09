@@ -241,7 +241,7 @@ Self-contained services with own `__main__.py`, run via Docker Compose profiles.
 | `services/teams_bot/` | Microsoft Teams Bot Framework signature verification only — no Teams route wired yet |
 | `services/apps_runner/` | Hosted data-apps sidecar (the only process holding the Docker socket; `--profile apps`) |
 | `services/egress_proxy/` | Sandbox egress allowlist proxy |
-| `services/verification_detector/`, `services/kai_engine_stub/` | Verification-request detector; local stub of the chat engine for dev |
+| `services/kai_engine_stub/` | Local stub of the chat engine for dev |
 
 ### 7. Configuration (`config/`)
 

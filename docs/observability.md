@@ -30,7 +30,7 @@ The semantic-layer auto-draft sweep runs up to three headless
 `semantic-model-builder` sessions as the semantic drafter every 55 minutes;
 those are Agnes talking to itself, not an analyst's conversation, so they are
 neither listed at `/admin/sessions` nor counted in its KPIs, users dropdown
-or usage rollups, and never reach the corporate-memory verification detector.
+or usage rollups.
 The transcript route answers a typed `chat_transcript_system_identity` for
 such a session instead of "not exported yet". The outcome of an auto-draft is
 the `authoring_suggestions` row it filed, reviewable at its own surface

@@ -2694,7 +2694,6 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
 }
 
 _KEY_EFFECT: dict[tuple[str, ...], str] = {
-    ("corporate_memory", "confidence"): "restart",
     ("chat", "concurrency_per_user"): "live",
     ("chat", "companion_copy_stale_after_seconds"): "live",
 }
@@ -3758,10 +3757,8 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "analysis on. Postgres-only. Takes effect on the next extraction, no restart. "
                 "Turning it on runs session analysis over existing history once more (facet "
                 "prompt version 2), which is how signals are captured from past conversations; "
-                "turning it off again triggers no new analysis. While on, the legacy corporate "
-                "memory pipeline (CLAUDE.local.md collector, transcript verification detector, "
-                "next-action mining, memory mining) does not run, and the legacy corporate_memory "
-                "section is hidden from this page."
+                "turning it off again triggers no new analysis. While on, the legacy "
+                "corporate_memory section is hidden from this page."
             ),
         },
         "approval_policy": {
@@ -5343,11 +5340,9 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "Only used when approval_mode='threshold'. Items with a "
                 "confidence score >= this auto-publish; below it, they go "
-                "to the review queue. Compare against "
-                "corporate_memory.confidence.base to pick a realistic cutoff "
-                "per source type — the default (0.80) is above every "
-                "un-tuned base score, so threshold behaves like "
-                "review_queue until you tune one or the other."
+                "to the review queue. An item an admin adds by hand is "
+                "scored 0.50, so the default (0.80) behaves like "
+                "review_queue."
             ),
         },
         "review_period_months": {
@@ -5365,221 +5360,18 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": True,
             "hint": "Keep one Notifications item for every admin while Corporate Memory items wait for review.",
         },
-        "sources": {
-            "kind": "object",
-            "hint": ("Knowledge-source ingestion. Each source has its own enabled flag + base confidence."),
-            "fields": {
-                "claude_local_md": {
-                    "kind": "object",
-                    "hint": (
-                        "Live (#1971): read fresh on every scheduled/manual "
-                        "collector run — false skips the whole run (no LLM "
-                        "call). confidence_base was removed (#1971) — it was "
-                        "never read; items are always scored from "
-                        "corporate_memory.confidence.base['claude_local_md'] "
-                        "below."
-                    ),
-                    "fields": {
-                        "enabled": {
-                            "kind": "bool",
-                            "default": True,
-                            "hint": "Live (#1971) — false disables the nightly CLAUDE.local.md collection run entirely.",
-                        },
-                    },
-                },
-                "session_transcripts": {
-                    "kind": "object",
-                    "fields": {
-                        "enabled": {
-                            "kind": "bool",
-                            "default": True,
-                            "hint": (
-                                "Live: read fresh on every verification-processor "
-                                "run (every cadence_minutes=15) — false skips "
-                                "session-transcript extraction entirely for that "
-                                "run. No restart needed."
-                            ),
-                        },
-                        "max_turns_per_session": {
-                            "kind": "int",
-                            "default": 100,
-                            "hint": (
-                                "Live (#1971): the per-session transcript "
-                                "truncation window, read fresh on every run. "
-                                "Falls back to the built-in default (100) when "
-                                "unset or not a positive integer."
-                            ),
-                        },
-                        "detection_types": {
-                            "kind": "array",
-                            "item_kind": "string",
-                            "default": [
-                                "correction",
-                                "confirmation",
-                                "unprompted_definition",
-                            ],
-                            "hint": (
-                                "Live: read fresh on every verification-processor "
-                                "run. Extracted items whose detection_type is not "
-                                "in this list are dropped before dedup/insert. No "
-                                "restart needed."
-                            ),
-                        },
-                    },
-                },
-            },
-        },
         "extraction": {
             "kind": "object",
-            "hint": (
-                "Mixed status (#1971): model and sensitivity_check are live; "
-                "contradiction_check is still not wired (see its own hint)."
-            ),
             "fields": {
                 "model": {
                     "kind": "string",
                     "default": "claude-haiku-4-5-20251001",
                     "hint": (
-                        "Live (#1971) — overrides the top-level ai.model for "
-                        "BOTH extraction paths (collector + verification "
-                        "processor), same pattern as extraction.facts.model "
-                        "elsewhere in this schema. Unset falls back to "
-                        "whichever model the ai: block configures; only the "
-                        "model changes, credentials/provider stay shared."
+                        "Overrides extraction.model for the NER pass. Unset "
+                        "falls back to extraction.model, then the built-in "
+                        "default; only the model changes, credentials/provider "
+                        "stay shared."
                     ),
-                },
-                "sensitivity_check": {
-                    "kind": "bool",
-                    "default": True,
-                    "hint": (
-                        "Live (#1971), collector path only — false skips the "
-                        "per-item LLM safety check (a cost switch; the item "
-                        "is still added, just not LLM-vetted). The "
-                        "session-transcript path has no equivalent check to "
-                        "gate."
-                    ),
-                },
-                "contradiction_check": {
-                    "kind": "bool",
-                    "default": True,
-                    "hint": (
-                        "Not yet wired (#1971) — contradiction_module."
-                        "detect_and_record() runs unconditionally on the "
-                        "session-transcript path today; the collector runs "
-                        "no contradiction check at all. Tracked together "
-                        "with contradiction_detection.enabled/max_candidates "
-                        "below — one future pass, not two."
-                    ),
-                },
-            },
-        },
-        "confidence": {
-            "kind": "object",
-            "hint": "Confidence scoring + decay rules.",
-            "fields": {
-                "base": {
-                    "kind": "map",
-                    "key_kind": "string",
-                    "value_kind": "float",
-                    "default": {
-                        "user_verification.correction": 0.90,
-                        "user_verification.unprompted_definition": 0.90,
-                        "user_verification.confirmation": 0.60,
-                        "admin_mandate": 1.00,
-                        "claude_local_md": 0.50,
-                        "session_transcript": 0.50,
-                    },
-                    "hint": (
-                        "Base score per source/detection. Keys are 'source_type' "
-                        "or 'source_type.detection_type' (the dot is data, not "
-                        "nesting)."
-                    ),
-                },
-                "modifiers": {
-                    # map<string, map<string, float>>. The renderer's structured
-                    # editor for "map of objects with declared subfields" is a
-                    # TODO (see admin_server_config.html); for now this falls
-                    # back to a JSON textarea — admins editing it see the
-                    # schema doc inline via the hint.
-                    "kind": "map",
-                    "key_kind": "string",
-                    "value_kind": "object",
-                    "value_fields": {},  # signals the JSON-textarea fallback
-                    "hint": (
-                        "Per-key modifier step sizes applied to base when "
-                        "optional signals are present (3-level dotted paths). "
-                        "Edit as a JSON object — outer keys mirror confidence.base "
-                        "keys; inner objects map signal name to bonus float."
-                    ),
-                },
-                "decay": {
-                    "kind": "object",
-                    "fields": {
-                        "mode": {
-                            "kind": "select",
-                            "options": ["linear", "exponential"],
-                            "default": "exponential",
-                        },
-                        "half_life_months": {
-                            "kind": "int",
-                            "default": 12,
-                            "hint": "Used when mode=exponential.",
-                        },
-                        "decay_rate_monthly": {
-                            "kind": "float",
-                            "default": 0.02,
-                            "hint": "Used when mode=linear.",
-                        },
-                        "floor": {
-                            "kind": "map",
-                            "key_kind": "string",
-                            "value_kind": "float",
-                            "default": {
-                                "admin_mandate": 0.50,
-                                "user_verification": 0.40,
-                                "default": 0.0,
-                            },
-                            "hint": ("Per-source minimum confidence — items never decay below this floor."),
-                        },
-                    },
-                },
-            },
-        },
-        "contradiction_detection": {
-            "kind": "object",
-            "hint": (
-                "Not yet wired (#1971) — see extraction.contradiction_check's "
-                "hint above; this is the other half of the same unwired knob."
-            ),
-            "fields": {
-                "enabled": {"kind": "bool", "default": True},
-                "max_candidates": {
-                    "kind": "int",
-                    "default": 10,
-                    "hint": "Max contradiction candidates to evaluate per new item.",
-                },
-            },
-        },
-        "entity_resolution": {
-            "kind": "object",
-            "hint": (
-                "Not yet wired (#1971): no extraction or resolution path "
-                "reads this section yet — entity names are extracted "
-                "freeform per item (services/verification_detector/schemas.py "
-                "`entities`), not matched against this vocabulary."
-            ),
-            "fields": {
-                "enabled": {"kind": "bool", "default": True},
-                "entities": {
-                    "kind": "map",
-                    "key_kind": "string",
-                    "value_kind": "array",
-                    "value_item_kind": "string",
-                    "default": {
-                        "metrics": ["churn", "MRR", "ARR", "NPS", "CAC", "LTV"],
-                        "products": ["Platform", "API", "Dashboard"],
-                    },
-                    "hint": ("Domain-entity vocabulary. Key = domain category; value = canonical names list."),
                 },
             },
         },
