@@ -7,6 +7,7 @@ import { designSystemsApi } from '../../features/artifacts-design-systems/api'
 import {
   DesignSystemCard,
   designSystemColumns,
+  searchText,
 } from '../../features/artifacts-design-systems/columns'
 import {
   NewDesignSystemPanel,
@@ -36,6 +37,7 @@ function DesignSystemsRoute() {
   const queryClient = useQueryClient()
   const { toasts, toast } = useToasts()
   const [panelOpen, setPanelOpen] = useState(false)
+  const [filter, setFilter] = useState('')
   const [createError, setCreateError] = useState<string | null>(null)
   const panelSession = useRef(0)
   const isAdmin = bootstrap.user.is_admin
@@ -110,6 +112,13 @@ function DesignSystemsRoute() {
           />
         ) : undefined
       }
+      search={{
+        label: 'Filter design systems',
+        placeholder: 'Filter design systems…',
+        value: filter,
+        onChange: setFilter,
+        searchText,
+      }}
       query={{
         data: rows,
         isPending: list.isPending,

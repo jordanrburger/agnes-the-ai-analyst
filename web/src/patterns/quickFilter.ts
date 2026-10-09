@@ -1,7 +1,10 @@
 export const QUICK_FILTER_THRESHOLD = 6
 
 export function foldText(text: string): string {
-  return text.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()
+  return text
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
 }
 
 export function matchesAllTerms(haystack: string | string[], term: string): boolean {

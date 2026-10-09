@@ -8,6 +8,7 @@ import { CreateSourcePanel } from '../../features/semantic-sources/CreateSourceP
 import { semanticSourcesApi } from '../../features/semantic-sources/api'
 import {
   SEMANTIC_SOURCE_COLUMNS,
+  searchText,
   semanticSourceRowActions,
 } from '../../features/semantic-sources/columns'
 import type { SemanticSource } from '../../features/semantic-sources/types'
@@ -42,6 +43,7 @@ function SemanticSourcesRoute() {
   const toast = useAppToast()
   const [deleting, setDeleting] = useState<SemanticSource | null>(null)
   const [creating, setCreating] = useState(false)
+  const [filter, setFilter] = useState('')
   const [writing, setWriting] = useState<readonly string[]>([])
   const beginWrite = useCallback((target: string) => {
     setWriting((current) => [...current, target])
@@ -125,6 +127,13 @@ function SemanticSourcesRoute() {
         isPending: sources.isPending,
         isError: sources.isError,
         error: sources.error,
+      }}
+      search={{
+        label: 'Filter sources',
+        placeholder: 'Filter sources…',
+        value: filter,
+        onChange: setFilter,
+        searchText,
       }}
       primaryAction={{ label: '+ Add semantic source', onClick: () => setCreating(true) }}
       body={{

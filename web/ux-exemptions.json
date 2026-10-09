@@ -8,10 +8,6 @@
       "kind": "debt",
       "reason": "Issue reports grow without bound; only a status filter exists."
     },
-    "routes/admin/semantic-sources.tsx": {
-      "kind": "debt",
-      "reason": "Semantic sources are not capped at 6; searchText already exists in its columns file but is not wired."
-    },
     "routes/admin/store/index.tsx": {
       "kind": "debt",
       "reason": "Pending agent shares and verification requests are queues with no upper bound."
@@ -35,10 +31,6 @@
     "routes/apps/index.tsx": {
       "kind": "debt",
       "reason": "Data apps a person can see are not capped at 6."
-    },
-    "routes/artifacts/design-systems.tsx": {
-      "kind": "debt",
-      "reason": "Design systems are not capped at 6; searchText already exists in its columns file but is not wired."
     },
     "routes/documentation/index.tsx": {
       "kind": "debt",

@@ -2,6 +2,7 @@
 
 - Searching a list in the web app now ignores case and accents and requires every word you type to match, so "sdilenych skupin" finds "Skupina sdílených dat". The same matching applies across the admin, wallet and agent lists.
 - The option search inside a filter menu appears from 7 options instead of 11.
+- The semantic sources page (`/admin/semantic-sources`) and the design systems page (`/artifacts/design-systems`) gain a filter box.
 
 ### Internal
 
