@@ -87,6 +87,7 @@ def evidence(monkeypatch):
     monkeypatch.setattr(agent_run_cancel, "confirm_cancel", lambda run_id: confirmed.append(run_id) or True)
     monkeypatch.setattr(agent_run_cancel, "confirm_cancels_for_session", lambda chat_id: sessions.append(chat_id) or 1)
     monkeypatch.setattr(agent_run_cancel, "cancel_requested", lambda run_id: False)
+    monkeypatch.setattr(agent_run_cancel, "cancel_unresolved", lambda run_id, session_id, turn_id: True)
     monkeypatch.setattr(agent_run_cancel, "cancelled_run_for_turn", lambda chat_id, turn_id: None)
     monkeypatch.setattr(agent_run_cancel, "cancelled_run_for_session", lambda chat_id: None)
     return confirmed, sessions
@@ -392,7 +393,8 @@ def test_a_failed_teardown_keeps_the_identity_and_a_retry_on_the_same_sandbox_co
     async def run():
         session, _ws, live = await _live_session(mgr)
         sandbox_id = mgr._repo.get_session(session.id).sandbox_id
-        first = await mgr.cancel_teardown(session.id, "op1")
+        mgr.expect_run(session.id, "t1", "run_1")
+        first = await mgr.cancel_teardown(session.id, "op1", turn_id="t1", run_id="run_1")
         after_first = (
             inbound.read_kill_ack(session.id, "op1"),
             mgr._repo.get_session(session.id).sandbox_id,
@@ -402,7 +404,7 @@ def test_a_failed_teardown_keeps_the_identity_and_a_retry_on_the_same_sandbox_co
             live.handle.killed,
             list(sessions),
         )
-        second = await mgr.cancel_teardown(session.id, "op2")
+        second = await mgr.cancel_teardown(session.id, "op2", turn_id="t1", run_id="run_1")
         after_second = (
             inbound.read_kill_ack(session.id, "op2"),
             mgr._repo.get_session(session.id).sandbox_id,
@@ -436,8 +438,9 @@ def test_an_exception_inside_the_teardown_still_acknowledges_failure(tmp_path, e
 
     async def run():
         session, _ws, _live = await _live_session(mgr)
+        mgr.expect_run(session.id, "t1", "run_1")
         monkeypatch.setattr(mgr._repo, "get_session", broken)
-        result = await mgr.cancel_teardown(session.id, "op1")
+        result = await mgr.cancel_teardown(session.id, "op1", turn_id="t1", run_id="run_1")
         ack = inbound.read_kill_ack(session.id, "op1")
         for handle in provider.spawned:
             handle.emit_eof()
@@ -455,7 +458,7 @@ def test_an_engine_session_is_never_torn_down_only_signalled(tmp_path, evidence)
     async def run():
         session, _ws, live = await _live_session(mgr)
         await mgr.send_user_message(session.id, "q1", sender_email="u@x", turn_id="t1")
-        result = await mgr.cancel_teardown(session.id, "op1", turn_id="t1")
+        result = await mgr.cancel_teardown(session.id, "op1", turn_id="t1", run_id="run_1")
         ack = inbound.read_kill_ack(session.id, "op1")
         stdin = [json.loads(b) for b in live.handle._stdin_buf if b.strip().startswith(b"{")]
         out = (result, ack, live.handle.killed, provider.destroyed, provider.verified, stdin)
@@ -475,7 +478,8 @@ def test_an_unowned_session_is_terminated_from_its_persisted_identity(tmp_path, 
     provider.verify_results = [True]
     mgr = _manager(tmp_path, provider)
     session = _sandboxed_session(mgr, "sbx-orphan")
-    assert asyncio.run(mgr.terminate_unowned_for_cancel(session.id)) is True
+    mgr._run_dispatch[(session.id, "t1")] = ("run_1", "sbx-orphan")
+    assert asyncio.run(mgr.terminate_unowned_for_cancel(session.id, turn_id="t1", run_id="run_1")) is True
     assert provider.destroyed == ["sbx-orphan"]
     assert mgr._repo.get_session(session.id).sandbox_id is None
     assert sessions == [session.id]
@@ -485,7 +489,76 @@ def test_an_unowned_engine_session_is_left_alone(tmp_path, evidence):
     provider = EngineLikeProvider()
     mgr = _manager(tmp_path, provider)
     session = _sandboxed_session(mgr, "sbx-engine")
-    assert asyncio.run(mgr.terminate_unowned_for_cancel(session.id)) is False
+    mgr._run_dispatch[(session.id, "t1")] = ("run_1", "sbx-engine")
+    assert asyncio.run(mgr.terminate_unowned_for_cancel(session.id, turn_id="t1", run_id="run_1")) is False
+    assert provider.destroyed == []
+
+
+def test_a_delayed_escalation_after_the_sandbox_was_replaced_spares_the_new_sandbox(tmp_path, evidence):
+    _, sessions = evidence
+    provider = VerifyingProvider()
+    provider.verify_results = [True]
+    mgr = _manager(tmp_path, provider)
+
+    async def run():
+        session, _ws, _live = await _live_session(mgr)
+        mgr.expect_run(session.id, "t1", "run_1")
+        mgr._run_dispatch[(session.id, "t1")] = ("run_1", "sbx-old")
+        result = await mgr.cancel_teardown(session.id, "op1", turn_id="t1", run_id="run_1")
+        out = (result, inbound.read_kill_ack(session.id, "op1"), mgr._repo.get_session(session.id).sandbox_id)
+        await _teardown(mgr)
+        return out
+
+    result, ack, current = asyncio.run(run())
+    assert result is False
+    assert ack["ok"] is False and ack["reason"] == "sandbox_replaced"
+    assert current is not None
+    assert provider.destroyed == [] and provider.verified == []
+    assert sessions == []
+
+
+def test_a_delayed_escalation_after_the_cancel_was_confirmed_is_a_no_op(tmp_path, evidence, monkeypatch):
+    _, sessions = evidence
+    monkeypatch.setattr(agent_run_cancel, "cancel_unresolved", lambda run_id, session_id, turn_id: False)
+    provider = VerifyingProvider()
+    provider.verify_results = [True]
+    mgr = _manager(tmp_path, provider)
+
+    async def run():
+        session, _ws, live = await _live_session(mgr)
+        mgr.expect_run(session.id, "t1", "run_1")
+        result = await mgr.cancel_teardown(session.id, "op1", turn_id="t1", run_id="run_1")
+        out = (result, inbound.read_kill_ack(session.id, "op1"), live.state, live.handle.killed)
+        await _teardown(mgr)
+        return out
+
+    result, ack, state, killed = asyncio.run(run())
+    assert result is False
+    assert ack["ok"] is False and ack["reason"] == "cancel_resolved"
+    assert state != SessionState.DEAD and killed is False
+    assert provider.destroyed == [] and sessions == []
+
+
+@pytest.mark.parametrize("dispatch", [None, ("run_1", None), ("run_other", "sbx-orphan")])
+def test_an_unowned_escalation_without_a_provable_identity_refuses(tmp_path, evidence, dispatch):
+    _, sessions = evidence
+    provider = VerifyingProvider()
+    provider.verify_results = [True]
+    mgr = _manager(tmp_path, provider)
+    session = _sandboxed_session(mgr, "sbx-orphan")
+    if dispatch is not None:
+        mgr._run_dispatch[(session.id, "t1")] = dispatch
+    assert asyncio.run(mgr.terminate_unowned_for_cancel(session.id, turn_id="t1", run_id="run_1")) is False
+    assert provider.destroyed == [] and sessions == []
+    assert mgr._repo.get_session(session.id).sandbox_id == "sbx-orphan"
+
+
+def test_an_unowned_escalation_whose_sandbox_was_replaced_refuses(tmp_path, evidence):
+    provider = VerifyingProvider()
+    mgr = _manager(tmp_path, provider)
+    session = _sandboxed_session(mgr, "sbx-new")
+    mgr._run_dispatch[(session.id, "t1")] = ("run_1", "sbx-old")
+    assert asyncio.run(mgr.terminate_unowned_for_cancel(session.id, turn_id="t1", run_id="run_1")) is False
     assert provider.destroyed == []
 
 
@@ -749,12 +822,12 @@ class _SweepManager:
         self.calls.append(("cancel", chat_id, expected_turn_id, run_id))
         return "delivered"
 
-    async def cancel_teardown(self, chat_id, op_id="", *, turn_id=None):
-        self.calls.append(("teardown", chat_id, turn_id))
+    async def cancel_teardown(self, chat_id, op_id="", *, turn_id=None, run_id=None):
+        self.calls.append(("teardown", chat_id, turn_id, run_id))
         return False
 
-    async def terminate_unowned_for_cancel(self, chat_id):
-        self.calls.append(("unowned", chat_id))
+    async def terminate_unowned_for_cancel(self, chat_id, *, turn_id=None, run_id=None):
+        self.calls.append(("unowned", chat_id, turn_id, run_id))
         return False
 
 
@@ -797,8 +870,8 @@ def test_the_sweep_signals_first_then_escalates_and_skips_what_it_cannot_resolve
     assert counts == {"status": "ok", "signalled": 1, "escalated": 3, "skipped": 1, "errors": 0}
     assert mgr.calls == [
         ("cancel", "c_signal", "turn_r1", "r1"),
-        ("teardown", "c_here", "turn_r2"),
-        ("unowned", "c_none"),
+        ("teardown", "c_here", "turn_r2", "r2"),
+        ("unowned", "c_none", "turn_r4", "r4"),
     ]
     assert len(published) == 1
     session_id, command, extra = published[0]

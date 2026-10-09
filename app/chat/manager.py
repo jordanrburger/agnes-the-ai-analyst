@@ -1535,6 +1535,7 @@ class ChatManager:
         self._harvest_gates: dict[str, _HarvestGate] = {}
         self._agent_job_turns = agent_job_turns.BoundTurns()
         self._cancel_evidence_tasks: set[asyncio.Task] = set()
+        self._run_dispatch: dict[tuple[str, str], tuple[str, str | None]] = {}
 
     @staticmethod
     def _daily_token_keys(user_email: str) -> tuple[str, str]:
@@ -2096,6 +2097,7 @@ class ChatManager:
             return
         self._agent_job_turns.stamp_completion(live.chat_id, turn_id, completion)
         run_id = live.run_for_turn.pop(turn_id, None)
+        self._run_dispatch.pop((live.chat_id, turn_id), None)
         if run_id is None or not answered_turn or not completion_verified(completion):
             return
         task = asyncio.create_task(asyncio.to_thread(agent_run_cancel.confirm_cancel, run_id))
@@ -2106,6 +2108,8 @@ class ChatManager:
         live = self._live.get(chat_id)
         if live is not None and turn_id and run_id:
             live.run_for_turn[turn_id] = run_id
+            sandbox_id = getattr(live.handle, "sandbox_id", None) if live.handle is not None else None
+            self._run_dispatch[(chat_id, turn_id)] = (run_id, sandbox_id or None)
 
     async def _refuse_cancelled_delivery(self, live: LiveSession, turn_id: str | None) -> None:
         run_id = live.run_for_turn.get(turn_id) if turn_id else None
@@ -2183,11 +2187,33 @@ class ChatManager:
         logger.info("session %s: not resumed, its agent run %s was cancelled", chat_id, run_id)
         return run_id
 
-    async def cancel_teardown(self, chat_id: str, op_id: str = "", *, turn_id: str | None = None) -> bool:
-        async with self._get_session_lock(chat_id):
-            return await self._cancel_teardown_locked(chat_id, op_id, turn_id=turn_id)
+    async def _proven_cancel_target(
+        self, chat_id: str, turn_id: str | None, run_id: str | None
+    ) -> tuple[str | None, str]:
+        if not (turn_id and run_id):
+            return None, "no_run_identity"
+        unresolved = await asyncio.to_thread(agent_run_cancel.cancel_unresolved, run_id, chat_id, turn_id)
+        if not unresolved:
+            self._run_dispatch.pop((chat_id, turn_id), None)
+            return None, "cancel_resolved"
+        recorded = self._run_dispatch.get((chat_id, turn_id))
+        if recorded is None or recorded[0] != run_id or not recorded[1]:
+            return None, "no_dispatch_identity"
+        session = await asyncio.to_thread(self._repo.get_session, chat_id)
+        if getattr(session, "sandbox_id", None) != recorded[1]:
+            return None, "sandbox_replaced"
+        live = self._live.get(chat_id)
+        if live is not None and live.handle is not None and getattr(live.handle, "sandbox_id", None) != recorded[1]:
+            return None, "sandbox_replaced"
+        return recorded[1], ""
 
-    async def _cancel_teardown_locked(self, chat_id: str, op_id: str, *, turn_id: str | None = None) -> bool:
+    async def cancel_teardown(self, chat_id: str, op_id: str = "", *, turn_id: str | None, run_id: str | None) -> bool:
+        async with self._get_session_lock(chat_id):
+            return await self._cancel_teardown_locked(chat_id, op_id, turn_id=turn_id, run_id=run_id)
+
+    async def _cancel_teardown_locked(
+        self, chat_id: str, op_id: str, *, turn_id: str | None, run_id: str | None
+    ) -> bool:
         verified: bool | None = None
         reason = ""
         try:
@@ -2196,29 +2222,30 @@ class ChatManager:
                 if turn_id:
                     await self.cancel(chat_id, expected_turn_id=turn_id)
                 return False
-            session = await asyncio.to_thread(self._repo.get_session, chat_id)
-            sandbox_id = getattr(session, "sandbox_id", None) if session is not None else None
-            if not sandbox_id:
-                reason = "no_sandbox_identity"
-                return False
             live = self._live.get(chat_id)
-            if live is not None:
-                live.cancel_teardown_pending = True
-                live.state = SessionState.DEAD
-                current = asyncio.current_task()
-                for task in live.tasks:
-                    if task is not current and not task.done():
-                        task.cancel()
-                if live.handle is not None:
-                    try:
-                        await live.handle.kill()
-                    except Exception:
-                        logger.warning("cancel teardown: stopping the runner of %s failed", chat_id, exc_info=True)
-            verified = await self._terminate_sandbox_verified(sandbox_id)
+            barrier = live._stdin_lock if live is not None else contextlib.nullcontext()
+            async with barrier:
+                sandbox_id, reason = await self._proven_cancel_target(chat_id, turn_id, run_id)
+                if sandbox_id is None:
+                    return False
+                if live is not None:
+                    live.cancel_teardown_pending = True
+                    live.state = SessionState.DEAD
+                    current = asyncio.current_task()
+                    for task in live.tasks:
+                        if task is not current and not task.done():
+                            task.cancel()
+                    if live.handle is not None:
+                        try:
+                            await live.handle.kill()
+                        except Exception:
+                            logger.warning("cancel teardown: stopping the runner of %s failed", chat_id, exc_info=True)
+                verified = await self._terminate_sandbox_verified(sandbox_id)
             if verified is not True:
                 reason = "termination_not_verified"
                 return False
             await asyncio.to_thread(agent_run_cancel.confirm_cancels_for_session, chat_id)
+            self._run_dispatch.pop((chat_id, turn_id), None)
             if live is None:
                 await asyncio.to_thread(self._repo.clear_sandbox_ref, chat_id)
                 return True
@@ -2233,21 +2260,26 @@ class ChatManager:
         finally:
             inbound.publish_kill_ack(chat_id, op_id, ok=verified is True, reason=reason)
 
-    async def terminate_unowned_for_cancel(self, chat_id: str) -> bool:
+    async def terminate_unowned_for_cancel(self, chat_id: str, *, turn_id: str | None, run_id: str | None) -> bool:
         async with self._get_session_lock(chat_id):
             if chat_id in self._live:
                 return False
             if getattr(self._provider, "verifies_termination", False) is not True:
                 return False
-            session = await asyncio.to_thread(self._repo.get_session, chat_id)
-            sandbox_id = getattr(session, "sandbox_id", None) if session is not None else None
-            if not sandbox_id:
+            try:
+                sandbox_id, reason = await self._proven_cancel_target(chat_id, turn_id, run_id)
+            except Exception:
+                logger.warning("cancel teardown: revalidating %s failed", chat_id, exc_info=True)
+                return False
+            if sandbox_id is None:
+                logger.info("unowned cancel teardown of %s refused: %s", chat_id, reason)
                 return False
             verified = await self._terminate_sandbox_verified(sandbox_id)
             if verified is not True:
                 return False
             await asyncio.to_thread(agent_run_cancel.confirm_cancels_for_session, chat_id)
             await asyncio.to_thread(self._repo.clear_sandbox_ref, chat_id)
+            self._run_dispatch.pop((chat_id, turn_id), None)
             return True
 
     def _capture_bound_turn_end(self, live: LiveSession, turn_id: str | None) -> None:
@@ -8104,7 +8136,10 @@ class ChatManager:
                                 logger.exception("inbound consumer: remote cancel failed for %s", chat_id)
                         elif command == agent_run_cancel.CONTROL_CANCEL_TEARDOWN:
                             torn_down = await self.cancel_teardown(
-                                chat_id, str(entry.get("op_id") or ""), turn_id=entry.get("turn_id") or None
+                                chat_id,
+                                str(entry.get("op_id") or ""),
+                                turn_id=entry.get("turn_id") or None,
+                                run_id=entry.get("run_id") or None,
                             )
                             if torn_down:
                                 return

@@ -1201,6 +1201,17 @@ class AgentRunsPgRepository:
             )
         return int(res.rowcount or 0)
 
+    def cancel_unresolved(self, run_id: str, session_id: str, turn_id: str) -> bool:
+        with self._engine.connect() as conn:
+            found = conn.execute(
+                sa.text(
+                    "SELECT 1 FROM agent_runs WHERE id = :id AND session_id = :s AND turn_id = :t "
+                    "AND cancel_requested_at IS NOT NULL AND cancel_confirmed_at IS NULL"
+                ),
+                {"id": run_id, "s": session_id, "t": turn_id},
+            ).scalar()
+        return found is not None
+
     def cancel_requested(self, run_id: str) -> bool:
         with self._engine.connect() as conn:
             flagged = conn.execute(

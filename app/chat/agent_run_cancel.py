@@ -209,7 +209,9 @@ def _escalate(row: Mapping[str, Any], owner: str | None) -> str:
     if owner is not None:
         op_id = inbound.new_kill_op_id()
         if manager is not None and loop is not None and owner == routing.this_gateway_id():
-            _on_loop(loop, manager.cancel_teardown(session_id, op_id, turn_id=row.get("turn_id")))
+            _on_loop(
+                loop, manager.cancel_teardown(session_id, op_id, turn_id=row.get("turn_id"), run_id=row.get("run_id"))
+            )
         else:
             _publish(
                 session_id,
@@ -219,7 +221,9 @@ def _escalate(row: Mapping[str, Any], owner: str | None) -> str:
         return "escalated"
     if manager is None or loop is None:
         return "skipped"
-    _on_loop(loop, manager.terminate_unowned_for_cancel(session_id))
+    _on_loop(
+        loop, manager.terminate_unowned_for_cancel(session_id, turn_id=row.get("turn_id"), run_id=row.get("run_id"))
+    )
     return "escalated"
 
 
@@ -237,6 +241,12 @@ def confirm_cancels_for_session(session_id: str) -> int:
     except Exception:
         logger.warning("session %s: recording the stop evidence failed", session_id, exc_info=True)
         return 0
+
+
+def cancel_unresolved(run_id: str, session_id: str, turn_id: str) -> bool:
+    if not _use_pg():
+        return False
+    return bool(_runs().cancel_unresolved(run_id, session_id, turn_id))
 
 
 def cancel_requested(run_id: str) -> bool:
