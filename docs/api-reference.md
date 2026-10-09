@@ -277,6 +277,9 @@ Runs a table's stored access policy — or a **candidate** policy, checked befor
 ever saved — as a chosen persona, and reports what that persona would see. A policy is
 attached/replaced/cleared via `PUT /api/admin/registry/{table_id}` (`access_policy_sql`
 + mandatory `access_policy_note`, `policy_mapping`); this endpoint never writes anything.
+Setting or changing a policy returns `data_app_share_warnings` (slug, group ids, package ids) plus a
+`hint` when a shared data app in `owner` data identity declares a package containing the table;
+each one is audited as `data_app.broad_share_risk_on_policy`. Nothing is changed automatically.
 Every call is recorded to the audit log (`access_policy.preview`) — it shows one admin
 another person's data slice.
 

@@ -74,6 +74,8 @@ you share it with a broad group. For the same reason, {{ brand }} may ask
 you to confirm before sharing an owner-mode app widely. Changing the mode
 restarts the app.
 
+If an admin adds a row-level access rule to a table after an owner-mode app has been shared, the admin is warned and the change is audited, but the app keeps running unchanged until you switch it.
+
 When the data packages an app is built on carry row-level access rules,
 the confirmation names those packages. In owner mode every viewer then sees
 the rows *you* are allowed to see, not their own. Choose **Viewer** when the

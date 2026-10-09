@@ -12343,10 +12343,39 @@ def update_table(
 
     invalidate_for_table(table_id)
 
-    return {
+    response: dict[str, Any] = {
         "id": table_id,
         "updated": list(updates.keys()),
         **_enforcement_mode_fields(table_registry_repo().get(table_id)),
+    }
+    if _policy_body_written and _final_access_policy_sql and _final_access_policy_sql.strip():
+        response.update(_data_app_share_warning_fields(table_id, user.get("id")))
+    return response
+
+
+def _data_app_share_warning_fields(table_id: str, user_id: str | None) -> dict[str, Any]:
+    from src.data_apps.packages import broad_share_risks_for_table
+
+    try:
+        risks = broad_share_risks_for_table(table_id)
+    except Exception:
+        logger.warning("data app share-risk lookup failed for table %s", table_id, exc_info=True)
+        return {}
+    if not risks:
+        return {}
+    for risk in risks:
+        log_safe(
+            user_id=user_id,
+            action="data_app.broad_share_risk_on_policy",
+            resource=f"data_app:{risk['slug']}",
+            params={"table_id": table_id, "package_ids": risk["package_ids"], "group_ids": risk["group_ids"]},
+        )
+    return {
+        "data_app_share_warnings": risks,
+        "hint": (
+            "These shared data apps run in owner data identity, so every viewer sees the owner's policy-filtered "
+            "rows; switch them to data_identity='viewer' or unshare them."
+        ),
     }
 
 
