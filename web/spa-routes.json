@@ -526,7 +526,7 @@
       "path": "/semantic-layer/{slug}",
       "spa": true,
       "legacy": false,
-      "title": "Semantic model",
+      "title": "Semantic model — Definitions",
       "chrome": "app",
       "admin": false,
       "entity": "semantic_model",

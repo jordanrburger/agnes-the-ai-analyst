@@ -409,8 +409,7 @@ def test_the_schema_fallback_uses_the_resolver_that_can_actually_be_built():
 def test_a_model_page_opened_from_the_panel_also_goes_back_to_the_conversation(seeded_app):
     """The provenance line's model link leaves the panel too, so it carries the
     conversation like every other door — and the model detail page draws its
-    OWN back link rather than going through the detail macro, so it needed
-    covering separately. (Devin Review.)"""
+    OWN back link, so it needed covering separately. (Devin Review.)"""
     c, token = seeded_app["client"], seeded_app["admin_token"]
     from src.repositories import semantic_model_repo
 
@@ -430,22 +429,15 @@ def test_a_model_page_opened_from_the_panel_also_goes_back_to_the_conversation(s
         validated_at=None,
     )
 
-    page = c.get("/semantic-layer/backtest", params={"from_chat": "chat_abc-1"}, headers=_auth(token)).text
-    assert "Back to the conversation" in page
-    assert "/chat?session=chat_abc-1" in page
-
-    # …and it survives moving around INSIDE that page. The first render was
-    # never the hard part: the page's own tab links dropped the parameter, so
-    # one click on "Metrics" and the way back was gone. (Devin Review.)
-    tabs = re.findall(r'href="(/semantic-layer/backtest\?tab=[^"]*)"', page)
-    assert tabs, "the model page draws tab links"
-    assert all("from_chat=chat_abc-1" in t for t in tabs), f"a tab link dropped the conversation: {tabs}"
-
-    plain = c.get("/semantic-layer/backtest", headers=_auth(token)).text
-    assert "Back to the conversation" not in plain and "/semantic-layer" in plain
-    assert not re.findall(r'href="/semantic-layer/backtest\?tab=[^"]*from_chat', plain), (
-        "an ordinary visit must not grow the parameter"
+    page = _spa_bootstrap(
+        c.get("/semantic-layer/backtest", params={"from_chat": "chat_abc-1"}, headers=_auth(token)).text
     )
+    assert page["chat_return"] == {"href": "/chat?session=chat_abc-1", "label": "Back to the conversation"}
+
+    # The tab links that must keep ``from_chat`` are drawn by the React page now;
+    # web/src/routes/semantic-layer/$slug/index.test.tsx pins that they do.
+    plain = _spa_bootstrap(c.get("/semantic-layer/backtest", headers=_auth(token)).text)
+    assert "chat_return" not in plain, "an ordinary visit keeps the page's own back link"
 
 
 def test_a_document_citation_that_matches_nothing_says_only_that(seeded_app):
