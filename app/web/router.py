@@ -3744,24 +3744,11 @@ async def catalog_semantics(request: Request, user: dict = Depends(get_current_u
 # read-only, with no INLINE editor anywhere on them — but the model detail
 # page does now offer a real write affordance: the F3 "detach & override"
 # escape hatch (commit 52d52e772), a `Detach to edit` button available to an
-# admin on Postgres (see semantic_layer_detail.html). It detaches the model
+# admin on Postgres. It detaches the model
 # from its source's provenance and hands it to the manual editor rather than
 # editing in place, which is why the list and object-detail pages below
 # still carry none of it.
 # ---------------------------------------------------------------------------
-
-from app.services.semantic_model_overview import SEMANTIC_LAYER_TABS as _SEMANTIC_LAYER_TABS  # noqa: E402
-
-
-def _semantic_layer_tab_label(tab: str) -> str:
-    return {
-        "datasets": "Datasets",
-        "metrics": "Metrics",
-        "constraints": "Constraints",
-        "relationships": "Relationships",
-        "glossary": "Glossary",
-    }[tab]
-
 
 def _readable_model_for_link(slug: str, model_id: str, user: dict, conn) -> dict | None:
     """Resolve the row a detail link MEANT, preferring an explicit ``model_id``.
@@ -3827,7 +3814,7 @@ def _readable_model_by_slug(slug: str, user: dict, conn) -> dict | None:
 #: retired ``/catalog/semantics``.
 #:
 #: "All", not "Metrics"/"Glossary": ONE model's tabs already carry those two
-#: names a level down (``_SEMANTIC_LAYER_TABS``), and these are a different
+#: names a level down, and these are a different
 #: collection — every row in the instance, including the many written by hand,
 #: by ``yaml_import`` or by a connector with no Ossie document behind them.
 #: Those rows appear on no model card, which is why folding the page in could
@@ -4396,95 +4383,6 @@ async def semantic_model_builder_page(
         is_admin=is_user_admin(user["id"], conn),
     )
     return templates.TemplateResponse(request, "semantic_model_builder.html", ctx)
-
-
-@router.get("/semantic-layer/{slug}", response_class=HTMLResponse)
-async def semantic_layer_detail(
-    slug: str,
-    request: Request,
-    tab: str = Query("datasets"),
-    q: str = Query(""),
-    model_id: str = Query(""),
-    user: dict = Depends(get_current_user),
-    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
-):
-    """Level 2 — one model, one tab per object type (datasets default).
-
-    ``q`` is the cross-link prefilter carried from another tab (a metric
-    row links to its constraints with ``?tab=constraints&q=<metric name>``,
-    a dataset row links to its metrics with ``?tab=metrics&q=<dataset
-    name>``) — a plain case-insensitive substring match scoped to whichever
-    tab is active, not a new search endpoint.
-    """
-    from app.services.semantic_model_overview import (
-        SemanticModelNotFound,
-        compute_overview_view,
-        overview_header_context,
-    )
-
-    try:
-        view = compute_overview_view(slug, tab=tab, q=q, model_id=model_id, user=user, conn=conn)
-    except SemanticModelNotFound:
-        raise HTTPException(status_code=404, detail=f"Semantic model '{slug}' not found")
-
-    active_tab = view.active_tab
-
-    #: The validated session id behind `chat_return`, for the in-page links
-    #: below — `_chat_return` builds the href, this is the id it accepted.
-    _return = _chat_return(request)
-    _return_id = _return["href"].split("session=", 1)[1] if _return else ""
-    tabs = [
-        {
-            "key": t,
-            "label": _semantic_layer_tab_label(t),
-            # Two independent pins ride every in-page tab link, either or
-            # both present:
-            # - model_id: carries the row pin so the first tab click doesn't
-            #   fall back to slug-only resolution and land on the other
-            #   same-slug row.
-            # - from_chat: the conversation a citation came from (#2258),
-            #   built from the SERVER-validated value, never the raw query
-            #   parameter — `_chat_return` already rejected anything that is
-            #   not a session id, and re-reading the parameter here would
-            #   hand that rejection back. Without it, clicking a tab on a
-            #   model opened from a citation drops the way back.
-            "href": f"/semantic-layer/{slug}?tab={t}"
-            + (f"&model_id={quote(model_id)}" if model_id else "")
-            + (f"&from_chat={quote(_return_id)}" if _return_id else ""),
-            "active": t == active_tab,
-        }
-        for t in _SEMANTIC_LAYER_TABS
-    ]
-
-    ctx = _build_context(
-        request,
-        user=user,
-        slug=slug,
-        **overview_header_context(view, slug),
-        active_tab=active_tab,
-        tabs=tabs,
-        q=q,
-        datasets=view.datasets,
-        metrics=view.metrics,
-        constraints=view.constraints,
-        relationships=view.relationships,
-        glossary=view.glossary,
-        model_id=model_id,
-    )
-    # F3: the detach/re-attach toolbar buttons POST via fetch(). Their
-    # targets are `/api/admin/**` JSON routes, so the CSRF defense that
-    # actually applies to them is the global `CsrfOriginMiddleware`
-    # (app/middleware/csrf_origin.py), which refuses a cookie-authenticated
-    # unsafe-method request that reports itself cross-origin — NOT the
-    # `_web_csrf_ok` double-submit check, which only the `/admin/**` Form
-    # handlers call. The token is minted and sent as `X-CSRF-Token` anyway so
-    # the pair keeps working if either button is ever re-pointed at a Form
-    # handler; nothing on the `/api` side reads it today.
-    csrf_token = _get_or_mint_web_csrf(request)
-    ctx["csrf_token"] = csrf_token
-    response = templates.TemplateResponse(request, "semantic_layer_detail.html", ctx)
-    _set_web_csrf_cookie(response, request, csrf_token)
-    return response
 
 
 def _refuse_restricted_principal(user: Any, detail: str) -> None:
