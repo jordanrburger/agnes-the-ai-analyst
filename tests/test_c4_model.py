@@ -208,6 +208,25 @@ def test_diff_with_an_explicit_head_uses_the_merge_base_of_that_head(toy: Path) 
     assert f"— merge base `{merge_base[:12]}` of `main` → `feature`" in result.stdout
 
 
+def test_a_capped_diff_fits_its_limit_and_says_what_it_left_out(toy: Path) -> None:
+    base = git(toy, "rev-parse", "HEAD")
+    description = "does gamma " * 20
+    extra = "\n".join(f'gamma{i} = component "Gamma {i}" "{description}" "Python"' for i in range(40))
+    write_model(toy, toy_model(extra=extra))
+    generate(toy)
+    head = commit_all(toy, "many components")
+    full = run_c4(toy, "diff", "--base", base, "--head", head)
+    capped = run_c4(toy, "diff", "--base", base, "--head", head, "--max-chars", "2000")
+    assert capped.returncode == 0, capped.stderr
+    assert len(full.stdout) > 2000 >= len(capped.stdout)
+    assert "**Elements:** +40" in capped.stdout
+    assert "- … and " in capped.stdout
+    assert f"`python3 scripts/c4.py diff --base {base} --head {head}` prints the full delta" in capped.stdout
+    too_small = run_c4(toy, "diff", "--base", base, "--head", head, "--max-chars", "50")
+    assert too_small.returncode == 2
+    assert "cannot hold the delta's headings and counts" in too_small.stderr
+
+
 def test_diff_refuses_an_unknown_ref(toy: Path) -> None:
     result = run_c4(toy, "diff", "--base", "no-such-ref")
     assert result.returncode == 2

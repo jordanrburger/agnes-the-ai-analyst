@@ -18,10 +18,11 @@ and entry points that matter.
 ## Commands
 
 ```bash
-python3 scripts/c4.py show wkOrchestrator   # what an element does, what it uses, what uses it
-python3 scripts/c4.py diff                  # what this branch changes in the model, as Markdown
-python3 scripts/c4.py check                 # lint the model; MODEL.md and DIAGRAMS.md up to date
-python3 scripts/c4.py generate              # rewrite MODEL.md and DIAGRAMS.md
+python3 scripts/c4.py show wkOrchestrator     # what an element does, what it uses, what uses it
+python3 scripts/c4.py diff                    # what this branch changes in the model, as Markdown
+python3 scripts/c4.py diff --max-chars 30000  # the same, shortened to fit a review comment
+python3 scripts/c4.py check                   # lint the model; MODEL.md and DIAGRAMS.md up to date
+python3 scripts/c4.py generate                # rewrite MODEL.md and DIAGRAMS.md
 ```
 
 ## When the code changes

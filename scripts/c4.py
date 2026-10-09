@@ -597,7 +597,47 @@ def relationship_line(relationship: Relationship) -> str:
     return f"- `{relationship.source}` → `{relationship.target}`: {text}"
 
 
-def diff_markdown(base: Workspace, head: Workspace, base_label: str, head_label: str) -> str:
+def delta_text(head_lines: list[str], sections: list[tuple[str, list[str], int]], footer: list[str]) -> str:
+    lines = list(head_lines)
+    for title, entries, omitted in sections:
+        lines += ["", f"### {title}", *entries]
+        if omitted:
+            lines.append(f"- … and {omitted} more")
+    return "\n".join([*lines, *footer]) + "\n"
+
+
+def capped_delta(
+    head_lines: list[str], sections: list[tuple[str, list[str]]], max_chars: int, full_command: str
+) -> str:
+    footer = ["", f"Shortened to {max_chars} characters; `{full_command}` prints the full delta."]
+    skeleton = delta_text(head_lines, [(title, [], len(entries)) for title, entries in sections], footer)
+    if len(skeleton) > max_chars:
+        raise DslError(f"--max-chars {max_chars} cannot hold the delta's headings and counts (needs {len(skeleton)})")
+    budget = max_chars - len(skeleton)
+    kept = [0] * len(sections)
+    open_sections = list(range(len(sections)))
+    while open_sections:
+        for index in list(open_sections):
+            entries = sections[index][1]
+            if kept[index] == len(entries) or len(entries[kept[index]]) + 1 > budget:
+                open_sections.remove(index)
+                continue
+            budget -= len(entries[kept[index]]) + 1
+            kept[index] += 1
+    trimmed = [
+        (title, entries[: kept[index]], len(entries) - kept[index]) for index, (title, entries) in enumerate(sections)
+    ]
+    return delta_text(head_lines, trimmed, footer)
+
+
+def diff_markdown(
+    base: Workspace,
+    head: Workspace,
+    base_label: str,
+    head_label: str,
+    max_chars: int | None = None,
+    full_command: str = "",
+) -> str:
     added = [e for e in head.elements.values() if e.id not in base.elements]
     removed = [e for e in base.elements.values() if e.id not in head.elements]
     changed = [
@@ -614,35 +654,34 @@ def diff_markdown(base: Workspace, head: Workspace, base_label: str, head_label:
         for r in head.relationships
         if r.key in base_relationships and base_relationships[r.key].technology != r.technology
     ]
-    lines = [f"## Architecture delta (C4) — {base_label} → {head_label}", ""]
+    heading = f"## Architecture delta (C4) — {base_label} → {head_label}"
     if not (added or removed or changed or added_relationships or removed_relationships or retargeted):
-        lines.append("No architectural change: the C4 model is identical.")
-        return "\n".join(lines) + "\n"
-    lines.append(
+        return f"{heading}\n\nNo architectural change: the C4 model is identical.\n"
+    counts = (
         f"**Elements:** +{len(added)} −{len(removed)} ~{len(changed)} · "
         f"**Relationships:** +{len(added_relationships)} −{len(removed_relationships)} ~{len(retargeted)}"
     )
-    if added:
-        lines += ["", "### Added elements", *(element_line(head, e) for e in added)]
-    if removed:
-        lines += ["", "### Removed elements", *(element_line(base, e) for e in removed)]
-    if changed:
-        lines += ["", "### Changed elements", *(f"- `{e.id}` — {'; '.join(c)}" for e, c in changed)]
-    if added_relationships:
-        lines += ["", "### Added relationships", *(relationship_line(r) for r in added_relationships)]
-    if removed_relationships:
-        lines += ["", "### Removed relationships", *(relationship_line(r) for r in removed_relationships)]
-    if retargeted:
-        lines += [
-            "",
-            "### Changed relationships",
-            *(
+    head_lines = [heading, "", counts]
+    sections = [
+        ("Added elements", [element_line(head, e) for e in added]),
+        ("Removed elements", [element_line(base, e) for e in removed]),
+        ("Changed elements", [f"- `{e.id}` — {'; '.join(c)}" for e, c in changed]),
+        ("Added relationships", [relationship_line(r) for r in added_relationships]),
+        ("Removed relationships", [relationship_line(r) for r in removed_relationships]),
+        (
+            "Changed relationships",
+            [
                 f'- `{new.source}` → `{new.target}` "{markdown_text(new.label)}": '
                 f'technology "{markdown_text(old.technology)}" → "{markdown_text(new.technology)}"'
                 for old, new in retargeted
-            ),
-        ]
-    return "\n".join(lines) + "\n"
+            ],
+        ),
+    ]
+    sections = [(title, entries) for title, entries in sections if entries]
+    full = delta_text(head_lines, [(title, entries, 0) for title, entries in sections], [])
+    if max_chars is None or len(full) <= max_chars:
+        return full
+    return capped_delta(head_lines, sections, max_chars, full_command)
 
 
 def internal_systems(workspace: Workspace) -> list[Element]:
@@ -1002,7 +1041,9 @@ def compared_base_label(repo: Path, base: str, base_ref: str) -> str:
     return f"merge base `{compared[:12]}` of `{base}`"
 
 
-def command_diff(repo: Path, workspace_path: str, base: str, head: str | None) -> int:
+def command_diff(repo: Path, workspace_path: str, base: str, head: str | None, max_chars: int | None) -> int:
+    if max_chars is not None and max_chars <= 0:
+        raise DslError(f"--max-chars must be a positive number of characters, not {max_chars}")
     require_commit(repo, base)
     if head is not None:
         require_commit(repo, head)
@@ -1010,7 +1051,9 @@ def command_diff(repo: Path, workspace_path: str, base: str, head: str | None) -
     before = load_side(repo, workspace_path, base_ref)
     after = load_side(repo, workspace_path, head)
     head_label = f"`{head}`" if head else "working tree"
-    print(diff_markdown(before, after, compared_base_label(repo, base, base_ref), head_label), end="")
+    full_command = f"python3 scripts/c4.py diff --base {base}" + (f" --head {head}" if head else "")
+    base_label = compared_base_label(repo, base, base_ref)
+    print(diff_markdown(before, after, base_label, head_label, max_chars, full_command), end="")
     return 0
 
 
@@ -1037,6 +1080,12 @@ def main(argv: list[str] | None = None) -> int:
         "--base", default=DEFAULT_BASE, help=f"base ref; its merge-base with the head is used (default: {DEFAULT_BASE})"
     )
     diff_parser.add_argument("--head", default=None, help="head ref (default: the working tree)")
+    diff_parser.add_argument(
+        "--max-chars",
+        type=int,
+        default=None,
+        help="shorten every section to fit this many characters, saying what was left out (default: no limit)",
+    )
     commands.add_parser("generate", help="write MODEL.md and DIAGRAMS.md next to the workspace")
     arguments = parser.parse_args(argv)
     repo = arguments.repo.resolve()
@@ -1047,7 +1096,7 @@ def main(argv: list[str] | None = None) -> int:
             return command_generate(repo, arguments.workspace)
         if arguments.command == "show":
             return command_show(repo, arguments.workspace, arguments.identifiers)
-        return command_diff(repo, arguments.workspace, arguments.base, arguments.head)
+        return command_diff(repo, arguments.workspace, arguments.base, arguments.head, arguments.max_chars)
     except DslError as error:
         print(f"c4: {error}", file=sys.stderr)
         return 2

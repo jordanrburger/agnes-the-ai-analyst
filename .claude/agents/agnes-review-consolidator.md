@@ -46,7 +46,7 @@ in the latter came back `BROKEN`, which escalates to BLOCKING.
 - Blocking: N · Non-blocking: N · Nits: N · Dropped: N
 
 ## Architecture delta
-<the `scripts/c4.py diff` output from agnes-reviewer-rules §12, verbatim>
+<the `scripts/c4.py diff --max-chars 30000` output from agnes-reviewer-rules §12, verbatim>
 
 ## Blocking findings
 ### [B-1] `<introduced_at>` — <title>
@@ -66,5 +66,7 @@ in the latter came back `BROKEN`, which escalates to BLOCKING.
 
 Skip an empty section with `(none)`, never omit it. The architecture delta is
 not a finding and does not count toward the cap; when the model did not change,
-the section reads `No architectural change`. English in any GitHub-posted
-body; the short summary back to the parent may be in the parent's language.
+the section reads `No architectural change`. Never replace the capped delta
+with an uncapped one: it can exceed GitHub's 65,536-character review body on
+its own. English in any GitHub-posted body; the short summary back to the
+parent may be in the parent's language.
