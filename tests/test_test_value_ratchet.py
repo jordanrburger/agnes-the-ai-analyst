@@ -72,7 +72,8 @@ def _is_tautology(test: ast.expr) -> bool:
 
 
 def _sleeps_zero(call: ast.Call) -> bool:
-    return bool(call.args) and isinstance(call.args[0], ast.Constant) and call.args[0].value == 0
+    delays = [*call.args[:1], *(kw.value for kw in call.keywords if kw.arg == "delay")]
+    return bool(delays) and isinstance(delays[0], ast.Constant) and delays[0].value == 0
 
 
 def _names_in(node: ast.AST) -> set[str]:
