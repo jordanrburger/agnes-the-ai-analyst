@@ -197,8 +197,9 @@ An agent shared with one of your groups appears on [Agents](/agents) under
 **Shared with you**, apart from the agents you built. Each card names its
 owner and how it reached you (`Dana Novak · via Sales Ops`, or `shared with
 everyone`). You can chat with it, but only the owner can change or delete it,
-so a shared card has no menu. A draft someone else is still working on shows
-as **Draft · may still change**. Its **Chat** button opens [Chat](/chat) with
+or dismiss its runs that are asking for attention, so a shared card has no
+menu. A draft someone else is still working on shows as **Draft · may still
+change**. Its **Chat** button opens [Chat](/chat) with
 the agent's name at the top. If the share was removed or the agent was
 deleted, Chat says "Agent unavailable or you lack access." and stays on your
 usual chat.

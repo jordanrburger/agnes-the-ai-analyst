@@ -24174,6 +24174,12 @@ export interface paths {
          *     Does NOT change `status`: acknowledging is about the reader, not about
          *     rewriting what the run did, so a failed run stays failed and simply
          *     stops asking. Idempotent — a second call is not a second event.
+         *
+         *     Owner only: the owner's session or PAT, or this agent's own agent PAT. A
+         *     run asks its owner, so only its owner may say it has been seen; a grantee
+         *     who may RUN a shared agent, admin included, may not silence the owner's
+         *     notice. One they started themselves is `403 agent_run_acknowledge_owner_only`;
+         *     anyone else's run is a `404 run_not_found`.
          */
         post: operations["acknowledge_agent_run_api_v1_agents__slug__runs__run_id__acknowledge_post"];
         delete?: never;
