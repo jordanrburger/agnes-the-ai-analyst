@@ -278,7 +278,9 @@ def _sync_items(
         if stored_text[item_id] != (stored["title"], stored["body"], stored["url"]):
             stale[item_id] = True
 
-    current = items.waiting_items(queue_key, exclude_ids=sorted(backlog_ids), limit=ITEMS_PER_QUEUE_CAP) if announce else []
+    current = (
+        items.waiting_items(queue_key, exclude_ids=sorted(backlog_ids), limit=ITEMS_PER_QUEUE_CAP) if announce else []
+    )
     for row in current:
         known = open_by_item.get(str(row["id"]), set())
         missing = [user_id for user_id in recipient_ids if user_id not in known]
@@ -349,7 +351,7 @@ def _run_queue(
         inbox.resolve_except(event_key, recipient_ids, "You are no longer an admin")
         baseline = max(len(backlog), last)
     else:
-        inbox.resolve(event_key, "Queue cleared")
+        inbox.resolve(event_key, "Split into separate items" if queue_key in NO_BACKLOG_QUEUES else "Queue cleared")
         baseline = 0
     _sync_items(
         inbox,
