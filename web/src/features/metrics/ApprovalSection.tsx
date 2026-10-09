@@ -71,10 +71,11 @@ export function ApprovalSection({
   }
 
   let editor
-  if (previewQuery.isPending) editor = <p>Loading…</p>
-  else if (previewQuery.isError) {
-    editor = (
+  if (previewQuery.data === undefined) {
+    editor = previewQuery.isError ? (
       <Alert variant="error">{`Failed to load the proposal: ${previewQuery.error.message}`}</Alert>
+    ) : (
+      <p>Loading…</p>
     )
   } else {
     editor = (
@@ -84,7 +85,10 @@ export function ApprovalSection({
         metric={metric}
         approval={approval}
         preview={previewQuery.data}
-        refreshPreview={async () => (await previewQuery.refetch()).data}
+        refreshPreview={async () => {
+          const result = await previewQuery.refetch()
+          return result.isError ? undefined : result.data
+        }}
         onApproved={() => void refresh()}
         onRevoked={() => void refresh()}
         onDirtyChange={onDirtyChange}

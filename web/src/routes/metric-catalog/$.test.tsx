@@ -162,4 +162,26 @@ describe('Metric detail', () => {
     expect(screen.getByRole('button', { name: 'Approve' })).toBeDisabled()
     expect(screen.getByText('day').closest('button')).toHaveAttribute('aria-pressed', 'true')
   })
+
+  it('keeps the editor and the draft when reloading the changed metric fails', async () => {
+    let previews = 0
+    handlers.set(PREVIEW, () => {
+      previews += 1
+      return previews === 1
+        ? json(previewBody('metric-hash-1', 'SELECT 1'))
+        : json({ detail: 'boom' }, 500)
+    })
+    handlers.set(APPROVE, () =>
+      json({ detail: { code: 'definition_changed', message: 'changed' } }, 409),
+    )
+    mount()
+    await screen.findByRole('button', { name: 'Approve' })
+    await userEvent.click(screen.getByText('day'))
+    await reviewAndAcknowledge()
+    await userEvent.click(screen.getByRole('button', { name: 'Approve' }))
+
+    expect(await screen.findByText(/reloading it failed/)).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Approve' })).toBeDisabled()
+    expect(screen.getByText('day').closest('button')).toHaveAttribute('aria-pressed', 'true')
+  })
 })

@@ -97,6 +97,7 @@ export function ApprovalEditor({
   const [predicatesDirty, setPredicatesDirty] = useState(false)
   const [dimensionsDirty, setDimensionsDirty] = useState(false)
   const [busy, setBusy] = useState(false)
+  const [stale, setStale] = useState(false)
   const [problem, setProblem] = useState<Problem>(NO_PROBLEM)
   const [revokeOpen, setRevokeOpen] = useState(false)
   const [reason, setReason] = useState('')
@@ -126,6 +127,7 @@ export function ApprovalEditor({
   const canApprove =
     ack &&
     !busy &&
+    !stale &&
     hasOwner &&
     !predicatesDirty &&
     !dimensionsDirty &&
@@ -152,18 +154,37 @@ export function ApprovalEditor({
     }
   }
 
+  const reload = async () => {
+    setBusy(true)
+    const fresh = await refreshPreview()
+    setBusy(false)
+    if (!fresh) return
+    setStale(false)
+    setProblem({
+      ...NO_PROBLEM,
+      message: 'The metric changed while you were reviewing it. Your edits are kept.',
+      changes: previewChanges(preview, fresh),
+    })
+  }
+
   const handleFailure = async (error: unknown) => {
     const detail = detailOf(error)
     const status = error instanceof ApiError ? error.status : 0
     setAck(false)
     if (status === 409 && detail.code === 'definition_changed') {
-      const before = preview
       const fresh = await refreshPreview()
-      const changes = fresh ? previewChanges(before, fresh) : []
+      if (!fresh) {
+        setStale(true)
+        setProblem({
+          ...NO_PROBLEM,
+          message: 'The metric changed while you were reviewing it. Your edits are kept.',
+        })
+        return
+      }
       setProblem({
         ...NO_PROBLEM,
         message: 'The metric changed while you were reviewing it. Your edits are kept.',
-        changes,
+        changes: previewChanges(preview, fresh),
       })
       return
     }
@@ -361,6 +382,14 @@ export function ApprovalEditor({
           />
           <label htmlFor="ma-ack">I compared the required predicates with the canonical SQL</label>
         </div>
+        {stale && (
+          <Note
+            tone="warn"
+            action={{ label: 'Reload', variant: 'primary', onClick: () => void reload() }}
+          >
+            The metric changed and reloading it failed. Reload before approving.
+          </Note>
+        )}
         {(predicatesDirty || dimensionsDirty) && (
           <Note tone="warn">Apply your row edits before approving.</Note>
         )}

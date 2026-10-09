@@ -66,6 +66,7 @@ export function ListEditor({
         empty={`No ${label.toLowerCase()}.`}
         onSubmit={apply}
         onDirtyChange={onDirtyChange}
+        disabled={disabled}
       />
       <div>
         <Button
