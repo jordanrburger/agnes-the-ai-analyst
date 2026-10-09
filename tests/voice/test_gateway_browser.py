@@ -430,6 +430,52 @@ def test_spoken_end_call_with_a_space_hangs_up_despite_a_late_caller_transcript(
     assert [c["text"] for c in _chunks(t["call_id"]) if c["speaker"] == "agent"] == ["Thanks, goodbye"]
 
 
+def test_farewell_exchange_after_the_greeting_hangs_up(env, fake_provider):
+    fake_provider.script = [
+        AudioOut(b"\x04\x00" * 240),
+        OutputTranscript("Dobrý den, tady CEO, asistent s umělou inteligencí."),
+        TurnComplete(),
+        InputTranscript("Díky moc, to je všechno, ahoj."),
+        AudioOut(b"\x05\x00" * 240),
+        OutputTranscript("Není zač, měj se! Ahoj."),
+        TurnComplete(),
+        _hold,
+    ]
+    t = _ticket(env)
+    with _socket(env, t) as ws:
+        _until(ws, _is_audio)
+        ws.send_json({"type": "ack", "mark": 0})
+        _until(ws, _is_audio)
+        ws.send_json({"type": "ack", "mark": 1})
+        _until_closed(ws)
+    call = _call(t["call_id"])
+    assert (call["state"], call["end_reason"]) == ("ended", "agent_hangup")
+
+
+def test_greeting_turn_and_long_answers_never_count_as_farewell(env, fake_provider):
+    fake_provider.script = [
+        InputTranscript("Ahoj"),
+        AudioOut(b"\x04\x00" * 240),
+        OutputTranscript("Ahoj, tady CEO."),
+        TurnComplete(),
+        InputTranscript("Ahoj, mám nápad na zmrzlinu."),
+        OutputTranscript(
+            "Ahoj, Pavel by se nejdřív zeptal na čísla, kolik to bude stát, kdo to bude mít na starosti "
+            "a jak poznáme, že to funguje, takže si to sepiš a pak se k tomu vrátíme."
+        ),
+        TurnComplete(),
+        _hold,
+    ]
+    t = _ticket(env)
+    with _socket(env, t) as ws:
+        _until(ws, _is_audio)
+        ws.send_json({"type": "ack", "mark": 0})
+        time.sleep(0.5)
+        ws.send_json({"type": "hangup"})
+        _until_closed(ws)
+    assert _call(t["call_id"])["end_reason"] == "hangup"
+
+
 def test_agent_mentioning_end_call_mid_answer_keeps_the_call(env, fake_provider):
     fake_provider.script = [
         AudioOut(b"\x04\x00" * 240),
