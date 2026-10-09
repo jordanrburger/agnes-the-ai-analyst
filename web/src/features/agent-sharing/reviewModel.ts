@@ -280,7 +280,8 @@ export function lowSentence(summary: Summary, owner?: string): string {
   const out: string[] = []
   if (typeof people === 'number') {
     const count = plural(people, 'person', 'people')
-    out.push(owner && !summary.who.is_everyone ? `${count} besides ${owner}.` : `${count}.`)
+    if (people === 0 && owner && !summary.who.is_everyone) out.push(`No one besides ${owner}.`)
+    else out.push(owner && !summary.who.is_everyone ? `${count} besides ${owner}.` : `${count}.`)
   }
   if (na.total_count > 0) {
     const own =

@@ -120,3 +120,8 @@
   `share_requests.owner_seen_at`. New audit action `agent.share_added`;
   `share_request.approved|rejected|withdrawn|acknowledged` and
   `agent.share_removed` are registered.
+- **Fixes after acceptance testing.** Agent cards no longer flash robot icons
+  on a cold load, the review drawer says "No one besides <owner>" instead of
+  "0 people", `/agents?open=<id>` opens that agent's drawer on Content →
+  Agents for admins, and admin-added groups sit with the groups that have
+  access in the Share dialog.
