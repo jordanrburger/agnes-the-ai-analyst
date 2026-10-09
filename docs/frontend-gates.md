@@ -293,7 +293,12 @@ route is found).
 A `seed` module's `seed(page)` returns the concrete path it made reachable
 (`{ path: '/admin/data-packages/pkg_123' }`) for a templated entry — a
 parameter-free page's seed returns nothing, since its own `path` is already
-concrete. `runSeed` (`web/gates/lib/render.ts`) is the one place either spec
+concrete, unless the page's real state depends on its query string. Then the
+seed returns the path with that query (`cli-auth-form.ts` returns
+`/cli/auth/start?port=54321&state=…`, which renders the authorization form
+instead of the invalid-link view a bare path gets). The template match and
+both landing checks compare the pathname only; the query rides along in the
+navigation. `runSeed` (`web/gates/lib/render.ts`) is the one place either spec
 asks for that path: it caches the answer per `Page` (a legacy comparison
 renders both twins on one page, so the seed itself still runs once), and
 throws when a seed's returned path does not match the entry's own
@@ -374,8 +379,8 @@ python3 -c "import json;p=json.load(open('web/gates/pages.json'))['pages'];print
   here — the axe audit still runs on the page.
 - **not expressible as a bare router path** (1) — `/skills` answers 200 but
   bounces client-side to `/library` unless it is entered as a deep link
-  (`?type=skill|plugin|agent`), and every manifest entry is a bare path.
-  Unblocked by a per-entry render query or a seed that plants a draft
+  (`?type=skill|plugin|agent`). Unblocked by a seed that returns
+  `/skills?type=…` (see *Parameterized routes*) or one that plants a draft
   first.
 
 ## The accessibility allowlist only shrinks

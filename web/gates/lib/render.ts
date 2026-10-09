@@ -108,6 +108,7 @@ export async function assertLanded(
   phase: LandingPhase = 'on load',
 ): Promise<void> {
   const url = new URL(page.url())
+  const requestedPathname = pathnameOf(requested)
   expect(
     url.pathname,
     `${requested} redirected to the login page ${phase} — is LOCAL_DEV_MODE=1 set on the server?`,
@@ -118,8 +119,12 @@ export async function assertLanded(
       : 'a script on the page redirected after the page had already landed, so the capture and the axe audit ' +
         'would both be of that page under this route\'s name — fix the route, or give it a "skip" with a reason in pages.json'
   expect(url.pathname, `${requested} redirected to ${url.pathname} ${phase} — ${remedy}`).toBe(
-    requested,
+    requestedPathname,
   )
+}
+
+export function pathnameOf(path: string): string {
+  return new URL(path, 'http://gate.invalid').pathname
 }
 
 /** Wait for the page's own fetches to finish, fonts, an optional page-specific selector, then a
@@ -303,7 +308,7 @@ export async function runSeed(page: Page, entry: PageEntry, manifest: Manifest):
   }
   const out = await mod.seed(page)
   const path = out?.path ?? entry.path
-  if (!matchesTemplate(entry.path, path)) {
+  if (!matchesTemplate(entry.path, pathnameOf(path))) {
     throw new Error(`seed ${entry.seed} returned ${path}, which does not match ${entry.path}`)
   }
   seededPath.set(page, path)

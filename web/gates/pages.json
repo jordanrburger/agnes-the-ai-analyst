@@ -355,7 +355,8 @@
     {
       "path": "/cli/auth/start",
       "maxDiffRatio": 0.001,
-      "masks": []
+      "masks": [],
+      "seed": "cli-auth-form"
     },
     {
       "path": "/corporate-memory",
