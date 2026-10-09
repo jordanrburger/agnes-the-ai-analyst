@@ -300,6 +300,22 @@ def test_instant_share_notifies_group_members_but_not_owner_or_actor(tmp_path, m
 
 
 @pytest.mark.parametrize("backend", BACKENDS)
+def test_inbox_body_never_shows_an_email_address(tmp_path, monkeypatch, pg_engine, backend, sent):
+    from app.services.agent_share_notify import notify_agent_shared_with_you
+    from src.repositories import users_repo
+
+    _client(backend, tmp_path, monkeypatch, pg_engine)
+    w = _world()
+    users_repo().create(id="nameless", email="nameless@test.com", name="")
+    _agent("ag1")
+    _grant(w["sales"])
+    notify_agent_shared_with_you("ag1", w["sales"], actor_id="nameless")
+    bodies = [p["body"] for _, p in sent]
+    assert bodies and all("@" not in b for b in bodies)
+    assert bodies[0] == "Shared with you via Sales Ops · added by an admin"
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
 def test_people_who_already_had_access_or_everyone_grants_are_not_notified(
     tmp_path, monkeypatch, pg_engine, backend, sent
 ):

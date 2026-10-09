@@ -19,6 +19,11 @@ def _display_name(user: dict | None) -> str:
     return _one_line(user.get("name") or user.get("email") or "An admin")
 
 
+def _inbox_name(user: dict | None, fallback: str) -> str:
+    """Name for an Inbox row; never an email address."""
+    return _one_line((user or {}).get("name") or "") or fallback
+
+
 def _agent_url(agent_id: str) -> str:
     from app.auth.public_url import public_base_url
 
@@ -228,11 +233,11 @@ def notify_agent_shared_with_you(
 
         name = _one_line(agent.get("name") or "an agent")
         group_name = _one_line(group.get("name") or "your group")
-        owner_label = _display_name(owner)
+        owner_label = _inbox_name(owner, "the owner")
         if from_request or not actor_id or str(actor_id) == owner_id:
             who = owner_label
         else:
-            who = f"added by {_display_name(users_repo().get_by_id(str(actor_id)))}"
+            who = f"added by {_inbox_name(users_repo().get_by_id(str(actor_id)), 'an admin')}"
         title = name
         body = f"Shared with you via {group_name} · {who}"
         for user_id in recipients:
