@@ -5211,11 +5211,16 @@ function _syncSessionUrl(chatId) {
 let _agentsLoaded = Promise.resolve();
 
 /** The caller's OWN agents, newest-listed-first as the API returns them.
- * Deliberately excludes agents merely SHARED with them: `_resolve_agent_id`
- * in app/api/chat.py resolves a slug against the caller's own rows only, so
- * offering a shared agent here would produce a 404 on click. */
+ * Agents merely SHARED with them live in `_runnableAgents` (`mine === false`)
+ * and get their own "Shared with you" group in the picker. A shared agent is
+ * addressed by its id, never its slug (see `_agentPostKey`): the slug is only
+ * unique inside its owner's namespace. */
 let _agentsCache = [];
 let _runnableAgents = [];
+/** Every row the caller may run, drafts included. Only identity lookups read
+ * it (`_agentById`): a draft is kept out of the picker, but a chat opened on
+ * one from its About page still has to show whose agent it is. */
+let _knownAgents = [];
 /** `agents.id` this conversation runs as — null before any session opens. */
 let _currentAgentId = null;
 /** Whether the open conversation has any turns yet. Drives the disabled
@@ -5339,7 +5344,7 @@ function _agentLabel(a) {
 
 function _agentById(id) {
   if (!id) return null;
-  return _agentsCache.find(a => a.id === id) || _runnableAgents.find(a => a.id === id) || null;
+  return _agentsCache.find(a => a.id === id) || _runnableAgents.find(a => a.id === id) || _knownAgents.find(a => a.id === id) || null;
 }
 
 function _defaultAgent() {
@@ -5381,6 +5386,11 @@ function _syncAgentIdentity() {
   // for the life of a conversation, once the hero is off screen.
   _renderAgentHero();
   _syncMemoryControl();
+  const sharedMeta = $("chat-thread-agent-meta");
+  if (sharedMeta) {
+    const sharedNow = _boundDiscussMeta() ? null : _namedAgentForSession();
+    sharedMeta.hidden = !(sharedNow && _paintSharedAgentLine(sharedMeta, sharedNow));
+  }
   const badge = $("chat-thread-agent");
   if (!badge) return;
   if (_boundDiscussMeta()) {
@@ -5441,7 +5451,36 @@ function _syncAgentIdentity() {
  * question, and "the ones you were just talking to" beats both alphabetical
  * and creation order. */
 function _rankedNamedAgents() {
-  const named = _agentsCache.filter(a => !a.is_default && a.slug);
+  return _rankByRecency(_agentsCache.filter(a => !a.is_default && a.slug));
+}
+
+/** `ownership` sits under `card` on real API rows; older shapes put it on the row. */
+function _agentOwnership(a) {
+  return (a && (a.ownership || (a.card && a.card.ownership))) || {};
+}
+
+function _sharedOwnerName(a) {
+  return (a && a.owner_name) || _agentOwnership(a).owner_name || "";
+}
+
+/** Ready agents other people built that the caller can use, ranked the same
+ * way as their own. Drafts never reach `_runnableAgents` (see `_refreshAgents`). */
+function _rankedSharedAgents() {
+  return _rankByRecency(
+    _runnableAgents.filter(a => a.mine === false && !a.is_default && a.slug)
+  );
+}
+
+/** What `newChat` posts as `agent_slug` for this agent. The server resolves it
+ * in the caller's own slug namespace first and falls back to an agent id, so a
+ * shared agent must go by id: a slug could collide with one of the caller's
+ * own. This is exactly what the `/chat?agent=<id>` deep link sends. */
+function _agentPostKey(a) {
+  if (!a) return null;
+  return a.mine === false ? (a.id || null) : (a.slug || null);
+}
+
+function _rankByRecency(named) {
   const lastSeen = new Map();
   for (const sess of _sessionsCache) {
     if (!sess.agent_id) continue;
@@ -5477,7 +5516,8 @@ function _agentSelectRows() {
   const brand = (wrap && wrap.dataset.brand) || "Agnes";
   const dflt = _defaultAgent() || {is_default: true, id: null, slug: null};
   return [{...dflt, _label: brand}].concat(
-    _rankedNamedAgents().map(a => ({...a, _label: _agentLabel(a)}))
+    _rankedNamedAgents().map(a => ({...a, _label: _agentLabel(a)})),
+    _rankedSharedAgents().map(a => ({...a, _label: _agentLabel(a), _shared: true}))
   );
 }
 
@@ -5499,7 +5539,8 @@ function _renderAgentSelectMenu(filter) {
   const q = (filter || "").trim().toLowerCase();
   const rows = _agentSelectRows().filter(a => {
     if (!q) return true;
-    return `${a._label} ${a.role || ""}`.toLowerCase().includes(q);
+    const owner = a._shared ? _sharedOwnerName(a) : "";
+    return `${a._label} ${a.role || ""} ${owner}`.toLowerCase().includes(q);
   });
   // What the landing is SHOWING, which before the first turn is the pick —
   // `_namedAgentForSession()` here ticked the session's own agent, so an
@@ -5513,6 +5554,13 @@ function _renderAgentSelectMenu(filter) {
     list.appendChild(none);
     return;
   }
+  // Shared rows go under a heading in their own group. The heading is not an
+  // option: no tabindex, `role="presentation"`, and the group is labelled by
+  // it, so Tab and screen readers move between agents only.
+  let sharedList = null;
+  // "Your agents" only appears once there is a second group to tell it from.
+  const hasShared = rows.some(a => a._shared);
+  let ownList = null;
   for (const a of rows) {
     const li = document.createElement("li");
     li.className = "cloud-chat-agent-select-item";
@@ -5546,7 +5594,7 @@ function _renderAgentSelectMenu(filter) {
     text.appendChild(name);
     const hint = a.is_default
       ? `The general chat — delegates to your other agents`
-      : (a.role || "");
+      : (a._shared ? _sharedOwnerName(a) : (a.role || ""));
     if (hint) {
       const role = document.createElement("span");
       role.className = "cloud-chat-agent-select-item-role";
@@ -5583,7 +5631,7 @@ function _renderAgentSelectMenu(filter) {
       // Nothing is bound until a message goes: the empty state recomposes for
       // the agent, and `chat_sessions.agent_id` is still written exactly once,
       // at the INSERT the first message triggers.
-      _pendingAgentSlug = a.slug || null;
+      _pendingAgentSlug = _agentPostKey(a);
       _pendingAgentId = a.is_default ? null : a.id;
       _pendingAgentPicked = true;
       _setAgentRefusal(false);
@@ -5595,7 +5643,49 @@ function _renderAgentSelectMenu(filter) {
     li.addEventListener("keydown", (e) => {
       if (e.key === "Enter" || e.key === " ") { e.preventDefault(); choose(); }
     });
-    list.appendChild(li);
+    if (a._shared) {
+      if (!sharedList) {
+        const group = document.createElement("li");
+        group.setAttribute("role", "presentation");
+        group.className = "cloud-chat-agent-select-group";
+        const head = document.createElement("span");
+        head.id = "chat-agent-select-shared-head";
+        head.className = "cloud-chat-agent-select-group-head";
+        head.textContent = "Shared with you";
+        sharedList = document.createElement("ul");
+        sharedList.className = "cloud-chat-agent-select-group-list";
+        sharedList.setAttribute("role", "group");
+        sharedList.setAttribute("aria-labelledby", head.id);
+        group.appendChild(head);
+        group.appendChild(sharedList);
+        list.appendChild(group);
+      }
+      sharedList.appendChild(li);
+    } else {
+      // With a Shared with you group showing, the caller's own agents are a
+      // labelled group too, so a screen reader announces both the same way.
+      if (hasShared && !a.is_default) {
+        if (!ownList) {
+          const group = document.createElement("li");
+          group.setAttribute("role", "presentation");
+          group.className = "cloud-chat-agent-select-group";
+          const head = document.createElement("span");
+          head.id = "chat-agent-select-own-head";
+          head.className = "cloud-chat-agent-select-group-head cloud-chat-agent-select-own-head";
+          head.textContent = "Your agents";
+          ownList = document.createElement("ul");
+          ownList.className = "cloud-chat-agent-select-group-list";
+          ownList.setAttribute("role", "group");
+          ownList.setAttribute("aria-labelledby", head.id);
+          group.appendChild(head);
+          group.appendChild(ownList);
+          list.appendChild(group);
+        }
+        ownList.appendChild(li);
+      } else {
+        list.appendChild(li);
+      }
+    }
   }
 }
 
@@ -5678,7 +5768,7 @@ function _pendingPickChangesAgent() {
   if (_boundDiscussMeta()) return false;
   if (!_pendingAgentPicked) return false;
   const bound = _agentById(_currentAgentId);
-  return ((bound && bound.slug) || null) !== (_pendingAgentSlug || null);
+  return _agentPostKey(bound) !== (_pendingAgentSlug || null);
 }
 
 /** What each agent REACHES, and the starters that follow — embedded at render
@@ -6061,6 +6151,132 @@ function _listNames(items) {
   return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
 }
 
+/** "Sales Ops", "Sales Ops and Finance", "Sales Ops +2" — the same wording the
+ *  /agents card meta line uses for a shared agent's groups. */
+function _viaGroupsPhrase(groups) {
+  const names = (groups || []).map((g) => g && g.name).filter(Boolean);
+  if (!names.length) return "";
+  if (names.length === 1) return names[0];
+  if (names.length === 2) return `${names[0]} and ${names[1]}`;
+  return `${names[0]} +${names.length - 1}`;
+}
+
+/** Fill `host` with the second line for a shared agent:
+ *  `Dana Novak's agent · via Sales Ops · About`, plus a warning chip when some
+ *  of its tools are unavailable to this reader. Everything is textContent: the
+ *  owner and group names are user-authored. `ownership.via_groups` /
+ *  `via_everyone` arrive from the API; when they are absent the line degrades
+ *  to `Dana Novak's agent · About`. */
+function _paintSharedAgentLine(host, agent) {
+  host.textContent = "";
+  if (!agent || agent.mine !== false) return false;
+  const own = _agentOwnership(agent);
+  const owner = _sharedOwnerName(agent);
+  const aboutHref = `/agents?open=${encodeURIComponent(agent.id)}`;
+  const parts = [owner ? `${owner}'s agent` : "Shared agent"];
+  const via = _viaGroupsPhrase(own.via_groups);
+  if (via) parts.push(`via ${via}`);
+  else if (own.via_everyone) parts.push("shared with everyone");
+  const text = document.createElement("span");
+  text.className = "cloud-chat-shared-line-text";
+  text.textContent = `${parts.join(" · ")} · `;
+  host.appendChild(text);
+  const about = document.createElement("a");
+  about.className = "cloud-chat-shared-line-about";
+  about.href = aboutHref;
+  about.textContent = "About";
+  host.appendChild(about);
+  const unavailable = Array.isArray(agent.tools_unavailable) ? agent.tools_unavailable.length : 0;
+  if (unavailable) {
+    const chip = document.createElement("a");
+    chip.className = "cloud-chat-shared-line-warn";
+    chip.href = aboutHref;
+    chip.textContent = unavailable === 1
+      ? "1 tool isn't available to you"
+      : `${unavailable} tools aren't available to you`;
+    host.appendChild(chip);
+  }
+  return true;
+}
+
+const _agentReach = new Map();
+const _agentReachPending = new Set();
+let _agentReachGen = 0;
+
+function _agentPaused(agent) {
+  return !!agent && agent.mine === false && _agentOwnership(agent).owner_active === false;
+}
+
+function _paintPausedComposer(agent) {
+  const paused = _agentPaused(agent);
+  const ta = $("chat-input");
+  const send = document.querySelector("#chat-form .cloud-chat-send-btn");
+  if (ta) {
+    ta.disabled = paused;
+    if (paused) ta.placeholder = "This agent is paused";
+  }
+  if (send) send.disabled = paused;
+}
+
+function _summarizeReach(d) {
+  const data = d && !d.areas && d.data ? d.data : d;
+  if (!data || data.unavailable) return null;
+  const areas = (data.areas || []).filter(Boolean);
+  if (areas.some((a) => a.unresolved)) return null;
+  const dataArea = areas.find((a) => a.area === "data");
+  return {
+    dataOpen: !!(dataArea && dataArea.open_ended),
+    otherOpen: areas.some((a) => a.area !== "data" && a.open_ended),
+    nothing: !areas.some((a) => a.open_ended || (a.items || []).length || a.hidden_count || a.hidden_label),
+  };
+}
+
+function _paintTrustLine(host, agent) {
+  if (!host) return;
+  const shared = !!agent && agent.mine === false;
+  if (!shared) { host.hidden = true; return; }
+  const owner = _sharedOwnerName(agent) || "the owner";
+  if (_agentOwnership(agent).owner_active === false) {
+    host.textContent = `${owner}'s account is deactivated. This agent is paused until an admin reassigns or removes it.`;
+    host.hidden = false;
+    return;
+  }
+  const reach = _agentReach.get(agent.id);
+  const retryUnresolved = !!reach && reach.unresolved && Date.now() - reach.at > 60000;
+  if ((!reach || reach.gen !== _agentReachGen || retryUnresolved) && !_agentReachPending.has(agent.id)) {
+    if (retryUnresolved) reach.at = Date.now();
+    _agentReachPending.add(agent.id);
+    const gen = _agentReachGen;
+    fetch(`/api/v1/agents/${encodeURIComponent(agent.id)}/reach`, { credentials: "same-origin", cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
+      .then((d) => {
+        const summary = _summarizeReach(d);
+        _agentReach.set(agent.id, summary ? { ...summary, gen } : { unresolved: true, gen, at: Date.now() });
+      })
+      .catch(() => {})
+      .finally(() => {
+        _agentReachPending.delete(agent.id);
+        const cur = _selectedAgent();
+        const got = _agentReach.get(agent.id);
+        if (cur && cur.id === agent.id && got && got.gen === gen) _paintTrustLine(host, cur);
+      });
+  }
+  if (!reach || reach.unresolved) {
+    host.hidden = true;
+    return;
+  }
+  if (reach.dataOpen) {
+    host.textContent = `Answers with everything ${owner} can reach, including data you can't open yourself.`;
+  } else if (reach.nothing) {
+    host.textContent = `Answers with ${owner}'s access. Nothing is attached yet, so it can't read data.`;
+  } else if (reach.otherOpen) {
+    host.textContent = `Answers with ${owner}'s access. Data is limited to what they attached; its other areas are open-ended.`;
+  } else {
+    host.textContent = `Answers with ${owner}'s access, limited to what they attached.`;
+  }
+  host.hidden = false;
+}
+
 function _renderAgentHero({ animate = false } = {}) {
   const hero = $("chat-hero");
   const desc = $("chat-agent-desc");
@@ -6104,8 +6320,8 @@ function _renderAgentHero({ animate = false } = {}) {
       // unavailable" and an unscoped agent, showing the same questions from
       // the same packages, said nothing.
       if (sharedAgent) {
-        reach.textContent = "";
         reach.classList.remove("is-note");
+        _paintSharedAgentLine(reach, agent);
       } else {
         _paintReach(reach, source);
       }
@@ -6137,7 +6353,9 @@ function _renderAgentHero({ animate = false } = {}) {
     // about the agent, and not under the default one's, which is already the
     // product sentence. Only rendered at all on a first visit.
     const lede = $("chat-lede");
-    if (lede) lede.hidden = !agent;
+    if (lede) lede.hidden = !agent || sharedAgent;
+    _paintTrustLine($("chat-trust"), agent);
+    _paintPausedComposer(agent);
     // Provenance is dropped when the line above already names the one source
     // everything came from: an agent scoped to a single package printed its
     // name once in the reach line and then again under every question, three
@@ -6269,7 +6487,9 @@ async function _refreshAgents() {
     const usable = (res.data || []).filter(
       a => a.slug && (a.status === "ready" || a.is_default)
     );
+    _agentReachGen += 1;
     _runnableAgents = usable;
+    _knownAgents = (res.data || []).filter(a => a.slug);
     _agentsCache = usable.filter(a => a.mine);
   } catch (err) {
     console.warn("chat: could not load agents", err);
@@ -13566,6 +13786,7 @@ $("chat-form").onsubmit = async (e) => {
   e.preventDefault();
   // The text on screen is already on its way — see `_holdComposer`.
   if (_composerHeld) return;
+  if (_agentPaused(_selectedAgent())) return;
   const text = $("chat-input").value.trim();
   await submitUserMessage(text);
 };

@@ -206,6 +206,10 @@ function _extNotIndexedCounts(status) {
 }
 
 function _extRenderHeadTiles(connId, status) {
+  const indexedEl = document.getElementById(`sp-tile-indexed-${connId}`);
+  if (indexedEl && typeof status.indexed_documents === "number") {
+    indexedEl.textContent = _extNum(status.indexed_documents);
+  }
   const notIndexedEl = document.getElementById(`sp-tile-notindexed-${connId}`);
   if (notIndexedEl) notIndexedEl.textContent = _extNum(_extNotIndexedCounts(status));
   // `Last run` (issue #2595) — server-rendered from `file_source.last_crawl`
@@ -603,9 +607,18 @@ function _extShardsHtml(shards) {
   return `<div class="ext-sub">shards:</div><ul class="ext-shards">${rows}</ul>`;
 }
 
-/* The `Run` fact row. Counters are absolute; the caption names the moment
-   they were last true (the RUN's own checkpoint), which is not the same
-   moment this page last asked. */
+function _extTriggerText(trigger) {
+  const text = {
+    crawl: "crawl",
+    retry_failed: "retry of failed files",
+    retry_empty: "retry of empty files",
+    retry: "retry of failed and empty files",
+    force_reprocess: "forced reprocess",
+    resync: "full re-crawl",
+  };
+  return (trigger && text[trigger]) || "";
+}
+
 function _extRunRowHtml(connId, st) {
   const status = st.data;
   const run = status.running;
@@ -617,12 +630,18 @@ function _extRunRowHtml(connId, st) {
   const last = status.last_failed || status.last_completed;
   let head;
   let sub = "";
+  const shown = run || last;
+  const kind = shown ? _extTriggerText(shown.trigger) : "";
+  const kindText = kind ? ` · ${_extEsc(kind)}` : "";
+  const totalLine = typeof status.indexed_documents === "number"
+    ? `<div class="ext-sub">Connection total: ${_extNum(status.indexed_documents)} document${status.indexed_documents === 1 ? "" : "s"} indexed</div>`
+    : "";
 
   if (run) {
     const verb = run.outcome === "stalled"
       ? "no longer reporting"
       : (_extIsFactsPhase(run) ? "extracting facts" : "running");
-    head = `${_extDot(run.outcome)} <strong>${_extEsc(verb)}</strong>${_extShardCountText(run)} · ${_extPhaseCountText(run)} processed`;
+    head = `${_extDot(run.outcome)} <strong>${_extEsc(verb)}</strong>${kindText}${_extShardCountText(run)} · ${_extPhaseCountText(run)} processed`;
     const started = `started ${_extEsc(_extTime(run.started_at))}`;
     const elapsed = run.elapsed_s != null ? ` · ${_extEsc(_extDuration(run.elapsed_s))} elapsed` : "";
     sub += `<div class="ext-sub">${started}${elapsed} · as of ${_extEsc(_extTime(run.checkpoint_at))}</div>`;
@@ -646,7 +665,7 @@ function _extRunRowHtml(connId, st) {
     const zeroIndexed = last.outcome === "done" && !last.files_done;
     const headDot = zeroIndexed ? _extDot("failed") : _extDot(last.outcome);
     const headClass = zeroIndexed ? ' class="ext-danger"' : "";
-    head = `${headDot} <strong${headClass}>${_extEsc(last.outcome)}</strong>${_extShardCountText(last)} · ${_extNum(last.files_done)} files`;
+    head = `${headDot} <strong${headClass}>${_extEsc(last.outcome)}</strong>${kindText}${_extShardCountText(last)} · ${_extNum(last.files_done)} file${last.files_done === 1 ? "" : "s"}`;
     sub += `<div class="ext-sub">finished ${_extEsc(_extTime(last.finished_at))}`;
     if (last.duration_s != null) sub += ` · took ${_extEsc(_extDuration(last.duration_s))}`;
     sub += `</div>`;
@@ -698,10 +717,11 @@ function _extRunRowHtml(connId, st) {
   // — this row is left with nothing to act on directly any more.
   return `
   <div class="ds-src__fact">
-    <span class="ds-src__fact-k" title="The built-in extraction pipeline's own run state — read from the recorded run, not from this page's clock.">Run</span>
+    <span class="ds-src__fact-k" title="The most recent run of the built-in extraction pipeline — read from the recorded run, not from this page's clock. Its counters describe that run only; the connection's own total is on the line below.">Latest run</span>
     <span class="ds-src__fact-v">
       <span class="ext-lines">
         <span>${head}</span>
+        ${totalLine}
         ${sub}
       </span>
     </span>

@@ -56,6 +56,7 @@ _REASONS: dict[str, str] = {
     "admin_queue": "You are an admin on this instance",
     "agent_share_decision": "You asked to share this agent",
     "agent_share_changed": "You own this agent",
+    "agent_shared_with_you": "You're in a group it was shared with",
     "folder_reindex": "You asked to reindex this folder",
 }
 NEEDS_YOU_KINDS: frozenset[str] = frozenset(
@@ -160,26 +161,30 @@ def inbox_envelope(payload: dict) -> dict[str, Any] | None:
     }
 
 
-def record_in_inbox(user: str, payload: dict, *, reopen: bool = False) -> None:
+def record_in_inbox(user: str, payload: dict, *, reopen: bool = False) -> bool:
+    """Store the item; False only when the inbox already held this ``event_key``
+    (a repeat of something the person already has), so the caller can skip the
+    live toast too. Every other outcome, including a failed write, is True."""
     envelope = inbox_envelope(payload)
     if envelope is None:
-        return
+        return True
     try:
         from src.repositories import RequiresPostgresBackend, notifications_inbox_repo
 
         try:
             repo = notifications_inbox_repo()
         except RequiresPostgresBackend:
-            return
+            return True
         if reopen:
             repo.upsert_rolling(user_id=user, rearm=False, **envelope)
         else:
-            repo.add(user_id=user, **envelope)
+            return repo.add(user_id=user, **envelope) is not False
     except Exception:
         logger.warning("notification inbox write failed for %s (%s)", user, envelope["kind"], exc_info=True)
         from app.observability.metrics import record_notification_inbox_failure
 
         record_notification_inbox_failure(envelope["kind"])
+    return True
 
 
 def needs_you(row: dict[str, Any]) -> bool:
@@ -298,8 +303,8 @@ def publish_notification(user: str, payload: dict, *, inbox: bool = True, reopen
     work that can come back after it was done; one that is still open is
     updated in place and keeps its read state.
     """
-    if inbox:
-        record_in_inbox(user, payload, reopen=reopen)
+    if inbox and not record_in_inbox(user, payload, reopen=reopen):
+        return  # already in their inbox: a repeat must not toast twice
     try:
         message = json.dumps(payload)
         coordination().publish(notify_channel(user), message)

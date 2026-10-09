@@ -79,6 +79,15 @@ Full step-by-step (local dev, Docker, TLS) lives in [`docs/QUICKSTART.md`](docs/
 └── tests/                  # Test suite
 ```
 
+**Architecture map: the C4 model.** [`docs/c4/`](docs/c4/) is a C4 model of
+Agnes: containers, their components and the relationships between them.
+[`docs/c4/MODEL.md`](docs/c4/MODEL.md) lists every container and component with
+what it does, what it uses and what uses it, and `python3 scripts/c4.py show
+<id>` prints one element — read it before changing a component. A change that
+adds a component, a relationship, a process, a datastore or an outside system
+updates the model in the same PR and runs `python3 scripts/c4.py generate`.
+Rules: [`docs/c4/README.md`](docs/c4/README.md).
+
 **Where instances run.** This repo builds the image and the reusable
 Terraform module; it does not deploy anything. The Keboola-operated instances
 are defined in the private fleet repository `keboola/agnes-fleet` (one file per
@@ -261,7 +270,8 @@ uvicorn app.main:app --reload
 #   back to the FULL suite when the selector refuses (a merge magnet such as
 #   `src/db.py`, `tests/conftest.py` or `app/main.py`, a selection over 25% of
 #   the recorded runtime, or code no test names), when a path sits outside
-#   `src/ app/ cli/ connectors/ services/ scripts/ tests/ web/` (workflows,
+#   `src/ app/ cli/ connectors/ services/ scripts/ tests/ web/ docs/c4/` and the
+#   C4 figures `docs/diagrams/agnes-c4-*` (workflows,
 #   `migrations/`, `config/`, `pyproject.toml`, ...), or when the PR carries
 #   the `full-ci` label (adding it re-runs CI).
 # - merge queue, push to `main`/`integration`/`feature/**`, nightly schedule,

@@ -9001,6 +9001,12 @@ export interface paths {
          *     opening the first ``extraction_runs`` row, where ``running`` is still
          *     ``null`` but the connection is not truly idle — the state chip's
          *     ``Queued`` rung.
+         *
+         *     ``indexed_documents`` (:func:`_indexed_documents`) is the connection-wide
+         *     ``indexed`` file count, and each run carries ``trigger``
+         *     (:func:`_run_trigger`) — the source card labels the Run row as the
+         *     LATEST run and its kind, so a one-file retry never reads as the whole
+         *     connection's state.
          */
         get: operations["extraction_status_api_admin_sharepoint_connections__connection_id__extraction_status_get"];
         put?: never;
@@ -21539,7 +21545,7 @@ export interface paths {
         };
         /**
          * Get Semantic Model Overview
-         * @description One semantic model's browse view, the same computation the Jinja route renders, as JSON.
+         * @description One semantic model's browse view as JSON.
          *
          *     ``tab`` selects which object list ``q`` narrows (case-insensitive substring); counts
          *     always cover the whole model. ``model_id`` pins the row when a slug resolves to several.
@@ -23928,6 +23934,29 @@ export interface paths {
         head?: never;
         /** Update Agent Memory */
         patch: operations["update_agent_memory_api_v1_agents__agent_id__memories__memory_id__patch"];
+        trace?: never;
+    };
+    "/api/v1/agents/{agent_id}/reach": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Agent Reach
+         * @description What this agent can reach, as the caller sees it: named items the caller
+         *     could see themselves, a count (never names) for the rest, and the
+         *     connections that run with the owner's login. Owner, grantee or admin;
+         *     anyone else gets the same 404 as every other agent read.
+         */
+        get: operations["get_agent_reach_api_v1_agents__agent_id__reach_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/v1/agents/{agent_id}/scope": {
@@ -29277,32 +29306,6 @@ export interface paths {
          *     with the ``facts`` flag off.
          */
         get: operations["semantic_model_builder_page_semantic_layer_new_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/semantic-layer/{slug}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Semantic Layer Detail
-         * @description Level 2 — one model, one tab per object type (datasets default).
-         *
-         *     ``q`` is the cross-link prefilter carried from another tab (a metric
-         *     row links to its constraints with ``?tab=constraints&q=<metric name>``,
-         *     a dataset row links to its metrics with ``?tab=metrics&q=<dataset
-         *     name>``) — a plain case-insensitive substring match scoped to whichever
-         *     tab is active, not a new search endpoint.
-         */
-        get: operations["semantic_layer_detail_semantic_layer__slug__get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -40070,6 +40073,8 @@ export interface components {
             action: string;
             /** Audience */
             audience: string;
+            /** Audience Hint */
+            audience_hint?: string | null;
             /** Conflict Item Ids */
             conflict_item_ids: string[];
             /** Created At */
@@ -40113,6 +40118,8 @@ export interface components {
             action: string;
             /** Audience */
             audience: string;
+            /** Audience Hint */
+            audience_hint?: string | null;
             /** Conflict Item Ids */
             conflict_item_ids: string[];
             /** Created At */
@@ -42652,7 +42659,7 @@ export interface components {
         RegisterTableRequest: {
             /**
              * Bq Fqn
-             * @description Fully-qualified BigQuery path (``project.dataset.table``). Only applies to source_type='bigquery'. When set, overrides the legacy bucket+source_table path construction. Use this to register a table whose BQ dataset name differs from the Agnes ``bucket`` label (issue #343).
+             * @description Fully-qualified BigQuery path (``project.dataset.table``). Only applies to source_type='bigquery'. When set, overrides the legacy bucket+source_table path construction. Use this to register a table whose BQ dataset name differs from the Agnes ``bucket`` label.
              */
             bq_fqn?: string | null;
             /** Bucket */
@@ -44340,6 +44347,8 @@ export interface components {
             requested_by: string;
             /** Requested By Email */
             requested_by_email: string;
+            /** Requested By Name */
+            requested_by_name?: string | null;
             /** Requested Group Id */
             requested_group_id: string;
             /** Requested Group Name */
@@ -94288,6 +94297,53 @@ export interface operations {
             };
         };
     };
+    get_agent_reach_api_v1_agents__agent_id__reach_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                agent_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     set_agent_scope_api_v1_agents__agent_id__scope_put: {
         parameters: {
             query?: never;
@@ -103572,43 +103628,6 @@ export interface operations {
                 authorization?: string | null;
             };
             path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    semantic_layer_detail_semantic_layer__slug__get: {
-        parameters: {
-            query?: {
-                tab?: string;
-                q?: string;
-                model_id?: string;
-            };
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                slug: string;
-            };
             cookie?: never;
         };
         requestBody?: never;

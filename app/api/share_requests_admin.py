@@ -36,7 +36,7 @@ from pydantic import BaseModel, Field
 
 from app.auth.access import require_admin
 from app.services.admin_queue_notify import refreshes_admin_queue
-from app.services.agent_share_notify import notify_decision
+from app.services.agent_share_notify import notify_agent_shared_with_you, notify_decision
 from src.grant_scopes import EVERYONE, carrier_group_id
 from src.repositories import (
     agents_repo,
@@ -81,6 +81,7 @@ class ShareRequestItem(BaseModel):
     requested_group_name: str
     requested_by: str
     requested_by_email: str
+    requested_by_name: Optional[str] = None
     status: str
     decided_by: Optional[str] = None
     decided_by_email: Optional[str] = None
@@ -130,6 +131,7 @@ def _serialize(row: Dict[str, Any]) -> Dict[str, Any]:
         "requested_group_name": (group or {}).get("name") or row["requested_group_id"],
         "requested_by": row["requested_by"],
         "requested_by_email": (requester or {}).get("email") or row["requested_by"],
+        "requested_by_name": (requester or {}).get("name") or None,
         "status": row["status"],
         "decided_by": row.get("decided_by"),
         "decided_by_email": (decider or {}).get("email") if decider else None,
@@ -240,6 +242,10 @@ def _decide(request_id: str, *, decision: str, user: dict, note: Optional[str] =
         },
     )
     notify_decision(row)
+    if decision == "approved" and row["resource_type"] == "agent":
+        notify_agent_shared_with_you(
+            row["resource_id"], row["requested_group_id"], actor_id=user["id"], from_request=True
+        )
     return _serialize(row)
 
 

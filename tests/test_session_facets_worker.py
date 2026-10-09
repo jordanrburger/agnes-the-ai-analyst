@@ -779,20 +779,15 @@ def test_extractor_config_merges_pinned_model_onto_the_ai_block(monkeypatch):
         "app.instance_config.load_instance_config",
         lambda **_kwargs: {"ai": {"provider": "anthropic", "api_key": "test-key", "model": "default-model"}},
     )
-    ai_config = mod._resolve_ai_config("pinned-model")
+    ai_config = mod.resolve_ai_config("pinned-model")
     assert ai_config == {"provider": "anthropic", "api_key": "test-key", "model": "pinned-model"}
 
 
 def test_extractor_config_is_none_without_an_ai_block(monkeypatch):
     import app.worker.kinds_session_facets as mod
 
-    # No `ai:` block in instance config -> `_resolve_ai_config` must return
-    # None (never a bare `{"model": ...}` dict), so
-    # `create_extractor_from_env_or_config` takes its env-var fallback path
-    # instead of `create_extractor`'s config branch, which raises
-    # unconditionally without a `provider`/`api_key`.
     monkeypatch.setattr("app.instance_config.load_instance_config", lambda **_kwargs: {})
-    assert mod._resolve_ai_config("pinned-model") is None
+    assert mod.resolve_ai_config("pinned-model") is None
 
 
 def test_pool_threads_inherit_the_worker_s_llm_context(monkeypatch):

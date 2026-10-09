@@ -523,7 +523,6 @@ def build_share_preview(
         owner_read_ok = False
         logger.warning("share preview: owner read failed", exc_info=True)
 
-    # What the agent's scope names, per item type (selected areas).
     scope_ids: dict[str, list[str]] = {t: [] for t in _SCOPE_TYPE}
     try:
         for row in agents_repo().get_scope(agent_id):
@@ -534,7 +533,6 @@ def build_share_preview(
         logger.warning("share preview: scope read failed", exc_info=True)
         unresolved.update(a for a in _AREA_ORDER if modes[a] == "selected")
 
-    # Resolved authority: the owner's reach intersected with the agent's scope.
     authority: dict[str, frozenset[str]] | None
     try:
         authority = resolve_agent_authority(agent_id)
@@ -596,7 +594,12 @@ def build_share_preview(
         tools_known = False
         logger.warning("share preview: connection tools read failed", exc_info=True)
         unresolved.add("connections")
-    candidates = sorted(tools_by_source) if modes["connections"] == "all" else sorted(scope_ids["connection"])
+    if modes["connections"] == "all":
+        candidates = sorted(tools_by_source)
+    elif tools_known:
+        candidates = sorted(c for c in set(scope_ids["connection"]) if c in tools_by_source)
+    else:
+        candidates = sorted(scope_ids["connection"])
 
     sign_in = agent_sign_in_modes(agent_id)  # None when the read failed
 
@@ -820,6 +823,9 @@ def build_share_preview(
         unchecked=unchecked,
     )
     severity, severity_reasons, why = compute_severity(facts)
+    if authority is None and severity != "blocked":
+        severity, severity_reasons = "blocked", ["unverified"]
+        why = "Couldn't check what this agent can reach. Try again."
 
     people = people_count(group_id, owner_id, is_everyone)
     summary = {
