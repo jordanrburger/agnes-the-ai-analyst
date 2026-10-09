@@ -115,8 +115,6 @@ _VERB_PATH_ALLOWLIST = frozenset(
         # non-trivial side effect ("approve" activates a memory) through a
         # body field rather than a verb segment. See
         # app/api/share_requests_admin.py for the endpoint.
-        # Corporate-memory mining — fire-and-forget admin batch trigger (v81).
-        "/api/admin/memory-mining/run",
         # User lifecycle — activate/deactivate map to a boolean field (acceptable PATCH candidate)
         "/api/users/{user_id}/activate",
         "/api/users/{user_id}/deactivate",
@@ -303,9 +301,6 @@ _CREATOR_POST_ALLOWLIST = frozenset(
         # re-importing reconciles in place) answering a report, not a fresh
         # resource; the slow tail continues in a background task.
         "/api/auth/keboola/projects",
-        # Consent toggle upsert — sets the caller's own opt-in flag (200), not
-        # a resource create. GET on the same path returns the current state.
-        "/api/studio/memory-mining/consent",
         # Logout (#1675) — GET renders the CSRF confirm form, POST ends the
         # session and redirects (303). Nothing is created; the path only has
         # both verbs because mutating on a GET is forbidden here.

@@ -83,16 +83,6 @@ def test_next_action_mining_does_not_write_legacy_items_under_v2(monkeypatch):
     assert mod.run_next_action_mining({}) == {"skipped": "corporate_memory_v2"}
 
 
-def test_memory_mining_creates_nothing_under_v2(monkeypatch):
-    from app.api import memory_mining
-
-    _memory_v2(monkeypatch, True)
-    monkeypatch.setattr(memory_mining, "memory_mining_consent_repo", _unreachable)
-    monkeypatch.setattr(memory_mining, "authoring_suggestions_repo", _unreachable)
-    result = asyncio.run(memory_mining.run_mining(_admin={}))
-    assert result == {"created": [], "skipped_pii": 0, "skipped_existing": 0, "authors": 0}
-
-
 @pytest.mark.parametrize("on", [True, False])
 def test_server_config_shows_the_legacy_section_only_while_v2_is_off(seeded_app, monkeypatch, on):
     _memory_v2(monkeypatch, on)

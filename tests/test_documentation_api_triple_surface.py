@@ -765,12 +765,6 @@ _AUTHORING_SUGGESTIONS_REASON = (
     "CLI/MCP analogue (mirrors the grandfathered /api/memory-domain-suggestions "
     "moderation queue); the real domain create endpoints carry the contract."
 )
-_MEMORY_MINING_REASON = (
-    "Corporate-memory mining (v81) — privacy-gated web/admin flow. Users manage "
-    "their own opt-in consent from a web toggle; an admin triggers a mining run "
-    "from the moderation UI. Candidates route through the authoring-suggestions "
-    "queue (itself exempt). No analyst CLI/MCP analogue."
-)
 _BUILTIN_DISABLE_REASON = (
     "admin-only per-plugin disable toggle — web UI at /admin/marketplaces plus "
     "`agnes admin marketplace disable-plugin/enable-plugin` (parity case in "
@@ -2453,8 +2447,6 @@ _EXEMPT: dict[str, str] = {
     "/api/collections/{collection_id}/files": _COLLECTIONS_FILES_REASON,
     "/api/collections/{collection_id}/files/{file_id}": _COLLECTIONS_FILES_REASON,
     "/api/collections/{collection_id}/files/{file_id}/raw": _LIBRARY_RAW_REASON,
-    "/api/studio/memory-mining/consent": _MEMORY_MINING_REASON,
-    "/api/admin/memory-mining/run": _MEMORY_MINING_REASON,
     "/api/memory/admin/bulk-reject": (
         "admin governance action (issue #1957) — mirrors the grandfathered "
         "/api/memory/admin/bulk-update, which carries no CLI/MCP surface "

@@ -99,10 +99,6 @@ ALLOWED_EXTRA_PATHS: dict[str, str] = {
         "live SPA page (web/spa-routes.json, legacy: false) with no Jinja route in "
         "app/web/router.py; the reporter's own issue list"
     ),
-    "/me/memory-mining": (
-        "live SPA page (web/spa-routes.json, legacy: false) with no Jinja route in "
-        "app/web/router.py; the memory mining review reached from the account area"
-    ),
     "/mcp-connect": (
         "live SPA page (web/spa-routes.json, legacy: false) with no Jinja route in "
         "app/web/router.py; the token fallback for editors that cannot finish a browser sign-in"

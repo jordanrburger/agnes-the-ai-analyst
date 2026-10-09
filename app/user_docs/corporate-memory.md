@@ -1,6 +1,6 @@
 ---
 title: Knowledge and memory
-summary: How {{ brand }} keeps your organization's shared knowledge, what the agent is given, how knowledge gets added, and how to control whether your sessions contribute.
+summary: How {{ brand }} keeps your organization's shared knowledge, what the agent is given, how knowledge gets added, and how to keep a session out of it.
 section: Working with data
 order: 30
 ---
@@ -48,24 +48,16 @@ If your instance has [agents](/documentation/agents) turned on, each agent you b
 
 ## How knowledge gets added
 
-There are several ways knowledge enters corporate memory. Which ones are active depends on how your admin has configured your instance.
+Knowledge enters corporate memory in two ways:
 
 - **Admins add and curate items directly.** They can also mark an item **Required** so every agent in scope gets it.
-- **From your conversations.** When you correct the agent ("no, cancelled orders shouldn't count") or explain a business rule unprompted, {{ brand }} can pick it up as a *candidate* knowledge item. The candidate is tagged with where it came from.
-- **From your personal notes**, if you use the CLI. See below.
-- **Memory mining**, if you opt in. See the next section.
+- **From your conversations**, when your admin has turned on corporate memory. Session analysis notes the moments where you teach or correct the agent ("no, cancelled orders shouldn't count") or explain a business rule unprompted, and those notes can become proposed knowledge items. Each proposal records where it came from.
 
-On an instance where your admin has turned on the new corporate memory, the last three don't run. Instead, session analysis notes the moments in your conversations where you teach or correct the agent, and your admin can see them.
+A proposed item doesn't reach other people's agents until an admin approves it. Admins also merge duplicates and resolve contradictions between items. If you add an item that is almost word for word an existing one but negates it or changes a number, it is kept as its own item and flagged as a possible contradiction for an admin to review, instead of being merged into the original.
 
-By default, an automatically detected item doesn't reach other people's agents until an admin approves it. Your admin can choose a different policy for your instance. Admins also merge duplicates and resolve contradictions between items. If you add an item that is almost word for word an existing one but negates it or changes a number, it is kept as its own item and flagged as a possible contradiction for an admin to review, instead of being merged into the original.
+## Keeping a session out of it
 
-## Memory mining and your consent
-
-Open [Memory mining](/me/memory-mining) to opt in or out of **memory mining**. If you opt in, an admin can distill reusable knowledge from your past session transcripts into shared corporate memory that other people can see. Each item is scanned for personal data, records that it came from you, and is reviewed by an admin before it goes live.
-
-Memory mining is **off until you opt in**, and you can change your choice at any time. The status on the page shows your current setting.
-
-This setting covers memory mining only. It does not stop the automatic pickup of corrections and definitions from your conversations described above. For what else happens to your conversations and how to keep a session out of it, see [Privacy and your data](/documentation/privacy-and-your-data).
+For what happens to your conversations and how to keep a session out of shared knowledge, see [Privacy and your data](/documentation/privacy-and-your-data).
 
 ## Best practices for good knowledge
 
@@ -84,6 +76,6 @@ Whether you're correcting the agent in a chat or proposing an item to your admin
 If you work with the {{ brand }} CLI (see [The {{ brand }} CLI and Claude Code](/documentation/cli-and-claude-code)):
 
 - `agnes pull` writes the memory you have access to into your workspace. Claude Code loads it automatically at the start of every session. Run `agnes pull` again to refresh it.
-- Your workspace's `.claude/CLAUDE.local.md` holds your personal notes. It is uploaded to the server when you run `agnes push`, and your instance may use it as a source of candidate knowledge. Don't keep anything there that you wouldn't want an admin to review.
+- Your workspace's `.claude/CLAUDE.local.md` holds your personal notes. It is uploaded to the server when you run `agnes push`. Don't keep anything there that you wouldn't want an admin to read.
 - `agnes search "<words>"` searches documents, knowledge, metrics, glossary terms and tables in one go.
 - Type `/agnes-private` in a Claude Code session to keep that session's transcript from being uploaded. It also removes any copy of that session that was already uploaded.

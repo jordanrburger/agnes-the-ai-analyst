@@ -4715,7 +4715,7 @@ KNOWN_UNTESTED = {
     # appear, which is a real open problem and not something a smoke assert
     # on the status code would have caught either.
     "GET /library/{slug}/facts",
-    # Authoring studio + suggestion queue + memory-mining consent — covered by
+    # Authoring studio + suggestion queue — covered by
     # dedicated suites (tests/test_authoring_suggestions_api.py, tests/test_web_studio.py);
     # web-form / admin-moderation flows, not part of the parameter-free smoke sweep.
     "GET /admin/studio",
@@ -4726,10 +4726,6 @@ KNOWN_UNTESTED = {
     "POST /api/studio/suggestions",
     "POST /api/admin/authoring-suggestions/{sid}/approve",
     "POST /api/admin/authoring-suggestions/{sid}/reject",
-    "GET /api/studio/memory-mining/consent",
-    "POST /api/studio/memory-mining/consent",
-    "POST /api/admin/memory-mining/run",
-    "GET /me/memory-mining",
     "GET /me/memories",
     # Admin Moderation & Trust hub (#1118) — the one admin surface linking
     # entity verification, submission review, and marketplace curation.

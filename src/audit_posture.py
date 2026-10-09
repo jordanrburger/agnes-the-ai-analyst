@@ -710,9 +710,6 @@ POSTURE: dict[str, str] = {
     "POST /api/admin/memory-domains/{domain_id}/items": "memory_domain.add_item",
     "POST /api/admin/memory-domains/{domain_id}/restore": "memory_domain.restore",
     "PUT /api/admin/memory-domains/{domain_id}": "memory_domain.update",
-    # -- app.api.memory_mining -------------------------------------------------
-    "POST /api/admin/memory-mining/run": "memory_mining.run",
-    "POST /api/studio/memory-mining/consent": "memory_mining.consent_set",
     # -- app.api.metadata ------------------------------------------------------
     "POST /api/admin/metadata/{table_id}": "table_metadata.save",
     "POST /api/admin/metadata/{table_id}/push": "table_metadata.push",
@@ -1783,8 +1780,6 @@ READ_POSTURE: dict[str, str] = {
     # -- app.api.memory_domains --
     "GET /api/admin/memory-domains": "exempt:ui_support",
     "GET /api/admin/memory-domains/{domain_id}": "exempt:ui_support",
-    # -- app.api.memory_mining --
-    "GET /api/studio/memory-mining/consent": "exempt:self",
     # -- app.api.metadata --
     "GET /api/admin/metadata/{table_id}": "exempt:ui_support",
     # -- app.api.metrics --
@@ -2115,7 +2110,6 @@ READ_POSTURE: dict[str, str] = {
     "GET /me/issues": "exempt:ui_support",
     "GET /me/artifact-watches": "exempt:ui_support",
     "GET /me/mcp": "exempt:ui_support",
-    "GET /me/memory-mining": "exempt:ui_support",
     "GET /me/memories": "exempt:ui_support",
     "GET /notifications": "exempt:ui_support",
     "GET /me/profile": "exempt:ui_support",

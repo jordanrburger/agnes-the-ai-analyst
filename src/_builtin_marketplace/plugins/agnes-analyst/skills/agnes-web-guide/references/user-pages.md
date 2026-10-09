@@ -163,7 +163,6 @@ user sees there, and when to send them.
   `activity_leaderboard`, a "friendly competition" section ranks people by
   active days with per-team participation; it never shows anyone's prompt
   text.
-- `/me/memory-mining` — opt in/out of memory mining over their sessions.
 - `/me/memories` — see, add, edit, remove and restore the notes Agnes remembers about them, and turn memory on or off.
 - `/notifications` — their notification inbox: access requests on their artifacts, mentions, shares, watch answers, schedules that need them and similar, each with why they got it and a link to where they act; mark one or all as read. Only on instances whose app state runs on Postgres.
 - `/me/issues` — the reports they've filed with "Report a problem" (rail foot
