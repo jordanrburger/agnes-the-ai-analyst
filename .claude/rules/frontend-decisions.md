@@ -74,16 +74,20 @@ exceptions.
 
 ### D7: Can an SPA route be public (signed out)?
 
-**Answer:** Yes. A route record may carry `public: true`; the shell then
-serves the page without a session and the page renders its signed-out variant.
+**Answer:** Yes, through a `public: true` route option; the shell then serves
+the page without a session and the page renders its signed-out variant. The
+option is not built yet: until the shell change lands, `parse_spa_routes`
+rejects the key, so the first page that needs it adds it to `_ROUTE_KEYS` and
+`_make_handler`.
 **Why:** `/setup`, `/auth/password/setup` and `/auth/password/reset` are
 reached before sign-in.
 **Source:** keboola/agnes-the-ai-analyst#3132 (Q2)
 
 ### D8: Can an SPA route refuse personal access tokens?
 
-**Answer:** Yes. A route record may carry `session_only: true`, next to
-`public`; a request authenticated by a token is refused.
+**Answer:** Yes, through a `session_only: true` route option next to `public`;
+a request authenticated by a token is refused. Not built yet, like `public`
+(D7): the first page that needs it adds the key to the shell.
 **Why:** `/auth/password/change` must only be reachable from a browser
 session.
 **Source:** keboola/agnes-the-ai-analyst#3132 (Q3)
@@ -152,6 +156,7 @@ may be folded into the documentation pages instead.
 
 **Answer:** The page is migrated anyway, and the in-flight PR is asked (a
 comment on it) to move its template edits to the React head. `/apps` and
-`/apps/detail/{slug}` flip now; draft #3463 follows.
+`/apps/detail/{slug}` (staged today) go into the next flip batch without
+waiting for draft #3463, which follows.
 **Why:** A long-lived draft cannot hold a page's migration hostage.
 **Source:** keboola/agnes-the-ai-analyst#3132 (Q11), keboola/agnes-the-ai-analyst#3463
