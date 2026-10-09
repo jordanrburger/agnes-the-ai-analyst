@@ -3659,6 +3659,30 @@ html[data-ui-layout="rail"] .cloud-chat-plus-btn:hover {
   background: var(--ds-surface-dim);
   border-color: var(--ds-border);
 }
+.cloud-chat-call-btn {
+  flex: 0 0 auto;
+  width: 38px;
+  height: 38px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  border: 1px solid transparent;
+  border-radius: var(--ds-radius-pill, 999px);
+  background: transparent;
+  color: var(--ds-text-secondary);
+  cursor: pointer;
+}
+.cloud-chat-call-btn[hidden] { display: none; }
+.cloud-chat-call-btn:hover {
+  background: var(--ds-surface-dim);
+  border-color: var(--ds-border);
+  color: var(--ds-text-primary);
+}
+.cloud-chat-call-btn:focus-visible {
+  outline: var(--ds-focus-outline);
+  outline-offset: var(--ds-focus-outline-offset);
+}
+.cloud-chat-call-btn svg { width: 18px; height: 18px; }
 
 /* The popover menu — opens upward, anchored to the left edge of the "+"
    button (its wrapper is the positioning context) and grows rightward, so it
@@ -3868,6 +3892,28 @@ html[data-ui-layout="rail"] .cloud-chat-main:has(#chat-capabilities:not([hidden]
 .cloud-chat-existing-upload-meta {
   font-size: var(--text-xs);
   color: var(--ds-text-muted);
+}
+.cloud-chat-conversion-badge {
+  align-self: flex-start;
+  padding: 1px 8px;
+  border: 1px solid var(--ds-border);
+  border-radius: var(--ds-radius-btn);
+  background: var(--ds-surface);
+  color: var(--ds-text-secondary);
+  font-size: var(--text-xs);
+  white-space: nowrap;
+}
+.cloud-chat-conversion-badge[data-conversion="ready"] {
+  border-color: var(--ds-accent-success-line);
+  background: var(--ds-accent-success-bg);
+  color: var(--ds-accent-success-ink);
+}
+.cloud-chat-conversion-badge[data-conversion="failed"],
+.cloud-chat-conversion-badge[data-conversion="refused"],
+.cloud-chat-conversion-badge[data-conversion="unavailable"] {
+  border-color: var(--ds-accent-warn-line);
+  background: var(--ds-accent-warn-bg);
+  color: var(--ds-accent-warn-ink);
 }
 .cloud-chat-existing-upload-use {
   flex: 0 0 auto;

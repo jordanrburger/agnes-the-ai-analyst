@@ -5,6 +5,7 @@ from datetime import datetime
 from sqlalchemy import (
     JSON,
     Boolean,
+    CheckConstraint,
     DateTime,
     ForeignKey,
     Index,
@@ -73,4 +74,24 @@ class MemoryItemDomain(Base):
     __table_args__ = (
         PrimaryKeyConstraint("item_id", "domain_id", name="pk_memory_item_domains"),
         Index("idx_memory_item_domains_domain", "domain_id"),
+    )
+
+
+class MemoryItemUsage(Base):
+    __tablename__ = "memory_item_usage"
+
+    source: Mapped[str] = mapped_column(String, nullable=False)
+    thread_id: Mapped[str] = mapped_column(String, nullable=False)
+    item_id: Mapped[str] = mapped_column(String, ForeignKey("memory_items.id", ondelete="CASCADE"), nullable=False)
+    revision: Mapped[int] = mapped_column(Integer, nullable=False)
+    kind: Mapped[str] = mapped_column(String, nullable=False)
+    user_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    first_seen_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=text("CURRENT_TIMESTAMP"), nullable=False
+    )
+
+    __table_args__ = (
+        PrimaryKeyConstraint("source", "thread_id", "item_id", "revision", "kind", name="pk_memory_item_usage"),
+        CheckConstraint("kind IN ('delivered', 'retrieved')", name="ck_memory_item_usage_kind"),
+        Index("idx_memory_item_usage_item_seen", "item_id", "first_seen_at"),
     )

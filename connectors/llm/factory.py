@@ -256,8 +256,7 @@ def create_extractor_from_env_or_config(
         "LLM not configured. Add an ai: block to instance.yaml (see "
         "config/instance.yaml.example — provider: anthropic | openai_compat | "
         "vertex) OR set ANTHROPIC_API_KEY / LLM_API_KEY / "
-        "ANTHROPIC_VERTEX_PROJECT_ID in the environment. The corporate-memory "
-        "and verification-detector services cannot run without one of these."
+        "ANTHROPIC_VERTEX_PROJECT_ID in the environment."
     )
 
 

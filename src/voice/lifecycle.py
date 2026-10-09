@@ -68,7 +68,35 @@ def new_call_id() -> str:
 
 
 def chat_session_id_for(call_id: str) -> str:
-    return f"voice-{call_id}"
+    return str(uuid.uuid5(uuid.NAMESPACE_URL, f"agnes:voice-call:{call_id}"))
+
+
+HANDOFF_LEAD = "The caller now continues this conversation in text. Their message follows."
+
+
+def engine_handoff_context(session_id: str) -> str | None:
+    from src.repositories import RequiresPostgresBackend, chat_message_repo
+
+    try:
+        call = _calls().get_by_chat_session_id(session_id)
+    except RequiresPostgresBackend:
+        return None
+    if call is None:
+        return None
+    prefix = f"{call['id']}:"
+    messages = chat_message_repo().list_messages(session_id)
+    if any(m.role == "assistant" and not (m.client_msg_id or "").startswith(prefix) for m in messages):
+        return None
+    by_client_id = {m.client_msg_id: m.content for m in messages if m.client_msg_id}
+    seed = by_client_id.get(f"{prefix}seed")
+    if not seed:
+        return None
+    parts = [seed]
+    summary = by_client_id.get(f"{prefix}summary")
+    if summary:
+        parts.append(f"Summary of the call:\n{summary}")
+    parts.append(HANDOFF_LEAD)
+    return "\n\n".join(parts)
 
 
 def lease_owner() -> str:
@@ -141,6 +169,10 @@ def admit_call(
         raise _refuse(user, agent, channel, "voice_not_configured", str(exc)) from exc
     if not caller_may_run_agent(user, agent):
         raise _refuse(user, agent, channel, "agent_not_accessible")
+    from app.auth.run_identity import agent_owner_paused
+
+    if agent_owner_paused(agent):
+        raise _refuse(user, agent, channel, "agent_owner_deactivated")
     settings = agent_voice_settings_repo().get(str(agent["id"]))
     if not settings.get("enabled"):
         raise _refuse(user, agent, channel, "agent_voice_disabled")
@@ -289,7 +321,13 @@ def _publish_for(call: dict | None) -> None:
 
 
 def finalize_call(call_id: str, terminal_state: str, reason: str) -> bool:
-    row = _calls().to_terminal(call_id, state=terminal_state, reason=reason, now=datetime.now(UTC))
+    row = _calls().to_terminal(
+        call_id,
+        state=terminal_state,
+        reason=reason,
+        now=datetime.now(UTC),
+        chat_session_id=chat_session_id_for(call_id),
+    )
     if row is None:
         return False
     log_safe(

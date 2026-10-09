@@ -55,6 +55,8 @@ from src.models.artifacts import (
 from src.models.audit import AuditLog
 from src.models.chat import ChatMessage, ChatSession, UserWorkdir
 from src.models.chat_broker_tickets import ChatBrokerTicket
+from src.models.chat_turns import ChatOwner, ChatTurn
+from src.models.chat_upload_conversions import ChatUploadConversion
 from src.models.chat_uploads import ChatUpload
 from src.models.client_sessions import ClientIdentity, ClientSession, ClientSessionEvent, TelemetryBatch
 from src.models.collections import CorpusChunk, CorpusFile, CorpusFileEvent, CorpusFileSource, FileCorpus
@@ -122,7 +124,7 @@ from src.models.improvement_proposals import ImprovementProposal, ImprovementPro
 from src.models.mcp_source_member_access import MCPSourceMemberAccess
 from src.models.mcp_source_status import MCPSourceStatus
 from src.models.memory_detection_runs import MemoryDetectionRun
-from src.models.memory_items import MemoryItem, MemoryItemDomain, MemoryItemRevision
+from src.models.memory_items import MemoryItem, MemoryItemDomain, MemoryItemRevision, MemoryItemUsage
 from src.models.memory_signals import MemorySignal, MemorySignalCapture
 from src.models.misc import (
     NewsTemplate,
@@ -269,7 +271,10 @@ __all__ = [
     "ChatMessage",
     "ChatMessageFeedback",
     "ChatSession",
+    "ChatOwner",
+    "ChatTurn",
     "ChatUpload",
+    "ChatUploadConversion",
     "Claim",
     "ClientIdentity",
     "ClientSession",
@@ -345,6 +350,7 @@ __all__ = [
     "MemoryItem",
     "MemoryItemDomain",
     "MemoryItemRevision",
+    "MemoryItemUsage",
     "MemorySignal",
     "MemorySignalCapture",
     "MetricDefinition",

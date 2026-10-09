@@ -4777,26 +4777,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/admin/memory-mining/run": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Run Mining
-         * @description Mine opted-in users into corporate-memory suggestions (privacy-gated).
-         */
-        post: operations["run_mining_api_admin_memory_mining_run_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/admin/metadata/{table_id}": {
         parameters: {
             query?: never;
@@ -6247,29 +6227,6 @@ export interface paths {
          *     many remote tables doesn't fan out to dozens of parallel BQ jobs.
          */
         post: operations["run_bq_metadata_refresh_api_admin_run_bq_metadata_refresh_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/admin/run-corporate-memory": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Run Corporate Memory
-         * @description Trigger the corporate-memory catalog refresh from the scheduler.
-         *
-         *     Reads all CLAUDE.local.md files, sends them through the LLM with the
-         *     existing catalog, and writes an updated catalog to knowledge.json.
-         */
-        post: operations["run_corporate_memory_api_admin_run_corporate_memory_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -14854,6 +14811,8 @@ export interface paths {
          * @description Best-effort "is an answer still running" for one conversation, polled
          *     by a page that has no live socket (a reload mid-answer). Read-only; the
          *     owner or a live co-drive participant only, anyone else a uniform 404.
+         *     `turn_ids` (comma separated, at most 20) asks for those tracked turns
+         *     whatever their state, so a page learns how a turn it showed ended.
          */
         get: operations["get_turn_status_api_chat_sessions__chat_id__status_get"];
         put?: never;
@@ -19939,35 +19898,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/memory/admin/detection-dry-run": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Admin Detection Dry Run
-         * @description Preview the transcript detector with the CURRENT saved policy (issue
-         *     #1971 Part 4) — writes NOTHING to ``knowledge_items``. A "Dry run"
-         *     button in the admin panel calls this and shows the result inline.
-         *
-         *     Never fails on a DuckDB-backed instance even though the observability
-         *     row it also tries to record is Postgres-only: recording goes through
-         *     ``src.memory_detection_logging.record_detection_run``, which swallows
-         *     that failure (and any other) into one warning log line — this endpoint
-         *     always returns the preview, regardless of whether the run-log write
-         *     succeeded.
-         */
-        post: operations["admin_detection_dry_run_api_memory_admin_detection_dry_run_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/memory/admin/detection-runs": {
         parameters: {
             query?: never;
@@ -19977,16 +19907,12 @@ export interface paths {
         };
         /**
          * Admin Detection Runs
-         * @description Recent corporate-memory detection runs (issue #1971 Part 3) — the
-         *     admin panel's "How detection works" observability list, newest first.
+         * @description Recent corporate-memory detection runs (issue #1971 Part 3), newest
+         *     first.
          *
          *     PG-only: ``memory_detection_runs_repo()`` raises
          *     ``RequiresPostgresBackend`` on a DuckDB-backed instance, translated to a
-         *     typed ``501`` by the app-wide handler in ``app/main.py`` — no bespoke
-         *     try/except needed here. The run PATHS themselves (the verification
-         *     processor, the collector wrapper) never fail this way: they write
-         *     through ``src.memory_detection_logging.record_detection_run``, which
-         *     catches this (and any other error) and degrades to one warning log line.
+         *     typed ``501`` by the app-wide handler in ``app/main.py``.
          */
         get: operations["admin_detection_runs_api_memory_admin_detection_runs_get"];
         put?: never;
@@ -22817,24 +22743,6 @@ export interface paths {
         get: operations["list_studio_domains_api_studio_domains_get"];
         put?: never;
         post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/studio/memory-mining/consent": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get Consent */
-        get: operations["get_consent_api_studio_memory_mining_consent_get"];
-        put?: never;
-        /** Set Consent */
-        post: operations["set_consent_api_studio_memory_mining_consent_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -33273,6 +33181,8 @@ export interface components {
         };
         /** ChatUploadListItem */
         ChatUploadListItem: {
+            /** Conversion */
+            conversion?: string | null;
             /** Created At */
             created_at?: string | null;
             /** Filename */
@@ -33753,16 +33663,6 @@ export interface components {
              * @default 2
              */
             schema_version: number;
-        };
-        /** ConsentBody */
-        ConsentBody: {
-            /** Opt In */
-            opt_in: boolean;
-        };
-        /** ConsentState */
-        ConsentState: {
-            /** Opted In */
-            opted_in: boolean;
         };
         /**
          * ConsolidateCollectionsBody
@@ -35821,11 +35721,6 @@ export interface components {
              * @default false
              */
             confirm_detach: boolean;
-        };
-        /** DetectionDryRunRequest */
-        DetectionDryRunRequest: {
-            /** Limit */
-            limit?: number | null;
         };
         /**
          * DisablePluginRequest
@@ -40472,22 +40367,6 @@ export interface components {
             job_id: string;
             /** Status */
             status: string;
-        };
-        /**
-         * MiningRunResult
-         * @description ``run_mining``'s return shape — what the admin moderation queue's
-         *     "Run memory mining" action (``/admin/studio/suggestions``) reports in
-         *     its toast: how many candidates were created vs. skipped, and why.
-         */
-        MiningRunResult: {
-            /** Authors */
-            authors: number;
-            /** Created */
-            created: string[];
-            /** Skipped Existing */
-            skipped_existing: number;
-            /** Skipped Pii */
-            skipped_pii: number;
         };
         /**
          * ModerationVerificationRequestItem
@@ -46090,13 +45969,36 @@ export interface components {
             verifier: string;
         };
         /**
+         * TurnRecordResponse
+         * @description One tracked turn of a conversation when durable chat turns are on.
+         *     `state` is `queued`, `running`, `stale` (its owner stopped renewing),
+         *     `quiescing` (its sandbox is being stopped before input is accepted) or the
+         *     turn's outcome (`completed`, `failed`, `interrupted`, `not_answered`);
+         *     `exec_state` and `evidence` are the execution lifecycle and completion
+         *     proof that the outcome is separate from.
+         */
+        TurnRecordResponse: {
+            /** Evidence */
+            evidence: string;
+            /** Exec State */
+            exec_state: string;
+            /** Seq */
+            seq: number;
+            /** State */
+            state: string;
+            /** Turn Id */
+            turn_id: string;
+        };
+        /**
          * TurnStatusResponse
          * @description Best-effort answer to "is an answer still being written for this
          *     conversation": `running` (the owning gateway or a fresh busy snapshot says
          *     so), `possibly_running` (an unanswered question inside the staleness
          *     window), `uncertain` (the evidence expired without a completion proof) or
          *     `idle`. `last_assistant_message_id` is the newest persisted answer, for
-         *     reconciling a rendered transcript.
+         *     reconciling a rendered transcript. `turns` lists every pending turn plus
+         *     the ones asked for with `turn_ids`, whatever their state, and is empty
+         *     unless durable chat turns are on.
          */
         TurnStatusResponse: {
             /** Last Assistant Message Id */
@@ -46106,6 +46008,8 @@ export interface components {
              * @enum {string}
              */
             state: "running" | "possibly_running" | "uncertain" | "idle";
+            /** Turns */
+            turns?: components["schemas"]["TurnRecordResponse"][];
         };
         /** UiPreviewFeedbackRow */
         UiPreviewFeedbackRow: {
@@ -57570,51 +57474,6 @@ export interface operations {
             };
         };
     };
-    run_mining_api_admin_memory_mining_run_post: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["MiningRunResult"];
-                };
-            };
-            /** @description Not authenticated */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Insufficient permissions */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     get_table_metadata_api_admin_metadata__table_id__get: {
         parameters: {
             query?: never;
@@ -60834,51 +60693,6 @@ export interface operations {
         };
     };
     run_bq_metadata_refresh_api_admin_run_bq_metadata_refresh_post: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
-                };
-            };
-            /** @description Not authenticated */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Insufficient permissions */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    run_corporate_memory_api_admin_run_corporate_memory_post: {
         parameters: {
             query?: never;
             header?: {
@@ -76169,7 +75983,9 @@ export interface operations {
     };
     get_turn_status_api_chat_sessions__chat_id__status_get: {
         parameters: {
-            query?: never;
+            query?: {
+                turn_ids?: string | null;
+            };
             header?: {
                 authorization?: string | null;
             };
@@ -76218,6 +76034,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
+                "X-Turn-Ids"?: string | null;
                 authorization?: string | null;
             };
             path: {
@@ -85678,55 +85495,6 @@ export interface operations {
             };
         };
     };
-    admin_detection_dry_run_api_memory_admin_detection_dry_run_post: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: {
-            content: {
-                "application/json": components["schemas"]["DetectionDryRunRequest"] | null;
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
-                };
-            };
-            /** @description Not authenticated */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Insufficient permissions */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     admin_detection_runs_api_memory_admin_detection_runs_get: {
         parameters: {
             query?: {
@@ -91477,100 +91245,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["StudioDomainSummary"][];
-                };
-            };
-            /** @description Not authenticated */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Insufficient permissions */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    get_consent_api_studio_memory_mining_consent_get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ConsentState"];
-                };
-            };
-            /** @description Not authenticated */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Insufficient permissions */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    set_consent_api_studio_memory_mining_consent_post: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ConsentBody"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ConsentState"];
                 };
             };
             /** @description Not authenticated */

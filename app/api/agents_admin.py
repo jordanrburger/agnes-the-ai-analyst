@@ -1223,7 +1223,6 @@ async def delete_agent(
         raise _err(400, "default_agent_undeletable", "the default agent cannot be deleted")
 
     agents_repo().soft_delete(agent_id)
-    # A declined share has nothing left to act on once the agent is gone.
     from app.services.agent_share_notify import sync_owner_declines
 
     sync_owner_declines(agent_id)

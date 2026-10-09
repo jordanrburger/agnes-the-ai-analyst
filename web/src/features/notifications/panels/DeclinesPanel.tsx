@@ -40,10 +40,6 @@ function declinesApi(api: ApiClient) {
   }
 }
 
-/** The owner's one Needs-you item per agent: every group an admin declined
- *  that they have not acted on yet, read live from the agent's sharing state
- *  (the same list the Share dialog shows), each with its reason and its own
- *  Dismiss. Asking again happens in Share. */
 export function DeclinesPanel({
   api,
   item,
