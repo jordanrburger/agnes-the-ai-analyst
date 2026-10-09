@@ -2200,7 +2200,7 @@ def _build_per_domain_markdown(slug: str, user: dict, conn: duckdb.DuckDBPyConne
     return Response(content=body, media_type="text/markdown; charset=utf-8")
 
 
-def build_agent_bundle(user, conn=None, *, now=None) -> dict:
+def build_agent_bundle(user, conn=None, *, now=None, delivery=None) -> dict:
     """The token-budgeted bundle of knowledge items this caller receives.
 
     The whole of ``GET /api/memory/bundle``'s selection, lifted out of the
@@ -2230,7 +2230,7 @@ def build_agent_bundle(user, conn=None, *, now=None) -> dict:
     from src.corporate_memory.delivery import agent_bundle, delivery_enabled
 
     if delivery_enabled():
-        return agent_bundle(user, budget_tokens=BUNDLE_TOKEN_BUDGET, now=now)
+        return agent_bundle(user, budget_tokens=BUNDLE_TOKEN_BUDGET, now=now, delivery=delivery)
 
     from datetime import datetime
 

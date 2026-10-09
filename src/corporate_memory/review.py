@@ -7,6 +7,7 @@ from typing import Any
 from sqlalchemy.engine import Connection
 
 from app.instance_config import get_memory_config
+from src.corporate_memory.payload import merged_payload
 from src.corporate_memory.policy import policy_decision as decide_policy
 from src.knowledge_directive_scan import scan_for_agent_directives
 from src.repositories import improvement_proposals_repo, memory_items_repo
@@ -17,7 +18,6 @@ logger = logging.getLogger(__name__)
 
 ALLOWED_AUDIENCE_PREFIX = "group:"
 POLICY_DECISIONS = frozenset({"review", "auto"})
-_EDITABLE = ("title", "statement", "entities", "audience", "domain_ids")
 
 
 class ReviewError(Exception):
@@ -25,20 +25,6 @@ class ReviewError(Exception):
         super().__init__(code)
         self.code = code
         self.status = status
-
-
-def _merged_payload(payload: dict[str, Any], edits: dict[str, Any] | None) -> dict[str, Any]:
-    merged = dict(payload)
-    for key in _EDITABLE:
-        if edits and edits.get(key) is not None:
-            merged[key] = edits[key]
-    merged["statement"] = str(merged.get("statement") or "").strip()
-    merged["title"] = " ".join(str(merged.get("title") or "").split())
-    merged["entities"] = [str(e) for e in merged.get("entities") or []]
-    merged["domain_ids"] = list(dict.fromkeys(str(d) for d in merged.get("domain_ids") or []))
-    merged["audience"] = str(merged.get("audience") or "all")
-    merged["conflict_item_ids"] = [str(i) for i in merged.get("conflict_item_ids") or []]
-    return merged
 
 
 def _validate(action: str, payload: dict[str, Any]) -> None:
@@ -147,7 +133,7 @@ def decide(
         _require_curated(curated, original.get("domain_ids") or [])
         if proposal["status"] not in OPEN_STATUSES:
             raise ReviewError("proposal_not_open", 409)
-        payload = _merged_payload(original, edits) if decision == "approve" else original
+        payload = merged_payload(original, edits) if decision == "approve" else original
         if decision == "approve":
             _require_curated(curated, payload["domain_ids"])
         findings = [f.to_dict() for f in scan_for_agent_directives(str(payload.get("statement") or ""))]

@@ -30,9 +30,12 @@ from __future__ import annotations
 import logging
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from src.memory_rules import WRITER_SANDBOX, render_rule_files, write_rule_files
+
+if TYPE_CHECKING:
+    from src.corporate_memory.overlay import CheckDelivery
 
 logger = logging.getLogger(__name__)
 
@@ -46,6 +49,7 @@ def render_memory_rule_files(
     principal: Any | None = None,
     conn: Any | None = None,
     now: datetime | None = None,
+    delivery: CheckDelivery | None = None,
 ) -> dict[str, str] | None:
     """``{filename: content}`` — the corporate-memory rule files for a session.
 
@@ -94,7 +98,9 @@ def render_memory_rule_files(
         from src.repositories import users_repo
 
         subject: Any
-        if principal is not None:
+        if delivery is not None:
+            subject = {}
+        elif principal is not None:
             subject = principal
         else:
             # Read via the factory so it honors use_pg() — a direct DuckDB read
@@ -103,7 +109,7 @@ def render_memory_rule_files(
             if not user:
                 return None
             subject = dict(user)
-        bundle = build_agent_bundle(subject, conn, now=now)
+        bundle = build_agent_bundle(subject, conn, now=now, delivery=delivery)
         return render_rule_files(
             bundle.get("mandatory") or [],
             bundle.get("approved") or [],
