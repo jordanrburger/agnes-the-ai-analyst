@@ -294,3 +294,19 @@ def test_revoking_own_budget_re_reads_funding_and_shows_the_shared_one():
     )
     assert "data-sp-shared" in out["html"]
     assert "No budget" not in out["html"]
+
+
+def test_shared_history_follows_the_cursor_past_pages_of_own_purchases():
+    out = _go(
+        "funding = { source: 'shared', payer_name: 'Ada' };"
+        "const own = { purchase_id: 'o', payer: { id: 'u2' }, spent_by: { id: 'u2' }, merchant: { display_name: 'Own' }, amount_usd: '1', payment_state: 'settled' };"
+        "const shr = { purchase_id: 's', payer: { id: 'u1' }, spent_by: { id: 'u2' }, merchant: { display_name: 'Older Shared' }, amount_usd: '1', payment_state: 'settled' };"
+        "reply = ((inner) => (url, init) => url.indexOf('/wallet/my/purchases') > 0"
+        " ? (url.indexOf('cursor=c2') > 0"
+        " ? { ok: true, status: 200, body: { purchases: [shr], next_cursor: null, last_page: true } }"
+        " : { ok: true, status: 200, body: { purchases: [own], next_cursor: 'c2', last_page: false } })"
+        " : inner(url, init))(reply);"
+        "out.html = await render(agent({ mine: false }));"
+    )
+    assert "Older Shared" in out["html"]
+    assert "Nothing bought yet" not in out["html"]

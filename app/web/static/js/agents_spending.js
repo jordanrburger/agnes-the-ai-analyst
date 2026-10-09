@@ -175,17 +175,25 @@
   }
 
   function loadPurchases(g) {
-    var url = '/api/v1/wallet/my/purchases?limit=50&agent=' + encodeURIComponent(S.agent.id);
-    return api(url).then(function (res) {
-      if (g !== gen || !S) return;
-      var rows = ((res && res.purchases) || []).filter(function (p) {
-        return p.payer && p.spent_by && p.payer.id !== p.spent_by.id;
+    var found = [];
+    var pages = 0;
+    function next(cursor) {
+      var url = '/api/v1/wallet/my/purchases?limit=50&agent=' + encodeURIComponent(S.agent.id) +
+        (cursor ? '&cursor=' + encodeURIComponent(cursor) : '');
+      return api(url).then(function (res) {
+        if (g !== gen || !S) return;
+        pages += 1;
+        found = found.concat(((res && res.purchases) || []).filter(function (p) {
+          return p.payer && p.spent_by && p.payer.id !== p.spent_by.id;
+        }));
+        if (found.length < 10 && res && res.next_cursor && !res.last_page && pages < 10) return next(res.next_cursor);
+        S.purchases = { rows: found.slice(0, 10) };
+        refresh();
       });
-      S.purchases = { rows: rows.slice(0, 10) };
-      refresh();
-    }).catch(function () {
+    }
+    return next(null).catch(function () {
       if (g !== gen || !S) return;
-      S.purchases = { rows: [] };
+      S.purchases = { rows: found.slice(0, 10) };
       refresh();
     });
   }
