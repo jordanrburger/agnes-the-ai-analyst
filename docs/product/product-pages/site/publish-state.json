@@ -1,0 +1,128 @@
+{
+  "p00-front": {
+    "base_version": 6,
+    "html_sha256": "6bc99cfe3ea48c6291e72471651b919988959d34f5f8c32d73f5afc7435c363d",
+    "meta_sha256": "c6f3bdc6c20f02ebd7ee0aa5d35375055f72aad7410092c4da6fa75c1c24a7e2",
+    "published_at": "2026-10-09T13:54:18Z",
+    "state": "live",
+    "url": "https://artifacts.agnes.keboola.dev/p/bWASUKrSLH1jDo-mpfUpT78M",
+    "version": 7
+  },
+  "p01-ask-agnes": {
+    "base_version": 6,
+    "html_sha256": "17f73d94a605568a250ea2e5aa2680f8da2a6efb60a1c3b3c789d9f905bf9f0e",
+    "meta_sha256": "aa4fe5290c19b71e6b0e2f3826604e2c088ad8fb7661c375fbce9d188273f6d0",
+    "published_at": "2026-10-09T13:54:21Z",
+    "state": "live",
+    "url": "https://artifacts.agnes.keboola.dev/p/IzXx9fF9z1XIInDjU67bP0lW",
+    "version": 7
+  },
+  "p02-trusted-data": {
+    "base_version": 6,
+    "html_sha256": "1c879ce281336f8d1004f09cdba81e2d54c6a261487f29177cef4726e68c6586",
+    "meta_sha256": "8899fcb85385d683bcd188018158cc9bceb139f815aea98e594c84c6bed13864",
+    "published_at": "2026-10-09T13:54:24Z",
+    "state": "live",
+    "url": "https://artifacts.agnes.keboola.dev/p/nqFJpzTrx1sKTFmd3E0rMpo6",
+    "version": 7
+  },
+  "p03-trusted-numbers": {
+    "base_version": 6,
+    "html_sha256": "da7a0d4a712c24233da5ffda13f03e690bd08ac88ca15d745fc259ab4fa2458a",
+    "meta_sha256": "8adbfc21ef79b908114f90ef5ebda47b612e7cd48190116156277335178220c6",
+    "published_at": "2026-10-09T13:54:27Z",
+    "state": "live",
+    "url": "https://artifacts.agnes.keboola.dev/p/Ei4N-cWnWT3BoHgKWH_28bLZ",
+    "version": 7
+  },
+  "p04-company-knowledge": {
+    "base_version": 6,
+    "html_sha256": "27cff1aad59b39a2a41bf37cdb8029b934b376d351b06764942ca069197dfbf7",
+    "meta_sha256": "8e8226d842d2710debc3aff51e7c0df25e866dd1620909d359e7ae8fac22ae00",
+    "published_at": "2026-10-09T13:54:30Z",
+    "state": "live",
+    "url": "https://artifacts.agnes.keboola.dev/p/xOWjHTe0o4xO4EWzQ0hUBQQ1",
+    "version": 7
+  },
+  "p05-agents": {
+    "base_version": 6,
+    "html_sha256": "f0c978080a6a0512e7c76caf8f67634cf429ec79876e302b0256cb2cb7c6b96d",
+    "meta_sha256": "54d282084bb6bcfa1c8acb3522a638d4c2f48b522c7338fc39d22fd435430d0a",
+    "published_at": "2026-10-09T13:54:32Z",
+    "state": "live",
+    "url": "https://artifacts.agnes.keboola.dev/p/zO7qdxjP3EwfD3P2ayfqng6c",
+    "version": 7
+  },
+  "p06-artifacts": {
+    "base_version": 6,
+    "html_sha256": "101ba180d0586634c8da0f4c80ce7b610900865a90374bf7229850cb803431ae",
+    "meta_sha256": "9f9cdd140bba78fbfc039839d2d402122ec4409d645936ed7264b53abb4bf2b9",
+    "published_at": "2026-10-09T13:54:36Z",
+    "state": "live",
+    "url": "https://artifacts.agnes.keboola.dev/p/rk_8KNBoc-EQQUahoJXkTzKG",
+    "version": 7
+  },
+  "p07-data-apps": {
+    "base_version": 6,
+    "html_sha256": "4470dfa4ab5c296f718553ddea6d25dcbe150b6c8e24581ef059a3cc08511684",
+    "meta_sha256": "25f5524f4bd49f21e1f02b003cd118c068f669cbf5d9230917f69d1c7d21dc31",
+    "published_at": "2026-10-09T13:54:38Z",
+    "state": "live",
+    "url": "https://artifacts.agnes.keboola.dev/p/4uIVA5B_ZsaRw7yRY7Rdem6r",
+    "version": 7
+  },
+  "p08-skills-and-plugins": {
+    "base_version": 6,
+    "html_sha256": "53be80a6092b3874a9564dccaebfc4337fed37f5ecd12a4970833c53ab6d88e2",
+    "meta_sha256": "6b0d9e9042c96678ef068ef53af9d9933d05d396e18cad2c363df023a70db259",
+    "published_at": "2026-10-09T13:54:41Z",
+    "state": "live",
+    "url": "https://artifacts.agnes.keboola.dev/p/Z7EI659CzSy5JSyBQyH3Icud",
+    "version": 7
+  },
+  "p09-your-tools": {
+    "base_version": 6,
+    "html_sha256": "40ad29332efea250d05e86d4373b990475d96dcd53e6dfe77890856ab3a600f7",
+    "meta_sha256": "12cc112ef492ee6c328a2e52177ce6b47f0832d3dd417054163447d839ec6596",
+    "published_at": "2026-10-09T13:54:44Z",
+    "state": "live",
+    "url": "https://artifacts.agnes.keboola.dev/p/WeOADVCr4Pztp4Q4MHVrGAvN",
+    "version": 7
+  },
+  "p10-governance": {
+    "base_version": 6,
+    "html_sha256": "1ca88f8c485ac3fd0f994fc1fec5c233812c7b366810f7a1b9a880a70ed32ca6",
+    "meta_sha256": "de3202d9b6cab00a1d0fc463dd144b366c3bba7a4cbae2f81c4fbc827caf7612",
+    "published_at": "2026-10-09T13:54:46Z",
+    "state": "live",
+    "url": "https://artifacts.agnes.keboola.dev/p/6fbl4lFD9WJD3nBMcNUP9DX1",
+    "version": 7
+  },
+  "p11-agent-wallet": {
+    "base_version": 6,
+    "html_sha256": "4d3250779ec5e60e6fcaf73b5a245165608c4755f420654b87214b8c7b2d3889",
+    "meta_sha256": "932e9134bfde2518a736fbc3b4d871e1a171e5520b8b14924841c80329417661",
+    "published_at": "2026-10-09T13:54:49Z",
+    "state": "live",
+    "url": "https://artifacts.agnes.keboola.dev/p/RCwPXqt8CyrV6C5Bcw_rhZNp",
+    "version": 7
+  },
+  "t-technical-deep-dive": {
+    "base_version": 5,
+    "html_sha256": "2d2d824b7b5b173bc45cc7282eff7a61f584406f0eac7105f36144bcb617d6b6",
+    "meta_sha256": "e225b97dc5761fc1038bbd17d479669168391ba5d6636092e12e31df906ddc70",
+    "published_at": "2026-10-09T13:54:52Z",
+    "state": "live",
+    "url": "https://artifacts.agnes.keboola.dev/p/rngokzipDZAJFMCis1RsFoYf",
+    "version": 6
+  },
+  "whats-new": {
+    "base_version": 1,
+    "html_sha256": "9508fc4b629619a37e378a0a786588ad50c06b8072e09a7ea148beae8fbaa446",
+    "meta_sha256": "6730db76914a450158ccace23737d5da57013b16d31bafb246ab3f8d9ead2f41",
+    "published_at": "2026-10-09T14:04:40Z",
+    "state": "live",
+    "url": "https://artifacts.agnes.keboola.dev/p/onkt4BatYWUK9vGFbghWBlZ4",
+    "version": 2
+  }
+}

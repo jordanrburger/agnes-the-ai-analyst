@@ -72,7 +72,16 @@ def base(repo: Path) -> str:
 
 @pytest.mark.parametrize(
     "path",
-    ["README.md", "LICENSE", "docs/a/b.md", ".claude/skills/x/SKILL.md", "changelog.d/fix.md"],
+    [
+        "README.md",
+        "LICENSE",
+        "docs/a/b.md",
+        ".claude/skills/x/SKILL.md",
+        "changelog.d/fix.md",
+        "docs/product/product-pages/news/news.json",
+        "docs/product/product-pages/site/build.py",
+        "docs/product/product-pages/site/shots/p01-ask-agnes-1.jpg",
+    ],
 )
 def test_markdown_only_paths(path: str) -> None:
     assert is_markdown_only_path(path)
@@ -83,6 +92,8 @@ def test_markdown_only_paths(path: str) -> None:
     [
         "app/prompts/system.md",
         "docs/metrics/revenue.yml",
+        "docs/product/other.json",
+        "docs/product-pages/site/build.py",
         ".claude/settings.json",
         "connectors/jira/README.md",
         "LICENSE.txt",
