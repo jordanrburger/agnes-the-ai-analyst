@@ -29,7 +29,12 @@
 	# behind it is user-authored.
 	log {
 		output stdout
-		format json
+		format filter {
+			wrap json
+			fields {
+				request>uri regexp (/api/v1/files/shared/)[^/?#\s]+ $1[redacted]
+			}
+		}
 	}
 	reverse_proxy app:8000 {
 		header_up X-Forwarded-Proto https

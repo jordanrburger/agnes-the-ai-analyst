@@ -5,7 +5,12 @@
 	# line per request; Caddy redacts the Authorization header itself.
 	log {
 		output stdout
-		format json
+		format filter {
+			wrap json
+			fields {
+				request>uri regexp (/api/v1/files/shared/)[^/?#\s]+ $1[redacted]
+			}
+		}
 	}
 
 	# Gateway-role paths (chat HA — see docs/DEPLOYMENT.md -> "Multi-replica
@@ -85,7 +90,12 @@ HTML
 http://{$AGNES_ARTIFACTS_HOST:artifacts.invalid}:8080 {
 	log {
 		output stdout
-		format json
+		format filter {
+			wrap json
+			fields {
+				request>uri regexp (/api/v1/files/shared/)[^/?#\s]+ $1[redacted]
+			}
+		}
 	}
 
 	header {

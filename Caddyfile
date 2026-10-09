@@ -32,7 +32,12 @@
 	# deploy/caddy/Caddyfile.mtier and Caddyfile.apps-subdomain.
 	log {
 		output stdout
-		format json
+		format filter {
+			wrap json
+			fields {
+				request>uri regexp (/api/v1/files/shared/)[^/?#\s]+ $1[redacted]
+			}
+		}
 	}
 
 	# Security headers
@@ -283,7 +288,12 @@
 	# counted to know when the old DNS record can go.
 	log {
 		output stdout
-		format json
+		format filter {
+			wrap json
+			fields {
+				request>uri regexp (/api/v1/files/shared/)[^/?#\s]+ $1[redacted]
+			}
+		}
 	}
 
 	# NO `tls` directive here, deliberately — do not "fix" this by mirroring
@@ -438,7 +448,12 @@
 	# Access log — site-scoped, see the primary block.
 	log {
 		output stdout
-		format json
+		format filter {
+			wrap json
+			fields {
+				request>uri regexp (/api/v1/files/shared/)[^/?#\s]+ $1[redacted]
+			}
+		}
 	}
 
 	# NO `tls` directive, for the same reason as the alias block: automatic

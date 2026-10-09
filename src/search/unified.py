@@ -28,7 +28,7 @@ from __future__ import annotations
 
 import json
 import re
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 _TOKEN = re.compile(r"[a-z0-9]+")
 
@@ -234,6 +234,7 @@ def unified_search(
     metrics: Optional[List[Dict[str, Any]]] = None,
     plugins: Optional[List[Dict[str, Any]]] = None,
     chunk_hits: Optional[List[Dict[str, Any]]] = None,
+    glossary_visible: Optional[Callable[[Dict[str, Any]], bool]] = None,
     k: int = 10,
 ) -> List[Dict[str, Any]]:
     """Fan the query out over all sources and return one ranked list.
@@ -335,7 +336,11 @@ def unified_search(
     # Glossary is public — fetched inside, not caller-prefiltered. BM25 score is
     # NULL in the ILIKE fallback, so decay by rank like the knowledge bucket.
     glossary_hits: List[Dict[str, Any]] = []
-    for rank, g in enumerate(_glossary_search(query, limit=k)[:_sem_cap]):
+    if glossary_visible is None:
+        glossary_rows = _glossary_search(query, limit=k)
+    else:
+        glossary_rows = [g for g in _glossary_search(query, limit=k * 5) if glossary_visible(g)]
+    for rank, g in enumerate(glossary_rows[:_sem_cap]):
         glossary_hits.append(
             {
                 "type": "glossary",

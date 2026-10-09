@@ -6,11 +6,16 @@ authenticated user, no per-resource grant. Write access is Keboola-sync-only
 admin-authored manual-entry endpoint yet.
 """
 
+from typing import Callable, Optional
+
 from fastapi import APIRouter, Depends, HTTPException, Query
 
 from app.auth.dependencies import get_current_user
+from app.auth.session_principal import PRINCIPAL_TYPES
 from app.markdown_render import render_plain, stores_html
-from src.repositories import glossary_repo
+from src.repositories import glossary_repo, semantic_model_repo
+
+_PRINCIPAL_OVERFETCH = 5
 
 router = APIRouter(tags=["glossary"])
 
@@ -32,6 +37,25 @@ def with_definition_text(term: dict) -> dict:
     return {**term, "definition_text": render_plain(term.get("definition"), html_source=stores_html(term))}
 
 
+def glossary_term_filter(user: dict) -> Optional[Callable[[dict], bool]]:
+    if not isinstance(user, PRINCIPAL_TYPES):
+        return None
+    from app.api.semantic_models import _can_read_model
+
+    decisions: dict[str, bool] = {}
+
+    def visible(term: dict) -> bool:
+        model_uuid = term.get("model_uuid")
+        if not model_uuid:
+            return True
+        if model_uuid not in decisions:
+            model = semantic_model_repo().get(model_uuid)
+            decisions[model_uuid] = model is not None and _can_read_model(user, model, None)
+        return decisions[model_uuid]
+
+    return visible
+
+
 @router.get("/api/glossary")
 async def list_glossary_terms(
     limit: int = Query(100, ge=1, le=500),
@@ -39,7 +63,12 @@ async def list_glossary_terms(
 ):
     """List glossary terms, ordered by term."""
     repo = glossary_repo()
-    terms = [with_definition_text(t) for t in repo.list(limit=limit)]
+    visible = glossary_term_filter(user)
+    if visible is None:
+        rows = repo.list(limit=limit)
+    else:
+        rows = [t for t in repo.list(limit=min(limit * _PRINCIPAL_OVERFETCH, 500)) if visible(t)][:limit]
+    terms = [with_definition_text(t) for t in rows]
     return {"terms": terms, "count": len(terms)}
 
 
@@ -51,7 +80,12 @@ async def search_glossary_terms(
 ):
     """Relevance-ranked search across term + definition (BM25, ILIKE fallback)."""
     repo = glossary_repo()
-    terms = [with_definition_text(t) for t in repo.search(q, limit=limit)]
+    visible = glossary_term_filter(user)
+    if visible is None:
+        rows = repo.search(q, limit=limit)
+    else:
+        rows = [t for t in repo.search(q, limit=min(limit * _PRINCIPAL_OVERFETCH, 100)) if visible(t)][:limit]
+    terms = [with_definition_text(t) for t in rows]
     return {"query": q, "terms": terms, "count": len(terms)}
 
 
@@ -63,6 +97,7 @@ async def get_glossary_term(
     """Get a single glossary term by ID."""
     repo = glossary_repo()
     term = repo.get(glossary_id)
-    if term is None:
+    visible = glossary_term_filter(user)
+    if term is None or (visible is not None and not visible(term)):
         raise HTTPException(status_code=404, detail=f"Glossary term '{glossary_id}' not found")
     return with_definition_text(term)

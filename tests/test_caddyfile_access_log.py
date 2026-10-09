@@ -91,4 +91,12 @@ def test_logs_go_to_stdout_as_json() -> None:
     for path in _CONFIGS:
         for address, body in _site_blocks(path.read_text()):
             assert "output stdout" in body, f"{path.name} [{address}] does not log to stdout"
-            assert "format json" in body, f"{path.name} [{address}] does not log JSON"
+            assert "wrap json" in body, f"{path.name} [{address}] does not log JSON"
+
+
+def test_every_access_log_redacts_the_signed_link_token() -> None:
+    expected = "request>uri regexp (/api/v1/files/shared/)[^/?#\\s]+ $1[redacted]"
+    for path in _CONFIGS:
+        for address, body in _site_blocks(path.read_text()):
+            assert "format filter" in body, f"{path.name} [{address}] logs request URIs unfiltered"
+            assert expected in body, f"{path.name} [{address}] logs the signed file link token"

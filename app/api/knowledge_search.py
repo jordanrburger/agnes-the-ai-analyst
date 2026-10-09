@@ -24,6 +24,7 @@ import sqlalchemy as sa
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import Response
 
+from app.api.glossary import glossary_term_filter
 from app.auth.access import (
     can_access,
     can_access_session,
@@ -428,6 +429,7 @@ async def knowledge_search(
         metrics=metrics,
         plugins=plugins,
         chunk_hits=chunk_hits,
+        glossary_visible=glossary_term_filter(user),
         k=k,
     )
     # §5.9: every hit carries `open`, whether it opens natively (desktop) or
