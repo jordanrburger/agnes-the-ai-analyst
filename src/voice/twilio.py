@@ -39,6 +39,31 @@ def twiml_say_hangup(text: str, language: str) -> str:
     return f'<?xml version="1.0" encoding="UTF-8"?><Response>{_say(text, language)}<Hangup/></Response>'
 
 
+def twiml_gather(
+    action: str,
+    *,
+    timeout_s: int,
+    language: str,
+    texts: tuple[str, ...] = (),
+    num_digits: int | None = None,
+    finish_on_key: str | None = None,
+) -> str:
+    attrs = {
+        "input": "dtmf",
+        "timeout": str(timeout_s),
+        "action": action,
+        "method": "POST",
+        "actionOnEmptyResult": "true",
+    }
+    if num_digits is not None:
+        attrs["numDigits"] = str(num_digits)
+    if finish_on_key is not None:
+        attrs["finishOnKey"] = finish_on_key
+    rendered = " ".join(f"{name}={quoteattr(value)}" for name, value in attrs.items())
+    says = "".join(_say(text, language) for text in texts)
+    return f'<?xml version="1.0" encoding="UTF-8"?><Response><Gather {rendered}>{says}</Gather></Response>'
+
+
 ENROLMENT_RATE = "70%"
 _DIGIT_BREAK = '<break time="600ms"/>'
 _REPEAT_BREAK = '<break time="1500ms"/>'

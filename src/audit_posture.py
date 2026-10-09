@@ -358,6 +358,8 @@ POSTURE: dict[str, str] = {
     "DELETE /api/me/phone-numbers/{number_id}": "phone.number.delete",
     "POST /api/me/phone-calls/{call_id}/report": "phone.call.report",
     "PUT /api/me/preferences/language": "user.language.update",
+    "PUT /api/me/phone-pin": "phone.pin.set",
+    "DELETE /api/me/phone-pin": "phone.pin.clear",
     # -- app.api.admin_source_connections --------------------------------------
     "DELETE /api/admin/source-connections/{connection_id}": "source_connection.delete",
     "DELETE /api/admin/source-connections/{connection_id}/chat-tools": "source_connection.chat_tools_disable",
@@ -448,6 +450,8 @@ POSTURE: dict[str, str] = {
     "POST /api/v1/agents/{slug}/voice/ticket": "voice.call.ticket",
     "POST /api/voice/twilio/incoming": "voice.twilio.incoming",
     "POST /api/voice/twilio/status": "voice.twilio.status",
+    "POST /api/voice/twilio/extension": "voice.twilio.extension",
+    "POST /api/voice/twilio/pin": "voice.twilio.pin",
     "PUT /api/v1/agents/{agent_id}/tool-approvals": "agent.tool_approvals.update",
     "PUT /api/v1/agents/{agent_id}/execution-profile": "agent.execution_profile.update",
     # -- app.api.agent_credentials ---------------------------------------------
@@ -1375,6 +1379,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/support-secrets": "support.secret.read",
     "GET /api/admin/voice-secrets": "voice.secret.read",
     "GET /api/me/phone-numbers": "phone.number.read",
+    "GET /api/me/phone-pin": "phone.pin.read",
     "GET /api/me/phone-calls": "exempt:self",
     "GET /api/me/preferences/language": "exempt:self",
     # -- app.api.admin_source_connections --

@@ -2476,6 +2476,9 @@ def _print_voice_settings(slug: str, body: dict) -> None:
     typer.echo(f"voice:          {body.get('voice_name') or '(default)'}")
     typer.echo(f"language:       {body.get('language_hint') or 'auto'}")
     typer.echo(f"phone number:   {body.get('twilio_number') or '(none)'}")
+    typer.echo(f"extension:      {body.get('extension') or '(none)'}")
+    typer.echo(f"switchboard:    {body.get('dial_string') or '(not set up)'}")
+    typer.echo(f"phone PIN:      {'required' if body.get('require_pin') else 'not required'}")
     typer.echo(
         f"this month:     {usage.get('calls_this_month', 0)} calls, "
         f"{usage.get('minutes_this_month', 0)} min, {usage.get('active_calls', 0)} active"
@@ -2497,9 +2500,15 @@ def agent_voice_settings(
     twilio_number: str | None = typer.Option(
         None, "--twilio-number", help="E.164 phone number that reaches the agent; an empty value removes it"
     ),
+    require_pin: bool | None = typer.Option(
+        None, "--require-pin/--no-require-pin", help="Ask phone callers for their personal phone PIN"
+    ),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Show or change whether people can call the agent, its voice, language and phone number.
+    """Show or change whether people can call the agent, its voice, language, phone number and PIN lock.
+
+    The output also shows the agent's permanent switchboard extension and the
+    dial string a phone contact uses.
 
     Without options it shows the current settings and this month's call usage.
     Owner or admin only.
@@ -2510,12 +2519,13 @@ def agent_voice_settings(
     if resp.status_code != 200:
         _fail(resp)
     body = resp.json()
-    if any(value is not None for value in (enabled, voice, language, twilio_number)):
+    if any(value is not None for value in (enabled, voice, language, twilio_number, require_pin)):
         payload = {
             "enabled": body.get("enabled", False) if enabled is None else enabled,
             "voice_name": body.get("voice_name") if voice is None else (voice or None),
             "language_hint": (body.get("language_hint") or "auto") if language is None else language,
             "twilio_number": body.get("twilio_number") if twilio_number is None else (twilio_number or None),
+            "require_pin": bool(body.get("require_pin")) if require_pin is None else require_pin,
         }
         resp = api_put(path, json=payload)
         if resp.status_code != 200:

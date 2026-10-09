@@ -70,6 +70,10 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
     "GET /api/me/phone-calls": (
         "voice_calls_repo() is PG-only (0224_agent_voice_calls, A3 ratchet); see src/repositories/voice_calls_pg.py"
     ),
+    "GET /api/me/phone-pin": (
+        "user_phone_pins_repo() is PG-only (0238_agent_switchboard, A3 ratchet); see "
+        "src/repositories/user_phone_pins_pg.py"
+    ),
     "GET /api/source-credentials": (
         "source_user_credentials_repo() is PG-only (0184_source_user_credentials, source-native "
         "permissions Phase 1, A3 ratchet) -- DuckDB has no implementation to resolve; see "

@@ -223,18 +223,58 @@ class TestPreferredLanguageSmoke:
         assert c.put("/api/me/preferences/language", json={"language": "xx"}, headers=h).status_code == 422
 
 
+class TestPhonePinSmoke:
+    COVERED_ROUTES = {
+        "GET /api/me/phone-pin",
+        "PUT /api/me/phone-pin",
+        "DELETE /api/me/phone-pin",
+    }
+
+    def test_round_trip(self, seeded_app_both):
+        c, h = seeded_app_both["client"], _analyst_headers(seeded_app_both)
+        responses = {
+            "read": c.get("/api/me/phone-pin", headers=h),
+            "set": c.put("/api/me/phone-pin", json={"pin": "482913"}, headers=h),
+        }
+        if seeded_app_both["backend"] == "duckdb":
+            for r in responses.values():
+                assert r.status_code == 501, r.text
+                assert r.json()["error"] == "requires_postgres_backend"
+            return
+        assert responses["read"].json()["is_set"] is False
+        assert responses["set"].status_code == 200, responses["set"].text
+        assert responses["set"].json()["is_set"] is True and "482913" not in responses["set"].text
+        assert c.put("/api/me/phone-pin", json={"pin": "12"}, headers=h).status_code == 422
+        assert c.delete("/api/me/phone-pin", headers=h).status_code == 204
+        assert c.delete("/api/me/phone-pin", headers=h).status_code == 404
+
+    def test_change_refuses_a_personal_access_token(self, seeded_app_both):
+        c = seeded_app_both["client"]
+        pat = TestCliAuthRescopeSmoke._mint_pat("analyst1", "analyst@test.com", surface="all")
+        h = {"Authorization": f"Bearer {pat}"}
+        assert c.put("/api/me/phone-pin", json={"pin": "482913"}, headers=h).status_code == 403
+        assert c.delete("/api/me/phone-pin", headers=h).status_code == 403
+
+
 class TestTwilioWebhooksSmoke:
     COVERED_ROUTES = {
         "POST /api/voice/twilio/incoming",
         "POST /api/voice/twilio/status",
+        "POST /api/voice/twilio/extension",
+        "POST /api/voice/twilio/pin",
     }
 
     def test_unsigned_requests_refused(self, seeded_app_both):
         c = seeded_app_both["client"]
         form = {"CallSid": "CA" + "0" * 32, "AccountSid": "AC" + "0" * 32, "CallStatus": "completed"}
         responses = [
-            c.post("/api/voice/twilio/incoming", data=form, headers={"X-Twilio-Signature": "forged"}),
-            c.post("/api/voice/twilio/status", data=form, headers={"X-Twilio-Signature": "forged"}),
+            c.post(path, data=form, headers={"X-Twilio-Signature": "forged"})
+            for path in (
+                "/api/voice/twilio/incoming",
+                "/api/voice/twilio/status",
+                "/api/voice/twilio/extension",
+                "/api/voice/twilio/pin",
+            )
         ]
         if seeded_app_both["backend"] == "duckdb":
             for r in responses:
