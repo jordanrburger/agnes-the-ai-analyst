@@ -1,0 +1,9 @@
+{
+  "path": "/me/cowork",
+  "gate": {
+    "maxDiffRatio": 0.001,
+    "masks": [],
+    "skip": "Legacy alias for /me/ai-connector; no page of its own.",
+    "redirectOnly": true
+  }
+}

@@ -34,6 +34,7 @@ from pathlib import Path
 
 import pytest
 
+from app.web.page_registry import routes_document
 from tests import _ds_page_source
 from tests._admin_data_sources_source import (
     fetch_admin_data_sources_page,
@@ -239,7 +240,7 @@ class TestEveryStepCarriesTheHonestCheck:
         ]
         router_src = (_ROOT / "app" / "web" / "router.py").read_text(encoding="utf-8")
         routes = set(re.findall(r'@router\.get\("(/admin[^"]*)"', router_src))
-        spa_manifest = json.loads((_ROOT / "web" / "spa-routes.json").read_text(encoding="utf-8"))
+        spa_manifest = routes_document()
         routes |= {r["path"] for r in spa_manifest["routes"] if r["spa"] and r["path"].startswith("/admin")}
         seen = []
         for tables, feeds in states:
@@ -352,7 +353,6 @@ class TestNextStepHtml:
         raise AssertionError(f"unbalanced braces extracting {signature!r}")
 
     def _run(self, pipelines: dict, row: dict | None = None) -> str:
-        import json
         import subprocess
         import tempfile
 

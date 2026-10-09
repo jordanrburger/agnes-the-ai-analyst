@@ -11,6 +11,8 @@ import sys
 
 import pytest
 
+from app.web.page_registry import mirrors_document
+
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
 SCRIPT = REPO_ROOT / "scripts" / "codex_hook.py"
 
@@ -470,7 +472,7 @@ def test_runs_under_old_system_python(tmp_path):
 
 
 def test_post_tool_use_adds_the_frontend_mirror_notice():
-    mirrors = json.loads((REPO_ROOT / "web" / "mirrors.json").read_text())["mirrors"]
+    mirrors = mirrors_document()["mirrors"]
     jinja = mirrors[0]["heads"]["jinja"][0]
     payload = {"cwd": str(REPO_ROOT), "tool_input": {"command": f"*** Update File: {jinja}"}}
     code, message = codex_hook.post_tool_use(payload, str(REPO_ROOT), _fixed(0))
