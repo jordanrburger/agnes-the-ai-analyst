@@ -366,19 +366,15 @@ class UsersPgRepository:
         if name:
             params["name"] = name
         with self._engine.begin() as conn:
-            conn.execute(
+            row = conn.execute(
                 sa.text(
                     "UPDATE users SET password_hash = :ph, setup_token = NULL, setup_token_created = NULL, "
                     f"must_change_password = FALSE, updated_at = :now{name_clause} "
                     "WHERE lower(email) = lower(:email) AND setup_token = :token "
                     "AND setup_token_created IS NOT NULL AND setup_token_created >= :cutoff "
-                    "AND active = TRUE"
+                    "AND active = TRUE RETURNING id"
                 ),
                 params,
-            )
-            row = conn.execute(
-                sa.text("SELECT id FROM users WHERE lower(email) = lower(:email) AND password_hash = :ph"),
-                {"email": email, "ph": password_hash},
             ).fetchone()
         return row[0] if row else None
 
