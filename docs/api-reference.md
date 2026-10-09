@@ -1539,6 +1539,8 @@ tool.
 - /api/admin/agents
 - /api/admin/agents/{agent_id}
 - /api/admin/agents/{agent_id}/revoke-tokens
+- /api/admin/agents/{agent_id}/sharing-history
+- /api/admin/agents/{agent_id}/share-preview
 - /api/admin/agents/{agent_id}/tools
 
 ### `/api/admin/sessions` — Session management (admin)
@@ -5542,6 +5544,30 @@ DuckDB-backed instance the approval step simply isn't active, so a
 non-admin's agent share falls back to the pre-C6 instant grant instead of a
 `501`. Only the admin queue endpoints answer `501` there.
 
+A group the caller leaves out of `group_ids` while its request is still
+pending **withdraws** that request (`share_requests.status = 'withdrawn'`, the
+requester recorded as `decided_by`), so unticking a "waiting for approval"
+group in the dialog takes the ask back. Re-sending a group that is already
+pending is not a new request and does not turn the answer into `202`. The
+owner's web door is `/agents` (card menu and builder header, TEAG-292); the
+approver's is `/admin/agents`, where each request sits on its agent's row.
+`GET /api/v1/agents` carries `card.sharing` (`visibility`, `groups`,
+`pending`, `rejected` — audience names — and `approval_required`) on rows the
+caller owns only, never on an agent shared with them. `rejected` lists groups
+an admin declined in the last 14 days that the owner has not seen yet.
+
+For an `agent`, `GET /api/sharing/agent/{id}` also returns `declined`: one
+entry per unseen decline (`group_id`, `decided_by_name`, `decided_at`,
+`note`). `POST /api/sharing/agent/{id}/declines/seen` (owner only; `404` for
+anyone who may not manage the agent, `{"acknowledged": 0}` for an admin who
+is not the owner) marks them seen, which clears them from `card.sharing` and
+from the next `GET`. It answers `{"acknowledged": n}` and is audited as
+`share_request.acknowledged`. Every approve or decline is sent to the
+requester by email and their linked Slack or Telegram, as artifact access
+requests are. An admin grant to a group with a pending request — on
+`/admin/access`, `agnes admin grant`, or an admin's own share — approves that
+request rather than leaving it open.
+
 **`artifact` — the artifact-live-data audience rule (wave 2 Task 4).**
 When a `artifact`'s live data is `shared` (see `/api/artifacts` above),
 `PUT /api/sharing/artifact/{id}` refuses (`409 audience_exceeded`) a
@@ -5559,6 +5585,7 @@ Artifacts are never granted through `POST /api/admin/grants`
 
 - /api/sharing/groups
 - /api/sharing/{resource_type}/{resource_id}
+- /api/sharing/{resource_type}/{resource_id}/declines/seen
 
   **`artifact` — sharing with people.** For `artifact` only, the PUT also takes
   `users: [{email, level}]`, the desired end state of the direct (per-person)
@@ -5593,16 +5620,19 @@ Artifacts are never granted through `POST /api/admin/grants`
 ### `/api/admin/share-requests` — Agent-sharing approval queue (Track C6, PG-only)
 
 These endpoints are NOT gated by `features.store_moderation_enabled` — that flag
-hides the `/admin/store` WEB PAGE (off by default), which is the only UI that
-renders this queue. While it is hidden, a queued request is still listed and
-decided here. See [feature-flags.md](feature-flags.md).
+hides the `/admin/store` WEB PAGE (off by default). The queue's web home is
+`/admin/agents`, which renders every pending request on its agent's row with
+Approve / Reject regardless of that flag; the admin home's "Agent shares to
+approve" card links there. See [feature-flags.md](feature-flags.md).
 
 Every route requires admin. `GET` lists queued requests, optionally filtered by
-comma-separated `status` (`pending`/`approved`/`rejected`; omitted returns every
+`resource_type` / `resource_id` and by comma-separated `status`
+(`pending`/`approved`/`rejected`/`withdrawn`; omitted returns every
 decision, newest first — the queue doubles as its own audit trail). Each row
 carries resolved display fields (`resource_name`, `requested_group_name`,
 `requested_by_email`) alongside the raw ids. `PATCH /api/admin/share-requests/{id}`
-takes `{"decision": "approve" | "reject"}` — the decision rides in the body
+takes `{"decision": "approve" | "reject", "note"?: string}` (`note`, at most
+500 characters, is the reason the requester is shown) — the decision rides in the body
 rather than a verb path segment, the same shape as
 `PATCH /api/v1/agents/{agent_id}/memories/{memory_id}`'s `{"action": ...}`
 (`tests/test_api_design_rules.py::test_no_new_verbs_in_path` forbids a new
@@ -7958,7 +7988,7 @@ A credential minted for one chat session (a chat-session token, an agent credent
 
 `POST /api/v1/agents/{slug}/sessions` — `{}` → `201 {"session_id": "..."}`. Creates an API-surface (`Surface.API`) chat session bound to the agent; no prompt is sent yet. Same credentials and `ResourceType.CHAT` grant as `/responses`, with the same answer for a human caller without the grant: `403 chat_access_denied` for every `{slug}`, never `404 agent_not_found`. `429 {"code": "concurrency_cap", "hint", "open", "cap", "sessions"}` on the same per-user concurrency cap `/responses`, `POST /api/v1/sessions/{id}/messages` (when the send would resume an idle session into a running turn) and the web chat UI enforce — `open` and `cap` are the counted conversations and the limit, `sessions` the ids holding the slots, so a client can say "3 of 3" and name them instead of parsing `hint`. No `Retry-After`: the cap has no reset clock, a slot frees when a counted conversation finishes its turn or is deleted. The caller's standing before the call is `GET /api/me` → `conversations`.
 
-`POST /api/v1/sessions/{id}/messages` — `{input: str (required), response_format?: dict, interactive?: bool (default false)}` → `200 text/event-stream`. Attaches a fresh sink for this one turn, sends `input`, and streams AG-UI events (`RUN_STARTED`, `TEXT_MESSAGE_CONTENT` deltas, `TOOL_CALL_START`/`TOOL_CALL_END`, then a terminal `RUN_FINISHED` or `RUN_ERROR`) until the turn ends. Each SSE record carries an `id: {session_id}:{seq}` line (monotonic per session). `response_format` is accepted on the wire but not yet enforced (full structured-output support lands in V1b Task 7). A second concurrent `POST .../messages` for the same session is rejected with `409 {"code": "turn_in_flight"}` — only one turn may be in flight per session. Disconnecting the SSE client does NOT cancel the turn — the run keeps going server-side (and burns budget) until it finishes or `POST .../cancel` is called explicitly; a turn that never emits a terminal frame is force-terminated with `RUN_ERROR{code: "idle_timeout"}` after a bounded idle window.
+`POST /api/v1/sessions/{id}/messages` — `{input: str (required), response_format?: dict, interactive?: bool (default false)}` → `200 text/event-stream`. Attaches a fresh sink for this one turn, sends `input`, and streams AG-UI events (`RUN_STARTED`, `TEXT_MESSAGE_CONTENT` deltas, `TOOL_CALL_START`/`TOOL_CALL_END`, then a terminal `RUN_FINISHED` or `RUN_ERROR`) until the turn ends. Each SSE record carries an `id: {session_id}:{seq}` line (monotonic per session). `response_format` is accepted on the wire but not yet enforced (full structured-output support lands in V1b Task 7). A second concurrent `POST .../messages` for the same session is rejected with `409 {"code": "turn_in_flight"}` — only one turn may be in flight per session. Disconnecting the SSE client does NOT cancel the turn — the run keeps going server-side (and burns budget) until it finishes or `POST .../cancel` is called explicitly; a turn that never emits a terminal frame is force-terminated with `RUN_ERROR{code: "idle_timeout"}` after a bounded idle window. `idle_timeout` ends only the stream and releases the one-turn lock, not the turn: it keeps running, so a `POST .../messages` sent after it is accepted but queues behind the still-running turn and starts another turn once it finishes — resending the same input can repeat the work and its cost, one run after the other. Do not resend on `idle_timeout`: read the first turn's answer with `GET /api/v1/sessions/{id}` once it has been saved, or send `POST .../cancel` (asynchronous — the turn stays in flight until the runner honours it).
 
 The `messages` body also takes `interactive?: bool` (default `false`). With `interactive: true` this request's sink advertises that it can answer a card, so an approval or an AskUserQuestion raised mid-turn reaches the stream as an `APPROVAL_REQUEST`/`QUESTION_REQUEST` event instead of being auto-resolved as `unattended`. Attendance is re-derived from the attached sinks on every read and is never latched: if the client disconnects while a card is pending, the card resolves immediately as `unattended` (a deny) — there is no grace period, and the client should resend the prompt.
 

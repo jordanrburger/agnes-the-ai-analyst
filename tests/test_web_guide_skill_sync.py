@@ -157,6 +157,8 @@ def _admin_nav_paths() -> set[str]:
             hrefs.add(section["href"])
         for entry in _section_entries(section):
             hrefs.add(entry["href"])
+            # An item may carry a tab strip of its own (Agents → Requests).
+            hrefs |= {tab["href"] for tab in entry.get("tabs", ())}
     hrefs |= {e["href"] for e in ADMIN_NAV_OFFNAV}
     hrefs |= {e["href"] for e in ADMIN_NAV_DOCS}
     return {h.split("?", 1)[0].rstrip("/") or "/" for h in hrefs}

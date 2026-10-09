@@ -6,7 +6,8 @@
 # built only when explicitly requested via `--target worker` (see the
 # `extraction-worker` service in docker-compose.yml). Never built by
 # default, so it costs nothing to every existing deployment.
-FROM python:3.13-slim AS base
+FROM ghcr.io/astral-sh/uv:latest@sha256:3af4716e991d6956a41e573eab705d0ee08500cd829ed30293eb8472f372c65a AS uv
+FROM python:3.13-slim@sha256:bf44cdfcb76cd3b41e879bc058fc37ec5872002ccfde7fcb765e218cde0cd79c AS base
 
 # libreoffice-{core,writer,calc,impress} (headless, --no-install-recommends
 # keeps out the GUI/help-browser/Java deps) + fonts-liberation (metric-
@@ -22,7 +23,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         fonts-liberation fonts-crosextra-carlito fonts-crosextra-caladea fonts-dejavu-core \
     && rm -rf /var/lib/apt/lists/*
 
-COPY --from=ghcr.io/astral-sh/uv:latest /uv /usr/local/bin/uv
+COPY --from=uv /uv /usr/local/bin/uv
 
 ARG AGNES_VERSION=dev
 ARG RELEASE_CHANNEL=dev
@@ -244,7 +245,7 @@ CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-
 # committed build (app/web/static/spa/ is gitignored). Pinned to the same pnpm
 # the repo's packageManager field and CI use.
 # ---------------------------------------------------------------------------
-FROM node:22-alpine AS web
+FROM node:22-alpine@sha256:0a7108bf6c7bf5de370ffb1a3ed6be93d405b43ff159f681a8d18c0e2bc2e402 AS web
 WORKDIR /src/web
 RUN corepack enable && corepack prepare pnpm@11.9.0 --activate
 COPY web/package.json web/pnpm-lock.yaml web/pnpm-workspace.yaml ./
