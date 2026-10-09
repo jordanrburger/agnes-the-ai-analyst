@@ -280,6 +280,14 @@ class FakeTurnsRepo:
                     self.sessions.clear_sandbox_ref(chat_id)
             return recovered
 
+    def clear_session_refs(self, chat_id, owner, generation):
+        self.calls.append("clear_session_refs")
+        with self.lock:
+            if self._held(chat_id, owner, generation) is None:
+                return False
+            self.sessions.clear_sandbox_ref(chat_id)
+            return True
+
     def list_turns(self, chat_id, turn_ids, limit=50):
         self.calls.append("list_turns")
         with self.lock:

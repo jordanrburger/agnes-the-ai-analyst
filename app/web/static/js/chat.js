@@ -7138,6 +7138,14 @@ function _ticketPath(chatId) {
   return `/api/chat/sessions/${chatId}/ticket${query}`;
 }
 
+function applyTurnStateFrame(frame) {
+  const copy = TURN_OUTCOME_COPY[frame.outcome];
+  if (copy && currentChatId) setStatus(copy, "info");
+  if (frame.outcome && frame.outcome !== "completed" && currentChatId) {
+    Promise.resolve(reconcileHistory(currentChatId)).catch(() => {});
+  }
+}
+
 function _stopTurnWatcher() {
   _turnWatcher.stop();
   _turnWatchOwnsSpinner = false;
@@ -7715,6 +7723,7 @@ function handleFrame(frame) {
       applySessionRename(frame);
       break;
     case "turn_state":
+      applyTurnStateFrame(frame);
       break;
     case "approval_request":
       renderApprovalRequest(frame);

@@ -570,6 +570,20 @@ class ChatTurnsPgRepository:
             )
         return [dict(r) for r in rows]
 
+    def clear_session_refs(self, chat_id: str, owner: str, generation: int) -> bool:
+        with self._engine.begin() as conn:
+            _bound(conn, 5000)
+            if not _hold(conn, chat_id, owner, generation):
+                return False
+            conn.execute(
+                sa.text(
+                    "UPDATE chat_sessions SET sandbox_id = NULL, runner_pid = NULL, "
+                    "sandbox_paused_at = NULL, relay_protocol_version = NULL WHERE id = :chat_id"
+                ),
+                {"chat_id": chat_id},
+            )
+        return True
+
     def purge_ended(self, older_than_days: float) -> int:
         with self._engine.begin() as conn:
             result = conn.execute(

@@ -881,3 +881,119 @@ def test_a_crash_respawn_interrupts_the_unfinished_turn_instead_of_redelivering_
     assert to_new == []
     assert [m["turn_id"] for m in to_old] == ["t1"]
     assert provider.destroyed[0] == "fake-sbx-0"
+
+
+def test_cleanup_after_a_successor_took_over_leaves_the_successors_reference_alone(tmp_path, durable):
+    provider = VerifyingProvider()
+    mgr = _manager(tmp_path, provider)
+    fake = durable(mgr._repo)
+
+    async def run():
+        session, _ws, _live = await _open(mgr)
+        fake.owners[session.id]["lease_live"] = False
+        assert fake.acquire_owner(session.id, "gw-b", 60) == 2
+        await mgr.kill(session.id, reason="test")
+        return session
+
+    session = asyncio.run(run())
+    assert mgr._repo.get_session(session.id).sandbox_id == "fake-sbx-0"
+    assert "clear_session_refs" in fake.calls
+    assert fake.owners[session.id]["owner_gateway"] == "gw-b"
+    for handle in provider.spawned:
+        handle.emit_eof()
+
+
+def test_a_blocked_renewal_fences_the_session_once_the_lease_has_lapsed(tmp_path, durable, monkeypatch):
+    import time
+
+    provider = VerifyingProvider()
+    mgr = _manager(tmp_path, provider)
+    fake = durable(mgr._repo)
+    monkeypatch.setattr(durable_turns, "OPERATION_TIMEOUT_SECONDS", 0.05)
+
+    def blocked(*args, **kwargs):
+        time.sleep(0.4)
+        return True
+
+    async def run():
+        session, _ws, live = await _open(mgr)
+        fake.renew_owner = blocked
+        live.owner_renewed_at -= 10_000
+        started = time.monotonic()
+        await mgr._durable.renew(session.id, live)
+        return live.fenced, session.id in mgr._live, time.monotonic() - started
+
+    fenced, hosted, elapsed = asyncio.run(run())
+    assert (fenced, hosted) == (True, False)
+    assert elapsed < 0.35
+    for handle in provider.spawned:
+        handle.emit_eof()
+
+
+def test_a_blocked_finalization_does_not_block_the_event_loop_and_writes_nothing(tmp_path, durable, monkeypatch):
+    import time
+
+    provider = VerifyingProvider()
+    mgr = _manager(tmp_path, provider)
+    fake = durable(mgr._repo)
+    monkeypatch.setattr(durable_turns, "OPERATION_TIMEOUT_SECONDS", 0.05)
+
+    def blocked(*args, **kwargs):
+        time.sleep(0.4)
+        raise RuntimeError("never committed")
+
+    monkeypatch.setattr(fake, "finalize_outcome", blocked)
+
+    async def run():
+        session, _ws, live = await _open(mgr)
+        await mgr.send_user_message(session.id, "q1", sender_email="u@x", turn_id="t1")
+        ticks = 0
+        live.handle.emit({"type": "assistant_message", "content": "an answer"})
+
+        async def ticker():
+            nonlocal ticks
+            while live.turn_in_flight:
+                ticks += 1
+                await asyncio.sleep(0.01)
+
+        await asyncio.wait_for(ticker(), 5)
+        rows = [m.role for m in mgr._repo.list_messages(session.id)]
+        await _stop(mgr, provider)
+        return ticks, rows
+
+    ticks, rows = asyncio.run(run())
+    assert ticks >= 2
+    assert rows == ["user"]
+
+
+def test_a_crash_whose_old_sandbox_cannot_be_verified_stops_before_spawning_or_redelivering(tmp_path, durable):
+    provider = VerifyingProvider()
+    provider.verify_results = [None]
+    mgr = _manager(tmp_path, provider)
+    fake = durable(mgr._repo)
+
+    async def run():
+        session, _ws, live = await _open(mgr)
+        await mgr.send_user_message(session.id, "q1", sender_email="u@x", turn_id="t1")
+        first = live.handle
+        first.emit_eof()
+        first.killed = True
+        await _wait_until(lambda: live.state == SessionState.DEAD)
+        result = (
+            len(provider.spawned),
+            dict(fake.turn(session.id, "t1")),
+            mgr._repo.get_session(session.id).sandbox_id,
+        )
+        for handle in provider.spawned:
+            handle.emit_eof()
+        return result
+
+    spawned, turn, refs = asyncio.run(run())
+    assert spawned == 1
+    assert (turn["exec_state"], turn["outcome"], turn["seq"], turn["sandbox_id"]) == (
+        "delivered",
+        None,
+        1,
+        "fake-sbx-0",
+    )
+    assert refs == "fake-sbx-0"

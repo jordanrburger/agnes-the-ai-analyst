@@ -50,7 +50,7 @@ from app.chat.artifact_sources import (
 from app.chat.audit import hash_args, write_audit
 from app.chat.config import ChatConfig, concurrency_cap, foundation_mcp_enabled, sandbox_rails_url
 from app.chat.document_links import attach_document_urls
-from app.chat.durable_turns import DurableTurns
+from app.chat.durable_turns import ChatTurnQuiescing, DurableTurns
 from app.chat.frame_seq import stamp_frame
 from app.chat.message_parts import (
     build_message_parts,
@@ -5940,7 +5940,7 @@ class ChatManager:
                     # ended — that answer disappearing behind the stop-failed
                     # notice would be a worse bug than the duplicate row this
                     # flag exists to prevent.
-                    persisted = self._persist_interrupted_message(
+                    persisted = await self._persist_interrupted_message(
                         live, reason="human_input_timeout", content=live.turn_error_message
                     )
                     if persisted and frame.get("resumable"):
@@ -6026,7 +6026,7 @@ class ChatManager:
                     self._persist_bound_answer(live, frame, _executing_turn_id(live))
                     is agent_job_turns.BoundWrite.UNBOUND
                 ):
-                    self._append_assistant(
+                    await self._append_assistant(
                         live,
                         interrupted_reason=interrupted_reason
                         if isinstance(interrupted_reason, str) and interrupted_reason
@@ -6735,6 +6735,14 @@ class ChatManager:
                 return
             if refreshed_dir is not None:
                 session_dir = refreshed_dir
+            try:
+                await self._durable.recover_before_respawn(live)
+            except ChatTurnQuiescing:
+                live.state = SessionState.DEAD
+                self._close_turn(live, {"type": "done"}, reason="runner_gone")
+                self._publish_status(live, outcome="error", state="idle")
+                return
+            session = self._repo.get_session(live.chat_id) or session
             if await self._refuse_cancelled_respawn(live.chat_id, sandbox_id=session.sandbox_id, live=live):
                 return
             try:
@@ -6770,7 +6778,8 @@ class ChatManager:
             # to the agent's system prompt, instead of replaying the last 3
             # raw user messages over stdin (which dropped assistant/tool
             # context and ran one full LLM turn per replayed message).
-            await self._redeliver_pending_question(live)
+            with contextlib.suppress(ChatTurnQuiescing):
+                await self._redeliver_pending_question(live)
             # Replace (not append) the per-session pump task so the task
             # list does not grow unboundedly across crash respawns.  The old
             # pump returned on EOF; cancel it for hygiene, then drop it from
@@ -9023,7 +9032,7 @@ class ChatManager:
         async with self._get_session_lock(chat_id):
             await self._kill_locked(chat_id, reason=reason, revoke_preview_tokens=revoke_preview_tokens)
 
-    def _persist_interrupted_message(self, live: LiveSession, *, reason: str, content: str) -> bool:
+    async def _persist_interrupted_message(self, live: LiveSession, *, reason: str, content: str) -> bool:
         """Persist one assistant row for a turn that did not end normally:
         ``tool_calls=[{"interrupted": True, "reason": reason}]`` ahead of the
         ordered ``parts`` of whatever tool calls the turn had already made
@@ -9050,7 +9059,7 @@ class ChatManager:
         if parts:
             tool_calls.extend(parts_to_tool_calls(parts) or [])
         try:
-            self._append_assistant(
+            await self._append_assistant(
                 live,
                 interrupted_reason=reason,
                 content=content,
@@ -9082,12 +9091,14 @@ class ChatManager:
         executing = _executing_turn_id(live)
         return executing if self._durable.tracks(live, executing) else live.turn_id
 
-    def _append_assistant(self, live: LiveSession, *, interrupted_reason: str | None = None, **message: Any) -> None:
+    async def _append_assistant(
+        self, live: LiveSession, *, interrupted_reason: str | None = None, **message: Any
+    ) -> None:
         turn_id = message.get("turn_id")
         if self._durable.tracks(live, turn_id):
             payload = {key: message.get(key) for key in _ASSISTANT_MESSAGE_FIELDS}
             payload["content"] = message.get("content", "")
-            result = self._durable.finalize(
+            result = await self._durable.finalize(
                 live,
                 turn_id,
                 "interrupted" if interrupted_reason else "completed",
@@ -9124,7 +9135,7 @@ class ChatManager:
         payload.update(content=content, tool_calls=tool_calls, parts=parts)
         return {turn_id: payload}
 
-    def _partial_save(self, live: LiveSession, *, reason: str, persist: bool = True) -> None:
+    async def _partial_save(self, live: LiveSession, *, reason: str, persist: bool = True) -> None:
         """Persist an interrupted turn so a torn-down session never dead-ends.
 
         #1973: a turn killed mid-flight used to be saved only when it had
@@ -9175,12 +9186,12 @@ class ChatManager:
             if not persist:
                 pass
             elif pending_human_timeout:
-                self._persist_interrupted_message(
+                await self._persist_interrupted_message(
                     live, reason="human_input_timeout", content=runner.turn_stopped_no_answer_message()
                 )
             else:
                 partial = "".join(f.get("text", "") for f in live.turn_buffer if f.get("type") == "token").strip()
-                self._persist_interrupted_message(live, reason=reason, content=partial)
+                await self._persist_interrupted_message(live, reason=reason, content=partial)
         self._flush_pending_tool_audits(live)
         # This path clears `turn_in_flight` outside the pump, so it owes the
         # turn span its end too — an unended span is never exported at all.
@@ -9282,7 +9293,7 @@ class ChatManager:
             return
         await self._release_routing_lease(chat_id)
         live.state = SessionState.DEAD
-        self._partial_save(live, reason=reason)
+        await self._partial_save(live, reason=reason)
         if live.handle is not None:
             await live.handle.kill()
             if getattr(self._provider, "sandbox_outlives_handle", False) is True:
@@ -9298,7 +9309,9 @@ class ChatManager:
         # must stop it explicitly.
         if live.inbound_task is not None:
             live.inbound_task.cancel()
-        if not live.fenced:
+        if self._durable.active(live):
+            await self._durable.clear_refs(live)
+        elif not live.fenced:
             self._repo.clear_sandbox_ref(chat_id)
         await self._durable.release_chat(chat_id)
         write_audit(

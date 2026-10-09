@@ -201,6 +201,22 @@ class DurableTurns:
         if generation is not None:
             await self._release_quietly(chat_id, generation)
 
+    async def clear_refs(self, live: LiveSession) -> bool:
+        if live.fenced:
+            return False
+        try:
+            return bool(
+                await asyncio.wait_for(
+                    asyncio.to_thread(
+                        self._repo().clear_session_refs, live.chat_id, _gateway(), live.owner_generation
+                    ),
+                    timeout=OPERATION_TIMEOUT_SECONDS,
+                )
+            )
+        except Exception:
+            logger.warning("clearing the sandbox reference of %s failed; it stays", live.chat_id, exc_info=True)
+            return False
+
     async def purge_if_due(self) -> int:
         now = time.monotonic()
         if not enabled() or now - self._last_purge < PURGE_INTERVAL_SECONDS:
@@ -243,11 +259,16 @@ class DurableTurns:
         gateway = _gateway()
         generation = live.owner_generation
         try:
-            renewed = await asyncio.to_thread(repo.renew_owner, chat_id, gateway, generation, owner_lease_seconds())
+            renewed = await asyncio.wait_for(
+                asyncio.to_thread(repo.renew_owner, chat_id, gateway, generation, owner_lease_seconds()),
+                timeout=OPERATION_TIMEOUT_SECONDS,
+            )
             if renewed:
                 live.owner_renewed_at = time.monotonic()
                 return
-            owner = await asyncio.to_thread(repo.get_owner, chat_id)
+            owner = await asyncio.wait_for(
+                asyncio.to_thread(repo.get_owner, chat_id), timeout=OPERATION_TIMEOUT_SECONDS
+            )
         except Exception:
             lapsed = time.monotonic() - live.owner_renewed_at >= owner_lease_seconds()
             logger.warning("renewing chat ownership of %s failed (lapsed=%s)", chat_id, lapsed, exc_info=True)
@@ -374,7 +395,7 @@ class DurableTurns:
         live.durable_turns.discard(turn_id)
         self._announce_turn(live, turn_id, exec_state="ended", evidence="verified" if verified else "unverified")
 
-    def finalize(
+    async def finalize(
         self,
         live: LiveSession,
         turn_id: str,
@@ -383,14 +404,18 @@ class DurableTurns:
         message: dict[str, Any] | None,
     ) -> Finalized:
         try:
-            result = self._repo().finalize_outcome(
-                live.chat_id,
-                turn_id,
-                _gateway(),
-                live.owner_generation,
-                outcome=outcome,
-                reason=reason,
-                message=message,
+            result = await asyncio.wait_for(
+                asyncio.to_thread(
+                    self._repo().finalize_outcome,
+                    live.chat_id,
+                    turn_id,
+                    _gateway(),
+                    live.owner_generation,
+                    outcome=outcome,
+                    reason=reason,
+                    message=message,
+                ),
+                timeout=OPERATION_TIMEOUT_SECONDS,
             )
         except Exception:
             logger.exception("recording the outcome of turn %s in %s failed", turn_id, live.chat_id)
@@ -613,7 +638,7 @@ class DurableTurns:
         try:
             was_in_flight = live.turn_in_flight
             partials = self._m._partial_snapshot(live, REASON_SERVER_RESTART)
-            self._m._partial_save(live, reason=REASON_SERVER_RESTART, persist=False)
+            await self._m._partial_save(live, reason=REASON_SERVER_RESTART, persist=False)
             if was_in_flight:
                 await self._announce_restart(live)
             async with self._m._get_session_lock(chat_id):
