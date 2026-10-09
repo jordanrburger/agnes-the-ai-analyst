@@ -12,7 +12,7 @@ MODULE = Path(__file__).resolve().parent.parent / "app" / "web" / "static" / "js
 pytestmark = pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
 
 HARNESS = r"""
-import { createTurnStatusWatcher, assistantIdFromFingerprint, TURN_COPY, QUIESCE_COPY, QUIESCE_DEADLINE_MS, TURN_OUTCOME_COPY, quiesceRetryDelay, turnStateReconcileAction } from "./chat_turn_status.js";
+import { createTurnStatusWatcher, assistantIdFromFingerprint, TURN_COPY, QUIESCE_COPY, QUIESCE_DEADLINE_MS, TURN_OUTCOME_COPY, quiesceRetryDelay, turnStateReconcileAction, reconcileStillValid } from "./chat_turn_status.js";
 
 const flush = async () => { for (let i = 0; i < 10; i++) await Promise.resolve(); };
 
@@ -627,3 +627,19 @@ console.log(JSON.stringify({
         "submitting": "defer",
         "idle": "now",
     }
+
+
+def test_a_fetched_history_is_rendered_only_if_no_turn_or_submit_intervened() -> None:
+    out = _run(
+        """
+const base = { genAtStart: 1, genNow: 1, markAtStart: 4, markNow: 4, turnInFlight: false, submitPending: false };
+console.log(JSON.stringify({
+  quiet: reconcileStillValid(base),
+  switched: reconcileStillValid({ ...base, genNow: 2 }),
+  submitted: reconcileStillValid({ ...base, markNow: 5 }),
+  streaming: reconcileStillValid({ ...base, turnInFlight: true }),
+  submitting: reconcileStillValid({ ...base, submitPending: true }),
+}));
+"""
+    )
+    assert out == {"quiet": True, "switched": False, "submitted": False, "streaming": False, "submitting": False}

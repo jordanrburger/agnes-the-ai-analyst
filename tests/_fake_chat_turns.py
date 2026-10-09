@@ -219,7 +219,8 @@ class FakeTurnsRepo:
         with self.lock:
             groups: dict[Any, dict[str, Any]] = {}
             for turn in self.rows_for(chat_id):
-                if turn["exec_state"] in ("ended", "quiesced") or not keep(turn):
+                finished = turn["exec_state"] in ("ended", "quiesced") and turn["outcome"] is not None
+                if finished or not keep(turn):
                     continue
                 group = groups.setdefault(
                     turn["sandbox_id"],
@@ -249,12 +250,14 @@ class FakeTurnsRepo:
                 matches = (
                     turn["generation"] <= max_turn_generation
                     and turn["sandbox_id"] == sandbox_id
-                    and turn["exec_state"] != "ended"
+                    and (turn["exec_state"] != "ended" or turn["outcome"] is None)
                 )
                 if not matches:
                     continue
                 turn_reason = "delivery_uncertain" if turn["exec_state"] == "ambiguous" else reason
-                turn["exec_state"] = "quiesced"
+                was_ended = turn["exec_state"] == "ended"
+                if not was_ended:
+                    turn["exec_state"] = "quiesced"
                 self._raise(turn, level, source)
                 if turn["outcome"] is not None:
                     recovered.append(RecoveredTurn(turn["turn_id"], False, None))
@@ -271,7 +274,11 @@ class FakeTurnsRepo:
                     }
                 )
                 self._mirror(chat_id, turn["turn_id"], self.messages[-1])
-                turn.update(outcome="interrupted", outcome_reason=turn_reason, assistant_message_id=message_id)
+                turn.update(
+                    outcome="failed" if was_ended else "interrupted",
+                    outcome_reason=turn_reason,
+                    assistant_message_id=message_id,
+                )
                 recovered.append(RecoveredTurn(turn["turn_id"], True, message_id))
             row.update(quiesce_generation=None, quiesce_sandbox_id=None)
             if sandbox_id is not None:

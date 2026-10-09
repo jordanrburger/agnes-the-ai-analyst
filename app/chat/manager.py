@@ -4913,6 +4913,7 @@ class ChatManager:
         return live
 
     async def _fence_lost_ownership(self, chat_id: str, live: LiveSession) -> None:
+        self._durable.forget(chat_id)
         if live.handle is not None:
             with contextlib.suppress(Exception):
                 await live.handle.kill(grace_sec=1.0)

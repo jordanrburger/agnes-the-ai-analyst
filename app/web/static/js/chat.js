@@ -17,6 +17,7 @@ import {
   assistantIdFromFingerprint,
   createTurnStatusWatcher,
   quiesceRetryDelay,
+  reconcileStillValid,
   turnStateReconcileAction,
 } from "./chat_turn_status.js";
 import {
@@ -6713,8 +6714,11 @@ function _fnv1a(str) {
  *  the renderer as `prefetched`, so the redraw never depends on a third request
  *  that could fail after the wipe and leave a blank panel where a perfectly
  *  good transcript had just been fetched (review on this change). */
+let _submitCounter = 0;
+
 async function reconcileHistory(chatId) {
   const gen = _openGeneration;
+  const mark = _submitCounter;
   let history;
   try {
     history = await api(`/api/chat/sessions/${chatId}/messages`);
@@ -6730,6 +6734,18 @@ async function reconcileHistory(chatId) {
     _renderedHistory.fingerprint === _historyFingerprint(history)
   ) {
     return { ok: true, error: null, count: history.length, unchanged: true };
+  }
+  if (
+    !reconcileStillValid({
+      genAtStart: gen,
+      genNow: _openGeneration,
+      markAtStart: mark,
+      markNow: _submitCounter,
+      turnInFlight: _turnInFlight,
+      submitPending: _localSubmitPending,
+    })
+  ) {
+    return { ok: true, error: null, count: 0, superseded: true };
   }
   return loadAndRenderHistory(chatId, { prefetched: history });
 }
@@ -13174,6 +13190,7 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
   // unrelated turn that finished while this chat was disconnected. Only from
   // here on is there an unpersisted bubble the reconciliation could wipe.
   _localSubmitPending = true;
+  _submitCounter++;
   if (echo) renderMessage({ role: "user", content: text });
   // The optimistic bubble just drawn — kept only so that a submit the server
   // never persisted can take it back out of the transcript when the text

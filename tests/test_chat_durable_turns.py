@@ -1083,3 +1083,59 @@ def test_a_dropped_interrupted_write_is_reported_as_not_persisted(tmp_path, dura
         return dropped, durable_turns_ok
 
     assert asyncio.run(run()) == (False, True)
+
+
+def test_a_takeover_closes_a_turn_that_ended_without_an_outcome(tmp_path, durable, server):
+    provider = VerifyingProvider()
+    repo = ChatRepository(migrated_system_db())
+    first = _manager(tmp_path / "a", provider, repo)
+    second = _manager(tmp_path / "b", provider, repo)
+    fake = durable(repo)
+
+    async def run():
+        session, _ws, live = await _open(first)
+        await first.send_user_message(session.id, "q1", sender_email="u@x", turn_id="t1")
+        fake.record_done(
+            session.id, "t1", "gw-a", 1, evidence="verified", evidence_source="executor_end", failure_reason=None
+        )
+        _crash(live)
+        server["id"] = "gw-b"
+        fake.owners[session.id]["lease_live"] = False
+        await second.attach(session.id, FakeWS())
+        turn = dict(fake.turn(session.id, "t1"))
+        await _stop(second, provider)
+        return turn
+
+    turn = asyncio.run(run())
+    assert (turn["outcome"], turn["exec_state"], turn["outcome_reason"]) == ("failed", "ended", "owner_lost")
+    assert [m["content"] for m in fake.messages] == [""]
+
+
+def test_releasing_a_chat_cancels_and_forgets_its_pending_finalizations(tmp_path, durable, monkeypatch):
+    import time
+
+    provider = VerifyingProvider()
+    mgr = _manager(tmp_path, provider)
+    fake = durable(mgr._repo)
+    monkeypatch.setattr(durable_turns, "OPERATION_TIMEOUT_SECONDS", 0.05)
+
+    def blocked(*args, **kwargs):
+        time.sleep(0.3)
+        raise RuntimeError("never committed")
+
+    monkeypatch.setattr(fake, "finalize_outcome", blocked)
+
+    async def run():
+        session, _ws, live = await _open(mgr)
+        await mgr.send_user_message(session.id, "q1", sender_email="u@x", turn_id="t1")
+        live.handle.emit({"type": "assistant_message", "content": "an answer"})
+        await _wait_until(lambda: bool(mgr._durable._finalizing))
+        tracked = len(mgr._durable._finalizing)
+        await mgr._durable.release_chat(session.id)
+        left = dict(mgr._durable._finalizing)
+        await _stop(mgr, provider)
+        return tracked, left
+
+    tracked, left = asyncio.run(run())
+    assert tracked == 1
+    assert left == {}

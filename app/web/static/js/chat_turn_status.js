@@ -23,6 +23,10 @@ export function turnStateReconcileAction({ outcome, turnInFlight, submitPending 
   return turnInFlight || submitPending ? "defer" : "now";
 }
 
+export function reconcileStillValid({ genAtStart, genNow, markAtStart, markNow, turnInFlight, submitPending }) {
+  return genAtStart === genNow && markAtStart === markNow && !turnInFlight && !submitPending;
+}
+
 export function quiesceRetryDelay(startedAt, now, attempt) {
   if (now - startedAt >= QUIESCE_DEADLINE_MS) return null;
   return Math.min(QUIESCE_MAX_DELAY_MS, QUIESCE_FIRST_DELAY_MS * 2 ** attempt);

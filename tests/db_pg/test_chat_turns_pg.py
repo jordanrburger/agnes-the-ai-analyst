@@ -33,7 +33,9 @@ def engine(pg_engine_with_schema):
 
 @pytest.fixture
 def repo(engine):
-    return ChatTurnsPgRepository(engine)
+    created = ChatTurnsPgRepository(engine)
+    yield created
+    created._engine.dispose()
 
 
 @pytest.fixture
@@ -501,3 +503,29 @@ def test_a_partial_answer_given_to_recovery_becomes_the_interrupted_row(repo, en
     rows = {r.turn_id: r for r in _assistant_rows(engine, chat_id)}
     assert rows["t1"].content == "half an answer"
     assert rows["t2"].content == ""
+
+
+def test_recovery_closes_an_ended_turn_whose_outcome_never_landed_without_duplicating_an_answer(repo, engine, chat_id):
+    first = repo.acquire_owner(chat_id, A, LEASE)
+    _deliver(repo, chat_id, "t-open", A, first)
+    repo.record_done(
+        chat_id, "t-open", A, first, evidence="verified", evidence_source="executor_end", failure_reason=None
+    )
+    _deliver(repo, chat_id, "t-answered", A, first)
+    repo.finalize_outcome(chat_id, "t-answered", A, first, outcome="completed", reason=None, message=_message())
+    repo.record_done(
+        chat_id, "t-answered", A, first, evidence="verified", evidence_source="executor_end", failure_reason=None
+    )
+    assert repo.get_turn(chat_id, "t-open")["outcome"] is None
+    assert [r["sandbox_id"] for r in repo.find_abandoned(chat_id, first + 1)] == ["sbx-1"]
+    second = _succeed(repo, engine, chat_id, B, first)
+    late = repo.finalize_outcome(
+        chat_id, "t-open", A, first, outcome="completed", reason=None, message=_message("too late")
+    )
+    assert late.status == FINALIZE_FENCED
+    recovered = repo.recover(chat_id, B, second, "sbx-1", first, verified=True, reason="owner_lost")
+    assert [(r.turn_id, r.outcome_created) for r in recovered] == [("t-open", True)]
+    turn = repo.get_turn(chat_id, "t-open")
+    assert (turn["outcome"], turn["exec_state"], turn["outcome_reason"]) == ("failed", "ended", "owner_lost")
+    assert sorted(r.content for r in _assistant_rows(engine, chat_id)) == ["", "answer"]
+    assert repo.find_abandoned(chat_id, second + 1) == []

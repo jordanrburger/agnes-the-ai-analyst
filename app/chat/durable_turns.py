@@ -196,7 +196,12 @@ class DurableTurns:
         live.owner_renewed_at = time.monotonic()
         self._prepared.pop(live.chat_id, None)
 
+    def forget(self, chat_id: str) -> None:
+        for key in [k for k in self._finalizing if k[0] == chat_id]:
+            self._finalizing.pop(key).cancel()
+
     async def release_chat(self, chat_id: str) -> None:
+        self.forget(chat_id)
         self._prepared.pop(chat_id, None)
         generation = self._owned.pop(chat_id, None)
         if generation is not None:
@@ -232,6 +237,8 @@ class DurableTurns:
     async def release_all(self, timeout: float = RELEASE_TIMEOUT_SECONDS) -> None:
         owned = list(self._owned.items())
         self._owned.clear()
+        for chat_id, _ in owned:
+            self.forget(chat_id)
         if not owned:
             return
         try:

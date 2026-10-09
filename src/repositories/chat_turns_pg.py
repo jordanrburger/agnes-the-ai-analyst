@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import secrets
+import threading
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
@@ -101,9 +102,31 @@ def _interrupted_tool_calls(reason: str) -> list[dict]:
     return [{"interrupted": True, "reason": reason}]
 
 
+_BOUNDED_ENGINES: dict[str, Engine] = {}
+_BOUNDED_ENGINES_LOCK = threading.Lock()
+
+
+def _bounded_engine(engine: Engine) -> Engine:
+    key = engine.url.render_as_string(hide_password=False)
+    with _BOUNDED_ENGINES_LOCK:
+        bounded = _BOUNDED_ENGINES.get(key)
+        if bounded is None:
+            bounded = sa.create_engine(
+                engine.url,
+                future=True,
+                pool_size=5,
+                max_overflow=5,
+                pool_timeout=3,
+                pool_pre_ping=True,
+                connect_args={"connect_timeout": 3},
+            )
+            _BOUNDED_ENGINES[key] = bounded
+        return bounded
+
+
 class ChatTurnsPgRepository:
     def __init__(self, engine: Engine):
-        self._engine = engine
+        self._engine = _bounded_engine(engine)
 
     def acquire_owner(self, chat_id: str, gateway: str, lease_seconds: float) -> int | None:
         with self._engine.begin() as conn:
@@ -401,7 +424,7 @@ class ChatTurnsPgRepository:
                     sa.text(
                         "SELECT sandbox_id, MAX(generation) AS max_generation, MIN(seq) AS first_seq "
                         "FROM chat_turns WHERE chat_id = :chat_id AND generation < :generation "
-                        "AND exec_state NOT IN ('ended', 'quiesced') "
+                        "AND (exec_state NOT IN ('ended', 'quiesced') OR outcome IS NULL) "
                         "GROUP BY sandbox_id ORDER BY MIN(seq)"
                     ),
                     {"chat_id": chat_id, "generation": below_generation},
@@ -418,7 +441,7 @@ class ChatTurnsPgRepository:
                     sa.text(
                         "SELECT sandbox_id, MAX(generation) AS max_generation, MIN(seq) AS first_seq "
                         "FROM chat_turns WHERE chat_id = :chat_id AND generation <= :generation "
-                        "AND exec_state NOT IN ('ended', 'quiesced') "
+                        "AND (exec_state NOT IN ('ended', 'quiesced') OR outcome IS NULL) "
                         "GROUP BY sandbox_id ORDER BY MIN(seq)"
                     ),
                     {"chat_id": chat_id, "generation": generation},
@@ -473,7 +496,7 @@ class ChatTurnsPgRepository:
                     sa.text(
                         "SELECT turn_id, exec_state, outcome FROM chat_turns "
                         "WHERE chat_id = :chat_id AND generation <= :max_generation "
-                        "AND sandbox_id IS NOT DISTINCT FROM :sandbox_id AND exec_state <> 'ended' "
+                        "AND sandbox_id IS NOT DISTINCT FROM :sandbox_id AND (exec_state <> 'ended' OR outcome IS NULL) "
                         "ORDER BY seq FOR UPDATE"
                     ),
                     {"chat_id": chat_id, "max_generation": max_turn_generation, "sandbox_id": sandbox_id},
@@ -485,7 +508,7 @@ class ChatTurnsPgRepository:
                 turn_reason = "delivery_uncertain" if turn["exec_state"] == EXEC_AMBIGUOUS else reason
                 conn.execute(
                     sa.text(
-                        "UPDATE chat_turns SET exec_state = 'quiesced', exec_at = now(), "
+                        "UPDATE chat_turns SET exec_state = CASE WHEN exec_state = 'ended' THEN 'ended' ELSE 'quiesced' END, exec_at = now(), "
                         f"{_raise_evidence(level, source)} "
                         "WHERE chat_id = :chat_id AND turn_id = :turn_id"
                     ),
@@ -522,11 +545,12 @@ class ChatTurnsPgRepository:
                 )
                 conn.execute(
                     sa.text(
-                        "UPDATE chat_turns SET outcome = 'interrupted', outcome_reason = :reason, "
+                        "UPDATE chat_turns SET outcome = :final_outcome, outcome_reason = :reason, "
                         "outcome_at = now(), assistant_message_id = :message_id "
                         "WHERE chat_id = :chat_id AND turn_id = :turn_id AND outcome IS NULL"
                     ),
                     {
+                        "final_outcome": "failed" if turn["exec_state"] == EXEC_ENDED else "interrupted",
                         "reason": turn_reason,
                         "message_id": message_id,
                         "chat_id": chat_id,
