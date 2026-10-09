@@ -135,14 +135,25 @@ class AdminQueueItemsPgRepository:
             rows = conn.execute(sa.text(sql), self._params(queue_key, {})).all()
         return {str(r[0]) for r in rows}
 
-    def waiting_items(self, queue_key: str, *, exclude_ids: Sequence[str], limit: int) -> list[dict[str, Any]]:
+    def waiting_items(
+        self,
+        queue_key: str,
+        *,
+        exclude_ids: Sequence[str],
+        limit: int,
+        only_ids: Sequence[str] | None = None,
+    ) -> list[dict[str, Any]]:
         q = self._queue(queue_key)
+        only = "" if only_ids is None else f"AND {q.item_id} = ANY(CAST(:only AS text[])) "
         sql = (
             f"SELECT {q.item_id} AS id, {q.since} AS since, {q.display} FROM {q.source} "
-            f"WHERE {q.waiting} AND NOT ({q.item_id} = ANY(CAST(:exclude AS text[]))) "
+            f"WHERE {q.waiting} AND NOT ({q.item_id} = ANY(CAST(:exclude AS text[]))) {only}"
             f"ORDER BY {q.since} DESC, {q.item_id} LIMIT :limit"
         )
-        params = self._params(queue_key, {"exclude": list(exclude_ids), "limit": int(limit)})
+        extra: dict[str, Any] = {"exclude": list(exclude_ids), "limit": int(limit)}
+        if only_ids is not None:
+            extra["only"] = list(only_ids)
+        params = self._params(queue_key, extra)
         with self._engine.connect() as conn:
             return [dict(r) for r in conn.execute(sa.text(sql), params).mappings().all()]
 
