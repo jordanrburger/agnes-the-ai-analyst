@@ -19,7 +19,19 @@ SCANNERS = frozenset({"glob", "rglob", "iterdir", "walk", "listdir", "scandir"})
 SYNTAX_ANALYSERS = frozenset({"parse", "walk", "iter_child_nodes"})
 READ_TOKENS = ("read_text", "read_bytes", "getsource", ".read(")
 PRODUCT_PATH = re.compile(r"(^|/)(" + "|".join(PRODUCT_ROOTS) + r")/")
-CATEGORIES = ("no_assertion", "duplicate_body", "single_file_source_grep")
+SUBPROCESS_CALLS = frozenset({"run", "Popen", "call", "check_call", "check_output"})
+LITERAL = re.compile(
+    r"""\"\"\"[\s\S]*?\"\"\"|'\'\'[\s\S]*?'\'\'|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|\b\d[\d_]*(?:\.\d+)?\b"""
+)
+CATEGORIES = (
+    "no_assertion",
+    "duplicate_body",
+    "near_duplicate_body",
+    "single_file_source_grep",
+    "fixed_sleep",
+    "subprocess_call",
+    "own_create_app",
+)
 
 FunctionNode = ast.FunctionDef | ast.AsyncFunctionDef
 
@@ -53,6 +65,10 @@ def _is_tautology(test: ast.expr) -> bool:
             and _call_name(left.func) == "len"
         )
     return False
+
+
+def _sleeps_zero(call: ast.Call) -> bool:
+    return bool(call.args) and isinstance(call.args[0], ast.Constant) and call.args[0].value == 0
 
 
 def _names_in(node: ast.AST) -> set[str]:
@@ -113,6 +129,11 @@ class _Module:
                         self.constants[target.id] = node.value
             elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name) and node.value is not None:
                 self.constants[node.target.id] = node.value
+        self.imported_from: dict[str, str] = {}
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom) and node.module:
+                for alias in node.names:
+                    self.imported_from[alias.asname or alias.name] = f"{node.module}.{alias.name}"
         self.reads_text = any(token in text for token in READ_TOKENS)
         self.source_names = self._find_source_names() if self.reads_text else set()
 
@@ -259,6 +280,31 @@ class _Module:
                 return True
         return False
 
+    def _called(self, fn: FunctionNode) -> list[tuple[str, ast.Call]]:
+        called: list[tuple[str, ast.Call]] = []
+        for sub in ast.walk(fn):
+            if not isinstance(sub, ast.Call):
+                continue
+            func = sub.func
+            if isinstance(func, ast.Attribute) and isinstance(func.value, ast.Name):
+                called.append((f"{func.value.id}.{func.attr}", sub))
+            elif isinstance(func, ast.Attribute):
+                called.append((func.attr, sub))
+            elif isinstance(func, ast.Name):
+                called.append((self.imported_from.get(func.id, func.id), sub))
+        return called
+
+    def slow_patterns(self, fn: FunctionNode) -> set[str]:
+        found: set[str] = set()
+        for name, call in self._called(fn):
+            if name == "time.sleep" or (name == "asyncio.sleep" and not _sleeps_zero(call)):
+                found.add("fixed_sleep")
+            elif name.startswith("subprocess.") and name.split(".", 1)[1] in SUBPROCESS_CALLS:
+                found.add("subprocess_call")
+            elif name.split(".")[-1] == "create_app":
+                found.add("own_create_app")
+        return found
+
     def _text(self, first: int, last: int) -> str:
         return "\n".join(line.strip() for line in self.lines[first - 1 : last])
 
@@ -293,6 +339,7 @@ def _test_files():
 def detect() -> dict[str, dict[str, tuple[str, ...]]]:
     found: dict[str, dict[str, list[str]]] = {category: defaultdict(list) for category in CATEGORIES}
     by_shape: dict[tuple[str, str], list[tuple[str, str]]] = defaultdict(list)
+    by_near_shape: dict[tuple[str, str], list[tuple[str, str]]] = defaultdict(list)
     for path in _test_files():
         try:
             text = path.read_text(encoding="utf-8")
@@ -305,12 +352,22 @@ def detect() -> dict[str, dict[str, tuple[str, ...]]]:
                 found["no_assertion"][module.rel].append(nodeid)
             if module.single_file_source_grep(fn):
                 found["single_file_source_grep"][module.rel].append(nodeid)
+            for category in module.slow_patterns(fn):
+                found[category][module.rel].append(nodeid)
             takes_fixtures = any(arg.arg not in ("self", "cls") for arg in fn.args.args)
             scope = module.rel if takes_fixtures or cls is not None else ""
-            by_shape[(scope, module.shape(cls, fn))].append((nodeid, module.rel))
+            shape = module.shape(cls, fn)
+            by_shape[(scope, shape)].append((nodeid, module.rel))
+            by_near_shape[(module.rel, LITERAL.sub("_", shape))].append((nodeid, shape))
     for members in by_shape.values():
         for nodeid, rel in sorted(members)[1:]:
             found["duplicate_body"][rel].append(nodeid)
+    for (rel, _), near in by_near_shape.items():
+        first_per_shape: dict[str, str] = {}
+        for nodeid, shape in sorted(near):
+            first_per_shape.setdefault(shape, nodeid)
+        for nodeid in sorted(first_per_shape.values())[1:]:
+            found["near_duplicate_body"][rel].append(nodeid)
     return {
         category: {rel: tuple(sorted(ids)) for rel, ids in sorted(per_file.items())}
         for category, per_file in found.items()
@@ -330,10 +387,25 @@ _FIX = {
     "duplicate_body": (
         "repeat the body of another test. Add the new case as a parametrize row of the existing test instead of copying it."
     ),
+    "near_duplicate_body": (
+        "repeat another test of the same file with only literals changed. Make them rows of one parametrize table."
+    ),
     "single_file_source_grep": (
         "read one source file and assert that a string is or is not in it. They pin the text of the "
         "code, not its behaviour, and keep passing when the behaviour breaks. Drive the behaviour "
         "through its surface instead: an HTTP call, the CLI, the rendered page."
+    ),
+    "fixed_sleep": (
+        "wait for a fixed time. Wait for the condition with a deadline instead; a test whose subject "
+        "is time uses an injected or frozen clock."
+    ),
+    "subprocess_call": (
+        "start a process. Call the code directly, or the CLI through CliRunner. A process belongs in a "
+        "test only when the process boundary is what it tests, and the PR says so."
+    ),
+    "own_create_app": (
+        "build their own app (~430 ms each). Request the shared_app or seeded_app fixture; seeded_app_fresh "
+        "is for a test that runs the ASGI lifespan."
     ),
 }
 
@@ -349,7 +421,7 @@ def _grown(category: str) -> str:
     )
 
 
-def test_no_new_test_that_cannot_catch_a_bug():
+def test_no_new_test_repeats_a_frozen_antipattern():
     problems = [text for text in map(_grown, CATEGORIES) if text]
     assert not problems, (
         "\n\n".join(problems)
