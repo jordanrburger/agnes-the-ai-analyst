@@ -98,7 +98,8 @@ it too, so only do this on a phone that is yours alone.
 2. Enter your number in international format, starting with `+` and the
    country code, and choose **Verify by call**.
 3. {{ brand }} calls that number and, after a short pause, reads a six-digit
-   code slowly in English, digit by digit, three times. Type the code into
+   code slowly in your preferred language (English if you have not chosen
+   one), digit by digit, three times. Type the code into
    **Verification code** and choose **Confirm** within 10 minutes.
 
 A few rules keep this safe:
@@ -109,6 +110,19 @@ A few rules keep this safe:
   you are told so.
 - **Remove** next to a number stops calls from it reaching agents as you at
   once.
+
+## Choosing your language
+
+On the [Profile](/me/profile) page, the **Language** setting in the
+**Phone numbers** section sets the language you want to hear: **Czech**, **English**, or **Not set**.
+It is used for the verification call and for calls with agents.
+
+In a call with an agent, the language is chosen in this order:
+
+1. The language the agent's owner set for the agent, if it is not automatic.
+2. Your preferred language.
+3. Your browser's language for a browser call, or Czech for a call from a
+   `+420` number. Otherwise English.
 
 ## After the call
 

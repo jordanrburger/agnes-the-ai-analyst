@@ -65,6 +65,25 @@ def _window(m: dict) -> str | None:
     return None
 
 
+def _parse_spenders(values: list[str]) -> list[dict[str, str]]:
+    parsed = []
+    for value in values:
+        kind, _, ident = value.partition(":")
+        if kind not in ("user", "group") or not ident.strip():
+            typer.echo(f"Error: --spender takes user:<email or id> or group:<id>, got {value!r}.", err=True)
+            raise typer.Exit(1)
+        parsed.append({"type": kind, "id": ident.strip()})
+    return parsed
+
+
+def _spender_text(m: dict) -> str:
+    spenders = m.get("spenders")
+    if not spenders:
+        return ""
+    names = ", ".join(f"{x['type']}:{x.get('name') or x['id']}" for x in spenders)
+    return f"  spenders=[{names}]"
+
+
 def _line(m: dict) -> str:
     line = f"{m['id']}  {m['status']:<8}  ${m['amount_usd']}  agent={m['agent_id']}  until={m['expires_at']}"
     window = _window(m)
@@ -72,7 +91,7 @@ def _line(m: dict) -> str:
         line += f"  window<={window} (new payments)"
     elif m.get("authorization_ceiling_error"):
         line += "  window misconfigured"
-    return f"{line}  {m['task']}"
+    return f"{line}{_spender_text(m)}  {m['task']}"
 
 
 @mandate_app.command("create")
@@ -84,6 +103,11 @@ def mandate_create(
     period: str = typer.Option("none", "--period", help="none (one budget) or monthly (renews monthly)"),
     cap: str | None = typer.Option(None, "--cap", help="Per-purchase USD ceiling"),
     session: str | None = typer.Option(None, "--session", help="Limit the mandate to one of your chat sessions"),
+    spender: list[str] = typer.Option(
+        [],
+        "--spender",
+        help="Let this person or group spend from the mandate: user:<email or id> or group:<id>. Repeatable; agent owner only",
+    ),
     as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
 ):
     """Create a Spending Mandate (needs your interactive login or own full-surface PAT)."""
@@ -95,6 +119,7 @@ def mandate_create(
         "task": task,
         "expires_at": (datetime.now(UTC) + timedelta(days=expires_in_days)).isoformat(),
         "per_purchase_cap_usd": cap,
+        "spenders": _parse_spenders(spender),
     }
     resp = api_post(f"{_API}/mandates", json=body)
     if resp.status_code != 201:
@@ -169,6 +194,13 @@ def _already_applied(body: dict[str, Any], current: dict) -> bool:
         current["per_purchase_cap_usd"]
     ):
         return False
+    if "spenders" in body:
+        wanted = {(x["type"], x["id"]) for x in body["spenders"]}
+        held = {(x["type"], x["id"]) for x in current.get("spenders") or []}
+        aliases = {(x["type"], str(x["email"]).lower()): (x["type"], x["id"]) for x in current.get("spenders") or [] if x.get("email")}
+        canonical = {aliases.get((kind, ident.lower()), (kind, ident)) for kind, ident in wanted}
+        if canonical != held:
+            return False
     if "expires_in_days" in body:
         expires = datetime.fromisoformat(str(current["expires_at"]))
         wanted_at = datetime.now(UTC) + timedelta(days=body["expires_in_days"])
@@ -207,6 +239,12 @@ def mandate_update(
     cap: str | None = typer.Option(None, "--cap", help="New per-purchase USD ceiling"),
     no_cap: bool = typer.Option(False, "--no-cap", help="Remove the per-purchase ceiling"),
     expires_in_days: int | None = typer.Option(None, "--expires-in-days", min=1, help="Lapse this many days from now"),
+    spender: list[str] = typer.Option(
+        [],
+        "--spender",
+        help="Replace the allowed spenders with these: user:<email or id> or group:<id>. Repeatable; agent owner only",
+    ),
+    no_spenders: bool = typer.Option(False, "--no-spenders", help="Remove every allowed spender"),
     expected_revision: int | None = typer.Option(
         None, "--expected-revision", min=1, help="Revision you read; fetched from your mandate list when omitted"
     ),
@@ -216,9 +254,16 @@ def mandate_update(
 
     Send only what changes. A purchase already authorized when you edit is refused with `mandate_changed`
     and the agent retries it. Refused while a purchase is being reserved (`purchase_in_flight`; retry in a
-    moment) or when the new amount is below what the mandate already used (`amount_below_usage`)."""
+    moment) or when the new amount is below what the mandate already used (`amount_below_usage`).
+
+    `--spender` sets the whole list of people and groups allowed to spend from your standing mandate
+    (agent owner only); `--no-spenders` empties it. Removing spenders alone is allowed while a purchase is
+    being reserved."""
     if cap is not None and no_cap:
         typer.echo("Error: use either --cap or --no-cap, not both.", err=True)
+        raise typer.Exit(1)
+    if spender and no_spenders:
+        typer.echo("Error: use either --spender or --no-spenders, not both.", err=True)
         raise typer.Exit(1)
     body: dict[str, Any] = {}
     if task is not None:
@@ -231,8 +276,16 @@ def mandate_update(
         body["per_purchase_cap_usd"] = None
     if expires_in_days is not None:
         body["expires_in_days"] = expires_in_days
+    if spender:
+        body["spenders"] = _parse_spenders(spender)
+    if no_spenders:
+        body["spenders"] = []
     if not body:
-        typer.echo("Error: nothing to change; pass --task, --amount, --cap, --no-cap or --expires-in-days.", err=True)
+        typer.echo(
+            "Error: nothing to change; pass --task, --amount, --cap, --no-cap, --expires-in-days, --spender or"
+            " --no-spenders.",
+            err=True,
+        )
         raise typer.Exit(1)
     body["expected_revision"] = expected_revision if expected_revision is not None else _current_revision(mandate_id)
     resp = api_patch(f"{_API}/mandates/{mandate_id}", json=body)
@@ -469,11 +522,17 @@ def wallet_status(as_json: bool = typer.Option(False, "--json", help="Machine-re
         typer.echo(json.dumps(status, indent=2))
         return
     typer.echo(_network_line(status))
-    if not status.get("mandate_id"):
+    funding = status.get("funding") or {}
+    if funding.get("source") == "shared":
+        typer.echo(f"Paid from {funding.get('payer_name') or 'the agent owner'}'s shared budget: {status.get('task')}")
+    elif not status.get("mandate_id"):
         typer.echo("No active Spending Mandate.")
     else:
         typer.echo(f"Mandate {status['mandate_id']}: {status.get('task')}")
-    typer.echo(f"Remaining ${status.get('remaining_usd')}  outstanding ${status.get('outstanding_usd')}")
+    if funding.get("notice"):
+        typer.echo(funding["notice"])
+    if status.get("remaining_usd") is not None:
+        typer.echo(f"Remaining ${status.get('remaining_usd')}  outstanding ${status.get('outstanding_usd')}")
     window = _window(status)
     if window is not None:
         typer.echo(f"Payment window for new payments: up to {window}")
@@ -481,6 +540,30 @@ def wallet_status(as_json: bool = typer.Option(False, "--json", help="Machine-re
         typer.echo(f"Payment window for new payments: unavailable ({status['authorization_ceiling_error']})")
     for p in status.get("recent") or []:
         typer.echo(f"{p['purchase_id']}  {p['state']:<8}  ${p['amount_usd']}  {p['reserved_at']}  {p['url']}")
+
+
+@wallet_app.command("funding")
+def wallet_funding(
+    agent: str = typer.Option(..., "--agent", help="Agent id"),
+    as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
+):
+    """Whose Spending Mandate pays for your runs of an agent: your own, the agent owner's shared budget, or none."""
+    resp = api_get(f"{_API}/funding", params={"agent_id": agent})
+    if resp.status_code != 200:
+        _fail(resp)
+    funding = resp.json()
+    if as_json:
+        typer.echo(json.dumps(funding, indent=2))
+        return
+    source = funding.get("source")
+    if source == "own":
+        typer.echo(f"Your own mandate {funding.get('mandate_id')} pays for your runs of {agent}.")
+    elif source == "shared":
+        typer.echo(f"{funding.get('payer_name') or 'The agent owner'}'s shared budget pays for your runs of {agent}.")
+    else:
+        typer.echo(f"No budget for your runs of {agent}. Create your own in Spending or ask the agent owner to share.")
+    if funding.get("notice"):
+        typer.echo(funding["notice"])
 
 
 def _next_page_command(next_cursor: str, params: dict) -> str:

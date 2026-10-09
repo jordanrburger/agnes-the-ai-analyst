@@ -204,6 +204,25 @@ class TestPhoneNumbersSmoke:
         assert listed.status_code == (501 if seeded_app_both["backend"] == "duckdb" else 200)
 
 
+class TestPreferredLanguageSmoke:
+    COVERED_ROUTES = {
+        "GET /api/me/preferences/language",
+        "PUT /api/me/preferences/language",
+    }
+
+    def test_round_trip(self, seeded_app_both):
+        c, h = seeded_app_both["client"], _analyst_headers(seeded_app_both)
+        read = c.get("/api/me/preferences/language", headers=h)
+        write = c.put("/api/me/preferences/language", json={"language": "cs"}, headers=h)
+        if seeded_app_both["backend"] == "duckdb":
+            assert (read.status_code, write.status_code) == (501, 501)
+            return
+        assert read.json() == {"language": None}
+        assert write.status_code == 200 and write.json() == {"language": "cs"}
+        assert c.get("/api/me/preferences/language", headers=h).json() == {"language": "cs"}
+        assert c.put("/api/me/preferences/language", json={"language": "xx"}, headers=h).status_code == 422
+
+
 class TestPhonePinSmoke:
     COVERED_ROUTES = {
         "GET /api/me/phone-pin",
@@ -4165,7 +4184,14 @@ class TestWalletPurchases:
         "POST /api/v1/wallet/purchases",
         "GET /api/v1/wallet/status",
         "GET /api/v1/wallet/services",
+        "GET /api/v1/wallet/funding",
     }
+
+    def test_funding_of_an_unrunnable_agent_is_not_found(self, seeded_app_both):
+        c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
+        r = c.get("/api/v1/wallet/funding", headers=h, params={"agent_id": "no-such-agent"})
+        assert r.status_code == 404
+        assert r.json() == {"error": "agent_not_found"}
 
     def test_agent_session_required_or_typed_501(self, seeded_app_both):
         from app.auth.jwt import create_access_token
