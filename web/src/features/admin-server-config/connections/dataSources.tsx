@@ -3,9 +3,11 @@ import type { ConnectionTone } from '../../../patterns/ConnectionCard'
 import { SettingsConfirmationRequired } from '../../../patterns/settingsParts'
 import {
   DATASOURCE_SECRETS_QUERY_KEY,
+  SOURCE_CONNECTIONS_QUERY_KEY,
   type DatasourceSecrets,
   type ServerConfigApi,
   type SettingsResponse,
+  type SourceConnection,
 } from '../api'
 import { Loading, text, TrackedConnectionCard, valueOf, type ConnectionModule } from './shared'
 
@@ -179,6 +181,56 @@ function SourceConnection({
   )
 }
 
+function ManagedSourceConnection({
+  spec,
+  connections,
+  client,
+  main,
+}: {
+  spec: SourceSpec
+  connections: SourceConnection[]
+  client: ServerConfigApi
+  main: boolean
+}) {
+  const primary = connections.find((c) => c.is_default) ?? connections[0]
+  const addressOf = (c: SourceConnection) =>
+    text(c.config?.[spec.where.path[1]] as never) || 'No address'
+  const keyOf = (c: SourceConnection) =>
+    c.has_secret || c.token_env
+      ? 'key set'
+      : spec.optionalKey
+        ? "server's Google identity"
+        : 'no key'
+  return (
+    <TrackedConnectionCard
+      id={`card-source-${spec.id}`}
+      ready
+      config={JSON.stringify(
+        connections.map((c) => [c.id, addressOf(c), keyOf(c), !!c.is_default]),
+      )}
+      title={main ? `${spec.title} (main data source)` : spec.title}
+      about={spec.about}
+      status={{ tone: 'off', text: 'Not tested' }}
+      facts={connections.map((c) => ({
+        label: connections.length > 1 && c === primary ? `${c.name} (used by default)` : c.name,
+        value: `${addressOf(c)} · ${keyOf(c)}`,
+      }))}
+      note={
+        <p>
+          Change the {spec.where.label.toLowerCase()} or key, or add another {spec.title}{' '}
+          connection, on the <a href="/admin/data-sources">Data sources page</a>.
+        </p>
+      }
+      test={{
+        run:
+          spec.id === 'keboola' && primary
+            ? () => client.testSourceConnection(primary.id, spec.title)
+            : client.testBigQuery,
+      }}
+    />
+  )
+}
+
 function DataSourceConnections({
   data,
   client,
@@ -190,7 +242,13 @@ function DataSourceConnections({
     queryKey: DATASOURCE_SECRETS_QUERY_KEY,
     queryFn: client.datasourceSecrets,
   })
+  const connections = useQuery({
+    queryKey: SOURCE_CONNECTIONS_QUERY_KEY,
+    queryFn: client.sourceConnections,
+  })
   if (!secrets.data) return <Loading failed={secrets.isError} what="the data source keys" />
+  if (!connections.data)
+    return <Loading failed={connections.isError} what="the data source connections" />
   const chosen = text(valueOf(data, 'data_source.type'))
   const main = SOURCES.find((s) => s.id === chosen)
   const ordered = main ? [main, ...SOURCES.filter((s) => s !== main)] : SOURCES
@@ -202,16 +260,27 @@ function DataSourceConnections({
           above.
         </p>
       )}
-      {ordered.map((s) => (
-        <SourceConnection
-          key={s.id}
-          spec={s}
-          data={data}
-          secrets={secrets.data}
-          client={client}
-          main={s === main}
-        />
-      ))}
+      {ordered.map((s) => {
+        const rows = connections.data.filter((c) => c.source_type === s.id)
+        return rows.length ? (
+          <ManagedSourceConnection
+            key={s.id}
+            spec={s}
+            connections={rows}
+            client={client}
+            main={s === main}
+          />
+        ) : (
+          <SourceConnection
+            key={s.id}
+            spec={s}
+            data={data}
+            secrets={secrets.data}
+            client={client}
+            main={s === main}
+          />
+        )
+      })}
       <p className="settings__hint connection">
         Keys for Snowflake, Databricks and Google Workspace are on the{' '}
         <a href="/admin/datasource-credentials">data source credentials page</a>.

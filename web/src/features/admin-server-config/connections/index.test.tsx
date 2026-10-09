@@ -94,6 +94,7 @@ function client(over: Partial<ServerConfigApi> = {}): ServerConfigApi {
     chatReadiness: vi.fn().mockResolvedValue(readiness()),
     overview: vi.fn().mockResolvedValue(OVERVIEW),
     datasourceSecrets: vi.fn().mockResolvedValue(NO_SECRETS),
+    sourceConnections: vi.fn().mockResolvedValue([]),
     connectionTests: vi.fn().mockResolvedValue({ results: {} }),
     recordConnectionTest: vi.fn().mockResolvedValue(undefined),
     testKeboola: vi.fn(),
@@ -294,6 +295,42 @@ describe('AreaConnections', () => {
     await userEvent.click(within(keboola).getByRole('button', { name: 'Test connection' }))
     expect(await screen.findByText(/can see 3 buckets/)).toBeInTheDocument()
     expect(within(keboola).getByText('Working')).toBeInTheDocument()
+  })
+
+  it('shows the real connection and tests it, sending edits to the Data sources page', async () => {
+    const testSourceConnection = vi
+      .fn()
+      .mockResolvedValue({ ok: true, text: 'Agnes reached Keboola (project Sales).' })
+    const c = client({
+      testSourceConnection,
+      sourceConnections: vi.fn().mockResolvedValue([
+        {
+          id: 'conn-1',
+          name: 'Sales project',
+          source_type: 'keboola',
+          is_default: true,
+          config: { stack_url: 'https://connection.example.com' },
+          has_secret: true,
+        },
+      ]),
+    })
+    renderIn(
+      <AreaConnections api={{} as never} data={settings('keboola')} area="data" client={c} />,
+    )
+    expect(await screen.findByText('Keboola (main data source)')).toBeInTheDocument()
+    const keboola = document.getElementById('card-source-keboola') as HTMLElement
+    await userEvent.click(within(keboola).getByRole('button', { name: /set up|open|manage/i }))
+    expect(
+      within(keboola).getByText('https://connection.example.com · key set'),
+    ).toBeInTheDocument()
+    expect(within(keboola).getByRole('link', { name: 'Data sources page' })).toHaveAttribute(
+      'href',
+      '/admin/data-sources',
+    )
+    expect(within(keboola).queryByText('Keboola address')).not.toBeInTheDocument()
+    await userEvent.click(within(keboola).getByRole('button', { name: 'Test connection' }))
+    expect(await screen.findByText(/project Sales/)).toBeInTheDocument()
+    expect(testSourceConnection).toHaveBeenCalledWith('conn-1', 'Keboola')
   })
 
   it('says when no main source is chosen yet', async () => {

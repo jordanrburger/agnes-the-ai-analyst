@@ -180,6 +180,18 @@ def test_a_chosen_but_unconnected_source_needs_attention(seeded_app, quiet, monk
     assert "data_not_connected" not in _attention(_overview(seeded_app))
 
 
+def test_a_source_connected_on_the_data_sources_page_counts_as_connected(seeded_app, quiet, monkeypatch):
+    real = __import__("app.instance_config", fromlist=["get_value"]).get_value
+
+    def chosen(*path, default=None):
+        return "keboola" if path == ("data_source", "type") else real(*path, default=default)
+
+    monkeypatch.setattr("app.instance_config.get_value", chosen)
+    monkeypatch.setattr("app.web.router._keboola_credentialed", lambda: False)
+    monkeypatch.setattr("app.api.server_config_overview._has_connection", lambda source_type: source_type == "keboola")
+    assert "data_not_connected" not in _attention(_overview(seeded_app))
+
+
 def test_slack_connected_shows_in_integrations(seeded_app, quiet, monkeypatch):
     monkeypatch.setattr("app.api.server_config_overview._slack_connected", lambda: True)
     assert _overview(seeded_app)["areas"]["integrations"] == {"status": "ok", "summary": "Slack connected"}

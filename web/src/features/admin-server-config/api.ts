@@ -21,6 +21,18 @@ export type ConnectionTests = components['schemas']['ConnectionTestsResponse']
 export const CONNECTION_TESTS_QUERY_KEY = ['server-config', 'connection-tests'] as const
 
 export const CHAT_READINESS_QUERY_KEY = ['server-config', 'chat-readiness'] as const
+export const SOURCE_CONNECTIONS_QUERY_KEY = ['server-config', 'source-connections'] as const
+
+/** A named data source connection from the Data sources page. */
+export interface SourceConnection {
+  id: string
+  name: string
+  source_type: string
+  is_default?: boolean
+  config?: Record<string, unknown> | null
+  token_env?: string | null
+  has_secret?: boolean
+}
 export const DATASOURCE_SECRETS_QUERY_KEY = ['server-config', 'datasource-secrets'] as const
 
 export const SETTINGS_QUERY_KEY = ['server-config', 'settings'] as const
@@ -236,6 +248,28 @@ export function serverConfigApi(api: ApiClient) {
         }
       } catch (err) {
         return { ok: false, text: testFailure(err, 'Keboola') }
+      }
+    },
+    sourceConnections: async (): Promise<SourceConnection[]> =>
+      (await unwrap(api.GET('/api/admin/source-connections'))) as SourceConnection[],
+    testSourceConnection: async (
+      id: string,
+      service: string,
+    ): Promise<{ ok: boolean; text: string }> => {
+      try {
+        const r = (await unwrap(
+          api.POST('/api/admin/source-connections/{connection_id}/test', {
+            params: { path: { connection_id: id } },
+          }),
+        )) as { ok?: boolean; project_name?: string; error?: string; detail?: string }
+        if (r.ok)
+          return {
+            ok: true,
+            text: `Agnes reached ${service}${r.project_name ? ` (project ${r.project_name})` : ''}.`,
+          }
+        return { ok: false, text: r.error || r.detail || `Agnes couldn't reach ${service}.` }
+      } catch (err) {
+        return { ok: false, text: testFailure(err, service) }
       }
     },
     testBigQuery: async (): Promise<{ ok: boolean; text: string }> => {

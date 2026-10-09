@@ -356,14 +356,23 @@ def _data_sources() -> list[str]:
     from app.web.router import _bigquery_credentialed, _keboola_credentialed
 
     out: list[str] = []
-    for name, probe in (("Keboola", _keboola_credentialed), ("BigQuery", _bigquery_credentialed)):
+    for name, source_type, probe in (
+        ("Keboola", "keboola", _keboola_credentialed),
+        ("BigQuery", "bigquery", _bigquery_credentialed),
+    ):
         try:
-            connected = bool(probe())
+            connected = _has_connection(source_type) or bool(probe())
         except Exception:  # noqa: BLE001 - presence probe
             connected = False
         if connected:
             out.append(name)
     return out
+
+
+def _has_connection(source_type: str) -> bool:
+    from src.repositories import source_connections_repo
+
+    return bool(source_connections_repo().list(source_type=source_type))
 
 
 def _ai_key_saved() -> bool:
