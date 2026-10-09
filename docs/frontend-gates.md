@@ -344,40 +344,42 @@ changes the page's **height** — a table that grows while the run is in
 progress, say — no mask can stabilise it, and the honest answer is `skip`
 with the reason written out.
 
-67 of the 98 manifest entries carry the full gate today (one of them
-templated: `/admin/data-packages/{package_id}`, which, like every page not
-yet flipped, runs the pixel selftest and the axe audit; the structure gate and
-the `/_legacy` comparison start when its `spa-routes.json` entry flips); `/documentation/api`
-carries the axe audit alone (`skipParity`), and the remaining 30 render
-nothing to compare. Those 31 fall into six kinds, and each entry says which
-it is. The counts drift as pages are added and skips are repaired, so recount
-from the manifest rather than trusting the numbers here:
+Most manifest entries carry the full gate. A templated entry such as
+`/admin/data-packages/{package_id}` is gated through its seed; like every
+page not yet flipped, it runs the pixel selftest and the axe audit, and the
+structure gate and the `/_legacy` comparison start when its `spa-routes.json`
+entry flips. `/documentation/api` carries the axe audit alone (`skipParity`),
+and every entry with a `skip` says why it renders nothing to compare. The
+totals move as pages are added and skips are repaired, so this page does not
+state them; count them from the manifest:
 
 ```bash
 python3 -c "import json;p=json.load(open('web/gates/pages.json'))['pages'];print(len(p),'entries',sum(1 for x in p if not x.get('skip') and not x.get('skipParity')),'fully gated',sum(1 for x in p if x.get('skip')),'skipped')"
 ```
 
-- **redirects and aliases with no page of their own** (18) — `/`,
+The kinds of exception, each with an example:
+
+- **redirects and aliases with no page of their own** — `/`,
   `/dashboard`, and the permanent aliases like `/admin/groups` →
   `/admin/access` or `/stack` → `/library`. The target is gated under its
   own path; gating the alias would audit that target twice under a name it
   does not have.
-- **inverted by dev mode** (2) — `/login` and `/first-time-setup` render
+- **inverted by dev mode** — `/login` and `/first-time-setup` render
   only for a visitor who is *not* signed in, and `LOCAL_DEV_MODE=1` seeds
   an admin session, which is the same thing that makes every other page
   renderable. `/login/email` and `/login/password` do render and are gated.
-- **off behind a switch the gate server does not set** (6) — the two
+- **off behind a switch the gate server does not set** — the two
   `_debug` routes (`DEBUG=1`), `/admin/linked-apps` (`data_apps.enabled`),
   and the three `/artifacts*` routes, whose startup guard wants Postgres
   app-state plus a reader host and an object-store bucket.
-- **Postgres-only under the A3 ratchet** (2) — `/me/issues` and
+- **Postgres-only under the A3 ratchet** — `/me/issues` and
   `/admin/issues` redirect home on the DuckDB-backed gate server.
   Unblocked by pointing `serve.sh` at Postgres.
-- **self-referential** (1) — `/admin/activity` is the audit log of the
+- **self-referential** — `/admin/activity` is the audit log of the
   instance's own activity, and every page view the gates make is audited,
   so the table gains rows between the two renders and the capture changes
   height. No mask stabilises that; only a frozen audit store would.
-- **not photographable** (1) — `/documentation/api` renders correctly but
+- **not photographable** — `/documentation/api` renders correctly but
   is ~120,000 px tall, and Chromium drops a raster tile from `fullPage` at
   a different place on each run. That is a capture artifact rather than a
   live element, so no mask reaches it. Only the pixel comparison is waived
