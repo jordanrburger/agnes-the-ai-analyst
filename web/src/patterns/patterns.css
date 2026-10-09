@@ -1340,6 +1340,36 @@ tr.is-expired,
   color: var(--ds-text-muted);
 }
 
+.rd-later {
+  margin: 8px 22px 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--ds-text-muted);
+}
+
+.rd-later[data-flat] {
+  margin: 0;
+}
+
+.rd-notice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 10px 22px;
+  font-size: 13px;
+  line-height: 1.4;
+  background: var(--ds-accent-success-bg);
+  border-bottom: 1px solid var(--ds-border-light);
+}
+
+.rd-notice svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  color: var(--ds-accent-success-ink, currentColor);
+}
+
 .rd-by {
   font-size: 12.5px;
   line-height: 1.5;

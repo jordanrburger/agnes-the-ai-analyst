@@ -28,11 +28,17 @@
   "HubSpot · update deal stage") and, for open-ended requests, the scope. Below
   it, what's new for the group, grouped by type (Connections, Data,
   Collections, Memory, Skills) with logos and kind marks, risky items first; a
-  package's "16 tables" opens the full list on hover or tap. A request where
-  nothing changes shows one "Nothing changes for <Group>" box; a request whose
+  package's "16 tables" opens the full list on hover or tap. A request that
+  adds nothing new shows one "<Group> gets the agent" box ("nothing attached
+  yet" or "no new data or connections"); a request whose
   owner is deactivated is Blocked, with Decline as the only action. Approving
   asks for confirmation with the same summary, and a High request also asks
-  you to type "everyone" or the group's name. Opening a review writes
+  you to type "everyone" or the group's name. Both say that approval also
+  covers changes the owner makes to the agent later. The Decline dialog opens
+  with the reason field focused and Ctrl/Cmd+Enter submits it. A group's people
+  count says "2 people besides Dana", since the owner isn't counted. After a
+  decision the drawer moves to the agent's next request and says what happened
+  in a strip at its top instead of a toast over the buttons. Opening a review writes
   `#request-<id>` into the URL so it can be shared.
 - **Slack and Google BigQuery logos in the MCP catalog,** with a Google
   BigQuery catalog entry (`https://bigquery.googleapis.com/mcp`) next to the

@@ -91,8 +91,8 @@ function columns(now: number, onOpen: (item: ShareRequest) => void): Column<Shar
       id: 'who',
       header: 'Shared with',
       col: { width: '21%' },
-      cell: ({ request }) => {
-        const people = peopleCount(request)
+      cell: ({ request, row }) => {
+        const people = peopleCount(request, row.owner_name)
         return people ? (
           <div className="tw:min-w-0">
             <div className="rq-ppl">{people}</div>

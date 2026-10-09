@@ -8,6 +8,7 @@ import {
   confirmWord,
   itemMeta,
   listNames,
+  lowHeadline,
   lowSentence,
   memberView,
   summaryLines,
@@ -115,7 +116,7 @@ describe('summaryLines', () => {
     })
     const lines = summaryLines(req(), p)
     expect(texts(lines)).toEqual([
-      'who: 3 people in Sales Ops, and anyone added later',
+      'who: 3 people besides Dana in Sales Ops, and anyone added later',
       'login: Keboola runs as Dana. Sales Ops can do there what Dana can.',
       'change: Nothing. Everything is read-only.',
     ])
@@ -203,7 +204,9 @@ describe('summaryLines', () => {
 
   it('without the preview, falls back to what the list row knows', () => {
     const lines = summaryLines(req(), undefined)
-    expect(texts(lines)).toEqual(['who: 3 people in Sales Ops, and anyone added later'])
+    expect(texts(lines)).toEqual([
+      'who: 3 people besides Dana in Sales Ops, and anyone added later',
+    ])
     const open = summaryLines(
       req(false, {
         reach: { tables_mode: 'all', connections_mode: 'all' },
@@ -232,14 +235,25 @@ describe('summaryLines', () => {
   })
 })
 
+describe('lowHeadline', () => {
+  it('says the group gets the agent, and whether anything is attached', () => {
+    const empty = summary({ new_access: { ...summary().new_access, total_count: 0, new_count: 0 } })
+    expect(lowHeadline(empty, 'Sales')).toBe('Sales gets the agent · nothing attached yet')
+    const attached = summary({
+      new_access: { ...summary().new_access, total_count: 2, new_count: 0 },
+    })
+    expect(lowHeadline(attached, 'Sales')).toBe('Sales gets the agent · no new data or connections')
+  })
+})
+
 describe('lowSentence', () => {
   it('says what they already have, under whose logins, and what cannot be checked', () => {
     const s = summary({
       who: { people: 4, group_name: 'Deal Desk', is_everyone: false },
       new_access: { ...summary().new_access, new_count: 0, has_count: 6, total_count: 6 },
     })
-    expect(lowSentence(s)).toBe(
-      '4 people. They already have all 6 things it uses, under their own logins. Read-only. 1 memory area can’t be checked.',
+    expect(lowSentence(s, 'Dana')).toBe(
+      '4 people besides Dana. They already have all 6 things it uses, under their own logins. Read-only. 1 memory area can’t be checked.',
     )
   })
 

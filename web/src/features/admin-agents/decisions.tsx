@@ -4,7 +4,7 @@ import { useId, useRef, useState, type ReactNode } from 'react'
 import { ApiError } from '../../api/errors'
 import type { ToastKind } from '../../components/Toaster'
 import { ConfirmAction } from '../../patterns'
-import { ApprovalLines } from '../agent-sharing/ApprovalLines'
+import { ApprovalLines, ApprovalScope } from '../agent-sharing/ApprovalLines'
 import { confirmWord, summaryLines } from '../agent-sharing/reviewModel'
 import { firstName, groupLabel, ownerLabel, type PendingActions } from './PendingBlock'
 import type { adminAgentsApi } from './api'
@@ -24,6 +24,9 @@ interface Deps {
   queryClient: QueryClient
   queryKey: readonly unknown[]
   toast: (text: string, kind?: ToastKind) => void
+  /** True when the screen itself shows the outcome (the review drawer's strip), so the
+      success toast would only repeat it and cover the drawer's buttons. */
+  quietSuccess?: () => boolean
   /** After a request was approved or declined (not on a failed save). */
   onDecided?: (requestId: string, decision: ShareDecision) => void
 }
@@ -60,7 +63,14 @@ export function approveCopy(
     the mutation and its toasts. Returns the handlers for the request blocks and
     the dialogs to render (inside the side panel when one is open, so they
     stack above it). */
-export function useShareDecisions({ client, queryClient, queryKey, toast, onDecided }: Deps) {
+export function useShareDecisions({
+  client,
+  queryClient,
+  queryKey,
+  toast,
+  quietSuccess,
+  onDecided,
+}: Deps) {
   const reasonId = useId()
   const confirmId = useId()
   const [step, setStep] = useState<Step | null>(null)
@@ -79,16 +89,18 @@ export function useShareDecisions({ client, queryClient, queryKey, toast, onDeci
     onSuccess: (_result, { row, request, decision, note }) => {
       const owner = firstName(row.owner_name)
       const who = row.owner_name ? owner : 'The owner'
-      if (decision === 'approve') {
-        const group = request.is_everyone ? 'Everyone' : request.group
-        toast(`${group} can now use “${row.name}”. ${who} gets a notification.`, 'success')
-      } else {
-        toast(
-          note
-            ? `Declined. ${who} gets a notification with your reason.`
-            : `Declined. ${who} gets a notification.`,
-          'success',
-        )
+      if (!quietSuccess?.()) {
+        if (decision === 'approve') {
+          const group = request.is_everyone ? 'Everyone' : request.group
+          toast(`${group} can now use “${row.name}”. ${who} gets a notification.`, 'success')
+        } else {
+          toast(
+            note
+              ? `Declined. ${who} gets a notification with your reason.`
+              : `Declined. ${who} gets a notification.`,
+            'success',
+          )
+        }
       }
       close()
       onDecided?.(request.request_id, decision)
@@ -154,12 +166,14 @@ export function useShareDecisions({ client, queryClient, queryKey, toast, onDeci
         confirmLabel={copy.confirmLabel}
         tone="primary"
         confirmDisabled={!confirmed}
+        initialFocusId={copy.word !== null ? confirmId : undefined}
         busy={busy}
         onCancel={close}
         onConfirm={() => run(step.row, step.request, 'approve')}
       >
         <div className="tw:flex tw:flex-col tw:gap-3">
           <ApprovalLines lines={copy.lines} flat />
+          <ApprovalScope owner={firstName(step.row.owner_name)} flat />
           {copy.word !== null && (
             <div className="tw:flex tw:flex-col tw:gap-2">
               <Label htmlFor={confirmId}>
@@ -178,11 +192,20 @@ export function useShareDecisions({ client, queryClient, queryKey, toast, onDeci
         open
         title={`Decline sharing “${step.row.name}” with ${target}?`}
         confirmLabel="Decline"
+        initialFocusId={reasonId}
         busy={busy}
         onCancel={close}
         onConfirm={() => run(step.row, step.request, 'reject', reason)}
       >
-        <div className="tw:flex tw:flex-col tw:gap-2">
+        <div
+          className="tw:flex tw:flex-col tw:gap-2"
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+              e.preventDefault()
+              if (!busy) run(step.row, step.request, 'reject', reason)
+            }
+          }}
+        >
           <Label htmlFor={reasonId}>
             Reason (optional) — {ownerLabel(step.row)} sees it next to the group
           </Label>
