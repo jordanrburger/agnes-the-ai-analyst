@@ -1969,6 +1969,12 @@ CATALOG: dict[str, AuditEvent] = {
         "reads data with) was changed by its owner or an Admin; params carry "
         "from/to and whether the container was redeployed.",
     ),
+    "data_app.broad_share_risk_on_policy": AuditEvent(
+        "data_app.broad_share_risk_on_policy",
+        "mutation",
+        "An admin set or changed a table access policy while a shared data app in owner data identity "
+        "declares a package containing that table; params carry the table id, package ids and group ids.",
+    ),
     "data_app.set_data_package_ids": AuditEvent(
         "data_app.set_data_package_ids",
         "mutation",

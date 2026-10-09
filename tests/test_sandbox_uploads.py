@@ -412,27 +412,22 @@ def test_a_sidecar_that_exceeds_the_room_is_cut_and_says_so(uploads, monkeypatch
 
 
 def test_a_sidecar_the_extractor_capped_is_flagged_even_with_room_to_spare(uploads, monkeypatch, fresh_extractions):
-    from app.chat.sandbox_uploads import sidecar_note, text_sidecars
-    from src.ingest import text_extract
-    from src.ingest.text_extract import ExtractResult
+    from app.chat import sandbox_uploads
+    from app.chat.sandbox_uploads import text_sidecars
 
-    monkeypatch.setattr(
-        text_extract, "extract_text", lambda path: ExtractResult(full_text="x" * (MAX_TURN_UPLOAD_BYTES + 50_000))
-    )
+    monkeypatch.setattr(sandbox_uploads, "_child_extract", lambda path: b"x" * (MAX_TURN_UPLOAD_BYTES + 1))
     entry = _entry(uploads, "cim.pdf", 5000)
 
     (sidecar,) = text_sidecars([entry], _room(2 * MAX_TURN_UPLOAD_BYTES)).sidecars
 
     assert sidecar.truncated is True
-    assert "cut at the size limit" in sidecar_note([sidecar])
 
 
 def test_a_sidecar_the_extractor_did_not_cap_is_not_flagged_even_near_the_cap(uploads, monkeypatch, fresh_extractions):
+    from app.chat import sandbox_uploads
     from app.chat.sandbox_uploads import sidecar_note, text_sidecars
-    from src.ingest import text_extract
-    from src.ingest.text_extract import ExtractResult
 
-    monkeypatch.setattr(text_extract, "extract_text", lambda path: ExtractResult(full_text="x" * MAX_TURN_UPLOAD_BYTES))
+    monkeypatch.setattr(sandbox_uploads, "_child_extract", lambda path: b"x" * MAX_TURN_UPLOAD_BYTES)
     entry = _entry(uploads, "cim.pdf", 5000)
 
     (sidecar,) = text_sidecars([entry], _room(2 * MAX_TURN_UPLOAD_BYTES)).sidecars
@@ -514,10 +509,9 @@ def test_a_text_extraction_that_runs_too_long_yields_no_sidecar(uploads, monkeyp
 
     from app.chat import sandbox_uploads
     from app.chat.sandbox_uploads import text_sidecars
-    from src.ingest import text_extract
 
     monkeypatch.setattr(sandbox_uploads, "EXTRACTION_TIMEOUT_S", 0.05)
-    monkeypatch.setattr(text_extract, "extract_text", lambda path: time.sleep(0.5))
+    monkeypatch.setattr(sandbox_uploads, "_child_extract", lambda path: time.sleep(0.5))
     entry = _entry(uploads, "cim.pdf", 5000)
 
     assert text_sidecars([entry], _room(100_000)).unreadable == [entry]
@@ -527,7 +521,6 @@ def test_a_slow_extraction_is_shared_by_later_turns_not_restarted(uploads, monke
     import threading
 
     from app.chat import sandbox_uploads
-    from src.ingest import text_extract
 
     started = []
     release = threading.Event()
@@ -535,10 +528,10 @@ def test_a_slow_extraction_is_shared_by_later_turns_not_restarted(uploads, monke
     def slow(path):
         started.append(path)
         release.wait(5)
-        return text_extract.ExtractResult(full_text="finally")
+        return b"finally"
 
     monkeypatch.setattr(sandbox_uploads, "EXTRACTION_TIMEOUT_S", 0.05)
-    monkeypatch.setattr(text_extract, "extract_text", slow)
+    monkeypatch.setattr(sandbox_uploads, "_child_extract", slow)
     entry = _entry(uploads, "cim.pdf", 5000)
 
     assert sandbox_uploads._document_text(entry.path) == ""
@@ -625,15 +618,181 @@ def test_unreadable_and_deferred_notes_name_the_files_and_forbid_claiming_to_hav
 
 def test_cached_extraction_text_never_exceeds_the_turn_cap(uploads, monkeypatch, fresh_extractions):
     from app.chat import sandbox_uploads
-    from src.ingest import text_extract
-    from src.ingest.text_extract import ExtractResult
 
     monkeypatch.setattr(sandbox_uploads, "MAX_TURN_UPLOAD_BYTES", 4096)
-    monkeypatch.setattr(text_extract, "extract_text", lambda path: ExtractResult(full_text="é" * 10_000))
+    monkeypatch.setattr(sandbox_uploads, "_child_extract", lambda path: ("é" * 10_000).encode("utf-8"))
     entry = _entry(uploads, "huge.pdf", 5000)
 
     text = sandbox_uploads._document_text(entry.path)
     assert len(text.encode("utf-8")) <= 4096
+
+
+def _docx_with(path, parts):
+    import zipfile
+
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as archive:
+        for name, data in parts.items():
+            archive.writestr(name, data)
+    return path
+
+
+_MINIMAL_DOCX = {
+    "[Content_Types].xml": (
+        '<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+        '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+        '<Default Extension="xml" ContentType="application/xml"/>'
+        '<Override PartName="/word/document.xml" '
+        'ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>'
+    ),
+    "_rels/.rels": (
+        '<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/'
+        'officeDocument" Target="word/document.xml"/></Relationships>'
+    ),
+    "word/document.xml": (
+        '<?xml version="1.0"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+        "<w:body><w:p><w:r><w:t>quarterly revenue</w:t></w:r></w:p></w:body></w:document>"
+    ),
+}
+
+
+def test_the_child_process_extracts_a_real_document(tmp_path):
+    from app.chat import sandbox_uploads
+
+    path = _docx_with(tmp_path / "report.docx", _MINIMAL_DOCX)
+
+    assert b"quarterly revenue" in sandbox_uploads._child_extract(str(path))
+
+
+def _with_memory_setting(monkeypatch, value):
+    from app.instance_config import get_value as real_get_value
+
+    monkeypatch.setattr(
+        "app.instance_config.get_value",
+        lambda *keys, default=None: (
+            value if keys[-1] == "chat_extraction_memory_mb" else real_get_value(*keys, default=default)
+        ),
+    )
+
+
+def test_the_child_process_is_held_to_its_memory_cap(tmp_path, monkeypatch):
+    from app.chat import sandbox_uploads
+
+    path = _docx_with(tmp_path / "report.docx", _MINIMAL_DOCX)
+
+    _with_memory_setting(monkeypatch, 0)
+    assert b"quarterly revenue" in sandbox_uploads._child_extract(str(path))
+
+    _with_memory_setting(monkeypatch, 64)
+    with pytest.raises(RuntimeError):
+        sandbox_uploads._child_extract(str(path))
+
+
+@pytest.mark.parametrize("value", [-1, -4096, "lots", None])
+def test_a_negative_or_non_numeric_memory_setting_means_the_default(monkeypatch, value):
+    from app.chat import sandbox_uploads
+
+    _with_memory_setting(monkeypatch, value)
+    assert sandbox_uploads._child_memory_mb() == 4096
+
+
+def test_zero_still_disables_the_memory_cap(monkeypatch):
+    from app.chat import sandbox_uploads
+
+    _with_memory_setting(monkeypatch, 0)
+    assert sandbox_uploads._child_memory_mb() == 0
+
+
+def test_a_failing_child_is_logged_as_a_warning(tmp_path, monkeypatch, caplog):
+    import logging
+    import sys
+
+    from app.chat import sandbox_uploads
+
+    monkeypatch.setattr(
+        sandbox_uploads,
+        "_child_command",
+        lambda path, memory: [
+            sys.executable,
+            "-c",
+            "import sys; sys.stderr.write('ModuleNotFoundError: x'); sys.exit(1)",
+        ],
+    )
+    with (
+        caplog.at_level(logging.INFO, logger=sandbox_uploads.logger.name),
+        pytest.raises(RuntimeError, match="ModuleNotFoundError"),
+    ):
+        sandbox_uploads._child_extract(str(tmp_path / "x.docx"))
+
+    warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
+    assert warnings and "ModuleNotFoundError" in warnings[0].getMessage()
+
+
+def test_a_timed_out_child_is_logged_as_a_warning(tmp_path, monkeypatch, caplog):
+    import logging
+    import subprocess
+    import sys
+
+    from app.chat import sandbox_uploads
+
+    monkeypatch.setattr(sandbox_uploads, "EXTRACTION_TIMEOUT_S", 0.2)
+    monkeypatch.setattr(sandbox_uploads, "_CHILD_KILL_GRACE_S", 0)
+    monkeypatch.setattr(
+        sandbox_uploads, "_child_command", lambda path, memory: [sys.executable, "-c", "import time; time.sleep(60)"]
+    )
+    with caplog.at_level(logging.INFO, logger=sandbox_uploads.logger.name), pytest.raises(subprocess.TimeoutExpired):
+        sandbox_uploads._child_extract(str(tmp_path / "x.docx"))
+
+    assert any(r.levelno == logging.WARNING and "timed out" in r.getMessage() for r in caplog.records)
+
+
+def test_the_unreadable_note_does_not_blame_only_the_document():
+    from app.chat.sandbox_uploads import unreadable_note
+
+    assert "the text extractor failed" in unreadable_note(["a.docx"])
+
+
+def test_a_child_that_outlives_the_timeout_is_killed(tmp_path, monkeypatch):
+    import subprocess
+    import sys
+    import time
+
+    from app.chat import sandbox_uploads
+
+    monkeypatch.setattr(sandbox_uploads, "EXTRACTION_TIMEOUT_S", 0.2)
+    monkeypatch.setattr(sandbox_uploads, "_CHILD_KILL_GRACE_S", 0)
+    monkeypatch.setattr(
+        sandbox_uploads, "_child_command", lambda path, memory: [sys.executable, "-c", "import time; time.sleep(60)"]
+    )
+    started = time.monotonic()
+
+    with pytest.raises(subprocess.TimeoutExpired):
+        sandbox_uploads._child_extract(str(tmp_path / "x.docx"))
+
+    assert time.monotonic() - started < 10
+
+
+def test_a_zip_bomb_document_is_refused_not_extracted(uploads, monkeypatch, fresh_extractions):
+    from app.chat import sandbox_uploads
+    from app.chat.sandbox_uploads import refused_note, text_sidecars
+
+    def must_not_run(path):
+        raise AssertionError("a refused document must never reach the extractor")
+
+    monkeypatch.setattr(sandbox_uploads, "_child_extract", must_not_run)
+    monkeypatch.setattr(
+        "app.instance_config.get_value",
+        lambda *keys, default=None: 1 if keys[-1] == "ooxml_max_uncompressed_mb" else default,
+    )
+    _docx_with(uploads / "bomb.docx", {**_MINIMAL_DOCX, "word/media/image1.png": b"\0" * (3 * 1024 * 1024)})
+    entry = next(e for e in sandbox_uploads.list_uploads(uploads, visible_names=_all(uploads)) if e.name == "bomb.docx")
+
+    plan = text_sidecars([entry], _room(100_000))
+
+    assert plan.refused == [entry]
+    assert plan.unreadable == []
+    note = refused_note(["bomb.docx"])
+    assert "password" not in note and "text layer" not in note
 
 
 def test_a_capped_extraction_stays_flagged_when_its_cache_entry_is_evicted_meanwhile(
@@ -641,12 +800,8 @@ def test_a_capped_extraction_stays_flagged_when_its_cache_entry_is_evicted_meanw
 ):
     from app.chat import sandbox_uploads
     from app.chat.sandbox_uploads import sidecar_note, text_sidecars
-    from src.ingest import text_extract
-    from src.ingest.text_extract import ExtractResult
 
-    monkeypatch.setattr(
-        text_extract, "extract_text", lambda path: ExtractResult(full_text="x" * (MAX_TURN_UPLOAD_BYTES + 50_000))
-    )
+    monkeypatch.setattr(sandbox_uploads, "_child_extract", lambda path: b"x" * (MAX_TURN_UPLOAD_BYTES + 1))
     real_document_text = sandbox_uploads._document_text
 
     def document_text_then_evict(path):

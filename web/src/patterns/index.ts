@@ -74,6 +74,7 @@ export { KindGlyph, type KindGlyphProps } from './KindGlyph'
 export { KindTile, type KindTileProps } from './KindTile'
 export { ListSearch, LongList, type ListSearchProps, type LongListProps } from './LongList'
 export { LogoOrMonogram, type LogoOrMonogramProps } from './LogoOrMonogram'
+export { ChoiceList, type ChoiceListItem, type ChoiceListProps } from './ChoiceList'
 export { Note, type NoteProps } from './Note'
 export { OverflowMenu, type OverflowMenuItem, type OverflowMenuProps } from './OverflowMenu'
 export {

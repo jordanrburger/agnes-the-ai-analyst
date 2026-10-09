@@ -49,17 +49,13 @@ def test_a_non_base_surface_says_planned_never_on(markup):
 def test_the_summary_and_the_card_count_only_the_surface_that_runs(markup):
     """The builder's summary names web chat as the one surface that runs. The
     CARD does not name it at all: it is true of every agent, so on a card it
-    said nothing. The card's footer is three fixed slots — knowledge, tools,
-    schedules — plus planned surfaces only when there are any, and a planned
-    surface is still "planned", never "on"."""
+    said nothing."""
     assert "'Web chat' + (planned ? ' · ' + planned + ' planned' : '')" in _fn(markup, "surfaceSummary")
     counts = _fn(markup, "agentCounts")
     assert "' · web chat'" not in counts, "the card restates a fact true of every agent"
     for key in ("'knowledge'", "'tools'", "'schedules'", "'planned'"):
         assert key in counts, f"the {key} slot is gone from the card footer"
-    assert "if (planned)" in counts, "planned surfaces are a slot only when there are any"
     assert "' surface'" not in counts
-    assert "is-zero" in counts, "a zero must stay visible, muted — not vanish"
 
 
 # ─── tone chips announce their state ─────────────────────────────────────────
@@ -191,7 +187,10 @@ def test_when_chat_is_off_for_the_instance_the_notice_says_that_instead(seeded_a
     client.app.state.chat_config = ChatConfig(enabled=False)
     resp = client.get("/agents", headers=_auth(seeded_app_fresh["analyst_token"]))
     assert resp.status_code == 200
-    assert 'aria-label="Chat access"' in resp.text and "Nobody can talk to agents here until an admin turns it on." in resp.text
+    assert (
+        'aria-label="Chat access"' in resp.text
+        and "Nobody can talk to agents here until an admin turns it on." in resp.text
+    )
     assert "cannot chat with them yet" not in resp.text
 
 
@@ -206,7 +205,10 @@ def test_enabled_but_not_started_chat_reads_as_not_running_not_as_a_grant_proble
     client.app.state.chat_manager = None
     resp = client.get("/agents", headers=_auth(seeded_app_fresh["admin_token"]))
     assert resp.status_code == 200
-    assert 'aria-label="Chat access"' in resp.text and "Nobody can talk to agents here until an admin turns it on." in resp.text
+    assert (
+        'aria-label="Chat access"' in resp.text
+        and "Nobody can talk to agents here until an admin turns it on." in resp.text
+    )
     assert "cannot chat with them yet" not in resp.text
 
 

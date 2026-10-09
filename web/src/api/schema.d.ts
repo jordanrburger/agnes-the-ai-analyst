@@ -35503,6 +35503,11 @@ export interface components {
             decided_by_name?: string | null;
             /** Group Id */
             group_id: string;
+            /**
+             * Group Name
+             * @description Display name; `Everyone` for the workspace.
+             */
+            group_name?: string | null;
             /** Note */
             note?: string | null;
         };
@@ -95488,7 +95493,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description agent_not_accessible or instructions_not_accessible */
+            /** @description agent_not_accessible, agent_owner_deactivated or instructions_not_accessible */
             403: {
                 headers: {
                     [name: string]: unknown;
