@@ -26,7 +26,8 @@
 
 .share-dialog__card {
   position: relative; z-index: 1; width: min(560px, calc(100vw - 32px));
-  max-height: calc(100vh - min(10vh, 96px) - 24px); display: flex; flex-direction: column;
+  max-height: calc(100vh - min(10vh, 96px) - 24px);
+  max-height: calc(100dvh - min(10vh, 96px) - 24px); display: flex; flex-direction: column;
   background: var(--ds-surface); border: 1px solid var(--ds-border);
   border-radius: 14px; box-shadow: var(--ds-shadow-md);
 }
@@ -70,9 +71,10 @@
   font: inherit; font-size: 14px; color: var(--ds-text-primary);
 }
 
+/* In the flow, not floating: it pushes the list down instead of being
+   clipped by the scrolling body when there are only a few rows. */
 .share-dialog__options {
-  position: absolute; z-index: 2; left: 0; right: 0; top: 66px;
-  margin: 0; padding: 6px; list-style: none; max-height: 260px; overflow-y: auto;
+  margin: 6px 0 0; padding: 6px; list-style: none; max-height: 260px; overflow-y: auto;
   background: var(--ds-surface); border: 1px solid var(--ds-border); border-radius: 10px;
   box-shadow: var(--ds-shadow-md);
 }

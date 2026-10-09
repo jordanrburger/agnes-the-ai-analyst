@@ -95,7 +95,12 @@ def test_sharing_chip_states(sharing, chips):
             "Not shared yet. Waiting for approval: Sales Ops.",
         ),
         (
-            {"visibility": "shared", "groups": ["Finance", "Legal"], "pending": ["Sales Ops"], "rejected": ["People Ops"]},
+            {
+                "visibility": "shared",
+                "groups": ["Finance", "Legal"],
+                "pending": ["Sales Ops"],
+                "rejected": ["People Ops"],
+            },
             [("shared", "2"), ("waiting", "1"), ("declined", "1")],
             "Shared with Finance, Legal. Waiting for approval: Sales Ops. Declined: People Ops.",
         ),
@@ -282,8 +287,11 @@ _AGENT_STATE = {
 
 
 def test_rows_list_only_groups_with_a_state_newest_intent_first():
-    rows = _dialog("m.added.push('g_fin');", "buildRows(m).map(r => [r.name, r.status, r.actions.map(a => a.label)])",
-                   state=_AGENT_STATE)
+    rows = _dialog(
+        "m.added.push('g_fin');",
+        "buildRows(m).map(r => [r.name, r.status, r.actions.map(a => a.label)])",
+        state=_AGENT_STATE,
+    )
     assert rows == [
         ["Finance", "Will ask", ["Remove"]],
         ["EMEA RevOps", "Waiting for approval", ["Withdraw"]],
@@ -370,6 +378,51 @@ def test_search_offers_unlisted_groups_everyone_first_and_filters():
     )
     assert out[0] == ["everyone", "g_fin", "g_legal"]
     assert out[1] == ["g_legal"]
+
+
+def test_library_items_never_claim_only_you_while_others_can_see_them():
+    # A group the owner can't share into (an admin added it) is a locked row,
+    # and an artifact's own audience is a row too; neither lets the footer
+    # say the item is about to become private.
+    out = _dialog(
+        "m.removed['g_fin'] = true;",
+        "[buildRows(m).map(r => [r.name, r.status, r.actions.length]), changeSummary(m).text]",
+        opts={"resourceType": "artifact"},
+        state={
+            "group_ids": ["g_fin"],
+            "locked_groups": [{"group_id": "g_x", "name": "Partners"}],
+            "audience": "everyone",
+        },
+    )
+    assert out[0] == [
+        ["Finance", "Will lose access", 1],
+        ["Everyone in the organization", "Can see", 0],
+        ["Partners", "Can see", 0],
+    ]
+    assert out[1] == "Saving removes 1 group."
+
+
+def test_declines_offer_ask_again_only_for_shareable_groups_and_never_twice():
+    out = _dialog(
+        "",
+        "buildRows(m).filter(r => r.kind === 'declined').map(r => [r.name, r.actions.map(a => a.label)])",
+        state={
+            "group_ids": ["g_fin"],
+            "declined": [
+                {"group_id": "g_left", "group_name": "Old team"},
+                {"group_id": "g_fin", "group_name": "Finance"},
+            ],
+        },
+    )
+    assert out == [["Old team", ["Dismiss"]]]
+
+
+def test_everyone_is_named_not_counted_as_a_group():
+    out = _dialog(
+        "m.added.push('everyone'); m.added.push('g_fin');",
+        "changeSummary(m).text",
+    )
+    assert out.startswith("Saving asks an admin about Everyone and 1 group.")
 
 
 def test_dialog_does_not_clear_declines_on_open():

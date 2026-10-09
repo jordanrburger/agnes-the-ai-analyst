@@ -424,9 +424,11 @@ async def list_share_targets(user: dict = Depends(get_current_user)):
 
 
 def _locked_groups(resource_type: str, group_ids: set[str], user: dict) -> list[dict[str, str]] | None:
-    """Granted groups the caller cannot share into, with their names (agents)."""
-    if resource_type != "agent":
-        return None
+    """Granted groups the caller cannot share into, with their names.
+
+    Every resource type: the Share dialog lists them as rows the caller can't
+    change, so an item an admin shared with another team never reads as
+    "only you"."""
     from src.repositories import user_groups_repo
 
     outside = group_ids - shareable_group_ids(user["id"], is_admin=is_user_admin(user["id"]))

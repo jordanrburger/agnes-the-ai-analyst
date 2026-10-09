@@ -85,8 +85,8 @@
       '        <input id="share-dialog-search" type="text" autocomplete="off" placeholder="Search groups, or Everyone"' +
       '          role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="share-dialog-options">' +
       '      </div>' +
-      '      <ul class="share-dialog__options" id="share-dialog-options" role="listbox" aria-label="Groups" hidden></ul>' +
       '      <p class="share-dialog__scope" hidden></p>' +
+      '      <ul class="share-dialog__options" id="share-dialog-options" role="listbox" aria-label="Groups" hidden></ul>' +
       '    </div>' +
       '    <div class="share-dialog__list-head">' +
       '      <h3 class="share-dialog__label">Who can use it</h3>' +
@@ -120,10 +120,24 @@
       save: root.querySelector('[data-share-save]'),
     };
     root.querySelectorAll('[data-share-close]').forEach(function (b) {
-      b.addEventListener('click', close);
+      b.addEventListener('click', requestClose);
+    });
+    // Modal: Tab cycles inside the card.
+    root.addEventListener('keydown', function (e) {
+      if (e.key !== 'Tab') return;
+      var f = Array.prototype.filter.call(
+        root.querySelectorAll('button, input, select, [tabindex]:not([tabindex="-1"])'),
+        function (el) { return !el.disabled && el.offsetParent !== null; });
+      if (!f.length) return;
+      var first = f[0], last = f[f.length - 1];
+      if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+      else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
     });
     els.save.addEventListener('click', save);
-    els.search.addEventListener('input', function () { renderOptions(true); });
+    els.search.addEventListener('input', function () { activeOption = -1; renderOptions(true); });
+    // Clicks inside the list (its scrollbar, the "no match" line) keep the
+    // search focused, so its blur doesn't close the list mid-scroll.
+    els.options.addEventListener('mousedown', function (e) { e.preventDefault(); });
     // Not on focus: the dialog focuses the search when it opens, and a list
     // dropping over "Who can use it" before the caller has read it hides the
     // very state they came to see. Clicking into the field, typing or the
@@ -136,6 +150,18 @@
 
   // Closing returns focus to whatever opened the dialog — the badge, which is
   // where a keyboard caller was and where the state they just changed is shown.
+  /* Cancel, the backdrop and Escape all land here. With changes staged, ask
+     first: building a list row by row is more to lose than one checkbox. */
+  function requestClose() {
+    if (!els || els.root.hidden) return;
+    if (!model || !changeSummary(model).dirty || els.save.dataset.busy) { close(); return; }
+    var ask = typeof window.confirmModal === 'function'
+      ? window.confirmModal({ title: 'Discard your changes?', message: "Nothing is saved yet. If you close now, the changes you made here are lost.",
+          confirmText: 'Discard', cancelText: 'Keep editing', danger: true })
+      : Promise.resolve(window.confirm('Discard your changes?'));
+    ask.then(function (ok) { if (ok) close(); });
+  }
+
   function close() {
     if (!els || els.root.hidden) return;
     els.root.hidden = true;
@@ -158,6 +184,7 @@
     build();
     current = opts;
     model = null;
+    activeOption = -1;
     // A running coach-mark sits on a higher layer than any dialog and would
     // paint over this one; take it down the way the chat does when the user
     // acts (not marked seen, so it can be replayed).
@@ -185,6 +212,8 @@
       fetch('/api/sharing/' + type + '/' + id, { credentials: 'same-origin' })
         .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); }),
     ]).then(function (out) {
+      // A later open (another item) owns the dialog now; drop this answer.
+      if (current !== opts) return;
       var groups = out[0];
       var state = out[1] || {};
       opts.approvalRequired = !!(opts.approvalRequired || state.approval_required);
@@ -202,15 +231,25 @@
       els.body.hidden = false;
       els.listLabel.textContent = isAgentType(opts) ? 'Who can use it' : 'Who can see it';
       els.scope.textContent = "You can share with groups you're in. Need another team? Ask an admin.";
-      els.scope.hidden = !(isAgentType(opts) && !opts.isAdmin);
-      setNoteLines(isAgentType(opts) ? agentNoteLines(opts)
-        : [opts.note || 'Removing every group makes this private to you again.']);
+      // Sharing is limited to the caller's own groups for every type; an
+      // admin can share into any group, so they get no hint.
+      els.scope.hidden = !!opts.isAdmin || !!state.is_admin;
+      setNoteLines(isAgentType(opts) ? agentNoteLines(opts) : [opts.note]);
       render();
       // The search IS how a group gets added, so land the caller on it.
       els.search.focus();
     }).catch(function (e) {
-      els.loading.hidden = true;
-      showErr('Could not load sharing: ' + (e && e.message ? e.message : e));
+      if (current !== opts) return;
+      console.error('share: load failed', e);
+      els.loading.hidden = false;
+      els.loading.textContent = "Sharing couldn't be loaded. ";
+      var retry = document.createElement('button');
+      retry.type = 'button';
+      retry.className = 'btn btn-secondary btn-sm';
+      retry.textContent = 'Try again';
+      retry.addEventListener('click', function () { open(opts); });
+      els.loading.appendChild(retry);
+      retry.focus();
     });
   }
 
@@ -224,7 +263,7 @@
   function newModel(opts, groups, state) {
     var shareable = {};
     groups.forEach(function (g) { shareable[g.id] = g; });
-    var locked = (isAgentType(opts) ? (state.locked_groups || []) : []).map(function (lg) {
+    var locked = (state.locked_groups || []).map(function (lg) {
       return { id: lg.group_id, name: lg.name };
     });
     var lockedIds = toSet(locked.map(function (l) { return l.id; }));
@@ -241,6 +280,12 @@
       declined: isAgentType(opts) ? (state.declined || []).slice() : [],
       locked: locked,
       levelsAtOpen: state.levels || {},
+      // Artifacts can also be shared with people one by one; while any are,
+      // the item is never "only you", whatever the groups say.
+      people: (state.users || []).length,
+      // An artifact's own audience setting ("everyone" / "public_link") reaches
+      // people without any group grant; it is shown, not edited, here.
+      audience: opts.resourceType === 'artifact' ? (state.audience || null) : null,
       removed: {},
       added: [],
       levels: Object.assign({}, state.levels || {}),
@@ -266,10 +311,10 @@
       var everyone = id === 'everyone' || isEveryoneId(m, id);
       var again = !!declinedBy[id];
       rows.push({
-        id: id, kind: 'added', name: groupName(m, id) || 'Everyone',
+        id: id, kind: 'added', name: groupName(m, id) || (again && declinedBy[id].group_name) || 'A group',
         status: again ? 'Will ask again' : (m.approval ? 'Will ask' : 'Will get access'), tone: 'info',
         meta: m.approval
-          ? (everyone ? 'Every account, now and later · an admin reviews this as high-risk' : 'An admin reviews it after you save')
+          ? (everyone ? 'Every account, now and later · an admin takes a closer look at this one' : 'An admin reviews it after you save')
           : (everyone ? 'Every account, including people who join later' : 'Gets access when you save'),
         level: m.artifact && !everyone ? (m.levels[id] || 'read') : null,
         // Asking again keeps the admin's reason in view: it is what the
@@ -287,8 +332,9 @@
         actions: [gone ? { act: 'undo-remove', label: 'Undo' } : { act: 'remove', label: 'Withdraw' }],
       });
     });
+    var hasIt = toSet(m.granted.concat(m.locked.map(function (l) { return l.id; })));
     m.declined.forEach(function (d) {
-      if (m.added.indexOf(d.group_id) >= 0) return;
+      if (m.added.indexOf(d.group_id) >= 0 || hasIt[d.group_id]) return;
       var who = d.decided_by_name ? 'Declined by ' + d.decided_by_name : 'Declined by an admin';
       rows.push({
         id: d.group_id, kind: 'declined', name: d.group_name || groupName(m, d.group_id) || 'A group',
@@ -296,7 +342,9 @@
         meta: who + (d.decided_at ? ' on ' + fmtDate(d.decided_at) : ''),
         quote: d.note ? String(d.note).trim() : '',
         noReason: !d.note,
-        actions: [{ act: 'ask', label: 'Ask again' }, { act: 'dismiss', label: 'Dismiss', quiet: true }],
+        // Asking again needs a group the owner can still share into.
+        actions: (groupName(m, d.group_id) ? [{ act: 'ask', label: 'Ask again' }] : [])
+          .concat([{ act: 'dismiss', label: 'Dismiss', quiet: true }]),
       });
     });
     m.granted.forEach(function (id) {
@@ -310,10 +358,20 @@
         actions: [gone ? { act: 'undo-remove', label: 'Undo' } : { act: 'remove', label: 'Remove', quiet: true }],
       });
     });
+    if (m.audience) {
+      rows.push({
+        id: 'audience', kind: 'locked',
+        name: m.audience === 'public_link' ? 'Anyone with the link' : 'Everyone in the organization',
+        status: 'Can see', tone: 'neutral',
+        meta: "Set in this artifact's own settings, not here", actions: [],
+      });
+    }
     m.locked.forEach(function (l) {
       rows.push({
-        id: l.id, kind: 'locked', name: l.name, status: 'Can use', tone: 'neutral',
-        meta: 'Added by an admin · only an admin can remove it', actions: [],
+        id: l.id, kind: 'locked', name: l.name, status: m.agent ? 'Can use' : 'Can see', tone: 'neutral',
+        meta: m.agent ? 'Added by an admin · only an admin can remove it'
+          : "Shared by someone else · you can't change it here",
+        actions: [],
       });
     });
     return rows;
@@ -348,15 +406,18 @@
   function changeSummary(m) {
     var c = changes(m);
     var parts = [];
-    if (c.asks) parts.push('asks an admin about ' + plural(c.asks, 'group', 'groups'));
-    if (c.gives) parts.push('gives ' + plural(c.gives, 'group', 'groups') + ' access');
+    var everyoneAdded = m.added.some(function (g) { return g === 'everyone' || isEveryoneId(m, g); });
+    var others = m.added.length - (everyoneAdded ? 1 : 0);
+    var whom = (everyoneAdded ? ['Everyone'] : []).concat(others ? [plural(others, 'group', 'groups')] : []).join(' and ');
+    if (c.asks) parts.push('asks an admin about ' + whom);
+    if (c.gives) parts.push('gives ' + whom + ' access');
     if (c.removes) parts.push('removes ' + plural(c.removes, 'group', 'groups'));
     if (c.withdraws) parts.push('withdraws ' + plural(c.withdraws, 'request', 'requests'));
     if (c.levels) parts.push('changes access for ' + plural(c.levels, 'group', 'groups'));
     var any = parts.length > 0;
     var text = any ? 'Saving ' + joinNames(parts) + '.' : 'No changes yet.';
     if (c.asks) text += " You'll get a notification when an admin decides.";
-    else if (c.removes && !desiredGroupIds(m).length && !m.locked.length) {
+    else if (c.removes && !desiredGroupIds(m).length && !m.locked.length && !m.people && !m.audience) {
       text += m.agent ? ' Only you will be able to use it.' : ' Only you will see it.';
     }
     return {
@@ -370,7 +431,7 @@
     if (!model) return;
     var rows = buildRows(model);
     els.rows.innerHTML = '';
-    if (!rows.length) {
+    if (!rows.length && !model.people && !model.audience) {
       var empty = document.createElement('li');
       empty.className = 'share-dialog__empty';
       var t = document.createElement('strong');
@@ -455,7 +516,12 @@
         sel.appendChild(opt);
       });
       sel.value = r.level;
-      sel.addEventListener('change', function () { model.levels[r.id] = sel.value; render(); });
+      sel.addEventListener('change', function () {
+        model.levels[r.id] = sel.value;
+        render();
+        var again = els.rows.querySelector('[data-group-id="' + cssEscape(r.id) + '"] select');
+        if (again) again.focus();
+      });
       acts.appendChild(sel);
     }
     r.actions.forEach(function (a) {
@@ -487,7 +553,7 @@
     render();
     // Keep the keyboard where it was: the same row's first action.
     var again = els.rows.querySelector('[data-group-id="' + cssEscape(r.id) + '"] button');
-    if (again) again.focus();
+    (again || els.rows.querySelector('button') || els.search).focus();
   }
 
   function cssEscape(s) { return window.CSS && CSS.escape ? CSS.escape(s) : String(s).replace(/"/g, '\\"'); }
@@ -543,6 +609,8 @@
     if (!list.length) {
       var none = document.createElement('li');
       none.className = 'share-dialog__option share-dialog__option--none';
+      none.setAttribute('role', 'option');
+      none.setAttribute('aria-disabled', 'true');
       none.textContent = els.search.value.trim()
         ? 'No group matches “' + els.search.value.trim() + '”.'
         : 'Every group you can share with is already listed.';
@@ -620,6 +688,7 @@
       if (!r.ok) throw new Error('HTTP ' + r.status);
       if (model) model.declined = model.declined.filter(function (d) { return d.group_id !== groupId; });
       render();
+      (els.rows.querySelector('button') || els.search).focus();
       if (typeof opts.onDeclinesSeen === 'function') opts.onDeclinesSeen();
     }).catch(function (e) {
       console.error('share: dismiss decline failed', e);
@@ -689,6 +758,9 @@
     els.save.disabled = true;
     els.save.dataset.busy = '1';
     els.save.textContent = 'Saving…';
+    // Nothing edits the list while it is being saved; an edit now would not
+    // be in this PUT and would vanish when the dialog closes.
+    els.body.inert = true;
     els.err.hidden = true;
     var opts = current;
     var isAgent = opts.resourceType === 'agent';
@@ -749,6 +821,7 @@
         : 'Could not save: ' + (e && e.message ? e.message : e));
     }).then(function () {
       delete els.save.dataset.busy;
+      els.body.inert = false;
       render();
     });
   }
@@ -831,7 +904,7 @@
   });
 
   document.addEventListener('keydown', function (e) {
-    if (e.key === 'Escape' && isOpen()) close();
+    if (e.key === 'Escape' && isOpen() && !document.querySelector('.confirm-modal:not([hidden]), [data-confirm-modal]:not([hidden])')) requestClose();
   });
 
   window.openShareDialog = open;
