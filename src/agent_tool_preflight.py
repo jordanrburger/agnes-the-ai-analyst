@@ -171,6 +171,10 @@ TOOLSET_TEXT: dict[str, tuple[str, str]] = {
         "This tool's input description is not valid.",
         "An admin can fix the tool's registration.",
     ),
+    "schema_unsupported": (
+        "This tool's arguments cannot be passed through the sandbox's tool server.",
+        "An admin can change the tool's input description.",
+    ),
     "registration_failed": (
         "This agent's sandbox could not register the tool.",
         "An admin can fix the tool's registration.",

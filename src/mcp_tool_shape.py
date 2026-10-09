@@ -113,3 +113,17 @@ def transport_schema_problem(schema: Any) -> Optional[str]:
     if required is not None and not (isinstance(required, list) and all(isinstance(n, str) for n in required)):
         return "input_schema `required` must be a list of strings"
     return None
+
+
+def transport_schema_code(schema: Any) -> Optional[str]:
+    if transport_schema_problem(schema):
+        return "schema_invalid"
+    if not isinstance(schema, dict):
+        return None
+    properties = schema.get("properties") or {}
+    required = schema.get("required") or []
+    if any(str(name).startswith("_") for name in properties):
+        return "schema_unsupported"
+    if any(name not in properties for name in required):
+        return "schema_unsupported"
+    return None

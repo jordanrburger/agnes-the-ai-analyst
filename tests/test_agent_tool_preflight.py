@@ -174,9 +174,7 @@ def test_the_persona_tells_the_model_up_front(seeded_app, monkeypatch):
     assert seed["exposed"] not in for_caller.claude_md
     assert "1 more tool is unavailable" in for_caller.claude_md
     assert "not this agent's owner" not in for_caller.claude_md
-    assert "## Passthrough tools, checked at run start" in for_owner.claude_md
-    assert seed["exposed"] in for_owner.claude_md
-    assert "needs approval" in for_owner.claude_md
+    assert "Passthrough tools, checked at run start" not in for_owner.claude_md
 
 
 def test_the_durable_response_and_the_polled_job_carry_the_snapshot_from_the_worker_result():

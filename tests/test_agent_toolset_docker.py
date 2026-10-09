@@ -212,7 +212,7 @@ def test_rejected_rows_are_unavailable_and_good_rows_around_them_survive(seeded_
     group = _group(owner)
     source = _source("Gamma")
     before = _tool(source, "a_before", group)
-    bad_schema = _tool(source, "b_bad_schema", group, schema={"type": "object", "properties": {}, "required": ["x"]})
+    bad_schema = _tool(source, "b_bad_schema", group, schema={"type": "object", "properties": {}, "required": 7})
     callable_fails = _tool(source, "c_callable", group)
     add_fails = _tool(source, "d_add", group)
     after = _tool(source, "e_after", group)
@@ -276,9 +276,7 @@ def test_one_schema_policy_for_the_listing_the_registrar_and_the_resolver(seeded
     "schema",
     [
         {"type": "object", "properties": None, "required": None},
-        {"type": "object", "properties": {"__x": {"type": "string"}}},
         {"type": "object", "properties": {"a": 7}},
-        {"type": "object", "properties": {"a": {"type": "string"}}, "required": ["missing"]},
     ],
 )
 def test_shapes_that_work_today_still_register_and_invoke_on_rest_and_stdio(seeded_app, monkeypatch, schema):
@@ -306,6 +304,31 @@ def test_shapes_that_work_today_still_register_and_invoke_on_rest_and_stdio(seed
     assert response.json()["is_error"] is False
 
 
+@pytest.mark.parametrize(
+    "schema",
+    [
+        {"type": "object", "properties": {"__x": {"type": "string"}}},
+        {"type": "object", "properties": {"a": {"type": "string"}}, "required": ["missing"]},
+    ],
+)
+def test_arguments_the_stdio_server_cannot_forward_are_unsupported_not_invalid(seeded_app, monkeypatch, schema):
+    owner = _person(f"dk_owner_u_{uuid.uuid4().hex[:6]}")
+    group = _group(owner)
+    good = _tool(_source("Upsilon"), "good", group)
+    bad = _tool(_source("Phi"), "bad", group, schema=schema)
+    agent = _agent(owner)
+    rows = _broker_listing(seeded_app, agent, owner)
+    assert {r["tool_id"] for r in rows} == {good}
+    forced = registrar.register_passthrough_rows(
+        MCPServer("unsupported"),
+        [{"tool_id": bad, "source_name": "Phi", "exposed_name": "bad", "input_schema": schema}],
+    )
+    assert forced.rejected == {bad: "schema_unsupported"}
+    by_id = {t.tool_id: t for t in _docker_view(agent, owner).tools}
+    assert (by_id[bad].status, by_id[bad].code) == ("unavailable", "schema_unsupported")
+    assert by_id[good].status == "available"
+
+
 def test_a_null_schema_is_a_parameterless_tool_in_every_place(seeded_app, monkeypatch):
     owner = _person("dk_owner_4")
     group = _group(owner)
@@ -326,6 +349,7 @@ def test_a_listing_failure_is_a_failed_check_never_an_empty_success(seeded_app, 
         raise RuntimeError("database away")
 
     monkeypatch.setattr("app.api.mcp_passthrough.docker_listing", boom)
+    monkeypatch.setattr("src.agent_tool_preflight.current_engine", lambda: "docker")
     out = _docker_view(agent, owner)
     assert out.check == "failed" and out.code == "check_failed" and out.tools == []
     snapshot = run_start_toolset(agent, owner, "api")
@@ -441,7 +465,7 @@ def test_the_broker_closes_the_gate_for_the_listing_and_keeps_it_open_for_an_adm
     response = seeded_app["client"].post(
         "/api/broker/agnes-api",
         headers={"Authorization": f"Bearer {ticket}"},
-        json={"method": "GET", "path": "/api/admin/users"},
+        json={"method": "GET", "path": "/api/admin/agents"},
     )
     assert response.status_code == 200, response.text
     assert seen == [True, False]

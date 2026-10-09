@@ -67,7 +67,7 @@ from app.auth.dependencies import get_current_user
 from connectors.mcp.client import call_tool_async, credential_origin
 from src.agent_credentials import AgentCredentialUnavailable
 from src.audit_helpers import log_safe
-from src.mcp_tool_shape import transport_schema_problem
+from src.mcp_tool_shape import transport_schema_code
 from src.repositories import mcp_sources_repo, tool_registry_repo
 from src.repositories.tool_registry import PASSTHROUGH
 
@@ -167,12 +167,14 @@ def docker_listing(authority: CallerAuthority) -> DockerListing:
         source = sources.get(tool["source_id"])
         if source is None:
             continue
-        if transport_schema_problem(tool.get("input_schema")):
+        schema_code = transport_schema_code(tool.get("input_schema"))
+        if schema_code:
             logger.warning(
-                "passthrough tool %s omitted from catalog: input_schema is not a valid JSON Schema object",
+                "passthrough tool %s omitted from catalog: %s",
                 tool.get("tool_id"),
+                schema_code,
             )
-            skipped[tool["tool_id"]] = "schema_invalid"
+            skipped[tool["tool_id"]] = schema_code
             continue
         client_name = f"{source['name']}.{tool['exposed_name']}"
         if client_name in taken:
