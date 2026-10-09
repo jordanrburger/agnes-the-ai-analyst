@@ -101,6 +101,18 @@ CONNECT_ERROR_MESSAGES: dict[str, str] = {
 CONNECT_ERROR_FALLBACK = "the connection attempt failed — try again or contact your admin"
 
 
+_ADMIN_CONNECT_ERROR_MESSAGES: dict[str, str] = {
+    "client_registration_missing": "no OAuth client is registered for this source yet — register one below, then reconnect",
+    "public_url_unset": "no public URL is configured for this server — set one at /admin/server-config, then reconnect",
+}
+
+
+def admin_connect_error_message(code: str) -> str:
+    if not code:
+        return ""
+    return _ADMIN_CONNECT_ERROR_MESSAGES.get(code) or CONNECT_ERROR_MESSAGES.get(code, CONNECT_ERROR_FALLBACK)
+
+
 def _audit(actor_id: str, action: str, resource: str, params: dict[str, Any] | None = None) -> None:
     """Best-effort audit row. Mirrors ``app/api/admin_mcp._audit`` — never
     raises, and never carries token/code material (callers pass only

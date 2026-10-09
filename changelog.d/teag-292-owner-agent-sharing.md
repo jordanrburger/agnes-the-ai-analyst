@@ -116,7 +116,7 @@
   `list_active_member_ids_by_group` on both group-member repositories).
 - `GET /api/admin/agents/{id}/sharing-history` (admin) returns the agent's
   sharing history.
-- Migration `0240_share_requests_owner_seen` (Postgres only) adds
+- Migration `0242_share_requests_owner_seen` (Postgres only) adds
   `share_requests.owner_seen_at`. New audit action `agent.share_added`;
   `share_request.approved|rejected|withdrawn|acknowledged` and
   `agent.share_removed` are registered.

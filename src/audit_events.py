@@ -536,7 +536,7 @@ CATALOG: dict[str, AuditEvent] = {
         "wallet.mandate.read", "read", "Spending Mandates were listed, or one was read with its usage."
     ),
     "wallet.mandate.updated": AuditEvent(
-        "wallet.mandate.updated", "mutation", "A Spending Mandate's task, amount, cap or expiry was edited."
+        "wallet.mandate.updated", "mutation", "A Spending Mandate's task, amount, cap, expiry or allowed spenders were edited."
     ),
     "wallet.mandate.revoke": AuditEvent("wallet.mandate.revoke", "mutation", "A Spending Mandate was revoked."),
     "wallet.overview.read": AuditEvent(
@@ -650,6 +650,9 @@ CATALOG: dict[str, AuditEvent] = {
     "wallet.quote": AuditEvent(
         "wallet.quote", "read", "An agent asked a Merchant for its x402 price without paying (a quote)."
     ),
+    "wallet.funding.read": AuditEvent(
+        "wallet.funding.read", "read", "A person read whose Spending Mandate pays for their runs of an agent."
+    ),
     "wallet.status.read": AuditEvent(
         "wallet.status.read", "read", "An agent read its Spending Mandate balance and recent Wallet Purchases."
     ),
@@ -704,6 +707,11 @@ CATALOG: dict[str, AuditEvent] = {
         "phone.number.delete", "mutation", "A user removed one of their registered phone numbers."
     ),
     "phone.number.read": AuditEvent("phone.number.read", "read", "A user listed their registered phone numbers."),
+    "user.language.update": AuditEvent(
+        "user.language.update",
+        "mutation",
+        "A user set or cleared their preferred language for phone-number verification and voice calls.",
+    ),
     "phone.call.report": AuditEvent(
         "phone.call.report",
         "mutation",

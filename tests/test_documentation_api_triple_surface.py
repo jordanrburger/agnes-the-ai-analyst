@@ -72,6 +72,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/v1/wallet/finance/access/usage": ("admin wallet access usage", "wallet_access_overview"),
     "/api/v1/wallet/purchases": ("wallet buy", "wallet_paid_fetch"),
     "/api/v1/wallet/status": ("wallet status", "wallet_status"),
+    "/api/v1/wallet/funding": ("wallet funding", "wallet_funding"),
     "/api/v1/wallet/my/purchases": ("wallet purchases", "wallet_my_purchases"),
     "/api/v1/wallet/services": ("wallet discover", "wallet_discover"),
     "/api/admin/wallet/catalog": ("admin wallet catalog status", "wallet_catalog_status"),
@@ -1895,6 +1896,11 @@ _EXEMPT: dict[str, str] = {
         "removing one of the caller's phone numbers - profile page only; "
         "registering the number the phone channel trusts as the caller is an "
         "identity binding, session-only"
+    ),
+    "/api/me/preferences/language": (
+        "caller's own preferred language for the phone-number verification "
+        "call and voice calls - profile page only; a personal setting of the "
+        "person who speaks on the call, never an agent's choice"
     ),
     "/api/me/phone-pin": (
         "caller's own personal phone PIN (status, set or change, remove) - profile "

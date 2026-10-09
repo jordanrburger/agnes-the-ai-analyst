@@ -64,32 +64,53 @@ def twiml_gather(
     return f'<?xml version="1.0" encoding="UTF-8"?><Response><Gather {rendered}>{says}</Gather></Response>'
 
 
-ENROLMENT_VOICE = "Polly.Joanna-Neural"
-ENROLMENT_LANGUAGE = "en-US"
 ENROLMENT_RATE = "70%"
 _DIGIT_BREAK = '<break time="600ms"/>'
 _REPEAT_BREAK = '<break time="1500ms"/>'
+ENROLMENT_SPEECH = {
+    "en": {
+        "voice": "Polly.Joanna-Neural",
+        "language": "en-US",
+        "intro": (
+            "Hello, this is the {brand} AI system. You asked to link your phone number with {brand}. "
+            "Please type these six digits on the page:"
+        ),
+        "again": "Again:",
+        "last": "Once more:",
+        "goodbye": "Goodbye.",
+    },
+    "cs": {
+        "voice": "Google.cs-CZ-Wavenet-B",
+        "language": "cs-CZ",
+        "intro": (
+            "Dobrý den, tady systém umělé inteligence {brand}. "
+            "Požádali jste o propojení svého telefonního čísla s {brand}. "
+            "Zadejte prosím na stránce těchto šest číslic:"
+        ),
+        "again": "Ještě jednou:",
+        "last": "A naposledy:",
+        "goodbye": "Na shledanou.",
+    },
+}
 
 
-def twiml_enrolment_code(brand: str, code: str) -> str:
+def twiml_enrolment_code(brand: str, code: str, language: str = "en") -> str:
     if not code.isdigit():
         raise ValueError("enrolment_code_must_be_digits")
+    speech = ENROLMENT_SPEECH.get(language, ENROLMENT_SPEECH["en"])
     spoken = _DIGIT_BREAK.join(escape(digit) for digit in code)
-    intro = escape(
-        f"Hello, this is the {brand} AI system. You asked to link your phone number with {brand}. "
-        "Please type these six digits on the page:"
-    )
+    intro = escape(speech["intro"].format(brand=brand))
     body = _REPEAT_BREAK.join(
         [
             f"{intro}{_DIGIT_BREAK}{spoken}.",
-            f"Again:{_DIGIT_BREAK}{spoken}.",
-            f"Once more:{_DIGIT_BREAK}{spoken}.",
-            "Goodbye.",
+            f"{escape(speech['again'])}{_DIGIT_BREAK}{spoken}.",
+            f"{escape(speech['last'])}{_DIGIT_BREAK}{spoken}.",
+            escape(speech["goodbye"]),
         ]
     )
     return (
         '<?xml version="1.0" encoding="UTF-8"?><Response><Pause length="1"/>'
-        f"<Say voice={quoteattr(ENROLMENT_VOICE)} language={quoteattr(ENROLMENT_LANGUAGE)}>"
+        f"<Say voice={quoteattr(speech['voice'])} language={quoteattr(speech['language'])}>"
         f"<prosody rate={quoteattr(ENROLMENT_RATE)}>{body}</prosody></Say><Hangup/></Response>"
     )
 
