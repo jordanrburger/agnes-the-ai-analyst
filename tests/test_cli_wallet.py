@@ -1042,3 +1042,85 @@ def test_status_from_an_older_server_prints_no_window():
     with patch("cli.commands.wallet.api_get", return_value=_resp(200, STATUS)):
         result = runner.invoke(app, ["wallet", "status"])
     assert "Payment window" not in result.output
+
+
+def test_create_sends_the_spenders():
+    with patch("cli.commands.wallet.api_post", return_value=_resp(201, MANDATE)) as post:
+        result = runner.invoke(
+            app,
+            [
+                "wallet", "mandate", "create", "--agent", "a1", "--amount", "5", "--task", "buy data",
+                "--spender", "user:ada@example.com", "--spender", "group:g1",
+            ],
+        )
+    assert result.exit_code == 0, result.output
+    assert post.call_args.kwargs["json"]["spenders"] == [
+        {"type": "user", "id": "ada@example.com"},
+        {"type": "group", "id": "g1"},
+    ]
+
+
+def test_update_replaces_the_spenders_and_no_spenders_empties_them():
+    result, _get, patch_ = _update("--spender", "user:ada@example.com")
+    assert result.exit_code == 0, result.output
+    assert patch_.call_args.kwargs["json"] == {
+        "spenders": [{"type": "user", "id": "ada@example.com"}],
+        "expected_revision": 4,
+    }
+    emptied, _g, patch_ = _update("--no-spenders")
+    assert emptied.exit_code == 0, emptied.output
+    assert patch_.call_args.kwargs["json"] == {"spenders": [], "expected_revision": 4}
+
+
+def test_update_rejects_a_malformed_spender_and_spender_with_no_spenders():
+    bad, _g, patch_ = _update("--spender", "ada@example.com")
+    assert bad.exit_code == 1 and "user:<email or id> or group:<id>" in bad.output
+    both, _g, _p = _update("--spender", "group:g1", "--no-spenders")
+    assert both.exit_code == 1 and "either --spender or --no-spenders" in both.output
+    patch_.assert_not_called()
+
+
+def test_list_shows_the_spenders():
+    row = dict(MANDATE, revision=1, spenders=[{"type": "user", "id": "u2", "name": "Ada"}])
+    with patch("cli.commands.wallet.api_get", return_value=_resp(200, [row])):
+        result = runner.invoke(app, ["wallet", "mandate", "list"])
+    assert result.exit_code == 0 and "spenders=[user:Ada]" in result.output
+
+
+def test_funding_prints_who_pays_and_the_switch_notice():
+    body = {"source": "shared", "payer_name": "Grace", "mandate_id": None, "notice": "paid from Grace's budget"}
+    with patch("cli.commands.wallet.api_get", return_value=_resp(200, body)) as get:
+        result = runner.invoke(app, ["wallet", "funding", "--agent", "a1"])
+    assert result.exit_code == 0, result.output
+    assert get.call_args.args[0] == f"{_API}/funding" and get.call_args.kwargs["params"] == {"agent_id": "a1"}
+    assert "Grace's shared budget pays" in result.output and "paid from Grace's budget" in result.output
+
+
+def test_funding_none_says_what_to_do():
+    with patch("cli.commands.wallet.api_get", return_value=_resp(200, {"source": "none"})):
+        result = runner.invoke(app, ["wallet", "funding", "--agent", "a1"])
+    assert "ask the agent owner to share" in result.output
+
+
+def test_status_for_a_shared_budget_shows_no_balance():
+    status = {
+        "funding": {"source": "shared", "payer_name": "Grace"},
+        "mandate_id": None,
+        "task": "research",
+        "remaining_usd": None,
+        "outstanding_usd": None,
+        "recent": [],
+    }
+    with patch("cli.commands.wallet.api_get", return_value=_resp(200, status)):
+        result = runner.invoke(app, ["wallet", "status"])
+    assert result.exit_code == 0, result.output
+    assert "Grace's shared budget" in result.output and "Remaining" not in result.output
+
+
+def test_already_applied_recognises_an_email_spender_by_the_canonical_id():
+    from cli.commands.wallet import _already_applied
+
+    current = dict(MANDATE, spenders=[{"type": "user", "id": "u2", "name": "Bea", "email": "bea@example.com"}])
+    body = {"spenders": [{"type": "user", "id": "Bea@Example.com"}]}
+    assert _already_applied(body, current) is True
+    assert _already_applied({"spenders": [{"type": "user", "id": "other@example.com"}]}, current) is False

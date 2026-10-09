@@ -215,6 +215,12 @@ def _mcp_source_exists(source_id: str, user: dict[str, Any]) -> bool:
     return source_detail_payload(source_id, user) is not None
 
 
+def _admin_mcp_source_exists(source_id: str, user: dict[str, Any]) -> bool:
+    from src.repositories import mcp_sources_repo
+
+    return mcp_sources_repo().get(source_id) is not None
+
+
 def _mcp_tool_exists(tool_id: str, user: dict[str, Any]) -> bool:
     from src.repositories import tool_registry_repo
 
@@ -342,6 +348,7 @@ def _semantic_object_exists(slug: str, object_id: str, user: dict[str, Any], que
 ENTITIES: dict[str, EntityLookup] = {
     "data_package": EntityLookup(exists=_data_package_exists, not_found="data_package_not_found"),
     "mcp_source": EntityLookup(exists=_mcp_source_exists, not_found="connection_not_found"),
+    "admin_mcp_source": EntityLookup(exists=_admin_mcp_source_exists, not_found="mcp_source_not_found"),
     "mcp_tool": EntityLookup(exists=_mcp_tool_exists, not_found="mcp_tool_not_found"),
     "table": EntityLookup(exists=_table_exists, not_found="table_not_found", denied=_table_denied),
     "data_package_by_slug": EntityLookup(exists=_data_package_slug_readable, not_found="data_package_not_found"),
