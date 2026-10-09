@@ -157,15 +157,20 @@ published under key `whats-new` once its artifact exists — create it once by
 hand, add the URL there and to `links.json`). For each slug it:
 
 1. rebuilds pages and news (unless `--skip-build`);
-2. skips the slug when the built HTML and its title/summary/keywords hash the
-   same as the last publish recorded in `site/publish-state.json`;
-3. reads `head_version` with `agnes artifact show <url> --json`;
-4. refuses when that head is not the version we last published (someone
+2. reads `head_version` and `head_mode` with `agnes artifact show <url> --json`;
+3. refuses a pinned link (readers would not see the new version) and prints
+   the command to serve the latest again;
+4. refuses when the head is not the version we last published (someone
    published in between) — review that version, fold its change into the
    sources, then rerun with `--accept-remote-head`;
-5. publishes with `agnes artifact update <url> --base-version <head>
+5. skips the slug when the built HTML, the Markdown source and the
+   title/summary/keywords all hash the same as the last publish recorded in
+   `site/publish-state.json`; a change to any of them publishes a new version;
+6. publishes with `agnes artifact update <url> --base-version <head>
    --require-head`, so a publish that lands meanwhile is never overwritten;
-6. records the new version and hashes in `site/publish-state.json`.
+7. confirms readers are served the new version, then records it and the
+   hashes in `site/publish-state.json` (if not, it records no hashes and
+   reports a failure, so the next run retries).
 
 `--only <slug>` limits the run (repeatable); `--force` republishes unchanged
 content; `--agnes <command>` runs a different Agnes CLI binary.
