@@ -47,12 +47,12 @@ trap 'rm -f "$REQ"' EXIT
 
 # shellcheck disable=SC2086  # NO_DEV / EXTRA_FLAGS are deliberately word-split
 uv export --frozen --no-emit-project $NO_DEV $EXTRA_FLAGS --format requirements-txt --output-file "$REQ"
-if [ -n "${INSTALL_PYTHON:-}" ]; then
-    TARGET="--python $INSTALL_PYTHON"
-else
-    TARGET="--system"
-fi
-# shellcheck disable=SC2086
-uv pip install $TARGET --no-cache -r "$REQ"
-# shellcheck disable=SC2086
-uv pip install $TARGET --no-cache --no-deps .
+uv_pip_install() {
+    if [ -n "${INSTALL_PYTHON:-}" ]; then
+        uv pip install --python "$INSTALL_PYTHON" "$@"
+    else
+        uv pip install --system "$@"
+    fi
+}
+uv_pip_install --no-cache -r "$REQ"
+uv_pip_install --no-cache --no-deps .
