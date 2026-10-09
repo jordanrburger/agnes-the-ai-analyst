@@ -1,0 +1,75 @@
+from __future__ import annotations
+
+import pytest
+
+from src.corporate_memory.check_expect import (
+    EXPECT_KEYS,
+    ExpectError,
+    expect_to_json,
+    normalise_text,
+    parse_expect,
+    to_benchmark_expect,
+)
+
+CBB_EXPECT_KEYS = {"must_contain", "must_not_contain", "tables", "metrics", "expected_source"}
+
+
+def _raw(**overrides):
+    base = {
+        "must_contain": ["is_bench"],
+        "must_not_contain": ["zero billable hours"],
+        "tables": ["staffing.assignments"],
+        "metrics": [],
+        "expected_source": {"memory_item": "mi_1"},
+    }
+    return {**base, **overrides}
+
+
+def test_the_stored_shape_is_the_benchmark_expect_block():
+    assert set(EXPECT_KEYS) == CBB_EXPECT_KEYS
+    assert set(expect_to_json(parse_expect(_raw()))) == CBB_EXPECT_KEYS
+
+
+def test_promotion_into_the_benchmark_renames_only_the_source_key():
+    block = to_benchmark_expect(parse_expect(_raw()), lesson_id="bench-is-the-flag")
+    assert block == {
+        "must_contain": ["is_bench"],
+        "must_not_contain": ["zero billable hours"],
+        "tables": ["staffing.assignments"],
+        "metrics": [],
+        "expected_source": {"memory_item_for": "bench-is-the-flag"},
+    }
+
+
+def test_an_annotation_source_passes_through_promotion():
+    address = "keboola_metastore/conn/slug#dataset:orders/field:close_date/ai_context"
+    block = to_benchmark_expect(parse_expect(_raw(expected_source={"annotation": address})))
+    assert block["expected_source"] == {"annotation": address}
+
+
+def test_a_check_needs_an_answer_side_expectation():
+    with pytest.raises(ExpectError) as exc:
+        parse_expect(_raw(must_contain=[], must_not_contain=[]))
+    assert exc.value.code == "answer_expectation_required"
+
+
+@pytest.mark.parametrize(
+    ("overrides", "code"),
+    [
+        ({"must_contain": [""]}, "empty_literal"),
+        ({"must_contain": ["x" * 121]}, "literal_too_long"),
+        ({"must_contain": ["a", "b", "c", "d", "e", "f"]}, "too_many_literals"),
+        ({"tables": ["bad table; drop"]}, "invalid_id"),
+        ({"expected_source": {"memory_item": "mi_1", "annotation": "x"}}, "invalid_expected_source"),
+        ({"surprise": True}, "unknown_key"),
+    ],
+)
+def test_invalid_shapes_are_refused(overrides, code):
+    with pytest.raises(ExpectError) as exc:
+        parse_expect(_raw(**overrides))
+    assert exc.value.code == code
+
+
+def test_normalisation_is_case_width_and_space_insensitive():
+    assert normalise_text("  Is_Bench  FLAG ") == "is_bench flag"
+    assert normalise_text("ｉｓ＿ｂｅｎｃｈ") == "is_bench"
