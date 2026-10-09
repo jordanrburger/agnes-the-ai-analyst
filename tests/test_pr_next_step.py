@@ -331,7 +331,7 @@ def test_the_constants_still_match_the_workflows():
     bridge = (REPO_ROOT / ".github/workflows/devin-clean-approves.yml").read_text()
     assert f'.context == "{DEVIN_STATUS_CONTEXT}"' in bridge
     assert f'"{DEVIN_BOT}", "{DEVIN}"' in bridge
-    assert f'"$age" -ge {int(DEVIN_SETTLE.total_seconds())}' in bridge
+    assert f'"$age" -lt {int(DEVIN_SETTLE.total_seconds())}' in bridge
     assert 'cron: "*/10 * * * *"' in bridge
     jobs = yaml.safe_load((REPO_ROOT / ".github/workflows/ci.yml").read_text())["jobs"]
     assert all(name in jobs for name in REQUIRED_CHECKS)

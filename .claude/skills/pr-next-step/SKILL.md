@@ -118,11 +118,13 @@ and `awaiting-approval` are about the bridge.
 
 **The bridge's approval** is a review `APPROVED` by `github-actions[bot]`
 whose body starts "Approved for an organization member's pull request on
-Devin's verdict". It is not pinned to a commit and survives pushes; it is
-dismissed again only when a later Devin review lists issues. That is why
-`devin-not-started`, `devin-analysing` and the thread states come before
-`auto-merge-off`: an approval from an earlier head is no reason to queue a
-head Devin has not finished. Why the bridge has not approved:
+Devin's verdict". It holds only for a head Devin has analysed: a push
+dismisses it, and the bridge approves again once Devin's `Devin Review`
+status on the new head is `success` and at least 120 s old; a later Devin
+review that lists issues dismisses it too. So after a push, `awaiting-approval`
+is the normal state until Devin and the bridge have caught up. The Devin
+states still come before `auto-merge-off`, so the classifier does not depend
+on the bridge having already dismissed an old approval. Why the bridge has not approved:
 
 ```bash
 gh run list --workflow devin-clean-approves.yml --limit 1
