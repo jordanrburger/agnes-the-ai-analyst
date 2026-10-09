@@ -76,6 +76,7 @@ export function InboxPane({
   const [details, setDetails] = useState<{ itemId: string | undefined; artifactId: string } | null>(
     null,
   )
+  useEffect(() => setDetails(null), [itemId])
   const detailsId = details && details.itemId === item?.id ? details.artifactId : null
   const setDetailsId = useCallback(
     (artifactId: string | null) =>
