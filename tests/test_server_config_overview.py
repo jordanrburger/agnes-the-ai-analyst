@@ -540,3 +540,51 @@ def test_a_failed_test_stops_needing_attention_once_its_area_changes(seeded_app,
         user_id="admin1", action="chat.secrets.update", resource="chat", params={"removed": ["anthropic_api_key"]}
     )
     assert "test_failed:card-chat-section" not in _attention(_overview(seeded_app))
+
+
+def test_a_test_result_goes_stale_when_its_area_changes_after_it(seeded_app, quiet):
+    from src.repositories import audit_repo
+
+    body = {"connection": "card-chat-section", "ok": True, "text": "Working."}
+    seeded_app["client"].post(TESTS_URL, json=body, headers=_auth(seeded_app))
+    results = seeded_app["client"].get(TESTS_URL, headers=_auth(seeded_app)).json()["results"]
+    assert results["card-chat-section"]["stale"] is False
+    audit_repo().log(
+        user_id="admin1", action="chat.secrets.update", resource="chat", params={"changed": ["anthropic_api_key"]}
+    )
+    results = seeded_app["client"].get(TESTS_URL, headers=_auth(seeded_app)).json()["results"]
+    assert results["card-chat-section"]["stale"] is True
+
+
+def test_only_a_usable_connection_counts_as_connected(seeded_app):
+    from app.api.server_config_overview import _has_connection
+    from src.repositories import source_connections_repo
+
+    repo = source_connections_repo()
+    repo.create(id="kbc-empty", name="Unfinished", source_type="keboola", config={})
+    assert _has_connection("keboola") is False
+    repo.create(
+        id="kbc-ready",
+        name="Sales",
+        source_type="keboola",
+        config={"stack_url": "https://connection.example.com"},
+        token_env="KEBOOLA_STORAGE_TOKEN",
+    )
+    assert _has_connection("keboola") is True
+    repo.create(id="bq-empty", name="BQ", source_type="bigquery", config={})
+    assert _has_connection("bigquery") is False
+
+
+def test_a_chat_key_does_not_stand_in_for_a_gateway_ai_key(seeded_app, quiet, monkeypatch):
+    real = __import__("app.instance_config", fromlist=["get_value"]).get_value
+
+    def gateway(*path, default=None):
+        if path == ("ai", "provider"):
+            return "openai_compat"
+        if path in (("ai", "api_key"), ("ai", "anthropic_api_key")):
+            return ""
+        return real(*path, default=default)
+
+    monkeypatch.setattr("app.instance_config.get_value", gateway)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-chat-only")
+    assert "ai_key_missing" in _attention(_overview(seeded_app))

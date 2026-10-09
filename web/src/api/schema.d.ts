@@ -2004,6 +2004,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/ai/key": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set Ai Key
+         * @description Store the AI key as a secret (the vault when the server has one), never in the config
+         *     file. Point `ai.api_key` at the returned `reference` so the AI features use it.
+         */
+        put: operations["set_ai_key_api_admin_ai_key_put"];
+        post?: never;
+        /**
+         * Remove Ai Key
+         * @description Remove the AI key saved from the admin page. A key the server has of its own takes over.
+         */
+        delete: operations["remove_ai_key_api_admin_ai_key_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/analytics/migrate": {
         parameters: {
             query?: never;
@@ -30775,6 +30800,21 @@ export interface components {
             /** Events */
             events: components["schemas"]["AgentShareEvent"][];
         };
+        /** AiKeyBody */
+        AiKeyBody: {
+            /** Value */
+            value: string;
+        };
+        /**
+         * AiKeySaved
+         * @description Where the key went and what `ai.api_key` must say to use it.
+         */
+        AiKeySaved: {
+            /** Env Var */
+            env_var: string;
+            /** Reference */
+            reference: string;
+        };
         /** AllowanceBody */
         AllowanceBody: {
             /** Daily Usd */
@@ -33923,6 +33963,12 @@ export interface components {
             fingerprint: string;
             /** Ok */
             ok: boolean;
+            /**
+             * Stale
+             * @description Something in this connection's area was saved after the test
+             * @default false
+             */
+            stale: boolean;
             /** Text */
             text: string;
         };
@@ -51222,6 +51268,98 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ToolsetOut"];
                 };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_ai_key_api_admin_ai_key_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AiKeyBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AiKeySaved"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_ai_key_api_admin_ai_key_delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Not authenticated */
             401: {

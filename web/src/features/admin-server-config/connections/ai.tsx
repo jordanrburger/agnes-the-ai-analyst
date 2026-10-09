@@ -18,7 +18,13 @@ function AiKeyConnection({ data, client }: { data: SettingsResponse; client: Ser
   else if (stored) status = { tone: 'off', text: 'Key saved, not tested' }
   else status = { tone: 'bad', text: 'Not set up' }
   const saveKey = async (value: string | null) => {
-    await client.save({ ai: { api_key: value } }, [])
+    if (value) {
+      const reference = await client.setAiKey(value)
+      await client.save({ ai: { api_key: reference } }, [])
+    } else {
+      await client.removeAiKey()
+      await client.save({ ai: { api_key: null } }, [])
+    }
     await queryClient.invalidateQueries({ queryKey: ['server-config'] })
   }
   return (

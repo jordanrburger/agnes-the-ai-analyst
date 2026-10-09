@@ -3393,6 +3393,38 @@
         "title": "AgentShareHistory",
         "type": "object"
       },
+      "AiKeyBody": {
+        "properties": {
+          "value": {
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "value"
+        ],
+        "title": "AiKeyBody",
+        "type": "object"
+      },
+      "AiKeySaved": {
+        "description": "Where the key went and what `ai.api_key` must say to use it.",
+        "properties": {
+          "env_var": {
+            "title": "Env Var",
+            "type": "string"
+          },
+          "reference": {
+            "title": "Reference",
+            "type": "string"
+          }
+        },
+        "required": [
+          "env_var",
+          "reference"
+        ],
+        "title": "AiKeySaved",
+        "type": "object"
+      },
       "AllowanceBody": {
         "properties": {
           "daily_usd": {
@@ -13986,6 +14018,12 @@
           },
           "ok": {
             "title": "Ok",
+            "type": "boolean"
+          },
+          "stale": {
+            "default": false,
+            "description": "Something in this connection's area was saved after the test",
+            "title": "Stale",
             "type": "boolean"
           },
           "text": {
@@ -60268,6 +60306,119 @@
         "summary": "Admin Agent Tools",
         "tags": [
           "admin-agents"
+        ]
+      }
+    },
+    "/api/admin/ai/key": {
+      "delete": {
+        "description": "Remove the AI key saved from the admin page. A key the server has of its own takes over.",
+        "operationId": "remove_ai_key_api_admin_ai_key_delete",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Remove Ai Key",
+        "tags": [
+          "admin"
+        ]
+      },
+      "put": {
+        "description": "Store the AI key as a secret (the vault when the server has one), never in the config\nfile. Point `ai.api_key` at the returned `reference` so the AI features use it.",
+        "operationId": "set_ai_key_api_admin_ai_key_put",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AiKeyBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiKeySaved"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Ai Key",
+        "tags": [
+          "admin"
         ]
       }
     },

@@ -252,6 +252,11 @@ export function serverConfigApi(api: ApiClient) {
         return { ok: false, text: testFailure(err, 'Keboola') }
       }
     },
+    setAiKey: async (value: string): Promise<string> =>
+      (await unwrap(api.PUT('/api/admin/ai/key', { body: { value } }))).reference,
+    removeAiKey: async (): Promise<void> => {
+      await plain(api.DELETE('/api/admin/ai/key'))
+    },
     sourceConnections: async (): Promise<SourceConnection[]> =>
       (await unwrap(api.GET('/api/admin/source-connections'))) as SourceConnection[],
     testSourceConnection: async (

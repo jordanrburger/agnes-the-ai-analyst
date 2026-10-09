@@ -1,10 +1,3 @@
-"""Read models behind the redesigned Server config page: the overview (what needs
-attention, a one-line status per area, setup progress, pending restarts) and the
-change history. Everything is computed from real checks and the audit log; nothing
-is sampled or invented. Presentation (labels, areas) comes from
-``app.api.server_config_layout``.
-"""
-
 from __future__ import annotations
 
 import json
@@ -34,6 +27,7 @@ _HISTORY_SCAN_CAP = 1000
 
 _CARD_ACTIONS: dict[str, tuple[str, str]] = {
     "chat.secrets.update": ("chat", "Chat key: updated"),
+    "ai.key.update": ("ai", "AI key: updated"),
     "slack.secret.set": ("integrations", "Slack secret: updated"),
     "slack.secret.clear": ("integrations", "Slack secret: removed"),
     "jira.secret.set": ("integrations", "Jira secret: updated"),
@@ -371,9 +365,29 @@ def _data_sources() -> list[str]:
 
 
 def _has_connection(source_type: str) -> bool:
-    from src.repositories import source_connections_repo
+    from src.repositories import connection_secrets_repo, source_connections_repo
 
-    return bool(source_connections_repo().list(source_type=source_type))
+    for row in source_connections_repo().list(source_type=source_type):
+        config = row.get("config") or {}
+        if source_type == "bigquery" and str(config.get("project") or "").strip():
+            return True
+        has_address = bool(str(config.get("stack_url") or "").strip())
+        if (
+            source_type == "keboola"
+            and has_address
+            and (row.get("token_env") or connection_secrets_repo().has(row["id"]))
+        ):
+            return True
+    return False
+
+
+def _ai_ready() -> bool:
+    from app.instance_config import get_guardrails_llm_provider_ready, get_value
+
+    provider = str(get_value("ai", "provider", default="anthropic") or "anthropic")
+    if provider == "openai_compat":
+        return _ai_key_saved()
+    return _ai_key_saved() or get_guardrails_llm_provider_ready()
 
 
 def _ai_key_saved() -> bool:
@@ -413,7 +427,7 @@ def build_overview_response() -> ServerConfigOverviewResponse:
     from app.auth.provider_registry import probe_providers, provider_allowed
     from app.auth.providers import google
     from app.chat.readiness import secret_status
-    from app.instance_config import get_allowed_domains, get_guardrails_llm_provider_ready, get_value
+    from app.instance_config import get_allowed_domains, get_value
 
     unchecked: list[str] = []
 
@@ -430,7 +444,7 @@ def build_overview_response() -> ServerConfigOverviewResponse:
     signin_open = bool(
         check("Google sign-in", lambda: google.is_available() and provider_allowed("google"), False) and not domains
     )
-    ai_ready = bool(check("the AI key", lambda: _ai_key_saved() or get_guardrails_llm_provider_ready(), True))
+    ai_ready = bool(check("the AI key", _ai_ready, True))
     email_ready = bool(check("email", smtp_configured, True))
     chat_on, chat_cfg = _chat_enabled(merged)
     chat_key_set = bool(
@@ -478,19 +492,11 @@ def build_overview_response() -> ServerConfigOverviewResponse:
                 target="email.from_address",
             )
         )
-    failed = {
-        connection: result
-        for connection, result in check(
-            "connection tests", lambda: build_connection_tests_response().results, {}
-        ).items()
-        if not result.ok and connection in _CONNECTION_PLACES
-    }
-    changes = check("changes since failed tests", lambda: _changes_since(failed.values()), [])
-    for connection, result in failed.items():
-        area, label = _CONNECTION_PLACES[connection]
-        tested_at = _aware(result.at)
-        if any(changed_area == area and tested_at and at > tested_at for at, changed_area in changes):
+    for connection, result in check("connection tests", lambda: build_connection_tests_response().results, {}).items():
+        place = _CONNECTION_PLACES.get(connection)
+        if result.ok or result.stale or place is None:
             continue
+        area, label = place
         attention.append(
             AttentionItem(
                 id=f"test_failed:{connection}",
@@ -841,6 +847,7 @@ class ConnectionTestResult(BaseModel):
     at: str
     by: str
     fingerprint: str = ""
+    stale: bool = Field(default=False, description="Something in this connection's area was saved after the test")
 
 
 class ConnectionTestsResponse(BaseModel):
@@ -886,15 +893,19 @@ def build_connection_tests_response() -> ConnectionTestsResponse:
         if isinstance(connection, str) and at is not None and connection not in latest:
             latest[connection] = (params, at, row.get("user_id"))
     names = _who({str(uid) for _, _, uid in latest.values() if uid})
-    return ConnectionTestsResponse(
-        results={
-            connection: ConnectionTestResult(
-                ok=bool(params.get("ok")),
-                text=str(params.get("text") or ""),
-                at=at.isoformat(),
-                fingerprint=str(params.get("fingerprint") or ""),
-                by=_name(names, uid),
-            )
-            for connection, (params, at, uid) in latest.items()
-        }
-    )
+    results = {
+        connection: ConnectionTestResult(
+            ok=bool(params.get("ok")),
+            text=str(params.get("text") or ""),
+            at=at.isoformat(),
+            fingerprint=str(params.get("fingerprint") or ""),
+            by=_name(names, uid),
+        )
+        for connection, (params, at, uid) in latest.items()
+    }
+    changes = _changes_since(results.values())
+    for connection, result in results.items():
+        area = _CONNECTION_PLACES.get(connection, ("",))[0]
+        tested_at = latest[connection][1]
+        result.stale = any(changed == area and at > tested_at for at, changed in changes)
+    return ConnectionTestsResponse(results=results)

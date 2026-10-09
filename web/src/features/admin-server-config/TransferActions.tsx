@@ -1,7 +1,12 @@
 import { Button, Checkbox, FileUpload, Textarea, copyToClipboard } from '@keboola/design'
 import { useState } from 'react'
 import { DialogShell } from '../../patterns/DialogShell'
-import { shownValue, type SettingItem, type SettingValue } from '../../patterns/settingsParts'
+import {
+  SettingsConfirmationRequired,
+  shownValue,
+  type SettingItem,
+  type SettingValue,
+} from '../../patterns/settingsParts'
 import {
   exportable,
   exportText,
@@ -48,8 +53,8 @@ export function TransferActions({
 }: {
   items: SettingItem[]
   instanceName: string
-  /** Saves the imported values; resolves with a plain confirmation. */
-  onImport: (values: Record<string, SettingValue>) => Promise<string>
+  /** Saves the imported values with any confirmations given; resolves with a plain confirmation. */
+  onImport: (values: Record<string, SettingValue>, confirmations: string[]) => Promise<string>
 }) {
   const [exporting, setExporting] = useState(false)
   const [importing, setImporting] = useState(false)
@@ -60,6 +65,8 @@ export function TransferActions({
   const [copied, setCopied] = useState(false)
   const [saving, setSaving] = useState(false)
   const [done, setDone] = useState<string | null>(null)
+  const [asked, setAsked] = useState<SettingsConfirmationRequired | null>(null)
+  const [confirmations, setConfirmations] = useState<string[]>([])
 
   const today = new Date().toISOString().slice(0, 10)
   const text = exportText(items, instanceName, today)
@@ -84,6 +91,8 @@ export function TransferActions({
     setError(null)
     setDone(null)
     setAck(false)
+    setAsked(null)
+    setConfirmations([])
   }
   const [ack, setAck] = useState(false)
   const planned = plan
@@ -157,21 +166,29 @@ export function TransferActions({
               <Button
                 disabled={saving || (risky.length > 0 && !ack)}
                 onClick={() => {
+                  const given = asked ? [...confirmations, asked.confirmation] : confirmations
                   setSaving(true)
                   setError(null)
-                  onImport(plan.apply).then(
+                  setAsked(null)
+                  setConfirmations(given)
+                  onImport(plan.apply, given).then(
                     (message) => {
                       setSaving(false)
                       setDone(message)
                     },
                     (err: unknown) => {
                       setSaving(false)
-                      setError(err instanceof Error ? err.message : String(err))
+                      if (err instanceof SettingsConfirmationRequired) setAsked(err)
+                      else setError(err instanceof Error ? err.message : String(err))
                     },
                   )
                 }}
               >
-                {saving ? 'Saving…' : `Save ${toApply} change${toApply === 1 ? '' : 's'}`}
+                {saving
+                  ? 'Saving…'
+                  : asked
+                    ? 'Confirm and save'
+                    : `Save ${toApply} change${toApply === 1 ? '' : 's'}`}
               </Button>
             ) : (
               <Button onClick={() => check(source)} disabled={!source.trim()}>
@@ -214,6 +231,12 @@ export function TransferActions({
               setError(null)
             }}
           />
+          {asked && (
+            <div className="tw:flex tw:flex-col tw:gap-1" role="alert">
+              <strong>{asked.title}</strong>
+              <p className="tw:m-0">{asked.body}</p>
+            </div>
+          )}
           {error && (
             <p className="tw:m-0 tw:text-destructive" role="alert">
               {plan ? error : `Can't read this file. ${error}`}

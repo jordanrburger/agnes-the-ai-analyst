@@ -8,7 +8,7 @@ const RECORDED_AT = new Date(Date.now() - 2 * 24 * 60 * 60 * 1000).toISOString()
 
 function renderCard(
   card: Parameters<typeof TrackedConnectionCard>[0],
-  recorded: { ok: boolean; fingerprint: string },
+  recorded: { ok: boolean; fingerprint: string; stale?: boolean },
 ) {
   const client = {
     connectionTests: vi.fn().mockResolvedValue({
@@ -53,6 +53,16 @@ describe('TrackedConnectionCard', () => {
       { ok: true, fingerprint: config },
     )
     expect(await screen.findByText('Account out of credit')).toBeInTheDocument()
+    expect(screen.queryByText('Working')).toBeNull()
+  })
+
+  it('ignores a passing test once something in its area was saved after it, like a new key', async () => {
+    const config = fingerprint(['https://a.example.com'], [])
+    renderCard(
+      { ...base, status: { tone: 'off', text: 'Not tested' } },
+      { ok: true, fingerprint: config, stale: true },
+    )
+    expect(await screen.findByText('Not tested')).toBeInTheDocument()
     expect(screen.queryByText('Working')).toBeNull()
   })
 

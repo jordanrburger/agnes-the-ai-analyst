@@ -291,6 +291,7 @@ CATALOG: dict[str, AuditEvent] = {
     ),
     "chat.question_answer": AuditEvent("chat.question_answer", "mutation", "A chat Q&A turn completed."),
     "chat.secrets.update": AuditEvent("chat.secrets.update", "mutation", "A chat sandbox's secrets were updated."),
+    "ai.key.update": AuditEvent("ai.key.update", "mutation", "The AI key saved from the admin page was set or removed."),
     "chat.session_killed": AuditEvent("chat.session_killed", "mutation", "A chat session was force-killed."),
     "chat.tool_call": AuditEvent("chat.tool_call", "mutation", "A chat sandbox tool call ran."),
     "co_session_fork": AuditEvent("co_session_fork", "mutation", "A co-presence chat session was forked."),

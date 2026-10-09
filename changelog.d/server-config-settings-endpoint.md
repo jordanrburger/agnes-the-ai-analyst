@@ -25,6 +25,11 @@
 
 ### Fixed
 
+- The AI key saved from the Server config page goes to the secrets vault
+  (`PUT`/`DELETE /api/admin/ai/key`, admin only, audited as `ai.key.update`);
+  `ai.api_key` keeps only the `${LLM_API_KEY}` reference, so the key is never
+  written to the config file.
+
 - Removing a token saved from an admin page (chat key, marketplace PAT,
   initial-workspace PAT) on a server with `AGNES_VAULT_KEY` set now also
   removes a copy left in the legacy `.env_overlay` file from before the vault,

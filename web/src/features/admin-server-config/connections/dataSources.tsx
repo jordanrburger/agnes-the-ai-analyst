@@ -222,6 +222,7 @@ function ManagedSourceConnection({
         </p>
       }
       test={{
+        label: connections.length > 1 ? 'Test the default connection' : undefined,
         run:
           spec.id === 'keboola' && primary
             ? () => client.testSourceConnection(primary.id, spec.title)

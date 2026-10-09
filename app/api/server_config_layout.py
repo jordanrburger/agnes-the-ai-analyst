@@ -1,17 +1,3 @@
-"""Where each server-config setting lives on the redesigned admin page.
-
-The page is organised in ten areas named the way admins think about them (sign-in, AI,
-costs, privacy…). Each entry says which area and group a setting sits in, the plain label
-and help people see, Basic or Advanced, and an optional display unit. A few settings per
-area are marked ``essential`` (with their order): they lead the area page, and carry a
-``control`` hint (``chips``, ``radio``, ``money``…) plus ``option_labels`` for choices.
-``tests/test_server_config_layout.py`` fails when a setting in the registry has no entry
-here, so a new setting cannot land without a home.
-
-Behaviour (kind, default, effect, danger, env locks) stays in ``app.api.admin``; this
-module only says how a setting is presented.
-"""
-
 from __future__ import annotations
 
 from typing import TypedDict

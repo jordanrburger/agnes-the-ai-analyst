@@ -272,9 +272,6 @@ if [ -n "$TOKEN" ]; then
     fi
     check "/home renders" "$HOME_OK"
 
-    # An admin page: the admin chrome and the React page shell are a render
-    # path /login and /home do not exercise. The marker is the shell's own
-    # mount point, so an error body served with 200 still fails.
     ADMIN_HTTP=$(curl -s -o /tmp/smoke_admin.html -w "%{http_code}" "$HOST/admin/server-config" \
       -H "Authorization: Bearer $TOKEN" -H "Accept: text/html" \
       -b "access_token=$TOKEN" 2>/dev/null || echo "000")

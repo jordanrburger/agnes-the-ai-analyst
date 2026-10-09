@@ -39,6 +39,13 @@ function ChatKeyConnection({ client }: { client: ServerConfigApi }) {
   const r = readiness.data
   if (!r) return <Loading failed={readiness.isError} what="the chat key" />
   const key = r.secrets.anthropic_api_key ?? { set: false, required: false }
+  const pendingChange = !keyPending
+    ? null
+    : !key.set
+      ? 'removed'
+      : r.anthropic_api_key_source === 'server'
+        ? 'server'
+        : 'saved'
   const usesGoogle = r.llm_provider === 'vertex'
   const keyless = usesGoogle || (r.enabled && !key.required)
   const otherNeeds = r.missing
@@ -57,10 +64,13 @@ function ChatKeyConnection({ client }: { client: ServerConfigApi }) {
       tone: failure.status === 'AI service problem' ? 'warn' : 'bad',
       text: failure.status,
     }
-  else if (keyPending)
+  else if (pendingChange)
     status = {
       tone: 'warn',
-      text: key.set ? 'Saved, applies after restart' : 'Removed, applies after restart',
+      text:
+        pendingChange === 'saved'
+          ? 'Saved, applies after restart'
+          : 'Removed, applies after restart',
     }
   else if (keyless) status = { tone: r.enabled ? 'ok' : 'off', text: 'No key needed' }
   else if (key.set) status = { tone: 'off', text: 'Key saved, not tested' }
@@ -72,10 +82,12 @@ function ChatKeyConnection({ client }: { client: ServerConfigApi }) {
         : "Chat signs in to the AI company with the server's own identity here, so it needs no key."),
     otherNeeds.length > 0 &&
       `Chat also needs ${otherNeeds.join(', ')}. That is set on the server; ask whoever runs it.`,
-    keyPending &&
-      (key.set
-        ? 'The new key is saved. Chat starts using it after Agnes restarts: use the banner at the top of the page.'
-        : 'The key is removed. Chat stops using it after Agnes restarts: use the banner at the top of the page.'),
+    pendingChange === 'saved' &&
+      'The new key is saved. Chat starts using it after Agnes restarts: use the banner at the top of the page.',
+    pendingChange === 'server' &&
+      "The key saved here is removed. Chat switches to the server's own key after Agnes restarts: use the banner at the top of the page.",
+    pendingChange === 'removed' &&
+      'The key is removed. Chat stops using it after Agnes restarts: use the banner at the top of the page.',
     key.set &&
       !r.enabled &&
       'Next: turn on Web chat in Essentials above and save. Chat starts after Agnes restarts.',

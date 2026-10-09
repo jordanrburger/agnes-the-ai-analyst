@@ -37,7 +37,10 @@ export function useServerConfig(api: ApiClient) {
   }
 
   /** Saves values from an import file in one request. */
-  const importValues = async (values: Record<string, SettingValue>): Promise<string> => {
+  const importValues = async (
+    values: Record<string, SettingValue>,
+    confirmations: string[],
+  ): Promise<string> => {
     const data = settings.data
     if (!data) throw new Error('Settings are still loading.')
     const items = new Map(toItems(data).map((i) => [i.key, i]))
@@ -45,7 +48,7 @@ export function useServerConfig(api: ApiClient) {
       const item = items.get(key)
       return item ? [{ item, before: item.value, after, reset: false }] : []
     })
-    return save(changes, [])
+    return save(changes, confirmations)
   }
 
   const restart = (data: SettingsResponse): RestartState => {

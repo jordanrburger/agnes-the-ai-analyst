@@ -105,6 +105,8 @@ POSTURE: dict[str, str] = {
     "POST /api/admin/store/submissions/{submission_id}/rescan": "store.submission.rescan",
     "POST /api/admin/store/submissions/{submission_id}/retry": "store.submission.retry",
     "PUT /api/admin/registry/{table_id}": "update_table",
+    "PUT /api/admin/ai/key": "ai.key.update",
+    "DELETE /api/admin/ai/key": "ai.key.update",
     # -- app.api.admin_analytics -----------------------------------------------
     "POST /api/admin/analytics/migrate": "analytics.migrate",
     # -- app.api.admin_bigquery_test -------------------------------------------

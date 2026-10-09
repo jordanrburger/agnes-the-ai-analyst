@@ -182,6 +182,31 @@ describe('AreaConnections', () => {
     expect(screen.getByRole('button', { name: 'Test the key' })).toBeDisabled()
   })
 
+  it('stores a new AI key as a secret and saves only its reference in the settings', async () => {
+    const setAiKey = vi.fn().mockResolvedValue('${LLM_API_KEY}')
+    const save = vi.fn().mockResolvedValue({})
+    renderIn(
+      <AreaConnections
+        api={{} as never}
+        data={aiSettings({ secret_set: false })}
+        area="ai"
+        client={client({
+          setAiKey,
+          save,
+          testAiKey: vi.fn().mockResolvedValue({ ok: true, text: 'ok' }),
+        })}
+      />,
+    )
+    const card = await screen.findByText('Not set up')
+    const box = card.closest('.connection') as HTMLElement
+    await userEvent.type(within(box).getByPlaceholderText('sk-ant-…'), 'sk-ant-new')
+    await userEvent.click(within(box).getByRole('button', { name: /Save key/ }))
+    await waitFor(() =>
+      expect(save).toHaveBeenCalledWith({ ai: { api_key: '${LLM_API_KEY}' } }, []),
+    )
+    expect(setAiKey).toHaveBeenCalledWith('sk-ant-new')
+  })
+
   it('says chat cannot answer when it is on without a key, and keeps other classic links', async () => {
     renderIn(
       <AreaConnections

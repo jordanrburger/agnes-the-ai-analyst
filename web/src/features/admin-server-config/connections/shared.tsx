@@ -119,7 +119,8 @@ export function TrackedConnectionCard({
     )
   const recorded = ready ? results[props.id] : undefined
   const calm = props.status.tone === 'off' || props.status.tone === 'ok'
-  const last = recorded && calm && recorded.fingerprint === settings ? recorded : undefined
+  const current = recorded && !recorded.stale && recorded.fingerprint === settings
+  const last = current && calm ? recorded : undefined
   const staleFailure = !last && recorded && calm && !recorded.ok ? recorded : undefined
   const checked = (r: { at: string; by?: string | null }) =>
     `checked ${timeAgo(r.at)}${r.by ? ` by ${r.by}` : ''}`
