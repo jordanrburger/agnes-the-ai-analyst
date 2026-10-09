@@ -121,11 +121,12 @@ export async function assertLanded(
   expect(url.pathname, `${requested} redirected to ${url.pathname} ${phase} — ${remedy}`).toBe(
     target.pathname,
   )
-  for (const [name, value] of target.searchParams) {
+  for (const name of new Set(target.searchParams.keys())) {
+    const sorted = (values: string[]) => [...values].sort()
     expect(
-      url.searchParams.getAll(name),
-      `${requested} lost its query parameter ${name} ${phase} — ${remedy}`,
-    ).toContain(value)
+      sorted(url.searchParams.getAll(name)),
+      `${requested} lost or changed its query parameter ${name} ${phase} — ${remedy}`,
+    ).toEqual(sorted(target.searchParams.getAll(name)))
   }
 }
 
