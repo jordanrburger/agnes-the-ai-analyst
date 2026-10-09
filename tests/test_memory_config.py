@@ -36,9 +36,44 @@ def test_memory_is_off_when_disabled(monkeypatch):
     assert get_memory_config() is None
 
 
+CHECK_DEFAULTS = {"check_daily_budget_usd": 5.0, "check_runs_per_arm": 3, "check_margin": 0.5}
+
+
 def test_memory_is_on_when_enabled(monkeypatch):
     _patch_config(monkeypatch, {"enabled": True})
-    assert get_memory_config() == {"enabled": True, "approval_policy": "review", "min_distinct_users": 2}
+    assert get_memory_config() == {
+        "enabled": True,
+        "approval_policy": "review",
+        "min_distinct_users": 2,
+        **CHECK_DEFAULTS,
+    }
+
+
+def test_check_keys_are_read(monkeypatch):
+    _patch_config(
+        monkeypatch,
+        {"enabled": True, "check_daily_budget_usd": 12.5, "check_runs_per_arm": 5, "check_margin": 0.34},
+    )
+    cfg = get_memory_config()
+    assert (cfg["check_daily_budget_usd"], cfg["check_runs_per_arm"], cfg["check_margin"]) == (12.5, 5, 0.34)
+
+
+@pytest.mark.parametrize(
+    ("key", "raw", "expected"),
+    [
+        ("check_daily_budget_usd", -1, 0.0),
+        ("check_daily_budget_usd", 5000, 1000.0),
+        ("check_daily_budget_usd", float("inf"), 5.0),
+        ("check_daily_budget_usd", "nonsense", 5.0),
+        ("check_runs_per_arm", 0, 1),
+        ("check_runs_per_arm", 99, 10),
+        ("check_margin", 0, 0.1),
+        ("check_margin", "x", 0.5),
+    ],
+)
+def test_out_of_range_or_unreadable_values_never_fail_open(monkeypatch, key, raw, expected):
+    _patch_config(monkeypatch, {"enabled": True, key: raw})
+    assert get_memory_config()[key] == expected
 
 
 def test_a_truthy_string_counts_as_on(monkeypatch):

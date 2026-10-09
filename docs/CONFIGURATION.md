@@ -459,6 +459,9 @@ full reference.
 | Memory config block (`None` = off) | `corporate_memory_v2.enabled` | `false` | `get_memory_config()` |
 | Who applies a proposal | `corporate_memory_v2.approval_policy` | `review` | `get_memory_config()` |
 | Distinct users needed under `auto` | `corporate_memory_v2.min_distinct_users` | `2` | `get_memory_config()` |
+| Memory check budget, USD per UTC day | `corporate_memory_v2.check_daily_budget_usd` | `5.0` (clamped `0`-`1000`) | `get_memory_config()` |
+| Runs per arm of a memory check | `corporate_memory_v2.check_runs_per_arm` | `3` (clamped `1`-`10`) | `get_memory_config()` |
+| Pass-rate lift a proposal must show | `corporate_memory_v2.check_margin` | `0.5` (clamped `0.1`-`1.0`) | `get_memory_config()` |
 
 Off by default. Setting `enabled: true` has session analysis record what
 users teach or correct, where the written-down description of the data is
@@ -466,7 +469,7 @@ wrong or silent, and what knowledge is missing, as memory signals, listed at
 `GET /api/memory/signals`. Adds one LLM call per lesson found, not per
 conversation. Needs `session_analysis` on as well. Postgres-only. Live —
 read on every call via the `corporate_memory_v2` switch, so a save needs no
-restart.
+restart. `0` turns checks off, and every proposal then waits for a person.
 
 Turning it on moves session analysis to the signals prompt version (currently
 3), which asks for `knowledge_signals`, so both corpora (chat and analyst)

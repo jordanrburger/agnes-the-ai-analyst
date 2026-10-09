@@ -542,6 +542,9 @@ auth:
 #   enabled: false
 #   approval_policy: review      # review | auto
 #   min_distinct_users: 2        # under auto only, 1-50
+#   check_daily_budget_usd: 5.0   # memory checks, USD per UTC day; 0 = none run
+#   check_runs_per_arm: 3         # runs without and with each proposal, 1-10
+#   check_margin: 0.5             # pass-rate lift a proposal must show, 0.1-1.0
 
 # --- Per-trail retention (optional, Track E3 Slice 1) ---
 # Opt-in day windows for the other unbounded audit/activity trails. EVERY
