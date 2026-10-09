@@ -3209,6 +3209,18 @@ Admin-only, write-only vault for datasource secrets (`KEBOOLA_STORAGE_TOKEN`, `B
 
 - /api/admin/validate-gws-credentials
 
+### `/api/admin/ai/key` — AI key
+
+Admin-only, write-only. `PUT` takes `{value}` and stores the key as the
+`LLM_API_KEY` secret (the vault when the server has one, never the config
+file); it answers `{env_var, reference}`, and `ai.api_key` set to `reference`
+makes the AI features use it. An empty value is `422`; a misconfigured vault
+key is `409 vault_key_invalid`. `DELETE` removes the saved key (`204`); a key
+the server has of its own takes over. Both are audited as `ai.key.update`
+without the key.
+
+- /api/admin/ai/key
+
 ### `/api/admin/slack-secrets` — Slack secret management
 
 - /api/admin/slack-secrets
