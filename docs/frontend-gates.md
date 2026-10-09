@@ -296,7 +296,9 @@ parameter-free page's seed returns nothing, since its own `path` is already
 concrete, unless the page's real state depends on its query string. Then the
 seed returns the path with that query (`cli-auth-form.ts` returns
 `/cli/auth/start?port=54321&state=…`, which renders the authorization form
-instead of the invalid-link view a bare path gets). The template match and
+instead of the invalid-link view a bare path gets; `skill-builder.ts`
+returns `/skills?type=skill`, the builder's deep link, where a bare `/skills`
+bounces to the Marketplace). The template match and
 both landing checks compare the pathname only; the query rides along in the
 navigation. `runSeed` (`web/gates/lib/render.ts`) is the one place either spec
 asks for that path: it caches the answer per `Page` (a legacy comparison
@@ -344,7 +346,7 @@ templated: `/admin/data-packages/{package_id}`, which, like every page not
 yet flipped, runs the pixel selftest and the axe audit; the structure gate and
 the `/_legacy` comparison start when its `spa-routes.json` entry flips); `/documentation/api`
 carries the axe audit alone (`skipParity`), and the remaining 30 render
-nothing to compare. Those 31 fall into seven kinds, and each entry says which
+nothing to compare. Those 31 fall into six kinds, and each entry says which
 it is. The counts drift as pages are added and skips are repaired, so recount
 from the manifest rather than trusting the numbers here:
 
@@ -377,11 +379,6 @@ python3 -c "import json;p=json.load(open('web/gates/pages.json'))['pages'];print
   a different place on each run. That is a capture artifact rather than a
   live element, so no mask reaches it. Only the pixel comparison is waived
   here — the axe audit still runs on the page.
-- **not expressible as a bare router path** (1) — `/skills` answers 200 but
-  bounces client-side to `/library` unless it is entered as a deep link
-  (`?type=skill|plugin|agent`). Unblocked by a seed that returns
-  `/skills?type=…` (see *Parameterized routes*) or one that plants a draft
-  first.
 
 ## The accessibility allowlist only shrinks
 

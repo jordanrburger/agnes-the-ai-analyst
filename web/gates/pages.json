@@ -578,7 +578,7 @@
       "path": "/skills",
       "maxDiffRatio": 0.001,
       "masks": [],
-      "skip": "Answers 200 but bounces client-side: the builder's type picker was removed, so skills.html's boot block runs window.location.replace('/library') whenever there is no ?type= and no single resumable draft in localStorage. The page itself is now a deep-link target (/skills?type=skill|plugin|agent), which this manifest cannot express \u2014 every entry is a bare router path. Unblocked by a per-entry render query (keeping /skills as the entry's identity for the freshness test) or by a seed module that plants a draft in localStorage before the first navigation."
+      "seed": "skill-builder"
     },
     {
       "path": "/slack/bind",
