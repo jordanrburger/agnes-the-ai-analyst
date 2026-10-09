@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import secrets
-import threading
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
@@ -42,6 +41,7 @@ _OWNED = (
 def _bound(conn: sa.engine.Connection, milliseconds: int = 2000) -> None:
     conn.execute(sa.text(f"SET LOCAL statement_timeout = {int(milliseconds)}"))
     conn.execute(sa.text(f"SET LOCAL lock_timeout = {int(milliseconds)}"))
+    conn.execute(sa.text(f"SET LOCAL idle_in_transaction_session_timeout = {int(milliseconds) * 5}"))
 
 
 def _hold(conn: sa.engine.Connection, chat_id: str, owner: str, generation: int) -> bool:
@@ -102,31 +102,9 @@ def _interrupted_tool_calls(reason: str) -> list[dict]:
     return [{"interrupted": True, "reason": reason}]
 
 
-_BOUNDED_ENGINES: dict[str, Engine] = {}
-_BOUNDED_ENGINES_LOCK = threading.Lock()
-
-
-def _bounded_engine(engine: Engine) -> Engine:
-    key = engine.url.render_as_string(hide_password=False)
-    with _BOUNDED_ENGINES_LOCK:
-        bounded = _BOUNDED_ENGINES.get(key)
-        if bounded is None:
-            bounded = sa.create_engine(
-                engine.url,
-                future=True,
-                pool_size=5,
-                max_overflow=5,
-                pool_timeout=3,
-                pool_pre_ping=True,
-                connect_args={"connect_timeout": 3},
-            )
-            _BOUNDED_ENGINES[key] = bounded
-        return bounded
-
-
 class ChatTurnsPgRepository:
     def __init__(self, engine: Engine):
-        self._engine = _bounded_engine(engine)
+        self._engine = engine
 
     def acquire_owner(self, chat_id: str, gateway: str, lease_seconds: float) -> int | None:
         with self._engine.begin() as conn:

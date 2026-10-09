@@ -33,9 +33,7 @@ def engine(pg_engine_with_schema):
 
 @pytest.fixture
 def repo(engine):
-    created = ChatTurnsPgRepository(engine)
-    yield created
-    created._engine.dispose()
+    return ChatTurnsPgRepository(engine)
 
 
 @pytest.fixture
