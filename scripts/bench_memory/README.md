@@ -32,6 +32,7 @@ Judges:
 | `regression` | `conv-26` (199 questions, 152 in the headline) | oracle variant, 5 per type with one abstention where the type has one (30 questions) | 25 per LoCoMo conversation, 1 per LongMemEval question | every memory milestone |
 | `prepublication` | all 10 | `_s`, 5 per type | same | before a publication run |
 | `publication` | all 10 | `_s`, all 500 | none | public numbers |
+| `smoke` | — | oracle variant, 1 per type (6 questions) | 1 per question | checking a stack or harness change in about 15 minutes, a few dollars |
 
 ## What the report holds
 

@@ -29,3 +29,11 @@ publication:
   e2e_questions_per_item:
     locomo: 0
     longmemeval: 0
+
+smoke:
+  longmemeval:
+    variant: oracle
+    per_type: 1
+    seed: 42
+  e2e_questions_per_item:
+    longmemeval: 1
