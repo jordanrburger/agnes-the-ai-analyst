@@ -302,6 +302,8 @@
   .ag-abt-callout { background: var(--ds-accent-warn-bg); color: var(--ds-accent-warn-ink); border: 1px solid var(--ds-accent-warn-line); border-radius: 10px; padding: 10px 14px; font-size: 13.5px; line-height: 1.45; }
   .ag-abt-callout-t { font-weight: 600; }
   .ag-abt-callout-b { margin-top: 2px; }
+  .ag-status--paused { background: var(--ds-surface-dim); color: var(--ds-text-muted); }
+  .ag-paused-label { font-size: 13px; font-weight: 600; color: var(--ds-text-muted); padding: 2px 8px; }
   .ag-abt-callout[data-ag-abt-callout="deactivated"] { background: var(--ds-accent-info-bg); color: var(--ds-accent-info-ink); border-color: var(--ds-accent-info-line, var(--ds-accent-info-bg)); }
   ul.ag-abt-callout-b { margin: 6px 0 0; padding-left: 18px; }
   .ag-abt-details { border-top: 1px solid var(--ds-border); padding-top: 14px; }
@@ -858,7 +860,9 @@
     chat: {{ ico.icon('chat', 14) | tojson }},
     phone: {{ ico.icon('phone', 14) | tojson }}
   };
+  function isPaused(a) { return !!a && a.mine === false && (cardOf(a).ownership || {}).owner_active === false; }
   function statusPill(a) {
+    if (isPaused(a)) return '<span class="ag-status ag-status--paused">Paused</span>';
     return cardOf(a).status === 'ready'
       ? '<span class="ag-status ag-status--ready">● Ready</span>'
       : '<span class="ag-status ag-status--draft">○ Draft</span>';
@@ -1200,7 +1204,9 @@
        action rather than a dead one. The arrow is a separate, presentational
        span so the label stays the one word the vocabulary catalog knows. */
     var alt = '';
-    if (isRecipient(a)) {
+    if (isRecipient(a) && isPaused(a)) {
+      alt = '<span class="ag-paused-label">Paused</span>';
+    } else if (isRecipient(a)) {
       // Not theirs to edit: the one action is Chat, and only when they can chat.
       if (canChatWith(a)) alt = '<a class="cc-btn ag-chat" href="/chat?agent=' + encodeURIComponent(a.slug) + '">' + FACT_ICONS.chat + 'Chat</a>';
       if (a.status !== 'draft') alt = callButtonHtml(a, a.id) + alt;
@@ -3856,7 +3862,10 @@
 
   function reachInnerHtml(a) {
     var first = ownerFirstName(a);
-    var head = '<h3 class="ag-abt-h">It answers with ' + esc(possessive(first)) + ' access, limited to</h3>';
+    function headFor(plain) {
+      return '<h3 class="ag-abt-h">It answers with ' + esc(possessive(first)) + ' access' + (plain ? '' : ', limited to') + '</h3>';
+    }
+    var head = headFor(false);
     var st = aboutReach.id === a.id ? aboutReach.state : 'idle';
     if (st === 'error') {
       return '<section class="ag-abt-sec">' + head +
@@ -3870,6 +3879,8 @@
     var areas = (d.areas || []).slice().sort(function (x, y) { return AREA_ORDER.indexOf(x.area) - AREA_ORDER.indexOf(y.area); });
     var rows = areas.map(function (ar) { return reachAreaHtml(ar, first); }).join('');
     var openEnded = areas.some(function (ar) { return ar && ar.open_ended; });
+    var nothing = !openEnded && !rows;
+    if (openEnded || nothing) head = headFor(true);
     var openNote = openEnded
       ? '<div class="ag-abt-callout" role="note" data-ag-abt-callout="open-ended"><div class="ag-abt-callout-t">Open-ended: this agent can use anything ' +
         esc(first) + ' can reach now or later, including data you can’t open.</div></div>'
@@ -3877,7 +3888,7 @@
     var out = '<section class="ag-abt-sec">' + head + openNote +
       (rows ? '<div class="ag-abt-reach">' + rows + '</div>'
         : '<p class="ag-abt-muted" data-ag-abt-reach-empty>' + (cardOf(a).status === 'ready'
-          ? 'No data, skills or connections are attached. It answers from its instructions.'
+          ? 'Nothing is attached yet, so it can’t read data. It answers from its instructions.'
           : 'Nothing is attached to this agent yet.') + '</p>') +
       '</section>';
     var actors = (d.acts_as_owner || []).map(function (c) { return (c && c.name) || 'A connection'; });
@@ -3941,7 +3952,8 @@
 
   function aboutActionsHtml(a) {
     var blocked = !CHAT_ENABLED ? 'Web chat is off on this instance.' : (!CAN_CHAT ? 'None of your groups has web chat yet.' : '');
-    var chatOk = canChatWith(a);
+    if (isPaused(a)) blocked = 'Paused while the owner’s account is deactivated.';
+    var chatOk = canChatWith(a) && !isPaused(a);
     return '<button type="button" class="cc-btn" data-ag-abt-preview aria-pressed="' + aboutPreview + '"' +
         (blocked ? ' disabled title="' + esc(blocked) + '"' : '') + '>' + (aboutPreview ? 'Hide preview' : 'Preview') + '</button>' +
       (chatOk

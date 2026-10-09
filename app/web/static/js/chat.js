@@ -6203,6 +6203,25 @@ function _paintSharedAgentLine(host, agent) {
  *  agent id, read once from `/api/v1/agents/{id}/reach`. Absent until loaded. */
 const _agentOpenEnded = new Map();
 const _agentOpenEndedPending = new Set();
+/** Agent ids whose reach endpoint listed nothing at all (narrowed, empty). */
+const _agentNothingAttached = new Set();
+
+/** A shared agent whose owner's account is deactivated is paused: sessions are
+ *  refused, so the composer is disabled and the paused line says why. */
+function _agentPaused(agent) {
+  return !!agent && agent.mine === false && _agentOwnership(agent).owner_active === false;
+}
+
+function _paintPausedComposer(agent) {
+  const paused = _agentPaused(agent);
+  const ta = $("chat-input");
+  const send = document.querySelector("#chat-form .cloud-chat-send-btn");
+  if (ta) {
+    ta.disabled = paused;
+    if (paused) ta.placeholder = "This agent is paused";
+  }
+  if (send) send.disabled = paused;
+}
 
 /** The one trust line under a SHARED agent's description. Whose access the
  *  answer uses is the question a reader has; it depends on whether the owner
@@ -6227,7 +6246,11 @@ function _paintTrustLine(host, agent) {
         .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
         .then((d) => {
           const data = d && !d.areas && d.data ? d.data : d;
-          _agentOpenEnded.set(agent.id, (data.areas || []).some((a) => a && a.open_ended));
+          const areas = (data.areas || []).filter(Boolean);
+          _agentOpenEnded.set(agent.id, areas.some((a) => a.open_ended));
+          const hasAny = areas.some((a) => a.open_ended || (a.items || []).length || a.hidden_count || a.hidden_label);
+          if (hasAny) _agentNothingAttached.delete(agent.id);
+          else _agentNothingAttached.add(agent.id);
         })
         .catch(() => {})
         .finally(() => {
@@ -6240,7 +6263,9 @@ function _paintTrustLine(host, agent) {
   }
   host.textContent = _agentOpenEnded.get(agent.id)
     ? `Answers with everything ${owner} can reach, including data you can't open yourself.`
-    : `Answers with ${owner}'s access, limited to what they attached.`;
+    : _agentNothingAttached.has(agent.id)
+      ? `Answers with ${owner}'s access. Nothing is attached yet, so it can't read data.`
+      : `Answers with ${owner}'s access, limited to what they attached.`;
   host.hidden = false;
 }
 
@@ -6322,6 +6347,7 @@ function _renderAgentHero({ animate = false } = {}) {
     const lede = $("chat-lede");
     if (lede) lede.hidden = !agent || sharedAgent;
     _paintTrustLine($("chat-trust"), agent);
+    _paintPausedComposer(agent);
     // Provenance is dropped when the line above already names the one source
     // everything came from: an agent scoped to a single package printed its
     // name once in the reach line and then again under every question, three
@@ -13751,6 +13777,7 @@ $("chat-form").onsubmit = async (e) => {
   e.preventDefault();
   // The text on screen is already on its way — see `_holdComposer`.
   if (_composerHeld) return;
+  if (_agentPaused(_selectedAgent())) return;
   const text = $("chat-input").value.trim();
   await submitUserMessage(text);
 };
