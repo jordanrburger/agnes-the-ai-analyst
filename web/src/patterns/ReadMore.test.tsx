@@ -41,7 +41,22 @@ describe('ReadMore', () => {
         <a href="#later">A link below the cut</a>
       </ReadMore>,
     )
-    fireEvent.focus(screen.getByRole('link'))
+    const link = screen.getByRole('link')
+    vi.spyOn(link, 'getBoundingClientRect').mockReturnValue({ bottom: 120 } as DOMRect)
+    fireEvent.focus(link)
     expect(screen.getByRole('button')).toHaveAttribute('aria-expanded', 'true')
+  })
+
+  it('stays closed when focus lands on a link that is already visible', () => {
+    fakeHeights(200, 48)
+    render(
+      <ReadMore lines={2}>
+        <a href="#first">A visible link</a>
+      </ReadMore>,
+    )
+    const link = screen.getByRole('link')
+    vi.spyOn(link, 'getBoundingClientRect').mockReturnValue({ bottom: -10 } as DOMRect)
+    fireEvent.focus(link)
+    expect(screen.getByRole('button')).toHaveAttribute('aria-expanded', 'false')
   })
 })
