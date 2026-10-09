@@ -1,10 +1,3 @@
-"""Admin queue notifications: the set of items summarised as backlog at rollout.
-
-Revision ID: 0244_admin_queue_backlog
-Revises: 0243_admin_queue_per_item_since
-Create Date: 2026-10-08
-"""
-
 from __future__ import annotations
 
 from collections.abc import Sequence
