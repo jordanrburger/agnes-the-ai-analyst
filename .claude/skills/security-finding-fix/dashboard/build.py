@@ -579,7 +579,7 @@ def finding_html(f):
 <p class="finding__meta"><span>{bi("Řešitel", "Assignee")}: {E(who(f))}</span><span>Issue: {issue_link(f)}</span><span>PR: {pr_links(f)}</span></p>
 <table class="td-params"><tbody>{trs}</tbody></table>
 <div class="vote"><strong>{bi("Hlas Zdeňka Šrotýře", "Vote by Zdeněk Šrotýř")}: {bi(vcs, ven)}</strong><p class="vote__c">{E(f["vote_comment"])}</p></div>
-{question_box(f, False) if f["status"] == "needs-decision" else note_box(f)}
+{question_box(f, False) if f["status"] == "needs-decision" else (note_box(f) if f["issue"] else "")}
 <div class="explore">
 <span class="explore__label">{bi("Doptat se AI:", "Ask your AI:")}</span>
 <button type="button" class="btn copybtn" data-lang="cs">Prompt CS</button>
@@ -724,7 +724,7 @@ def build_md(data, findings, counts, generated):
             L += [
                 f"Otázka od / Question from {q['author']} ({q['at'][:10]}), issue {issue}:",
                 "",
-                md_quote(q["body"]),
+                md_quote(q["body"].replace("<!-- cs -->", "---")),
                 "",
             ]
         else:
