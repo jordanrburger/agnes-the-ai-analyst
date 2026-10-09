@@ -177,13 +177,17 @@ class NotificationsInboxPgRepository:
 
     def open_target_rows(self, kind: str, target_type: str) -> list[dict[str, Any]]:
         with self._engine.connect() as conn:
-            rows = conn.execute(
-                sa.text(
-                    "SELECT user_id, target_id, title, body, url FROM notifications "
-                    "WHERE kind = :kind AND target_type = :tt AND target_id IS NOT NULL AND resolved_at IS NULL"
-                ),
-                {"kind": kind, "tt": target_type},
-            ).mappings().all()
+            rows = (
+                conn.execute(
+                    sa.text(
+                        "SELECT user_id, target_id, title, body, url FROM notifications "
+                        "WHERE kind = :kind AND target_type = :tt AND target_id IS NOT NULL AND resolved_at IS NULL"
+                    ),
+                    {"kind": kind, "tt": target_type},
+                )
+                .mappings()
+                .all()
+            )
         return [dict(r) for r in rows]
 
     def update_open_text(
@@ -261,9 +265,6 @@ class NotificationsInboxPgRepository:
             )
 
     def counts(self, user_id: str, needs_you_kinds: Sequence[str]) -> dict[str, int]:
-        # A backlog row ("N ... from before the Inbox") stands for N waiting items,
-        # so it weighs N here; every other row weighs 1. This keeps the tab, the
-        # bell and the section heading on the same number.
         weight = (
             "CASE WHEN kind = 'admin_queue' AND target_type = 'admin_queue' AND event_key = 'admin_queue:' || target_id "
             "THEN GREATEST(1, (SELECT count(*) FROM admin_queue_backlog b WHERE b.queue_key = notifications.target_id)) "

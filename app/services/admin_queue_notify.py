@@ -11,9 +11,6 @@ logger = logging.getLogger(__name__)
 ADMIN_QUEUE_KIND = "admin_queue"
 ADMIN_QUEUE_TARGET = "admin_queue"
 ITEMS_PER_QUEUE_CAP = 500
-# Queues whose waiting items always get their own Inbox row, including the ones
-# that were already waiting at rollout. Share requests are few and each one
-# needs a decision, so they are never folded into a "from before the Inbox" row.
 NO_BACKLOG_QUEUES = frozenset({"agent_share_requests"})
 
 _QUEUE_NOUNS: dict[str, tuple[str, str]] = {
@@ -257,6 +254,21 @@ def _refresh_item_text(inbox: Any, queue_key: str, row: dict, stored: tuple, mix
         )
 
 
+def _current_items(
+    items: Any, queue_key: str, backlog_ids: set[str], recipients: set[str], open_by_item: dict[str, set[str]]
+) -> list[dict]:
+    covered = sorted(item_id for item_id, users in open_by_item.items() if recipients <= users)
+    fresh = items.waiting_items(queue_key, exclude_ids=sorted(backlog_ids | set(covered)), limit=ITEMS_PER_QUEUE_CAP)
+    open_ids = sorted(set(open_by_item) - backlog_ids)
+    refreshed = (
+        items.waiting_items(queue_key, exclude_ids=sorted(backlog_ids), limit=ITEMS_PER_QUEUE_CAP, only_ids=open_ids)
+        if open_ids
+        else []
+    )
+    seen = {str(row["id"]) for row in fresh}
+    return fresh + [row for row in refreshed if str(row["id"]) not in seen]
+
+
 def _sync_items(
     inbox: Any,
     items: Any,
@@ -278,9 +290,7 @@ def _sync_items(
         if stored_text[item_id] != (stored["title"], stored["body"], stored["url"]):
             stale[item_id] = True
 
-    current = (
-        items.waiting_items(queue_key, exclude_ids=sorted(backlog_ids), limit=ITEMS_PER_QUEUE_CAP) if announce else []
-    )
+    current = _current_items(items, queue_key, backlog_ids, recipients, open_by_item) if announce else []
     for row in current:
         known = open_by_item.get(str(row["id"]), set())
         missing = [user_id for user_id in recipient_ids if user_id not in known]
