@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 import re
 from pathlib import Path
 
@@ -17,6 +16,7 @@ from app.middleware.frame_embedding import (
     pane_patterns,
 )
 from app.middleware.security_headers import SecurityHeadersMiddleware
+from app.web.page_registry import routes_document
 
 REPO = Path(__file__).resolve().parent.parent
 REVIEW_DOC = REPO / "docs" / "embedded-pages.md"
@@ -64,7 +64,7 @@ def test_review_keys_are_unique():
 
 @pytest.mark.parametrize("page", EMBEDDABLE_PAGES, ids=lambda p: p.route)
 def test_embeddable_page_is_still_a_jinja_page(page):
-    routes = json.loads((REPO / "web" / "spa-routes.json").read_text(encoding="utf-8"))["routes"]
+    routes = routes_document()["routes"]
     flipped = {r["path"] for r in routes if r.get("spa")}
     assert page.route not in flipped, (
         f"{page.route} now renders in React, so the Inbox pane shows it natively. "
@@ -140,7 +140,7 @@ def _submission_column_labels() -> list[str]:
     template = (REPO / "app" / "web" / "templates" / "admin_store_submissions.html").read_text(encoding="utf-8")
     thead = template.split("<thead>", 1)[1].split("</thead>", 1)[0]
     labels = []
-    for cell in re.findall(r"<th[^>]*>(.*?)</th>", thead, flags=re.S):
+    for cell in re.findall(r"<th[^>]*>(.*?)</th>", thead, flags=re.DOTALL):
         sortable = re.search(r'sort_link\("[^"]+", "([^"]+)"\)', cell)
         labels.append(sortable.group(1) if sortable else re.sub(r"<[^>]+>|\{\{.*?\}\}", "", cell).strip())
     return labels

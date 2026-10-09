@@ -124,7 +124,7 @@ Add a page only after reviewing it, and only while it is still a Jinja page.
   backticks, or the section is missing one of the five fields;
 - the section's **Route** differs from the entry's route;
 - the route is not a `GET` HTML route of the app;
-- the page is `spa: true` in `web/spa-routes.json`. A page that moves to React
+- the page is `spa: true` in its `web/pages/<page>.json` route record. A page that moves to React
   renders natively in the pane, so its entry is removed in the same PR.
 
 ## Reviewed pages
