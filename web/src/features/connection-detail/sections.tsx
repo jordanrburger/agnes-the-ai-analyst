@@ -86,10 +86,10 @@ const SIGN_IN_HREF = '/me/connections'
 
 export function headerSignIn(
   source: SourceDetail,
-): Pick<PageHeaderProps, 'status' | 'primaryAction' | 'menu'> {
+): Pick<PageHeaderProps, 'status' | 'primaryAction' | 'secondaryAction'> {
   if (source.scope !== 'per_user') return {}
   const state = signInState(source)
-  const status = { label: state.status.label, color: state.status.color, hint: state.hint }
+  const status = { label: state.status.label, color: state.status.color }
   if (state.primary) {
     return {
       status,
@@ -100,7 +100,22 @@ export function headerSignIn(
       ),
     }
   }
-  return { status, menu: [{ label: state.action, href: SIGN_IN_HREF }] }
+  return {
+    status,
+    secondaryAction: (
+      <Button asChild variant="outline">
+        <a href={SIGN_IN_HREF}>{state.action}</a>
+      </Button>
+    ),
+  }
+}
+
+export function connectionSubtitle(source: SourceDetail): string {
+  if (source.scope !== 'per_user')
+    return 'An external system your agents can use. Your workspace is signed in for everyone.'
+  if (source.state === 'connected')
+    return 'An external system your agents can use. It runs on your own sign-in.'
+  return `An external system your agents can use. ${signInState(source).hint}`
 }
 
 export function headerFacts(source: SourceDetail): PageHeaderFact[] {
@@ -108,10 +123,6 @@ export function headerFacts(source: SourceDetail): PageHeaderFact[] {
   const writes = source.tools.filter((t) => t.allowed && t.mutating).length
   const blocked = source.tools.filter((t) => !t.allowed).length
   return [
-    {
-      label: 'Sign-in',
-      value: source.scope === 'per_user' ? 'Your own' : 'Shared by your workspace',
-    },
     { label: 'Tools', value: count },
     { label: 'Can change data', value: writes || 'None' },
     ...(blocked > 0 ? [{ label: 'Writes not allowed', value: blocked }] : []),

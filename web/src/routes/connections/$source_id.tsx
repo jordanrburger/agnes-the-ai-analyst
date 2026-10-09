@@ -8,6 +8,7 @@ import {
   asideSections,
   connectionNotes,
   headerFacts,
+  connectionSubtitle,
   headerSignIn,
   mainSections,
 } from '../../features/connection-detail/sections'
@@ -42,10 +43,7 @@ function ConnectionDetailRoute() {
       header={(source) => ({
         eyebrow: 'Connection',
         title: source.name,
-        subtitle:
-          source.scope === 'per_user'
-            ? 'An external system your agents can use. It runs on your own sign-in.'
-            : 'An external system your agents can use. Your workspace is signed in for everyone.',
+        subtitle: connectionSubtitle(source),
         back,
         facts: headerFacts(source),
         ...headerSignIn(source),

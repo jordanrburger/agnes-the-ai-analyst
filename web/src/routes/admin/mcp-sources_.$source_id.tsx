@@ -21,6 +21,7 @@ import {
 import { settingsRequest } from '../../features/mcp-source-detail/settings'
 import {
   StatusNotes,
+  EditInBuilderButton,
   TestConnectionButton,
   asideSections,
   headerFacts,
@@ -256,7 +257,6 @@ function McpSourceDetailRoute() {
   const menuFor = (d: NonNullable<typeof query.data>): OverflowMenuItem[] => {
     const connected = my.data ? myConnectionState(my.data) !== 'none' : false
     return [
-      { label: 'Edit in builder', href: `/admin/mcp-sources/${encodeURIComponent(d.id)}/edit` },
       ...(d.has_vault_secret
         ? [
             {
@@ -297,6 +297,7 @@ function McpSourceDetailRoute() {
         primaryAction: (
           <TestConnectionButton pending={test.isPending} onTest={() => test.mutate()} />
         ),
+        secondaryAction: <EditInBuilderButton sourceId={d.id} />,
         menu: menuFor(d),
       })}
       notes={(d) => <StatusNotes source={d} />}

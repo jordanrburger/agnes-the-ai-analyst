@@ -387,10 +387,18 @@ describe('DataAppDetailPage', () => {
     handlers.set(`GET /api/data-apps/${SLUG}/logs`, () => json({ logs: '' }))
     mount()
     await screen.findByText('My App')
-    await user.click(
-      screen.getByRole('button', { name: 'Copy the command to open it in your local AI' }),
-    )
+    await user.click(screen.getByRole('button', { name: 'Copy local AI command' }))
     expect(writeText).toHaveBeenCalledWith(expect.stringContaining(SLUG))
+  })
+
+  it('does not offer Stop app when the app is already stopped', async () => {
+    handlers.set(`GET /api/data-apps/${SLUG}`, () => json({ ...HOSTED_APP, state: 'stopped' }))
+    handlers.set(`GET /api/data-apps/${SLUG}/logs`, () => json({ logs: '' }))
+    mount()
+    await screen.findByText('My App')
+    expect(screen.getByRole('button', { name: 'Deploy' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'More actions for My App' })).toBeNull()
+    expect(screen.queryByRole('menuitem', { name: 'Stop app' })).toBeNull()
   })
 
   it('shows the not-found state for a missing app', async () => {
@@ -407,9 +415,7 @@ describe('DataAppDetailPage', () => {
     expect(
       screen.queryByRole('button', { name: 'More actions for My App' }),
     ).not.toBeInTheDocument()
-    expect(
-      screen.getByRole('button', { name: 'Copy the command to open it in your local AI' }),
-    ).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Copy local AI command' })).toBeInTheDocument()
     expect(screen.queryByLabelText('Data identity')).not.toBeInTheDocument()
   })
 

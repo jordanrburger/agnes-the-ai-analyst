@@ -90,7 +90,7 @@ class TestRecipeDetailRead:
         from src.repositories import users_repo
 
         users_repo().create(id="owner-1", email="jane.doe@example.com", name="Jane Doe")
-        _create_recipe("r-owned", "Owned", created_by="jane.doe@example.com")
+        _create_recipe("r-owned", "Owned", created_by="Jane.Doe@example.com")
         _create_recipe("r-unknown-email", "Unknown email", created_by="ghost@example.com")
         _create_recipe("r-opaque", "Opaque id", created_by="svc-123")
         get = lambda slug: seeded_app["client"].get(
@@ -98,7 +98,7 @@ class TestRecipeDetailRead:
         ).json()
         owned = get("r-owned")
         assert owned["owner"] == "Jane Doe"
-        assert owned["updated_at"]
+        assert owned["updated_at"].endswith("+00:00")
         assert get("r-unknown-email")["owner"] == "ghost@example.com"
         assert get("r-opaque")["owner"] is None
 

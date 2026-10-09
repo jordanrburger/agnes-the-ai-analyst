@@ -65,7 +65,7 @@ export function useDataAppHeaderActions(
       tooltip="Copied — paste into Claude Code"
       variant="outline"
     >
-      Copy the command to open it in your local AI
+      Copy local AI command
     </ClipboardButton>
   )
   if (!canManage || app.kind !== 'hosted') return { secondaryAction, dialog: null }
@@ -95,7 +95,10 @@ export function useDataAppHeaderActions(
   return {
     primaryAction,
     secondaryAction,
-    menu: [{ label: 'Stop app', danger: true, onSelect: () => setConfirmingStop(true) }],
+    menu:
+      app.state === 'stopped'
+        ? []
+        : [{ label: 'Stop app', danger: true, onSelect: () => setConfirmingStop(true) }],
     dialog,
   }
 }

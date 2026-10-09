@@ -13,6 +13,7 @@ function packageStatus(overview: PackageOverview): Status {
   if (delivery.withheld === 'undeliverable' || pkg.status === 'coming-soon') {
     return { label: 'Coming soon', color: 'gray-inverse' }
   }
+  if (pkg.status === 'poc') return { label: 'Proof of concept', color: 'blue-inverse' }
   return { label: 'Live', color: 'green-inverse' }
 }
 
@@ -48,9 +49,9 @@ export function packageHeader(overview: PackageOverview): DetailHeader {
     status: packageStatus(overview),
     subtitle: pkg.description || 'No description yet — analysts see this text in their Library.',
     back: preview
-      ? { href: preview.back_href, label: preview.name }
+      ? { href: preview.back_href, label: `${preview.name}'s access preview` }
       : group
-        ? { href: group.back_href, label: group.name }
+        ? { href: group.back_href, label: `${group.name} access` }
         : { href: '/admin/data-packages', label: 'All data packages' },
     facts: headerFacts(overview),
     primaryAction: (

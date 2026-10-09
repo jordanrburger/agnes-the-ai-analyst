@@ -114,7 +114,7 @@ describe('DataPackagesIndexRoute', () => {
     mount()
     await screen.findByText('Revenue')
     expect(screen.getByText('2 tables in no package')).toBeTruthy()
-    const link = screen.getByRole('link', { name: 'Assign these tables →' })
+    const link = screen.getByRole('link', { name: 'Assign these tables' })
     expect(link.getAttribute('href')).toBe('/admin/tables?unpackaged=1')
   })
 

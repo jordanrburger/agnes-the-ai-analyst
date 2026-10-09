@@ -1,6 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
-import userEvent from '@testing-library/user-event'
 import { render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../api/client'
@@ -117,12 +116,38 @@ describe('ConnectionDetail — header', () => {
 
   it('describes a shared connection as signed in for everyone', async () => {
     mount(PATH, ok(source({ scope: 'shared' })))
-    expect(await screen.findByText(/Your workspace is signed in for everyone/)).toBeInTheDocument()
+    expect(
+      await screen.findByText(
+        'An external system your agents can use. Your workspace is signed in for everyone.',
+      ),
+    ).toBeInTheDocument()
   })
 
   it('describes a personal connection as running on your own sign-in', async () => {
-    mount(PATH, ok(source({ scope: 'per_user' })))
-    expect(await screen.findByText(/It runs on your own sign-in/)).toBeInTheDocument()
+    mount(PATH, ok(source({ scope: 'per_user', state: 'connected' })))
+    expect(
+      await screen.findByText(
+        'An external system your agents can use. It runs on your own sign-in.',
+      ),
+    ).toBeInTheDocument()
+  })
+
+  it('says agents cannot use an expired personal connection until you sign in again', async () => {
+    mount(PATH, ok(source({ scope: 'per_user', state: 'expired' })))
+    expect(
+      await screen.findByText(
+        'An external system your agents can use. Your agents cannot use this connection until you sign in again.',
+      ),
+    ).toBeInTheDocument()
+  })
+
+  it('says agents cannot use a never-connected personal connection until you sign in', async () => {
+    mount(PATH, ok(source({ scope: 'per_user', state: null })))
+    expect(
+      await screen.findByText(
+        'An external system your agents can use. Your agents cannot use this connection until you sign in.',
+      ),
+    ).toBeInTheDocument()
   })
 
   it('sets document.title in the legacy "<name> — Connection — <instance>" format', async () => {
@@ -150,18 +175,18 @@ describe('ConnectionDetail — sign-in in the header', () => {
     expect(screen.queryByRole('link', { name: 'Sign in' })).not.toBeInTheDocument()
   })
 
-  it('shows Connected as the header status and offers manage in the menu', async () => {
-    const user = userEvent.setup()
+  it('shows Connected as the header status without a tooltip and offers manage as the secondary action', async () => {
     mount(PATH, ok(source({ scope: 'per_user', state: 'connected' })))
     await screen.findByRole('heading', { name: 'Snowflake Warehouse' })
     expect(screen.queryByText('Your sign-in')).not.toBeInTheDocument()
     expect(within(header()).getByText('Connected')).toBeInTheDocument()
     expect(screen.queryByRole('link', { name: 'Sign in again' })).not.toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: /More actions/ }))
-    expect(await screen.findByRole('menuitem', { name: 'Manage your sign-in' })).toHaveAttribute(
+    expect(within(header()).getByText('Connected')).not.toHaveAttribute('title')
+    expect(within(header()).getByRole('link', { name: 'Manage your sign-in' })).toHaveAttribute(
       'href',
       '/me/connections',
     )
+    expect(screen.queryByRole('menuitem', { name: 'Manage your sign-in' })).not.toBeInTheDocument()
   })
 
   it('shows Sign-in expired and a Sign in again primary action', async () => {
@@ -248,19 +273,17 @@ describe('ConnectionDetail — facts band', () => {
     expect(within(band()).queryByText('Writes not allowed')).not.toBeInTheDocument()
   })
 
-  it('labels a shared connection as shared and counts allowed writes', async () => {
+  it('omits the Sign-in fact for a shared connection and counts allowed writes', async () => {
     mount(PATH, ok(source({ scope: 'shared' })))
     await screen.findByRole('heading', { name: 'Snowflake Warehouse' })
-    expect(within(band()).getByText('Sign-in').nextElementSibling).toHaveTextContent(
-      'Shared by your workspace',
-    )
+    expect(within(band()).queryByText('Sign-in')).not.toBeInTheDocument()
     expect(within(band()).getByText('Can change data').nextElementSibling).toHaveTextContent('1')
   })
 
-  it('labels a personal connection as your own and shows None when nothing writes', async () => {
+  it('omits the Sign-in fact for a personal connection and shows None when nothing writes', async () => {
     mount(PATH, ok(source({ scope: 'per_user', state: 'connected', tools: ONE_READ_TOOL })))
     await screen.findByRole('heading', { name: 'Snowflake Warehouse' })
-    expect(within(band()).getByText('Sign-in').nextElementSibling).toHaveTextContent('Your own')
+    expect(within(band()).queryByText('Sign-in')).not.toBeInTheDocument()
     expect(within(band()).getByText('Can change data').nextElementSibling).toHaveTextContent('None')
   })
 

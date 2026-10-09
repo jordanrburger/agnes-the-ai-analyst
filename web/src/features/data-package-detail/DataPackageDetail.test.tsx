@@ -197,7 +197,7 @@ describe('DataPackageDetail — header', () => {
         }),
       ),
     )
-    const back = await screen.findByRole('link', { name: 'Bob' })
+    const back = await screen.findByRole('link', { name: "Bob's access preview" })
     expect(back).toHaveAttribute('href', '/admin/access?lens=simulate&user=u1')
   })
 
@@ -210,7 +210,7 @@ describe('DataPackageDetail — header', () => {
         }),
       ),
     )
-    const back = await screen.findByRole('link', { name: 'Finance' })
+    const back = await screen.findByRole('link', { name: 'Finance access' })
     expect(back).toHaveAttribute('href', '/admin/access?group=g1')
     expect(screen.queryByText(/Back to/)).not.toBeInTheDocument()
   })
@@ -290,10 +290,7 @@ describe('DataPackageDetail — arrival notes', () => {
     const note = (await screen.findByText(/Fixing access for Bob/)).closest('#apd-preview-note')
     expect(note).not.toBeNull()
     expect(note).toHaveTextContent('their groups: Finance, Ops')
-    expect(within(note as HTMLElement).getByRole('link', { name: 'Re-check Bob' })).toHaveAttribute(
-      'href',
-      '/x',
-    )
+    expect(within(note as HTMLElement).queryByRole('link')).not.toBeInTheDocument()
   })
 
   it('renders the group note instead of the preview note when both would apply', async () => {
@@ -335,8 +332,30 @@ describe('DataPackageDetail — arrival notes', () => {
         }),
       ),
     )
-    await screen.findByText(/Fixing access for Bob/)
+    await screen.findByText('This package carries no tables')
     expect(document.querySelectorAll('.note')).toHaveLength(2)
+    expect(screen.getByText('Shared with nobody')).toBeInTheDocument()
+    expect(screen.queryByText(/Fixing access for Bob/)).not.toBeInTheDocument()
+  })
+
+  it('renders the group note without an action link when the package is shared', async () => {
+    mount(PATH, ok(overview({ group: { group_id: 'g1', name: 'Finance', back_href: '/y' } })))
+    const note = (await screen.findByText(/Sharing below shows every group/)).closest('.note')
+    expect(note).toHaveTextContent('Finance is marked.')
+    expect(within(note as HTMLElement).queryByRole('link')).not.toBeInTheDocument()
+  })
+
+  it('renders the group note saying the group lacks the package when it is shared with nobody', async () => {
+    mount(
+      PATH,
+      ok(overview({ sharing: [], group: { group_id: 'g1', name: 'Finance', back_href: '/y' } })),
+    )
+    expect(await screen.findByText(/Finance doesn't have this package yet\./)).toBeInTheDocument()
+  })
+
+  it('shows a Proof of concept badge for a poc package', async () => {
+    mount(PATH, ok(overview({ package: { ...BASE_OVERVIEW.package, status: 'poc' } })))
+    expect(await screen.findByText('Proof of concept')).toBeInTheDocument()
   })
 
   it('omits the unshared warning once the package is shared', async () => {

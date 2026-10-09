@@ -113,8 +113,23 @@ function headerFacts(d: StoreSubmissionDetailResponse): DetailHeader['facts'] {
   const sub = d.sub
   const facts: NonNullable<DetailHeader['facts']> = []
   if (d.submission_version_no)
-    facts.push({ label: 'Version', value: `v${d.submission_version_no}` })
-  facts.push({ label: 'Submitter', value: sub.submitter_email || sub.submitter_id })
+    facts.push({
+      label: 'Version',
+      value: `v${d.submission_version_no}`,
+      hint: !d.entity_version_no
+        ? undefined
+        : d.entity_version_no === d.submission_version_no
+          ? 'The current version'
+          : `Superseded — the current version is v${d.entity_version_no}`,
+    })
+  facts.push({
+    label: 'Submitter',
+    value: (
+      <a href={`/admin/store/submissions?submitter=${encodeURIComponent(sub.submitter_id)}`}>
+        {sub.submitter_email || sub.submitter_id}
+      </a>
+    ),
+  })
   if (sub.updated_at) {
     facts.push({
       label: 'Last update',
@@ -123,7 +138,16 @@ function headerFacts(d: StoreSubmissionDetailResponse): DetailHeader['facts'] {
     })
   }
   if (sub.file_size) facts.push({ label: 'Bundle size', value: fmtSize(sub.file_size) })
-  if (sub.reviewed_by_model) facts.push({ label: 'Reviewed by', value: sub.reviewed_by_model })
+  const reviewedBy = sub.reviewed_by_model
+    ? sub.reviewed_by_model
+    : sub.status === 'pending_llm' || sub.status === 'pending_inline'
+      ? 'In progress'
+      : sub.status === 'blocked_inline'
+        ? 'Skipped, checks failed first'
+        : sub.status === 'approved'
+          ? 'No model review'
+          : undefined
+  if (reviewedBy) facts.push({ label: 'Reviewed by', value: reviewedBy })
   return facts
 }
 

@@ -76,9 +76,6 @@ function RecipeTables({
 
 export function recipeFacts(recipe: RecipeDetail): PageHeaderFact[] {
   return [
-    ...(recipe.related_tables.length > 0
-      ? [{ label: 'Tables', value: String(recipe.related_tables.length) }]
-      : []),
     ...(recipe.updated_at
       ? [
           {
@@ -125,7 +122,7 @@ export function mainSections(
             <StateView
               state="empty"
               message={`This recipe has no SQL yet, so there is nothing to copy or adapt. ${
-                recipe.owner ? `${recipe.owner} adds it` : 'Its owner adds it'
+                recipe.owner ? `${recipe.owner} adds it` : 'An admin adds it'
               } when the recipe is ready.`}
             />
           )}

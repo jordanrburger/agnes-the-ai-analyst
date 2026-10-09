@@ -5,16 +5,20 @@
   Detached), a fact band and the page's actions in the header, with reference
   facts in an open side column. The admin package page's "Edit package" and
   "Open analyst page" moved into the header; a connection's "Sign in" is the
-  header's main action and a warning lists blocked tools.
+  header's main action, its subtitle says what happens until you sign in, and a
+  warning explains tools your agents are not allowed to write with.
 - **Recipes show who owns them and when they last changed**, and a recipe without
   SQL says so instead of offering "Adapt with Agnes" with nothing to adapt.
-- A data package with no tables no longer shows a fact band of "Tables 0" or
-  offers "Ask Agnes"; a table's "Shape of the data" is an open list, its
+- On the analyst page, a data package with no tables no longer shows a fact band
+  of "Tables 0" or offers "Ask Agnes"; a table's "Shape of the data" is an open list, its
   identifier moved to the side column, and a table without column details says
   why. The fact band only appears when it holds at least two facts.
-- An action inside a note is a text link instead of a button, across Agnes.
+- An action inside a note is a text link instead of a button, across Agnes, and
+  sits under the note's text on phones.
 - Back links name their destination: "CRM in Admin", "Conversation", "All data
-  packages".
+  packages", "Everyone access", "Dana's access preview".
+- Status badges keep a package's or recipe's real lifecycle: Draft, Coming soon,
+  Proof of concept or Live.
 
 ### Added
 - `GET /api/recipes/{slug}/detail` returns `owner` (a name, or an email when the

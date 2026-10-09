@@ -442,6 +442,12 @@
   flex: 0 0 auto;
 }
 
+@media (max-width: 479px) {
+  .note__end {
+    flex-basis: 100%;
+  }
+}
+
 .fbar-exclusive {
   flex-wrap: wrap;
   height: auto;

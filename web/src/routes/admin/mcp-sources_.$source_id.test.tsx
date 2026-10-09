@@ -140,14 +140,15 @@ describe('McpSourceDetailRoute', () => {
     expect(screen.getByRole('form', { name: 'Advanced settings' })).toBeInTheDocument()
   })
 
-  it('links Edit in builder from the actions menu', async () => {
+  it('links Edit in builder from the header', async () => {
     mount()
     await screen.findByRole('heading', { name: 'Linear' })
-    await userEvent.click(screen.getByRole('button', { name: 'More actions for Linear' }))
-    expect(await screen.findByRole('menuitem', { name: 'Edit in builder' })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: 'Edit in builder' })).toHaveAttribute(
       'href',
       '/admin/mcp-sources/s1/edit',
     )
+    await userEvent.click(screen.getByRole('button', { name: 'More actions for Linear' }))
+    expect(screen.queryByRole('menuitem', { name: 'Edit in builder' })).not.toBeInTheDocument()
   })
 
   it('deletes the source after confirming and returns to the list', async () => {

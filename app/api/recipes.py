@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import logging
 import re
+from datetime import timezone
 from typing import Any
 
 import duckdb
@@ -231,7 +232,7 @@ def _owner_label(created_by: str | None) -> str | None:
     if not created_by:
         return None
     repo = users_repo()
-    person = repo.get_by_id(created_by) or repo.get_by_email(created_by)
+    person = repo.get_by_id(created_by) or repo.get_by_email_ci(created_by)
     if person:
         return person.get("name") or person.get("email")
     return created_by if "@" in created_by else None
@@ -240,7 +241,11 @@ def _owner_label(created_by: str | None) -> str | None:
 def _iso(value: Any) -> str | None:
     if value is None:
         return None
-    return value.isoformat() if hasattr(value, "isoformat") else str(value)
+    if not hasattr(value, "isoformat"):
+        return str(value)
+    if getattr(value, "tzinfo", None) is None and hasattr(value, "replace"):
+        value = value.replace(tzinfo=timezone.utc)
+    return value.isoformat()
 
 
 def visible_recipe_by_slug(

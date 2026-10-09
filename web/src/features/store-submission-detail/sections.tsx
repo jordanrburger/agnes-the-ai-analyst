@@ -1,5 +1,5 @@
 import { Badge } from '@keboola/design'
-import type { ReactNode } from 'react'
+import { Fragment, type ReactNode } from 'react'
 import {
   FactList,
   IndexBody,
@@ -218,14 +218,6 @@ function deleteScopeHelp(d: StoreSubmissionDetailResponse): ReactNode {
 }
 
 function overrideAvailabilityHelp(sub: StoreSubmissionAdminItem): ReactNode {
-  if (sub.status === 'approved') {
-    return (
-      <p>
-        Already approved — no override needed. Use <strong>Rescan</strong> to re-evaluate against
-        current rules; it may flip the verdict.
-      </p>
-    )
-  }
   if (sub.status === 'overridden') {
     return <p>Already admin-overridden. Rescan to clear the override and re-evaluate.</p>
   }
@@ -678,7 +670,9 @@ export function helpNotes(d: StoreSubmissionDetailResponse): ReactNode {
   if (items.length === 0) return null
   return (
     <Note tone="neutral" id="subdet-help">
-      {items}
+      {items.map((item, i) => (
+        <Fragment key={i}>{item}</Fragment>
+      ))}
     </Note>
   )
 }

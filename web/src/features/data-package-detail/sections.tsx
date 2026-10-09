@@ -109,8 +109,8 @@ function PackageTables({ tables }: { tables: OverviewTable[] }) {
 function detailFacts(overview: PackageOverview): Fact[] {
   const { package: pkg, source_types } = overview
   return [
-    { label: 'Source', value: source_types.length ? source_types.join(', ') : '—' },
-    { label: 'Category', value: pkg.category || '—' },
+    ...(source_types.length ? [{ label: 'Source', value: source_types.join(', ') }] : []),
+    ...(pkg.category ? [{ label: 'Category', value: pkg.category }] : []),
   ]
 }
 
@@ -162,19 +162,19 @@ export function mainSections(overview: PackageOverview): DetailSection[] {
                 <ShareRow key={s.group_id} share={s} isFrom={fromGroup === s.group_id} />
               ))
             ) : (
-              <p className="apg-sec-desc">
-                Shared with nobody — no analyst can see this package yet.
-              </p>
+              <StateView state="empty" message="Not shared with any group yet." />
             )}
           </div>
-          <div className="apd-delivery" id="apd-delivery">
-            {deliveryLines(sharing, overview.delivery).map((line, i) => (
-              <div className="apd-d-line" key={i}>
-                <span className={`apd-dot apd-dot--${line.kind}`} />
-                <span>{line.href ? <a href={line.href}>{line.text}</a> : line.text}</span>
-              </div>
-            ))}
-          </div>
+          {sharing.length > 0 && (
+            <div className="apd-delivery" id="apd-delivery">
+              {deliveryLines(sharing, overview.delivery).map((line, i) => (
+                <div className="apd-d-line" key={i}>
+                  <span className={`apd-dot apd-dot--${line.kind}`} />
+                  <span>{line.href ? <a href={line.href}>{line.text}</a> : line.text}</span>
+                </div>
+              ))}
+            </div>
+          )}
         </>
       ),
       footer: (
@@ -188,11 +188,13 @@ export function mainSections(overview: PackageOverview): DetailSection[] {
 }
 
 export function asideSections(overview: PackageOverview): DetailSection[] {
+  const facts = detailFacts(overview)
+  if (facts.length === 0) return []
   return [
     {
       id: 'apd-details',
       title: 'Details',
-      body: <FactList facts={detailFacts(overview)} />,
+      body: <FactList facts={facts} />,
     },
   ]
 }

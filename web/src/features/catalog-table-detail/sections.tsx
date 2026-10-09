@@ -216,11 +216,16 @@ export function asideSections(table: CatalogTableDetail): DetailSection[] {
     })
   }
 
-  sections.push({
-    id: 'td-reference',
-    frame: false,
-    title: 'Reference',
-    body: <FactList facts={[{ label: 'Identifier', value: <code>{table.id}</code> }]} />,
-  })
+  const reference = [
+    ...(headerFacts(table).length < 2 ? [{ label: 'Query mode', value: table.query_mode }] : []),
+    ...(table.id !== table.name ? [{ label: 'Identifier', value: <code>{table.id}</code> }] : []),
+  ]
+  if (reference.length > 0)
+    sections.push({
+      id: 'td-reference',
+      frame: false,
+      title: 'Reference',
+      body: <FactList facts={reference} />,
+    })
   return sections
 }

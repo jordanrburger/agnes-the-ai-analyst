@@ -257,6 +257,35 @@ describe('CatalogTableDetail — At a glance', () => {
   })
 })
 
+describe('CatalogTableDetail — Reference', () => {
+  function reference(): HTMLElement | null {
+    return document.getElementById('td-reference')
+  }
+
+  it('lists only the Identifier when the id differs from the name and the band has enough facts', async () => {
+    mount(PATH, ok(table()))
+    await screen.findByRole('heading', { name: 'orders' })
+    const ref = reference() as HTMLElement
+    expect(within(ref).getByText('Identifier')).toBeInTheDocument()
+    expect(within(ref).getByText('tbl1')).toBeInTheDocument()
+    expect(within(ref).queryByText('Query mode')).not.toBeInTheDocument()
+  })
+
+  it('also lists Query mode when the header band would have fewer than two facts', async () => {
+    mount(PATH, ok(table({ rows: null, size_bytes: null, last_sync: null })))
+    await screen.findByRole('heading', { name: 'orders' })
+    const ref = reference() as HTMLElement
+    expect(within(ref).getByText('Query mode')).toBeInTheDocument()
+    expect(within(ref).getByText('Identifier')).toBeInTheDocument()
+  })
+
+  it('omits the group when the id equals the name and the band has enough facts', async () => {
+    mount(PATH, ok(table({ id: 'orders' })))
+    await screen.findByRole('heading', { name: 'orders' })
+    expect(reference()).toBeNull()
+  })
+})
+
 describe('CatalogTableDetail — Belongs to and Pairs well with', () => {
   it('links each parent package', async () => {
     mount(PATH, ok(table()))

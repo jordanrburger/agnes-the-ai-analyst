@@ -22,10 +22,10 @@ const AI_GROUPS: Array<[keyof NonNullable<SemanticObjectDetail['ai']>, string]> 
 ]
 
 const FIELDS_EMPTY =
-  "No fields are declared for this dataset in the model. Add them in the model's source."
+  'No fields are declared for this dataset yet. An admin adds them to the semantic model.'
 
 const EXPRESSION_EMPTY =
-  "No SQL expression is declared for this metric in the model. Add one in the model's source."
+  'No SQL expression is declared for this metric yet. An admin adds it to the semantic model.'
 
 const CHIP_GROUPS = new Set(['keywords', 'synonyms', 'anti_keywords'])
 

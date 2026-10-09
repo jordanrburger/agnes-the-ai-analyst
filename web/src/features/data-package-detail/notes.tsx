@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import type { ReactElement, ReactNode } from 'react'
 import { Note } from '../../patterns'
 import type { PackageOverview } from './types'
 
@@ -6,15 +6,10 @@ const MAX_NOTES = 2
 
 export function packageNotes(overview: PackageOverview): ReactNode {
   const { tables, sharing, preview, group } = overview
-  const notes: ReactNode[] = []
+  const notes: ReactElement<{ tone: 'warn' | 'neutral' }>[] = []
   if (preview) {
     notes.push(
-      <Note
-        key="preview"
-        id="apd-preview-note"
-        tone="neutral"
-        action={{ label: `Re-check ${preview.name}`, href: preview.back_href }}
-      >
+      <Note key="preview" id="apd-preview-note" tone="neutral">
         <b>Fixing access for {preview.name}</b>
         {preview.groups.length > 0 && (
           <>
@@ -27,14 +22,11 @@ export function packageNotes(overview: PackageOverview): ReactNode {
     )
   } else if (group) {
     notes.push(
-      <Note
-        key="group"
-        id="apd-group-note"
-        tone="neutral"
-        action={{ label: `${group.name} access`, href: group.back_href }}
-      >
-        Opened from <b>{group.name}</b>'s access. Sharing below shows every group this package
-        reaches; {group.name} is marked.
+      <Note key="group" id="apd-group-note" tone="neutral">
+        Opened from <b>{group.name}</b>'s access.{' '}
+        {sharing.length > 0
+          ? `Sharing below shows every group this package reaches; ${group.name} is marked.`
+          : `${group.name} doesn't have this package yet.`}
       </Note>,
     )
   }
@@ -54,5 +46,7 @@ export function packageNotes(overview: PackageOverview): ReactNode {
       </Note>,
     )
   }
-  return <>{notes.slice(0, MAX_NOTES)}</>
+  const warnings = notes.filter((n) => n.props.tone === 'warn')
+  const context = notes.filter((n) => n.props.tone !== 'warn')
+  return <>{[...warnings, ...context].slice(0, MAX_NOTES)}</>
 }

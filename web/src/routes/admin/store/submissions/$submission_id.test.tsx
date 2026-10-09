@@ -145,14 +145,14 @@ describe('StoreSubmissionDetailPage', () => {
     expect(screen.getByText(/No delete here/)).toBeInTheDocument()
   })
 
-  it('hides Override for an approved submission and shows the help copy instead', async () => {
+  it('hides Override for an approved submission without the old help copy', async () => {
     mount({
       'GET /api/admin/store/submissions/sub1/detail': () =>
         json({ ...DETAIL, sub: { ...SUB, status: 'approved' }, submission_delete_scope: 'item' }),
     })
     await screen.findByText('weekly-report v3')
     expect(screen.queryByRole('button', { name: 'Override & approve' })).toBeNull()
-    expect(screen.getByText(/Already approved/)).toBeInTheDocument()
+    expect(screen.queryByText(/Already approved/)).toBeNull()
     expect(screen.getByText('Passed every check.')).toBeInTheDocument()
     expect(screen.getByTitle('Re-run review checks against current rules')).toHaveTextContent(
       'Rescan',
@@ -161,6 +161,19 @@ describe('StoreSubmissionDetailPage', () => {
     expect(
       screen.getByRole('menuitem', { name: 'Delete this upload and its item' }),
     ).toBeInTheDocument()
+  })
+
+  it('links the submitter and shows a fallback Reviewed by fact without a model', async () => {
+    mount({
+      'GET /api/admin/store/submissions/sub1/detail': () =>
+        json({ ...DETAIL, sub: { ...SUB, status: 'approved', reviewed_by_model: '' } }),
+    })
+    await screen.findByText('weekly-report v3')
+    expect(screen.getByRole('link', { name: 'ada@example.com' })).toHaveAttribute(
+      'href',
+      '/admin/store/submissions?submitter=u1',
+    )
+    expect(screen.getByText('No model review')).toBeInTheDocument()
   })
 
   it('submits an override with the typed reason', async () => {

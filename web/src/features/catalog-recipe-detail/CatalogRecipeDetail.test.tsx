@@ -236,6 +236,7 @@ describe('CatalogRecipeDetail — empty states and usage hint', () => {
     mount(PATH, ok(recipe({ related_tables: [], sql_template: null })))
     expect(await screen.findByText(/This recipe has no SQL yet/)).toBeInTheDocument()
     expect(screen.queryByText(/Copy the SQL/)).not.toBeInTheDocument()
+    expect(screen.getByText(/An admin adds it when the recipe is ready\./)).toBeInTheDocument()
   })
 
   it('leaves chat out of the usage hint when the user cannot chat', async () => {
@@ -263,5 +264,24 @@ describe('CatalogRecipeDetail — draft, owner and freshness', () => {
     expect(band).toHaveTextContent('Owner')
     expect(band).toHaveTextContent('Jane Doe')
     expect(band).toHaveTextContent('Updated')
+  })
+})
+
+describe('CatalogRecipeDetail — status badge and facts', () => {
+  it.each([
+    ['poc', 'Proof of concept'],
+    ['coming-soon', 'Coming soon'],
+    ['draft', 'Draft'],
+  ])('shows the %s status as the %s badge', async (status, label) => {
+    mount(PATH, ok(recipe({ status })))
+    await screen.findByRole('heading', { name: 'Weekly Revenue' })
+    expect(document.querySelector('.page-header__badges')).toHaveTextContent(label)
+  })
+
+  it('shows no badge for a prod recipe and no Tables fact', async () => {
+    mount(PATH, ok(recipe({ owner: 'Jane Doe', updated_at: '2026-10-01T10:00:00Z' })))
+    await screen.findByRole('heading', { name: 'Weekly Revenue' })
+    expect(document.querySelector('.page-header__badges')).toBeNull()
+    expect(screen.getByLabelText('At a glance')).not.toHaveTextContent('Tables')
   })
 })

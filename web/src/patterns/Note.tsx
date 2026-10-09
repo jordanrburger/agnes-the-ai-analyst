@@ -8,8 +8,8 @@ export interface NoteProps {
   heading?: string
   children: ReactNode
   action?:
-    | { label: string; href: string; variant?: 'primary' | 'secondary'; onClick?: never }
-    | { label: string; onClick: () => void; variant?: 'primary' | 'secondary'; href?: never }
+    | { label: string; href: string; onClick?: never }
+    | { label: string; onClick: () => void; href?: never }
 }
 
 export function Note({ tone, id, heading, children, action }: NoteProps) {
