@@ -573,3 +573,35 @@ console.log(JSON.stringify({
     assert out["copy"] == "Finishing the interrupted answer\u2026"
     assert out["other"].startswith("Reconnecting")
     assert out["outcomes"]["not_answered"] == "Not answered \u2014 send again"
+
+
+def test_tracked_turns_survive_a_reopen_and_the_outcome_copy_is_not_cleared_by_the_state_callback() -> None:
+    out = _run(
+        """
+const order = [];
+const h = makeHarness({
+  onState: (state) => order.push("state:" + state),
+  onTurnOutcome: (turn) => order.push("outcome:" + turn.state),
+});
+h.watcher.observe("c1", 1, {
+  state: "running",
+  last_assistant_message_id: "a1",
+  turns: [{ turn_id: "t1", seq: 1, state: "running", exec_state: "delivered", evidence: "unknown" }],
+});
+h.watcher.stop();
+const carried = h.watcher.trackedIds("c1");
+h.watcher.observe("c1", 2, { state: "running", last_assistant_message_id: "a1" });
+await h.advance(3000);
+const asked = h.fetches[0].tracked;
+await h.answer({
+  state: "idle",
+  last_assistant_message_id: "a1",
+  turns: [{ turn_id: "t1", seq: 1, state: "interrupted", exec_state: "quiesced", evidence: "verified" }],
+});
+console.log(JSON.stringify({ carried, asked, order, other: h.watcher.trackedIds("other") }));
+"""
+    )
+    assert out["carried"] == ["t1"]
+    assert out["asked"] == ["t1"]
+    assert out["order"][-2:] == ["state:idle", "outcome:interrupted"]
+    assert out["other"] == []

@@ -14,6 +14,7 @@ from src.repositories.chat_turns_pg import (
     FINALIZE_UNTRACKED,
     RESERVATION_FENCED,
     RESERVATION_OK,
+    RESERVATION_OPEN_TURN,
     RESERVATION_QUIESCING,
     RESERVATION_UNTRACKED,
     ChatTurnsPgRepository,
@@ -129,15 +130,15 @@ def test_seq_follows_reservation_order(repo, chat_id):
     assert seqs == [1, 2, 3]
 
 
-def test_a_redelivered_open_turn_gets_a_new_seq_and_a_ended_turn_stays_untracked(repo, chat_id):
+def test_an_open_turn_is_never_reused_and_keeps_its_original_binding(repo, chat_id):
     generation = repo.acquire_owner(chat_id, A, LEASE)
     _deliver(repo, chat_id, "t1", A, generation)
     _reserve(repo, chat_id, "t2", A, generation)
     again = _reserve(repo, chat_id, "t1", A, generation, sandbox="sbx-2")
-    assert (again.status, again.seq) == (RESERVATION_OK, 3)
-    assert repo.get_turn(chat_id, "t1")["sandbox_id"] == "sbx-2"
-    assert repo.get_turn(chat_id, "t1")["exec_state"] == "reserved"
-    repo.mark_delivered(chat_id, "t1", A, generation)
+    assert again.status == RESERVATION_OPEN_TURN
+    turn = repo.get_turn(chat_id, "t1")
+    assert (turn["seq"], turn["sandbox_id"], turn["exec_state"]) == (1, "sbx-1", "delivered")
+    assert _reserve(repo, chat_id, "t2", A, generation).status == RESERVATION_OPEN_TURN
     repo.record_done(
         chat_id, "t1", A, generation, evidence="verified", evidence_source="executor_end", failure_reason=None
     )
@@ -459,3 +460,44 @@ def test_purge_deletes_only_old_finished_turns(repo, engine, chat_id):
     assert repo.get_turn(chat_id, "old-done") is None
     assert repo.get_turn(chat_id, "new-done") is not None
     assert repo.get_turn(chat_id, "old-open") is not None
+
+
+def test_recovery_needs_a_live_lease(repo, engine, chat_id):
+    first = repo.acquire_owner(chat_id, A, LEASE)
+    _deliver(repo, chat_id, "t1", A, first)
+    second = _succeed(repo, engine, chat_id, B, first)
+    _expire(engine, chat_id)
+    assert repo.recover(chat_id, B, second, "sbx-1", first, verified=True, reason="owner_lost") is None
+    assert repo.renew_owner(chat_id, B, second, LEASE)
+    assert repo.recover(chat_id, B, second, "sbx-1", first, verified=True, reason="owner_lost") is not None
+
+
+def test_a_taken_over_owner_cannot_write_any_turn_state(repo, engine, chat_id):
+    first = repo.acquire_owner(chat_id, A, LEASE)
+    _deliver(repo, chat_id, "t1", A, first)
+    _reserve(repo, chat_id, "t2", A, first)
+    _expire(engine, chat_id)
+    repo.acquire_owner(chat_id, B, LEASE)
+    assert not repo.mark_delivered(chat_id, "t2", A, first)
+    assert not repo.mark_ambiguous(chat_id, "t1", A, first)
+    assert not repo.settle_not_submitted(chat_id, "t2", A, first)
+    assert not repo.record_done(
+        chat_id, "t1", A, first, evidence="verified", evidence_source="executor_end", failure_reason="x"
+    )
+    assert repo.finalize_outcome(chat_id, "t1", A, first, outcome="completed", reason=None, message=None).status == (
+        FINALIZE_FENCED
+    )
+    assert repo.get_turn(chat_id, "t1")["exec_state"] == "delivered"
+    assert repo.get_turn(chat_id, "t2")["exec_state"] == "reserved"
+
+
+def test_a_partial_answer_given_to_recovery_becomes_the_interrupted_row(repo, engine, chat_id):
+    first = repo.acquire_owner(chat_id, A, LEASE)
+    _deliver(repo, chat_id, "t1", A, first)
+    _deliver(repo, chat_id, "t2", A, first)
+    assert repo.begin_quiesce(chat_id, A, first, "sbx-1")
+    partial = {"content": "half an answer", "tool_calls": [{"interrupted": True, "reason": "server_restart"}]}
+    repo.recover(chat_id, A, first, "sbx-1", first, verified=True, reason="server_restart", partials={"t1": partial})
+    rows = {r.turn_id: r for r in _assistant_rows(engine, chat_id)}
+    assert rows["t1"].content == "half an answer"
+    assert rows["t2"].content == ""

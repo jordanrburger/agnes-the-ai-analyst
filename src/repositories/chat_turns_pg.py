@@ -24,6 +24,7 @@ OPEN_EXEC_STATES = (EXEC_RESERVED, EXEC_DELIVERED, EXEC_AMBIGUOUS)
 
 RESERVATION_OK = "ok"
 RESERVATION_UNTRACKED = "untracked"
+RESERVATION_OPEN_TURN = "open_turn"
 RESERVATION_FENCED = "fenced"
 RESERVATION_QUIESCING = "quiescing"
 
@@ -35,6 +36,21 @@ _OWNED = (
     "EXISTS (SELECT 1 FROM chat_owner o WHERE o.chat_id = :chat_id "
     "AND o.generation = :generation AND o.owner_gateway = :owner)"
 )
+
+
+def _bound(conn: sa.engine.Connection, milliseconds: int = 2000) -> None:
+    conn.execute(sa.text(f"SET LOCAL statement_timeout = {int(milliseconds)}"))
+
+
+def _hold(conn: sa.engine.Connection, chat_id: str, owner: str, generation: int) -> bool:
+    row = conn.execute(
+        sa.text(
+            "SELECT 1 FROM chat_owner WHERE chat_id = :chat_id AND owner_gateway = :owner "
+            "AND generation = :generation FOR SHARE"
+        ),
+        {"chat_id": chat_id, "owner": owner, "generation": generation},
+    ).first()
+    return row is not None
 
 
 def _rank(column: str) -> str:
@@ -60,6 +76,7 @@ FINALIZE_APPLIED = "applied"
 FINALIZE_ALREADY = "already"
 FINALIZE_FENCED = "fenced"
 FINALIZE_UNTRACKED = "untracked"
+FINALIZE_FAILED = "failed"
 
 
 @dataclass(frozen=True)
@@ -165,7 +182,7 @@ class ChatTurnsPgRepository:
         lease_seconds: float,
     ) -> Reservation:
         with self._engine.begin() as conn:
-            conn.execute(sa.text(f"SET LOCAL statement_timeout = {_DISPATCH_STATEMENT_TIMEOUT_MS}"))
+            _bound(conn, _DISPATCH_STATEMENT_TIMEOUT_MS)
             owner = (
                 conn.execute(
                     sa.text(
@@ -219,24 +236,15 @@ class ChatTurnsPgRepository:
                     params,
                 )
                 return Reservation(RESERVATION_OK, seq)
-            reusable = (
-                existing["outcome"] is None
-                and existing["exec_state"] in OPEN_EXEC_STATES
-                and int(existing["generation"]) == generation
-            )
-            if not reusable:
-                return Reservation(RESERVATION_UNTRACKED)
-            conn.execute(
-                sa.text(
-                    "UPDATE chat_turns SET seq = :seq, sandbox_id = :sandbox_id, exec_state = 'reserved', "
-                    "exec_at = NULL WHERE chat_id = :chat_id AND turn_id = :turn_id"
-                ),
-                params,
-            )
-            return Reservation(RESERVATION_OK, seq)
+            if existing["outcome"] is None and existing["exec_state"] in OPEN_EXEC_STATES:
+                return Reservation(RESERVATION_OPEN_TURN)
+            return Reservation(RESERVATION_UNTRACKED)
 
     def mark_delivered(self, chat_id: str, turn_id: str, owner: str, generation: int) -> bool:
         with self._engine.begin() as conn:
+            _bound(conn)
+            if not _hold(conn, chat_id, owner, generation):
+                return False
             result = conn.execute(
                 sa.text(
                     "UPDATE chat_turns SET exec_state = 'delivered', exec_at = now() "
@@ -249,6 +257,9 @@ class ChatTurnsPgRepository:
 
     def mark_ambiguous(self, chat_id: str, turn_id: str, owner: str, generation: int) -> bool:
         with self._engine.begin() as conn:
+            _bound(conn)
+            if not _hold(conn, chat_id, owner, generation):
+                return False
             result = conn.execute(
                 sa.text(
                     "UPDATE chat_turns SET exec_state = 'ambiguous', exec_at = now() "
@@ -261,6 +272,9 @@ class ChatTurnsPgRepository:
 
     def settle_not_submitted(self, chat_id: str, turn_id: str, owner: str, generation: int) -> bool:
         with self._engine.begin() as conn:
+            _bound(conn)
+            if not _hold(conn, chat_id, owner, generation):
+                return False
             result = conn.execute(
                 sa.text(
                     "UPDATE chat_turns SET outcome = 'not_answered', outcome_reason = 'delivery_failed', "
@@ -285,6 +299,9 @@ class ChatTurnsPgRepository:
     ) -> bool:
         level = EVIDENCE_VERIFIED if evidence == EVIDENCE_VERIFIED else EVIDENCE_UNVERIFIED
         with self._engine.begin() as conn:
+            _bound(conn)
+            if not _hold(conn, chat_id, owner, generation):
+                return False
             result = conn.execute(
                 sa.text(
                     "UPDATE chat_turns SET "
@@ -322,6 +339,7 @@ class ChatTurnsPgRepository:
         message: dict[str, Any] | None,
     ) -> Finalized:
         with self._engine.begin() as conn:
+            _bound(conn, 10000)
             held = conn.execute(
                 sa.text(
                     "SELECT 1 FROM chat_owner WHERE chat_id = :chat_id AND owner_gateway = :owner "
@@ -419,15 +437,18 @@ class ChatTurnsPgRepository:
         *,
         verified: bool,
         reason: str,
+        partials: dict[str, dict[str, Any]] | None = None,
     ) -> list[RecoveredTurn] | None:
         level = EVIDENCE_VERIFIED if verified else EVIDENCE_UNVERIFIED
         source = "verified_termination" if verified else "unverified_recovery"
         recovered: list[RecoveredTurn] = []
         with self._engine.begin() as conn:
+            _bound(conn, 10000)
             owner = (
                 conn.execute(
                     sa.text(
-                        "SELECT owner_gateway, generation, quiesce_generation, quiesce_sandbox_id "
+                        "SELECT owner_gateway, generation, quiesce_generation, quiesce_sandbox_id, "
+                        "lease_expires_at > now() AS lease_live "
                         "FROM chat_owner WHERE chat_id = :chat_id FOR UPDATE"
                     ),
                     {"chat_id": chat_id},
@@ -439,6 +460,7 @@ class ChatTurnsPgRepository:
                 owner is not None
                 and owner["owner_gateway"] == gateway
                 and int(owner["generation"]) == generation
+                and owner["lease_live"]
                 and owner["quiesce_generation"] is not None
                 and int(owner["quiesce_generation"]) == generation
                 and owner["quiesce_sandbox_id"] == sandbox_id
@@ -472,26 +494,30 @@ class ChatTurnsPgRepository:
                     recovered.append(RecoveredTurn(turn["turn_id"], False, None))
                     continue
                 message_id = _gen_id("msg")
+                fields = {
+                    "content": "",
+                    "tool_calls": _interrupted_tool_calls(turn_reason),
+                    "parts": None,
+                    "tokens_in": None,
+                    "tokens_out": None,
+                    "cache_read_tokens": None,
+                    "cache_creation_tokens": None,
+                    "llm_calls": None,
+                    "llm_duration_ms": None,
+                    "llm_ttfb_ms": None,
+                    "model": None,
+                }
+                fields.update((partials or {}).get(turn["turn_id"]) or {})
                 insert_message_on(
                     conn,
                     msg_id=message_id,
                     now=datetime.now(UTC),
                     session_id=chat_id,
                     role="assistant",
-                    content="",
-                    tool_calls=_interrupted_tool_calls(turn_reason),
-                    parts=None,
-                    tokens_in=None,
-                    tokens_out=None,
-                    cache_read_tokens=None,
-                    cache_creation_tokens=None,
-                    llm_calls=None,
-                    llm_duration_ms=None,
-                    llm_ttfb_ms=None,
-                    model=None,
                     sender_email=None,
                     turn_id=turn["turn_id"],
                     client_msg_id=None,
+                    **fields,
                 )
                 conn.execute(
                     sa.text(

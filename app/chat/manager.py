@@ -90,7 +90,7 @@ from src.repositories import (
 )
 from src.repositories.agent_job_protocol_pg import TURN_ERROR, TURN_FINAL, TURN_INTERRUPTED
 from src.repositories.agent_runs_pg import BIND_CANCELLED, RunDispatchRefused
-from src.repositories.chat_turns_pg import FINALIZE_ALREADY, FINALIZE_APPLIED, FINALIZE_FENCED
+from src.repositories.chat_turns_pg import FINALIZE_ALREADY, FINALIZE_APPLIED, FINALIZE_FAILED, FINALIZE_FENCED
 from src.source_access import session_audience
 from src.source_access.refusals import SourceAccessRefusal
 from src.source_access.session_origin import inherited_origin
@@ -925,6 +925,7 @@ class LiveSession:
     #: head; emptied whenever the runner is replaced (``_install_runner``).
     turns_undone: deque[str] = field(default_factory=deque)
     owner_generation: int | None = None
+    owner_renewed_at: float = 0.0
     durable_turns: set[str] = field(default_factory=set)
     quiescing: bool = False
     fenced: bool = False
@@ -3072,7 +3073,9 @@ class ChatManager:
         try:
             await self._drain_live_sessions(deadline, _remaining)
         finally:
-            await self._durable.release_all()
+            await self._durable.release_all(
+                5.0 if _remaining() is None else max(min(_remaining() or 0.0, 5.0), 0.1)
+            )
             await self._settle_bound_outcomes(_remaining())
             await self._settle_audit_writes(_remaining())
 
@@ -4693,6 +4696,8 @@ class ChatManager:
         # A companion is re-validated and its CURRENT persona re-materialized
         # before the runner is replaced (B6/B7); a refusal propagates and no
         # runner is spawned.
+        await self._durable.recover_before_respawn(live)
+        session = self._repo.get_session(live.chat_id) or session
         cancelled_run = await self._refuse_cancelled_respawn(
             live.chat_id, sandbox_id=getattr(session, "sandbox_id", None), live=live
         )
@@ -6081,7 +6086,7 @@ class ChatManager:
                 answered_turn = bool(live.turns_undone)
                 self._capture_bound_turn_end(live, finished_turn_id)
                 self._record_turn_completion(live, finished_turn_id, frame.get("completion"), answered_turn)
-                self._durable.on_done(live, finished_turn_id, self._done_completion(frame))
+                await self._durable.on_done(live, finished_turn_id, self._done_completion(frame))
                 if live.turns_undone:
                     live.turns_undone.popleft()
                     live.delegated_this_turn = False
@@ -7187,7 +7192,7 @@ class ChatManager:
             if queued_turn_id is not None and queued_turn_id in live.turns_undone:
                 live.turns_undone.remove(queued_turn_id)
             if queued_turn_id is not None:
-                self._durable.settle_failed_delivery(live, queued_turn_id, write_started)
+                await self._durable.settle_failed_delivery(live, queued_turn_id, write_started)
             live.turn_error_kind = "delivery_failed"
             self._close_turn(live, {"type": "done"})
             raise
@@ -9091,12 +9096,35 @@ class ChatManager:
             )
             if result.status in (FINALIZE_APPLIED, FINALIZE_ALREADY):
                 return
-            if result.status == FINALIZE_FENCED:
-                logger.warning("session %s: dropped a write from a fenced owner (turn %s)", live.chat_id, turn_id)
+            if result.status in (FINALIZE_FENCED, FINALIZE_FAILED):
+                logger.warning(
+                    "session %s: dropped a write for turn %s (%s)", live.chat_id, turn_id, result.status
+                )
                 return
         self._repo.append_message(session_id=live.chat_id, role="assistant", **message)
 
-    def _partial_save(self, live: LiveSession, *, reason: str) -> None:
+    def _partial_snapshot(self, live: LiveSession, reason: str) -> dict[str, dict[str, Any]] | None:
+        if not live.turn_in_flight and not live.turn_buffer:
+            return None
+        if live.turn_interrupted_notice_persisted:
+            return None
+        turn_id = self._interrupted_turn_id(live)
+        if not turn_id:
+            return None
+        if live.pending_questions or live.pending_approvals:
+            reason = "human_input_timeout"
+            content = runner.turn_stopped_no_answer_message()
+        else:
+            content = "".join(f.get("text", "") for f in live.turn_buffer if f.get("type") == "token").strip()
+        parts = build_message_parts(live.turn_buffer) if live.turn_buffer else None
+        tool_calls: list[dict] = [{"interrupted": True, "reason": reason}]
+        if parts:
+            tool_calls.extend(parts_to_tool_calls(parts) or [])
+        payload = {key: None for key in _ASSISTANT_MESSAGE_FIELDS}
+        payload.update(content=content, tool_calls=tool_calls, parts=parts)
+        return {turn_id: payload}
+
+    def _partial_save(self, live: LiveSession, *, reason: str, persist: bool = True) -> None:
         """Persist an interrupted turn so a torn-down session never dead-ends.
 
         #1973: a turn killed mid-flight used to be saved only when it had
@@ -9144,7 +9172,9 @@ class ChatManager:
             pass
         else:
             pending_human_timeout = bool(live.pending_questions) or bool(live.pending_approvals)
-            if pending_human_timeout:
+            if not persist:
+                pass
+            elif pending_human_timeout:
                 self._persist_interrupted_message(
                     live, reason="human_input_timeout", content=runner.turn_stopped_no_answer_message()
                 )
@@ -9253,7 +9283,6 @@ class ChatManager:
         await self._release_routing_lease(chat_id)
         live.state = SessionState.DEAD
         self._partial_save(live, reason=reason)
-        await self._durable.release_chat(chat_id)
         if live.handle is not None:
             await live.handle.kill()
             if getattr(self._provider, "sandbox_outlives_handle", False) is True:
@@ -9269,7 +9298,9 @@ class ChatManager:
         # must stop it explicitly.
         if live.inbound_task is not None:
             live.inbound_task.cancel()
-        self._repo.clear_sandbox_ref(chat_id)
+        if not live.fenced:
+            self._repo.clear_sandbox_ref(chat_id)
+        await self._durable.release_chat(chat_id)
         write_audit(
             user_email=live.user_email,
             action="chat.session_killed",

@@ -1152,7 +1152,7 @@ function _scheduleWsReconnect(chatId) {
       // when THEY asked to open the conversation, not for a recovery they
       // never saw start. A server coming back up usually refuses the first
       // ticket and serves the second.
-      const t = await api(`/api/chat/sessions/${chatId}/ticket`, { method: "POST" });
+      const t = await api(_ticketPath(chatId), { method: "POST" });
       if (gen !== _wsReconnectGen) return;
       if (currentChatId !== chatId) return;
       // The watermark is dropped by `openSession` itself now, for every caller
@@ -1234,7 +1234,7 @@ function _scheduleQuiesceRetry(chatId, reason) {
     if (gen !== _wsReconnectGen || currentChatId !== chatId) return;
     if (ws && ws.readyState === 1) return;
     try {
-      const t = await api(`/api/chat/sessions/${chatId}/ticket`, { method: "POST" });
+      const t = await api(_ticketPath(chatId), { method: "POST" });
       if (gen !== _wsReconnectGen || currentChatId !== chatId) return;
       await openSession(chatId, t.ws_url, {
         reconnecting: true,
@@ -7132,6 +7132,12 @@ const _turnWatcher = createTurnStatusWatcher({
   onRefused: (err) => { handleExpiredSession(err); },
 });
 
+function _ticketPath(chatId) {
+  const tracked = _turnWatcher.trackedIds(chatId);
+  const query = tracked.length ? `?turn_ids=${encodeURIComponent(tracked.join(","))}` : "";
+  return `/api/chat/sessions/${chatId}/ticket${query}`;
+}
+
 function _stopTurnWatcher() {
   _turnWatcher.stop();
   _turnWatchOwnsSpinner = false;
@@ -7374,7 +7380,7 @@ async function openSession(chatId, wsUrlOverride, { restoring = false, reconnect
   let turnStatus = turnStatusHint || (turnInFlightHint === true ? { state: "running" } : null);
   if (!wsUrl) {
     try {
-      const t = await api(`/api/chat/sessions/${chatId}/ticket`, { method: "POST" });
+      const t = await api(_ticketPath(chatId), { method: "POST" });
       if (openGen !== _openGeneration) return; // superseded while minting
       wsUrl = t.ws_url;
       // #1973: the server knows whether an answer is being written right now.
@@ -7707,6 +7713,8 @@ function handleFrame(frame) {
       break;
     case "session_renamed":
       applySessionRename(frame);
+      break;
+    case "turn_state":
       break;
     case "approval_request":
       renderApprovalRequest(frame);

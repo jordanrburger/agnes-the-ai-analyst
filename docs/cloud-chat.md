@@ -2038,14 +2038,23 @@ chat turn a recorded thing instead of an in-memory one. See
   reference. The reference is kept until the stop is verified. When the stop
   cannot be verified the conversation answers `503 chat_turn_quiescing` and the
   next attach starts over from the persisted sandbox id.
+- **Fencing.** Every turn write takes a shared lock on the ownership row and
+  checks owner and generation under it; dispatch extends the lease under the
+  exclusive lock, and recovery additionally needs a live lease. A renewal that
+  keeps failing past the lease fences the session. A database failure while
+  recording an outcome drops the write instead of falling back to an unfenced
+  transcript append, and a crash respawn interrupts the unfinished turn
+  through the same recovery instead of redelivering it. The session cleanup
+  (reference clearing) runs before ownership is released.
 - **kai-agent.** The provider cannot verify termination. It declares
   `isolates_turns_on_new_handle` (proven by a test that a fresh handle never
   yields frames of a message the previous handle started), and only then does
   recovery proceed after an unverified stop: turns are `quiesced` with
   `unverified` evidence and the next turn runs on a fresh handle.
 - **Shutdown.** With the switch on, a deploy does not pause a session that has
-  an unfinished turn. The partial output is saved as an interrupted answer, the
-  sandbox is stopped and verified, and the turn is closed; nothing is replayed.
+  an unfinished turn. The quiesce flag is set first, then the runner is stopped
+  and the sandbox verified gone, and only then is the turn closed with its
+  partial output as the interrupted answer; nothing is replayed.
   Idle sessions and sessions parked with no unfinished turn keep today's pause.
   If the drain budget runs out first, the quiesce flag and the sandbox
   reference stay and the next owner finishes the recovery.

@@ -76079,7 +76079,9 @@ export interface operations {
     };
     reissue_ticket_api_chat_sessions__chat_id__ticket_post: {
         parameters: {
-            query?: never;
+            query?: {
+                turn_ids?: string | null;
+            };
             header?: {
                 authorization?: string | null;
             };

@@ -95897,6 +95897,23 @@
             }
           },
           {
+            "in": "query",
+            "name": "turn_ids",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 1024,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Turn Ids"
+            }
+          },
+          {
             "in": "header",
             "name": "authorization",
             "required": false,

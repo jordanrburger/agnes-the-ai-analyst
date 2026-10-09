@@ -2452,6 +2452,7 @@ async def update_journey(
 async def reissue_ticket(
     chat_id: str,
     request: Request,
+    turn_ids: str | None = Query(default=None, max_length=1024),
     user: dict = Depends(require_chat_access),
 ):
     """Mint a fresh WS ticket for an EXISTING session.
@@ -2488,7 +2489,7 @@ async def reissue_ticket(
     log_safe(user_id=user["id"], action="chat.session.ticket", resource=f"session:{chat_id}")
     mgr = getattr(request.app.state, "chat_manager", None)
     status = await asyncio.to_thread(turn_status, mgr, repo, chat_id)
-    turns = await asyncio.to_thread(turn_records, chat_id, [])
+    turns = await asyncio.to_thread(turn_records, chat_id, _parse_turn_ids(turn_ids))
     ws_path = "join" if is_participant else "stream"
     return {
         "id": chat_id,

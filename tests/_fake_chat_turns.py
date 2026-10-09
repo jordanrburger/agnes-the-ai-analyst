@@ -10,6 +10,7 @@ from src.repositories.chat_turns_pg import (
     FINALIZE_UNTRACKED,
     RESERVATION_FENCED,
     RESERVATION_OK,
+    RESERVATION_OPEN_TURN,
     RESERVATION_QUIESCING,
     RESERVATION_UNTRACKED,
     Finalized,
@@ -104,15 +105,9 @@ class FakeTurnsRepo:
             seq = max((t["seq"] for (c, _), t in self.turns.items() if c == chat_id), default=0) + 1
             existing = self.turns.get((chat_id, turn_id))
             if existing is not None:
-                reusable = (
-                    existing["outcome"] is None
-                    and existing["exec_state"] in ("reserved", "delivered", "ambiguous")
-                    and existing["generation"] == generation
-                )
-                if not reusable:
-                    return Reservation(RESERVATION_UNTRACKED)
-                existing.update(seq=seq, sandbox_id=sandbox_id, exec_state="reserved")
-                return Reservation(RESERVATION_OK, seq)
+                if existing["outcome"] is None and existing["exec_state"] in ("reserved", "delivered", "ambiguous"):
+                    return Reservation(RESERVATION_OPEN_TURN)
+                return Reservation(RESERVATION_UNTRACKED)
             self.turns[(chat_id, turn_id)] = {
                 "chat_id": chat_id,
                 "turn_id": turn_id,
@@ -196,8 +191,21 @@ class FakeTurnsRepo:
             if message is not None:
                 message_id = f"msg_{len(self.messages) + 1}"
                 self.messages.append({"id": message_id, "chat_id": chat_id, "turn_id": turn_id, **message})
+                self._mirror(chat_id, turn_id, message)
             turn.update(outcome=outcome, outcome_reason=reason, assistant_message_id=message_id)
             return Finalized(FINALIZE_APPLIED, message_id)
+
+    def _mirror(self, chat_id, turn_id, message):
+        if self.sessions is None:
+            return
+        self.sessions.append_message(
+            session_id=chat_id,
+            role="assistant",
+            content=message.get("content") or "",
+            tool_calls=message.get("tool_calls"),
+            parts=message.get("parts"),
+            turn_id=turn_id,
+        )
 
     def find_abandoned(self, chat_id, below_generation):
         self.calls.append("find_abandoned")
@@ -220,12 +228,17 @@ class FakeTurnsRepo:
                 group["max_generation"] = max(group["max_generation"], turn["generation"])
             return list(groups.values())
 
-    def recover(self, chat_id, gateway, generation, sandbox_id, max_turn_generation, *, verified, reason):
+    def recover(
+        self, chat_id, gateway, generation, sandbox_id, max_turn_generation, *, verified, reason, partials=None
+    ):
         self.calls.append("recover")
         with self.lock:
             row = self._held(chat_id, gateway, generation)
             authorized = (
-                row is not None and row["quiesce_generation"] == generation and row["quiesce_sandbox_id"] == sandbox_id
+                row is not None
+                and row["lease_live"]
+                and row["quiesce_generation"] == generation
+                and row["quiesce_sandbox_id"] == sandbox_id
             )
             if not authorized:
                 return None
@@ -254,8 +267,10 @@ class FakeTurnsRepo:
                         "turn_id": turn["turn_id"],
                         "content": "",
                         "tool_calls": [{"interrupted": True, "reason": turn_reason}],
+                        **((partials or {}).get(turn["turn_id"]) or {}),
                     }
                 )
+                self._mirror(chat_id, turn["turn_id"], self.messages[-1])
                 turn.update(outcome="interrupted", outcome_reason=turn_reason, assistant_message_id=message_id)
                 recovered.append(RecoveredTurn(turn["turn_id"], True, message_id))
             row.update(quiesce_generation=None, quiesce_sandbox_id=None)

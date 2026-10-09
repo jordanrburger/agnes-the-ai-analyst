@@ -64,6 +64,17 @@ export function createTurnStatusWatcher(deps) {
   } = deps;
 
   let session = null;
+  const carried = new Map();
+
+  function trackedFor(chatId) {
+    for (const key of [...carried.keys()]) if (key !== chatId) carried.delete(key);
+    let set = carried.get(chatId);
+    if (!set) {
+      set = new Set();
+      carried.set(chatId, set);
+    }
+    return set;
+  }
 
   function retire(s) {
     if (session !== s) return;
@@ -142,8 +153,8 @@ export function createTurnStatusWatcher(deps) {
 
   function handle(s, status) {
     s.state = status.state;
-    absorbTurns(s, status.turns);
     onState(status.state, s.chatId);
+    absorbTurns(s, status.turns);
     const answerId = status.last_assistant_message_id;
     if (answerId !== undefined && answerId !== s.reconciledFor && answerId !== renderedAssistantId(s.chatId)) {
       startReconcile(s, answerId);
@@ -196,7 +207,7 @@ export function createTurnStatusWatcher(deps) {
       inFlight: false,
       paused: false,
       errored: false,
-      tracked: new Set(),
+      tracked: trackedFor(chatId),
       reconciling: false,
       reconcilePending: false,
       reconciledFor: undefined,
@@ -226,5 +237,9 @@ export function createTurnStatusWatcher(deps) {
     }
   }
 
-  return { observe, stop, visibilityChanged, isActive: () => session !== null };
+  function trackedIds(chatId) {
+    return [...(carried.get(chatId) || [])].slice(0, MAX_TRACKED_TURNS);
+  }
+
+  return { observe, stop, visibilityChanged, trackedIds, isActive: () => session !== null };
 }
