@@ -1466,3 +1466,33 @@ def test_the_phone_menu_is_a_drawer_over_the_page():
     assert '"Close menu"' in nav
     assert 'e.key !== "Tab"' in nav and "first.focus();" in nav and "last.focus();" in nav, "Tab escaped behind the drawer"
     assert 'matchMedia("(max-width: 1024px)")' in nav
+
+
+def test_agents_item_carries_its_own_tab_strip():
+    """Agents is one sidebar row (an item of a group) with a two-tab strip on
+    its pages: the inventory and the share requests waiting for a decision."""
+
+    def strip(path):
+        return [(t["label"], t["href"], t["active"]) for t in resolve_section_tabs(path)]
+
+    assert strip("/admin/agents") == [
+        ("All agents", "/admin/agents", True),
+        ("Requests", "/admin/agents/requests", False),
+    ]
+    assert strip("/admin/agents/requests") == [
+        ("All agents", "/admin/agents", False),
+        ("Requests", "/admin/agents/requests", True),
+    ]
+    # The sidebar still lights the one Agents row on both pages.
+    assert resolve_active_href("/admin/agents/requests") == "/admin/agents"
+    # Other group items stay strip-less.
+    assert resolve_section_tabs("/admin/issues") == []
+
+
+def test_there_is_no_standalone_requests_page_or_menu_row():
+    hrefs = [e["href"] for s in ADMIN_NAV_SECTIONS for e in _section_entries(s)]
+    assert "/admin/requests" not in hrefs
+    agents = next(
+        e for s in ADMIN_NAV_SECTIONS for e in s.get("items", ()) if e["href"] == "/admin/agents"
+    )
+    assert agents["gloss"] == "Every agent people built, and requests to share one"

@@ -284,7 +284,7 @@ def test_agent_wire_shape_marks_the_default_and_page_hides_its_delete(seeded_app
         assert m, f"{name}(a) not found in agents.html — render-site layout changed"
         return m.group(1)
 
-    for fn_name in ("trailingControlHtml", "headActionsHtml"):
+    for fn_name in ("trailingControlHtml", "builderMenuActions"):
         body = _function_body(fn_name)
         assert "cardOf(a).ownership.kind" in body, (
             f"{fn_name} must read the card's ownership.kind to decide the delete control"
@@ -670,6 +670,34 @@ def test_shared_agent_visibility_is_reported_by_the_sharing_api(seeded_app):
     state = seeded_app["client"].get(f"/api/sharing/agent/{a['id']}", headers=_auth(tok)).json()
     assert state["visibility"] == "shared"
     assert gid in state["group_ids"]
+
+
+def test_share_state_names_groups_an_admin_added_that_the_owner_cannot_pick(seeded_app):
+    """The owner's Share dialog lists only groups they are in. A group an admin
+    added outside that set must still be reported, with its name, so the dialog
+    can show it as a locked row instead of hiding it."""
+    owner_tok = seeded_app["analyst_token"]
+    a = _create_agent(seeded_app, owner_tok, name="Owned Bot")
+    mine = _group_with_member("analyst1", "lib-own-grp")
+    theirs = _group_with_member("admin1", "lib-admin-only-grp")
+    c = seeded_app["client"]
+    admin = _auth(seeded_app["admin_token"])
+    r = c.put(f"/api/sharing/agent/{a['id']}", json={"group_ids": [mine, theirs]}, headers=admin)
+    assert r.status_code in (200, 202), r.text
+
+    state = c.get(f"/api/sharing/agent/{a['id']}", headers=_auth(owner_tok)).json()
+    assert state["locked_groups"] == [{"group_id": theirs, "name": "lib-admin-only-grp"}]
+    # The owner's save must keep it, exactly as before.
+    c.put(f"/api/sharing/agent/{a['id']}", json={"group_ids": [mine]}, headers=_auth(owner_tok))
+    state = c.get(f"/api/sharing/agent/{a['id']}", headers=_auth(owner_tok)).json()
+    assert theirs in state["group_ids"]
+
+
+def test_share_state_has_no_locked_groups_for_other_types(seeded_app):
+    tok = seeded_app["admin_token"]
+    col = _create_collection(seeded_app, "Plain Deck", tok)
+    state = seeded_app["client"].get(f"/api/sharing/collection/{col['id']}", headers=_auth(tok)).json()
+    assert state.get("locked_groups") is None
 
 
 def test_agent_shared_with_me_is_not_in_my_library(seeded_app):

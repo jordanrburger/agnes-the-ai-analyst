@@ -1,7 +1,7 @@
 """semantic_annotations: Agnes-side caveats and corrections to source-owned semantic models
 
-Revision ID: 0242_semantic_annotations
-Revises: 0241_wallet_mandate_spenders
+Revision ID: 0243_semantic_annotations
+Revises: 0242_share_requests_owner_seen
 Create Date: 2026-10-09
 """
 
@@ -12,8 +12,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0242_semantic_annotations"
-down_revision: str | Sequence[str] | None = "0241_wallet_mandate_spenders"
+revision: str = "0243_semantic_annotations"
+down_revision: str | Sequence[str] | None = "0242_share_requests_owner_seen"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

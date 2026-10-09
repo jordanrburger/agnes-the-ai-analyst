@@ -254,7 +254,7 @@ def test_revision_conflict_reloads_the_mandate_and_keeps_the_message():
         "out.html = window.AgentSpending.sectionHtml(a, 7, false);"
     )
     assert "$9" in out["html"]
-    assert "changed since you opened it" in out["html"]
+    assert "changed while you were editing" in out["html"]
     assert "data-sp-edit-save" not in out["html"]
 
 
