@@ -76,7 +76,10 @@ MAX_SELECTED_TIME_SHARE = 0.25
 
 _TEST_FILE = re.compile(r"(^|/)(test_[^/]+|[^/]+_test)\.py$")
 
-TREE_TESTS = {"docs/c4/": ("tests/test_c4_model.py",)}
+TREE_TESTS = {
+    "docs/c4/": ("tests/test_c4_model.py",),
+    "docs/diagrams/agnes-c4-": ("tests/test_c4_model.py",),
+}
 
 
 def run_git(*args: str, cwd: Path) -> str:
@@ -204,11 +207,7 @@ def convention_siblings(repo: Path, path: str) -> set[str]:
 
 def tree_tests(repo: Path, path: str) -> set[str]:
     return {
-        test
-        for tree, tests in TREE_TESTS.items()
-        if path.startswith(tree)
-        for test in tests
-        if (repo / test).is_file()
+        test for tree, tests in TREE_TESTS.items() if path.startswith(tree) for test in tests if (repo / test).is_file()
     }
 
 

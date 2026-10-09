@@ -270,7 +270,8 @@ uvicorn app.main:app --reload
 #   back to the FULL suite when the selector refuses (a merge magnet such as
 #   `src/db.py`, `tests/conftest.py` or `app/main.py`, a selection over 25% of
 #   the recorded runtime, or code no test names), when a path sits outside
-#   `src/ app/ cli/ connectors/ services/ scripts/ tests/ web/` (workflows,
+#   `src/ app/ cli/ connectors/ services/ scripts/ tests/ web/ docs/c4/` and the
+#   C4 figures `docs/diagrams/agnes-c4-*` (workflows,
 #   `migrations/`, `config/`, `pyproject.toml`, ...), or when the PR carries
 #   the `full-ci` label (adding it re-runs CI).
 # - merge queue, push to `main`/`integration`/`feature/**`, nightly schedule,
