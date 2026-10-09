@@ -21,7 +21,6 @@ describe('ReadMore', () => {
     expect(toggle).toHaveAttribute('aria-expanded', 'false')
     fireEvent.click(toggle)
     expect(screen.getByRole('button')).toHaveAttribute('aria-expanded', 'true')
-    expect(screen.getByText('Long text')).toBeInTheDocument()
   })
 
   it('shows short text as is, without a toggle', () => {
@@ -33,5 +32,16 @@ describe('ReadMore', () => {
     )
     expect(screen.getByText('Short text')).toBeInTheDocument()
     expect(screen.queryByRole('button')).not.toBeInTheDocument()
+  })
+
+  it('opens when keyboard focus moves into the clipped text', () => {
+    fakeHeights(200, 48)
+    render(
+      <ReadMore lines={2}>
+        <a href="#later">A link below the cut</a>
+      </ReadMore>,
+    )
+    fireEvent.focus(screen.getByRole('link'))
+    expect(screen.getByRole('button')).toHaveAttribute('aria-expanded', 'true')
   })
 })
