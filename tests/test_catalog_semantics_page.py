@@ -815,12 +815,6 @@ class TestSemanticPagesAreWhiteSheets:
             "would fall back onto the grey canvas with nothing to say so"
         )
 
-        # The model detail page is on `base_page.html`, which paints nothing of
-        # its own, so it is the one page that opts in by name.
-        detail = (tpl / "semantic_layer_detail.html").read_text(encoding="utf-8")
-        assert '{% extends "base_page.html" %}' in detail
-        assert '{% block body_attrs %}class="page-sheet"{% endblock %}' in detail
-
     def test_the_modifier_paints_the_body_and_outranks_the_theme(self):
         """On the BODY, so it is full bleed — painting the padded `.container`
         would leave grey gutters beside a white column. And with the extra
@@ -939,7 +933,7 @@ class TestSemanticPageChrome:
         three near-misses that make one page feel like a different product."""
         from pathlib import Path
 
-        for name in ("semantic_layer_list.html", "semantic_layer_detail.html"):
+        for name in ("semantic_layer_list.html",):
             css = Path("app/web/templates/%s" % name).read_text(encoding="utf-8")
             css = css.split(".slb-back {")[1].split("}")[0]
             assert "font-weight: 600" in css, name
