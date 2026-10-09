@@ -8,9 +8,17 @@
   access limited to what you attached, and warns when the agent is still a
   draft. For a new group the button reads "Send request". You can share only
   with groups you're in. Fixes TEAG-292.
-- **Readable sharing status on agent cards and the Share button:** "Not
-  shared", the group's name, "N groups" or "Everyone", plus "Waiting for
-  approval" or "Declined" when something needs the owner.
+- **One-line card footer on the Agents page.** Your own cards show the sharing
+  status on the left ("Only you", "Shared · 2", "Shared · Everyone", "Waiting ·
+  1", "Declined · 1", the worst state winning) and a real "Chat" button, or
+  "Continue" for a draft, on the right. The status opens the Share dialog, and
+  its tooltip lists the groups per state. Knowledge, tool and schedule counts
+  now sit on a muted line above the footer and are hidden when all are zero.
+- **The Share dialog shows groups an admin added** that you're not in, as
+  locked rows ("Added by an admin · only an admin can remove it"), and says
+  that an admin reviews each new group and that approval also covers later
+  changes. `GET /api/sharing/agent/{id}` returns them as `locked_groups`.
+- **`/agents?open=<id>&share=1` opens the Share dialog** on that agent.
 - **New Requests tab on Content → Agents (`/admin/agents/requests`).** Each
   waiting request is one row: the agent and its owner, who would get it (people
   count and group), a plain "Why" line ("Keboola as Dana · 5 new", "Updates
@@ -79,8 +87,11 @@
 - The ⋮ menu on agent cards and in the builder always appears; it could be
   missing on a first load, leaving no way to delete an agent.
 - Saving an agent no longer drops its sharing status until a reload.
-- `/agents?open=<id>` explains when the agent can't be opened instead of
-  silently showing the list.
+- `/agents?open=<id>` for an agent that isn't yours sends an admin to that
+  agent on Content → Agents, and tells anyone else "That agent isn't shared
+  with you." instead of silently showing the list.
+- Agent cards no longer show the generic robot mark when the page data loads
+  before the agent-mark script.
 - The onboarding tour no longer paints over the Share dialog.
 - The admin home's agent-share count is exact.
 
