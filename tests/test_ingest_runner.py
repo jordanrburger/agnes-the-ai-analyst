@@ -664,3 +664,24 @@ def test_transient_lock_outcomes_leave_existing_chunks_intact(e2e_env, tmp_path,
     assert runner_mod.ingest_file(file_id) == "needs_review"
     assert corpus_files_repo().get(file_id)["processing_status"] == "needs_review"
     assert len(corpus_chunks_repo().list_for_file(file_id)) == 1
+
+
+def test_older_run_generic_failure_does_not_overwrite_a_newer_indexed_run(e2e_env, tmp_path, monkeypatch):
+    import src.ingest.runner as runner_mod
+    from src.repositories import corpus_chunks_repo, corpus_files_repo
+
+    corpus_id = _new_corpus("ing-older-generic")
+    doc = tmp_path / "prices.txt"
+    doc.write_text("prices", encoding="utf-8")
+    file_id = _add_file(corpus_id, "prices.txt", "txt", str(doc))
+
+    def _newer_run_finishes_first(path, file_type):
+        _seed_chunks(corpus_id, file_id)
+        corpus_files_repo().set_status(file_id, status="indexed", detail={"tier": 1, "kind": "document"})
+        raise RuntimeError("older run crashes late")
+
+    monkeypatch.setattr(runner_mod, "extract_text", _newer_run_finishes_first)
+
+    assert runner_mod.ingest_file(file_id) == "indexed"
+    assert corpus_files_repo().get(file_id)["processing_status"] == "indexed"
+    assert len(corpus_chunks_repo().list_for_file(file_id)) == 1
