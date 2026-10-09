@@ -44,7 +44,7 @@ export interface WatchChannelDialogProps {
   onOpenChange: (open: boolean) => void
   client: ApiClient
   artifact: { id: string; title: string }
-  onWatched: (channelId: string, madeDefault: boolean) => void
+  onWatched: (channelId: string, madeDefault: boolean, events: WatchEvent[]) => void
 }
 
 const SECTION_TITLE = 'tw:m-0 tw:text-sm tw:font-medium'
@@ -98,9 +98,9 @@ export function WatchChannelDialog({
               refreshChannels={() => channels.refetch()}
               onCancel={() => onOpenChange(false)}
               onSecret={setSecret}
-              onDone={(channelId, madeDefault) => {
+              onDone={(channelId, madeDefault, events) => {
                 onOpenChange(false)
-                onWatched(channelId, madeDefault)
+                onWatched(channelId, madeDefault, events)
               }}
             />
           )}
@@ -126,7 +126,7 @@ interface WatchFormProps {
   refreshChannels: () => Promise<unknown>
   onCancel: () => void
   onSecret: (secret: string) => void
-  onDone: (channelId: string, madeDefault: boolean) => void
+  onDone: (channelId: string, madeDefault: boolean, events: WatchEvent[]) => void
 }
 
 function WatchForm({
@@ -261,7 +261,7 @@ function WatchForm({
         () => true,
         () => false,
       )
-      onDone(channelId, madeDefault)
+      onDone(channelId, madeDefault, chosen)
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
     } finally {

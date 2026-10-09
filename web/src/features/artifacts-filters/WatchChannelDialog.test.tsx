@@ -99,7 +99,9 @@ describe('WatchChannelDialog', () => {
       'https://example.com/hooks/agnes',
     )
     await user.click(screen.getByRole('button', { name: 'Watch this artifact' }))
-    await waitFor(() => expect(onWatched).toHaveBeenCalledWith('ch-new', true))
+    await waitFor(() =>
+      expect(onWatched).toHaveBeenCalledWith('ch-new', true, ['version', 'comment']),
+    )
     expect(sent('POST', '/api/me/artifact-watch-channels')[0]?.body).toMatchObject({
       target_kind: 'url',
       url: 'https://example.com/hooks/agnes',
@@ -121,7 +123,7 @@ describe('WatchChannelDialog', () => {
     })
     await user.click(await screen.findByRole('checkbox', { name: /New comment/ }))
     await user.click(screen.getByRole('button', { name: 'Watch this artifact' }))
-    await waitFor(() => expect(onWatched).toHaveBeenCalledWith('ch-1', true))
+    await waitFor(() => expect(onWatched).toHaveBeenCalledWith('ch-1', true, ['version']))
     expect(sent('POST', '/api/me/artifact-watch-channels')).toHaveLength(0)
     expect(sent('POST', '/api/artifacts/a1/watches')[0]?.body).toEqual({
       channel: 'ch-1',
@@ -149,6 +151,8 @@ describe('WatchChannelDialog', () => {
       'PATCH /api/me/artifact-watch-channels/ch-1': () => json({ detail: 'boom' }, 500),
     })
     await user.click(await screen.findByRole('button', { name: 'Watch this artifact' }))
-    await waitFor(() => expect(onWatched).toHaveBeenCalledWith('ch-1', false))
+    await waitFor(() =>
+      expect(onWatched).toHaveBeenCalledWith('ch-1', false, ['version', 'comment']),
+    )
   })
 })

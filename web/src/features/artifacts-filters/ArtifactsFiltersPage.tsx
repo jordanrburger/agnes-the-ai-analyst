@@ -57,6 +57,7 @@ import { NewArtifactButton, NewArtifactContext } from './Menus'
 import { SearchBox } from './SearchBox'
 import { NewArtifactDialog } from './NewArtifactDialog'
 import { WatchChannelDialog } from './WatchChannelDialog'
+import { watchChannelApi } from './watchChannelApi'
 import type { TagCount } from './TagsField'
 import {
   ViewBar,
@@ -193,6 +194,7 @@ export function ArtifactsFiltersPage({
   onSearch,
 }: ArtifactsFiltersPageProps) {
   const api = useMemo(() => artifactsFiltersApi(client), [client])
+  const watchApi = useMemo(() => watchChannelApi(client), [client])
   const queryClient = useQueryClient()
   const narrow = useNarrow()
   const rootRef = useRef<HTMLDivElement | null>(null)
@@ -1599,12 +1601,21 @@ export function ArtifactsFiltersPage({
             onOpenChange={setWatchDialogOpen}
             client={client}
             artifact={watchTarget}
-            onWatched={(_channelId, madeDefault) => {
+            onWatched={(channelId, madeDefault, events) => {
               setNeedsChannel(false)
               const rest = pendingWatches
               setPendingWatches([])
-              if (madeDefault && rest.length > 0)
-                void Promise.allSettled(rest.map((row) => api.watch(row.id))).then(refresh)
+              if (rest.length > 0)
+                void Promise.allSettled(
+                  rest.map((row) => watchApi.watch(row.id, channelId, events)),
+                ).then((results) => {
+                  const lost = results.filter((r) => r.status === 'rejected').length
+                  if (lost > 0)
+                    toast.error(`${plural(lost, 'artifact')} could not be watched`, {
+                      description: 'Try watching them again.',
+                    })
+                  return refresh()
+                })
               toast.success('Watching', {
                 id: `watch-${watchTarget.id}`,
                 description: (
