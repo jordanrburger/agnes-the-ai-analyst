@@ -562,28 +562,31 @@ class TokenSet:
     id_token: Optional[str] = None
 
 
-_MIN_REDACTED_LENGTH = 8
+def _scrub(text: str, redact: Sequence[Optional[str]]) -> str:
+    for secret in redact:
+        if secret:
+            text = text.replace(secret, "***")
+            for form in {quote(secret), quote(secret, safe=""), quote_plus(secret)} - {secret}:
+                text = re.sub(re.escape(form), "***", text, flags=re.IGNORECASE)
+    return text
 
 
 async def _raise_as_error(
     resp: httpx.Response, *, action: str, redact: Sequence[Optional[str]] = ()
 ) -> None:
-    detail = ""
+    code = ""
+    desc = ""
     try:
         body = resp.json()
         if isinstance(body, dict):
-            err = body.get("error", "")
-            desc = body.get("error_description", "")
-            detail = f"{err}: {desc}" if desc else err
+            code = str(body.get("error", ""))
+            desc = str(body.get("error_description", ""))
     except ValueError:
         pass
-    if not detail:
-        detail = resp.text
-    for secret in redact:
-        if secret and len(secret) >= _MIN_REDACTED_LENGTH:
-            detail = detail.replace(secret, "***")
-            for form in {quote(secret), quote(secret, safe=""), quote_plus(secret)} - {secret}:
-                detail = re.sub(re.escape(form), "***", detail, flags=re.IGNORECASE)
+    if code:
+        detail = f"{code}: {_scrub(desc, redact)}" if desc else code
+    else:
+        detail = _scrub(resp.text, redact)
     raise OAuthTokenError(f"{action} failed (HTTP {resp.status_code}): {detail[:500]}")
 
 

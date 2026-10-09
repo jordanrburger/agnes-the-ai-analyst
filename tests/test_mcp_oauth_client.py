@@ -1224,3 +1224,46 @@ def test_a_short_submitted_value_does_not_mangle_the_server_error_code():
     with pytest.raises(OAuthTokenError) as exc:
         run(_impl())
     assert "invalid_grant" in str(exc.value)
+
+
+def test_a_short_credential_echoed_in_the_description_is_masked_and_the_code_survives():
+    def handler(request):
+        return httpx.Response(
+            400, json={"error": "invalid_grant", "error_description": request.content.decode()}
+        )
+
+    async def _impl():
+        async with _client(handler) as client:
+            return await refresh_access_token(
+                token_endpoint="https://as.example.com/token",
+                client_id="cid",
+                client_secret=None,
+                refresh_token="grant",
+                client=client,
+            )
+
+    with pytest.raises(OAuthTokenError) as exc:
+        run(_impl())
+    message = str(exc.value)
+    assert message.split(": ", 1)[1].startswith("invalid_grant")
+    assert "refresh_token=grant" not in message
+    assert "refresh_token=***" in message
+
+
+def test_a_short_credential_echoed_as_raw_text_is_masked():
+    def handler(request):
+        return httpx.Response(400, text=request.content.decode())
+
+    async def _impl():
+        async with _client(handler) as client:
+            return await refresh_access_token(
+                token_endpoint="https://as.example.com/token",
+                client_id="cid",
+                client_secret=None,
+                refresh_token="tok123",
+                client=client,
+            )
+
+    with pytest.raises(OAuthTokenError) as exc:
+        run(_impl())
+    assert "tok123" not in str(exc.value)
