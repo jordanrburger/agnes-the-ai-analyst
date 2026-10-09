@@ -55,6 +55,9 @@ on:
 # commit, so the cancelled one's contexts stayed attached to the head SHA.
 # Here the cancelled run belongs to the SUPERSEDED head, and GitHub evaluates
 # required checks against the new head only.
+permissions:
+  contents: read
+
 concurrency:
   group: ci-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
