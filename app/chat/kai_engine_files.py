@@ -113,7 +113,7 @@ class EngineFilesUnavailable(Exception):
 
 SEMANTIC_TOPLEVEL = "semantic"
 
-_SYNTHESIZED_TOPLEVEL = frozenset({SEMANTIC_TOPLEVEL})
+_SYNTHESIZED_TOPLEVEL = frozenset({SEMANTIC_TOPLEVEL, ".mcp.json"})
 
 
 def _template_entries_for() -> frozenset[str]:

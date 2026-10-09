@@ -770,7 +770,8 @@
 
   function clipMsg(t) {
     t = t || '';
-    return t.length > MAX_MSG_CHARS ? t.slice(0, MAX_MSG_CHARS) : t;
+    var points = Array.from(t);
+    return points.length > MAX_MSG_CHARS ? points.slice(0, MAX_MSG_CHARS).join('') : t;
   }
 
   /* Trim a transcript to what the server will actually replay. A page that
@@ -829,10 +830,11 @@
     /* Refused HERE, with the author's text still in their hands. Sending it
        earned a validation error whose `detail` is an ARRAY, so `hint`/`kind`
        were both undefined and the page blamed the assistant for a paste. */
-    if (text.length > MAX_MSG_CHARS) {
+    var textLength = Array.from(text).length;
+    if (textLength > MAX_MSG_CHARS) {
       return Promise.reject(turnError(
         'too_long',
-        'That message is ' + text.length + ' characters and the limit is ' + MAX_MSG_CHARS +
+        'That message is ' + textLength + ' characters and the limit is ' + MAX_MSG_CHARS +
         '. Shorten it, or put the long part in the configuration on the right.'
       ));
     }

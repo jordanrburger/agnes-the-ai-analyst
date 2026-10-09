@@ -6828,7 +6828,7 @@ async function loadAndRenderHistory(chatId, { prefetched = null, switching = fal
     for (const m of history) {
       renderMessage(m);
       if (m.role === "user") {
-        lastUserText = m.content || "";
+        lastUserText = ChatAttachments.splitUploadLines(m.content || "").rest;
         // Recall is "this conversation's own sent messages" — a co-drive
         // peer's prompt (sender_email set and not ours) must not surface
         // under MY ArrowUp, matching submitUserMessage's live-send path,

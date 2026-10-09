@@ -88,6 +88,7 @@ def _node(script: str) -> dict:
         "const _syncArtifactStarterChips = () => 0;\n"
         "let lastAssistantArticle = null;\n"
         "let lastUserText = '';\n"
+        "const ChatAttachments = { splitUploadLines: (t) => ({ rest: t.replace(/^\\[Attached [^\\n]*\\]\\n?/gm, '') }) };\n"
         "const renderedMessages = [];\n"
         "const renderMessage = (m) => renderedMessages.push(m);\n"
         "const currentUserEmail = 'u@x';\n"

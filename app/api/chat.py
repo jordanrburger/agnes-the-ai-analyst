@@ -2679,11 +2679,15 @@ def _files_by_turn(chat_id: str) -> dict[str, list[dict]]:
     from app.chat.artifact_harvest import is_helper_script_name, sanitize_filename
 
     by_turn: dict[str, list[dict]] = {}
-    for row in _harvested_rows(chat_id):
+    rows = _harvested_rows(chat_id)
+    newest_turn_by_name = {sanitize_filename(str(row.get("filename") or "")): row.get("turn_id") for row in rows}
+    for row in rows:
         turn_id = row.get("turn_id")
         if not turn_id:
             continue
         name = sanitize_filename(str(row.get("filename") or ""))
+        if newest_turn_by_name.get(name) != turn_id:
+            continue
         by_turn.setdefault(turn_id, []).append(
             {
                 "path": f"{_OUTPUTS_PREFIX}{name}",
