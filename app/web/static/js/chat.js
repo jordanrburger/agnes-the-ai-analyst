@@ -7579,6 +7579,7 @@ function handleFrame(frame) {
     case "ready":
     case "runner_ready":
       _stopTurnWatcher();
+      if (typeof _resetQuiesceRetry === "function") _resetQuiesceRetry();
       // Connected is the NORMAL state, and so is having reconnected — the
       // permanent "Connected." pill, the "Disconnected" one and the transient
       // "Resuming session…" line all told the reader about infrastructure
