@@ -9001,6 +9001,12 @@ export interface paths {
          *     opening the first ``extraction_runs`` row, where ``running`` is still
          *     ``null`` but the connection is not truly idle — the state chip's
          *     ``Queued`` rung.
+         *
+         *     ``indexed_documents`` (:func:`_indexed_documents`) is the connection-wide
+         *     ``indexed`` file count, and each run carries ``trigger``
+         *     (:func:`_run_trigger`) — the source card labels the Run row as the
+         *     LATEST run and its kind, so a one-file retry never reads as the whole
+         *     connection's state.
          */
         get: operations["extraction_status_api_admin_sharepoint_connections__connection_id__extraction_status_get"];
         put?: never;
@@ -39946,6 +39952,8 @@ export interface components {
             action: string;
             /** Audience */
             audience: string;
+            /** Audience Hint */
+            audience_hint?: string | null;
             /** Conflict Item Ids */
             conflict_item_ids: string[];
             /** Created At */
@@ -39989,6 +39997,8 @@ export interface components {
             action: string;
             /** Audience */
             audience: string;
+            /** Audience Hint */
+            audience_hint?: string | null;
             /** Conflict Item Ids */
             conflict_item_ids: string[];
             /** Created At */
@@ -42523,7 +42533,7 @@ export interface components {
         RegisterTableRequest: {
             /**
              * Bq Fqn
-             * @description Fully-qualified BigQuery path (``project.dataset.table``). Only applies to source_type='bigquery'. When set, overrides the legacy bucket+source_table path construction. Use this to register a table whose BQ dataset name differs from the Agnes ``bucket`` label (issue #343).
+             * @description Fully-qualified BigQuery path (``project.dataset.table``). Only applies to source_type='bigquery'. When set, overrides the legacy bucket+source_table path construction. Use this to register a table whose BQ dataset name differs from the Agnes ``bucket`` label.
              */
             bq_fqn?: string | null;
             /** Bucket */
@@ -44211,6 +44221,8 @@ export interface components {
             requested_by: string;
             /** Requested By Email */
             requested_by_email: string;
+            /** Requested By Name */
+            requested_by_name?: string | null;
             /** Requested Group Id */
             requested_group_id: string;
             /** Requested Group Name */

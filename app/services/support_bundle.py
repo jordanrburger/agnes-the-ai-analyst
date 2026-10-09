@@ -146,7 +146,7 @@ def _collect_retrieval() -> dict:
         "mode": mode,
         "detail": (
             "semantic scoring is INACTIVE — document/knowledge search is ranking "
-            "lexically only (#898). Install the embeddings extra (or restore the "
+            "lexically only. Install the embeddings extra (or restore the "
             "embedding backend) if hybrid retrieval is expected on this instance."
         ),
     }

@@ -24,3 +24,15 @@ def test_every_island_entry_is_a_vite_input() -> None:
     config = (Path(__file__).resolve().parents[1] / "web" / "vite.config.ts").read_text()
     for entry in spa.ISLAND_ENTRIES:
         assert f"'{entry}'" in config, f"{entry} is listed in ISLAND_ENTRIES but is not a Vite input"
+
+
+def test_the_access_page_hosts_the_share_request_review() -> None:
+    from tests.helpers.access_page import access_js, access_template
+
+    tpl = access_template()
+    assert 'data-agnes-island="share-request-review"' in tpl
+    assert "spa_island_tags('src/islands/share-request-review/main.tsx')" in tpl
+    js = access_js()
+    assert 'island.dataset.ready !== "1"' in js, "a missing island bundle must leave the link working"
+    assert '"agnes:share-request-open"' in js
+    assert '"agnes:share-requests-changed"' in js

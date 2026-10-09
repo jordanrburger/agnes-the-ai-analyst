@@ -1081,7 +1081,8 @@ class TestADanglingGrantIsVisibleInstanceWide:
         by_rid2 = {r["resource_id"]: r for r in overview2["grants"] if r["group_id"] == gid}
         assert by_rid2[live_pkg]["dangling_status"] is None
 
-    def _render_group_lens(self, grants: list, items: list) -> str:
+    def _render_group_lens(self, grants: list, items: list, waiting: list | None = None, tier_filter: bool = False) -> str:
+        tier_check = 'k === "tier"' if tier_filter else 'false'
         """`renderResources` for real — the production row loop, which walks
         the live projection and therefore cannot reach a dangling grant on
         its own."""
@@ -1129,7 +1130,7 @@ class TestADanglingGrantIsVisibleInstanceWide:
             "const resourceFilter = '';"
             "const LEAD_TYPE = 'data_package';"
             "const facets = new Map([['kind', new Set()]]);"
-            "const facetOn = () => false;"
+            f"const facetOn = (k) => {tier_check};"
             "const facetHas = () => false;"
             "const everyoneGroupId = () => '';"
             "const itemName = (i) => (i && i.name) || '';"
@@ -1142,6 +1143,12 @@ class TestADanglingGrantIsVisibleInstanceWide:
             "const OWNER_SHARED = new Set();"
             "const ENTITY_PAGE = {};"
             "const window = { AgnesKindGlyph: null };"
+            "const fmtDate = (d) => String(d || '');"
+            "const SHARE_REQUESTS_PAGE = '/admin/agents/requests';"
+            "const requestHref = (req) => `/admin/agents/requests#request-${req.id}`;"
+            "const askedLine = (req) => `Asked by ${req.requested_by_email}`;"
+            "const reviewLink = (req) => `<a href=\"${requestHref(req)}\" data-review-request=\"${req.id}\">Review →</a>`;"
+            f"const waitingForGroup = () => {json.dumps(waiting or [])};"
             f"const overview = {json.dumps(overview)};"
             f"{fns}\n"
             "renderResources();"
@@ -1176,6 +1183,47 @@ class TestADanglingGrantIsVisibleInstanceWide:
         )
         assert "pkg_gone" in html
         assert 'class="ax-colhd"' in html, "a group holding only an orphan got no column header"
+
+    def test_a_waiting_agent_share_is_its_own_section_not_a_grant(self):
+        html = self._render_group_lens(
+            grants=[{"id": "gr1", "group_id": "g1", "resource_type": "data_package", "resource_id": "pkg_live"}],
+            items=[{"resource_id": "pkg_live", "name": "Sales"}],
+            waiting=[
+                {
+                    "id": "r1",
+                    "resource_id": "agent_1",
+                    "resource_name": "Close checker",
+                    "requested_group_id": "g1",
+                    "requested_by_email": "dana@example.com",
+                    "created_at": "2026-10-08",
+                }
+            ],
+        )
+        assert html.index("Waiting for approval") < html.index("data-add-grant")
+        waiting = html[html.index("Waiting for approval") : html.index("data-add-grant")]
+        assert "Close checker" in waiting
+        assert "Asked by dana@example.com" in waiting
+        assert 'href="/admin/agents/requests#request-r1"' in waiting
+        assert 'data-review-request="r1"' in waiting
+        assert "data-revoke" not in waiting, "a request is not a grant and has nothing to revoke"
+
+    def test_a_tier_filter_keeps_waiting_shares(self):
+        html = self._render_group_lens(
+            grants=[{"id": "gr1", "group_id": "g1", "resource_type": "data_package", "resource_id": "pkg_live"}],
+            items=[{"resource_id": "pkg_live", "name": "Sales"}],
+            waiting=[{"id": "r1", "resource_id": "agent_1", "resource_name": "Close checker", "requested_group_id": "g1", "requested_by_email": "dana@example.com"}],
+            tier_filter=True,
+        )
+        assert "Close checker" in html
+
+    def test_a_group_with_only_a_waiting_share_is_not_called_empty(self):
+        html = self._render_group_lens(
+            grants=[],
+            items=[{"resource_id": "pkg_other", "name": "Other"}],
+            waiting=[{"id": "r1", "resource_id": "agent_1", "resource_name": "Close checker", "requested_group_id": "g1", "requested_by_email": "dana@example.com"}],
+        )
+        assert "Close checker" in html
+        assert "nothing granted yet" not in html
 
     def test_a_grant_that_never_existed_reads_differently_from_a_deleted_one(self):
         """`dangling_status` (sent by `/api/admin/access-overview`) is the
