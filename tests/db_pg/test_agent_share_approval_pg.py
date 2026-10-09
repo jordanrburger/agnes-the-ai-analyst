@@ -501,8 +501,6 @@ def test_admin_decide_rejects_unknown_decision_value(tmp_path, monkeypatch, pg_e
     assert still_pending["total"] == 1
 
 
-
-
 def test_owner_unticking_a_pending_group_withdraws_the_request(tmp_path, monkeypatch, pg_engine):
     client, admin_token = _pg_client(tmp_path, monkeypatch, pg_engine)
     env = _make_owner_and_group()
@@ -1298,3 +1296,100 @@ def test_owner_single_agent_get_and_put_keep_the_sharing_summary(tmp_path, monke
     assert saved["card"]["sharing"]["pending"] == ["c6-group"]
     grantee = client.get(f"/api/v1/agents/{agent_id}", headers=_auth(admin_token)).json()
     assert grantee["card"].get("sharing", {}) is not None
+
+
+def test_access_page_grant_does_not_approve_a_stale_request(tmp_path, monkeypatch, pg_engine):
+    from src.repositories import user_group_members_repo
+
+    client, admin_token = _pg_client(tmp_path, monkeypatch, pg_engine)
+    env = _make_owner_and_group()
+    agent_id = _queue_request(client, env, env["group_id"])
+    user_group_members_repo().remove_member("owner1", env["group_id"])
+
+    granted = client.post(
+        "/api/admin/grants",
+        json={"group_id": env["group_id"], "resource_type": "agent", "resource_id": agent_id},
+        headers=_auth(admin_token),
+    )
+    assert granted.status_code in (200, 201), granted.text
+
+    history = client.get(
+        f"/api/admin/share-requests?resource_type=agent&resource_id={agent_id}", headers=_auth(admin_token)
+    ).json()["data"]
+    assert [h["status"] for h in history] == ["rejected"]
+    assert "approved" not in [h["status"] for h in history]
+    [item] = _inbox("owner1", "agent_share_decision")
+    assert item["event_key"] == f"agent_share_decision:{history[0]['id']}"
+
+
+def test_access_page_grant_stands_when_the_request_cannot_be_closed(tmp_path, monkeypatch, pg_engine):
+    from src.repositories import resource_grants_repo
+
+    client, admin_token = _pg_client(tmp_path, monkeypatch, pg_engine)
+    env = _make_owner_and_group()
+    agent_id = _queue_request(client, env, env["group_id"])
+
+    def _boom(*_a, **_k):
+        raise RuntimeError("db down")
+
+    monkeypatch.setattr("app.api.share_requests_admin._stale_reason", _boom)
+    recorded = []
+    monkeypatch.setattr("app.api.access.record_agent_share_added", lambda *a, **k: recorded.append(a), raising=False)
+    granted = client.post(
+        "/api/admin/grants",
+        json={"group_id": env["group_id"], "resource_type": "agent", "resource_id": agent_id},
+        headers=_auth(admin_token),
+    )
+    assert granted.status_code in (200, 201), granted.text
+    assert [g for g in resource_grants_repo().list_all(resource_type="agent") if g["resource_id"] == agent_id]
+    assert recorded == [(agent_id, env["group_id"])]
+
+
+def _granted_with_request_still_pending(client, env, admin_token):
+    from src.repositories import resource_grants_repo
+
+    agent_id = _queue_request(client, env, env["group_id"])
+    resource_grants_repo().ensure_grant(env["group_id"], "agent", agent_id, assigned_by="admin1", source="access_page")
+    inventory = client.get("/api/admin/agents", headers=_auth(admin_token)).json()
+    row = next(r for r in inventory["rows"] if r["id"] == agent_id)
+    assert len(row["pending_shares"]) == 1
+    return agent_id, row["pending_shares"][0]["request_id"]
+
+
+def test_a_waiting_request_whose_group_already_holds_the_grant_can_be_approved(tmp_path, monkeypatch, pg_engine):
+    from src.repositories import resource_grants_repo
+
+    client, admin_token = _pg_client(tmp_path, monkeypatch, pg_engine)
+    env = _make_owner_and_group()
+    agent_id, request_id = _granted_with_request_still_pending(client, env, admin_token)
+
+    assert _approve(client, admin_token, request_id).status_code == 200
+    grants = [g for g in resource_grants_repo().list_all(resource_type="agent") if g["resource_id"] == agent_id]
+    assert len(grants) == 1
+    pending = client.get("/api/admin/share-requests?status=pending", headers=_auth(admin_token)).json()
+    assert pending["data"] == []
+
+
+def test_a_waiting_request_whose_group_already_holds_the_grant_can_be_declined(tmp_path, monkeypatch, pg_engine):
+    client, admin_token = _pg_client(tmp_path, monkeypatch, pg_engine)
+    env = _make_owner_and_group()
+    _agent_id, request_id = _granted_with_request_still_pending(client, env, admin_token)
+
+    rej = client.patch(
+        f"/api/admin/share-requests/{request_id}", json={"decision": "reject"}, headers=_auth(admin_token)
+    )
+    assert rej.status_code == 200
+
+
+def test_inventory_lists_every_pending_request_beyond_one_page(tmp_path, monkeypatch, pg_engine):
+    import app.services.admin_agents_inventory as inv
+
+    client, admin_token = _pg_client(tmp_path, monkeypatch, pg_engine)
+    env = _make_owner_and_group()
+    agent_id = _queue_request(client, env, env["group_id"])
+    other_id = _queue_request(client, env, env["group_id"])
+    monkeypatch.setattr(inv, "_PENDING_PAGE", 1)
+    inventory = client.get("/api/admin/agents", headers=_auth(admin_token)).json()
+    listed = {s["request_id"] for r in inventory["rows"] for s in r["pending_shares"]}
+    assert len(listed) == 2 == inventory["pending_total"]
+    assert {agent_id, other_id} == {r["id"] for r in inventory["rows"] if r["pending_shares"]}

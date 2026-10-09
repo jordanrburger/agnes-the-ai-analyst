@@ -460,6 +460,26 @@ class UserRepository:
         ).fetchone()
         return row[0] if row else None
 
+    def consume_setup_token(
+        self, *, email: str, token: str, cutoff, password_hash: str, name: str | None = None
+    ) -> str | None:
+        name_clause = ", name = ?" if name else ""
+        name_params = [name] if name else []
+        try:
+            row = self.conn.execute(
+                "UPDATE users SET password_hash = ?, setup_token = NULL, setup_token_created = NULL, "
+                f"must_change_password = FALSE, updated_at = ?{name_clause} "
+                "WHERE lower(email) = lower(?) AND setup_token = ? AND setup_token_created IS NOT NULL "
+                "AND setup_token_created >= ? AND active = TRUE RETURNING id",
+                [password_hash, datetime.now(timezone.utc), *name_params, email, token, cutoff],
+            ).fetchone()
+        except Exception as exc:
+            err = str(exc).lower()
+            if "conflict" in err or "transaction" in err:
+                return None
+            raise
+        return row[0] if row else None
+
     def count_admins(self, active_only: bool = True) -> int:
         """Count active users in the Admin system group."""
         sql = """

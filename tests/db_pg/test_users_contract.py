@@ -608,6 +608,90 @@ def test_consume_reset_token_reports_the_variant_that_held_the_token(users_repo)
     assert won == "user-new"
 
 
+def _seed_setup_token(repo, *, created, user_id="user-1", email="u@example.com"):
+    _make_user(repo, id=user_id, email=email)
+    repo.update(user_id, setup_token="stok", setup_token_created=created, must_change_password=True)
+
+
+def _consume_setup(repo, *, now, token="stok", email="u@example.com", password_hash="hash-1", name=None):
+    return repo.consume_setup_token(
+        email=email,
+        token=token,
+        cutoff=now - timedelta(days=7),
+        password_hash=password_hash,
+        name=name,
+    )
+
+
+def test_consume_setup_token_sets_password_and_clears_token_in_one_step(users_repo):
+    repo, _, _ = users_repo
+    now = datetime.now(timezone.utc)
+    _seed_setup_token(repo, created=now)
+    won = _consume_setup(repo, now=now, name="Chosen Name")
+    assert won == "user-1"
+    row = repo.get_by_id("user-1")
+    assert row["password_hash"] == "hash-1"
+    assert row["setup_token"] is None
+    assert row["setup_token_created"] is None
+    assert not row["must_change_password"]
+    assert row["name"] == "Chosen Name"
+
+
+def test_consume_setup_token_keeps_the_name_when_none_given(users_repo):
+    repo, _, _ = users_repo
+    now = datetime.now(timezone.utc)
+    _seed_setup_token(repo, created=now)
+    before = repo.get_by_id("user-1")["name"]
+    assert _consume_setup(repo, now=now) == "user-1"
+    assert repo.get_by_id("user-1")["name"] == before
+
+
+def test_consume_setup_token_single_use(users_repo):
+    repo, _, _ = users_repo
+    now = datetime.now(timezone.utc)
+    _seed_setup_token(repo, created=now)
+    assert _consume_setup(repo, now=now, password_hash="hash-1")
+    assert _consume_setup(repo, now=now, password_hash="hash-2") is None
+    assert repo.get_by_id("user-1")["password_hash"] == "hash-1"
+
+
+def test_consume_setup_token_wrong_token_loses(users_repo):
+    repo, _, _ = users_repo
+    now = datetime.now(timezone.utc)
+    _seed_setup_token(repo, created=now)
+    assert _consume_setup(repo, now=now, token="WRONG") is None
+    row = repo.get_by_id("user-1")
+    assert row["setup_token"] == "stok"
+    assert row["password_hash"] != "hash-1"
+
+
+def test_consume_setup_token_expired_loses(users_repo):
+    repo, _, _ = users_repo
+    now = datetime.now(timezone.utc)
+    _seed_setup_token(repo, created=now - timedelta(days=8))
+    assert _consume_setup(repo, now=now) is None
+
+
+def test_consume_setup_token_deactivated_loses(users_repo):
+    repo, _, _ = users_repo
+    now = datetime.now(timezone.utc)
+    _seed_setup_token(repo, created=now)
+    repo.update("user-1", active=False)
+    assert _consume_setup(repo, now=now) is None
+
+
+def test_consume_setup_token_reports_the_variant_that_held_the_token(users_repo):
+    repo, _, backend = users_repo
+    now = datetime.now(timezone.utc)
+    _make_user(repo, id="user-old", email="dup@example.com")
+    _make_user(repo, id="user-new", email="Dup@Example.com")
+    _set_created_at(repo, backend, "user-old", datetime(2025, 1, 1, tzinfo=timezone.utc))
+    _set_created_at(repo, backend, "user-new", datetime(2026, 6, 1, tzinfo=timezone.utc))
+    repo.update("user-new", setup_token="stok", setup_token_created=now)
+    assert _consume_setup(repo, now=now, email="dup@example.com") == "user-new"
+    assert repo.get_by_id("user-new")["password_hash"] == "hash-1"
+
+
 def test_list_by_email_ci_returns_every_colliding_row_oldest_first(users_repo):
     repo, _, backend = users_repo
     _make_user(repo, id="user-new", email="Dup@Example.com")

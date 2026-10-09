@@ -18,6 +18,9 @@ on:
     - cron: "0 2 * * 0"  # Weekly, Sunday 02:00 UTC
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   regenerate:
     runs-on: ubuntu-latest
