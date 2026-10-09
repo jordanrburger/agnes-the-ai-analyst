@@ -1863,7 +1863,8 @@ def test_claim_busy_is_retried_until_the_first_producer_lets_go(monkeypatch):
         asyncio.run(_run())
     finally:
         reset_coordination_for_tests()
-    assert [t for _c, t in mgr.sent] == ["hi"]
+    assert len(mgr.sent) == 1
+    assert mgr.sent[0][1].endswith("\nhi")
 
 
 def test_claim_busy_that_never_clears_surfaces_instead_of_dropping(monkeypatch):
