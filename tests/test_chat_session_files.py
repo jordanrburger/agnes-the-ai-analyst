@@ -323,6 +323,25 @@ def test_list_never_walks_the_session_uploads_dir(
     assert not any(p.startswith("uploads/") for p in _listed(client))
 
 
+def test_list_hides_files_in_an_outputs_subfolder(client: TestClient, session_dir: Path) -> None:
+    (session_dir / "outputs" / "report").mkdir(parents=True)
+    (session_dir / "outputs" / "report" / "chart.png").write_bytes(b"png")
+    (session_dir / "outputs" / "summary.docx").write_bytes(b"docx")
+
+    listed = _listed(client)
+
+    assert "outputs/summary.docx" in listed
+    assert not any(p.startswith("outputs/report/") for p in listed)
+
+
+def test_engine_listing_drops_outputs_subfolder_files() -> None:
+    from app.api.chat_session_files import _in_output_subfolder
+
+    assert _in_output_subfolder("outputs/report/chart.png")
+    assert not _in_output_subfolder("outputs/summary.docx")
+    assert not _in_output_subfolder("notes/report/chart.png")
+
+
 def test_list_skips_symlink_planted_in_the_pool(
     client: TestClient, session_dir: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

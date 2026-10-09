@@ -10,3 +10,4 @@
 - **The agent builder counts characters the way the server does.** A message of emoji is no longer refused by the page when the server would accept it.
 - **The workspace archive log lines carry a short session id**, so a build can be matched to the turn and the engine's own log.
 - **The user guide no longer says an agent loses every semantic model it was not given.** Models you hold directly are not narrowed by what you attach.
+- **A file the agent saves in a subfolder of `outputs/` is no longer shown for a moment and then lost.** The live Files list showed it, but it was never kept after the turn, so it vanished on reload. Only files directly in `outputs/` are listed, before and after a reload.
