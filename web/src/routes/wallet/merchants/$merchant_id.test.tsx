@@ -3,7 +3,14 @@ import { describe, expect, it } from 'vitest'
 import { ADA, EXPOSURE, MERCHANT, OVERVIEW_READER } from '../../../features/wallet/testing/fixtures'
 import { bodyOf, json, requestsTo, stubFetch } from '../../../features/wallet/testing/harness'
 import type { Merchant } from '../../../features/wallet/api/merchants'
-import { renderDetail, section } from '../../../features/wallet/detail/testing'
+import {
+  chooseHeaderItem,
+  expectEntityHeader,
+  expectNoHeaderMenu,
+  openHeaderMenu,
+  renderDetail,
+  section,
+} from '../../../features/wallet/detail/testing'
 
 stubFetch()
 
@@ -32,11 +39,17 @@ describe('/wallet/merchants/$merchant_id', () => {
   it('renders from its id', async () => {
     renderDetail(PAGE)
     expect(await screen.findByRole('heading', { level: 1, name: 'Example API' })).toBeTruthy()
+    expect(document.querySelector('.page-header__eyebrow')?.textContent).toBe('Merchant')
+    expect(
+      document.querySelector('.page-header__subtitle a[href="https://api.example.com"]'),
+    ).not.toBeNull()
+    expect(document.querySelector('.page-header__badges')?.textContent).toBe('Standard limits')
+    expectEntityHeader(/Merchants your agents paid/)
     const limits = section('limits')
-    expect(limits.getByText('Standard limits')).toBeTruthy()
+    expect(limits.queryByText('Standard limits')).toBeNull()
     expect(limits.getByText(/no limit of its own/)).toBeTruthy()
     const facts = section('facts')
-    expect(facts.getByText('https://api.example.com')).toBeTruthy()
+    expect(facts.queryByText('https://api.example.com')).toBeNull()
     expect(facts.getByText('Research agent')).toBeTruthy()
     expect(facts.getByText('$2.00')).toBeTruthy()
   })
@@ -62,7 +75,7 @@ describe('/wallet/merchants/$merchant_id', () => {
   it('offers the narrowest control with exposure after', async () => {
     renderDetail(PAGE, { [PATCH]: () => json(result(BLOCKED)) })
     await screen.findByRole('heading', { level: 1, name: 'Example API' })
-    fireEvent.click(section('controls').getByRole('button', { name: 'Block' }))
+    await chooseHeaderItem('Example API', 'Block merchant')
     const dialog = within(await screen.findByRole('dialog', { name: 'Block a Merchant' }))
     expect(await dialog.findByText('$1.50')).toBeTruthy()
     fireEvent.change(dialog.getByLabelText('Reason (required)'), {
@@ -85,7 +98,7 @@ describe('/wallet/merchants/$merchant_id', () => {
   it('sets merchant limits and shows the result', async () => {
     renderDetail(PAGE, { [PATCH]: () => json(result(PROMOTED)) })
     await screen.findByRole('heading', { level: 1, name: 'Example API' })
-    fireEvent.click(section('controls').getByRole('button', { name: 'Set merchant limits' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Set merchant limits' }))
     fireEvent.change(await screen.findByLabelText(/Daily limit/), { target: { value: '1.50' } })
     fireEvent.change(screen.getByLabelText(/Monthly limit/), { target: { value: '20.00' } })
     fireEvent.click(screen.getByRole('button', { name: 'Save merchant limits' }))
@@ -100,16 +113,28 @@ describe('/wallet/merchants/$merchant_id', () => {
   it('a blocked merchant offers unblock', async () => {
     renderDetail(PAGE, { 'GET /api/v1/wallet/merchants': () => json([BLOCKED]) })
     await screen.findByRole('heading', { level: 1, name: 'Example API' })
-    const controls = section('controls')
-    expect(controls.getByRole('button', { name: 'Unblock' })).toBeTruthy()
-    expect(controls.queryByRole('button', { name: 'Block' })).toBeNull()
+    expect(document.querySelector('.page-header__badges')?.textContent).toBe('Blocked')
+    expect(screen.queryByRole('button', { name: 'Set merchant limits' })).toBeNull()
+    const menu = within(await openHeaderMenu('Example API'))
+    expect(menu.getByRole('menuitem', { name: 'Unblock merchant' })).toBeTruthy()
+    expect(menu.queryByRole('menuitem', { name: 'Block merchant' })).toBeNull()
     expect(section('limits').getByText('Overcharging')).toBeTruthy()
+  })
+
+  it('custom limits offer standard limits and block in the menu', async () => {
+    renderDetail(PAGE, { 'GET /api/v1/wallet/merchants': () => json([PROMOTED]) })
+    await screen.findByRole('heading', { level: 1, name: 'Example API' })
+    expect(screen.getByRole('button', { name: 'Set merchant limits' })).toBeTruthy()
+    const menu = within(await openHeaderMenu('Example API'))
+    expect(menu.getByRole('menuitem', { name: 'Back to standard limits' })).toBeTruthy()
+    expect(menu.getByRole('menuitem', { name: 'Block merchant' })).toBeTruthy()
   })
 
   it('hides the controls from a reader', async () => {
     renderDetail(PAGE, { 'GET /api/v1/wallet/overview': () => json(OVERVIEW_READER) })
     await screen.findByRole('heading', { level: 1, name: 'Example API' })
-    expect(document.getElementById('controls')).toBeNull()
+    expectNoHeaderMenu('Example API')
+    expect(screen.queryByRole('button', { name: 'Set merchant limits' })).toBeNull()
   })
 
   it('unknown id shows not found', async () => {

@@ -1,8 +1,15 @@
-import { Badge, Button } from '@keboola/design'
+import { Button } from '@keboola/design'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useMemo, useState } from 'react'
 import { ApiError } from '../../../api/errors'
-import { FactList, SidePanel, type DetailSection, type QueryLike } from '../../../patterns'
+import {
+  FactList,
+  SidePanel,
+  type DetailSection,
+  type OverflowMenuItem,
+  type PageHeaderStatus,
+  type QueryLike,
+} from '../../../patterns'
 import { exposureApi, exposureKeys } from '../api/exposure'
 import {
   merchantsApi,
@@ -13,11 +20,7 @@ import {
 } from '../api/merchants'
 import { errorText } from '../format'
 import { LimitsForm } from '../merchants/LimitsForm'
-import {
-  MERCHANT_ACTION_LABEL,
-  merchantActions,
-  type MerchantAction,
-} from '../merchants/MerchantMenu'
+import { merchantActions, type MerchantAction } from '../merchants/MerchantMenu'
 import { DONE, bodyFor } from '../merchants/MerchantsPanel'
 import { ResetDialog } from '../merchants/ResetDialog'
 import {
@@ -32,7 +35,7 @@ import {
 import { validId } from '../purchases/search'
 import { ControlResultDialog } from '../shell/ControlResultDialog'
 import { networkLabel } from '../shell/network'
-import { MUTED } from '../shell/StatusBadge'
+import { MUTED, STATE_COLOR } from '../shell/StatusBadge'
 import { useInvalidateWallet } from '../shell/WalletHeaderActions'
 import { useWalletApi } from '../shell/useWalletOverview'
 import { Address, AgentName, ContainmentDialog, PersonName, money, utcText } from '../ui'
@@ -41,12 +44,6 @@ import { RecordPurchases } from './RecordPurchases'
 export const MERCHANT_NOT_FOUND = 'This merchant does not exist'
 
 const NOT_FOUND = new ApiError(MERCHANT_NOT_FOUND, 404)
-
-const STATUS_COLOR = {
-  observed: 'gray-inverse',
-  promoted: 'green-inverse',
-  blocked: 'red',
-} as const
 
 export function useMerchantRecord(merchantId: string): QueryLike<Merchant> {
   const api = useWalletApi()
@@ -65,7 +62,7 @@ export function useMerchantRecord(merchantId: string): QueryLike<Merchant> {
   return { data: merchant, isPending: false, isError: false, error: null }
 }
 
-function Origin({ origin }: { origin: string }) {
+export function Origin({ origin }: { origin: string }) {
   const href = safeOriginHref(origin)
   if (!href) return <span className="tw:break-all">{origin}</span>
   return (
@@ -80,7 +77,6 @@ function LimitsBody({ merchant }: { merchant: Merchant }) {
   const status = merchantStatus(merchant)
   return (
     <div className="tw:flex tw:flex-col tw:items-start tw:gap-2">
-      <Badge color={status ? STATUS_COLOR[status] : 'gray-inverse'}>{statusText(merchant)}</Badge>
       {status && <p className={MUTED}>{STATUS_EXPLANATION[status]}</p>}
       {status === 'promoted' && <p>{ceilingText(merchant)}</p>}
       {status === 'blocked' && (
@@ -108,21 +104,37 @@ interface Shown {
   result: MerchantControlResult
 }
 
-function MerchantControls({ merchant }: { merchant: Merchant }) {
+const ACTION_LABEL: Record<MerchantAction, string> = {
+  limits: 'Set merchant limits',
+  standard: 'Back to standard limits',
+  block: 'Block merchant',
+  unblock: 'Unblock merchant',
+}
+
+export function merchantStatusBadge(merchant: Merchant): PageHeaderStatus {
+  const status = merchantStatus(merchant)
+  return {
+    label: statusText(merchant),
+    color: status ? STATE_COLOR[status] : STATE_COLOR.observed,
+  }
+}
+
+export function useMerchantControls(merchant: Merchant | undefined, canControl: boolean) {
   const api = useWalletApi()
   const queryClient = useQueryClient()
   const invalidateWallet = useInvalidateWallet()
   const client = useMemo(() => merchantsApi(api), [api])
   const [acting, setActing] = useState<MerchantAction | null>(null)
   const [shown, setShown] = useState<Shown | null>(null)
+  const merchantId = merchant?.id ?? ''
   const exposure = useQuery({
-    queryKey: exposureKeys.get('merchant', merchant.id),
-    queryFn: () => exposureApi(api).get('merchant', merchant.id),
+    queryKey: exposureKeys.get('merchant', merchantId),
+    queryFn: () => exposureApi(api).get('merchant', merchantId),
     enabled: acting !== null && acting !== 'limits',
   })
   const update = useMutation({
     mutationFn: ({ body }: { action: MerchantAction; body: MerchantStatusBody }) =>
-      client.setStatus(merchant.id, body),
+      client.setStatus(merchantId, body),
     onSuccess: (result, { action }) => {
       setShown({ title: DONE[action], result })
       setActing(null)
@@ -140,25 +152,30 @@ function MerchantControls({ merchant }: { merchant: Merchant }) {
     setActing(null)
     update.reset()
   }
-  const name = merchantName(merchant)
+  const name = merchant ? merchantName(merchant) : ''
   const updateError = update.isError ? errorText(update.error) : null
   const exposureError = exposure.isError ? errorText(exposure.error) : null
-  return (
+  const actions = merchant ? merchantActions(merchant, canControl) : []
+  const secondaryAction = actions.includes('limits') ? (
+    <Button
+      type="button"
+      variant="outline"
+      disabled={update.isPending}
+      onClick={() => start('limits')}
+    >
+      {ACTION_LABEL.limits}
+    </Button>
+  ) : undefined
+  const menu: OverflowMenuItem[] = actions
+    .filter((action) => action !== 'limits')
+    .map((action) => ({
+      label: ACTION_LABEL[action],
+      danger: action === 'block',
+      disabled: update.isPending,
+      onSelect: () => start(action),
+    }))
+  const dialogs = merchant ? (
     <>
-      <div className="tw:flex tw:flex-wrap tw:gap-2">
-        {merchantActions(merchant, true).map((action) => (
-          <Button
-            key={action}
-            type="button"
-            size="small"
-            variant={action === 'block' ? 'danger' : 'outline'}
-            disabled={update.isPending}
-            onClick={() => start(action)}
-          >
-            {MERCHANT_ACTION_LABEL[action]}
-          </Button>
-        ))}
-      </div>
       <SidePanel
         open={acting === 'limits'}
         onOpenChange={(isOpen) => !isOpen && cancel()}
@@ -212,7 +229,8 @@ function MerchantControls({ merchant }: { merchant: Merchant }) {
         />
       )}
     </>
-  )
+  ) : null
+  return { secondaryAction, menu, dialogs }
 }
 
 export function merchantSections(merchant: Merchant): DetailSection[] {
@@ -226,41 +244,34 @@ export function merchantSections(merchant: Merchant): DetailSection[] {
   ]
 }
 
-export function merchantAside(canControl: boolean) {
-  return (merchant: Merchant): DetailSection[] => {
-    const sections: DetailSection[] = [
-      {
-        id: 'facts',
-        title: 'Merchant',
-        body: (
-          <FactList
-            facts={[
-              { label: 'Origin', value: <Origin origin={merchant.origin} /> },
-              {
-                label: 'Pays to',
-                value: <Address value={merchant.pay_to} network={merchant.network} />,
-              },
-              { label: 'Network', value: networkLabel(merchant.network) },
-              { label: 'First seen by', value: <AgentName agent={merchant.first_seen_agent} /> },
-              { label: 'First seen', value: utcText(merchant.created_at) ?? 'Time not recorded' },
-              {
-                label: 'Purchases',
-                value: `${merchant.purchase_count} (${merchant.settled_count} settled)`,
-              },
-              { label: 'Spent today', value: money(merchant.spent_today_usd) },
-              { label: 'Spent this month', value: money(merchant.spent_month_usd) },
-              { label: 'Pending', value: money(merchant.pending_usd) },
-            ]}
-          />
-        ),
-      },
-    ]
-    if (canControl)
-      sections.push({
-        id: 'controls',
-        title: 'Containment',
-        body: <MerchantControls merchant={merchant} />,
-      })
-    return sections
-  }
+export function merchantAside(merchant: Merchant): DetailSection[] {
+  return [
+    {
+      id: 'facts',
+      title: 'Merchant',
+      body: (
+        <FactList
+          facts={[
+            ...(merchant.display_name
+              ? []
+              : [{ label: 'Origin', value: <Origin origin={merchant.origin} /> }]),
+            {
+              label: 'Pays to',
+              value: <Address value={merchant.pay_to} network={merchant.network} />,
+            },
+            { label: 'Network', value: networkLabel(merchant.network) },
+            { label: 'First seen by', value: <AgentName agent={merchant.first_seen_agent} /> },
+            { label: 'First seen', value: utcText(merchant.created_at) ?? 'Time not recorded' },
+            {
+              label: 'Purchases',
+              value: `${merchant.purchase_count} (${merchant.settled_count} settled)`,
+            },
+            { label: 'Spent today', value: money(merchant.spent_today_usd) },
+            { label: 'Spent this month', value: money(merchant.spent_month_usd) },
+            { label: 'Pending', value: money(merchant.pending_usd) },
+          ]}
+        />
+      ),
+    },
+  ]
 }

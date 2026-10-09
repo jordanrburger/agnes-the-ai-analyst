@@ -1,4 +1,5 @@
 {% extends "base_admin_page.html" %}
+{% import "macros/_state.html" as state %}
 {% block title %}Session — {{ username }} / {{ session_file }}{% endblock %}
 
 {% set page_hero_eyebrow = "Activity center" %}
@@ -238,6 +239,12 @@
     {{ ds.button('Collapse all', variant='secondary', size='sm', type='button', id='td-collapse-all') }}
     {{ ds.button('Expand all', variant='secondary', size='sm', type='button', id='td-expand-all') }}
   </section>
+
+  <div role="status">
+  {{ state.panel('nothing_found', "This session doesn't exist",
+                 body='It may have been deleted, or the link has a typo.',
+                 id='td-not-found', hidden=True) }}
+  </div>
 
   <section class="td-events" id="td-events" data-tools="shown">
     <div class="obs-empty" id="td-loading">Loading transcript…</div>

@@ -9992,8 +9992,12 @@ async def admin_mcp_source_detail_page(
     from src import mcp_source_health
     from src.repositories import mcp_sources_repo
 
+    found = mcp_sources_repo().get(source_id)
+    if found is None:
+        ctx = _build_context(request, user=user, source_id=source_id, source_missing=True)
+        return templates.TemplateResponse(request, "admin_mcp_source_detail.html", ctx, status_code=404)
     health = mcp_source_health.health_fields([source_id])[source_id]
-    row = mcp_sources_repo().get(source_id) or {}
+    row = found
     created_at = row.get("created_at")
     ctx = _build_context(
         request,

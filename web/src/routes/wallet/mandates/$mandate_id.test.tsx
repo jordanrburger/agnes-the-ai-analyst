@@ -8,7 +8,14 @@ import {
   stubFetch,
   type Handler,
 } from '../../../features/wallet/testing/harness'
-import { renderDetail, section } from '../../../features/wallet/detail/testing'
+import {
+  chooseHeaderItem,
+  expectEntityHeader,
+  expectNoHeaderMenu,
+  openHeaderMenu,
+  renderDetail,
+  section,
+} from '../../../features/wallet/detail/testing'
 
 stubFetch()
 
@@ -24,10 +31,6 @@ const REVOKED = {
   revoke_reason: 'Runaway spending',
 }
 
-function outsideWalletStatus(el: HTMLElement) {
-  return !el.closest('[aria-label="Wallet status"], [role="dialog"]')
-}
-
 function render(overrides: Record<string, Handler> = {}, path = PAGE) {
   return renderDetail(path, { [`GET ${DETAIL}`]: () => json(MANDATE), ...overrides })
 }
@@ -36,6 +39,15 @@ describe('/wallet/mandates/$mandate_id', () => {
   it('renders from its id', async () => {
     render()
     expect(await screen.findByRole('heading', { level: 1, name: TITLE })).toBeTruthy()
+    expect(document.querySelector('.page-header__eyebrow')?.textContent).toBe('Spending mandate')
+    expect(document.querySelector('.page-header__subtitle')?.textContent).toBe('Market research')
+    expect(document.querySelector('.page-header__badges')?.textContent).toBe('Active')
+    expectEntityHeader(/Spending Mandates people gave/)
+    expect(section('facts').queryByText('Status')).toBeNull()
+    expect(section('facts').queryByRole('button', { name: /Revoke/ })).toBeNull()
+    expect(
+      within(await openHeaderMenu(TITLE)).getByRole('menuitem', { name: 'Revoke mandate' }),
+    ).toBeTruthy()
     const task = section('task')
     expect(task.getByText('Market research')).toBeTruthy()
     expect(task.getByText('Stated by the agent')).toBeTruthy()
@@ -58,9 +70,6 @@ describe('/wallet/mandates/$mandate_id', () => {
     const usage = section('usage')
     expect(usage.getByText('For newly signed payments: up to 15 min')).toBeTruthy()
     expect(usage.getByText(/can collect a signed payment until its window ends/)).toBeTruthy()
-    expect(
-      section('controls').getByText(/does not recall a payment the merchant already received/),
-    ).toBeTruthy()
   })
 
   it('says the payment window is misconfigured instead of showing a number', async () => {
@@ -131,7 +140,7 @@ describe('/wallet/mandates/$mandate_id', () => {
         }),
     })
     await screen.findByRole('heading', { level: 1, name: TITLE })
-    fireEvent.click(section('controls').getByRole('button', { name: 'Revoke' }))
+    await chooseHeaderItem(TITLE, 'Revoke mandate')
     const dialog = within(await screen.findByRole('dialog'))
     expect(await dialog.findByText('$1.50')).toBeTruthy()
     fireEvent.change(dialog.getByLabelText('Reason (required)'), {
@@ -173,8 +182,8 @@ describe('/wallet/mandates/$mandate_id', () => {
       },
     })
     await screen.findByRole('heading', { level: 1, name: TITLE })
-    expect(screen.getAllByText('Active').filter(outsideWalletStatus)).not.toEqual([])
-    fireEvent.click(section('controls').getByRole('button', { name: 'Revoke' }))
+    expect(document.querySelector('.page-header__badges')?.textContent).toBe('Active')
+    await chooseHeaderItem(TITLE, 'Revoke mandate')
     const dialog = within(await screen.findByRole('dialog'))
     fireEvent.change(dialog.getByLabelText('Reason (required)'), {
       target: { value: 'Runaway spending' },
@@ -182,8 +191,8 @@ describe('/wallet/mandates/$mandate_id', () => {
     fireEvent.click(dialog.getByRole('button', { name: 'Revoke mandate' }))
     await screen.findByRole('dialog', { name: 'Mandate revoked' })
     expect(await screen.findByText('None, the mandate is revoked')).toBeTruthy()
-    expect(screen.queryAllByText('Active').filter(outsideWalletStatus)).toEqual([])
-    expect(section('controls').queryByRole('button', { name: 'Revoke' })).toBeNull()
+    expect(document.querySelector('.page-header__badges')?.textContent).toBe('Revoked')
+    expectNoHeaderMenu(TITLE)
   })
 
   it('a revoked mandate shows who revoked it and offers no control', async () => {
@@ -191,13 +200,13 @@ describe('/wallet/mandates/$mandate_id', () => {
     await screen.findByRole('heading', { level: 1, name: TITLE })
     expect(screen.getByText('Runaway spending')).toBeTruthy()
     expect(screen.getByText('None, the mandate is revoked')).toBeTruthy()
-    expect(section('controls').queryByRole('button', { name: 'Revoke' })).toBeNull()
+    expectNoHeaderMenu(TITLE)
   })
 
   it('hides the control from a reader', async () => {
     render({ 'GET /api/v1/wallet/overview': () => json(OVERVIEW_READER) })
     await screen.findByRole('heading', { level: 1, name: TITLE })
-    expect(document.getElementById('controls')).toBeNull()
+    expectNoHeaderMenu(TITLE)
   })
 
   it('unknown id shows not found', async () => {

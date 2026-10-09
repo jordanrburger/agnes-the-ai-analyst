@@ -1,5 +1,6 @@
 {% extends "base_admin.html" %}
 {% import "macros/_icon.html" as ico %}
+{% import "macros/_detail.html" as detail %}
 {# One person, from the admin's side — the mirror of /me/profile.
 
    That is the whole design brief for this page, and it is what it now looks
@@ -366,10 +367,21 @@
        SSO-managed account (renderAccountStatus) — those operations are no-ops
        there or get reverted by the next sync; Deactivate stays, because
        gating access locally is something Agnes really can do. #}
+    {% set is_self = user is not none and (user.id | string) == (target_user.id | string) %}
     <div class="ud-acts">
-      {{ ds.button('Reset password', variant='secondary', size='sm', id='reset-pw-btn') }}
-      {{ ds.button('Deactivate', variant='secondary', size='sm', id='toggle-active-btn') }}
-      {{ ds.button('Delete', variant='danger', size='sm', id='delete-user-btn') }}
+      {% if not is_self and not target_user.active %}
+      {{ ds.button('Reactivate', variant='secondary', id='toggle-active-btn') }}
+      {% endif %}
+      {{ ds.button('Reset password', variant='secondary', id='reset-pw-btn') }}
+      {% if not is_self %}
+      {% set person_menu = [] %}
+      {% if target_user.active %}
+        {% set _ = person_menu.append({'label': 'Deactivate', 'attrs': 'id="toggle-active-btn"'}) %}
+        {% set _ = person_menu.append({'sep': true}) %}
+      {% endif %}
+      {% set _ = person_menu.append({'label': 'Delete person', 'danger': true, 'attrs': 'id="delete-user-btn"'}) %}
+      {{ detail.menu(person_menu, label='More actions for ' ~ (target_user.name or target_user.email)) }}
+      {% endif %}
     </div>
   </header>
 
@@ -798,10 +810,14 @@ function renderAccountStatus() {
   const deleteBtn = document.getElementById("delete-user-btn");
   const sso = !!(userState && userState.is_sso_user);
   if (resetBtn) resetBtn.hidden = sso;
-  if (deleteBtn) deleteBtn.hidden = sso;
+  if (deleteBtn) {
+    deleteBtn.hidden = sso;
+    const sep = deleteBtn.previousElementSibling;
+    if (sep && sep.classList.contains("detail-menu__sep")) sep.hidden = sso;
+  }
   document.getElementById("sso-pill").hidden = !sso;
   document.getElementById("sso-note").hidden = !sso;
-  if (!userState) return;
+  if (!userState || !toggleBtn) return;
   toggleBtn.textContent = userState.active ? "Deactivate" : "Reactivate";
 }
 
@@ -1182,7 +1198,7 @@ document.getElementById("reset-pw-btn").addEventListener("click", async () => {
   });
 });
 
-document.getElementById("toggle-active-btn").addEventListener("click", async () => {
+document.getElementById("toggle-active-btn")?.addEventListener("click", async () => {
   if (!userState) return;
   const newActive = !userState.active;
   const verb = newActive ? "Reactivate" : "Deactivate";
@@ -1203,7 +1219,7 @@ document.getElementById("toggle-active-btn").addEventListener("click", async () 
   loadUser();
 });
 
-document.getElementById("delete-user-btn").addEventListener("click", async () => {
+document.getElementById("delete-user-btn")?.addEventListener("click", async () => {
   if (!userState) return;
   if (!(await confirmModal(`Delete ${userState.email}? This cannot be undone.`))) return;
   const r = await fetch(USER_API, { method: "DELETE", credentials: "include" });

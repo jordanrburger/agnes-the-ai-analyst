@@ -25,11 +25,18 @@ import {
   type Handler,
 } from '../../../features/wallet/testing/harness'
 import { createAppRouter } from '../../../router'
+import {
+  chooseHeaderItem,
+  expectEntityHeader,
+  expectNoHeaderMenu,
+  openHeaderMenu,
+} from '../../../features/wallet/detail/testing'
 
 stubFetch()
 
 const DETAIL_PATH = '/api/v1/wallet/finance/purchases/p1'
 const PAGE = '/wallet/purchases/p1'
+const TITLE = '$0.50 to Example API'
 
 function renderDetail(overrides: Record<string, Handler> = {}, path = PAGE) {
   handle('GET', '/api/v1/wallet/overview', () => json(OVERVIEW_V2))
@@ -88,9 +95,15 @@ describe('Wallet purchase detail', () => {
       '/wallet/mandates?mandate=m1',
     )
     expect(who.getByText('https://api.example.com')).toBeInTheDocument()
-    const summary = await section('Summary')
+    expect(document.querySelector('.page-header__eyebrow')?.textContent).toBe('Purchase')
+    expect(document.querySelector('.page-header__subtitle')?.textContent).toBe(
+      'Made by Research agent for Ada Lovelace',
+    )
+    expect(document.querySelector('.page-header__badges')?.textContent).toBe('Settled')
+    expectEntityHeader(/Every Wallet Purchase/)
+    const summary = within(document.getElementById('summary')!)
     expect(summary.getByText('$0.50')).toBeInTheDocument()
-    expect(summary.getByText('Settled')).toBeInTheDocument()
+    expect(summary.queryByText('Payment State')).not.toBeInTheDocument()
     expect(summary.getByText('Response received')).toBeInTheDocument()
     const settlement = await section('Settlement evidence')
     expect(settlement.getByRole('link', { name: /0xbbbbbb/ })).toHaveAttribute(
@@ -213,8 +226,10 @@ describe('Wallet purchase detail', () => {
         },
       }),
     })
-    const summary = await section('Summary')
-    expect(summary.getByText('Released, nothing paid')).toBeInTheDocument()
+    await section('Settlement evidence')
+    expect(document.querySelector('.page-header__badges')?.textContent).toBe(
+      'Released, nothing paid',
+    )
     expect((await section('Settlement evidence')).getByText(/Nothing was paid/)).toBeVisible()
     expect(screen.queryByText(/refund/i)).not.toBeInTheDocument()
   })
@@ -241,8 +256,7 @@ describe('Wallet purchase detail', () => {
           exposure: { ...EXPOSURE, scope: 'mandate', id: 'm1', signed_usd: '0.40' },
         }),
     })
-    const actions = await section('Stop further spending')
-    fireEvent.click(actions.getByRole('button', { name: 'Revoke mandate' }))
+    await chooseHeaderItem(TITLE, "Revoke this purchase's mandate")
     const dialog = within(await screen.findByRole('dialog'))
     expect(await dialog.findByText('$1.50')).toBeInTheDocument()
     await waitFor(() =>
@@ -285,8 +299,7 @@ describe('Wallet purchase detail', () => {
           exposure: { ...EXPOSURE, scope: 'merchant', id: 'mer1' },
         }),
     })
-    const actions = await section('Stop further spending')
-    fireEvent.click(await actions.findByRole('button', { name: 'Block merchant' }))
+    await chooseHeaderItem(TITLE, 'Block merchant Example API')
     const dialog = within(await screen.findByRole('dialog'))
     fireEvent.change(dialog.getByLabelText('Reason (required)'), { target: { value: 'Fraud' } })
     fireEvent.click(dialog.getByRole('button', { name: 'Block merchant' }))
@@ -317,8 +330,8 @@ describe('Wallet purchase detail', () => {
           exposure: { ...EXPOSURE, scope: 'user', id: 'user-ada' },
         }),
     })
-    const actions = await section('Stop further spending')
-    fireEvent.click(await actions.findByRole('button', { name: 'Freeze Funding User' }))
+    await waitFor(() => expect(requestsTo('GET', '/api/v1/wallet/allowances')).toHaveLength(1))
+    await chooseHeaderItem(TITLE, 'Freeze Ada Lovelace’s allowance')
     const dialog = within(await screen.findByRole('dialog'))
     fireEvent.change(dialog.getByLabelText('Reason (required)'), {
       target: { value: 'Leaked token' },
@@ -340,9 +353,12 @@ describe('Wallet purchase detail', () => {
           mandate: PURCHASE_DETAIL.mandate && { ...PURCHASE_DETAIL.mandate, status: 'expired' },
         }),
     })
-    const actions = await section('Stop further spending')
-    await actions.findByRole('button', { name: 'Freeze Funding User' })
-    expect(actions.queryByRole('button', { name: 'Revoke mandate' })).not.toBeInTheDocument()
+    await waitFor(() => expect(requestsTo('GET', '/api/v1/wallet/allowances')).toHaveLength(1))
+    const menu = within(await openHeaderMenu(TITLE))
+    expect(menu.getByRole('menuitem', { name: 'Freeze Ada Lovelace’s allowance' })).toBeVisible()
+    expect(
+      menu.queryByRole('menuitem', { name: "Revoke this purchase's mandate" }),
+    ).not.toBeInTheDocument()
   })
 
   it('the mandate link navigates inside the app', async () => {
@@ -355,9 +371,8 @@ describe('Wallet purchase detail', () => {
   it('containment actions need control rights', async () => {
     renderDetail({ 'GET /api/v1/wallet/overview': () => json(OVERVIEW_READER) })
     await section('Who')
+    expectNoHeaderMenu(TITLE)
     expect(screen.queryByRole('heading', { name: 'Stop further spending' })).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Revoke mandate' })).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Block merchant' })).not.toBeInTheDocument()
     expect(requestsTo('GET', '/api/v1/wallet/allowances')).toHaveLength(0)
   })
 

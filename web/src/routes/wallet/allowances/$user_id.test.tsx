@@ -10,7 +10,14 @@ import {
   PURCHASE_PAGE,
 } from '../../../features/wallet/testing/fixtures'
 import { bodyOf, json, requestsTo, stubFetch } from '../../../features/wallet/testing/harness'
-import { renderDetail, section } from '../../../features/wallet/detail/testing'
+import {
+  chooseHeaderItem,
+  expectEntityHeader,
+  expectNoHeaderMenu,
+  openHeaderMenu,
+  renderDetail,
+  section,
+} from '../../../features/wallet/detail/testing'
 
 stubFetch()
 
@@ -22,7 +29,11 @@ describe('/wallet/allowances/$user_id', () => {
   it('renders from its id', async () => {
     renderDetail('/wallet/allowances/user-ada')
     expect(await screen.findByRole('heading', { level: 1, name: 'Ada Lovelace' })).toBeTruthy()
-    expect(document.querySelector('.page-header__eyebrow')?.textContent).toBe('Funding User')
+    expect(document.querySelector('.page-header__eyebrow')?.textContent).toBe('Funding user')
+    expect(document.querySelector('.page-header__subtitle')?.textContent).toBe(ADA.email)
+    expect(document.querySelector('.page-header__badges')?.textContent).toBe('Active')
+    expectEntityHeader(/Spending Allowances: how much/)
+    expect(document.getElementById('controls')).toBeNull()
     const allowance = section('allowance')
     expect(allowance.getByText('$0.50 used + $0.25 pending of $5.00')).toBeTruthy()
     expect(allowance.getByText('$4.00 used + $0.25 pending of $50.00')).toBeTruthy()
@@ -89,7 +100,7 @@ describe('/wallet/allowances/$user_id', () => {
         }),
     })
     await screen.findByRole('heading', { level: 1, name: 'Ada Lovelace' })
-    fireEvent.click(section('controls').getByRole('button', { name: 'Freeze allowance' }))
+    await chooseHeaderItem('Ada Lovelace', 'Freeze allowance')
     const dialog = within(await screen.findByRole('dialog'))
     expect(await dialog.findByText('$1.50')).toBeTruthy()
     fireEvent.change(dialog.getByLabelText('Reason (required)'), {
@@ -110,12 +121,26 @@ describe('/wallet/allowances/$user_id', () => {
     expect(new URL(exposure!.url).searchParams.get('id')).toBe('user-ada')
   })
 
+  it('a frozen allowance shows Frozen and offers no freeze', async () => {
+    renderDetail('/wallet/allowances/user-ada', {
+      'GET /api/v1/wallet/allowances': () =>
+        json([{ ...ALLOWANCE, frozen: true, frozen_reason: 'Lost laptop', frozen_by: ADA }]),
+    })
+    await screen.findByRole('heading', { level: 1, name: 'Ada Lovelace' })
+    expect(document.querySelector('.page-header__badges')?.textContent).toBe('Frozen')
+    const menu = await openHeaderMenu('Ada Lovelace')
+    expect(within(menu).queryByRole('menuitem', { name: 'Freeze allowance' })).toBeNull()
+    expect(
+      within(menu).getByRole('menuitem', { name: 'Unfreeze on Spending Allowances' }),
+    ).toHaveAttribute('href', '/wallet/allowances')
+  })
+
   it('hides the control from a reader', async () => {
     renderDetail('/wallet/allowances/user-ada', {
       'GET /api/v1/wallet/overview': () => json(OVERVIEW_READER),
     })
     await screen.findByRole('heading', { level: 1, name: 'Ada Lovelace' })
-    expect(screen.queryByRole('button', { name: 'Freeze allowance' })).toBeNull()
+    expectNoHeaderMenu('Ada Lovelace')
   })
 
   it('renders a funding user without an allowance from their records', async () => {
@@ -124,7 +149,8 @@ describe('/wallet/allowances/$user_id', () => {
     })
     expect(await screen.findByRole('heading', { level: 1, name: 'Ada Lovelace' })).toBeTruthy()
     expect(section('allowance').getByText(/No Spending Allowance is set/)).toBeTruthy()
-    expect(screen.queryByRole('button', { name: 'Freeze allowance' })).toBeNull()
+    expectNoHeaderMenu('Ada Lovelace')
+    expect(document.querySelector('.page-header__badges')).toBeNull()
   })
 
   it('unknown id shows not found', async () => {
