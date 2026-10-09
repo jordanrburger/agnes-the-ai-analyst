@@ -544,7 +544,7 @@ def test_why_lines_read_like_the_list():
         == "Everyone · all of Dana’s data and connections"
     )
     assert why(draft=True, new_count=3) == "Draft · 3 new"
-    assert why() == "Nothing changes"
+    assert why() == "Gets the agent · nothing new"
     assert why(owner_state="deactivated") == "Owner deactivated. Decline it."
     for line in (why(all_data=True), why(draft=True, new_count=1), why(acts_as_owner=True)):
         assert " he " not in f" {line.lower()} " and " his " not in f" {line.lower()} "
@@ -578,5 +578,5 @@ def test_a_group_that_holds_everything_read_only_is_low(world):
     _hold_everything(world)
     body = _get(world, world["sales"]).json()
     assert body["severity"] == "low", body["severity_reasons"]
-    assert body["why"] == "Nothing changes"
+    assert body["why"] == "Gets the agent · nothing new"
     assert body["summary"]["can_change"] == []
