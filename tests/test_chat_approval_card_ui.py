@@ -1252,3 +1252,19 @@ def test_chat_css_styles_the_action_facts():
     css = _read(CHAT_CSS)
     assert ".cloud-chat-approval-preview-facts {" in css
     assert ".cloud-chat-approval-preview-facts dd" in css
+
+
+def test_action_card_says_a_dead_call_will_fail_and_styles_risk_apart():
+    preview = {
+        **ACTION_PREVIEW,
+        "warnings": ["This can't be undone."],
+        "refusals": ["it doesn't confirm the permanent delete"],
+    }
+    d = _describe({"x": preview})["x"]
+    assert d["refusal"] == (
+        "This request will fail even if you allow it: it doesn't confirm the permanent delete. "
+        "Deny it and ask Agnes again."
+    )
+    src = _read(COMPONENT)
+    assert 'el(doc, "p", prefix + "-warning", w)' in src
+    assert ".cloud-chat-approval-preview-warning {" in _read(CHAT_CSS)

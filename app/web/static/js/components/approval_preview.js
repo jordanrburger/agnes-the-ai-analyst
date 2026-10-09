@@ -471,6 +471,10 @@
       sentence: parts,
       facts: facts,
       warnings: strings(preview.warnings),
+      refusal: strings(preview.refusals).length
+        ? "This request will fail even if you allow it: " + strings(preview.refusals).join("; ") +
+          ". Deny it and ask " + who + " again."
+        : null,
       notes: strings(preview.notes),
       body: body,
       bodyFormat: preview.body_format === "html" ? "html" : "markdown",
@@ -596,7 +600,8 @@
    *  notes, an optional document excerpt, the link. */
   function renderAction(doc, prefix, d, opts, root) {
     root.appendChild(renderLead(doc, prefix, d.sentence));
-    d.warnings.forEach(function (w) { root.appendChild(el(doc, "p", prefix + "-refused", w)); });
+    if (d.refusal) { root.appendChild(el(doc, "p", prefix + "-refused", d.refusal)); }
+    d.warnings.forEach(function (w) { root.appendChild(el(doc, "p", prefix + "-warning", w)); });
     if (d.facts.length) {
       var list = el(doc, "dl", prefix + "-facts");
       d.facts.forEach(function (f) {

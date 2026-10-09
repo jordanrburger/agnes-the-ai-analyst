@@ -5577,8 +5577,19 @@ html[data-ui-layout="rail"] .cloud-chat-shell.has-preview-pane .cloud-chat-threa
 .cloud-chat-approval-preview-refused {
   margin: 0;
   padding: var(--space-1) var(--space-2);
-  border-left: 3px solid var(--ds-accent-danger, var(--ds-border));
+  border-left: 3px solid var(--ds-accent-danger-line, var(--ds-border));
   color: var(--ds-accent-danger-ink, var(--ds-text-primary));
+  font-size: var(--text-sm);
+  font-weight: var(--font-semibold);
+}
+/* A real risk on an action card (irreversible, public, data leaving the
+   instance) — TEAG-374. Distinct from `-refused` above, which says the call
+   will fail; the line token stays visible on the dark warn surface. */
+.cloud-chat-approval-preview-warning {
+  margin: 0;
+  padding: var(--space-1) var(--space-2);
+  border-left: 3px solid var(--ds-accent-danger-line);
+  color: var(--ds-accent-danger-ink);
   font-size: var(--text-sm);
   font-weight: var(--font-semibold);
 }

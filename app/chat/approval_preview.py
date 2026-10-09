@@ -227,6 +227,17 @@ def _engine_name_is_ambiguous(name: str) -> bool:
         return True
 
 
+def previewable_name(tool: str | None, *, engine: bool = False) -> bool:
+    """Whether ``tool`` NAMES a previewed artifact tool — a pure name check,
+    safe on the event loop. :func:`artifact_write_kind` adds the engine's
+    passthrough-ambiguity rule, which reads the registry, so it belongs in
+    the worker thread."""
+    from app.chat.approval_actions import ACTIONS
+
+    name = bare_tool_name(tool, engine=engine)
+    return name is not None and (name in _KINDS or name in ACTIONS)
+
+
 def artifact_write_kind(tool: str | None, *, engine: bool = False) -> str | None:
     """``comment`` / ``reply`` / ``version`` for the three previewed writes,
     ``action`` for every other artifact tool in
@@ -1169,4 +1180,5 @@ __all__ = [
     "build_artifact_preview",
     "lookup_principal",
     "preview_limits",
+    "previewable_name",
 ]

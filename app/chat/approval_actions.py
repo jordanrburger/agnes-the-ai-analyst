@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from collections.abc import Callable
 from typing import Any
 
@@ -168,7 +169,9 @@ class _Ctx:
         self.facts: list[dict] = []
         self.parts: list[dict] = []
         self.warnings: list[str] = []
+        self.refusals: list[str] = []
         self.notes: list[str] = []
+        self.headline: str | None = None
         self.body: dict | None = None
         self.artifact: dict | None = None
         self.level: str | None = None
@@ -209,7 +212,19 @@ class _Ctx:
             self.facts.append({"label": label, "value": value})
 
     def warn(self, text: str) -> None:
+        """A real risk the approver should weigh (irreversible, public,
+        data leaving the instance)."""
         self.warnings.append(text)
+
+    def refuse(self, reason: str) -> None:
+        """The call as made will fail even if allowed — said so the approver
+        denies it and asks again instead of allowing a dead call."""
+        self.refusals.append(reason)
+
+    def manages(self) -> bool:
+        """Owner, manager or admin of the resolved artifact — the level the
+        webhook routes require, so only they see a webhook's address."""
+        return self.level in ("manage", "owner", "admin")
 
     def note(self, text: str) -> None:
         self.notes.append(text)
@@ -247,6 +262,60 @@ def _thread_label(ctx: _Ctx, thread_id: Any) -> str | None:
     from app.chat import approval_preview as ap
 
     return ap._thread_label(ap._load_thread(ctx.artifact, ctx.user, ctx.level, thread_id.strip()))
+
+
+def _host(url: Any) -> str | None:
+    """The host of an outside address, for the sentence; the full URL is a
+    fact of its own."""
+    if not isinstance(url, str) or not url.strip():
+        return None
+    from urllib.parse import urlsplit
+
+    try:
+        host = urlsplit(url.strip()).hostname
+    except ValueError:
+        host = None
+    return _bounded(host) if host else None
+
+
+def _actor(ctx: _Ctx) -> Any:
+    from app.api.artifacts import _actor as route_actor
+
+    return route_actor(ctx.user, level=ctx.level)
+
+
+def _decision_title(ctx: _Ctx, decision_id: Any) -> str | None:
+    """A decision's title, through the service's own read (every reader of
+    the artifact may list decisions)."""
+    if not ctx.artifact or not isinstance(decision_id, str) or not decision_id.strip():
+        return None
+    try:
+        from src.artifacts.service import service
+
+        row = service().decisions.get_decision(
+            actor=_actor(ctx), artifact_id=str(ctx.artifact["id"]), decision_id=decision_id.strip()
+        )
+        title = row.get("title") if isinstance(row, dict) else None
+        return _bounded(str(title)) if title else None
+    except Exception:
+        logger.debug("action approval preview: decision lookup failed", exc_info=True)
+        return None
+
+
+def _webhook_url(ctx: _Ctx, webhook_id: Any) -> str | None:
+    """A webhook's address — only for someone who manages the artifact, the
+    same level the webhook routes require."""
+    if not ctx.artifact or not ctx.manages() or not isinstance(webhook_id, str) or not webhook_id.strip():
+        return None
+    try:
+        from src.artifacts.service import service
+
+        for hook in service().list_webhooks(str(ctx.artifact["id"])):
+            if str(hook.get("id")) == webhook_id.strip() and hook.get("url"):
+                return _bounded(str(hook["url"]))
+    except Exception:
+        logger.debug("action approval preview: webhook lookup failed", exc_info=True)
+    return None
 
 
 def _user_id(user: Any) -> str | None:
@@ -295,7 +364,7 @@ def _user_label(ctx: _Ctx, user_id: Any) -> str | None:
                     return _bounded(str(row["email"]))
         except Exception:
             logger.debug("action approval preview: user lookup failed", exc_info=True)
-    return f"user {_bounded(user_id.strip())}"
+    return "another account (its id is in Technical details)"
 
 
 def _version_suffix(ctx: _Ctx, name: str) -> None:
@@ -313,7 +382,11 @@ def _version_suffix(ctx: _Ctx, name: str) -> None:
 
 def _share(ctx: _Ctx) -> None:
     _resolve(ctx)
-    group = _group_label(ctx, ctx.get("group_id"))
+    raw_group = ctx.get("group_id")
+    group = _group_label(ctx, raw_group)
+    everyone = isinstance(raw_group, str) and raw_group.strip().lower() == "everyone"
+    if group and group.lower().startswith("everyone"):
+        everyone = True
     people = _list(ctx.get("users"))
     level = ctx.get("level")
     role = "Reader" if level is None else _pick(_ROLE, level)
@@ -322,16 +395,20 @@ def _share(ctx: _Ctx) -> None:
     ctx.target()
     who = []
     if group:
-        who.append("Everyone" if group.lower() == "everyone" else group)
+        who.append("everyone signed in" if everyone else group)
     if people:
         who.append(people[0] if len(people) == 1 else f"{len(people)} people")
     if who:
         ctx.text(" with " + " and ".join(who))
     if role:
         ctx.text(f" as {role}")
-    ctx.fact("Group", group)
+    ctx.fact("Group", "Everyone signed in" if everyone else group)
     ctx.fact("People", _names(people) if people else None)
     ctx.fact("Role", _pick(_ROLE_MEANING, role) if role else _raw(level))
+    if everyone:
+        ctx.warn("Everyone signed in will be able to open it.")
+    if not group and not people:
+        ctx.refuse("it names nobody to share with")
 
 
 def _unshare(ctx: _Ctx) -> None:
@@ -350,6 +427,7 @@ def _unshare(ctx: _Ctx) -> None:
         ctx.text(" with " + " and ".join(who))
     ctx.fact("Group", group)
     ctx.fact("People", _names(people) if people else None)
+    ctx.note("They lose this access right away; access they have through another group stays.")
 
 
 def _password(ctx: _Ctx) -> None:
@@ -357,17 +435,22 @@ def _password(ctx: _Ctx) -> None:
     clear = ctx.get("clear") is True
     has_password = ctx.get("password") is not None
     if clear:
+        ctx.headline = "Remove the link password"
         ctx.strong("remove the password")
         ctx.text(" from the public link of ")
-        ctx.target()
     else:
+        ctx.headline = "Set a link password"
         ctx.strong("set a password")
         ctx.text(" on the public link of ")
-        ctx.target()
+    ctx.target()
     if has_password:
         ctx.fact("Password", "Set (hidden here)")
     if clear and has_password:
-        ctx.warn("The call both sets and removes a password, so it will be refused.")
+        ctx.refuse("it both sets and removes a password")
+    elif not clear and not has_password:
+        ctx.refuse("it gives no password")
+    elif not clear and ctx.artifact and ctx.artifact.get("visibility") not in (None, "public"):
+        ctx.refuse("only a public link can have a password, and this artifact's link is not public")
 
 
 def _rotate_link(ctx: _Ctx) -> None:
@@ -384,7 +467,7 @@ def _trash(ctx: _Ctx) -> None:
     ctx.text(" ")
     ctx.target()
     ctx.strong(" to the trash")
-    ctx.note("It can be restored from the trash.")
+    ctx.note("Its link stops working until it is restored from the trash.")
 
 
 def _restore(ctx: _Ctx) -> None:
@@ -403,7 +486,7 @@ def _purge(ctx: _Ctx) -> None:
     ctx.text(" and every version of it")
     ctx.warn("This can't be undone.")
     if ctx.get("confirm") is not True:
-        ctx.warn("The call doesn't confirm the permanent delete, so it will be refused.")
+        ctx.refuse("it doesn't confirm the permanent delete")
 
 
 def _version_delete(ctx: _Ctx) -> None:
@@ -412,6 +495,7 @@ def _version_delete(ctx: _Ctx) -> None:
     ctx.strong(f"delete version {n}" if n is not None else "delete a version")
     ctx.text(" of ")
     ctx.target()
+    ctx.warn("This can't be undone.")
 
 
 def _pin_head(ctx: _Ctx) -> None:
@@ -430,6 +514,19 @@ def _pin_head(ctx: _Ctx) -> None:
         ctx.note(f"Its link will keep showing version {n} until it is unpinned.")
 
 
+_VISIBILITY = {"public": "Anyone with the link, without signing in", "instance": "Signed-in people only"}
+#: Reader-menu item keys, as the menu labels them.
+_READER_MENU = {
+    "copy_link": "Copy link",
+    "comment": "Comment",
+    "present": "Present",
+    "versions": "Versions",
+    "markdown": "Markdown export",
+    "chat": "Chat",
+    "copy_for_ai": "Copy for AI",
+    "about": "About",
+}
+
 _SETTINGS: list[tuple[str, str, Callable[[Any], str | None]]] = [
     ("title", "Title", _str),
     (
@@ -440,7 +537,7 @@ _SETTINGS: list[tuple[str, str, Callable[[Any], str | None]]] = [
     (
         "visibility",
         "Who can open it",
-        lambda v: _pick({"public": "Anyone with the link", "instance": "Signed-in people it's shared with"}, v),
+        lambda v: _pick(_VISIBILITY, v),
     ),
     (
         "instance_audience",
@@ -458,7 +555,11 @@ _SETTINGS: list[tuple[str, str, Callable[[Any], str | None]]] = [
     (
         "reader_menu_hidden",
         "Hidden reader-menu items",
-        lambda v: (_names(_list(v)) if _list(v) else "None (show everything)") if isinstance(v, list) else None,
+        lambda v: (
+            (_names([_READER_MENU.get(k, k) for k in _list(v)]) if _list(v) else "None (show everything)")
+            if isinstance(v, list)
+            else None
+        ),
     ),
     ("readership_enabled", "Record who opens it", _on_off),
     (
@@ -481,7 +582,7 @@ _SETTINGS: list[tuple[str, str, Callable[[Any], str | None]]] = [
         ),
     ),
     ("expiry_remind_editors", "Also remind Editors", _on_off),
-    ("expiry_reminder_agent_id", "Reminder digest goes to agent", lambda v: "None" if v == "none" else _str(v)),
+    ("expiry_reminder_agent_id", "Reminder summary goes to agent", lambda v: "None" if v == "none" else _str(v)),
     ("chat_enabled", "Chat on this artifact", _on_off),
     ("chat_agent", "Chat agent", lambda v: "None" if v == "none" else _str(v)),
     (
@@ -503,6 +604,8 @@ def _settings(ctx: _Ctx) -> None:
         ctx.fact(label, fmt(value) or _raw(value))
     if ctx.args.get("visibility") == "public":
         ctx.warn("Anyone with the link will be able to open it, without signing in.")
+    if ctx.args.get("instance_audience") == "everyone":
+        ctx.warn("Everyone signed in will be able to open it.")
 
 
 _DATA_MODE = {
@@ -532,8 +635,10 @@ def _data_settings(ctx: _Ctx) -> None:
     interval = _int(ctx.get("refresh_min_interval_s"))
     if interval is not None:
         ctx.fact("Minimum time between refreshes", _duration(interval))
-    ctx.fact("Queries on remote tables allowed", _yes_no(ctx.get("remote_allowed")))
-    ctx.fact("Public link may show a data snapshot", _yes_no(ctx.get("public_snapshot_allowed")))
+    ctx.fact("May query tables that aren't stored on this server", _yes_no(ctx.get("remote_allowed")))
+    ctx.fact("People on the public link see the data", _yes_no(ctx.get("public_snapshot_allowed")))
+    if ctx.args.get("public_snapshot_allowed") is True:
+        ctx.warn("People who open the public link without signing in will see this data.")
 
 
 def _refresh(ctx: _Ctx) -> None:
@@ -634,7 +739,8 @@ def _comment_delete(ctx: _Ctx) -> None:
         ctx.quoted(label)
     ctx.text(" on ")
     ctx.target()
-    ctx.warn("Its replies are deleted with it.")
+    ctx.text(" and its replies")
+    ctx.warn("This can't be undone.")
 
 
 def _comment_status(ctx: _Ctx) -> None:
@@ -661,7 +767,7 @@ def _comment_status(ctx: _Ctx) -> None:
 
 
 def _decision_fields(ctx: _Ctx) -> None:
-    ctx.fact("Decision", _str(ctx.get("title")))
+    ctx.fact("Title", _str(ctx.get("title")))
     ctx.fact("Statement", _str(ctx.get("statement")))
     ctx.fact("Rationale", _str(ctx.get("rationale")))
     outcome = ctx.get("outcome")
@@ -676,7 +782,9 @@ def _decision_fields(ctx: _Ctx) -> None:
     threads = _list(ctx.get("source_thread_ids"))
     if threads:
         ctx.fact("Based on comments", f"{len(threads)} comment" + ("s" if len(threads) != 1 else ""))
-    ctx.fact("Replaces decision", _str(ctx.get("supersedes_id")))
+    supersedes = ctx.get("supersedes_id")
+    if _str(supersedes):
+        ctx.fact("Replaces the decision", _decision_title(ctx, supersedes) or "an earlier decision")
 
 
 def _decision_add(ctx: _Ctx) -> None:
@@ -691,19 +799,25 @@ def _decision_add(ctx: _Ctx) -> None:
 
 def _decision_update(ctx: _Ctx) -> None:
     _resolve(ctx)
-    ctx.strong("edit a decision")
+    current = _decision_title(ctx, ctx.get("decision_id"))
+    ctx.strong("edit the decision")
+    if current:
+        ctx.text(" ")
+        ctx.quoted(current)
     ctx.text(" on ")
     ctx.target()
-    ctx.fact("Decision id", _str(ctx.get("decision_id")))
     _decision_fields(ctx)
 
 
 def _decision_delete(ctx: _Ctx) -> None:
     _resolve(ctx)
-    ctx.strong("delete a decision")
+    current = _decision_title(ctx, ctx.get("decision_id"))
+    ctx.strong("delete the decision")
+    if current:
+        ctx.text(" ")
+        ctx.quoted(current)
     ctx.text(" from ")
     ctx.target()
-    ctx.fact("Decision id", _str(ctx.get("decision_id")))
     ctx.note("A decision it replaced becomes current again.")
 
 
@@ -716,18 +830,64 @@ def _decision_suggest(ctx: _Ctx) -> None:
     ctx.note("The drafts are suggestions; nothing is recorded until someone accepts them.")
 
 
+def _access_request(ctx: _Ctx, request_id: Any) -> tuple[dict | None, dict | None, dict | None]:
+    """``(request, artifact, requester)`` when the session may decide it —
+    the decision route's own rule (the artifact's owner or an admin, a plain
+    person account) — else Nones."""
+    if not isinstance(request_id, str) or not request_id.strip() or not _user_id(ctx.user):
+        return None, None, None
+    try:
+        from src.artifacts import access_requests
+        from src.repositories import users_repo
+
+        row = access_requests._repo().get(request_id.strip())
+        if not row:
+            return None, None, None
+        artifact = access_requests._artifacts().get(row["artifact_id"])
+        if artifact is None or not access_requests._may_decide(artifact, ctx.user):
+            return None, None, None
+        return row, artifact, users_repo().get_by_id(row["requester_user_id"])
+    except Exception:
+        logger.debug("action approval preview: access request lookup failed", exc_info=True)
+        return None, None, None
+
+
 def _access_request_decide(ctx: _Ctx) -> None:
+    from app.chat import approval_preview as ap
+
     decision = ctx.get("decision")
-    ctx.strong(_pick({"approve": "approve", "decline": "decline"}, decision) or "answer")
-    ctx.text(" a request for access to an artifact")
-    ctx.fact("Request id", _str(ctx.get("request_id")))
+    row, artifact, requester = _access_request(ctx, ctx.get("request_id"))
+    if artifact:
+        ctx.artifact, ctx.readable = artifact, True
+        ctx.artifact_title = str(artifact["title"]) if artifact.get("title") else None
+        ctx.artifact_url = ap._reader_url(artifact)
+    who = None
+    if requester:
+        name, email = requester.get("name"), requester.get("email")
+        who = f"{name} ({email})" if name and email else (name or email)
+    if decision == "approve":
+        ctx.strong("give " + (str(who) if who else "the person who asked") + " Reader access")
+        ctx.text(" to ")
+    elif decision == "decline":
+        ctx.strong("decline " + (f"the request from {who}" if who else "a request"))
+        ctx.text(" for access to ")
+    else:
+        ctx.strong("answer a request")
+        ctx.text(" for access to ")
+    ctx.target()
+    if row:
+        ctx.fact("Their message", _str(row.get("message")))
+    if decision == "approve":
+        ctx.note("They can open and read it; nobody else's access changes.")
+    elif decision == "decline":
+        ctx.note("They are told the request was declined, without your name.")
 
 
 def _code_review(ctx: _Ctx) -> None:
     _resolve(ctx)
     rerun = ctx.get("rerun") is True
-    ctx.strong("run the security check again" if rerun else "read the security check")
-    ctx.text(" for the live data of ")
+    ctx.strong("check the live-data code again" if rerun else "read the live-data security check")
+    ctx.text(" of ")
     ctx.target()
     _version_suffix(ctx, "version")
 
@@ -754,19 +914,30 @@ def _watch_add(ctx: _Ctx) -> None:
 
 def _watch_remove(ctx: _Ctx) -> None:
     _resolve(ctx)
+    channel = None
+    watch_id = ctx.get("watch_id")
+    if ctx.artifact and isinstance(watch_id, str) and watch_id.strip():
+        try:
+            from src.artifacts.service import service
+
+            for w in service().list_watches(actor=_actor(ctx), artifact_id=str(ctx.artifact["id"])):
+                if str(w.get("id")) == watch_id.strip():
+                    channel = _str(w.get("channel_name") or w.get("channel"))
+        except Exception:
+            logger.debug("action approval preview: watch lookup failed", exc_info=True)
     ctx.strong("stop watching")
     ctx.text(" ")
     ctx.target()
-    ctx.fact("Watch id", _str(ctx.get("watch_id")))
+    if channel:
+        ctx.text(" through your channel ")
+        ctx.quoted(channel)
 
 
 def _channel_fields(ctx: _Ctx) -> None:
     kind = ctx.get("target_kind")
     url, agent = _str(ctx.get("url")), _str(ctx.get("agent"))
-    if kind == "url" or (kind is None and url):
-        ctx.fact("Sends changes to URL", url)
-    if kind == "agent" or (kind is None and agent):
-        ctx.fact("Hands changes to agent", agent)
+    ctx.fact("Sends changes to the address", url)
+    ctx.fact("Hands changes to the agent", agent)
     if kind is not None and kind not in ("url", "agent"):
         ctx.fact("Target", _raw(kind))
     ctx.fact("Instruction", _str(ctx.get("instruction")))
@@ -775,10 +946,12 @@ def _channel_fields(ctx: _Ctx) -> None:
         ctx.fact("Delivers to", _pick(_DELIVER_TO, deliver) or _raw(deliver))
     minutes = _int(ctx.get("digest_minutes"))
     if minutes is not None:
-        ctx.fact("Digest", f"Every {minutes} minute" + ("s" if minutes != 1 else ""))
+        ctx.fact("Collects changes for", f"{minutes} minute" + ("s" if minutes != 1 else "") + " before sending")
     active = ctx.get("active")
     if isinstance(active, bool):
         ctx.fact("Status", "Active" if active else "Paused")
+    if kind == "url" or (kind is None and url):
+        ctx.warn("Changes go to this outside address.")
 
 
 def _channel_add(ctx: _Ctx) -> None:
@@ -818,39 +991,66 @@ def _channel_test(ctx: _Ctx) -> None:
         ctx.quoted(channel)
 
 
+_WEBHOOK_EVENTS = {
+    "read": "someone opens it",
+    "version": "a new version is published",
+    "comment": "a comment is added or changed",
+    "expiry": "its expiry reminder is due",
+}
+#: What a webhook sends when the call names no events (the tool's default).
+_WEBHOOK_DEFAULT_EVENTS = ["read", "version", "comment"]
+
+
 def _webhook_add(ctx: _Ctx) -> None:
     _resolve(ctx)
-    ctx.strong("add a webhook")
-    ctx.text(" to ")
+    url = _str(ctx.get("url"))
+    host = _host(url)
+    ctx.strong("send updates")
+    ctx.text(" about ")
     ctx.target()
-    ctx.fact("URL", _str(ctx.get("url")))
-    _events(ctx)
-    ctx.note("Changes to the artifact will be sent to this URL.")
+    ctx.text(f" to {host}" if host else " to another service")
+    ctx.fact("Address", url)
+    raw = ctx.get("events")
+    events = _list(raw) if isinstance(raw, list) and _list(raw) else _WEBHOOK_DEFAULT_EVENTS
+    ctx.fact("Sends an update when", _names([_WEBHOOK_EVENTS.get(e, e) for e in events]))
+    ctx.warn(
+        "Details of each of these events, including who opened it, go to this outside address."
+        if "read" in events
+        else "Details of each of these events go to this outside address."
+    )
 
 
 def _webhook_remove(ctx: _Ctx) -> None:
     _resolve(ctx)
-    ctx.strong("remove a webhook")
-    ctx.text(" from ")
+    url = _webhook_url(ctx, ctx.get("webhook_id"))
+    ctx.strong("stop sending updates")
+    ctx.text(" about ")
     ctx.target()
-    ctx.fact("Webhook id", _str(ctx.get("webhook_id")))
+    host = _host(url)
+    ctx.text(f" to {host}" if host else " to one of its outside addresses")
+    ctx.fact("Address", url)
 
 
 def _webhook_test(ctx: _Ctx) -> None:
     _resolve(ctx)
-    ctx.strong("send a test delivery")
-    ctx.text(" to a webhook of ")
+    url = _webhook_url(ctx, ctx.get("webhook_id"))
+    host = _host(url)
+    ctx.strong("send a test update")
+    ctx.text(" about ")
     ctx.target()
-    ctx.fact("Webhook id", _str(ctx.get("webhook_id")))
+    ctx.text(f" to {host}" if host else " to one of its outside addresses")
+    ctx.fact("Address", url)
 
 
 def _webhook_test_url(ctx: _Ctx) -> None:
     _resolve(ctx)
-    ctx.strong("send a test delivery")
-    ctx.text(" for ")
+    url = _str(ctx.get("url"))
+    host = _host(url)
+    ctx.strong("send a test update")
+    ctx.text(" about ")
     ctx.target()
-    ctx.text(" to a URL")
-    ctx.fact("URL", _str(ctx.get("url")))
+    ctx.text(f" to {host}" if host else " to an outside address")
+    ctx.fact("Address", url)
 
 
 def _create(ctx: _Ctx) -> None:
@@ -860,11 +1060,18 @@ def _create(ctx: _Ctx) -> None:
         ctx.text(" ")
         ctx.quoted(title)
     visibility = ctx.get("visibility")
+    if visibility is None:
+        try:
+            from app.instance_config import artifacts_config
+
+            visibility = artifacts_config().get("default_visibility") or "instance"
+        except Exception:
+            logger.debug("action approval preview: artifacts config unavailable", exc_info=True)
+            visibility = "instance"
     if visibility is not None:
         ctx.fact(
             "Who can open it",
-            _pick({"public": "Anyone with the link", "instance": "Signed-in people it's shared with"}, visibility)
-            or _raw(visibility),
+            _pick(_VISIBILITY, visibility) or _raw(visibility),
         )
     ctx.fact("Design system", _str(ctx.get("design_system")))
     ctx.fact("Document type", _str(ctx.get("content_system")))
@@ -895,8 +1102,12 @@ def _create(ctx: _Ctx) -> None:
             "truncated": cut,
             "total_chars": len(body),
         }
-    if isinstance(source, str) and source and fmt == "html":
-        ctx.fact("Markdown source", "Kept alongside the page")
+    if isinstance(markdown, str) and markdown and isinstance(html, str) and html:
+        ctx.refuse("it sends the document both as HTML and as Markdown")
+    elif body is None:
+        ctx.refuse("it has no document to publish")
+    if isinstance(source, str) and source:
+        ctx.fact("Markdown source", "Kept alongside the page" if fmt == "html" else "Also sent")
     if visibility == "public":
         ctx.warn("Anyone with the link will be able to open it, without signing in.")
 
@@ -933,10 +1144,10 @@ def _admin_audience(ctx: _Ctx) -> None:
     if clear:
         ctx.strong("clear the groups")
     elif isinstance(groups, list):
-        ctx.strong("set the groups")
+        ctx.strong("choose the groups")
     else:
         ctx.strong("read the groups")
-    ctx.text(" a service account may serve artifact live data to")
+    ctx.text(" a service account may show live artifact data to")
     ctx.fact("Service account", account)
     if isinstance(groups, list) and not clear:
         labels = [g for g in (_group_label(ctx, x) for x in groups) if g]
@@ -1012,11 +1223,11 @@ def _design_version_add(ctx: _Ctx) -> None:
 ACTIONS: dict[str, tuple[str, Callable[[_Ctx], None]]] = {
     "artifact_share": ("Share an artifact", _share),
     "artifact_unshare": ("Stop sharing an artifact", _unshare),
-    "artifact_password": ("Change the link password", _password),
+    "artifact_password": ("Set a link password", _password),
     "artifact_rotate_link": ("Replace the share link", _rotate_link),
     "artifact_trash": ("Move an artifact to the trash", _trash),
     "artifact_restore": ("Restore an artifact", _restore),
-    "artifact_purge": ("Delete an artifact permanently", _purge),
+    "artifact_purge": ("Permanently delete an artifact", _purge),
     "artifact_version_delete": ("Delete a version", _version_delete),
     "artifact_pin_head": ("Choose the version readers see", _pin_head),
     "artifact_settings": ("Change artifact settings", _settings),
@@ -1035,22 +1246,22 @@ ACTIONS: dict[str, tuple[str, Callable[[_Ctx], None]]] = {
     "artifact_decision_update": ("Edit a decision", _decision_update),
     "artifact_decision_delete": ("Delete a decision", _decision_delete),
     "artifact_decision_suggest": ("Draft decisions", _decision_suggest),
-    "artifact_access_request_decide": ("Answer an access request", _access_request_decide),
-    "artifact_code_review": ("Security check for live data", _code_review),
+    "artifact_access_request_decide": ("Answer a request for access", _access_request_decide),
+    "artifact_code_review": ("Check live-data code for risks", _code_review),
     "artifact_watch_add": ("Watch an artifact", _watch_add),
     "artifact_watch_remove": ("Stop watching an artifact", _watch_remove),
     "artifact_watch_channel_add": ("Create a watch channel", _channel_add),
     "artifact_watch_channel_update": ("Change a watch channel", _channel_update),
     "artifact_watch_channel_remove": ("Delete a watch channel", _channel_remove),
     "artifact_watch_channel_test": ("Test a watch channel", _channel_test),
-    "artifact_webhook_add": ("Add a webhook", _webhook_add),
-    "artifact_webhook_remove": ("Remove a webhook", _webhook_remove),
-    "artifact_webhook_test": ("Test a webhook", _webhook_test),
-    "artifact_webhook_test_url": ("Test a webhook URL", _webhook_test_url),
+    "artifact_webhook_add": ("Send updates to another service", _webhook_add),
+    "artifact_webhook_remove": ("Stop sending updates to a service", _webhook_remove),
+    "artifact_webhook_test": ("Send a test update", _webhook_test),
+    "artifact_webhook_test_url": ("Send a test update", _webhook_test_url),
     "artifact_create": ("Publish a new artifact", _create),
     "admin_artifacts_transfer": ("Transfer an artifact", _admin_transfer),
-    "admin_artifacts_code_review": ("Approve live data", _admin_code_review),
-    "admin_artifacts_audience": ("Live-data audience of a service account", _admin_audience),
+    "admin_artifacts_code_review": ("Approve live data that failed its check", _admin_code_review),
+    "admin_artifacts_audience": ("Choose who a service account shows data to", _admin_audience),
     "admin_artifacts_gc": ("Clean up artifacts", _admin_gc),
     "content_system_import_examples": ("Install example document types", _content_examples),
     "design_system_import_examples": ("Install starter design systems", _design_examples),
@@ -1076,6 +1287,8 @@ def build_action_preview(name: str, arguments: dict | None, user: Any) -> dict |
     ctx = _Ctx(name, args, user)
     describe(ctx)
     ctx.text(".")
+    if ctx.headline:
+        headline = ctx.headline
     secret = SECRET_ARGUMENTS.get(name, frozenset())
     extra = [
         {"label": f"Also sets {key}", "value": _raw(args[key])}
@@ -1092,6 +1305,7 @@ def build_action_preview(name: str, arguments: dict | None, user: Any) -> dict |
         "sentence": ctx.parts,
         "facts": ctx.facts + extra,
         "warnings": ctx.warnings,
+        "refusals": ctx.refusals,
         "notes": ctx.notes,
         "body": ctx.body["text"] if ctx.body else None,
         "body_format": ctx.body["format"] if ctx.body else None,
@@ -1100,28 +1314,51 @@ def build_action_preview(name: str, arguments: dict | None, user: Any) -> dict |
     }
 
 
+def _masked_args(args: dict, secret: frozenset[str]) -> dict:
+    """A COPY of ``args`` with each secret blanked — never mutated in place:
+    a provider may still hold the same dict."""
+    return {k: (MASKED if k in secret and v is not None else v) for k, v in args.items()}
+
+
+#: The native runner's MCP approval command: ``<tool>(<json arguments>)``.
+_CALL_SHAPE = re.compile(r"\A(?P<name>[\w.\-]+)\((?P<args>.*)\)\Z", re.DOTALL)
+
+
+def _masked_command(command: str, secret: frozenset[str]) -> str:
+    """The visible ``command`` with each secret blanked. Two shapes reach
+    here: the engine's bare JSON and the native runner's ``name(<json>)``.
+    Anything that cannot be parsed keeps only the tool name — better a thin
+    disclosure than a password on screen."""
+    match = _CALL_SHAPE.match(command.strip())
+    prefix, body = (match.group("name"), match.group("args")) if match else (None, command)
+    try:
+        parsed = json.loads(body)
+    except ValueError:
+        parsed = None
+    if not isinstance(parsed, dict):
+        return f"{prefix}(arguments hidden: they include a secret)" if prefix else ""
+    text = json.dumps(_masked_args(parsed, secret), ensure_ascii=False, indent=None if prefix else 2)
+    return f"{prefix}({text})" if prefix else text
+
+
 def mask_secret_arguments(frame: dict, name: str | None) -> None:
-    """Blank a secret argument's value in the frame's visible ``command``
-    (the engine provider's JSON). A command that is not JSON is replaced
-    whole — better an empty disclosure than a password on screen."""
+    """Blank a secret argument (a link password) wherever a frame carries
+    the call's arguments: an ``approval_request``'s visible ``command`` and
+    raw ``arguments``, a ``tool_call``'s ``args``. Run on every frame before
+    the fan-out, so the web card, the tool row, the pending-approval replay,
+    the persisted message parts, AG-UI and the Slack nudge never see it."""
     secret = SECRET_ARGUMENTS.get(name or "")
     if not secret:
         return
     command = frame.get("command")
-    if not isinstance(command, str) or not command.strip():
-        return
-    try:
-        parsed = json.loads(command)
-    except ValueError:
-        frame["command"] = ""
-        return
-    if not isinstance(parsed, dict):
-        frame["command"] = ""
-        return
-    for key in secret:
-        if parsed.get(key) is not None:
-            parsed[key] = MASKED
-    frame["command"] = json.dumps(parsed)
+    if isinstance(command, str) and command.strip():
+        frame["command"] = _masked_command(command, secret)
+    for key in ("args", "arguments"):
+        value = frame.get(key)
+        if isinstance(value, dict):
+            frame[key] = _masked_args(value, secret)
+        elif isinstance(value, str) and value.strip():
+            frame[key] = _masked_command(value, secret)
 
 
 __all__ = [
