@@ -305,7 +305,7 @@ SWITCHES: tuple[Switch, ...] = (
             "text reaches the agent in a following message. The original is never changed and a "
             "document whose markup is over the size limit is refused, not converted. Requires a "
             "Postgres-backed instance and LibreOffice in the image. Off: an unreadable upload gets "
-            "the plain advice to export it as a PDF."
+            "the plain note that the document could not be read."
         ),
     ),
     Switch(

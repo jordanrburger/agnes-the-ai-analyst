@@ -91,6 +91,7 @@ from src.ingest.spreadsheet import (
     is_legacy_xls,
     open_xlsx,
 )
+from src.repository_errors import RequiresPostgresBackend
 from src.sql_ident import quote_ident
 
 logger = logging.getLogger(__name__)
@@ -707,10 +708,16 @@ async def chat_upload(
         if recorded and superseded:
             with contextlib.suppress(OSError):
                 remove_upload_storage(email, superseded)
-            with contextlib.suppress(Exception):
+            try:
                 from src.repositories import chat_upload_conversions_repo
 
                 chat_upload_conversions_repo().delete(str(superseded["id"]))
+            except RequiresPostgresBackend:
+                pass
+            except Exception:
+                logger.warning(
+                    "chat upload: could not delete the conversion record of a superseded upload", exc_info=True
+                )
 
         # --- optional table registration ------------------------------------
         resolved_table_name: str | None = None
