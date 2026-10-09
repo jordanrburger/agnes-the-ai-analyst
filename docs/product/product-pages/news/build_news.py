@@ -329,7 +329,7 @@ def build_html(doc: dict, entries: list[dict], links: dict) -> str:
 
     def both(key: str, tag: str = "span") -> str:
         return "".join(
-            f'<{tag} data-l="{lang}"{" hidden" if lang == "cs" else ""}>{esc(T[lang][key])}</{tag}>'
+            f"<{tag} data-l={lang}{' hidden' if lang == 'cs' else ''}>{esc(T[lang][key])}</{tag}>"
             for lang in ("en", "cs")
         )
 

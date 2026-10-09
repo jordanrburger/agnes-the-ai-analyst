@@ -567,7 +567,8 @@ def mermaid_source(d: dict) -> str:
         out.append(f"    {ids[n]}{shape[0]}{label}{shape[1]}")
     for a, b, label in d["edges"]:
         if label:
-            out.append(f'    {ids[a]} -->|"{mm_text(label)}"| {ids[b]}')
+            quoted = '"' + mm_text(label) + '"'
+            out.append(f"    {ids[a]} -->|{quoted}| {ids[b]}")
         else:
             out.append(f"    {ids[a]} --> {ids[b]}")
     agnes = [ids[n] for n in d["nodes"] if short_name(n) == "agnes"]
