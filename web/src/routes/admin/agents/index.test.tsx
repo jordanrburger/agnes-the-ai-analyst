@@ -161,6 +161,11 @@ function mount(overrides: Record<string, Handler> = {}, entry: string = PAGE) {
 }
 
 describe('AdminAgentsPage', () => {
+  it('opens the agent drawer for a #agent-<id> deep link', async () => {
+    mount({}, `${PAGE}#agent-${ACTIVE_AGENT.id}`)
+    expect(await screen.findByRole('dialog', { name: ACTIVE_AGENT.name })).toBeInTheDocument()
+  })
+
   it('renders one row per agent with owner, reach, sharing and tokens', async () => {
     mount()
     await screen.findByText('Revenue helper')
