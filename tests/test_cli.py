@@ -1,6 +1,8 @@
 """Tests for CLI commands."""
 
 import json
+import re
+
 import pytest
 from unittest.mock import patch, MagicMock
 
@@ -39,9 +41,9 @@ class TestCLIHelp:
         ],
     )
     def test_help_renders_through_the_main_app(self, argv, expected):
-        result = runner.invoke(app, [*argv, "--help"])
+        result = runner.invoke(app, [*argv, "--help"], env={"COLUMNS": "200"})
         assert result.exit_code == 0
-        assert expected in result.output
+        assert expected in re.sub(r"\x1b\[[0-9;]*m", "", result.output)
 
 
 class TestCLIVersion:
