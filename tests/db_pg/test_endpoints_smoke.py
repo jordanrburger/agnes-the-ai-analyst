@@ -4715,9 +4715,6 @@ KNOWN_UNTESTED = {
     # appear, which is a real open problem and not something a smoke assert
     # on the status code would have caught either.
     "GET /library/{slug}/facts",
-    # Authoring studio + suggestion queue — covered by
-    # dedicated suites (tests/test_authoring_suggestions_api.py, tests/test_web_studio.py);
-    # web-form / admin-moderation flows, not part of the parameter-free smoke sweep.
     "GET /admin/studio",
     "GET /admin/studio/suggestions",
     "GET /admin/studio/{domain}",
@@ -6065,14 +6062,6 @@ KNOWN_UNTESTED = {
     # asserted directly by tests/test_admin_extraction.py and
     # tests/db_pg/test_extraction_api_pg.py; not duplicated in this sweep.
     "GET /api/admin/sharepoint/connections/{connection_id}/extraction/breakdown",
-    # Corporate-memory detection observability (issue #1971 Part 3/4) — same
-    # shape as the extraction-observability trio above: read-only run
-    # history backed by a PG-only table (`memory_detection_runs`), so its
-    # per-backend behaviour IS the point and is asserted directly (200 +
-    # shape on PG, typed 501 on DuckDB, 403 for a non-admin) by
-    # tests/test_memory_detection_runs_api.py (DuckDB) and
-    # tests/db_pg/test_memory_detection_runs_api_pg.py (PG); not duplicated
-    # in this generic smoke sweep.
     "GET /api/memory/admin/detection-runs",
     # The config read-out touches no run rows at all (it reads instance
     # config + the switch registry + the connection's own scopes), so it

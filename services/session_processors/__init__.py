@@ -39,9 +39,6 @@ def _build_registry() -> dict[str, SessionProcessor]:
         registry["facets"] = build_facets_processor()
         _built_for["facets"] = fingerprint
     except Exception:  # noqa: BLE001 - see _CONFIG_DEPENDENT_PROCESSORS
-        # Off by default, and needs an LLM. A missing processor surfaces as a
-        # clean "unknown processor" 400 from the admin endpoint rather than a
-        # 500 at import time.
         pass
     return registry
 

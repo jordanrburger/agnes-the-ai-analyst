@@ -289,8 +289,6 @@ class TestSessionParsing:
 
         turns = parse_session(SESSIONS_DIR / "correction_churn_metric.jsonl")
         assert len(turns) == 4
-        # The fixtures carry the shape production writes — role and content
-        # live under ``message``, never at the top level.
         assert turns[0]["message"]["role"] == "assistant"
         assert turns[1]["message"]["role"] == "user"
         assert "wrong" in turns[1]["message"]["content"].lower()

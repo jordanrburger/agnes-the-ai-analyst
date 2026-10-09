@@ -3,12 +3,6 @@ import string
 from collections import Counter
 from difflib import SequenceMatcher
 
-# TCRD-233: deterministic dedup guard, run at propose time before a new item
-# is accepted. difflib.SequenceMatcher.ratio() and token-Jaccard >= this
-# threshold are both treated as "the same fact, reworded" — either signal is
-# sufficient. When in doubt this module always says "not a duplicate" — a
-# false positive silently discards a real finding, which is worse than a
-# duplicate landing in the human triage queue.
 DEDUP_NEAR_DUPLICATE_THRESHOLD = 0.9
 
 # difflib.SequenceMatcher.ratio() is noisy on very short strings — skip the

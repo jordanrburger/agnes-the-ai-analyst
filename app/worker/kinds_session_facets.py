@@ -177,14 +177,6 @@ def _is_transient(exc: BaseException) -> bool:
     return isinstance(getattr(exc, "__cause__", None), _TRANSIENT_LLM_ERRORS)
 
 
-#: Wall-clock budget for one tick. The LIGHT lane lease is 300s and the
-#: worker heartbeats, so overrunning is survivable rather than fatal — but
-#: this module makes one blocking network call per conversation and the
-#: per-run cap can be 500 of them. Two prior incidents in this codebase come
-#: from exactly that shape (see the budget notes in
-#: ``services/session_pipeline/runner.py``), so the tick stops on
-#: time and the watermark simply does not advance. The next tick re-fetches
-#: the same page, finds the completed ones cached, and finishes the rest.
 TICK_BUDGET_SECONDS = 240
 
 #: Below this many remaining seconds, a conversation is not even started —

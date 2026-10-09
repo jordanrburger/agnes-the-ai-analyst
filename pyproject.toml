@@ -45,8 +45,6 @@ dependencies = [
     # Data processing
     "pyarrow>=12.0.0",
     "numpy>=1.24.0",
-    # LLM provider SDKs — core (not dev). Promoted from [dev] in #176 to fix
-    # ModuleNotFoundError boot loops on default Compose deploys.
     "anthropic[vertex]>=0.30.0",
     "openai>=1.30.0",
     # CommonMark markdown renderer. Already pulled in transitively via `rich`

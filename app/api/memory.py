@@ -580,18 +580,6 @@ async def create_knowledge(
     _validate_domain_slug(request.domain_slug, conn)
     repo = knowledge_repo()
 
-    # De-duplicate on write (reported from a live instance): this
-    # endpoint used to insert a brand-new row on every call, with no check
-    # against what's already in the catalog — unlike the other two
-    # corporate-memory ingestion paths, which both reject an
-    # exact-or-near-duplicate before creating a new item:
-    # services/corporate_memory/collector.py's CLAUDE.local.md refresh
-    # (TCRD-233's ``_find_duplicate_in_category``) and
-    # services/session_processors/verification.py's transcript detector
-    # (``find_duplicate_target``). A human re-submitting the same note (or a
-    # paraphrase of one already on file through this admin-seed / manual
-    # entrypoint) silently grew the catalog instead of landing on the
-    # existing item — reported as "corporate memory is full of duplicates".
     from services.corporate_memory.collector import _find_duplicate_or_contradictions
 
     existing_in_category = repo.list_items(
@@ -632,14 +620,6 @@ async def create_knowledge(
     except Exception:
         pass  # tagging is non-critical — never block item creation
 
-    # #1573: this endpoint used to hardcode status="pending" regardless of
-    # corporate_memory.approval_mode — the one config knob that DID have a
-    # reader (services/corporate_memory/collector.py) simply wasn't
-    # consulted here, so a human asserting a known fact got the same
-    # mandatory-review treatment as an unverified LLM extraction even on an
-    # instance explicitly configured for auto_publish. Route through the
-    # same resolver the collector uses so the two ingestion paths can't
-    # drift (services/corporate_memory/governance.py).
     from app.instance_config import get_corporate_memory_config
     from services.corporate_memory.governance import resolve_initial_status
 
@@ -1450,8 +1430,6 @@ async def admin_resolve_duplicate_candidate(
     }
 
 
-# ---- Detection run logs (issue #1971 Part 3) ----
-#
 # Registered BEFORE the `/admin/{item_id}` catch-all below — Starlette
 # matches routes in registration order, so a literal path segment must be
 # declared first or it would bind to `{item_id}` instead.

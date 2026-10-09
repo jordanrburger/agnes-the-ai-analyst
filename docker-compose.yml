@@ -561,14 +561,6 @@ services:
       - full
     restart: unless-stopped
 
-  # NOTE: corporate-memory + session-collector previously ran here as
-  # tight `restart: unless-stopped` boot loops behind `profiles: [full]`.
-  # As of #176 the scheduler container drives both through admin HTTP
-  # endpoints. The app remains
-  # the sole writer to system.duckdb. Operators previously running
-  # COMPOSE_PROFILES=full need to drop those service stanzas from any
-  # custom Compose overrides.
-
   # TLS reverse proxy. Corporate-CA certs mounted from /data/state/certs
   # (managed by scripts/ops/agnes-tls-rotate.sh on the VM). For local
   # development without certs, run without --profile tls and hit :8000

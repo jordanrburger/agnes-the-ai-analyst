@@ -155,7 +155,6 @@ class TestFindDuplicateCandidatesByEntities:
         conn = _fresh_db(tmp_path, monkeypatch)
         repo = KnowledgeRepository(conn)
         self._seed(repo, "kv_old", ["A", "B", "C"])
-        # 1 shared entity → below the overlap of 2 → no match
         cands = repo.find_duplicate_candidates_by_entities(
             new_item_id="kv_new", entities=["A", "X", "Y"],
             domain="finance", min_overlap=2,

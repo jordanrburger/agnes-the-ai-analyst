@@ -130,16 +130,6 @@ class _OverlayWriteLock:
 
 _overlay_write_lock = _OverlayWriteLock()
 
-# Per-processor advisory locks for /api/admin/run-session-processor.
-# Two trigger paths exist for the same processor (scheduler tick + manual
-# admin POST). Without serialization, overlapping runs would re-process the
-# same /data/user_sessions/* set, double-call the LLM, and pile up duplicate
-# `verification_evidence` rows — the dedup short-circuit in
-# VerificationProcessor only catches the create+contradiction branches, not
-# create_evidence (per ADR Decision 3, which expects evidence to accumulate
-# per distinct verification event). Lock is non-blocking → second caller
-# gets 409 Conflict so the operator sees what happened instead of stacking
-# behind a long-running tick.
 _processor_run_locks: dict[str, threading.Lock] = {}
 _processor_run_locks_mutex = threading.Lock()
 
@@ -2653,7 +2643,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     # the `reset_cache()` every save triggers.
     "instance": "live",  # get_experience()/get_instance_brand()/get_instance_favicon()/get_home_route() are thin get_value() wrappers, called per render
     "theme": "live",  # get_theme_css_overrides() re-reads per render
-    "ai": "live",  # every consumer (app/api/memory.py, src/knowledge_digests.py) calls load_instance_config().get("ai") fresh per invocation; no LLM client is cached at boot
+    "ai": "live",
     "materialize": "live",  # connectors/bigquery/extractor.py::_get_lock_ttl_seconds() re-reads get_value("materialize", "lock_ttl_seconds") on every lock acquire/sweep, not just at import
     "marketplace": "live",
     "connectors": "live",  # GET /api/connectors/params reads the overlay fresh per request (its own docstring: "editable at runtime")
@@ -14494,10 +14484,6 @@ def configure_instance(
         elif request.data_source == "bigquery":
             overlay["data_source"]["bigquery"] = _configured_bigquery_block(request)
 
-        # Seed an ai: block on first-time setup so LLM-driven services
-        # can boot without manual YAML editing. Only inserts when the overlay has no ai: yet AND an
-        # appropriate env var is present — never overwrites operator config,
-        # never writes a placeholder block (#176).
         if "ai" not in overlay:
             anthropic_key = os.environ.get("ANTHROPIC_API_KEY", "").strip()
             llm_key = os.environ.get("LLM_API_KEY", "").strip()
@@ -15043,10 +15029,6 @@ def run_session_collector(
     try:
         rc, stats = collector.run(dry_run=False, verbose=False)
     except Exception as e:
-        # Capture any unhandled error so audit_log +
-        # /admin/scheduler-runs reflect the failure. Re-raised below
-        # after audit. Filesystem permission, OSError on /home walking,
-        # etc. are realistic failure modes worth surfacing.
         job_error = e
 
     audit_params: dict = {"rc": rc, **stats}
@@ -15369,9 +15351,6 @@ def run_knowledge_digests(
     try:
         summary = run_digest_pass()
     except Exception as e:
-        # Mirror run_knowledge_packaging: capture any
-        # unhandled error so audit_log + /admin/scheduler-runs reflect the
-        # failure. Re-raised below after audit.
         job_error = e
 
     audit_params: dict = {
@@ -15518,12 +15497,6 @@ def run_jira_sla_poll(
         )
         return {"status": "skipped", "reason": "jira_not_configured", "detail": str(e)}
     except Exception as e:
-        # Capture any other unhandled error so
-        # audit_log + /admin/scheduler-runs reflect the failure. Re-raised
-        # below after the audit row is written. Without this branch, a
-        # network timeout / DuckDB lock / JSON-parse failure here would
-        # 500 silently — operator wouldn't see the failure in the
-        # scheduler-runs surface.
         job_error = e
 
     audit_params: dict = {
@@ -15595,11 +15568,6 @@ def run_jira_consistency_check(
             dry_run=False,
         )
     except Exception as e:
-        # Capture any unhandled error so
-        # audit_log + /admin/scheduler-runs reflect the failure. Re-raised
-        # below after the audit row is written. Without this branch a Jira
-        # API outage or DuckDB lock during the parquet compare would 500
-        # silently — operator wouldn't see the failure in scheduler-runs.
         job_error = e
 
     audit_params: dict = {
