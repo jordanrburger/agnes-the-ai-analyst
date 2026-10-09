@@ -44,6 +44,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import contextlib
+import dataclasses
 import hashlib
 import json
 import logging
@@ -56,6 +57,7 @@ from typing import Any, Literal
 
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from fastapi.responses import HTMLResponse, PlainTextResponse
 from pydantic import BaseModel, Field, field_validator
 
 from app.agent_run_access import (
@@ -73,7 +75,7 @@ from app.api.chat_session_files import (
     _download_media_type,
     _validate_rel_path,
     download_file_for_chat,
-    list_files_for_chat,
+    file_exists_for_chat,
 )
 from app.auth.access import (
     can_access,
@@ -81,8 +83,17 @@ from app.auth.access import (
     require_agent_profiles_enabled,
     require_wallet_spending_enabled,
 )
-from app.auth.dependencies import _get_db, get_current_user, require_human_credential, require_session_token
-from app.auth.pat_resolver import agent_id_from_request
+from app.auth.dependencies import (
+    _get_db,
+    get_current_user,
+    refuse_driving_another_session,
+    require_human_credential,
+    require_session_token,
+)
+from app.auth.agent_file_link import file_link_expired, mint_file_link_token, verify_file_link_token
+from app.auth.pat_resolver import agent_id_from_request, session_revoked
+from app.auth.session_binding import request_chat_session_id
+from app.auth.public_url import shareable_origin
 from app.auth.session_principal import PRINCIPAL_TYPES
 from app.chat import agent_jobs, agent_outcome
 from app.chat.agent_run_close import close_run_with_outcome_fallback, measured_cost_usd, reconcile_run_with_job
@@ -91,7 +102,11 @@ from app.chat.agent_usage import agent_config_hash, usage_for_session
 from app.chat.conversation_link import ConversationLinks, viewer_email
 from app.chat.headless import run_one_shot
 from app.chat.manager import ConcurrencyCapHit, get_current_chat_manager
+from app.chat.session_files import OUTPUTS_PREFIX
+from app.chat.session_files import list_session_files as list_session_files_for_chat
 from app.chat.structured_output import EvaluatorUnavailable, schema_directive, validate_async
+from app.chat.toolset_snapshot import snapshot_for_chat
+from app.chat.types import validate_chat_session_id
 from app.cursor import check_limit, decode_id_cursor, encode_id_cursor, raise_invalid_cursor
 from app.file_response import DisconnectAwareFileResponse
 from app.logging_config import request_id_var
@@ -106,16 +121,18 @@ from src.agent_runs import (
     TRIGGER_KINDS,
     asks_owner,
     cleared_by,
+    end_reason,
     completion_verified,
     failure_attention_reason,
     fix_for,
     needs_attention,
+    public_end_detail,
     summarize_answer,
     unattended_denial_outcome,
     unattended_denied_tool,
 )
 from src.audit_helpers import log_safe
-from src.agent_tool_preflight import tools_unavailable_to_caller
+from src.agent_tool_preflight import SNAPSHOT_KEYS, ToolsetOut, resolve_agent_toolset
 from src.repositories import (
     RequiresPostgresBackend,
     agent_runs_repo,
@@ -126,6 +143,7 @@ from src.repositories import (
     jobs_repo,
     llm_usage_repo,
     use_pg,
+    users_repo,
     wallet_repo,
 )
 from src.repositories.agent_job_protocol_pg import UNKNOWN_OUTCOME_ERROR
@@ -427,21 +445,6 @@ def _job_session_id(job: dict) -> str | None:
     return None
 
 
-def _job_chat_sandbox_id(request: Request, chat_id: str) -> str | None:
-    """``sandbox_id`` of the chat session a job's run wrote to, or ``None``
-    when there is no session row yet (a race with session creation) or it
-    has not minted a sandbox yet. Ownership of the session is already
-    established by resolving ``chat_id`` off an owned job (see
-    ``_owned_job_or_404`` / ``_job_session_id``) — this is a plain lookup,
-    the same one ``_owned_session_and_row_or_404`` does for the web route.
-    """
-    repo = getattr(request.app.state, "chat_repo", None)
-    if repo is None:
-        return None
-    session = repo.get_session(chat_id)
-    return getattr(session, "sandbox_id", None) if session is not None else None
-
-
 def _serialize_error(raw_error: str | None) -> Any:
     """`jobs.error` is a plain string for every kind (see
     `src/repositories/jobs.py::fail`) — for `agent_response` specifically, a
@@ -489,6 +492,7 @@ def _serialize_job(job: dict) -> dict:
         "status": _PUBLIC_STATUS_MAP.get(job["status"], job["status"]),
         "result": result,
         "error": _serialize_error(job.get("error")),
+        "session_id": _job_session_id(job),
         "created_at": _iso(job.get("created_at")),
         "finished_at": _iso(job.get("finished_at")),
     }
@@ -1080,9 +1084,10 @@ async def _create_agent_response_impl(
                     }
                     if response_format is not None:
                         result_body["parsed"] = parsed
-                    unavailable = tools_unavailable_to_caller(agent, user["id"])
-                    if unavailable:
-                        result_body["tools_unavailable"] = unavailable
+                    result_body.update(
+                        await asyncio.to_thread(snapshot_for_chat, run_result["chat_id"], agent, user["id"], "api")
+                        or {}
+                    )
 
                 # A SYNC turn that finished here is never seen by the worker, so
                 # this is the only place its run can be closed. A 422 closes the
@@ -1228,8 +1233,7 @@ def _durable_sync_response(
         }
         if response_format is not None:
             body["parsed"] = result.get("parsed")
-        if result.get("tools_unavailable"):
-            body["tools_unavailable"] = result["tools_unavailable"]
+        body.update({key: result[key] for key in SNAPSHOT_KEYS if key in result})
         return 200, body
     error = str(job.get("error") or "")
     cancelled = agent_outcome.parse_cancelled_error(error)
@@ -1374,6 +1378,62 @@ async def get_agent_usage(
     }
 
 
+@dataclasses.dataclass(frozen=True)
+class AgentToolsInspection:
+    agent: dict[str, Any]
+    person_id: str
+    viewer: Literal["owner", "person"]
+    authority: Any = None
+
+
+def require_agent_self_inspection_principal(
+    slug: str,
+    request: Request,
+    user: dict = Depends(get_current_user),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+) -> AgentToolsInspection:
+    from app.api.mcp_policy import caller_authority
+    from app.auth.session_principal import AgentPrincipal
+
+    if isinstance(user, AgentPrincipal):
+        agent = agents_repo().get_by_id(user.agent_id)
+        if agent is None or agent.get("deleted_at") is not None:
+            raise HTTPException(status_code=404, detail={"code": "agent_not_found"})
+        if slug not in (user.agent_id, agent.get("slug")):
+            raise HTTPException(status_code=403, detail={"code": "agent_self_only"})
+        person_id = str(user.caller_user_id or user.owner_user_id)
+        viewer = "owner" if person_id == str(agent.get("owner_user_id")) else "person"
+        return AgentToolsInspection(agent=agent, person_id=person_id, viewer=viewer, authority=caller_authority(user))
+    principal = require_agent_runtime_principal(slug, request, user, conn)
+    viewer = "owner" if str(user["id"]) == str(principal.agent.get("owner_user_id")) else "person"
+    return AgentToolsInspection(agent=principal.agent, person_id=str(user["id"]), viewer=viewer)
+
+
+@router.get("/agents/{slug}/tools", response_model=ToolsetOut)
+def get_agent_tools(
+    slug: str,
+    surface: Literal["interactive", "api"] = "interactive",
+    inspection: AgentToolsInspection = Depends(require_agent_self_inspection_principal),
+) -> ToolsetOut:
+    """The passthrough tools this agent has for YOU, each with a reason when one is missing.
+
+    Evaluated for the caller's own identity the way a run starts, without
+    starting one: no session, token or upstream call is made and no rate-limit
+    allowance is used. `check` is `ok`, `failed` (could not be checked; never
+    read it as an empty list) or `not_supported` (this instance's engine is not
+    checked yet). Reasons are fixed codes with fixed text, never URLs or
+    policy details. `surface` decides how an approval-gated tool reads: on
+    `api` a tool that needs approval and has none is `limited`.
+    """
+    return resolve_agent_toolset(
+        inspection.agent,
+        evaluated_user_id=inspection.person_id,
+        surface=surface,
+        viewer=inspection.viewer,
+        authority=inspection.authority,
+    )
+
+
 # ── agent runs ─────────────────────────────────────────────────────────
 #
 # Reads over `agent_runs` (wave 1 of the agent-operations-surface design).
@@ -1396,7 +1456,54 @@ async def _conversation_links(user: Any, rows: list[dict[str, Any]]) -> Conversa
     )
 
 
-def _serialize_run(row: dict[str, Any], links: ConversationLinks | None = None) -> dict[str, Any]:
+_WEB_CANCELLABLE_STATUSES = frozenset({"queued", "running"})
+
+
+@dataclasses.dataclass(frozen=True)
+class RunViewer:
+    user_id: str
+    is_admin: bool
+    cancel_enabled: bool
+    agent_credential: bool = False
+    principals: dict[str, str | None] = dataclasses.field(default_factory=dict)
+
+
+def run_viewer(user: dict[str, Any], is_admin: bool, request: Request | None = None) -> RunViewer:
+    from app.switches import switch_value
+
+    agent_credential = isinstance(user, PRINCIPAL_TYPES) or agent_id_from_request(request) is not None
+    return RunViewer(
+        user_id=user["id"],
+        is_admin=is_admin,
+        cancel_enabled=bool(switch_value(AGENT_RUN_CANCEL_SWITCH)),
+        agent_credential=agent_credential,
+    )
+
+
+def run_cancel_status(row: dict[str, Any]) -> str | None:
+    if row.get("cancel_requested_at") is None:
+        return None
+    return "stopped" if row.get("cancel_confirmed_at") is not None else "requested"
+
+
+def run_can_cancel(row: dict[str, Any], viewer: RunViewer | None) -> bool:
+    if viewer is None or not viewer.cancel_enabled or viewer.agent_credential:
+        return False
+    if row.get("trigger_kind") == "chat" or row.get("cancel_requested_at") is not None:
+        return False
+    if row.get("status") not in _WEB_CANCELLABLE_STATUSES:
+        return False
+    if viewer.is_admin:
+        return True
+    principal_id = None
+    if row.get("session_id"):
+        principal_id = run_provenance(row, {"owner_user_id": row.get("owner_user_id")}, viewer.principals).principal_id
+    return _cancel_basis(row, viewer.user_id, False, principal_id) is not None
+
+
+def _serialize_run(
+    row: dict[str, Any], links: ConversationLinks | None = None, viewer: RunViewer | None = None
+) -> dict[str, Any]:
     """Public shape of one run.
 
     `needs_attention` is computed here rather than stored — see
@@ -1437,6 +1544,11 @@ def _serialize_run(row: dict[str, Any], links: ConversationLinks | None = None) 
         "cleared_by": cleared_by(row),
         # The one next step for a failed or waiting run (`src.agent_runs.fix_for`).
         "fix": fix_for(row),
+        "end_reason": end_reason(row),
+        "compactions": row.get("compactions"),
+        "end_detail": public_end_detail(row.get("end_detail")),
+        "cancel_status": run_cancel_status(row),
+        "can_cancel": run_can_cancel(row, viewer),
         "content_withheld": False,
     }
 
@@ -1453,6 +1565,9 @@ _WITHHELD_RUN_FIELDS = (
     "cleared_by",
     "fix",
     "url",
+    "end_reason",
+    "compactions",
+    "end_detail",
 )
 
 
@@ -1515,6 +1630,41 @@ class RunUsageOut(BaseModel):
     cache_creation: int | None = None
 
 
+EndReasonName = Literal[
+    "not_started",
+    "waiting_for_input",
+    "cancelled",
+    "timed_out",
+    "budget_exhausted",
+    "max_turns",
+    "context_exhausted",
+    "error",
+    "output_truncated",
+    "refused",
+    "interrupted",
+    "background_wait",
+    "completed",
+    "unknown",
+]
+
+
+class AgentRunEndDetailOut(BaseModel):
+    """What the engine reported when the turn ended. Only closed vocabularies and
+    counts; never message text, tool names or error strings."""
+
+    engine: Literal["claude-code", "kai-agent"] | None = None
+    local_cause: str | None = None
+    result_subtype: str | None = None
+    stop_reason: str | None = None
+    terminal_reason: str | None = None
+    num_turns: int | None = None
+    is_error: bool | None = None
+    api_error_status: int | None = None
+    context_exhausted: bool = False
+    background_tasks_pending: int | None = None
+    compactions_complete: bool = False
+
+
 class AgentRunOut(BaseModel):
     """Public shape of one run — mirrors :func:`_serialize_run`."""
 
@@ -1541,6 +1691,11 @@ class AgentRunOut(BaseModel):
     acknowledged_at: str | None = None
     cleared_by: Literal["person", "later_success"] | None = None
     fix: RunFixOut | None = None
+    end_reason: EndReasonName | None = None
+    compactions: int | None = None
+    end_detail: AgentRunEndDetailOut | None = None
+    cancel_status: Literal["requested", "stopped"] | None = None
+    can_cancel: bool = False
     content_withheld: bool = False
 
 
@@ -1568,6 +1723,8 @@ async def list_agent_runs(
     trigger_ref: str | None = None,
     limit: int = 50,
     cursor: str | None = None,
+    *,
+    request: Request,
     principal: AgentRuntimePrincipal = Depends(require_agent_runtime_principal),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ) -> dict:
@@ -1622,11 +1779,12 @@ async def list_agent_runs(
     links = await _conversation_links(principal.user, rows)
     sees_all = _caller_sees_all_runs(principal, conn)
     cache: dict[str, str | None] = {}
+    viewer = run_viewer(principal.user, is_user_admin(principal.user["id"], conn), request)
     return {
         "data": [
-            _serialize_run(r, links)
+            _serialize_run(r, links, viewer)
             if sees_all or started_and_ran_as(r, principal.agent, principal.user["id"], cache)
-            else _withhold_content(_serialize_run(r, links))
+            else _withhold_content(_serialize_run(r, links, viewer))
             for r in rows
         ],
         "has_more": has_more,
@@ -1640,6 +1798,7 @@ async def list_agent_runs(
 async def get_agent_run(
     slug: str,
     run_id: str,
+    request: Request,
     principal: AgentRuntimePrincipal = Depends(require_agent_runtime_principal),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ) -> dict:
@@ -1653,11 +1812,12 @@ async def get_agent_run(
     """
     row = _load_own_run(principal.agent, run_id)
     links = await _conversation_links(principal.user, [row])
+    viewer = run_viewer(principal.user, is_user_admin(principal.user["id"], conn), request)
     if not _caller_sees_all_runs(principal, conn) and not started_and_ran_as(
         row, principal.agent, principal.user["id"], {}
     ):
-        return {**_withhold_content(_serialize_run(row, links)), "prompt": None, "outcome": None}
-    return {**_serialize_run(row, links), "prompt": row.get("prompt"), "outcome": row.get("outcome_json")}
+        return {**_withhold_content(_serialize_run(row, links, viewer)), "prompt": None, "outcome": None}
+    return {**_serialize_run(row, links, viewer), "prompt": row.get("prompt"), "outcome": row.get("outcome_json")}
 
 
 TRANSCRIPT_DEFAULT_PAGE_SIZE = 50
@@ -2236,6 +2396,182 @@ async def acknowledge_agent_run_attention(
     return {"acknowledged": acknowledged, "count": repo.count_attention_for_owner(user["id"])}
 
 
+AGENT_RUN_CANCEL_SWITCH = "agent_run_cancel"
+RUN_NOT_FOUND = "run_not_found"
+RUN_ALREADY_FINISHED = "run_already_finished"
+RUN_IS_CHAT_TURN = "run_is_chat_turn"
+_CANCEL_STATUS = {"stopped": 200, "already_cancelled": 200, "requested": 202}
+
+
+class AgentRunCancelRunOut(BaseModel):
+    id: str
+    status: str
+    session_id: str | None = None
+    dispatched: bool
+    confirmed: bool
+    completion_verified: bool
+
+
+class AgentRunExposureOut(BaseModel):
+    count: int
+    amount_usd: str | None = None
+
+
+class AgentRunPaymentsOut(BaseModel):
+    paid: AgentRunExposureOut
+    remaining_exposure: AgentRunExposureOut
+    reserved: AgentRunExposureOut
+    refused: int
+    amounts_visible: bool
+
+
+class AgentRunCancelOut(BaseModel):
+    """Body of `POST /api/v1/agent-runs/{run_id}/cancel`."""
+
+    state: Literal["stopped", "requested", "already_cancelled"]
+    run: AgentRunCancelRunOut
+    payments: AgentRunPaymentsOut
+
+
+def _cancel_basis(
+    run: dict[str, Any], caller_id: str, caller_is_admin: bool, session_principal_id: str | None = None
+) -> str | None:
+    ran_as_caller = not run.get("session_id") or session_principal_id == caller_id
+    starter = run.get("triggered_by_user_id") or None
+    if ran_as_caller and starter is not None and starter == caller_id:
+        return "starter"
+    if ran_as_caller and run.get("owner_user_id") == caller_id and starter in (None, caller_id):
+        return "owner"
+    if caller_is_admin:
+        return "admin"
+    return None
+
+
+def _session_principal_id(run: dict[str, Any]) -> str | None:
+    if not run.get("session_id"):
+        return None
+    return run_provenance(run, {"owner_user_id": run.get("owner_user_id")}).principal_id
+
+
+def _run_payments(run: dict[str, Any], caller_id: str, caller_is_admin: bool) -> dict[str, Any]:
+    rows: list[dict[str, Any]] = []
+    if run.get("session_id") and run.get("turn_id"):
+        rows = wallet_repo().turn_exposure(run["session_id"], run["turn_id"])
+    visible = caller_is_admin or all(r["funding_user_id"] == caller_id for r in rows)
+
+    def bucket(state: str) -> dict[str, Any]:
+        picked = [r for r in rows if r["state"] == state]
+        amount = sum(r["amount_atomic"] for r in picked)
+        return {
+            "count": sum(r["count"] for r in picked),
+            "amount_usd": atomic_to_usd(amount) if visible else None,
+        }
+
+    return {
+        "paid": bucket("settled"),
+        "remaining_exposure": bucket("signed"),
+        "reserved": bucket("reserved"),
+        "refused": sum(r["count"] for r in rows if r["state"] in ("refused", "released")),
+        "amounts_visible": visible,
+    }
+
+
+def _cancel_run_block(decision: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "id": decision["run_id"],
+        "status": decision.get("status"),
+        "session_id": decision.get("session_id"),
+        "dispatched": bool(decision.get("dispatched")),
+        "confirmed": bool(decision.get("confirmed")),
+        "completion_verified": bool(decision.get("completion_verified")),
+    }
+
+
+def _cancel_not_found() -> HTTPException:
+    return HTTPException(status_code=404, detail={"code": RUN_NOT_FOUND})
+
+
+@router.post(
+    "/agent-runs/{run_id}/cancel",
+    response_model=AgentRunCancelOut,
+    responses={202: {"model": AgentRunCancelOut, "description": "Stop requested, not yet confirmed"}},
+)
+async def cancel_agent_run(
+    run_id: str,
+    request: Request,
+    response: Response,
+    user: dict = Depends(get_current_user),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+) -> dict:
+    """Request a stop of one agent run, by its id.
+
+    Allowed for the person who started the run, the agent's owner for runs
+    under the owner's own permissions, and an Admin. Anyone else, and any
+    agent credential, gets a uniform `404 run_not_found`. `200 stopped` means
+    the run was never handed to a runner and is closed; `202 requested` means
+    it was dispatched and a stop was signalled, confirmed only on evidence (it
+    may stay `requested` on a provider that cannot verify termination);
+    `200 already_cancelled` is a repeat after confirmation. A run that already
+    finished on its own verified end of turn answers `409 run_already_finished`;
+    a chat turn answers `409 run_is_chat_turn` (use Stop in the conversation).
+    `payments` lists what the run's turn bought: `paid` (settled),
+    `remaining_exposure` (signed, not yet settled), `reserved` and `refused`;
+    amounts are shown to the person who funded them and to an Admin, counts
+    to everyone else. `409 feature_disabled` while the `agent_run_cancel`
+    switch is off; `501` on a DuckDB app-state instance.
+    """
+    runs = agent_runs_repo()
+    from app.switches import switch_value
+
+    if not switch_value(AGENT_RUN_CANCEL_SWITCH):
+        raise HTTPException(status_code=409, detail={"code": "feature_disabled", "feature": AGENT_RUN_CANCEL_SWITCH})
+    audit = {"run_id": run_id}
+    if isinstance(user, PRINCIPAL_TYPES) or agent_id_from_request(request) is not None:
+        log_safe(user_id=None, action="agent_run.cancel", resource=f"agent_run:{run_id}", params=audit, result="denied")
+        raise _cancel_not_found()
+    run = await asyncio.to_thread(runs.get, run_id)
+    caller_is_admin = await asyncio.to_thread(is_user_admin, user["id"], conn)
+    principal_id = await asyncio.to_thread(_session_principal_id, run) if run else None
+    basis = _cancel_basis(run, user["id"], caller_is_admin, principal_id) if run else None
+    if run is None or basis is None:
+        log_safe(
+            user_id=user["id"], action="agent_run.cancel", resource=f"agent_run:{run_id}", params=audit, result="denied"
+        )
+        raise _cancel_not_found()
+    audit = {"run_id": run_id, "agent_id": run.get("agent_id"), "basis": basis}
+    if run.get("trigger_kind") == "chat":
+        log_safe(
+            user_id=user["id"],
+            action="agent_run.cancel",
+            resource=f"agent_run:{run_id}",
+            params={**audit, "state": RUN_IS_CHAT_TURN},
+            result="denied",
+        )
+        raise HTTPException(status_code=409, detail={"code": RUN_IS_CHAT_TURN})
+    from app.chat import agent_run_cancel
+
+    decision = await asyncio.to_thread(agent_run_cancel.request_cancel, run_id, user["id"])
+    state = decision["state"]
+    log_safe(
+        user_id=user["id"],
+        action="agent_run.cancel",
+        resource=f"agent_run:{run_id}",
+        params={**audit, "state": state},
+        result="success" if state in _CANCEL_STATUS else "denied",
+    )
+    if state == "finished":
+        raise HTTPException(
+            status_code=409,
+            detail={"code": RUN_ALREADY_FINISHED, "run": _cancel_run_block(decision)},
+        )
+    if state not in _CANCEL_STATUS:
+        raise _cancel_not_found()
+    refreshed = await asyncio.to_thread(runs.get, run_id) or run
+    payments = await asyncio.to_thread(_run_payments, refreshed, user["id"], caller_is_admin)
+    response.status_code = _CANCEL_STATUS[state]
+    return {"state": state, "run": _cancel_run_block(decision), "payments": payments}
+
+
 @router.get("/jobs/{job_id}")
 async def get_agent_job(
     job_id: str,
@@ -2304,10 +2640,7 @@ async def list_agent_job_files(
     chat_id = _job_session_id(job)
     if chat_id is None:
         return SessionFilesResponse(files=[], truncated=False)
-
-    cfg = _chat_config(request)
-    sandbox_id = _job_chat_sandbox_id(request, chat_id)
-    return await list_files_for_chat(user, chat_id, cfg, sandbox_id=sandbox_id)
+    return await _list_session_files(request, user, chat_id)
 
 
 @router.get(
@@ -2360,6 +2693,45 @@ async def download_agent_job_file(
         params={"path": rel},
     )
 
+    return await _serve_session_file(request, user, chat_id, rel)
+
+
+_FILE_NOT_FOUND_HINT = (
+    "The file is not in the session workspace or among its harvested copies. A file larger than "
+    "chat.agent_api_artifact_max_bytes (25 MiB by default), or beyond chat.agent_api_artifact_max_files "
+    "(20 by default) per run, is not kept once the sandbox ends."
+)
+
+
+def _file_not_found() -> HTTPException:
+    return HTTPException(status_code=404, detail={"code": "file_not_found", "hint": _FILE_NOT_FOUND_HINT})
+
+
+class SessionFileLinkRequest(BaseModel):
+    path: str = Field(..., description="Session-relative file path, as returned by the files listing.")
+
+
+class SessionFileLinkResponse(BaseModel):
+    url: str
+    expires_at: str
+
+
+async def _list_session_files(
+    request: Request, user: dict, chat_id: str, *, live: bool = True, include_delegated: bool = True
+) -> SessionFilesResponse:
+    return await list_session_files_for_chat(
+        getattr(request.app.state, "chat_repo", None),
+        _chat_config(request),
+        user,
+        chat_id,
+        live=live,
+        include_delegated=include_delegated,
+    )
+
+
+async def _serve_session_file(
+    request: Request, user: dict, chat_id: str, rel: str, within_outputs: bool = False
+) -> Response:
     upload = await asyncio.to_thread(_chat_upload_file, user["email"], chat_id, rel)
     if upload is not None:
         return DisconnectAwareFileResponse(
@@ -2368,4 +2740,256 @@ async def download_agent_job_file(
             headers=_attachment_headers(upload.name),
         )
     cfg = _chat_config(request)
-    return await download_file_for_chat(user, chat_id, rel, cfg)
+    return await download_file_for_chat(user, chat_id, rel, cfg, within_outputs)
+
+
+def _session_not_found() -> HTTPException:
+    return HTTPException(status_code=404, detail={"code": "session_not_found"})
+
+
+def _owned_chat_session_or_404(session_id: str, request: Request, user: dict, *, mint: bool = False) -> Any:
+    if isinstance(user, PRINCIPAL_TYPES) or not isinstance(user, dict) or not user.get("email"):
+        raise _session_not_found()
+    try:
+        validate_chat_session_id(session_id)
+    except ValueError:
+        raise _session_not_found() from None
+    repo = getattr(request.app.state, "chat_repo", None)
+    if repo is None:
+        raise _session_not_found()
+    session = repo.get_session(session_id)
+    if session is None or session.user_email != user["email"]:
+        raise _session_not_found()
+    if mint and getattr(session, "delegated_from", None) != request_chat_session_id(request, user):
+        refuse_driving_another_session(request, user, session_id)
+    if session_audience.hidden_under_view_as(session, user):
+        raise _session_not_found()
+    pat_agent_id = agent_id_from_request(request)
+    if pat_agent_id is not None and not _agent_pat_reaches(repo, session, pat_agent_id):
+        raise _session_not_found()
+    return session
+
+
+def _agent_pat_reaches(repo: Any, session: Any, pat_agent_id: str) -> bool:
+    if pat_agent_id == getattr(session, "agent_id", None):
+        return True
+    parent_id = getattr(session, "delegated_from", None)
+    if not parent_id:
+        return False
+    parent = repo.get_session(parent_id)
+    return (
+        parent is not None
+        and getattr(parent, "user_email", None) == session.user_email
+        and getattr(parent, "agent_id", None) == pat_agent_id
+    )
+
+
+@router.get("/sessions/{session_id}/files", response_model=SessionFilesResponse)
+async def list_agent_session_files(
+    session_id: str,
+    request: Request,
+    live: bool = Query(
+        True,
+        description="false skips the live engine sandbox call and lists only files already harvested or uploaded.",
+    ),
+    user: dict = Depends(get_current_user),
+) -> SessionFilesResponse:
+    """List the files an agent session produced.
+
+    The key a SYNCHRONOUS `agent_ask` / `POST /api/v1/agents/{slug}/responses`
+    answer hands back is its `session_id` (a `200` carries no `job_id`), so
+    this is the route that reaches a quick answer's files; the job-keyed
+    `GET /api/v1/jobs/{job_id}/files` serves the same listing for a
+    background run. Same two sources and the same `SessionFilesResponse` shape.
+    Owner-only: 404 uniformly for an unknown session, someone else's session,
+    and (agent-PAT caller) a session of a different agent. Exempt from audit
+    (`exempt:self`) like the job listing: filenames and sizes only.
+
+    Files of sessions this one delegated to (`delegate_to_agent`) are listed
+    too, each entry carrying the `session_id` it lives in; download or link
+    such a file with that id. An entry of the session itself has no
+    `session_id`. Delegated sessions are discoverable on the Postgres backend
+    only.
+    """
+    _owned_chat_session_or_404(session_id, request, user)
+    return await _list_session_files(request, user, session_id, live=live)
+
+
+@router.get(
+    "/sessions/{session_id}/files/download",
+    response_class=Response,
+    responses={200: {"content": {"application/octet-stream": {"schema": {"type": "string", "format": "binary"}}}}},
+)
+async def download_agent_session_file(
+    session_id: str,
+    request: Request,
+    path: str = Query(
+        ..., description="Session-relative file path, as returned by GET /api/v1/sessions/{session_id}/files."
+    ),
+    user: dict = Depends(get_current_user),
+) -> Response:
+    """Download one file an agent session produced.
+
+    Same owner scoping as `list_agent_session_files` and the same serving
+    posture as the job download: attachment + nosniff, from the live sandbox
+    when it still has the file, from the harvested copy otherwise; 404 for
+    anything that does not resolve. Self-audited (`agent.session_file_download`)
+    because the MCP tool self-calls it over a PAT, where a same-request
+    `token.first_use_new_ip` row would make the middleware skip the declared
+    action.
+    """
+    _owned_chat_session_or_404(session_id, request, user)
+    rel = _validate_rel_path(path)
+    log_safe(
+        user_id=user.get("id"),
+        action="agent.session_file_download",
+        resource=f"/api/v1/sessions/{{session_id}}/files/download session_id={session_id}",
+        params={"path": rel},
+    )
+    try:
+        return await _serve_session_file(request, user, session_id, rel)
+    except HTTPException as exc:
+        if exc.status_code == 404:
+            raise _file_not_found() from None
+        raise
+
+
+@router.post("/sessions/{session_id}/files/link", response_model=SessionFileLinkResponse)
+async def create_agent_session_file_link(
+    session_id: str,
+    body: SessionFileLinkRequest,
+    request: Request,
+    user: dict = Depends(get_current_user),
+) -> SessionFileLinkResponse:
+    """Mint a short-lived signed link a browser can open without a token.
+
+    Owner-only, same scoping as the files listing. Only a deliverable can be
+    linked: the file must exist under `outputs/`, so a workspace file the
+    agent did not produce answers the same `404` as a missing one.
+    The link is `GET /api/v1/files/shared/{token}` on the instance's public
+    URL (`PUBLIC_URL` / `server.public_url` / `AGNES_BASE_URL` / `SERVER_URL`
+    when it is an absolute http(s) origin; the request's own host is never
+    used, and `409 public_url_not_pinned` is returned when no such origin is
+    configured). The token is signed with
+    the server key, carries only the owner, session and path, expires after
+    `agent_runtime.file_link_ttl_s` seconds (default 600, clamped 60-86400),
+    and is re-checked against the live session on every use. The audit row
+    records the path, never the token.
+    """
+    _owned_chat_session_or_404(session_id, request, user, mint=True)
+    rel = _validate_rel_path(body.path)
+    if not rel.startswith(OUTPUTS_PREFIX) or not await file_exists_for_chat(
+        user, session_id, rel, _chat_config(request), within_outputs=True
+    ):
+        raise _file_not_found()
+    origin = shareable_origin()
+    if origin is None:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "public_url_not_pinned",
+                "message": "This instance has no public URL pinned, so a link a remote client can open cannot be built.",
+                "hint": "Ask an admin to set server.public_url in /admin/server-config.",
+            },
+        )
+    token, expires_at = mint_file_link_token(user_id=user["id"], email=user["email"], session_id=session_id, path=rel)
+    log_safe(
+        user_id=user.get("id"),
+        action="agent.session_file_link",
+        resource=f"/api/v1/sessions/{{session_id}}/files/link session_id={session_id}",
+        params={"path": rel},
+    )
+    return SessionFileLinkResponse(
+        url=f"{origin}/api/v1/files/shared/{token}",
+        expires_at=expires_at.isoformat(),
+    )
+
+
+_SHARED_LINK_HEADERS = {
+    "Cache-Control": "no-store",
+    "Referrer-Policy": "no-referrer",
+    "X-Robots-Tag": "noindex",
+}
+
+_LINK_EXPIRED_TEXT = "This link has expired. Ask the agent or Agnes for a new one."
+
+_LINK_EXPIRED_HTML = (
+    '<!doctype html><html lang="en"><head><meta charset="utf-8">'
+    '<meta name="viewport" content="width=device-width, initial-scale=1">'
+    '<meta name="robots" content="noindex"><title>Link expired</title></head>'
+    "<body><h1>Link expired</h1><p>This download link has expired. "
+    "Ask the agent or Agnes for a new one.</p></body></html>"
+)
+
+
+def _link_not_found() -> HTTPException:
+    return HTTPException(status_code=404, detail={"code": "link_not_found"}, headers=_SHARED_LINK_HEADERS)
+
+
+def _link_expired_response(request: Request) -> Response:
+    accept = request.headers.get("accept", "")
+    if "text/html" in accept:
+        return HTMLResponse(_LINK_EXPIRED_HTML, status_code=410, headers=_SHARED_LINK_HEADERS)
+    return PlainTextResponse(_LINK_EXPIRED_TEXT, status_code=410, headers=_SHARED_LINK_HEADERS)
+
+
+@router.get(
+    "/files/shared/{token}",
+    response_class=Response,
+    responses={
+        200: {"content": {"application/octet-stream": {"schema": {"type": "string", "format": "binary"}}}},
+        410: {"content": {"text/html": {"schema": {"type": "string"}}, "text/plain": {"schema": {"type": "string"}}}},
+    },
+)
+async def download_shared_agent_file(token: str, request: Request) -> Response:
+    """Serve a file through a signed link from `POST /api/v1/sessions/{session_id}/files/link`.
+
+    Carries no credential header by design: the link itself is the
+    credential. A wrong, tampered or other-typed token, a session that is no
+    longer the minting user's, and a path that no longer resolves all answer
+    the same uniform 404. The one exception is a token whose signature is
+    valid but whose lifetime has run out: it answers `410` with a short fixed
+    page (HTML when the client accepts it, plain text otherwise) telling the
+    reader to ask for a new link, and nothing else. Every response carries
+    `Cache-Control: no-store`, `Referrer-Policy: no-referrer` and
+    `X-Robots-Tag: noindex`. Read-only: nothing is mutated, so no CSRF token
+    applies. Self-audited (`agent.session_file_shared_download`) as the
+    minting user; the token never enters the audit row.
+    """
+    claims = verify_file_link_token(token)
+    if claims is None:
+        if file_link_expired(token):
+            return _link_expired_response(request)
+        raise _link_not_found()
+    try:
+        rel = _validate_rel_path(claims["path"])
+        validate_chat_session_id(claims["sid"])
+    except (HTTPException, ValueError):
+        raise _link_not_found() from None
+    if not rel.startswith(OUTPUTS_PREFIX):
+        raise _link_not_found()
+    owner = users_repo().get_by_id(claims["sub"])
+    if owner is None or not bool(owner.get("active", True)) or owner.get("email") != claims["email"]:
+        raise _link_not_found()
+    if session_revoked(owner, claims.get("iat")):
+        raise _link_not_found()
+    if not can_access(owner["id"], ResourceType.CHAT.value, "chat"):
+        raise _link_not_found()
+    repo = getattr(request.app.state, "chat_repo", None)
+    session = repo.get_session(claims["sid"]) if repo is not None else None
+    if session is None or session.user_email != owner["email"]:
+        raise _link_not_found()
+    if not await file_exists_for_chat(owner, claims["sid"], rel, _chat_config(request), within_outputs=True):
+        raise _link_not_found()
+    log_safe(
+        user_id=owner["id"],
+        action="agent.session_file_shared_download",
+        resource=f"/api/v1/files/shared session_id={claims['sid']}",
+        params={"path": rel, "via": "signed_link"},
+    )
+    try:
+        served = await _serve_session_file(request, owner, claims["sid"], rel, within_outputs=True)
+    except HTTPException:
+        raise _link_not_found() from None
+    served.headers.update(_SHARED_LINK_HEADERS)
+    return served

@@ -309,7 +309,7 @@ def test_the_upload_id_is_read_from_the_by_id_layout_only(objects_dir, tmp_path)
 
 class TestSourceChecks:
     def test_a_markup_bomb_is_refused(self, objects_dir, monkeypatch):
-        monkeypatch.setattr(convert, "MAX_OOXML_MARKUP_BYTES", 10)
+        monkeypatch.setattr(convert, "_OOXML_MAX_MARKUP_BYTES", 10)
         entry = _docx(objects_dir, markup=b"<w:document>" + b"a" * 100 + b"</w:document>")
 
         refusal = pdf_conversion.check_source(entry.path, entry.name, pdf_conversion.settings())
@@ -317,7 +317,7 @@ class TestSourceChecks:
         assert refusal == ("refused", "markup_too_large")
 
     def test_a_potx_is_checked_like_a_pptx(self, objects_dir, monkeypatch):
-        monkeypatch.setattr(convert, "MAX_OOXML_MARKUP_BYTES", 10)
+        monkeypatch.setattr(convert, "_OOXML_MAX_MARKUP_BYTES", 10)
         entry = _docx(objects_dir, name="template.potx", markup=b"<p:presentation>" + b"a" * 100)
 
         assert pdf_conversion.check_source(entry.path, entry.name, pdf_conversion.settings()) == (
@@ -394,7 +394,7 @@ class TestResolve:
         assert key == f"chat-pdf:{UPLOAD_ID}:{entry.size}:{entry.mtime_ns}"
 
     def test_a_markup_bomb_is_refused_before_anything_is_enqueued(self, objects_dir, repos, monkeypatch):
-        monkeypatch.setattr(convert, "MAX_OOXML_MARKUP_BYTES", 10)
+        monkeypatch.setattr(convert, "_OOXML_MAX_MARKUP_BYTES", 10)
         entry = _docx(objects_dir, markup=b"<w:document>" + b"a" * 100)
 
         outcome = UploadConversions(OWNER, "chat-1").resolve(entry)
@@ -626,7 +626,7 @@ class TestJobHandler:
         assert not (job.objects_dir / "report.docx.pdf").exists()
 
     def test_a_bomb_is_refused_before_soffice_runs(self, job, monkeypatch):
-        monkeypatch.setattr(convert, "MAX_OOXML_MARKUP_BYTES", 5)
+        monkeypatch.setattr(convert, "_OOXML_MAX_MARKUP_BYTES", 5)
         monkeypatch.setattr(
             job.module, "convert_office_to_pdf", lambda *a, **k: pytest.fail("soffice must not run on a bomb")
         )

@@ -13,10 +13,12 @@ from starlette.websockets import WebSocketDisconnect
 from src.voice.prompt import goodbye_turn, opening_turn
 from src.voice.provider import (
     AudioOut,
+    FunctionCall,
     GoAway,
     Interrupted,
     OutputTranscript,
     ResumptionHandle,
+    ToolCall,
     TurnComplete,
 )
 from tests.db_pg.conftest import (  # noqa: F401
@@ -355,3 +357,103 @@ def test_hangup_while_ringing_ends_call(env, fake_provider, monkeypatch):
     assert {"type": "state", "state": "ended", "reason": "hangup"} in [_json(m) for m in frames if m.get("text")]
     call = _call(t["call_id"])
     assert (call["state"], call["end_reason"], call["connected_at"]) == ("ended", "hangup", None)
+
+
+def test_agent_hangs_up_after_its_goodbye_has_played(env, fake_provider, monkeypatch):
+    from src.voice import lifecycle
+    from src.voice.presence import presence_payload
+
+    frames_out: list[dict] = []
+    real_publish = lifecycle.publish_presence
+
+    def recording_publish(user, call, agent):
+        frames_out.append(presence_payload(call, agent))
+        real_publish(user, call, agent)
+
+    monkeypatch.setattr(lifecycle, "publish_presence", recording_publish)
+    fake_provider.script = [
+        AudioOut(b"\x04\x00" * 240),
+        OutputTranscript("Thanks for calling, goodbye."),
+        TurnComplete(),
+        ToolCall((FunctionCall("fc-1", "end_call"),)),
+        _hold,
+    ]
+    t = _ticket(env)
+    with _socket(env, t) as ws:
+        frames = _until(ws, _is_audio)
+        assert not any((_json(m) or {}).get("state") == "ended" for m in frames)
+        ws.send_json({"type": "ack", "mark": 0})
+        frames = _until_closed(ws)
+    assert {"type": "state", "state": "ended", "reason": "agent_hangup"} in [_json(m) for m in frames if m.get("text")]
+    call = _call(t["call_id"])
+    assert (call["state"], call["end_reason"]) == ("ended", "agent_hangup")
+    assert fake_provider.tool_responses == [("fc-1", "end_call", {"result": "ok"})]
+    assert [c["text"] for c in _chunks(t["call_id"])] == ["Thanks for calling, goodbye."]
+    ended = [f for f in frames_out if f["state"] == "ended"]
+    assert [(f["end_reason"], f["chat_session_id"]) for f in ended] == [("agent_hangup", f"voice-{t['call_id']}")]
+
+
+def test_failed_post_end_withholds_the_transcript_link_until_the_sweeper_writes_it(env, fake_provider, monkeypatch):
+    from datetime import UTC, datetime, timedelta
+
+    from src.voice import lifecycle
+    from src.voice.presence import presence_payload
+
+    frames_out: list[dict] = []
+
+    def recording_publish(user, call, agent):
+        frames_out.append(presence_payload(call, agent))
+
+    def broken_write(call, chunks):
+        raise RuntimeError("chat store down")
+
+    real_write = lifecycle._write_transcript_session
+    monkeypatch.setattr(lifecycle, "publish_presence", recording_publish)
+    monkeypatch.setattr(lifecycle, "_write_transcript_session", broken_write)
+    fake_provider.script = [
+        AudioOut(b"\x04\x00" * 240),
+        OutputTranscript("Thanks for calling, goodbye."),
+        TurnComplete(),
+        ToolCall((FunctionCall("fc-1", "end_call"),)),
+        _hold,
+    ]
+    t = _ticket(env)
+    with _socket(env, t) as ws:
+        _until(ws, _is_audio)
+        ws.send_json({"type": "ack", "mark": 0})
+        _until_closed(ws)
+    ended = [f for f in frames_out if f["state"] == "ended"]
+    assert [f["chat_session_id"] for f in ended] == [None]
+    monkeypatch.setattr(lifecycle, "_write_transcript_session", real_write)
+    lifecycle.sweep(datetime.now(UTC) + timedelta(hours=1))
+    ended = [f for f in frames_out if f["state"] == "ended"]
+    assert [f["chat_session_id"] for f in ended] == [None, f"voice-{t['call_id']}"]
+
+
+def test_unknown_tool_is_answered_with_an_error_and_the_call_continues(env, fake_provider):
+    fake_provider.script = [ToolCall((FunctionCall("fc-2", "lookup_revenue"),)), _hold]
+    t = _ticket(env)
+    with _socket(env, t) as ws:
+        _until(ws, _is_state("connected"))
+        deadline = time.monotonic() + 5
+        while not fake_provider.tool_responses and time.monotonic() < deadline:
+            time.sleep(0.02)
+        assert _call(t["call_id"])["state"] == "connected"
+        ws.send_json({"type": "hangup"})
+        _until_closed(ws)
+    assert fake_provider.tool_responses == [("fc-2", "lookup_revenue", {"error": "unknown_function"})]
+    assert _call(t["call_id"])["end_reason"] == "hangup"
+
+
+def test_voice_instruction_never_names_the_owner(env, fake_provider):
+    from src.repositories import users_repo
+
+    owner = users_repo().get_by_id("analyst1") or {}
+    t = _ticket(env)
+    with _socket(env, t) as ws:
+        _until(ws, _is_state("connected"))
+        ws.send_json({"type": "hangup"})
+        _until_closed(ws)
+    instruction = fake_provider.connect_configs[0].system_instruction
+    assert owner.get("name") and owner["name"] not in instruction
+    assert "question for" not in instruction and "end_call" in instruction

@@ -318,7 +318,7 @@ One approved statement of organizational knowledge — a definition, a source of
 _Avoid_: Knowledge item (the legacy store), memory (alone), fact
 
 **Improvement Proposal**:
-A proposed change to what shapes agent behavior, with its evidence and how many distinct users support it, waiting for a reviewer or an explicit policy. For memory it creates, updates or retires an item, or resolves a conflict between items. Nothing changes an item except an applied proposal, a reviewer retiring it, or the legacy import.
+A proposed change to what shapes agent behavior, with its evidence and how many distinct users support it, waiting for a reviewer or an explicit policy. For memory it creates, updates or retires an item, or resolves a conflict between items. Nothing changes an item except an applied proposal or a reviewer retiring it.
 _Avoid_: Suggestion, candidate, pending item
 
 **Memory Curator**:
@@ -380,8 +380,12 @@ The amount, task, expiry and optional per-purchase cap a user gives an agent or 
 _Avoid_: Grant, approval, budget (alone)
 
 **Funding User**:
-The human whose session a Wallet Purchase runs in; their Spending Mandate and Spending Allowance pay.
+The human whose Spending Mandate and Spending Allowance pay for a Wallet Purchase. Today that is the person whose session the purchase runs in. On a Purchased Access the API reports the Funding User of its current generation.
 _Avoid_: Payer (that is the wallet address on chain)
+
+**Access Manager**:
+The person who owns a Purchased Access and decides its sharing and renewal (`manager_user_id`). Notices about the access go to them; it is not necessarily the Funding User.
+_Avoid_: Owner (alone)
 
 **Wallet Purchase**:
 One paid request, from reservation to settlement.
@@ -446,6 +450,10 @@ _Avoid_: RPC error, sync error
 **Unreconciled Difference**:
 The chain balance minus the ledger balance, given only while Wallet Reconciliation is current; pending purchases and deposits not read yet make it non-zero without any money being lost.
 _Avoid_: Unexplained difference, discrepancy
+
+**Balance Shortfall**:
+The amount by which the Agent Wallet holds less USDC on chain than Agnes can account for: the ledger balance minus every signed Wallet Purchase, minus the chain balance, when positive. Read at one recent block, independent of whether Wallet Reconciliation is current. A lower bound that detects a deficit, never an attribution or proof of theft.
+_Avoid_: Missing funds, theft alarm, Unreconciled Difference
 
 **Wallet Notice**:
 A recorded alert about the Agent Wallet that a person acknowledges and resolves; it stays until someone resolves it.
@@ -575,6 +583,10 @@ _Avoid_: Auto-grant, enablement, source policy
 What the most recent real call to an MCP Source observed: whether it got through, when, and the last error, kept after a later success. It is a record of the last call, never a continuous health signal, so it is always shown with its age. A failure of one person's or one agent's own credential does not count against the source.
 _Avoid_: health, uptime, connected status
 
+**Effective Toolset**:
+The passthrough tools one agent has for one person right now, each shown as available, limited or unavailable with a fixed reason code. It is computed the way a run would start for that person but starts no run, so it is a read, not a promise: a tool can change between the check and the call. A check that could not run says so and is never an empty list.
+_Avoid_: tool list, tool access, permissions
+
 **MCP Catalog**:
 The curated list of well-known MCP servers an admin can connect from, each with its endpoint and sign-in method already filled in. It lists servers; connecting one creates an MCP Source.
 _Avoid_: Marketplace, directory, registry, store
@@ -586,6 +598,14 @@ The conversations a person has with Agnes on the web, in Slack or Telegram, and 
 **Chat Sandbox**:
 The isolated container an agent works in during one chat: its shell, its files and its tools. A sandbox the chat is not using is paused and kept so the next message resumes it; a paused one still holds its memory, so after a while it is stopped, which releases the memory and keeps its files, and the next message starts it again. The number kept on one host is limited, and the one paused longest is removed first.
 _Avoid_: VM, workspace (the workspace is the template a sandbox starts from), container (as the user-facing name)
+
+**End Reason**:
+Why an agent run ended, as one word from a closed list (`completed`, `background_wait`, `context_exhausted`, `max_turns`, `budget_exhausted`, `error`, `cancelled`, `unknown`, and a few more). It is worked out when the run is read, from what the server and the engine reported. `completed` means the engine's turn finished normally and says nothing about whether the task succeeded; `unknown` means the engine gave no clear sign of how it ended.
+_Avoid_: Stop reason (that is the engine's own field, one input to the end reason), exit code, result
+
+**Compaction**:
+The engine shortening a long conversation to stay inside the model's context window. A run records how many it went through; the count is unknown only for a run recorded before this existed or on an instance without Postgres app-state, which is different from zero.
+_Avoid_: Summarization, truncation, context reset
 
 **PDF Conversion**:
 The background step that renders an upload the chat agent cannot read (a Word, PowerPoint, OpenDocument or RTF file) to a PDF stored next to the original, so the text of that PDF can reach the agent in a following message. The original is never changed, a document whose markup is over the size limit is refused rather than converted, and the attachment shows its state: converting, converted, failed, not converted or unavailable.
@@ -609,7 +629,19 @@ _Avoid_: Phone session, voice chat, meeting, call (alone, in an area where it co
 
 **Phone Enrolment**:
 How a person proves a phone number is theirs: Agnes calls the number and reads a short code that the person types back. Only a number that passed Phone Enrolment can reach an agent, and a call from it runs as that person.
-_Avoid_: Pairing, phone login, PIN (a call needs nothing typed)
+_Avoid_: Pairing, phone login, PIN (that is the Phone PIN, a separate thing the person chooses)
+
+**Switchboard**:
+The one phone number that reaches every agent taking calls: the caller dials it and types the agent's Agent Extension. A call routed through it is then handled exactly as if the caller had dialled the agent's own number.
+_Avoid_: IVR, phone menu, reception, hotline
+
+**Agent Extension**:
+The four-digit code that picks an agent on the Switchboard. An agent gets it the first time calls are turned on for it and keeps it for good; it is never given to another agent, even after the agent is deleted.
+_Avoid_: Agent code, PIN, phone number (that is the agent's own number)
+
+**Phone PIN**:
+A personal 4 to 6 digit code a person sets on their profile and types, followed by #, when they phone an agent whose owner requires it. Only phone calls ask for it; too many wrong attempts lock phone access to such agents until the person sets a new one.
+_Avoid_: Passcode, password, verification code (that is Phone Enrolment's code)
 
 ## Agent Triggers
 

@@ -122,7 +122,6 @@ class TestRegisterAllKinds:
         "client-session-projection",
         "chat-upload-pdf-convert",
         "next-action-mining",
-        "corporate-memory-import",
         "support-sync",
         "session-topics-assign",
         "session-topics-fit",

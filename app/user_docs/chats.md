@@ -118,6 +118,18 @@ are typing is also kept if you reload the page in the same browser tab, until
 the message has actually gone out; opening a link that starts the chat with a
 question puts that question in the box instead.
 
+### If you reload while an answer is being written
+
+An answer is saved only when it is finished, so a page you reload mid-answer
+shows your question with nothing after it. {{ brand }} checks whether the
+answer is still running and says so: the working indicator while it is, or
+"This answer may still be running" when it can only infer that from your last
+question. If it cannot tell, the page says it cannot confirm. This check is a
+best effort, not a guarantee: a stalled or lost answer is never reported as
+finished, so the message can stay up until you send something new or the answer
+appears. When the answer lands, the page loads it by itself, and the check
+pauses while the tab is in the background.
+
 ### If you send messages very quickly
 
 Sending several messages within a few seconds trips a short burst limit.
@@ -246,7 +258,10 @@ Good to know:
   already running reaches the assistant as its extracted text rather than the
   original file. Images, charts and layout in the document are not included,
   and the assistant says so. Start a new conversation if you need it to see
-  the original.
+  the original. A document with no readable text (a scan, a password-protected
+  or damaged file) cannot be delivered this way, and the assistant is told
+  why. When several large documents arrive in one message, the extra ones
+  reach the assistant with a later message.
 - When a large Word, PowerPoint, OpenDocument or RTF file cannot be read, or
   is a format with no text reader (`.doc`, `.ppt`, `.odt`, `.odp`, `.rtf`,
   `.potx`), {{ brand }} converts a copy to PDF and gives the assistant the
@@ -255,9 +270,9 @@ Good to know:
   to its name (Converting to PDF, Converted to PDF, or a note that conversion
   failed, was refused or is unavailable). A document whose contents expand
   to an unusually large size is refused, and Excel files are not converted.
-  When conversion does not happen, the assistant asks you to export the file
-  as a PDF and upload that. An administrator can turn the conversion off or
-  change its limits in server configuration.
+  When conversion does not happen, the assistant is told the file could not
+  be read. An administrator can turn the conversion off or change its limits
+  in server configuration.
 - Two conversations can each have their own file with the same name, for
   example `data.csv`. Each conversation reads its own, and adding a file in
   one never changes the other's. Adding a file with the same name to the
@@ -286,7 +301,9 @@ Ask for the form you need and {{ brand }} delivers it in one of these ways:
   **Download** and **Save to Library** (so you keep it after the
   conversation). When you come back to a conversation, the chips return on
   the answer that made each file. Helper scripts an agent leaves next to a
-  document do not get a chip. Every file of the conversation, scripts
+  document do not get a chip, and {{ brand }} asks the assistant to save
+  deliverables directly in `outputs/`: a file in a subfolder of it cannot be
+  restored once the session has ended. Every file of the conversation, scripts
   included, is in the **Files** panel, opened with the **Files** button at the top
   of the conversation. On a phone, tap the "N files" link under the
   conversation title, or **Session files** in the ⋮ menu. Click a file's name

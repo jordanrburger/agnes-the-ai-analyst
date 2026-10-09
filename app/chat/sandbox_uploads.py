@@ -548,29 +548,47 @@ def sidecar_name(entry: UploadEntry) -> str:
     return f"{entry.name}.txt"
 
 
-def _extraction_future(path: Path) -> Future:
-    from src.ingest.text_extract import extract_text
+_extraction_capped: dict[tuple[str, int, int], bool] = {}
 
+
+def _extraction_key(path: Path) -> tuple[str, int, int]:
     try:
         stat = path.stat()
-        key = (str(path), stat.st_size, stat.st_mtime_ns)
+        return (str(path), stat.st_size, stat.st_mtime_ns)
     except OSError:
-        key = (str(path), 0, 0)
+        return (str(path), 0, 0)
+
+
+def _extract_capped_text(path: str, key: tuple[str, int, int]) -> str:
+    from src.ingest.text_extract import extract_text
+
+    data = extract_text(path).full_text.strip().encode("utf-8")
+    _extraction_capped[key] = len(data) > MAX_TURN_UPLOAD_BYTES
+    return data[:MAX_TURN_UPLOAD_BYTES].decode("utf-8", "ignore")
+
+
+def _extraction_future(path: Path) -> Future:
+    key = _extraction_key(path)
     with _extractions_lock:
         future = _extractions.get(key)
         if future is None:
-            future = _extraction_pool.submit(extract_text, str(path))
+            future = _extraction_pool.submit(_extract_capped_text, str(path), key)
             _extractions[key] = future
             finished = [k for k, f in _extractions.items() if f.done()]
             for k in finished[: max(0, len(finished) - _FINISHED_EXTRACTIONS_KEPT)]:
                 del _extractions[k]
+                _extraction_capped.pop(k, None)
         return future
+
+
+def _was_extraction_capped(path: Path) -> bool:
+    return _extraction_capped.get(_extraction_key(path), False)
 
 
 def _document_text(path: Path) -> str | None:
     future = _extraction_future(path)
     try:
-        return future.result(timeout=EXTRACTION_TIMEOUT_S).full_text.strip()
+        return future.result(timeout=EXTRACTION_TIMEOUT_S)
     except FuturesTimeout:
         if not future.running():
             logger.info("sandbox_uploads: text extraction of %s is still queued; retrying later", path.name)
@@ -584,10 +602,10 @@ def _document_text(path: Path) -> str | None:
         return ""
 
 
-def _fit_text(text: str, remaining: int) -> tuple[str, bool]:
+def _fit_text(text: str, remaining: int, extraction_capped: bool) -> tuple[str, bool]:
     encoded = text.encode("utf-8")
     if len(encoded) <= remaining:
-        return text, False
+        return text, extraction_capped
     return encoded[:remaining].decode("utf-8", "ignore"), True
 
 
@@ -620,11 +638,13 @@ def text_sidecars(
             continue
         source = entry
         converted_to = None
+        extraction_capped = False
         if directly_readable:
             text = _document_text(entry.path)
             if text is None:
                 deferred.append(entry)
                 continue
+            extraction_capped = _was_extraction_capped(entry.path)
         else:
             text = ""
         if not text and convertible:
@@ -641,13 +661,14 @@ def text_sidecars(
                 if text is None:
                     deferred.append(entry)
                     continue
+                extraction_capped = _was_extraction_capped(outcome.derived.path)
             elif outcome.kind == "unsupported" and not directly_readable:
                 failed.append(entry)
                 continue
         if not text:
             unreadable.append(entry)
             continue
-        text, truncated = _fit_text(text, remaining)
+        text, truncated = _fit_text(text, remaining, extraction_capped)
         name = f"{converted_to}.txt" if converted_to else sidecar_name(source)
         if converted_to and (name in taken_names or any(existing.name == name for existing in sidecars)):
             failed.append(entry)
@@ -704,17 +725,18 @@ def converting_note(names: list[str]) -> str:
 
 def unreadable_note(names: list[str]) -> str:
     return (
-        f"[Agnes: no text could be extracted from {_listed_names(names)} — the file is empty, "
-        "damaged, password-protected, or too large or complex to read. Do not claim to have read it. "
-        "Ask the user to export it as a PDF (in Word or PowerPoint: File, Save as, PDF) or as plain "
-        "text and upload that instead.]"
+        f"[Agnes: {_listed_names(names)} could not be delivered to this session's sandbox — "
+        "too large to send mid-conversation, and its text could not be read (no text layer, "
+        "password-protected, damaged, or too slow to extract). Do not claim to have read it. "
+        "Tell the user the document may be a scan, that a text-based copy would work here, and "
+        "that a new conversation loads the original file into the workspace.]"
     )
 
 
 def deferred_note(names: list[str]) -> str:
     return (
-        f"[Agnes: the text of {_listed_names(names)} is still being extracted and will arrive with a "
-        "following message. Do not claim to have read it yet; tell the user it is on its way.]"
+        f"[Agnes: {_listed_names(names)} will be delivered with a later message in this "
+        "conversation. Do not claim to have read it yet.]"
     )
 
 

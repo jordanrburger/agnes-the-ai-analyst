@@ -20,7 +20,8 @@ The header of `WalletPurchase.tla` maps every action to the function it
 models. In short:
 
 - **Requests.** Three purchase requests; requests 1 and 2 retry the same
-  idempotency key, request 3 uses a second key on a second mandate. Each
+  idempotency key (scoped to the spender, the person whose run asked), request 3
+  uses a second key on a second mandate. Each
   request follows `WalletService.purchase` step by step: the unlocked reads
   first (`get_purchase_by_key`, `get_active_wallet`, `find_active_mandate`,
   `_existing_for_key`), then `reserve_purchase` taking the row locks one at a

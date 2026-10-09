@@ -48,6 +48,16 @@ def _invoke(pending, *args):
     return pending["cli"]["invoke"](["artifact", "access-requests", *args])
 
 
+@pytest.fixture
+def _pinned_new_id(monkeypatch):
+    monkeypatch.setattr("src.artifacts.ids.new_id", lambda: "pinnedArtifactId00000000")
+
+
+def test_a_created_artifact_takes_its_id_and_share_id_from_new_id(_pinned_new_id, pending):
+    assert pending["pub"]["id"] == "pinnedArtifactId00000000"
+    assert pending["pub"]["share_id"] == "pinnedArtifactId00000000"
+
+
 def test_cli_list_then_approve_grants_reader_access(pending):
     listed = _invoke(pending, "list", "--json")
     assert listed.exit_code == 0, listed.output
