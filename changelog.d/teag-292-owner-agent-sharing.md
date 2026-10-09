@@ -100,7 +100,15 @@
   before the agent-mark script.
 - The onboarding tour no longer paints over the Share dialog.
 - The admin home's agent-share count is exact.
-
+- **Share requests review fixes.** Every waiting agent share request is now
+  listed on the Requests page, not just the first 500. When the agent's
+  reach can't be checked, the review shows "Couldn't check what this agent can
+  reach" and offers no Approve. A selected connection the owner can no longer
+  use isn't counted as new access. Granting an agent to a group on the Access
+  page no longer approves a request that has gone stale (it is declined
+  instead, and the requester is told). If closing the matching request fails,
+  the grant stands and the request stays on the Requests page, where an admin
+  can approve or decline it even though the group already holds the access.
 ### Internal
 
 - `GET /api/admin/agents/{id}/share-preview?group_id=` (admin) returns what a
@@ -125,15 +133,3 @@
   "0 people", `/agents?open=<id>` opens that agent's drawer on Content →
   Agents for admins, and admin-added groups sit with the groups that have
   access in the Share dialog.
-
-### Fixed
-
-- **Share requests review fixes.** Every waiting agent share request is now
-  listed on the Requests page, not just the first 500. When the agent's
-  reach can't be checked, the review shows "Couldn't check what this agent can
-  reach" and offers no Approve. A selected connection the owner can no longer
-  use isn't counted as new access. Granting an agent to a group on the Access
-  page no longer approves a request that has gone stale (it is declined
-  instead, and the requester is told). If closing the matching request fails,
-  the grant stands and the request stays on the Requests page, where an admin
-  can approve or decline it even though the group already holds the access.
