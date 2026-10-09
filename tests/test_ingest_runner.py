@@ -568,7 +568,7 @@ def test_vision_pending_ingest_clears_previously_indexed_chunks(e2e_env, tmp_pat
     assert corpus_chunks_repo().list_for_file(file_id) == []
 
 
-def test_failed_chunk_cleanup_is_not_reported_as_a_clean_rejection(e2e_env, tmp_path, monkeypatch):
+def test_failed_chunk_cleanup_returns_rejected_so_the_sharepoint_crawl_retries(e2e_env, tmp_path, monkeypatch):
     import src.ingest.runner as runner_mod
     from src.repositories import corpus_chunks_repo, corpus_files_repo
 
@@ -586,7 +586,7 @@ def test_failed_chunk_cleanup_is_not_reported_as_a_clean_rejection(e2e_env, tmp_
 
     monkeypatch.setattr(type(corpus_chunks_repo()), "delete_for_file", _boom)
 
-    assert runner_mod.ingest_file(file_id) == "needs_review"
+    assert runner_mod.ingest_file(file_id) == "rejected"
     assert len(attempts) == 2
     assert len(corpus_chunks_repo().list_for_file(file_id)) == 1
     row = corpus_files_repo().get(file_id)
@@ -664,3 +664,69 @@ def test_transient_lock_outcomes_leave_existing_chunks_intact(e2e_env, tmp_path,
     assert runner_mod.ingest_file(file_id) == "needs_review"
     assert corpus_files_repo().get(file_id)["processing_status"] == "needs_review"
     assert len(corpus_chunks_repo().list_for_file(file_id)) == 1
+
+
+@pytest.mark.parametrize("error_name", ["CollectionIngestBusy", "CollectionLockLost"])
+def test_transient_lock_outcome_on_an_indexed_file_keeps_status_and_chunks(e2e_env, tmp_path, monkeypatch, error_name):
+    import src.ingest.collection_lock as lock_mod
+    import src.ingest.runner as runner_mod
+    from src.repositories import corpus_chunks_repo, corpus_files_repo
+
+    corpus_id = _new_corpus("ing-keep-" + error_name.lower())
+    csv = tmp_path / "data.csv"
+    csv.write_text("a,b\n1,2\n", encoding="utf-8")
+    file_id = _add_file(corpus_id, "data.csv", "csv", str(csv))
+    _seed_chunks(corpus_id, file_id)
+    corpus_files_repo().set_status(file_id, status="indexed", detail={"tier": 1, "kind": "document"})
+
+    def _raise(*args, **kwargs):
+        raise getattr(lock_mod, error_name)("another ingest owns the collection")
+
+    monkeypatch.setattr(runner_mod, "ingest_tabular_detailed", _raise)
+
+    runner_mod.ingest_file(file_id)
+    row = corpus_files_repo().get(file_id)
+    assert row["processing_status"] == "indexed"
+    assert row["processing_detail"] == {"tier": 1, "kind": "document"}
+    assert len(corpus_chunks_repo().list_for_file(file_id)) == 1
+
+
+def test_generic_failure_on_an_indexed_file_keeps_status_and_chunks(e2e_env, tmp_path, monkeypatch):
+    import src.ingest.runner as runner_mod
+    from src.repositories import corpus_chunks_repo, corpus_files_repo
+
+    corpus_id = _new_corpus("ing-generic-keep")
+    doc = tmp_path / "prices.txt"
+    doc.write_text("new prices", encoding="utf-8")
+    file_id = _add_file(corpus_id, "prices.txt", "txt", str(doc))
+    _seed_chunks(corpus_id, file_id)
+    corpus_files_repo().set_status(file_id, status="indexed", detail={"tier": 1, "kind": "document"})
+
+    def _explode(path, file_type):
+        raise RuntimeError("extractor crashed")
+
+    monkeypatch.setattr(runner_mod, "extract_text", _explode)
+
+    assert runner_mod.ingest_file(file_id) == "rejected"
+    assert corpus_files_repo().get(file_id)["processing_status"] == "indexed"
+    assert len(corpus_chunks_repo().list_for_file(file_id)) == 1
+
+
+def test_generic_failure_without_a_good_state_rejects_and_clears_chunks(e2e_env, tmp_path, monkeypatch):
+    import src.ingest.runner as runner_mod
+    from src.repositories import corpus_chunks_repo, corpus_files_repo
+
+    corpus_id = _new_corpus("ing-generic-reject")
+    doc = tmp_path / "prices.txt"
+    doc.write_text("new prices", encoding="utf-8")
+    file_id = _add_file(corpus_id, "prices.txt", "txt", str(doc))
+    _seed_chunks(corpus_id, file_id)
+
+    def _explode(path, file_type):
+        raise RuntimeError("extractor crashed")
+
+    monkeypatch.setattr(runner_mod, "extract_text", _explode)
+
+    assert runner_mod.ingest_file(file_id) == "rejected"
+    assert corpus_files_repo().get(file_id)["processing_status"] == "rejected"
+    assert corpus_chunks_repo().list_for_file(file_id) == []

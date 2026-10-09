@@ -135,12 +135,18 @@ def _clear_chunks_with_retry(file_id: str) -> bool:
     return False
 
 
+def _superseded_status(cf_repo, started_row: dict) -> str | None:
+    current = cf_repo.get(started_row["id"]) or {}
+    if current.get("sha256") != started_row.get("sha256") or current.get("processing_status") != "processing":
+        return current.get("processing_status") or "missing"
+    return None
+
+
 def _set_unsearchable_status(cf_repo, started_row: dict, *, status: str, detail: dict) -> str:
     file_id = started_row["id"]
-    current = cf_repo.get(file_id) or {}
-    superseded = current.get("sha256") != started_row.get("sha256") or current.get("processing_status") != "processing"
-    if superseded:
-        return current.get("processing_status") or "missing"
+    superseded = _superseded_status(cf_repo, started_row)
+    if superseded is not None:
+        return superseded
     if not _clear_chunks_with_retry(file_id):
         cf_repo.set_status(
             file_id,
@@ -150,9 +156,18 @@ def _set_unsearchable_status(cf_repo, started_row: dict, *, status: str, detail:
                 "reason": "chunk_cleanup_failed: earlier text may still be searchable; reingest the file",
             },
         )
-        return "needs_review"
+        return "rejected"
     cf_repo.set_status(file_id, status=status, detail=detail)
     return status
+
+
+def _keep_last_good_state(cf_repo, started_row: dict, *, otherwise_status: str, otherwise_detail: dict) -> None:
+    if _superseded_status(cf_repo, started_row) is not None:
+        return
+    if started_row.get("processing_status") == "indexed":
+        cf_repo.set_status(started_row["id"], status="indexed", detail=started_row.get("processing_detail"))
+    else:
+        cf_repo.set_status(started_row["id"], status=otherwise_status, detail=otherwise_detail)
 
 
 def ingest_file(file_id: str, *, preloaded_text: str | None = None, image_count: int = 0) -> str:
@@ -318,20 +333,32 @@ def ingest_file(file_id: str, *, preloaded_text: str | None = None, image_count:
             detail={"tier": 1, "kind": "tabular", "reason": str(exc)},
         )
     except CollectionIngestBusy as exc:
-        cf_repo.set_status(
-            file_id,
-            status="needs_review",
-            detail={"tier": 1, "kind": "tabular", "reason": f"collection_ingest_busy: {exc}; reingest the file"},
+        _keep_last_good_state(
+            cf_repo,
+            row,
+            otherwise_status="needs_review",
+            otherwise_detail={
+                "tier": 1,
+                "kind": "tabular",
+                "reason": f"collection_ingest_busy: {exc}; reingest the file",
+            },
         )
         return "needs_review"
     except CollectionLockLost as exc:
-        cf_repo.set_status(
-            file_id,
-            status="needs_review",
-            detail={"tier": 1, "kind": "tabular", "reason": f"collection_lock_lost: {exc}; reingest the file"},
+        _keep_last_good_state(
+            cf_repo,
+            row,
+            otherwise_status="needs_review",
+            otherwise_detail={
+                "tier": 1,
+                "kind": "tabular",
+                "reason": f"collection_lock_lost: {exc}; reingest the file",
+            },
         )
         return "needs_review"
     except Exception as exc:  # pragma: no cover - defensive
         logger.exception("ingest_file failed file_id=%s", file_id)
-        cf_repo.set_status(file_id, status="rejected", detail={"reason": f"ingest_error: {exc}"})
-        return "rejected"
+        if row.get("processing_status") == "indexed":
+            _keep_last_good_state(cf_repo, row, otherwise_status="rejected", otherwise_detail={})
+            return "rejected"
+        return _set_unsearchable_status(cf_repo, row, status="rejected", detail={"reason": f"ingest_error: {exc}"})
