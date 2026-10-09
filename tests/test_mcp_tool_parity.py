@@ -189,7 +189,12 @@ def test_agent_job_files_tools_are_foundation_tools():
     counterpart to `agent_job_get`, on the same two foundation transports."""
     from app.api.mcp.foundation_tools import FOUNDATION_TOOL_NAMES
 
-    for name in ("agent_job_files", "agent_job_file_download"):
+    for name in (
+        "agent_job_files",
+        "agent_job_file_download",
+        "agent_session_files",
+        "agent_session_file_download",
+    ):
         assert name in FOUNDATION_TOOL_NAMES
 
 
@@ -481,6 +486,7 @@ _TITLE_VERBS = {
     "read",
     "create",
     "update",
+    "reindex",
     "delete",
     "add",
     "remove",

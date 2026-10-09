@@ -215,6 +215,7 @@ def _without_ai_snippet(body: bytes) -> bytes:
     from app.artifacts import pages
 
     snippet = (pages.ai_head_snippet(SHARE, 1) + pages.favicon_link()).encode()
+    body = _fx.strip_preview(body.decode()).encode()
     assert body.count(snippet) == 1
     return body.replace(snippet, b"")
 

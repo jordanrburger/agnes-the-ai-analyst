@@ -128,22 +128,29 @@ def packages_with_row_policy(package_ids: list[str]) -> list[str]:
     return flagged
 
 
-def row_policy_hint(rls_package_ids: list[str]) -> str:
+def row_policy_hint(rls_package_ids: list[str], linked: bool = False) -> str:
     if not rls_package_ids:
         return ""
+    if linked:
+        return (
+            f" Access policies (row filters or column masks) apply to {', '.join(rls_package_ids)}. Agnes does "
+            "not run this app, so what each viewer sees depends on the identity the app itself queries Agnes with."
+        )
     return (
-        f" Row-level access policies apply to {', '.join(rls_package_ids)}: in 'owner' identity each viewer "
-        "sees the owner's filtered rows instead of their own. Switch to data_identity='viewer' unless this "
-        "app deliberately shows everyone the same view."
+        f" Access policies (row filters or column masks) apply to {', '.join(rls_package_ids)}: in 'owner' "
+        "identity each viewer sees the owner's filtered data instead of their own. Switch to "
+        "data_identity='viewer' unless this app deliberately shows everyone the same view."
     )
 
 
-def broad_share_confirmation_detail(package_ids: list[str], hint_lead: str, hint_tail: str) -> dict[str, Any]:
+def broad_share_confirmation_detail(
+    package_ids: list[str], hint_lead: str, hint_tail: str, linked: bool = False
+) -> dict[str, Any]:
     rls_package_ids = packages_with_row_policy(package_ids)
     return {
         "error": "broad_share_needs_confirmation",
         "rls_package_ids": rls_package_ids,
-        "hint": hint_lead + row_policy_hint(rls_package_ids) + hint_tail,
+        "hint": hint_lead + row_policy_hint(rls_package_ids, linked) + hint_tail,
         "data_package_ids": package_ids,
     }
 

@@ -36,11 +36,6 @@ strong evidence:
      because the entity overlap corroborates it, but still enough to rule
      out two unrelated same-domain facts that merely share a couple of
      tags.
-
-The plain entity-overlap heuristic (without any lexical corroboration)
-remains available as an *advisory* signal via
-``_record_duplicate_candidates()``, which still writes a ``likely_duplicate``
-relation row for review — it just no longer auto-merges on its own.
 """
 
 import logging
@@ -98,6 +93,37 @@ _LEXICAL_CANDIDATE_LIMIT = 100
 # lexical check below it rather than risk merging two short, unrelated
 # facts.
 _MIN_TEXT_LENGTH_FOR_LEXICAL_MATCH = 40
+
+ADVISORY_LEXICAL_FLOOR = 0.5
+
+MAX_ADVISORY_CANDIDATES_PER_ITEM = 3
+
+
+_DECISIVE_TOKEN_RE = re.compile(
+    r"\d[\w.:/,-]*"
+    r"|\b(?:mon|tues|wednes|thurs|fri|satur|sun)day"
+    r"|\b(?:january|february|march|april|june|july|august|september|october|november|december)\b"
+)
+
+_NEGATION_RE = re.compile(r"\b(?:not|no|never|none|nobody|nothing|cannot)\b|n['\u2019]t\b")
+
+_SPACED_CLOCK_SUFFIX_RE = re.compile(r"(\d)\s*([ap])\.?\s?m\b\.?")
+
+
+def _lexical_ratio(a: str, b: str) -> float:
+    return SequenceMatcher(None, a, b, autojunk=False).ratio()
+
+
+def _decisive_tokens(text: str) -> frozenset:
+    text = _SPACED_CLOCK_SUFFIX_RE.sub(r"\1\2m", text)
+    tokens = {token.rstrip(".,") for token in _DECISIVE_TOKEN_RE.findall(text)}
+    if _NEGATION_RE.search(text):
+        tokens.add("not")
+    return frozenset(tokens)
+
+
+def _same_decisive_tokens(a: str, b: str) -> bool:
+    return _decisive_tokens(a) == _decisive_tokens(b)
 
 
 def _normalize_text(title: Optional[str], content: Optional[str]) -> str:
@@ -180,8 +206,10 @@ def find_duplicate_target(
             normalized_cand = _normalize_text(cand.get("title"), cand.get("content"))
             if len(normalized_cand) < _MIN_TEXT_LENGTH_FOR_LEXICAL_MATCH:
                 continue
-            ratio = SequenceMatcher(None, normalized_new, normalized_cand).ratio()
+            ratio = _lexical_ratio(normalized_new, normalized_cand)
             if ratio < LEXICAL_MERGE_WITH_ENTITIES_THRESHOLD:
+                continue
+            if not _same_decisive_tokens(normalized_new, normalized_cand):
                 continue
             cand["lexical_ratio"] = ratio
             candidates[cand_id] = cand
@@ -199,8 +227,8 @@ def find_duplicate_target(
             normalized_cand = _normalize_text(cand.get("title"), cand.get("content"))
             if len(normalized_cand) < _MIN_TEXT_LENGTH_FOR_LEXICAL_MATCH:
                 continue
-            ratio = SequenceMatcher(None, normalized_new, normalized_cand).ratio()
-            if ratio >= LEXICAL_SIMILARITY_THRESHOLD:
+            ratio = _lexical_ratio(normalized_new, normalized_cand)
+            if ratio >= LEXICAL_SIMILARITY_THRESHOLD and _same_decisive_tokens(normalized_new, normalized_cand):
                 cand["lexical_ratio"] = ratio
                 candidates[cand_id] = cand
 
@@ -240,18 +268,31 @@ def _record_duplicate_candidates(
     if not domain:
         return 0
 
-    candidates = repo.find_duplicate_candidates_by_entities(
+    normalized_new = _normalize_text(new_item.get("title"), new_item.get("content"))
+    if len(normalized_new) < _MIN_TEXT_LENGTH_FOR_LEXICAL_MATCH:
+        return 0
+
+    corroborated = []
+    for cand in repo.find_duplicate_candidates_by_entities(
         new_item_id=item_id,
         entities=entities,
         domain=domain,
         min_overlap=MIN_ENTITY_OVERLAP,
-    )
+    ):
+        if not cand.get("id"):
+            continue
+        normalized_cand = _normalize_text(cand.get("title"), cand.get("content"))
+        if len(normalized_cand) < _MIN_TEXT_LENGTH_FOR_LEXICAL_MATCH:
+            continue
+        ratio = _lexical_ratio(normalized_new, normalized_cand)
+        if ratio < ADVISORY_LEXICAL_FLOOR:
+            continue
+        corroborated.append((ratio, cand.get("jaccard") or 0.0, cand))
+    corroborated.sort(key=lambda entry: (entry[0], entry[1]), reverse=True)
 
     recorded = 0
-    for cand in candidates:
-        cand_id = cand.get("id")
-        if not cand_id:
-            continue
+    for _ratio, _jaccard, cand in corroborated[:MAX_ADVISORY_CANDIDATES_PER_ITEM]:
+        cand_id = cand["id"]
         try:
             repo.create_relation(
                 item_a_id=item_id,

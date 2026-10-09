@@ -245,6 +245,21 @@ class ChatSessionPgRepository:
             rows = conn.execute(sa.text(sql), params).mappings().all()
         return [_row_to_session(r) for r in rows]
 
+    def list_delegated_children(self, parent_id: str, user_email: str, *, limit: int = 20) -> list[ChatSession]:
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        "SELECT * FROM chat_sessions WHERE delegated_from = :parent AND user_email = :user_email "
+                        "ORDER BY started_at DESC, id DESC LIMIT :limit"
+                    ),
+                    {"parent": parent_id, "user_email": user_email, "limit": int(limit)},
+                )
+                .mappings()
+                .all()
+            )
+        return [_row_to_session(r) for r in rows]
+
     def find_profile_session(
         self,
         user_email: str,
@@ -423,6 +438,20 @@ class ChatSessionPgRepository:
                 {"ids": list(session_ids)},
             ).all()
         return {r[0]: r[1] for r in rows}
+
+    def openable_session_ids(self, session_ids: list[str], user_email: str) -> set[str]:
+        if not session_ids:
+            return set()
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT s.id FROM chat_sessions s WHERE s.id = ANY(:ids) AND (s.user_email = :email"
+                    " OR EXISTS (SELECT 1 FROM chat_session_participants p WHERE p.session_id = s.id"
+                    " AND p.user_email = :email AND p.left_at IS NULL))"
+                ),
+                {"ids": list(session_ids), "email": user_email},
+            ).all()
+        return {r[0] for r in rows}
 
     def restore_session_if_archived(self, chat_id: str) -> bool:
         """Un-archive ``chat_id`` only if it IS archived — mirrors

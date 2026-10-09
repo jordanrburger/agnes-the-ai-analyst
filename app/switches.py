@@ -217,7 +217,7 @@ SWITCHES: tuple[Switch, ...] = (
         editable=True,
         description=(
             'The "Report a problem" rail/user-menu entry, its dialog, /me/issues '
-            "and /admin/issues. Off by default (TCRD-396): the feature shipped ahead "
+            "and /admin/issues. Off by default: the feature shipped ahead "
             "of an agreed support channel and reached every instance, including ones "
             "that already had one, with no way to withhold it. Hides UI only: "
             "/api/issues/* keeps serving, so a report already filed stays visible to "
@@ -515,7 +515,9 @@ SWITCHES: tuple[Switch, ...] = (
             "The rebuilt corporate memory. Session analysis records what users teach, "
             "correct or find missing as memory signals (GET /api/memory/signals). Adds one "
             "LLM call per lesson found, not per conversation. Needs `session_analysis` on. "
-            "Postgres-only."
+            "Postgres-only. While on, the legacy corporate memory pipeline (the CLAUDE.local.md "
+            "collector, the transcript verification detector, next-action mining and memory "
+            "mining) does not run and its `corporate_memory` settings are hidden."
         ),
     ),
     Switch(
@@ -724,7 +726,7 @@ SWITCHES: tuple[Switch, ...] = (
         editable=True,
         description=(
             "Accept the MCP bearer token as a ?token= query param on SSE GET, for clients "
-            "that cannot set headers. OFF by default since the #1656 audit follow-up (was "
+            "that cannot set headers. OFF by default since an audit follow-up (was "
             "grandfathered on) — the token lands in every request log when used (CWE-598), "
             "plus browser history and proxy access logs. Turn this on only for a documented "
             "client that genuinely cannot send the Authorization header; every connection "
@@ -888,8 +890,8 @@ SWITCHES: tuple[Switch, ...] = (
             "Enforce the DNS-free half of the MCP source url policy (scheme + "
             "literal-IP checks) every time Agnes dials an http/sse MCP source with a "
             "credential — tool calls, scheduled materialize, admin introspection and "
-            "an analyst's own connection test — not only when a source is configured "
-            "(#1216). On by default. A source whose url the policy refuses (a "
+            "an analyst's own connection test — not only when a source is configured. "
+            "On by default. A source whose url the policy refuses (a "
             "link-local, reserved or unspecified literal IP, cleartext http to a "
             "public literal IP, a non-http(s) scheme) fails at call time before any "
             "credential is resolved; private, loopback and hostname urls are not "
@@ -991,7 +993,7 @@ SWITCHES: tuple[Switch, ...] = (
         editable=True,
         description=(
             "Cost guardrail (bytes) for `agnes pull`'s auto-snapshot of an "
-            "access-policied `server_only` table (#2536, follow-up to #1979): the "
+            "access-policied `server_only` table: the "
             "first time an analyst has no local copy, `pull` fetches their own "
             "filtered slice via the same mechanism `agnes snapshot create` uses, "
             "gated by this estimate check (mirrors "
@@ -1034,6 +1036,24 @@ SWITCHES: tuple[Switch, ...] = (
             "Before an Agent Wallet purchase is signed, a model compares the purchase "
             "with the Spending Mandate's task and refuses a mismatch. On by default; "
             "turn off only where the extra model call is unwanted."
+        ),
+    ),
+    Switch(
+        name="voice_calls",
+        config_keys=("voice", "enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Voice calls to agents: users call an agent from its card on /agents or by "
+            "dialling the agent's phone number, and a speech-to-speech model answers with "
+            "the agent's instructions. Needs the Gemini API key (and the Twilio credentials "
+            "for phone calls) in the voice secrets. Also gates instructions from an artifact: "
+            "binding an agent to an artifact as its instructions. Postgres-only. Experimental - "
+            "off by default."
         ),
     ),
     Switch(
@@ -1235,6 +1255,23 @@ SWITCHES: tuple[Switch, ...] = (
             "`agent_response` path unchanged. Needs a Postgres-backed instance with chat on; anywhere else "
             "the producers keep the existing path. Turn on only once every gateway and worker runs a release "
             "that consumes `agent_run` jobs."
+        ),
+    ),
+    Switch(
+        name="agent_run_cancel",
+        config_keys=("features", "agent_run_cancel"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="operations",
+        editable=True,
+        description=(
+            "Let the person who started an agent run, the agent's owner for runs under the owner's own "
+            "permissions, and an Admin request a stop of the run (`POST /api/v1/agent-runs/{run_id}/cancel`, "
+            "`agnes agent run cancel`, MCP `agent_run_cancel`). A stop is reported confirmed only on evidence. "
+            "Off: the cancel surfaces answer `409 feature_disabled`. Needs a Postgres-backed instance. Turn on "
+            "only once every gateway, API process and worker runs a release that carries the cancellation core."
         ),
     ),
     Switch(

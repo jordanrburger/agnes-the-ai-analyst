@@ -1057,6 +1057,19 @@ class ChatRepository:
         ).fetchall()
         return {r[0]: r[1] for r in rows}
 
+    def openable_session_ids(self, session_ids: list[str], user_email: str) -> set[str]:
+        if self._sessions_pg is not None:
+            return self._sessions_pg.openable_session_ids(session_ids, user_email)
+        if not session_ids:
+            return set()
+        rows = self._conn.execute(
+            "SELECT s.id FROM chat_sessions s WHERE s.id = ANY(?) AND (s.user_email = ?"
+            " OR EXISTS (SELECT 1 FROM chat_session_participants p WHERE p.session_id = s.id"
+            " AND p.user_email = ? AND p.left_at IS NULL))",
+            [list(session_ids), user_email, user_email],
+        ).fetchall()
+        return {r[0] for r in rows}
+
     def has_turn(self, session_id: str, turn_id: str) -> bool:
         """See ``ChatMessagePgRepository.has_turn``. ``turn_id`` has no
         DuckDB column (A3 freeze -- ``append_message`` drops it), so the
@@ -1125,6 +1138,20 @@ class ChatRepository:
 
             raise RequiresPostgresBackend("next-action telemetry")
         return self._messages_pg.assistant_contents_since(since, limit=limit, surface=surface)
+
+    def list_messages_for_turn(
+        self, session_id: str, turn_id: str, *, after_id: str | None = None, limit: int = 500
+    ) -> list[ChatMessage]:
+        if self._messages_pg is None:
+            from src.repositories import RequiresPostgresBackend
+
+            raise RequiresPostgresBackend("agent run transcripts")
+        return self._messages_pg.list_messages_for_turn(session_id, turn_id, after_id=after_id, limit=limit)
+
+    def turn_has_message(self, session_id: str, turn_id: str, message_id: str) -> bool:
+        if self._messages_pg is not None:
+            return self._messages_pg.turn_has_message(session_id, turn_id, message_id)
+        return False
 
     def list_for_sessions(self, session_ids: list[str]) -> dict[str, list[ChatMessage]]:
         """See ``ChatMessagePgRepository.list_for_sessions``'s docstring --
@@ -1320,6 +1347,11 @@ class ChatRepository:
                 artifact_bound=artifact_bound,
             )
         return None
+
+    def list_delegated_children(self, parent_id: str, user_email: str, *, limit: int = 20) -> list[ChatSession]:
+        if self._sessions_pg is not None:
+            return self._sessions_pg.list_delegated_children(parent_id, user_email, limit=limit)
+        return []
 
     def list_sessions_for_participant(self, user_email: str) -> list[ChatSession]:
         """Co-sessions where this email is an active participant."""

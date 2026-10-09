@@ -49,7 +49,18 @@ REPO_WIDE_GATES = (
     "tests/test_api_response_typing_ratchet.py",
     "tests/test_exhaustiveness_gate.py",
 )
-IMPACTABLE_ROOTS = ("src/", "app/", "cli/", "connectors/", "services/", "scripts/", "tests/", "web/")
+IMPACTABLE_ROOTS = (
+    "src/",
+    "app/",
+    "cli/",
+    "connectors/",
+    "services/",
+    "scripts/",
+    "tests/",
+    "web/",
+    "docs/c4/",
+    "docs/diagrams/agnes-c4-",
+)
 WEB_ROOT = "web/"
 WEB_INPUTS = (WEB_ROOT, "tests/snapshots/openapi.json")
 MAIN_SUITE = (["tests", "connectors"], ["tests/db_pg"])

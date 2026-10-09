@@ -44,6 +44,14 @@
       "stylesheets": ["css/icon_btn.css", "css/admin_mcp_sources.css"]
     },
     {
+      "path": "/admin/mcp-sources/{source_id}",
+      "spa": false,
+      "title": "MCP source",
+      "chrome": "admin",
+      "admin": true,
+      "entity": "admin_mcp_source"
+    },
+    {
       "path": "/admin/mcp-tools/{tool_id}/grants",
       "spa": true,
       "title": "Tool grants",
@@ -58,6 +66,15 @@
       "title": "Agents",
       "chrome": "admin",
       "admin": true,
+      "section_tabs": true
+    },
+    {
+      "path": "/admin/agents/requests",
+      "spa": true,
+      "title": "Agent share requests",
+      "chrome": "admin",
+      "admin": true,
+      "legacy": false,
       "section_tabs": true
     },
     {
@@ -212,6 +229,15 @@
       "chrome": "app",
       "admin": false,
       "legacy": false,
+      "private": true
+    },
+    {
+      "path": "/cli/auth/start",
+      "spa": true,
+      "legacy": false,
+      "title": "Authorize CLI",
+      "chrome": "app",
+      "admin": false,
       "private": true
     },
     {
@@ -504,6 +530,16 @@
       "access": "wallet_settings",
       "admin": false,
       "legacy": false
+    },
+    {
+      "path": "/semantic-layer/{slug}",
+      "spa": true,
+      "legacy": false,
+      "title": "Semantic model — Definitions",
+      "chrome": "app",
+      "admin": false,
+      "entity": "semantic_model",
+      "sheet": true
     },
     {
       "path": "/semantic-layer/{slug}/$",

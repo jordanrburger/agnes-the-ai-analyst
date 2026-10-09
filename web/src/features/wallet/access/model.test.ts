@@ -5,6 +5,8 @@ import {
   balanceFacts,
   buyingAgent,
   fundingPerson,
+  managerDiffersFromPayer,
+  managingPerson,
   mergeAccessPages,
   sharingText,
 } from './model'
@@ -65,6 +67,26 @@ describe('purchased access model', () => {
     })
     expect(
       fundingPerson({ ...ACCESS, funding_user_name: null, funding_user_email: null }).deleted,
+    ).toBe(true)
+  })
+
+  it('names the manager separately from the payer', () => {
+    expect(managerDiffersFromPayer(ACCESS)).toBe(false)
+    const shared = {
+      ...ACCESS,
+      manager_user_id: 'user-bob',
+      manager_user_name: 'Bob Builder',
+      manager_user_email: 'bob@example.com',
+    }
+    expect(managerDiffersFromPayer(shared)).toBe(true)
+    expect(managingPerson(shared)).toEqual({
+      id: 'user-bob',
+      name: 'Bob Builder',
+      email: 'bob@example.com',
+      deleted: false,
+    })
+    expect(
+      managingPerson({ ...shared, manager_user_name: null, manager_user_email: null }).deleted,
     ).toBe(true)
   })
 

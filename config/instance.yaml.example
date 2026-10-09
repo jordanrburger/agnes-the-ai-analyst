@@ -540,6 +540,8 @@ auth:
 
 # corporate_memory_v2:
 #   enabled: false
+#   approval_policy: review      # review | auto
+#   min_distinct_users: 2        # under auto only, 1-50
 
 # --- Per-trail retention (optional, Track E3 Slice 1) ---
 # Opt-in day windows for the other unbounded audit/activity trails. EVERY
@@ -2753,6 +2755,8 @@ studio:
 # agents:
 #   inbound_triggers:
 #     enabled: false
+#   agent_run_cancel_lock_timeout_ms: 5000
+#   agent_run_cancel_teardown_deadline_seconds: 20
 
 # ---------------------------------------------------------------------------
 # Agents pay x402 services from one company wallet within a Spending Mandate a
@@ -2764,7 +2768,7 @@ studio:
 #   enabled: false
 #   network: base-sepolia
 #   intent_check_enabled: true
-#   authorization_validity_seconds: 120
+#   authorization_validity_seconds: 900  # ceiling on the merchant's maxTimeoutSeconds, a whole number above 0
 #   reserved_lease_seconds: 60
 #   duplicate_window_seconds: 600
 #   max_purchase_usd: "5"
@@ -2789,3 +2793,25 @@ studio:
 #   access_operation_lease_seconds: 120
 #   export_max_concurrent: 4
 #   export_timeout_seconds: 120
+
+# ---------------------------------------------------------------------------
+# Voice calls to agents, from the /agents page and by phone. The Gemini API key
+# and the Twilio credentials are never set here: an admin stores them in the
+# vault (`agnes admin voice-secret set`). Every key below is editable in
+# /admin/server-config and read on every call.
+#
+# voice:
+#   enabled: false
+#   provider: gemini
+#   model: gemini-3.1-flash-live-preview
+#   api_version: v1alpha
+#   max_concurrent_calls: 20
+#   agent_max_concurrent_calls: 10
+#   max_call_minutes: 20
+#   agent_monthly_minutes: 600
+#   user_daily_minutes: 60
+#   default_voice: Kore
+#   enrolment_from_number: ""
+#   switchboard_number: ""
+#   connect_timeout_s: 5
+#   drain_timeout_s: 120

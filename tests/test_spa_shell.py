@@ -5,6 +5,7 @@ from __future__ import annotations
 import dataclasses
 import json
 import logging
+import re
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -438,6 +439,31 @@ def test_mcp_source_exists_is_scoped_to_the_caller(monkeypatch: pytest.MonkeyPat
 
     monkeypatch.setattr(mcp_passthrough, "source_detail_payload", lambda source_id, u: None)
     assert spa._mcp_source_exists("src_hidden", user) is False
+
+
+def test_admin_mcp_source_route_finds_a_source_hidden_from_passthrough(monkeypatch: pytest.MonkeyPatch) -> None:
+    import json
+
+    from app.api import mcp_passthrough
+    from src import repositories
+
+    routes = json.loads((Path(__file__).resolve().parents[1] / "web" / "spa-routes.json").read_text())
+    route = next(r for r in routes["routes"] if r["path"] == "/admin/mcp-sources/{source_id}")
+    assert route["entity"] == "admin_mcp_source"
+
+    admin = {"id": "admin1", "email": "admin1@example.com"}
+    monkeypatch.setattr(mcp_passthrough, "source_detail_payload", lambda source_id, u: None)
+
+    class _Repo:
+        def get(self, source_id: str) -> dict[str, str] | None:
+            return {"id": source_id} if source_id == "src_no_tools" else None
+
+    monkeypatch.setattr(repositories, "mcp_sources_repo", lambda: _Repo())
+    lookup = ENTITIES[route["entity"]]
+    assert spa._mcp_source_exists("src_no_tools", admin) is False
+    assert lookup.exists("src_no_tools", admin) is True
+    assert lookup.exists("src_missing", admin) is False
+    assert lookup.not_found == "mcp_source_not_found"
 
 
 def test_wallet_purchase_entity_404(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1193,7 +1219,9 @@ def test_the_image_builds_the_bundle_the_islands_load() -> None:
     assert spa.ISLAND_ENTRIES, "no islands left — drop this test with the last one"
     for dockerfile in ("Dockerfile", "tests/e2e/Dockerfile.e2e"):
         text = (repo_root / dockerfile).read_text()
-        assert "FROM node:22-alpine AS web" in text, f"{dockerfile} has no web build stage"
+        assert re.search(r"^FROM node:22-alpine(@sha256:[0-9a-f]{64})? AS web$", text, re.MULTILINE), (
+            f"{dockerfile} has no web build stage"
+        )
         last_stage = text.rsplit("\nFROM ", 1)[-1]
         assert "COPY --from=web /src/app/web/static/spa /app/app/web/static/spa" in last_stage, (
             f"{dockerfile}: the final stage does not copy the built bundle, so the image "

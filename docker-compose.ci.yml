@@ -3,8 +3,8 @@
 services:
   app:
     environment:
-      - JWT_SECRET_KEY=smoke-test-ci-key-minimum-32-chars-xx
-      - SESSION_SECRET=smoke-test-session-key-32-chars-min-x
+      - JWT_SECRET_KEY=${JWT_SECRET_KEY:-}
+      - SESSION_SECRET=${SESSION_SECRET:-}
       - DATA_DIR=/data
       - TESTING=0
     ports:

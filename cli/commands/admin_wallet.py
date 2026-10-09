@@ -35,6 +35,10 @@ admin_wallet_access_app = typer.Typer(
     help="Purchased Access: review, revoke, narrow, unlock, reprovision, test", no_args_is_help=True
 )
 admin_wallet_app.add_typer(admin_wallet_access_app, name="access")
+admin_wallet_catalog_app = typer.Typer(
+    help="The x402 discovery catalog copy that `agnes wallet discover` searches", no_args_is_help=True
+)
+admin_wallet_app.add_typer(admin_wallet_catalog_app, name="catalog")
 
 _API = "/api/admin/wallet"
 _SECP256K1_ORDER = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141
@@ -391,9 +395,14 @@ def overview(as_json: bool = typer.Option(False, "--json", help="Machine-readabl
         typer.echo(f"chain balance: ${chain['balance_usd']} (observed {chain['observed_at']})")
     else:
         typer.echo(f"chain balance: {_known(None, chain['error'])}")
+    check = body.get("balance_check")
+    if check is not None:
+        typer.echo(f"balance check: {_balance_check_text(check)}")
     typer.echo(
         f"reconciliation: {_reconciliation_text(recon['status'], recon['checked_at'], recon['cursor_block'], recon['halted_reason'])}"
-        + _scan_progress_text(recon.get("checked_through"), recon.get("failure"), recon.get("failed_at"))
+        + _scan_progress_text(
+            recon.get("checked_through"), recon.get("failure"), recon.get("failed_at"), recon.get("failure_detail")
+        )
     )
     typer.echo(
         f"settled today: ${body['settled_today_usd']}  this month: ${body['settled_month_usd']} (reservation date, UTC)"
@@ -409,6 +418,14 @@ def overview(as_json: bool = typer.Option(False, "--json", help="Machine-readabl
     )
     _echo_items("recent activity", body["activity_items"], body["activity_truncated"], "agnes admin wallet notices")
     _source()
+
+
+def _balance_check_text(check: dict) -> str:
+    if check["status"] == "shortfall":
+        return f"SHORTFALL ${check['shortfall_usd']} below the amount Agnes can account for (block {check['block']})"
+    if check["status"] == "unknown":
+        return f"unknown ({check['unknown_reason']})"
+    return f"ok (block {check['block']})"
 
 
 def _echo_items(heading: str, items: list[dict], truncated: bool, more_command: str) -> None:
@@ -430,10 +447,14 @@ def _reconciliation_text(status: str, checked_at: str | None, block: int | None,
     return f"{text}; halted: {_plain(halted)}" if halted else text
 
 
-def _scan_progress_text(checked_through: str | None, failure: str | None, failed_at: str | None) -> str:
+def _scan_progress_text(
+    checked_through: str | None, failure: str | None, failed_at: str | None, detail: str | None = None
+) -> str:
     text = f"; payments checked through {checked_through}" if checked_through else ""
     if failure:
         text += f"; last scan failed since {failed_at}: {_plain(failure)}"
+        if detail:
+            text += f" ({_plain(detail)})"
     return text
 
 
@@ -617,7 +638,10 @@ def reconciliation(
             current["halted_reason"],
         )
         + _scan_progress_text(
-            current.get("checked_through"), current.get("scan_failure"), current.get("scan_failed_at")
+            current.get("checked_through"),
+            current.get("scan_failure"),
+            current.get("scan_failed_at"),
+            current.get("scan_failure_detail"),
         )
     )
     _source()
@@ -848,7 +872,10 @@ def merchants(as_json: bool = typer.Option(False, "--json", help="Machine-readab
 def notices(
     kind: str | None = typer.Option(None, "--kind", help="Only this notice kind, e.g. wallet.low_balance"),
     status: str | None = typer.Option(
-        None, "--status", click_type=click.Choice(["open", "acknowledged", "resolved", "unresolved"]), help="Only this status"
+        None,
+        "--status",
+        click_type=click.Choice(["open", "acknowledged", "resolved", "unresolved"]),
+        help="Only this status",
     ),
     limit: int = typer.Option(50, "--limit", min=1, max=500, help="Maximum notices"),
     before: str | None = typer.Option(None, "--before", help="Only notices created before this timestamp"),
@@ -1236,8 +1263,9 @@ def _view_lines(view: dict) -> list[str]:
     balance = f"${view['balance_usd']}" if view.get("balance_status") == "ok" else "unknown"
     lines = [
         (
-            f"{view['access_id']}  {view['status']:<19}  {view['adapter']}  funding_user={view['funding_user_id']}"
-            f"  agent={view['buying_agent_id']}  expires={view.get('expires_at') or '-'}  balance={balance}"
+            f"{view['access_id']}  {view['status']:<19}  {view['adapter']}  payer={view['funding_user_id']}"
+            f"  manager={view['manager_user_id']}  agent={view['buying_agent_id']}"
+            f"  expires={view.get('expires_at') or '-'}  balance={balance}"
         )
     ]
     sharing = view.get("sharing") or {}
@@ -1442,3 +1470,57 @@ def access_test(
     truncated = "  (truncated)" if body["truncated"] else ""
     typer.echo(f"ok  access={body['access_id']}  usage={body['usage_id']}{truncated}")
     typer.echo(body["result"]["text"])
+
+
+def _interval_text(seconds: object) -> str:
+    if not isinstance(seconds, int) or seconds <= 0:
+        return "unknown"
+    if seconds % 3600 == 0:
+        return f"{seconds // 3600}h"
+    if seconds % 60 == 0:
+        return f"{seconds // 60}m"
+    return f"{seconds}s"
+
+
+@admin_wallet_catalog_app.command("status")
+def catalog_status(as_json: bool = typer.Option(False, "--json", help="Machine-readable output")):
+    """How fresh the server's copy of the x402 discovery catalog is.
+
+    Server-only: the catalog copy is server app-state, refreshed on a schedule and never pulled locally."""
+    resp = api_get(f"{_API}/catalog")
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2))
+        return
+    typer.echo(f"wallet switch:  {'on' if body.get('wallet_enabled') else 'off'}")
+    typer.echo(f"last success:   {body.get('last_success_at') or 'never'}")
+    typer.echo(f"last failure:   {body.get('last_failure_at') or 'never'}")
+    if body.get("last_error"):
+        typer.echo(f"last error:     {body['last_error']}")
+    typer.echo(f"items:          {body.get('item_count', 0)}")
+    typer.echo(f"refreshes:      every {_interval_text(body.get('refresh_interval_seconds'))}")
+    typer.echo(f"freshness:      {'STALE' if body.get('stale') else 'fresh'}")
+    if body.get("stale"):
+        typer.echo("Queue a refresh with `agnes admin wallet catalog refresh`.")
+    typer.echo("source: server")
+
+
+@admin_wallet_catalog_app.command("refresh")
+def catalog_refresh(as_json: bool = typer.Option(False, "--json", help="Machine-readable output")):
+    """Queue a refresh of the server's x402 discovery catalog copy now.
+
+    Server-only: the refresh runs as a server job; nothing is pulled locally."""
+    resp = api_post(f"{_API}/catalog/refreshes")
+    if resp.status_code != 202:
+        _fail(resp)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2))
+        return
+    if body.get("deduped"):
+        typer.echo(f"A catalog refresh is already queued (job {body.get('job_id')}).")
+    else:
+        typer.echo(f"Catalog refresh queued (job {body.get('job_id')}).")
+    typer.echo("Check it with `agnes admin wallet catalog status`.")

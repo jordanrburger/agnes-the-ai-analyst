@@ -53,6 +53,7 @@ Deploying, configuring, and running an Agnes instance.
 - [`branding.md`](branding.md) — rebranding an instance with a brand file (`AGNES_BRAND_FILE` / `instance.brand_file`): colours, shell, logos, the contrast warnings
 - [`../SECURITY.md`](../SECURITY.md) — threat model, trust boundaries, known limitations, operator security checklist
 - [`RBAC.md`](RBAC.md) — access control: groups, members, resource grants
+- [`facts-fragmentation-audit.md`](facts-fragmentation-audit.md) — read-only report on duplicate nodes in the fact graph: surplus nodes per type, which clusters span disjoint collections, and what today's ingest rules already catch
 - [`table-access-policies.md`](table-access-policies.md) — per-table SQL policies: row filtering + column masking by caller identity
 - [`source-permissions.md`](source-permissions.md) — BigQuery passthrough: reads under each person's own Google credential, refusals and their next steps
 - [`user-documentation.md`](user-documentation.md) — the end-user guide shipped in every instance (`app/user_docs/`, served at `/documentation`): page format, the per-instance rules, and how to keep it true
@@ -81,6 +82,7 @@ Deploying, configuring, and running an Agnes instance.
 - [`observability.md`](observability.md) — structured logs, metrics, and what each carries
 - [`session-telemetry-managed-machines.md`](session-telemetry-managed-machines.md) — pointing Claude Code and Codex on managed machines at the server's OTLP endpoint: token kinds, `managed-settings.json` and Codex machine-wide config, attribution and identity assignment
 - [`session-analysis.md`](session-analysis.md) — on-instance conversation facet extraction: corpora, config, incremental caching, reconciliation rules, cost
+- [`corporate-memory-v2.md`](corporate-memory-v2.md) — rebuilt corporate memory (M2a, M2b): the item store, the review queue, the `memory_domain_curation` grant, and the hourly improvement agent
 - [`gcp-logging.md`](gcp-logging.md) — shipping container logs to Google Cloud Logging (fluentd driver + Ops Agent)
 - [`datadog-logging.md`](datadog-logging.md) — shipping container logs to Datadog instead (json-file driver + host agent)
 - [`load-testing.md`](load-testing.md) — measuring a live instance under concurrent load: throwaway identities, a journey driven over the web-chat WebSocket, and the server-side capture the dashboards cannot see

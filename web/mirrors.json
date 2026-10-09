@@ -7,7 +7,7 @@
       "flipped": "2026-10-06",
       "heads": {
         "jinja": ["app/web/templates/admin_agents.html", "app/web/static/js/filter_toolbar.js"],
-        "react": ["web/src/routes/admin/agents.tsx", "web/src/features/admin-agents/"]
+        "react": ["web/src/routes/admin/agents/index.tsx", "web/src/features/admin-agents/"]
       },
       "shared": [
         {
@@ -65,6 +65,21 @@
       "heads": {
         "jinja": ["app/web/templates/data_app_detail.html"],
         "react": ["web/src/routes/apps/detail.$slug.tsx", "web/src/features/data-app-detail/"]
+      },
+      "shared": []
+    },
+    {
+      "route": "/admin/mcp-sources/{source_id}",
+      "heads": {
+        "jinja": [
+          "app/web/templates/admin_mcp_source_detail.html",
+          "app/web/static/css/ds_dropdown.css",
+          "app/web/static/css/icon_btn.css"
+        ],
+        "react": [
+          "web/src/routes/admin/mcp-sources_.$source_id.tsx",
+          "web/src/features/mcp-source-detail/"
+        ]
       },
       "shared": []
     }

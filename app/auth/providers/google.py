@@ -159,7 +159,11 @@ async def google_callback(request: Request):
         return retry
 
     try:
-        token = await oauth.google.authorize_access_token(request)
+        try:
+            token = await oauth.google.authorize_access_token(request)
+        except Exception as exc:
+            logger.error("Google OAuth token exchange failed: %s", type(exc).__name__)
+            return RedirectResponse(url="/login?error=oauth_failed")
         user_info = token.get("userinfo", {})
         email = user_info.get("email", "")
         name = user_info.get("name", "")
@@ -252,6 +256,6 @@ async def google_callback(request: Request):
         )
         return response
 
-    except Exception as e:
-        logger.error(f"Google OAuth error: {e}")
+    except Exception:
+        logger.exception("Google OAuth callback failed")
         return RedirectResponse(url="/login?error=oauth_failed")

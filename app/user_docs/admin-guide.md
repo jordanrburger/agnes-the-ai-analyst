@@ -49,7 +49,7 @@ The flow offers:
 | BigQuery | Live queries, no copy |
 | Snowflake | Live or materialized, via a SQL warehouse |
 | Databricks | Live queries and materialized results, Unity Catalog |
-| SharePoint | Documents become Library collections, scoped per folder. A change notification from the drive starts a crawl only when the change can touch a scoped folder, and crawls started this way are spaced at least `extraction.webhook_min_interval_s` seconds apart (default 300, `0` for no spacing), set in [Server config](/admin/server-config). A crawl that lists a folder from scratch (the first crawl, a resync) also removes the documents whose files were deleted in SharePoint |
+| SharePoint | Documents become Library collections, scoped per folder. A change notification from the drive starts a crawl only when the change can touch a scoped folder, and crawls started this way are spaced at least `extraction.webhook_min_interval_s` seconds apart (default 300, `0` for no spacing), set in [Server config](/admin/server-config). A crawl that lists a folder from scratch (the first crawl, a resync) also removes the documents whose files were deleted in SharePoint. Every reader of a collection can also reindex one of its folders from the Library; that runs apart from the background sync and never interferes with it, so a stuck sync still needs an admin |
 | Jira | Real-time updates via webhooks. Site, account, project and refreshed fields in [Server config](/admin/server-config), API token and webhook secret in its Jira secrets card |
 | CSV and other files | No connector; people upload files through the [Library](/library) |
 
@@ -206,6 +206,22 @@ available to the API as `POST /api/admin/metrics/import` with
   and can sign in straight away, and the first person to connect makes its
   tools available to everyone in the groups. Tools that change data are
   included only with `--allow-writes`.
+  Each source shows its **Last check** on [MCP sources](/admin/mcp-sources),
+  on its own page and in `agnes admin mcp source list` / `show`: whether the
+  latest real call to it got through, how long ago that was, and the last
+  error (connect, handshake, call or response, with its class, HTTP status
+  and a short message with credentials removed). It is a record of the last
+  call, not a live health check, so the age is always shown; **Test
+  connection** (`agnes admin mcp source test`) makes a fresh one, and says
+  "not checked" when the URL policy, a disabled source or a missing sign-in
+  stopped it before it dialed. A failure on one person's own sign-in or on an
+  agent's own credential does not count against the source. Changing the
+  URL, the credential or the OAuth client starts the record afresh. The same
+  page names who created the source: the admin who added it or enabled chat
+  tools, or the agent that bought it and the person whose wallet paid. When a
+  call fails, the agent is told that the connection to that source in Agnes
+  failed, not the service behind it. The last check needs Postgres; on an
+  instance still on the older storage it reads **Unavailable**.
   From the command line, `agnes admin mcp source add <name>` takes a name of
   letters, digits and underscores that does not start with a digit, at most
   64 characters (`crm_internal`, not `crm-internal`). To register one tool
@@ -241,6 +257,19 @@ the worker, the API or the gateway briefly takes the whole site offline.
 The card needs the Postgres app-state backend. The same actions are
 available as `agnes admin process restart` and `agnes admin process
 restarts`.
+
+When the Cloud chat provider is `kai-agent` and its engine secret is set,
+**Chat sandboxes — E2B API key** appears in the same page. Paste the E2B key
+there to store it in the secrets vault; it is never shown again. The key takes
+effect after the operator runs `sudo /opt/agnes/scripts/ops/agnes-kai-e2b-key-sync.sh apply` on the server
+or at the next server boot. The apply restarts only the Kai engine and
+interrupts any turns running at that moment. The **E2B domain** field in the
+same panel picks which of the two E2B endpoints the key's team lives on,
+`e2b.dev` or `e2b-juliett.dev` (EU); "Not set here" keeps the deployment's
+setting. It takes effect the same way. The same settings are available as
+`agnes admin kai e2b-key status|set|clear` and `agnes admin kai e2b-domain
+set`. Storing the key or the domain requires the Postgres app-state backend; on a
+DuckDB-backed instance the save is refused with a message saying so.
 
 To send the instance's traces (model calls, agent turns) to your own
 OpenTelemetry collector, enter its address under **Trace export (OTLP)**

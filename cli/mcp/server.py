@@ -1173,9 +1173,13 @@ def data_app_create(slug: str, name: str, description: str = "") -> dict:
     ``data_app_create_draft`` needs an app to draft FROM, so an agent starting
     there got ``404 data_app_not_found`` with no way forward.
 
-    The app is created empty. Seed it before deploying: clone with
-    ``data_app_git_credential``, copy the baked scaffold from
-    ``scaffolds/nodejs-dashboard/`` inside the ``agnes-data-apps-extras`` skill directory, push to ``main``, then
+    The app is created empty. Seed it before deploying: in a chat sandbox clone
+    the repo through the relay (``git clone
+    "$AGNES_SERVER_BASE/data-apps.git/<slug>"``, no credential in the URL); a
+    client outside the chat sandbox clones with the URL from
+    ``data_app_git_credential``. Then copy the baked scaffold from
+    ``scaffolds/nodejs-dashboard/`` inside the ``agnes-data-apps-extras`` skill
+    directory, push to ``main``, then
     ``data_app_create_draft`` and ``data_app_deploy(draft_slug, mode="dev")``
     — every dev deploy needs a draft, the very first included
     (``dev_requires_draft`` otherwise). A prod deploy of a brand-new app
@@ -1212,7 +1216,9 @@ def data_app_create_draft(slug: str, branch: str = "init") -> dict:
         branch: Iteration branch name (default ``"init"``).
 
     Returns ``{"id", "slug", "branch", "git_clone_url"}`` — the draft's slug and
-    a git push credential embedded in the clone URL. Mirrors
+    the clone URL. From a chat sandbox the URL is the credential-free relay
+    (``$AGNES_SERVER_BASE/data-apps.git/<slug>``) and no push credential is
+    minted; from any other client it embeds a 24-hour push credential. Mirrors
     ``POST /api/data-apps/{slug}/drafts`` and ``agnes app draft create``.
     """
     try:
@@ -1248,6 +1254,10 @@ def data_app_delete_draft(slug: str, draft_slug: str) -> dict:
 def data_app_git_credential(slug: str) -> dict:
     """Mint a fresh git push credential for a data app — app owner or Admin only.
 
+    From a chat sandbox this mints nothing and returns the credential-free
+    relay URL (``$AGNES_SERVER_BASE/data-apps.git/<slug>``), so a push token
+    never lands in the conversation; clone and push through that URL.
+
     Args:
         slug: The app's slug (a prod app; drafts push through the same
               parent-repo credential).
@@ -1255,6 +1265,11 @@ def data_app_git_credential(slug: str) -> dict:
     Returns ``{"git_clone_url": "..."}`` with an embedded, time-scoped push
     credential. Mirrors ``POST /api/data-apps/{slug}/git-credential`` and
     ``agnes app git-credential``.
+
+    For clients outside the chat sandbox (an analyst's own machine, an
+    external MCP client) the URL embeds a live 24-hour push credential,
+    pinned to the app's slug, usable for git only, and dead with the token
+    that minted it. Revoke the parent PAT if a transcript leaks.
     """
     try:
         return api_post_json(f"/api/data-apps/{slug}/git-credential", {})
@@ -1431,7 +1446,10 @@ def data_app_set_data_identity(
                               leave an ALREADY broadly-shared app with data
                               packages declared — raises a
                               ``broad_share_needs_confirmation`` error
-                              otherwise (issue #2554).
+                              otherwise (issue #2554). The error's
+                              ``rls_package_ids`` lists the declared
+                              packages that carry access policies; name them
+                              when you ask the user.
 
     Returns the updated app dict plus
     ``{"redeploy": {"triggered": bool, "ok"?: bool, "detail"?: str}}``. Mirrors
@@ -1468,7 +1486,10 @@ def data_app_set_data_package_ids(slug: str, package_ids: list[str], confirm_bro
                               broadly-shared, ``owner``-identity app with
                               packages declared — raises a
                               ``broad_share_needs_confirmation`` error
-                              otherwise (issue #2554).
+                              otherwise (issue #2554). The error's
+                              ``rls_package_ids`` lists the declared
+                              packages that carry access policies; name them
+                              when you ask the user.
 
     Returns the updated app dict. Mirrors ``PATCH /api/data-apps/{slug}``
     and ``agnes app set-data-packages``. Postgres-backed instances only (A3

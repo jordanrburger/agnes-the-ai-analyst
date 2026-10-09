@@ -19,10 +19,16 @@ from src.net.ssrf_safe_client import SSRFRejected, build_async_client
 from src.wallet import access_adapters
 from src.wallet.access_network import credential_scope
 from src.wallet.chain import ChainUnavailable
+from src.wallet.funding import NO_FUNDING, FundingDecision, resolve_funding
 from src.wallet.limits import ReservationSettings, first_violation, month_bounds, per_purchase_checks
 from src.wallet.merchants import canonical_origin, check_payee, manifest_facts
 from src.wallet.networks import BASE_SEPOLIA, Network, network_for
-from src.wallet.refusals import Refusal, WalletRefused
+from src.wallet.refusals import NO_BUDGET_DETAIL, Refusal, WalletRefused
+from src.wallet.settings import (
+    AuthorizationCeilingInvalid,
+    authorization_ceiling_seconds,
+    authorization_ceiling_view,
+)
 from src.wallet.signer import SignerMismatch
 from src.wallet.units import atomic_to_usd, usd_to_atomic
 from src.wallet.x402 import (
@@ -57,6 +63,11 @@ STRIPPED_HEADERS = frozenset(
 )
 MERCHANT_NOTICE_RECIPIENTS = {"grant": "wallet"}
 SIGNING_UNAVAILABLE = "signing_unavailable"
+SIGN_FAILED = "sign_failed"
+SWITCHED_NOTICE = (
+    "Your own Spending Mandate for this agent has expired or was revoked; this purchase was paid from"
+    " {payer}'s shared budget."
+)
 ACCESS_MEDIA_TYPES = frozenset({"application/json", "text/plain"})
 
 
@@ -72,7 +83,8 @@ class InvalidPurchaseRequest(ValueError):
 class Spender:
     agent_id: str
     session_id: str | None
-    funding_user_id: str
+    spender_user_id: str
+    funding: FundingDecision | None = field(default=None, compare=False)
 
 
 @dataclass(frozen=True)
@@ -119,6 +131,7 @@ class PurchaseQuote:
     network: str
     asset: str
     resource: str
+    funding: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True)
@@ -135,6 +148,7 @@ class PurchaseOutcome:
     response_available: bool = True
     refusal: Refusal | None = None
     meta: AccessResponseMeta | None = None
+    funding: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True)
@@ -184,6 +198,24 @@ def access_fingerprint(
         "group_ids": sorted(set(group_ids)),
     }
     return hashlib.sha256(json.dumps(doc, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+def funding_view(decision: FundingDecision, repo: Any) -> dict[str, Any]:
+    view: dict[str, Any] = {"source": decision.source}
+    if decision.source == "shared" and decision.payer_user_id:
+        view["payer_name"] = repo.person_label(decision.payer_user_id)
+    if decision.switched_from is not None:
+        view["switched_from"] = decision.switched_from
+        view["notice"] = SWITCHED_NOTICE.format(payer=view.get("payer_name") or "the agent owner")
+    return view
+
+
+def stored_funding_view(row: dict[str, Any], repo: Any) -> dict[str, Any]:
+    shared = row["spent_by_user_id"] != row["funding_user_id"]
+    view: dict[str, Any] = {"source": "shared" if shared else "own"}
+    if shared:
+        view["payer_name"] = repo.person_label(row["funding_user_id"])
+    return view
 
 
 def _media_type(headers: dict[str, str]) -> str:
@@ -516,7 +548,7 @@ class WalletService:
             prepared = replace(prepared, sha256=req.access_fingerprint)
         repo = self._repo()
         if not req.quote_only:
-            existing = await asyncio.to_thread(repo.get_purchase_by_key, spender.funding_user_id, req.idempotency_key)
+            existing = await asyncio.to_thread(repo.get_purchase_by_key, spender.spender_user_id, req.idempotency_key)
             if existing is not None:
                 return await self._replay(repo, spender, existing, prepared, req.kind, access)
         if not self._spending_enabled():
@@ -528,11 +560,17 @@ class WalletService:
             raise WalletRefused(Refusal.wallet_frozen)
         if wallet["scan_halted_reason"]:
             raise WalletRefused(Refusal.wallet_halted)
-        mandate = await asyncio.to_thread(
-            repo.find_active_mandate, spender.agent_id, spender.session_id, spender.funding_user_id, started
-        )
+        if spender.funding is not None:
+            decision = await asyncio.to_thread(self._pinned_decision, repo, spender, started)
+        else:
+            decision = await asyncio.to_thread(
+                resolve_funding, repo, spender.agent_id, spender.session_id, spender.spender_user_id, started
+            )
+        mandate = decision.mandate
         if mandate is None:
-            raise WalletRefused(Refusal.no_active_mandate)
+            raise WalletRefused(Refusal.no_active_mandate, NO_BUDGET_DETAIL)
+        payer_user_id = str(decision.payer_user_id)
+        funding = funding_view(decision, repo)
         max_atomic = validate_purchase_request(req)
         network = network_for(wallet["network"])
         async with self._http(_request_timeout()) as client:
@@ -553,10 +591,11 @@ class WalletService:
                     body=first.body,
                     truncated=first.truncated,
                     state=None,
+                    funding=funding,
                 )
             requirement = self._requirement(first, network, max_atomic)
             if req.quote_only and req.kind == "access":
-                return await self._access_quote(repo, requirement, prepared.url, mandate)
+                return replace(await self._access_quote(repo, requirement, prepared.url, mandate), funding=funding)
             merchant = await self._known_merchant(repo, spender, requirement, prepared.url, network, started)
             merchant = await self._refetch_over_published_max(repo, merchant, requirement, network, started)
             if req.quote_only:
@@ -568,6 +607,7 @@ class WalletService:
                     network=requirement.network,
                     asset=requirement.asset,
                     resource=requirement.resource or prepared.url,
+                    funding=funding,
                 )
             turn_id = self._turn_id(spender, started)
             await asyncio.to_thread(
@@ -580,11 +620,13 @@ class WalletService:
                 prepared.url,
                 context={
                     "agent_id": spender.agent_id,
-                    "user_id": spender.funding_user_id,
+                    "user_id": spender.spender_user_id,
                     "session_id": spender.session_id,
                     "turn_id": turn_id,
                 },
             )
+            if decision.shared:
+                await self._require_runnable(spender)
             access_fields: dict[str, Any] = {}
             access_fence: dict[str, Any] = {}
             if req.kind == "access":
@@ -595,7 +637,8 @@ class WalletService:
                 wallet_id=wallet["id"],
                 mandate_id=mandate["id"],
                 merchant_id=merchant["id"],
-                funding_user_id=spender.funding_user_id,
+                funding_user_id=payer_user_id,
+                spent_by_user_id=spender.spender_user_id,
                 idempotency_key=req.idempotency_key,
                 amount=requirement.amount,
                 fields={
@@ -629,9 +672,31 @@ class WalletService:
                     raise _released_unsigned(current)
                 raise WalletRefused(refusal)
             header, valid_before = signed
-            return await self._deliver(
+            delivered = await self._deliver(
                 repo, client, row, prepared, header, valid_before, _merchant_view(merchant), access
             )
+            return replace(delivered, funding=funding)
+
+    @staticmethod
+    def _pinned_decision(repo: Any, spender: Spender, now: datetime) -> FundingDecision:
+        pinned = spender.funding
+        assert pinned is not None and pinned.mandate is not None
+        fresh = repo.get_mandate(pinned.mandate["id"])
+        if (
+            fresh is None
+            or fresh["status"] != "active"
+            or fresh["expires_at"] <= now
+            or fresh["agent_id"] != spender.agent_id
+            or fresh["funding_user_id"] != pinned.payer_user_id
+        ):
+            return NO_FUNDING
+        return replace(pinned, mandate=fresh)
+
+    async def _require_runnable(self, spender: Spender) -> None:
+        from src.wallet.runnable import can_run_agent
+
+        if not await asyncio.to_thread(can_run_agent, spender.spender_user_id, spender.agent_id):
+            raise WalletRefused(Refusal.no_active_mandate, NO_BUDGET_DETAIL)
 
     async def _refetch_over_published_max(
         self,
@@ -745,17 +810,20 @@ class WalletService:
         access_fence: dict[str, Any],
     ) -> tuple[tuple[str, str], datetime] | None:
         try:
+            try:
+                validity = authorization_ceiling_seconds()
+            except AuthorizationCeilingInvalid as exc:
+                raise WalletRefused(Refusal.authorization_ceiling_invalid, str(exc)) from None
             chain = self._chain(network)
             on_chain = await asyncio.to_thread(chain.chain_id)
             if on_chain != network.chain_id:
                 raise WalletRefused(Refusal.chain_unavailable, f"the {network.key} RPC points at chain {on_chain}")
             signer = self._signer()
             token_name, token_version = await asyncio.to_thread(chain.token_domain, requirement.asset)
-            validity = int(get_value("wallet", "authorization_validity_seconds", default=120))
             auth = new_authorization(requirement, signer.address, int(self._clock().timestamp()), validity)
             signature = await asyncio.to_thread(signer.sign_authorization, auth, token_name, token_version, network)
         except WalletRefused as exc:
-            if exc.code is Refusal.chain_unavailable:
+            if exc.code in (Refusal.chain_unavailable, Refusal.authorization_ceiling_invalid):
                 await asyncio.to_thread(repo.mark_released, row["id"], exc.code.value)
             else:
                 await asyncio.to_thread(repo.mark_refused, row["id"], exc.code)
@@ -770,6 +838,12 @@ class WalletService:
         if len(header[1]) > MAX_PAYMENT_HEADER:
             await asyncio.to_thread(repo.mark_refused, row["id"], Refusal.unsupported_terms)
             raise WalletRefused(Refusal.unsupported_terms, "payment header would be too large")
+        if row["spent_by_user_id"] != row["funding_user_id"]:
+            from src.wallet.runnable import can_run_agent
+
+            if not await asyncio.to_thread(can_run_agent, row["spent_by_user_id"], row["agent_id"]):
+                await asyncio.to_thread(repo.mark_released, row["id"], Refusal.no_active_mandate.value)
+                raise WalletRefused(Refusal.no_active_mandate, NO_BUDGET_DETAIL)
         valid_before = datetime.fromtimestamp(auth.valid_before, UTC)
         authorization = {
             "from": auth.from_addr,
@@ -782,11 +856,21 @@ class WalletService:
             "header_name": header[0],
             "header_value": header[1],
         }
-        ok = await asyncio.to_thread(
-            lambda: repo.mark_signed(
-                row["id"], signer.address, authorization, auth.nonce, valid_before, now=self._clock(), **access_fence
+        try:
+            ok = await asyncio.to_thread(
+                lambda: repo.mark_signed(
+                    row["id"],
+                    signer.address,
+                    authorization,
+                    auth.nonce,
+                    valid_before,
+                    now=self._clock(),
+                    **access_fence,
+                )
             )
-        )
+        except Exception:
+            await asyncio.to_thread(repo.release_if_reserved, row["id"], SIGN_FAILED)
+            raise
         if not ok:
             return None
         return header, valid_before
@@ -806,10 +890,9 @@ class WalletService:
         attempts = 0
         halted: Refusal | None = None
         while attempts < MAX_SEND_ATTEMPTS and self._clock() < valid_before:
-            if attempts > 0:
-                halted = await asyncio.to_thread(self._resend_halted, repo, row)
-                if halted is not None:
-                    break
+            halted = await asyncio.to_thread(self._send_refusal, repo, row)
+            if halted is not None:
+                break
             attempts += 1
             if access is not None:
                 await self._hold(access)
@@ -918,21 +1001,23 @@ class WalletService:
             raise _released_unsigned(row)
         merchant = {"id": row["merchant_id"], "origin": canonical_origin(row["url"])}
         authorization = row["authorization"] or {}
+        funding = await asyncio.to_thread(stored_funding_view, row, repo)
         if (
             state == "signed"
             and not _delivered(row["response_status"])
             and row["valid_before"] is not None
             and self._clock() < row["valid_before"]
         ):
-            halted = await asyncio.to_thread(self._resend_halted, repo, row)
+            halted = await asyncio.to_thread(self._send_refusal, repo, row)
             if halted is not None:
-                return replace(self._stored_outcome(row, merchant), refusal=halted)
+                return replace(self._stored_outcome(row, merchant), refusal=halted, funding=funding)
             header = (authorization["header_name"], authorization["header_value"])
             async with self._http(_request_timeout()) as client:
-                return await self._deliver(
+                delivered = await self._deliver(
                     repo, client, row, _stored_request(row), header, row["valid_before"], merchant, access
                 )
-        return self._stored_outcome(row, merchant)
+            return replace(delivered, funding=funding)
+        return replace(self._stored_outcome(row, merchant), funding=funding)
 
     async def redeliver(self, purchase_id: str, capture: AccessCapture, *, operation_token: str) -> PurchaseOutcome:
         with credential_scope():
@@ -947,7 +1032,7 @@ class WalletService:
                 or self._clock() >= row["valid_before"]
             ):
                 return self._stored_outcome(row, merchant)
-            halted = await asyncio.to_thread(self._resend_halted, repo, row)
+            halted = await asyncio.to_thread(self._send_refusal, repo, row)
             if halted is not None:
                 return replace(self._stored_outcome(row, merchant), refusal=halted)
             authorization = row["authorization"] or {}
@@ -993,20 +1078,11 @@ class WalletService:
             raise InvalidPurchaseRequest("not an access purchase")
         return row
 
-    def _resend_halted(self, repo: Any, row: dict[str, Any]) -> Refusal | None:
+    def _send_refusal(self, repo: Any, row: dict[str, Any]) -> Refusal | None:
         if not self._spending_enabled():
             return Refusal.wallet_disabled
-        wallet = repo.get_wallet(row["wallet_id"])
-        if wallet is None or wallet["status"] != "active":
-            return Refusal.wallet_frozen
-        if wallet["scan_halted_reason"]:
-            return Refusal.wallet_halted
-        allowance = repo.get_allowance(row["funding_user_id"])
-        if allowance is None:
-            return Refusal.allowance_missing
-        if allowance["frozen"]:
-            return Refusal.user_frozen
-        return None
+        refusal: Refusal | None = repo.send_authority_refusal(row["id"], self._clock())
+        return refusal
 
     @staticmethod
     def _stored_outcome(row: dict[str, Any], merchant: dict[str, Any]) -> PurchaseOutcome:
@@ -1051,35 +1127,57 @@ class WalletService:
         repo = self._repo()
         now = self._clock()
         network = _status_network(repo.get_active_wallet())
-        mandate = repo.find_active_mandate(spender.agent_id, spender.session_id, spender.funding_user_id, now)
+        decision = resolve_funding(repo, spender.agent_id, spender.session_id, spender.spender_user_id, now)
+        mandate = decision.mandate
+        ceiling = authorization_ceiling_view()
+        funding = funding_view(decision, repo)
         if mandate is None:
             return {
                 **network,
+                **ceiling,
+                "funding": funding,
                 "mandate_id": None,
                 "task": None,
                 "remaining_usd": "0",
                 "outstanding_usd": "0",
                 "recent": [],
             }
+        if decision.shared:
+            return {
+                **network,
+                **ceiling,
+                "funding": funding,
+                "mandate_id": None,
+                "task": mandate["task"],
+                "remaining_usd": None,
+                "outstanding_usd": None,
+                "recent": self._recent(repo, mandate["id"], spender.spender_user_id),
+            }
         since, until = month_bounds(now) if mandate["period"] == "monthly" else (None, None)
         usage = repo.usage_for(mandate_id=mandate["id"], since=since, until=until)
         remaining = max(mandate["amount_atomic"] - usage.settled - usage.outstanding, 0)
         return {
             **network,
+            **ceiling,
+            "funding": funding,
             "mandate_id": mandate["id"],
             "task": mandate["task"],
             "remaining_usd": atomic_to_usd(remaining),
             "outstanding_usd": atomic_to_usd(usage.outstanding),
-            "recent": [
-                {
-                    "purchase_id": r["id"],
-                    "state": r["state"],
-                    "amount_usd": atomic_to_usd(r["amount_atomic"]),
-                    "url": r["url"],
-                    "merchant_id": r["merchant_id"],
-                    "reserved_at": r["reserved_at"].isoformat(),
-                    "refusal": r["refusal"],
-                }
-                for r in repo.recent_purchases(mandate["id"], RECENT_PURCHASES)
-            ],
+            "recent": self._recent(repo, mandate["id"], None),
         }
+
+    @staticmethod
+    def _recent(repo: Any, mandate_id: str, spent_by_user_id: str | None) -> list[dict[str, Any]]:
+        return [
+            {
+                "purchase_id": r["id"],
+                "state": r["state"],
+                "amount_usd": atomic_to_usd(r["amount_atomic"]),
+                "url": r["url"],
+                "merchant_id": r["merchant_id"],
+                "reserved_at": r["reserved_at"].isoformat(),
+                "refusal": r["refusal"],
+            }
+            for r in repo.recent_purchases(mandate_id, RECENT_PURCHASES, spent_by_user_id=spent_by_user_id)
+        ]

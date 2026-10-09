@@ -7,6 +7,7 @@ from datetime import timedelta
 from typing import Any
 
 from app.chat import agent_job_turns
+from src.agent_runs import completion_verified as is_verified_completion
 from src.repositories.agent_job_protocol_pg import (
     DURABLE_AGENT_JOB_KIND,
     NOT_STARTED,
@@ -134,8 +135,11 @@ def finalize_job(
     result: dict | None = None,
     error: str | None = None,
     lease_token: str | None = None,
+    completion_verified: bool = False,
 ) -> bool:
     run_status, run_fields = _run_terms(job, status, result=result, error=error)
+    if completion_verified:
+        run_fields = {**(run_fields or {}), "completion_verified": True}
     won = protocol().finalize(
         job["id"],
         generation,
@@ -144,7 +148,7 @@ def finalize_job(
         error=error,
         run_status=run_status,
         run_fields=run_fields,
-        deliveries=deliveries_for(job, status),
+        deliveries_for=lambda final_status: deliveries_for(job, final_status),
         lease_token=lease_token,
     )
     if won:
@@ -212,7 +216,9 @@ def _run_result_from_outcome(binding: Mapping[str, Any], row: Mapping[str, Any])
     }
 
 
-def settle_from_outcome(job_id: str, generation: int | None = None, *, settle_retry: bool = True) -> bool:
+def settle_from_outcome(
+    job_id: str, generation: int | None = None, *, settle_retry: bool = True, completion_verified: bool = False
+) -> bool:
     repo = protocol()
     binding = repo.get_binding(job_id)
     if binding is None or binding["state"] == TERMINAL:
@@ -242,12 +248,17 @@ def settle_from_outcome(job_id: str, generation: int | None = None, *, settle_re
         else None
     )
     status, result, error = agent_outcome.job_terms(agent_outcome.classify(run_result, usage, response_format, check))
-    return finalize_job(job, current, status, result=result, error=error)
+    return finalize_job(job, current, status, result=result, error=error, completion_verified=completion_verified)
 
 
 async def process_envelope(envelope: agent_job_turns.TurnEnvelope) -> None:
     try:
-        await asyncio.to_thread(settle_from_outcome, envelope.job_id, envelope.generation)
+        await asyncio.to_thread(
+            settle_from_outcome,
+            envelope.job_id,
+            envelope.generation,
+            completion_verified=is_verified_completion(envelope.completion),
+        )
     finally:
         agent_job_turns.admission.release(envelope.job_id)
 
@@ -287,7 +298,14 @@ def sweep(payload: dict | None = None) -> dict[str, Any]:
         except Exception:
             logger.warning("agent-job-sweep: reconciling %s failed", row.get("job_id"), exc_info=True)
             counts["errors"] += 1
-    return {"status": "ok", **counts}
+    try:
+        from app.chat.agent_run_cancel import retry_unconfirmed
+
+        cancels = retry_unconfirmed()
+    except Exception:
+        logger.warning("agent-job-sweep: retrying unconfirmed cancels failed", exc_info=True)
+        cancels = {"status": "error"}
+    return {"status": "ok", **counts, "cancels": cancels}
 
 
 async def wait_for_terminal(job_id: str, deadline: float) -> dict[str, Any] | None:

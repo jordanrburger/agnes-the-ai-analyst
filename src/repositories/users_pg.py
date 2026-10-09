@@ -352,6 +352,32 @@ class UsersPgRepository:
             ).fetchone()
         return row[0] if row else None
 
+    def consume_setup_token(
+        self, *, email: str, token: str, cutoff, password_hash: str, name: str | None = None
+    ) -> str | None:
+        name_clause = ", name = :name" if name else ""
+        params = {
+            "ph": password_hash,
+            "now": datetime.now(timezone.utc),
+            "email": email,
+            "token": token,
+            "cutoff": cutoff,
+        }
+        if name:
+            params["name"] = name
+        with self._engine.begin() as conn:
+            row = conn.execute(
+                sa.text(
+                    "UPDATE users SET password_hash = :ph, setup_token = NULL, setup_token_created = NULL, "
+                    f"must_change_password = FALSE, updated_at = :now{name_clause} "
+                    "WHERE lower(email) = lower(:email) AND setup_token = :token "
+                    "AND setup_token_created IS NOT NULL AND setup_token_created >= :cutoff "
+                    "AND active = TRUE RETURNING id"
+                ),
+                params,
+            ).fetchone()
+        return row[0] if row else None
+
     def count_admins(self, active_only: bool = True) -> int:
         sql = """
             SELECT COUNT(DISTINCT u.id)
@@ -403,6 +429,19 @@ class UsersPgRepository:
         with self._engine.begin() as conn:
             conn.execute(
                 sa.text("DELETE FROM user_group_members WHERE user_id = :user_id"),
+                {"user_id": user_id},
+            )
+            conn.execute(
+                sa.text(
+                    "DELETE FROM voice_call_transcript_chunks WHERE call_id IN "
+                    "(SELECT id FROM voice_calls WHERE caller_user_id = :user_id)"
+                ),
+                {"user_id": user_id},
+            )
+            conn.execute(
+                sa.text(
+                    "UPDATE voice_calls SET caller_user_id = NULL, caller_number = NULL WHERE caller_user_id = :user_id"
+                ),
                 {"user_id": user_id},
             )
             conn.execute(

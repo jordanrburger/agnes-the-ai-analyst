@@ -22,8 +22,14 @@ from uuid import uuid4
 # `runner` is imported for the stdin-protocol constants it defines (the
 # UNATTENDED approval decision) — it is stdlib-only at import time and does
 # not import back into this module.
-from app.chat import agent_job_turns, agent_profile, approval_preview, inbound, routing, runner
-from app.chat.agent_run_chat import ChatRun, chat_run_outcome, close_chat_run, open_chat_run
+from app.chat import agent_job_turns, agent_profile, agent_run_cancel, approval_preview, inbound, routing, runner
+from app.chat.agent_run_chat import (
+    ChatRun,
+    chat_run_outcome,
+    close_chat_run,
+    open_chat_run,
+    record_turn_end_frame,
+)
 from app.chat.artifact_chat import is_artifact_bound, is_artifact_profile
 from app.chat.artifact_chat import validate_bound_session as validate_companion_session
 from app.chat.artifact_companion import (
@@ -67,7 +73,7 @@ from app.coordination.base import CoordinationUnavailable
 from app.coordination.factory import coordination
 from app.coordination.leases import default_holder_id
 from app.services.journey import mark_journey_by_email
-from src.agent_runs import summarize_answer
+from src.agent_runs import COMPLETION_UNVERIFIED, COMPLETIONS, completion_verified, summarize_answer
 from src.audit_helpers import log_safe
 from src.llm_pricing import cost_usd
 from src.observability import otel as _otel
@@ -82,6 +88,7 @@ from src.repositories import (
     users_repo,
 )
 from src.repositories.agent_job_protocol_pg import TURN_ERROR, TURN_FINAL, TURN_INTERRUPTED
+from src.repositories.agent_runs_pg import BIND_CANCELLED, RunDispatchRefused
 from src.source_access import session_audience
 from src.source_access.refusals import SourceAccessRefusal
 from src.source_access.session_origin import inherited_origin
@@ -641,6 +648,13 @@ class SessionNotFound(Exception):
     pass
 
 
+class AgentRunCancelled(SessionNotFound):
+    def __init__(self, chat_id: str, run_id: str | None = None) -> None:
+        super().__init__(f"session {chat_id} belongs to a cancelled agent run {run_id or ''}".rstrip())
+        self.chat_id = chat_id
+        self.run_id = run_id
+
+
 class UserMessageClaimBusy(Exception):
     """``send_user_message`` found the submit's ``client_msg_id`` claimed by
     another producer whose row is NOT confirmed yet — a replica (or this
@@ -719,6 +733,9 @@ _TURN_FRAME_TYPES = frozenset(
         "confirmation_required",
     }
 )
+
+_RUN_BINDINGS_MAX = 256
+_RUN_END_FRAME_TYPES = frozenset({"run_progress", "run_end"})
 
 #: How a turn's outcome ratchets when several frames in one turn have an
 #: opinion (see ``ChatManager._note_turn_outcome``). A cancel is the loudest
@@ -929,6 +946,7 @@ class LiveSession:
     #: the close idempotent across the ``assistant_message`` + ``done``
     #: pair that both end one turn.
     turn_run: ChatRun | None = None
+    run_bindings: dict[str, str] = field(default_factory=dict)
     #: The last ``(state, outcome)`` pair published on the owner's session
     #: status channel (see ``app/chat/session_status.py``), or ``None``
     #: before the first publish. Change detection lives here rather than in
@@ -1090,6 +1108,8 @@ class LiveSession:
     # trades that for a narrow at-most-once window across an ownership
     # change — see _inbound_consumer_loop's seeding comment.
     inbound_last_seq: int = 0
+    run_for_turn: dict[str, str] = field(default_factory=dict)
+    cancel_teardown_pending: bool = False
 
     def __post_init__(self) -> None:
         if self.profile == ARTIFACT_COMPANION_SLUG:
@@ -1254,6 +1274,7 @@ def _apply_unpaired_approval(unpaired: dict[str, str], frame: dict) -> None:
 #: `ChatManager.cancel`'s outcomes. `turn_changed` is the one a caller has to
 #: reason about: the session moved on to a different turn, so nothing was
 #: cancelled and nothing should be retried.
+CANCEL_LOOKUP_FAILED = "cancel_lookup_failed"
 CANCEL_DELIVERED = "delivered"
 CANCEL_TURN_CHANGED = "turn_changed"
 CANCEL_PUBLISHED = "published"
@@ -1315,6 +1336,21 @@ def _delegation_link(delegated_from: str | None, private: bool) -> dict:
     return link
 
 
+def _release_late_claim(future: asyncio.Future) -> None:
+    if future.cancelled() or future.exception() is not None:
+        return
+    claim = future.result()
+    if claim is None:
+        return
+    released = asyncio.get_running_loop().run_in_executor(None, claim.release)
+    released.add_done_callback(_log_late_release)
+
+
+def _log_late_release(future: asyncio.Future) -> None:
+    if not future.cancelled() and future.exception() is not None:
+        logger.warning("releasing a late cancel claim failed", exc_info=future.exception())
+
+
 class ChatManager:
     def __init__(
         self,
@@ -1370,6 +1406,7 @@ class ChatManager:
         self._prewarm_started_at: dict[str, float] = {}
         self._prewarm_inflight: set[str] = set()
         self._prewarm_tasks: set[asyncio.Task] = set()
+        self._audit_writes: set[asyncio.Task] = set()
         # Chat sandbox secret broker: chat_ids this process has itself pushed
         # a current-protocol ticket to (see RELAY_PROTOCOL_VERSION /
         # _push_ticket_frame). Tier 1 (restart-invariant reuse): the
@@ -1512,6 +1549,8 @@ class ChatManager:
         # sessions harvesting right now.
         self._harvest_gates: dict[str, _HarvestGate] = {}
         self._agent_job_turns = agent_job_turns.BoundTurns()
+        self._cancel_evidence_tasks: set[asyncio.Task] = set()
+        self._run_dispatch: dict[tuple[str, str], tuple[str, str | None]] = {}
 
     @staticmethod
     def _daily_token_keys(user_email: str) -> tuple[str, str]:
@@ -1871,7 +1910,12 @@ class ChatManager:
             session_id=live.chat_id,
             prompt=prompt,
             triggered_by_user_id=user_id,
+            turn_id=str(live.turn_id) if live.turn_id else None,
         )
+        if live.turn_run is not None and live.turn_id:
+            if len(live.run_bindings) >= _RUN_BINDINGS_MAX:
+                live.run_bindings.pop(next(iter(live.run_bindings)))
+            live.run_bindings[live.turn_id] = live.turn_run.run_id
 
     @staticmethod
     def _tool_key(frame: dict, live: LiveSession) -> str:
@@ -1925,6 +1969,8 @@ class ChatManager:
         # ever write that row — no job, no worker, no later request knows it
         # exists — so it would sit `running` forever, a phantom in-flight
         # turn on every surface that reads runs.
+        if reason is not None and frame.get("type") == "done":
+            frame["completion"] = COMPLETION_UNVERIFIED
         run, live.turn_run = live.turn_run, None
         usage: dict | None = None
         cost: float | None = None
@@ -2053,6 +2099,237 @@ class ChatManager:
             )
         )
 
+    def _done_completion(self, frame: dict) -> str:
+        if getattr(self._provider, "done_provenance", False) is not True:
+            return COMPLETION_UNVERIFIED
+        value = frame.get("completion") or getattr(self._provider, "done_completion_default", None)
+        return value if value in COMPLETIONS else COMPLETION_UNVERIFIED
+
+    def _record_turn_completion(
+        self, live: LiveSession, turn_id: str | None, completion: str | None, answered_turn: bool
+    ) -> None:
+        if not turn_id:
+            return
+        self._agent_job_turns.stamp_completion(live.chat_id, turn_id, completion)
+        run_id = live.run_for_turn.pop(turn_id, None)
+        if run_id is None or not answered_turn or not completion_verified(completion):
+            return
+        self._run_dispatch.pop((live.chat_id, turn_id), None)
+        task = asyncio.create_task(asyncio.to_thread(agent_run_cancel.confirm_cancel, run_id))
+        self._cancel_evidence_tasks.add(task)
+        task.add_done_callback(self._cancel_evidence_tasks.discard)
+
+    def expect_run(self, chat_id: str, turn_id: str, run_id: str) -> None:
+        live = self._live.get(chat_id)
+        if live is not None and turn_id and run_id:
+            live.run_for_turn[turn_id] = run_id
+
+    async def _refuse_cancelled_delivery(self, live: LiveSession, turn_id: str | None) -> None:
+        run_id = live.run_for_turn.get(turn_id) if turn_id else None
+        try:
+            if run_id is not None:
+                cancelled = await asyncio.to_thread(agent_run_cancel.cancel_requested, run_id)
+            elif turn_id and live.surface == Surface.API.value:
+                run_id = await asyncio.to_thread(agent_run_cancel.cancelled_run_for_turn, live.chat_id, turn_id)
+                cancelled = run_id is not None
+            else:
+                return
+        except RequiresPostgresBackend:
+            return
+        except Exception:
+            logger.warning(
+                "session %s: the cancel check before delivery failed; delivering", live.chat_id, exc_info=True
+            )
+            return
+        if cancelled:
+            if turn_id:
+                live.run_for_turn.pop(turn_id, None)
+            raise RunDispatchRefused(BIND_CANCELLED, run_id)
+
+    async def _terminate_sandbox_verified(self, sandbox_id: str | None) -> bool | None:
+        if not sandbox_id:
+            return None
+        try:
+            await self._provider.destroy(sandbox_id=sandbox_id)
+        except Exception:
+            logger.warning("cancel teardown: destroying sandbox %s failed", sandbox_id, exc_info=True)
+        verify = getattr(self._provider, "verify_terminated", None)
+        if verify is None:
+            return None
+        try:
+            verified = await verify(sandbox_id=sandbox_id)
+        except Exception:
+            logger.warning("cancel teardown: verifying sandbox %s failed", sandbox_id, exc_info=True)
+            return None
+        return verified if isinstance(verified, bool) else None
+
+    async def _terminate_within_deadline(self, sandbox_id: str | None) -> bool | None:
+        try:
+            return await asyncio.wait_for(
+                self._terminate_sandbox_verified(sandbox_id), timeout=agent_run_cancel.teardown_deadline_seconds()
+            )
+        except TimeoutError:
+            logger.warning("cancel teardown: terminating sandbox %s exceeded its deadline", sandbox_id)
+            return None
+
+    async def _cancelled_run_for_session(self, chat_id: str) -> str | None:
+        try:
+            return await asyncio.to_thread(agent_run_cancel.cancelled_run_for_session, chat_id)
+        except RequiresPostgresBackend:
+            return None
+        except Exception:
+            logger.warning(
+                "session %s: the cancelled-run check before a respawn failed; not respawning", chat_id, exc_info=True
+            )
+            return CANCEL_LOOKUP_FAILED
+
+    async def _refuse_cancelled_respawn(
+        self, chat_id: str, *, sandbox_id: str | None, live: LiveSession | None = None
+    ) -> str | None:
+        run_id = await self._cancelled_run_for_session(chat_id)
+        if run_id is None:
+            return None
+        terminated = None if run_id == CANCEL_LOOKUP_FAILED else await self._terminate_sandbox_verified(sandbox_id)
+        if terminated is True:
+            await asyncio.to_thread(agent_run_cancel.confirm_cancels_for_session, chat_id)
+            await asyncio.to_thread(self._repo.clear_sandbox_ref, chat_id)
+        if live is not None:
+            live.state = SessionState.DEAD
+            if self._live.get(chat_id) is live:
+                self._live.pop(chat_id, None)
+                self._drop_run_dispatch(chat_id)
+            if live.turn_in_flight:
+                self._close_turn(live, {"type": "done"}, reason="runner_gone")
+                live.turn_in_flight = False
+            current = asyncio.current_task()
+            for task in [*live.tasks, live.inbound_task]:
+                if task is not None and task is not current and not task.done():
+                    task.cancel()
+            self._publish_status(live, outcome="error", state="idle")
+        await self._release_routing_lease(chat_id)
+        logger.info("session %s: not resumed, its agent run %s was cancelled", chat_id, run_id)
+        return run_id
+
+    def _drop_run_dispatch(self, chat_id: str) -> None:
+        for key in [k for k in self._run_dispatch if k[0] == chat_id]:
+            del self._run_dispatch[key]
+
+    @contextlib.asynccontextmanager
+    async def _proven_cancel_target(
+        self, chat_id: str, turn_id: str | None, run_id: str | None
+    ) -> AsyncIterator[tuple[str | None, str]]:
+        if not (turn_id and run_id):
+            yield None, "no_run_identity"
+            return
+        recorded = self._run_dispatch.get((chat_id, turn_id))
+        if recorded is None or recorded[0] != run_id or not recorded[1]:
+            yield None, "no_dispatch_identity"
+            return
+        session = await asyncio.to_thread(self._repo.get_session, chat_id)
+        if getattr(session, "sandbox_id", None) != recorded[1]:
+            yield None, "sandbox_replaced"
+            return
+        live = self._live.get(chat_id)
+        if live is not None and live.handle is not None and getattr(live.handle, "sandbox_id", None) != recorded[1]:
+            yield None, "sandbox_replaced"
+            return
+        acquiring = asyncio.ensure_future(
+            asyncio.to_thread(agent_run_cancel.hold_unresolved_cancel, run_id, chat_id, turn_id)
+        )
+        try:
+            claim = await asyncio.shield(acquiring)
+        except asyncio.CancelledError:
+            acquiring.add_done_callback(_release_late_claim)
+            raise
+        if claim is None:
+            self._run_dispatch.pop((chat_id, turn_id), None)
+            yield None, "cancel_resolved"
+            return
+        try:
+            yield recorded[1], ""
+        finally:
+            await asyncio.to_thread(claim.release)
+
+    async def cancel_teardown(self, chat_id: str, op_id: str = "", *, turn_id: str | None, run_id: str | None) -> bool:
+        async with self._get_session_lock(chat_id):
+            return await self._cancel_teardown_locked(chat_id, op_id, turn_id=turn_id, run_id=run_id)
+
+    async def _cancel_teardown_locked(
+        self, chat_id: str, op_id: str, *, turn_id: str | None, run_id: str | None
+    ) -> bool:
+        verified: bool | None = None
+        reason = ""
+        try:
+            if getattr(self._provider, "verifies_termination", False) is not True:
+                reason = "provider_cannot_verify"
+                if turn_id:
+                    await self.cancel(chat_id, expected_turn_id=turn_id)
+                return False
+            live = self._live.get(chat_id)
+            barrier = live._stdin_lock if live is not None else contextlib.nullcontext()
+            async with barrier, self._proven_cancel_target(chat_id, turn_id, run_id) as (sandbox_id, reason):
+                if sandbox_id is None:
+                    return False
+                if live is not None:
+                    live.cancel_teardown_pending = True
+                    live.state = SessionState.DEAD
+                    current = asyncio.current_task()
+                    for task in live.tasks:
+                        if task is not current and not task.done():
+                            task.cancel()
+                    if live.handle is not None:
+                        try:
+                            await live.handle.kill()
+                        except Exception:
+                            logger.warning("cancel teardown: stopping the runner of %s failed", chat_id, exc_info=True)
+                verified = await self._terminate_within_deadline(sandbox_id)
+            if verified is not True:
+                reason = "termination_not_verified"
+                return False
+            await asyncio.to_thread(agent_run_cancel.confirm_session_cancels, chat_id)
+            self._run_dispatch.pop((chat_id, turn_id), None)
+            if live is None:
+                await asyncio.to_thread(self._repo.clear_sandbox_ref, chat_id)
+                return True
+            live.cancel_teardown_pending = False
+            await self._kill_locked(chat_id, reason="agent_run_cancelled")
+            return True
+        except Exception as exc:
+            logger.exception("cancel teardown failed for %s", chat_id)
+            verified = None
+            reason = f"{type(exc).__name__}: {exc}"
+            return False
+        finally:
+            inbound.publish_kill_ack(chat_id, op_id, ok=verified is True, reason=reason)
+
+    async def terminate_unowned_for_cancel(self, chat_id: str, *, turn_id: str | None, run_id: str | None) -> bool:
+        async with self._get_session_lock(chat_id):
+            if chat_id in self._live:
+                return False
+            if getattr(self._provider, "verifies_termination", False) is not True:
+                return False
+            try:
+                async with self._proven_cancel_target(chat_id, turn_id, run_id) as (sandbox_id, reason):
+                    if sandbox_id is None:
+                        logger.info("unowned cancel teardown of %s refused: %s", chat_id, reason)
+                        return False
+                    verified = await self._terminate_within_deadline(sandbox_id)
+            except Exception:
+                logger.warning("cancel teardown: revalidating %s failed", chat_id, exc_info=True)
+                return False
+            if verified is not True:
+                return False
+            try:
+                await asyncio.to_thread(agent_run_cancel.confirm_session_cancels, chat_id)
+            except Exception:
+                logger.warning(
+                    "cancel teardown: confirming the stop of %s failed; the sweep retries", chat_id, exc_info=True
+                )
+                return False
+            await asyncio.to_thread(self._repo.clear_sandbox_ref, chat_id)
+            self._run_dispatch.pop((chat_id, turn_id), None)
+            return True
+
     def _capture_bound_turn_end(self, live: LiveSession, turn_id: str | None) -> None:
         error_kind = live.turn_error_kind or live.last_turn_outcome or "no_answer"
         self._capture_bound_turn(
@@ -2063,7 +2340,7 @@ class ChatManager:
         if self._agent_job_turns.get(live.chat_id, turn_id) is None:
             return agent_job_turns.BoundWrite.UNBOUND
         content = frame.get("content", "")
-        if live.turn_error_kind and not content:
+        if live.turn_error_kind and not content and not frame.get("interrupted_reason"):
             self._capture_bound_turn_end(live, turn_id)
             return agent_job_turns.BoundWrite.REJECTED
         repo = agent_job_turns.protocol_repo()
@@ -2360,6 +2637,10 @@ class ChatManager:
         shared through the KV); ``profile_context_json`` is the companion's
         durable binding, persisted on the row (0171) and authoritative over
         the former for that profile — see ``app/chat/artifact_companion.py``."""
+        if agent_id:
+            from src.voice.instructions import assert_email_may_use
+
+            await asyncio.to_thread(assert_email_may_use, user_email, agent_id)
         if not self._config.enabled:
             raise RuntimeError("chat.enabled is false")
         self._refuse_if_shutting_down("create a session")
@@ -2772,6 +3053,17 @@ class ChatManager:
             await self._drain_live_sessions(deadline, _remaining)
         finally:
             await self._settle_bound_outcomes(_remaining())
+            await self._settle_audit_writes(_remaining())
+
+    async def _settle_audit_writes(self, remaining: float | None) -> None:
+        writes = list(self._audit_writes)
+        if not writes:
+            return
+        _done, pending = await asyncio.wait(writes, timeout=None if remaining is None else max(remaining, 0.0))
+        if pending:
+            logger.warning(
+                "chat shutdown: %d tool-call audit write(s) not finished within the drain budget", len(pending)
+            )
 
     async def _drain_live_sessions(self, deadline: float | None, _remaining: Callable[[], float | None]) -> None:
         handled: set[str] = set()
@@ -2965,7 +3257,7 @@ class ChatManager:
                         "message": "The chat server is restarting — please resend your last message.",
                     },
                 )
-                await self._broadcast(live, {"type": "done"})
+                await self._broadcast(live, {"type": "done", "completion": COMPLETION_UNVERIFIED})
             except Exception:
                 logger.exception("shutdown drain notice failed for %s", chat_id)
         try:
@@ -3149,6 +3441,7 @@ class ChatManager:
             # Drop it and fall through to decide afresh below rather
             # than seating a sink on a session with no usable handle.
             self._live.pop(chat_id, None)
+            self._drop_run_dispatch(chat_id)
         # wave-2F task 5: no LiveSession here. Before touching the repo row's
         # sandbox refs (which _resume_from_row would try to *reconnect* via
         # provider.resume() — unsafe for a runner this process never itself
@@ -3515,6 +3808,9 @@ class ChatManager:
                 )
             dynamic_prof = None
             if agent_row and prof is None:
+                from app.chat.toolset_snapshot import snapshot_for_session
+
+                toolset = snapshot_for_session(session, agent_row)
                 # An explicitly requested profile wins. Web sessions open on
                 # the caller's DEFAULT agent, and a default agent its owner
                 # gave instructions to would otherwise hijack every Studio
@@ -3522,7 +3818,7 @@ class ChatManager:
                 # no profile keeps the agent's persona exactly as before.
                 try:
                     dynamic_prof = agent_profile.build_profile(
-                        agent_row, surface=session.surface, user_email=session.user_email
+                        agent_row, surface=session.surface, user_email=session.user_email, toolset=toolset
                     )
                 except Exception:
                     logger.exception(
@@ -3635,6 +3931,7 @@ class ChatManager:
             return live
         except Exception:
             self._live.pop(chat_id, None)
+            self._drop_run_dispatch(chat_id)
             try:
                 await handle.kill(grace_sec=1.0)
             except Exception:
@@ -4263,6 +4560,9 @@ class ChatManager:
         companion_prof = None
         if is_artifact_bound(session):
             companion_prof, _ = await asyncio.to_thread(self._resolve_companion_or_refuse, session, stage="resume")
+        cancelled_run = await self._refuse_cancelled_respawn(session.id, sandbox_id=session.sandbox_id)
+        if cancelled_run is not None:
+            raise AgentRunCancelled(session.id, cancelled_run)
         if not self._is_current_protocol(session):
             # Force a fresh spawn rather than resume a possibly-legacy runner.
             # Destroy the old (paused, billable) sandbox BEFORE clearing its
@@ -4359,6 +4659,11 @@ class ChatManager:
         # A companion is re-validated and its CURRENT persona re-materialized
         # before the runner is replaced (B6/B7); a refusal propagates and no
         # runner is spawned.
+        cancelled_run = await self._refuse_cancelled_respawn(
+            live.chat_id, sandbox_id=getattr(session, "sandbox_id", None), live=live
+        )
+        if cancelled_run is not None:
+            raise AgentRunCancelled(live.chat_id, cancelled_run)
         session_dir = await self._prepare_companion_respawn(session, live, stage="respawn")
         if session_dir is None:
             session_dir = live.session_dir or self._workdir_mgr.prepare_session_dir(session.user_email, live.chat_id)
@@ -4503,6 +4808,9 @@ class ChatManager:
         current_owner = await asyncio.to_thread(routing.owner_of, chat_id)
         if current_owner is not None and current_owner != routing.this_gateway_id():
             await asyncio.to_thread(routing.release_session, chat_id, current_owner)
+        cancelled_run = await self._refuse_cancelled_respawn(chat_id, sandbox_id=session.sandbox_id)
+        if cancelled_run is not None:
+            raise AgentRunCancelled(chat_id, cancelled_run)
         # Destroy the OLD sandbox using the DB row's refs BEFORE clearing
         # them — mirrors _resume_live's legacy branch / _resume_from_row's
         # legacy branch: skipping this leaks a billable microVM forever
@@ -4592,6 +4900,7 @@ class ChatManager:
         to forward them to the new owner), and forget the LiveSession.
         """
         self._live.pop(chat_id, None)
+        self._drop_run_dispatch(chat_id)
         live.state = SessionState.DEAD
         self._interrupt_bound_turns(live, "gateway_handover")
         # This process is about to forget the LiveSession, and with it the
@@ -4840,6 +5149,10 @@ class ChatManager:
                 turn_id=last.turn_id,
                 message_id=last.id,
                 sender_email=getattr(last, "sender_email", None),
+            )
+        except RunDispatchRefused:
+            logger.info(
+                "session %s: pending turn %s belongs to a cancelled run, not redelivered", live.chat_id, last.turn_id
             )
         except CompanionTurnRefused:
             # The delivery boundary refused a companion's pending turn: the
@@ -5223,6 +5536,17 @@ class ChatManager:
             # pair with a call still in flight; record those attempts now.
             self._flush_pending_tool_audits(live)
 
+    async def _handle_run_end_frame(self, live: LiveSession, frame: dict) -> None:
+        turn_id = frame.get("turn_id")
+        run_id = live.run_bindings.get(turn_id) if isinstance(turn_id, str) else None
+        try:
+            outcome = await asyncio.to_thread(record_turn_end_frame, live.chat_id, run_id, frame)
+            logger.debug("run end frame for session %s turn %s: %s", live.chat_id, turn_id, outcome)
+        except Exception:
+            logger.warning("run end frame failed for session %s (non-fatal)", live.chat_id, exc_info=True)
+        if frame.get("type") == "run_end" and isinstance(turn_id, str):
+            live.run_bindings.pop(turn_id, None)
+
     async def _pump_frames(self, live: LiveSession) -> None:
         assert live.handle is not None
         while True:
@@ -5232,6 +5556,9 @@ class ChatManager:
             try:
                 frame = json.loads(line)
             except json.JSONDecodeError:
+                continue
+            if frame.get("type") in _RUN_END_FRAME_TYPES:
+                await self._handle_run_end_frame(live, frame)
                 continue
             # Arrival mark for the chat.tool_call duration fallback — taken
             # before the fan-out below, so a slow sink on THIS frame never
@@ -5496,6 +5823,8 @@ class ChatManager:
                     pending[rid] = frame
             if ftype == "tool_call" and live.unpaired_approvals:
                 _apply_unpaired_approval(live.unpaired_approvals, frame)
+            if ftype == "done":
+                frame["completion"] = self._done_completion(frame)
             await self._broadcast(live, frame)
             # Accumulate in-flight turn frames for mid-turn replay and partial
             # save. tool_result MUST ride along: a reconnect mid-turn replays
@@ -5619,6 +5948,14 @@ class ChatManager:
                 if ftype != "confirmation_required" and not frame.get("attended"):
                     await self._resolve_if_unattended(live, frame)
             if ftype == "assistant_message":
+                interrupted_reason = frame.get("interrupted_reason")
+                if isinstance(interrupted_reason, str) and interrupted_reason:
+                    live.turn_error_kind = interrupted_reason
+                    live.turn_error_message = str(frame.get("interrupted_message") or interrupted_reason)
+                    frame["tool_calls"] = [
+                        {"interrupted": True, "reason": interrupted_reason},
+                        *(frame.get("tool_calls") or []),
+                    ]
                 # Broker-observed usage: drain once per turn, hydrate a
                 # usage-less frame BEFORE persist so chat_messages, the
                 # daily counters and usage_turns all see one set of numbers.
@@ -5698,7 +6035,9 @@ class ChatManager:
                 # The executing turn is over; the next queued one (if any)
                 # starts now, with its own delegation budget.
                 finished_turn_id = _executing_turn_id(live)
+                answered_turn = bool(live.turns_undone)
                 self._capture_bound_turn_end(live, finished_turn_id)
+                self._record_turn_completion(live, finished_turn_id, frame.get("completion"), answered_turn)
                 if live.turns_undone:
                     live.turns_undone.popleft()
                     live.delegated_this_turn = False
@@ -5764,7 +6103,9 @@ class ChatManager:
         if not tool_use_id:
             # Explicit None: nothing was measured, and the repository must
             # not autofill a request age this pump task may have inherited.
-            write_audit(user_email=live.user_email, action="chat.tool_call", details=details, duration_ms=None)
+            self._write_audit_off_loop(
+                user_email=live.user_email, action="chat.tool_call", details=details, duration_ms=None
+            )
             return
         live.pending_tool_audits[tool_use_id] = (arrived, _producer_stamp(frame), details)
 
@@ -5791,13 +6132,23 @@ class ChatManager:
             duration_ms = int((result_stamp - call_stamp) * 1000)
         else:
             duration_ms = int((arrived - call_arrived) * 1000)
-        write_audit(
+        self._write_audit_off_loop(
             user_email=live.user_email,
             action="chat.tool_call",
             details=details,
             duration_ms=duration_ms,
             result="error" if frame.get("is_error") else "success",
         )
+
+    def _write_audit_off_loop(self, **kwargs: Any) -> None:
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            write_audit(**kwargs)
+            return
+        task = loop.create_task(asyncio.to_thread(write_audit, **kwargs))
+        self._audit_writes.add(task)
+        task.add_done_callback(self._audit_writes.discard)
 
     def _flush_pending_tool_audits(self, live: LiveSession) -> None:
         """Record every call still awaiting a result — without a duration.
@@ -6335,6 +6686,8 @@ class ChatManager:
                 return
             if refreshed_dir is not None:
                 session_dir = refreshed_dir
+            if await self._refuse_cancelled_respawn(live.chat_id, sandbox_id=session.sandbox_id, live=live):
+                return
             try:
                 new_handle = await self._spawn_runner(session, session_dir)
             except Exception:
@@ -6680,6 +7033,7 @@ class ChatManager:
         # runner (a pin edit, B7) — likewise outside `_stdin_lock` below.
         await self._enforce_companion_turn(live, sender_email)
         await self._refresh_native_exec_profile(live)
+        await self._refuse_cancelled_delivery(live, turn_id)
         queued_turn_id: str | None = None
         try:
             async with live._stdin_lock:
@@ -6741,6 +7095,12 @@ class ChatManager:
                 live.turns_undone.append(queued_turn_id)
                 live.handle.stdin.write(payload.encode("utf-8"))
                 await live.handle.stdin.drain()
+                dispatched_run = live.run_for_turn.get(queued_turn_id)
+                if dispatched_run is not None:
+                    self._run_dispatch[(live.chat_id, queued_turn_id)] = (
+                        dispatched_run,
+                        getattr(live.handle, "sandbox_id", None) or None,
+                    )
                 # A pending tool-call-budget stall is what this message most
                 # likely resumes (the "continue" the Slack/web nudge asked
                 # for) — cleared unconditionally rather than only when the
@@ -6969,6 +7329,7 @@ class ChatManager:
         # A new (or no) runner has no turns in flight: whatever the old one
         # held is gone with it, and a redelivery re-queues it.
         live.turns_undone.clear()
+        live.run_bindings.clear()
         retired = list(live.pending_approvals)
         live.pending_approvals.clear()
         for request_id in retired:
@@ -7826,9 +8187,22 @@ class ChatManager:
                             return
                         if command == "cancel":
                             try:
-                                await self.cancel(chat_id)
+                                await self.cancel(
+                                    chat_id,
+                                    expected_turn_id=entry.get("turn_id") or None,
+                                    run_id=entry.get("run_id") or None,
+                                )
                             except Exception:
                                 logger.exception("inbound consumer: remote cancel failed for %s", chat_id)
+                        elif command == agent_run_cancel.CONTROL_CANCEL_TEARDOWN:
+                            torn_down = await self.cancel_teardown(
+                                chat_id,
+                                str(entry.get("op_id") or ""),
+                                turn_id=entry.get("turn_id") or None,
+                                run_id=entry.get("run_id") or None,
+                            )
+                            if torn_down:
+                                return
                         elif command == "approval":
                             # Approval decision forwarded from a non-owning
                             # gateway. Deliver straight to the local runner's
@@ -8086,7 +8460,10 @@ class ChatManager:
         # before it can spawn a sandbox. The authoritative check is the atomic
         # claim at the persist below — this one is a check-then-act and cannot
         # be relied on alone.
-        if client_msg_id and self._already_accepted(chat_id, client_msg_id):
+        if client_msg_id and (
+            self._already_accepted(chat_id, client_msg_id)
+            or self._repo.get_message_by_client_msg_id(chat_id, client_msg_id) is not None
+        ):
             logger.info(
                 "dropping duplicate user_msg for %s (client_msg_id=%s already accepted)",
                 chat_id,
@@ -8279,6 +8656,8 @@ class ChatManager:
                 )
             except ChatShuttingDown:
                 raise
+            except RunDispatchRefused:
+                raise
             except inbound.InboundPublishFailed as e:
                 e.persisted_message_id = message_id  # type: ignore[attr-defined]
                 e.client_msg_id = client_msg_id  # type: ignore[attr-defined]
@@ -8422,7 +8801,7 @@ class ChatManager:
         live = self._live.get(chat_id)
         return live.turn_id if live is not None else None
 
-    async def cancel(self, chat_id: str, *, expected_turn_id: str | None = None) -> str:
+    async def cancel(self, chat_id: str, *, expected_turn_id: str | None = None, run_id: str | None = None) -> str:
         """Cancel ``chat_id``'s in-flight turn. Returns what happened, one of
         :data:`CANCEL_DELIVERED`, :data:`CANCEL_TURN_CHANGED`,
         :data:`CANCEL_PUBLISHED` or :data:`CANCEL_NO_RUNNER`.
@@ -8462,7 +8841,8 @@ class ChatManager:
                 this_gw = routing.this_gateway_id()
                 owner = await asyncio.to_thread(routing.owner_of, chat_id)
                 if owner is not None and owner != this_gw:
-                    await inbound.publish_control(chat_id, "cancel")
+                    target = {k: v for k, v in {"turn_id": expected_turn_id, "run_id": run_id}.items() if v}
+                    await inbound.publish_control(chat_id, "cancel", **({"extra": target} if target else {}))
                     return CANCEL_PUBLISHED
             return CANCEL_NO_RUNNER
         frame: dict = {"type": "cancel"}
@@ -8548,6 +8928,9 @@ class ChatManager:
         """Whether THIS process holds ``chat_id``'s runner — the one case a
         release from here frees the session's concurrency slot."""
         return chat_id in self._live
+
+    def archive_abandoned_session(self, chat_id: str) -> None:
+        self._repo.archive_session(chat_id)
 
     async def kill(self, chat_id: str, *, reason: str, revoke_preview_tokens: bool = True) -> None:
         """Tear ``chat_id`` down (or forward a control:kill to its owner).
@@ -8748,6 +9131,7 @@ class ChatManager:
         except Exception:
             logger.warning("preview-token revocation failed for %s on kill (non-fatal)", chat_id)
         live = self._live.pop(chat_id, None)
+        self._drop_run_dispatch(chat_id)
         # The session is gone from `_live`, so nothing can schedule another
         # turn-end harvest for it; the `quiesce_harvests` flag has done its
         # job and is dropped rather than accumulating one entry per deleted
@@ -8796,6 +9180,11 @@ class ChatManager:
         self._partial_save(live, reason=reason)
         if live.handle is not None:
             await live.handle.kill()
+            if getattr(self._provider, "sandbox_outlives_handle", False) is True:
+                try:
+                    await self._provider.destroy(sandbox_id=live.handle.sandbox_id)
+                except Exception:
+                    logger.warning("kill: destroying sandbox %s failed", live.handle.sandbox_id, exc_info=True)
         for t in live.tasks:
             t.cancel()
         # wave-2F task 4: inbound_task lives outside `tasks` (see
@@ -9037,7 +9426,7 @@ class ChatManager:
         await self._renew_bound_turns()
         gateway_id = routing.this_gateway_id()
         for chat_id, live in list(self._live.items()):
-            if live.state == SessionState.DEAD:
+            if live.state == SessionState.DEAD and not live.cancel_teardown_pending:
                 continue
             renewed = await asyncio.to_thread(routing.renew_session, chat_id, gateway_id, ttl_s=_ROUTING_LEASE_TTL_SEC)
             if renewed:
@@ -9262,6 +9651,7 @@ class ChatManager:
             logger.exception("capacity reclaim: clearing sandbox ref failed for %s", session.id)
             return False
         self._live.pop(session.id, None)
+        self._drop_run_dispatch(session.id)
         try:
             await self._release_routing_lease(session.id)
         except Exception:
@@ -9357,6 +9747,8 @@ class ChatManager:
         to_kill: list[tuple[str, str]] = []
 
         for chat_id, live in list(self._live.items()):
+            if live.state == SessionState.DEAD and live.cancel_teardown_pending:
+                continue
             if live.state == SessionState.DEAD:
                 # 3x-crash respawn marks a session DEAD without popping it
                 # from _live (only kill() pops). GC it here or dead entries
@@ -9526,6 +9918,7 @@ class ChatManager:
                         self._repo.clear_sandbox_ref(session.id)
                         # Drop any in-memory entry
                         self._live.pop(session.id, None)
+                        self._drop_run_dispatch(session.id)
                         # This sweep destroys the sandbox directly rather than
                         # going through kill() (the usual _release_routing_lease
                         # call site), so without an explicit release here the
@@ -10185,6 +10578,13 @@ async def produce_inbound_user_message(
     session = repo.get_session(chat_id)
     if session is None:
         raise SessionNotFound(chat_id)
+    if client_msg_id and repo.get_message_by_client_msg_id(chat_id, client_msg_id) is not None:
+        logger.info(
+            "dropping duplicate inbound user_msg for %s (client_msg_id=%s already persisted)",
+            chat_id,
+            client_msg_id,
+        )
+        return
     sender = sender_email or session.user_email
     await enforce_sender_limits(repo, config, sender, chat_id)
     # TEAG-214 Devin finding ("Forwarded messages bypass conversation cap"):

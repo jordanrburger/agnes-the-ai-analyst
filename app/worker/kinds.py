@@ -289,6 +289,7 @@ from app.worker.registry import (
     AGENT_LANE,
     EXTRACTION_LANE,
     HEAVY_LANE,
+    INTERACTIVE_LANE,
     JOB_KINDS,
     LIGHT_LANE,
     ClaimContext,
@@ -1214,7 +1215,7 @@ def _legacy_run_bind(payload: dict) -> dict:
     def bind(chat_id: str, turn_id: str) -> str:
         return runs.bind_dispatch(run_id, chat_id, turn_id, job_id=job_id)
 
-    return {"bind_run": bind}
+    return {"bind_run": bind, "run_id": run_id}
 
 
 def _dispatch_refused_error(exc: Any) -> str:
@@ -1276,6 +1277,7 @@ def _run_agent_response(payload: dict) -> dict:
             timeout_s=timeout_s,
             agent_id=payload.get("agent_id"),
             owner_user_id=payload.get("owner_user_id"),
+            expected_turn_id=payload.get("expected_turn_id"),
         )
     else:
         from app.chat.agent_start_deadline import start_deadline_guard
@@ -1347,26 +1349,26 @@ def _run_agent_response(payload: dict) -> dict:
         else None
     )
     status, result, error = agent_outcome.job_terms(agent_outcome.classify(run_result, usage, response_format, check))
+    completion = run_result.get("completion")
     if status == "failed":
-        raise RuntimeError(error)
-    unavailable = _tools_unavailable_for_run(payload)
-    if unavailable:
-        result["tools_unavailable"] = unavailable
-    return result
+        raise agent_outcome.AgentRunFailed(str(error), answer=run_result.get("answer"), completion=completion)
+    toolset = _toolset_for_run(payload, run_result["chat_id"])
+    return agent_outcome.AgentRunResult({**(result or {}), **toolset}, completion=completion)
 
 
-def _tools_unavailable_for_run(payload: dict) -> list[dict]:
-    from src.agent_tool_preflight import tools_unavailable_to_caller
+def _toolset_for_run(payload: dict, chat_id: str) -> dict:
+    from app.chat.toolset_snapshot import snapshot_for_chat
+    from src.agent_tool_preflight import failed_snapshot
     from src.repositories import agents_repo
 
     try:
         agent = agents_repo().get_by_id(payload.get("agent_id")) if payload.get("agent_id") else None
-        return tools_unavailable_to_caller(agent, payload.get("owner_user_id")) if agent else []
+        return snapshot_for_chat(chat_id, agent, payload.get("owner_user_id"), "api") or {}
     except Exception:
         logger.warning(
-            "could not resolve the tools withheld from the caller of agent %s", payload.get("agent_id"), exc_info=True
+            "could not read the tool snapshot of the run of agent %s", payload.get("agent_id"), exc_info=True
         )
-        return []
+        return failed_snapshot("api")
 
 
 def _flush_usage_accumulator() -> None:
@@ -1936,6 +1938,26 @@ def _run_corpus_extraction_shard(payload: dict) -> dict:
     return run_shard_crawl(payload)
 
 
+def _run_sharepoint_folder_reindex(payload: dict) -> dict:
+    from app.instance_config import feature_enabled
+
+    if not feature_enabled("sharepoint", "enabled", env_var="AGNES_SHAREPOINT_ENABLED", default=False):
+        raise RuntimeError("sharepoint-folder-reindex: sharepoint.enabled is false — refusing to run")
+
+    from app.auth.access import can_access_collection
+    from connectors.sharepoint.folder_reindex import run_folder_reindex
+    from src.agent_scope_intersection import resolve_agent_authority
+
+    agent_id = payload.get("requested_by_agent")
+    if agent_id:
+        allowed = resolve_agent_authority(str(agent_id)).get("collection", frozenset())
+        return run_folder_reindex(payload, can_access=lambda collection_id: collection_id in allowed)
+    requested_by = str(payload["requested_by"])
+    return run_folder_reindex(
+        payload, can_access=lambda collection_id: can_access_collection(requested_by, collection_id)
+    )
+
+
 def _run_sharepoint_acl_sync(payload: dict) -> dict:
     """Thin delegate to ``connectors.sharepoint.acl_sync.run_acl_sync`` — the
     sync body (read → classify → resolve → diff → write, per-connection
@@ -2076,6 +2098,12 @@ def _run_next_action_mining(payload: dict) -> dict:
     from app.worker.kinds_next_action_mining import run_next_action_mining
 
     return run_next_action_mining(payload)
+
+
+def _run_corporate_memory_improve(payload: dict) -> dict:
+    from app.worker.kinds_corporate_memory import run_corporate_memory_improve
+
+    return run_corporate_memory_improve(payload)
 
 
 def _run_session_topics_assign(payload: dict) -> dict:
@@ -2240,6 +2268,18 @@ def _run_agent_job_sweep(payload: dict) -> dict:
     from app.worker.kinds_agent_run import run_agent_job_sweep
 
     return run_agent_job_sweep(payload)
+
+
+def _run_voice_call_post(payload: dict) -> dict:
+    from app.worker.kinds_voice import run_voice_call_post
+
+    return run_voice_call_post(payload)
+
+
+def _run_voice_call_sweep(payload: dict) -> dict:
+    from app.worker.kinds_voice import run_voice_call_sweep
+
+    return run_voice_call_sweep(payload)
 
 
 def _run_wallet_catalog_sync(payload: dict) -> dict:
@@ -2620,6 +2660,24 @@ def register_all_kinds() -> None:
     )
     register_kind(
         JobKind(
+            name="voice-call-post",
+            handler=_run_voice_call_post,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=60,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="voice-call-sweep",
+            handler=_run_voice_call_sweep,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
             name="wallet-catalog-sync",
             handler=_run_wallet_catalog_sync,
             lane=LIGHT_LANE,
@@ -2700,6 +2758,16 @@ def register_all_kinds() -> None:
             retry_in_seconds=None,
             # ...UNLESS the raised exception is a TRANSIENT infrastructure
             # fault (TCRD-296 C.11) — see `_TRANSIENT_INGEST_RETRY_S`.
+            transient_retry_in_seconds=_TRANSIENT_INGEST_RETRY_S,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="sharepoint-folder-reindex",
+            handler=_run_sharepoint_folder_reindex,
+            lane=INTERACTIVE_LANE,
+            lease_seconds=_DEFAULT_EXTRACTION_LEASE_S,
+            retry_in_seconds=None,
             transient_retry_in_seconds=_TRANSIENT_INGEST_RETRY_S,
         )
     )
@@ -2820,6 +2888,15 @@ def register_all_kinds() -> None:
             # a DuckDB-backed instance, so registering unconditionally is safe.
             name="next-action-mining",
             handler=_run_next_action_mining,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=300,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="corporate-memory-improve",
+            handler=_run_corporate_memory_improve,
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=300,

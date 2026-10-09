@@ -143,6 +143,27 @@ def test_authorization_validity_is_min_of_config_and_merchant():
     assert a.nonce != b.nonce
 
 
+@pytest.mark.parametrize(
+    ("merchant", "ceiling", "window"),
+    [(300, 900, 300), (2000, 900, 900), (4000, 5000, 4000), (60, 120, 60)],
+)
+def test_window_follows_the_merchant_up_to_the_ceiling(merchant, ceiling, window):
+    a = new_authorization(req(max_timeout_s=merchant), PAY_TO, now=1000, validity_s=ceiling)
+    assert a.valid_before - 1000 == window
+
+
+@pytest.mark.parametrize("raw", [None, 0, -5, "300", True])
+def test_window_is_60_seconds_when_the_merchant_names_none(raw):
+    accepts = dict(V2["accepts"][0])
+    if raw is None:
+        accepts.pop("maxTimeoutSeconds")
+    else:
+        accepts["maxTimeoutSeconds"] = raw
+    parsed = parse_payment_required({"Payment-Required": b64({**V2, "accepts": [accepts]})}, b"")
+    a = new_authorization(parsed[0], PAY_TO, now=1000, validity_s=900)
+    assert a.valid_before - 1000 == 60
+
+
 def test_typed_data_signature_recovers_signer():
     acct = Account.create()
     auth = new_authorization(req(), acct.address, now=1000, validity_s=60)

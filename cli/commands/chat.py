@@ -37,6 +37,7 @@ resolution so it can never be shadowed; called out in both the group's
 
 from __future__ import annotations
 
+import html
 import json
 import queue
 import re
@@ -59,10 +60,13 @@ from typer.core import TyperGroup
 from cli.api_paths import encode_segment
 from cli.auth_errors import AuthError, emit
 from cli.client import AgnesTransportError, ApiSseError, api_get, api_post, api_post_sse
+from cli.config import conversation_link
 from cli.client import api_delete as _sandbox_api_delete
 from cli.error_render import agent_not_found_access_hint, render_error
 from cli.query_hints import chat_session_not_found_hint
+from cli.session_handoff import announce_session
 from cli.v2_client import V2ClientError, api_delete, api_get_json, api_get_stream, api_put_json
+from src.transcript_parts import fixed_interruption_notice as _fixed_interruption_notice
 
 try:
     # Importing the module is what engages GNU readline (or libedit's
@@ -1300,6 +1304,16 @@ def _best_effort_delete_session(session_id: str) -> None:
         pass
 
 
+def _close_owned_session(session_id: str, *, announce: bool = True, delete: bool = True) -> None:
+    if announce:
+        try:
+            announce_session(session_id, api_get)
+        except Exception:
+            pass
+    if delete:
+        _best_effort_delete_session(session_id)
+
+
 def _render_session_error(status: int, body: Any) -> str:
     msg = render_error(status, body)
     if status == 404:
@@ -1995,7 +2009,7 @@ def _run_interactive(session_id: str, label: str, *, owned: bool, history: list[
         # that IS the documented disconnect-≠-cancel gap; the reaper
         # reclaims an owned session later.
         if owned:
-            _best_effort_delete_session(session_id)
+            _close_owned_session(session_id)
         # The stdin reader must not outlive the REPL (review round 1,
         # finding 4) — `close()` retires the shared `_LineSource` for both
         # the prompt above and any card owner still referencing it.
@@ -2123,8 +2137,12 @@ def _send_once(session_id: str, text: str, *, as_json: bool, owned: bool) -> Non
         result = _send_turn(session_id, text, live_render=not as_json)
         exit_code = _single_turn_exit_code(result, as_json=as_json, session_id=session_id)
     finally:
-        if owned and (result is None or _turn_outcome(result) is not _TurnOutcome.UNKNOWN):
-            _best_effort_delete_session(session_id)
+        if owned:
+            _close_owned_session(
+                session_id,
+                announce=not as_json,
+                delete=result is None or _turn_outcome(result) is not _TurnOutcome.UNKNOWN,
+            )
     if exit_code:
         raise typer.Exit(exit_code)
 
@@ -2171,8 +2189,11 @@ def _send_piped(session_id: str, *, owned: bool) -> None:
             typer.echo("Nothing to send: stdin was empty.", err=True)
             exit_code = 2
     finally:
-        if owned and (result is None or _turn_outcome(result) is not _TurnOutcome.UNKNOWN):
-            _best_effort_delete_session(session_id)
+        if owned:
+            _close_owned_session(
+                session_id,
+                delete=result is None or _turn_outcome(result) is not _TurnOutcome.UNKNOWN,
+            )
     if exit_code:
         raise typer.Exit(exit_code)
 
@@ -2303,9 +2324,10 @@ def _render_sessions_table(rows: list[dict]) -> None:
             ]
         )
         agent = row.get("agent_label") or "Default agent"
+        link = conversation_link(row.get("url"), row.get("id"))
         typer.echo(
             f"{flags}  {row.get('id', ''):20s} {row.get('title') or '(untitled)':40.40s} "
-            f"{agent:20.20s} msgs={row.get('message_count', 0)}"
+            f"{agent:20.20s} msgs={row.get('message_count', 0)}" + (f"  {link}" if link else "")
         )
 
 
@@ -2717,6 +2739,52 @@ def _format_tool_call(tc: dict) -> tuple[str, str, str] | None:
 _TRANSCRIPT_ROLE_LABELS = {"user": "You", "assistant": "Agnes"}
 
 
+def _code_fence(body: str) -> str:
+    longest = max((len(run) for run in re.findall(r"`+", body)), default=0)
+    return "`" * max(3, longest + 1)
+
+
+def _transcript_fenced(lang: str, body: str) -> list[str]:
+    fence = _code_fence(body)
+    return [f"{fence}{lang}", body, fence]
+
+
+def _transcript_tool_part(part: dict) -> list[str]:
+    tool = str(part.get("tool") or "tool")
+    args = part.get("args")
+    args_text = args if isinstance(args, str) else json.dumps(args, indent=2, ensure_ascii=False)
+    label = _tool_label(tool, args if isinstance(args, dict) else {})
+    out = [f"**tool: {html.escape(label, quote=False)} ({html.escape(tool, quote=False)})**", ""]
+    out += [*_transcript_fenced("json", args_text), ""]
+    if part.get("args_truncated"):
+        out += [f"… truncated ({part.get('args_original_chars')} chars)", ""]
+    if "result" in part:
+        result = part.get("result")
+        result_text = result if isinstance(result, str) else json.dumps(result, indent=2, ensure_ascii=False)
+        out += ["Error:" if part.get("is_error") else "Result:", "", *_transcript_fenced("", result_text), ""]
+        if part.get("result_truncated"):
+            out += [f"… truncated ({part.get('original_chars')} chars)", ""]
+    return out
+
+
+def _transcript_parts_lines(msg: dict) -> list[str]:
+    from src.transcript_parts import bound_parts, synthesize_parts
+
+    parts = synthesize_parts(content=msg.get("content"), parts=msg.get("parts"), tool_calls=msg.get("tool_calls"))
+    bounded, omitted = bound_parts(parts)
+    out: list[str] = []
+    for part in bounded:
+        if part.get("type") == "tool":
+            out += _transcript_tool_part(part)
+            continue
+        out += [_strip_next_actions((part.get("text") or "").strip()), ""]
+        if part.get("truncated"):
+            out += [f"… truncated ({part.get('original_chars')} chars)", ""]
+    if omitted:
+        out += [f"… {omitted} more parts not shown", ""]
+    return out
+
+
 #: The web's own fallback for a session with no title (`app/web/router.py`,
 #: `chat.js`'s `wireCopyTranscript`) — `chat_transcript` uses the same
 #: string so a title-less conversation's export reads identically either
@@ -2766,6 +2834,10 @@ def render_transcript(
         content = _strip_next_actions((msg.get("content") or "").strip())
         out.append(f"## {who} · {msg.get('created_at', '')}")
         out.append("")
+        parts = msg.get("parts")
+        if isinstance(parts, list) and parts:
+            out += _transcript_parts_lines(msg)
+            continue
         out.append(content)
         out.append("")
         for tc in msg.get("tool_calls") or []:
@@ -2781,6 +2853,9 @@ def render_transcript(
             out.append("")
             out.append("</details>")
             out.append("")
+        notice = _fixed_interruption_notice(msg.get("content"), msg.get("tool_calls"))
+        if notice:
+            out += [notice, ""]
     return "\n".join(out).rstrip() + "\n"
 
 

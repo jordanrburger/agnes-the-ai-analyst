@@ -121,6 +121,7 @@ from src.source_access.session_origin import (
     mark_driven_by_foreign_principal,
     origin_for_request,
 )
+from src.voice.instructions import InstructionAccessDenied, InstructionsUnavailable
 
 logger = logging.getLogger(__name__)
 
@@ -527,6 +528,10 @@ async def create_agent_session(
         )
     except ConcurrencyCapHit as exc:
         raise HTTPException(status_code=429, detail=concurrency_cap_detail(exc)) from exc
+    except InstructionAccessDenied as exc:
+        raise HTTPException(status_code=403, detail={"code": exc.code, "message": str(exc)}) from exc
+    except InstructionsUnavailable as exc:
+        raise HTTPException(status_code=503, detail={"code": exc.code, "message": exc.message}) from exc
     except RuntimeError as exc:
         # `ChatManager.create_session` raises this specific message when
         # `chat.enabled` is false at the config level — normally unreachable
@@ -1354,6 +1359,7 @@ async def download_session_artifact(
     belongs to a different session — same non-leaking posture
     `require_session_principal` already applies at the session level (a
     cross-agent PAT never even resolves a `principal` to get this far)."""
+    from app.api.chat_session_files import _attachment_headers
     from app.chat.artifact_harvest import sanitize_filename
 
     row = agent_artifacts_repo().get(artifact_id)
@@ -1377,7 +1383,7 @@ async def download_session_artifact(
         else:
             return RedirectResponse(url=url, status_code=307)
 
-    headers = {"content-disposition": f'attachment; filename="{safe_filename}"'}
+    headers = _attachment_headers(safe_filename)
 
     # Off the event loop AND out of memory (Devin review round 5). The store's
     # reads are blocking network calls, so running them inline stalled every
