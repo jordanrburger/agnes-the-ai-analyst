@@ -411,14 +411,17 @@ def _parse_jira_timestamp(value: Any) -> datetime | None:
     return parsed
 
 
+FULL_SNAPSHOT_MARKER = "_full_snapshot_updated"
+
+
 def _stored_issue_is_newer(file_path: Path, incoming: dict[str, Any]) -> bool:
-    incoming_updated = _parse_jira_timestamp((incoming.get("fields") or {}).get("updated"))
+    incoming_updated = _parse_jira_timestamp(incoming.get(FULL_SNAPSHOT_MARKER))
     if incoming_updated is None:
         return False
     try:
         with open(file_path) as f:
             stored = json.load(f)
-        stored_updated = _parse_jira_timestamp((stored.get("fields") or {}).get("updated"))
+        stored_updated = _parse_jira_timestamp(stored.get(FULL_SNAPSHOT_MARKER))
     except (OSError, ValueError, AttributeError):
         return False
     if stored_updated is None:
@@ -1126,6 +1129,11 @@ class JiraService:
 
         # Add metadata
         issue_data["_synced_at"] = datetime.now(UTC).isoformat()
+        incoming_updated = (issue_data.get("fields") or {}).get("updated")
+        if _parse_jira_timestamp(incoming_updated) is not None:
+            issue_data[FULL_SNAPSHOT_MARKER] = incoming_updated
+        else:
+            issue_data.pop(FULL_SNAPSHOT_MARKER, None)
 
         # Overlay-skip guard: if fetch_remote_links raises (auth/server failure),
         # leave the _remote_links key ABSENT. transform_remote_links treats absent key

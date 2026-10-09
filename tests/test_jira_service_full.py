@@ -522,3 +522,24 @@ class TestSaveIssueStaleWriteGuard:
         self._save(service, self._issue("In Progress", "not-a-date"))
         path, _ = self._save(service, self._issue("Done", "2026-10-09T10:00:01.000+0200"))
         assert self._stored_status(path) == "Done"
+
+    def test_partial_sla_patch_advancing_updated_does_not_block_full_snapshot(self, jira_env):
+        service = _make_jira_service(jira_env)
+        first = self._issue("In Progress", "2026-10-09T10:00:01.000+0200")
+        first["fields"]["summary"] = "old summary"
+        path, _ = self._save(service, first)
+        with open(path) as f:
+            stored = json.load(f)
+        stored["fields"]["status"] = {"name": "Done"}
+        stored["fields"]["updated"] = "2026-10-09T10:00:09.000+0200"
+        with open(path, "w") as f:
+            json.dump(stored, f)
+
+        later = self._issue("In Progress", "2026-10-09T10:00:05.000+0200")
+        later["fields"]["summary"] = "new summary"
+        path, transform = self._save(service, later)
+
+        with open(path) as f:
+            saved = json.load(f)
+        assert saved["fields"]["summary"] == "new summary"
+        transform.assert_called()
