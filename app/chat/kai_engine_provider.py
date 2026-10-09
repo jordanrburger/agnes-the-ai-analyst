@@ -574,6 +574,8 @@ class KaiEngineHandle:
         #: asked for, so it must not surface as an error card (the runner eats
         #: its interrupt exception for the same reason).
         self._stop_requested = False
+        self._interrupt_epoch = 0
+        self._continuation_requested_epoch: int | None = None
         #: The caller's chat uploads directory, or None for a session that has
         #: none (a co-drive session links no personal workspace). Read fresh on
         #: every turn — the point is the file that lands mid-conversation.
@@ -794,6 +796,7 @@ class KaiEngineHandle:
                 return
             if self._turn_task is not None and not self._turn_task.done():
                 self._stop_requested = True
+                self._interrupt_epoch += 1
                 self._pending_msgs = [(t, tid) for t, tid in self._pending_msgs if t != _CONTINUE_DELIVERY_TEXT]
                 self._spawn_side_task(self._post_stop())
         elif kind == "approval_decision":
@@ -1170,6 +1173,16 @@ class KaiEngineHandle:
             self._dropped_turn_ids.discard(turn_id)
             self.stdout.feed_frame({"type": "done", "completion": COMPLETION_NOT_SUBMITTED})
             return
+        if (
+            text == _CONTINUE_DELIVERY_TEXT
+            and self._continuation_requested_epoch is not None
+            and self._continuation_requested_epoch != self._interrupt_epoch
+        ):
+            self._continuation_requested_epoch = None
+            self.stdout.feed_frame({"type": "done", "completion": COMPLETION_NOT_SUBMITTED})
+            return
+        if text == _CONTINUE_DELIVERY_TEXT:
+            self._continuation_requested_epoch = None
         self._stop_requested = False
         self._running_turn_id = turn_id
         self._current_turn_is_continuation = text == _CONTINUE_DELIVERY_TEXT
@@ -1832,6 +1845,7 @@ class KaiEngineHandle:
             )
         self.stdout.feed_frame({"type": "done", "completion": completion})
         if not state.paused_for_spend and not state.failed and self._should_continue_sidecar_delivery():
+            self._continuation_requested_epoch = self._interrupt_epoch
             self.stdout.feed_frame({"type": "continue_attachment_delivery", "text": _CONTINUE_DELIVERY_TEXT})
 
     def _should_continue_sidecar_delivery(self) -> bool:

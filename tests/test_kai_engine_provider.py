@@ -45,6 +45,7 @@ from app.chat.persistence import ChatRepository
 from app.chat.types import Surface
 from app.chat.workdir import UPLOADS_SYNC_MARKER, WorkdirManager
 from app.coordination.factory import reset_coordination_for_tests
+from src.agent_runs import COMPLETION_NOT_SUBMITTED
 from tests._system_db import migrated_system_db
 
 
@@ -4753,6 +4754,67 @@ def test_a_stop_drops_a_continuation_already_queued_behind_it():
 
         assert not handle._pending_msgs
         assert len(engine.chat_requests) == 1
+
+    asyncio.run(_run())
+
+
+def test_a_stop_of_an_unrelated_later_turn_still_drops_a_continuation_requested_earlier(tmp_path, monkeypatch):
+    """A continuation can be requested (and round-tripped by the manager)
+    well before an interrupt lands on some OTHER, independently queued turn
+    that started after it. By the time that happens the continuation's own
+    ``user_msg`` was never buffered into ``_pending_msgs`` for the
+    interrupt's list-filter to catch (TLA+ ``ChatTurn.tla``'s
+    ``NoContinuationRightAfterStop``) -- ``_start_turn``'s epoch check must
+    refuse it anyway."""
+    from app.chat import sandbox_uploads
+
+    monkeypatch.setattr(sandbox_uploads, "MAX_TURN_UPLOAD_BYTES", 2048)
+    monkeypatch.setattr(sandbox_uploads, "_NOTE_ALLOWANCE_BYTES", 0)
+    monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path: "x" * 5000)
+
+    async def _run():
+        engine = FakeEngine()
+        gate = asyncio.Event()
+        engine.turns = [
+            {"pre": [{"type": "finish"}]},
+            {
+                "pre": [{"type": "start"}, {"type": "text-start", "id": "b"}],
+                "gate": gate,
+                "post": [{"type": "finish"}],
+            },
+        ]
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
+        session_dir, uploads = _session_dir_with_uploads(tmp_path, monkeypatch)
+        chat_id = str(uuid.uuid4())
+        sandbox_uploads.record_archive_uploads(chat_id, [])
+        (uploads / "cim.pdf").write_bytes(b"x" * (128 * 1024))
+
+        handle = await provider.spawn(
+            workdir=session_dir,
+            env={"AGNES_SESSION_ID": chat_id, "AGNES_USER_EMAIL": "u@x"},
+            argv=[],
+        )
+        await _send(handle, {"type": "user_msg", "text": "summarize the cim", "turn_id": "turn-a"})
+        await _drain_until_done(handle)
+        trailing = await _read_trailing(handle)
+        continuation = next(f for f in trailing if f.get("type") == "continue_attachment_delivery")
+        assert handle._continuation_requested_epoch == handle._interrupt_epoch
+
+        await _send(handle, {"type": "user_msg", "text": "something else", "turn_id": "turn-b"})
+        await asyncio.wait_for(handle.stdout.readline(), 5.0)
+        await _send(handle, {"type": "cancel", "turn_id": "turn-b"})
+        await asyncio.sleep(0.05)
+        gate.set()
+        await _drain_until_done(handle)
+        assert handle._continuation_requested_epoch != handle._interrupt_epoch
+
+        await _send(handle, {"type": "user_msg", "text": continuation["text"]})
+        frames = await _drain_until_done(handle)
+        await handle.kill()
+
+        assert len(engine.chat_requests) == 2, "the stale continuation must never reach the engine"
+        assert [f["type"] for f in frames] == ["done"]
+        assert frames[0]["completion"] == COMPLETION_NOT_SUBMITTED
 
     asyncio.run(_run())
 

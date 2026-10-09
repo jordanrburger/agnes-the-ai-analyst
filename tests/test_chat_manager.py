@@ -7411,6 +7411,38 @@ def test_cancel_without_an_expected_turn_id_is_unchanged(manager: ChatManager):
     asyncio.run(_run())
 
 
+def test_a_queued_turns_span_is_not_stolen_by_a_later_delivery(manager: ChatManager):
+    async def _run():
+        from tests.chat_fakes import FakeWS
+
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", FakeWS())
+
+        pump_task = asyncio.create_task(manager._pump_subprocess_to_ws(live))
+
+        await manager._deliver_local_user_message(live, "first", turn_id="turn-b")
+        live.turn_tool_calls = 3
+
+        await manager._deliver_local_user_message(live, "[Agnes: continuing delivery]", turn_id="turn-c")
+
+        assert live.turn_tool_calls == 3, "the queued delivery must not reset the executing turn's bookkeeping"
+        assert "turn-c" in live.deferred_turn_opens
+        assert list(live.turns_undone) == ["turn-b", "turn-c"]
+
+        live.handle.emit({"type": "done"})
+        await _wait_until(lambda: live.handle.pump_parked)
+
+        assert live.turn_id == "turn-c"
+        assert live.turn_tool_calls == 0
+        assert "turn-c" not in live.deferred_turn_opens
+        assert list(live.turns_undone) == ["turn-c"]
+
+        live.handle.emit_eof()
+        await pump_task
+
+    asyncio.run(_run())
+
+
 def test_continue_attachment_delivery_frame_queues_its_own_tracked_turn(manager: ChatManager):
     async def _run():
         from tests.chat_fakes import FakeWS

@@ -947,6 +947,7 @@ class LiveSession:
     #: pair that both end one turn.
     turn_run: ChatRun | None = None
     run_bindings: dict[str, str] = field(default_factory=dict)
+    deferred_turn_opens: dict[str, tuple[str | None, str, str | None]] = field(default_factory=dict)
     #: The last ``(state, outcome)`` pair published on the owner's session
     #: status channel (see ``app/chat/session_status.py``), or ``None``
     #: before the first publish. Change detection lives here rather than in
@@ -6080,6 +6081,22 @@ class ChatManager:
                 # see _schedule_artifact_harvest.
                 self._schedule_artifact_harvest(live, finished_turn_id)
                 self._schedule_bound_outcome(live.chat_id, finished_turn_id)
+                if live.turns_undone:
+                    next_turn_id = live.turns_undone[0]
+                    deferred = live.deferred_turn_opens.pop(next_turn_id, None)
+                    if deferred is not None:
+                        next_message_id, next_prompt, next_sender_email = deferred
+                        live.turn_id = next_turn_id
+                        live.turn_tool_calls = 0
+                        live.turn_tool_spans = {}
+                        live.turn_error_kind = None
+                        live.turn_error_message = None
+                        live.turn_unattended_denials = 0
+                        live.turn_unattended_denied_tool = None
+                        live.last_turn_outcome = None
+                        self._open_turn(
+                            live, message_id=next_message_id, prompt=next_prompt, sender_email=next_sender_email
+                        )
             if ftype == "tool_call":
                 self._audit_tool_call_started(live, frame, arrived)
                 self._open_tool_span(live, frame)
@@ -7085,19 +7102,20 @@ class ChatManager:
                 # an unended span is never exported at all. Closing it first
                 # is a no-op in the ordinary case, where the answer already
                 # closed it.
-                self._close_turn(live, {"type": "done"})
-                live.turn_id = turn_id or str(uuid4())
-                live.turn_tool_calls = 0
-                live.turn_tool_spans = {}
-                live.turn_error_kind = None
-                live.turn_error_message = None
-                live.turn_unattended_denials = 0
-                live.turn_unattended_denied_tool = None
-                # A fresh turn starts with a clean slate: the previous
-                # turn's cancel or budget stall must not colour the idle
-                # status this one ends on.
-                live.last_turn_outcome = None
-                self._open_turn(live, message_id=message_id, prompt=text, sender_email=sender_email)
+                new_turn_id = turn_id or str(uuid4())
+                live.turn_id = new_turn_id
+                if live.turns_undone:
+                    live.deferred_turn_opens[new_turn_id] = (message_id, text, sender_email)
+                else:
+                    self._close_turn(live, {"type": "done"})
+                    live.turn_tool_calls = 0
+                    live.turn_tool_spans = {}
+                    live.turn_error_kind = None
+                    live.turn_error_message = None
+                    live.turn_unattended_denials = 0
+                    live.turn_unattended_denied_tool = None
+                    live.last_turn_outcome = None
+                    self._open_turn(live, message_id=message_id, prompt=text, sender_email=sender_email)
                 # The turn id rides the frame so a turn-targeted cancel can
                 # name a turn the runner has queued rather than started.
                 payload = json.dumps({"type": "user_msg", "text": text, "turn_id": live.turn_id}) + "\n"
@@ -7352,6 +7370,7 @@ class ChatManager:
         # A new (or no) runner has no turns in flight: whatever the old one
         # held is gone with it, and a redelivery re-queues it.
         live.turns_undone.clear()
+        live.deferred_turn_opens.clear()
         live.run_bindings.clear()
         retired = list(live.pending_approvals)
         live.pending_approvals.clear()
