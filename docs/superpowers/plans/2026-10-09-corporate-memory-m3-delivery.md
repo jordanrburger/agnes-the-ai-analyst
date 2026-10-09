@@ -139,7 +139,7 @@ In `src/models/__init__.py`, extend the existing line to `from src.models.memory
 
 - [ ] **Step 4: Add the migration**
 
-Read the head first: `alembic heads`. Use it as `down_revision` (today `0241_wallet_mandate_spenders`; `0242_memory_signal_consumption` if M2b has landed).
+Read the head first: `alembic heads`. Use it as `down_revision`. As merged, the parent is `0249_resolve_stuck_requests` (main took 0242–0249 while M3 was in review).
 
 `migrations/versions/0250_memory_item_usage.py`:
 
@@ -147,7 +147,7 @@ Read the head first: `alembic heads`. Use it as `down_revision` (today `0241_wal
 """memory item usage: which conversations were delivered or retrieved which item revisions
 
 Revision ID: 0250_memory_item_usage
-Revises: 0241_wallet_mandate_spenders
+Revises: 0249_resolve_stuck_requests
 Create Date: 2026-10-09
 """
 
@@ -159,7 +159,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "0250_memory_item_usage"
-down_revision: str | Sequence[str] | None = "0241_wallet_mandate_spenders"
+down_revision: str | Sequence[str] | None = "0249_resolve_stuck_requests"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
