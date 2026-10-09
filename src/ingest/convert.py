@@ -415,7 +415,12 @@ DETERMINISTIC_ERROR_CLASSES = frozenset(
 )
 
 
-def _refuse_oversized_ooxml(path: Path, filename: str, suffix: str) -> None:
+_OPENDOCUMENT_BINARY_PART_MARKERS = ("/Pictures/", "/Thumbnails/")
+
+
+def _refuse_oversized_ooxml(
+    path: Path, filename: str, suffix: str, binary_markers: tuple[str, ...] = _OOXML_BINARY_PART_MARKERS
+) -> None:
     try:
         with zipfile.ZipFile(path) as archive:
             members = archive.infolist()
@@ -430,7 +435,7 @@ def _refuse_oversized_ooxml(path: Path, filename: str, suffix: str) -> None:
     markup_bytes = sum(
         member.file_size
         for member in members
-        if not any(marker in f"/{member.filename}" for marker in _OOXML_BINARY_PART_MARKERS)
+        if not any(marker in f"/{member.filename}" for marker in binary_markers)
     )
     if markup_bytes > _OOXML_MAX_MARKUP_BYTES:
         raise ConversionError(
@@ -1716,7 +1721,8 @@ def is_scanned_for_external_references(path: Path, filename: str) -> bool:
         return False
     try:
         with zipfile.ZipFile(path) as archive:
-            return "[Content_Types].xml" in archive.namelist()
+            names = set(archive.namelist())
+            return "[Content_Types].xml" in names and "mimetype" not in names
     except (zipfile.BadZipFile, OSError):
         return False
 
@@ -1751,7 +1757,7 @@ def refuse_oversized_office_markup(path: Path, filename: str) -> None:
     if suffix in {".docx", ".pptx"}:
         _refuse_oversized_ooxml(path, filename, suffix)
     elif zipfile.is_zipfile(path):
-        _refuse_oversized_ooxml(path, filename, ".docx")
+        _refuse_oversized_ooxml(path, filename, ".docx", _OPENDOCUMENT_BINARY_PART_MARKERS)
 
 
 def _file_size(path: Path) -> int:

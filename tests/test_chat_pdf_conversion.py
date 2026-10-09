@@ -1081,6 +1081,18 @@ class TestWithoutNetworkIsolation:
         assert repos.conversions.rows[UPLOAD_ID]["status"] == "unavailable"
         assert repos.jobs.enqueued == []
 
+    def test_a_retry_frees_the_slot_of_an_abandoned_conversion_first(self, objects_dir, repos):
+        entry = _docx(objects_dir)
+        self._unavailable_row(repos, entry, minutes_ago=11)
+        other = "cup_fedcba9876543210"
+        repos.conversions.start(upload_id=other, owner_email=OWNER, chat_id="chat-1")
+        repos.conversions.pending_total = 2
+
+        outcome = UploadConversions(OWNER, "chat-1").resolve(entry)
+
+        assert repos.conversions.rows[other]["status"] == "failed"
+        assert outcome.kind == "pending"
+
     def test_a_missing_pdf_is_regenerated_only_inside_the_cap(self, objects_dir, repos):
         entry = _docx(objects_dir)
         repos.conversions.rows[UPLOAD_ID] = {
@@ -1154,6 +1166,25 @@ class TestArchivesOfAnyExtension:
         path = self._zip_with_markup(objects_dir, name, 10)
 
         assert pdf_conversion.check_source(path, name, pdf_conversion.settings()) is None
+
+    @pytest.mark.parametrize("name", ["pictures.odt", "pictures.odp"])
+    def test_embedded_pictures_are_not_counted_as_markup(self, objects_dir, monkeypatch, name):
+        monkeypatch.setattr(convert, "_OOXML_MAX_MARKUP_BYTES", 100)
+        path = objects_dir / name
+        with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as archive:
+            archive.writestr("content.xml", b"<a/>")
+            archive.writestr("Pictures/photo.bmp", b"\0" * 5000)
+
+        assert pdf_conversion.check_source(path, name, pdf_conversion.settings()) is None
+
+    def test_an_opendocument_archive_named_docx_is_not_treated_as_scanned(self, objects_dir):
+        path = objects_dir / "disguised.docx"
+        with zipfile.ZipFile(path, "w") as archive:
+            archive.writestr("mimetype", b"application/vnd.oasis.opendocument.text")
+            archive.writestr("[Content_Types].xml", b"<Types/>")
+            archive.writestr("content.xml", b"<a/>")
+
+        assert convert.is_scanned_for_external_references(path, "disguised.docx") is False
 
     def test_a_legacy_binary_is_not_treated_as_an_archive(self, objects_dir, monkeypatch):
         monkeypatch.setattr(convert, "_OOXML_MAX_MARKUP_BYTES", 1)

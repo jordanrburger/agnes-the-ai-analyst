@@ -334,6 +334,7 @@ class UploadConversions:
         return PENDING
 
     def _reenter(self, repo, cfg: PdfConversionSettings, upload_id: str, expected_status: str) -> bool:
+        self._reconcile_pending(repo)
         return repo.enter_pending(
             upload_id,
             owner_email=self._owner_email,
