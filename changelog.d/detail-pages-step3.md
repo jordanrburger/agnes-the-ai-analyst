@@ -15,6 +15,9 @@
   why. The fact band only appears when it holds at least two facts.
 - Admin pages sit 32px from the sidebar and the window edge (16px on phones), the
   same gutter as every other page, instead of 16px.
+- A person's admin page drops the hairline under its header and leaves room
+  before the first group; its group labels and the Account page's "Your account"
+  label are sentence case.
 - An action inside a note is a text link instead of a button, across Agnes, and
   sits under the note's text on phones.
 - Back links name their destination: "CRM in Admin", "Conversation", "All data
