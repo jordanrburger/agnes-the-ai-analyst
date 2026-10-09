@@ -352,6 +352,23 @@ class UsersPgRepository:
             ).fetchone()
         return row[0] if row else None
 
+    def consume_setup_token(self, *, email: str, token: str, cutoff, consume_id: str) -> str | None:
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    "UPDATE users SET setup_token = :cid, setup_token_created = NULL "
+                    "WHERE lower(email) = lower(:email) AND setup_token = :token "
+                    "AND setup_token_created IS NOT NULL AND setup_token_created >= :cutoff "
+                    "AND active = TRUE"
+                ),
+                {"cid": consume_id, "email": email, "token": token, "cutoff": cutoff},
+            )
+            row = conn.execute(
+                sa.text("SELECT id FROM users WHERE lower(email) = lower(:email) AND setup_token = :cid"),
+                {"email": email, "cid": consume_id},
+            ).fetchone()
+        return row[0] if row else None
+
     def count_admins(self, active_only: bool = True) -> int:
         sql = """
             SELECT COUNT(DISTINCT u.id)

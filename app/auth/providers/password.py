@@ -499,6 +499,16 @@ async def password_setup(
     ph = PasswordHasher()
     hashed = ph.hash(request_body.password)
 
+    won = repo.consume_setup_token(
+        email=email,
+        token=hash_token(request_body.token),
+        cutoff=datetime.now(UTC) - SETUP_TOKEN_TTL,
+        consume_id=f"CONSUMED:{secrets.token_hex(16)}",
+    )
+    if not won:
+        raise HTTPException(status_code=400, detail="Invalid setup token")
+    user = repo.get_by_id(won) or user
+
     # The user is choosing their OWN password here, so clear any forced-rotation
     # flag (consistent with the web setup_confirm sibling). Without this, a user
     # who was admin-set (must_change_password=True) while still holding a valid
@@ -939,8 +949,18 @@ async def setup_confirm(
         return _render_setup_form(request, email=email, token=token, name=name, error="This account is deactivated.")
 
     ph = PasswordHasher()
+    password_hash = ph.hash(password)
+    won = repo.consume_setup_token(
+        email=email,
+        token=hash_token(token),
+        cutoff=datetime.now(UTC) - SETUP_TOKEN_TTL,
+        consume_id=f"CONSUMED:{secrets.token_hex(16)}",
+    )
+    if not won:
+        return _render_setup_form(request, email=email, token=token, name=name, error="Invalid or expired setup link.")
+    user = repo.get_by_id(won) or user
     updates: dict = dict(
-        password_hash=ph.hash(password),
+        password_hash=password_hash,
         setup_token=None,
         setup_token_created=None,
         # Clear the forced-rotation flag: the user has now set their own password.
