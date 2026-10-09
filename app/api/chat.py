@@ -168,6 +168,13 @@ def user_may_start_chat(app: Any, user: Any) -> bool:
     return has_resource_access(user, ResourceType.CHAT, "chat")
 
 
+def _hide_restricted_principal(user: object) -> None:
+    from app.auth.session_principal import PRINCIPAL_TYPES
+
+    if isinstance(user, PRINCIPAL_TYPES):
+        raise HTTPException(404)
+
+
 def _reject_restricted_principal(user: object, what: str) -> None:
     """403 a co-session / agent-session caller before the handler subscripts ``user``.
 
@@ -2455,10 +2462,7 @@ async def get_turn_status(
     """Best-effort "is an answer still running" for one conversation, polled
     by a page that has no live socket (a reload mid-answer). Read-only; the
     owner or a live co-drive participant only, anyone else a uniform 404."""
-    from app.auth.session_principal import PRINCIPAL_TYPES
-
-    if isinstance(user, PRINCIPAL_TYPES):
-        raise HTTPException(404)
+    _hide_restricted_principal(user)
     repo = _get_repo(request)
     s = repo.get_session(chat_id)
     if s is None or (s.user_email != user["email"] and not _is_live_participant(repo, s, user)):

@@ -328,7 +328,7 @@ class TestEveryChatRouteRefusesARestrictedPrincipal:
             if "async def " not in body:
                 continue
             name = body.split("async def ", 1)[-1].split("(", 1)[0]
-            guarded = "_reject_restricted_principal(user" in body or "isinstance(user, PRINCIPAL_TYPES)" in body
+            guarded = "_reject_restricted_principal(user" in body or "_hide_restricted_principal(user" in body
             if 'user["' in body and not guarded:
                 missing.add(name)
         new_gaps = missing - self.UNRESOLVED
