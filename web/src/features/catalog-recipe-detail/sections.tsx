@@ -89,6 +89,14 @@ export function recipeFacts(recipe: RecipeDetail): PageHeaderFact[] {
   ]
 }
 
+function loneFactLine(recipe: RecipeDetail): string | undefined {
+  const facts = recipeFacts(recipe)
+  const fact = facts[0]
+  if (facts.length !== 1 || !fact) return undefined
+  const value = String(fact.value)
+  return fact.label === 'Owner' ? `By ${value}` : `Updated ${value.toLowerCase()}`
+}
+
 export function mainSections(
   recipe: RecipeDetail,
   brand: string,
@@ -100,6 +108,7 @@ export function mainSections(
       id: 'rcp-sql-section',
       frame: false,
       title: 'Query template',
+      meta: loneFactLine(recipe),
       footer: !recipe.sql_template ? undefined : canChat ? (
         <>
           A recipe is a starting point, not a query to run as-is. Copy the SQL, adjust the date

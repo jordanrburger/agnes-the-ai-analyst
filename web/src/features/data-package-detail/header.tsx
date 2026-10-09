@@ -22,7 +22,7 @@ function headerFacts(overview: PackageOverview): StripFact[] {
   const reaches =
     delivery.withheld === 'hidden'
       ? 'Nobody'
-      : delivery.withheld === 'undeliverable'
+      : delivery.withheld === 'undeliverable' || delivery.nothing_to_deliver
         ? 'Nobody yet'
         : `${delivery.auto_people} automatically`
   return [

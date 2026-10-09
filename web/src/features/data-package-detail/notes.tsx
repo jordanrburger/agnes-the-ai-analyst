@@ -24,7 +24,7 @@ export function packageNotes(overview: PackageOverview): ReactNode {
     notes.push(
       <Note key="group" id="apd-group-note" tone="neutral">
         Opened from <b>{group.name}</b>'s access.{' '}
-        {sharing.length > 0
+        {sharing.some((share) => share.group_id === group.group_id)
           ? `Sharing below shows every group this package reaches; ${group.name} is marked.`
           : `${group.name} doesn't have this package yet.`}
       </Note>,
