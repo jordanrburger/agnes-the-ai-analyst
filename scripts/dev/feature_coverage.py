@@ -445,9 +445,12 @@ def page_features(root: Path) -> list[Feature]:
     for fragment in sorted((root / SPA_PAGES_DIR).glob("*.json")):
         data = json.loads(fragment.read_text(encoding="utf-8"))
         path = data.get("path") if isinstance(data, dict) else None
-        if not isinstance(path, str) or not isinstance(data.get(SPA_ROUTE_KEY), dict) or path in features:
-            continue
         rel = fragment.relative_to(root).as_posix()
+        if isinstance(path, str) and path in features:
+            features[path].files.append(rel)
+            continue
+        if not isinstance(path, str) or not isinstance(data.get(SPA_ROUTE_KEY), dict):
+            continue
         features[path] = Feature(
             name=f"page: {path}", area="page", files=[rel], functions=[], paths=[path], traceable=False
         )
