@@ -1119,6 +1119,24 @@ FIELDS: dict[str, _Field] = {
         "keeps ready, so a crashed one can be replaced "
         "without waiting.",
     },
+    "extraction.ooxml_max_uncompressed_mb": {
+        "label": "Largest Office file to open",
+        "area": "server",
+        "group": "Knowledge & memory",
+        "tier": "advanced",
+        "unit": "MB",
+        "help": "Total unpacked size, media included, of a Word, PowerPoint or Excel file that "
+        "document conversion will open. Bigger files are refused. 0 turns the check off.",
+    },
+    "extraction.chat_extraction_memory_mb": {
+        "label": "Memory for reading large chat documents",
+        "area": "server",
+        "group": "Chat",
+        "tier": "advanced",
+        "unit": "MB",
+        "help": "Memory limit for reading text from a document too large to attach to a chat. "
+        "Over the limit, the reading stops instead of the server. 0 means no limit.",
+    },
     "extraction.webhook_min_interval_s": {
         "label": "Min gap between change-triggered crawls",
         "area": "server",
