@@ -693,16 +693,6 @@ def _enumerate_master_sources() -> list[dict]:
 
 
 def _store_ossie_documents(documents: list[str], *, source: str, source_ref: str | None) -> list[tuple[str, dict]]:
-    """
-    The full-fidelity document is the canon: it is stored whole (validate,
-    hash, upsert-if-changed, prune-scoped-to-this-source) and queryable via the
-    semantic-model REST/CLI/MCP surfaces.
-    (Before the cutover this function
-    deliberately stored but did not project, because a legacy flat composer in
-    ``_sync_one_source`` still owned those tables and two writers raced for one
-    metric name; that composer is gone and the projector now owns them
-    outright — see ``tests/test_semantic_layer_cutover_parity.py``.)
-    """
     import hashlib
     from datetime import datetime
 
