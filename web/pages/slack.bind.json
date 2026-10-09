@@ -1,0 +1,7 @@
+{
+  "path": "/slack/bind",
+  "gate": {
+    "maxDiffRatio": 0.001,
+    "masks": []
+  }
+}

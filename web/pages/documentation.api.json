@@ -1,0 +1,8 @@
+{
+  "path": "/documentation/api",
+  "gate": {
+    "maxDiffRatio": 0.001,
+    "masks": [],
+    "skipParity": "Renders correctly, but cannot be photographed deterministically: the rendered API reference is ~120,000 px tall, and at that size Chromium drops a raster tile from `fullPage` at random — one of the two renders comes back with a blank rectangle, in a different place each run (observed at y=29-280 and again at y=0-510 and y=116,525-117,882). That is a capture artifact, not a live element, so no `masks` entry can stabilise it; `maxDiffRatio` is not the answer either, because the selftest tolerates zero by design. Only the pixel comparison is waived — the axe audit below still runs on this page. Unblocked by a capture that does not rasterise the whole document at once."
+  }
+}

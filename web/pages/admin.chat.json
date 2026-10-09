@@ -1,0 +1,14 @@
+{
+  "path": "/admin/chat",
+  "route": {
+    "spa": true,
+    "legacy": false,
+    "title": "Chat runners",
+    "chrome": "admin",
+    "admin": true
+  },
+  "gate": {
+    "maxDiffRatio": 0.001,
+    "masks": []
+  }
+}

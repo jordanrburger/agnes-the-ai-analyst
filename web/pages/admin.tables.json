@@ -1,0 +1,7 @@
+{
+  "path": "/admin/tables",
+  "gate": {
+    "maxDiffRatio": 0.001,
+    "masks": []
+  }
+}

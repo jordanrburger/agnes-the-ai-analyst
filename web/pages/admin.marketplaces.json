@@ -1,0 +1,14 @@
+{
+  "path": "/admin/marketplaces",
+  "route": {
+    "spa": true,
+    "legacy": false,
+    "title": "Marketplaces",
+    "chrome": "admin",
+    "admin": true
+  },
+  "gate": {
+    "maxDiffRatio": 0.001,
+    "masks": []
+  }
+}

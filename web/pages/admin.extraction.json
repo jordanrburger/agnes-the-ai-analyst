@@ -1,0 +1,7 @@
+{
+  "path": "/admin/extraction",
+  "gate": {
+    "maxDiffRatio": 0.001,
+    "masks": []
+  }
+}

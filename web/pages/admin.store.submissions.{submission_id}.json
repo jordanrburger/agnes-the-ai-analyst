@@ -1,0 +1,22 @@
+{
+  "path": "/admin/store/submissions/{submission_id}",
+  "route": {
+    "spa": false,
+    "title": "Submission detail",
+    "chrome": "admin",
+    "admin": true,
+    "entity": "store_submission"
+  },
+  "staged": {
+    "heads": {
+      "jinja": [
+        "app/web/templates/admin_store_submission_detail.html"
+      ],
+      "react": [
+        "web/src/routes/admin/store/submissions/$submission_id.tsx",
+        "web/src/features/store-submission-detail/"
+      ]
+    },
+    "shared": []
+  }
+}

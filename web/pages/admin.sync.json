@@ -1,0 +1,18 @@
+{
+  "path": "/admin/sync",
+  "route": {
+    "spa": true,
+    "legacy": false,
+    "title": "Sync",
+    "chrome": "admin",
+    "admin": true,
+    "section_tabs": true
+  },
+  "gate": {
+    "maxDiffRatio": 0.001,
+    "masks": [
+      "#last-refresh"
+    ],
+    "reason": "`#last-refresh` prints `Updated <wall clock>` from `new Date().toLocaleTimeString()`. The gate clock is installed, not frozen, so the seconds digit ticks between the two renders whenever they straddle a second boundary."
+  }
+}

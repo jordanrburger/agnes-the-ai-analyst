@@ -1,0 +1,7 @@
+{
+  "path": "/semantic-layer/new",
+  "gate": {
+    "maxDiffRatio": 0.001,
+    "masks": []
+  }
+}

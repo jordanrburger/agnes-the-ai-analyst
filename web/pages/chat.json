@@ -1,0 +1,7 @@
+{
+  "path": "/chat",
+  "gate": {
+    "maxDiffRatio": 0.001,
+    "masks": []
+  }
+}

@@ -1,0 +1,7 @@
+{
+  "path": "/admin/corporate-memory",
+  "gate": {
+    "maxDiffRatio": 0.001,
+    "masks": []
+  }
+}

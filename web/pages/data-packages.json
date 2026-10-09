@@ -1,0 +1,8 @@
+{
+  "path": "/data-packages",
+  "gate": {
+    "maxDiffRatio": 0.001,
+    "masks": [],
+    "seed": "library-connected"
+  }
+}

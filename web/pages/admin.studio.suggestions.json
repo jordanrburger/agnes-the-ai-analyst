@@ -1,0 +1,18 @@
+{
+  "path": "/admin/studio/suggestions",
+  "route": {
+    "spa": true,
+    "legacy": false,
+    "title": "Studio suggestions",
+    "chrome": "admin",
+    "guard": "studio",
+    "admin": true,
+    "stylesheets": [
+      "css/icon_btn.css"
+    ]
+  },
+  "gate": {
+    "maxDiffRatio": 0.001,
+    "masks": []
+  }
+}

@@ -1,0 +1,8 @@
+{
+  "path": "/skills",
+  "gate": {
+    "maxDiffRatio": 0.001,
+    "masks": [],
+    "seed": "skill-builder"
+  }
+}

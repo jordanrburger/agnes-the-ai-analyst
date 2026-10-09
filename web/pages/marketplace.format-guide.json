@@ -1,0 +1,7 @@
+{
+  "path": "/marketplace/format-guide",
+  "gate": {
+    "maxDiffRatio": 0.001,
+    "masks": []
+  }
+}

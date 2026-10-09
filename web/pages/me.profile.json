@@ -1,0 +1,7 @@
+{
+  "path": "/me/profile",
+  "gate": {
+    "maxDiffRatio": 0.001,
+    "masks": []
+  }
+}

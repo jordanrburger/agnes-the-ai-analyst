@@ -1,0 +1,7 @@
+{
+  "path": "/admin/mcp-sources/new",
+  "gate": {
+    "maxDiffRatio": 0.001,
+    "masks": []
+  }
+}

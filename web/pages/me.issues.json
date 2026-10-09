@@ -1,0 +1,16 @@
+{
+  "path": "/me/issues",
+  "route": {
+    "spa": true,
+    "legacy": false,
+    "title": "My reports",
+    "chrome": "app",
+    "guard": "issue_reports",
+    "admin": false
+  },
+  "gate": {
+    "maxDiffRatio": 0.001,
+    "masks": [],
+    "skip": "Issue reports are a Postgres-only table pair (A3 PG-first ratchet), so a DuckDB-backed instance redirects home instead of rendering a shell that would 501 on load. Unblocked by running the gate server against Postgres."
+  }
+}

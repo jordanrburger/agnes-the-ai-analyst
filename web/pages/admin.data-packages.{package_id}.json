@@ -1,0 +1,20 @@
+{
+  "path": "/admin/data-packages/{package_id}",
+  "route": {
+    "spa": true,
+    "title": "Data package",
+    "chrome": "admin",
+    "admin": true,
+    "legacy": false,
+    "entity": "data_package",
+    "stylesheets": [
+      "css/section_card.css",
+      "css/admin_package_detail.css"
+    ]
+  },
+  "gate": {
+    "maxDiffRatio": 0.001,
+    "masks": [],
+    "seed": "data-package"
+  }
+}

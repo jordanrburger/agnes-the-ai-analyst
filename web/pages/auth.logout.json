@@ -1,0 +1,7 @@
+{
+  "path": "/auth/logout",
+  "gate": {
+    "maxDiffRatio": 0.001,
+    "masks": []
+  }
+}

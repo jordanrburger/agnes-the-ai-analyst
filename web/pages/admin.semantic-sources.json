@@ -1,0 +1,15 @@
+{
+  "path": "/admin/semantic-sources",
+  "route": {
+    "spa": true,
+    "legacy": false,
+    "title": "Semantic sources",
+    "chrome": "admin",
+    "admin": true,
+    "section_tabs": true
+  },
+  "gate": {
+    "maxDiffRatio": 0.001,
+    "masks": []
+  }
+}

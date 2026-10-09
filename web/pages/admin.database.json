@@ -1,0 +1,14 @@
+{
+  "path": "/admin/database",
+  "route": {
+    "spa": true,
+    "legacy": false,
+    "title": "Database backend",
+    "chrome": "admin",
+    "admin": true
+  },
+  "gate": {
+    "maxDiffRatio": 0.001,
+    "masks": []
+  }
+}

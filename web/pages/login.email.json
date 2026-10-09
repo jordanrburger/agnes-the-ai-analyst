@@ -1,0 +1,7 @@
+{
+  "path": "/login/email",
+  "gate": {
+    "maxDiffRatio": 0.001,
+    "masks": []
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "path": "/admin/contribute-skill",
+  "route": {
+    "spa": true,
+    "legacy": false,
+    "title": "Contribute a skill",
+    "chrome": "admin",
+    "guard": "contribute_skill",
+    "admin": true
+  },
+  "gate": {
+    "maxDiffRatio": 0.001,
+    "masks": []
+  }
+}

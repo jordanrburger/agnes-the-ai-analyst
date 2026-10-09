@@ -1,0 +1,12 @@
+{
+  "path": "/wallet/purchases/{purchase_id}",
+  "route": {
+    "spa": true,
+    "title": "Wallet purchase",
+    "chrome": "app",
+    "access": "wallet",
+    "admin": false,
+    "entity": "wallet_purchase",
+    "legacy": false
+  }
+}

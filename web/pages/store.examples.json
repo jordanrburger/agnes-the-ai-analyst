@@ -1,0 +1,14 @@
+{
+  "path": "/store/examples",
+  "route": {
+    "spa": true,
+    "legacy": false,
+    "title": "Submission examples",
+    "chrome": "app",
+    "admin": false
+  },
+  "gate": {
+    "maxDiffRatio": 0.001,
+    "masks": []
+  }
+}

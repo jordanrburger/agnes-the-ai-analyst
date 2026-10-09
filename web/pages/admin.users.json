@@ -1,0 +1,7 @@
+{
+  "path": "/admin/users",
+  "gate": {
+    "maxDiffRatio": 0.001,
+    "masks": []
+  }
+}

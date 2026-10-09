@@ -1,0 +1,8 @@
+{
+  "path": "/admin/activity",
+  "gate": {
+    "maxDiffRatio": 0.001,
+    "masks": [],
+    "skip": "Self-referential: this is the audit log of the instance's own activity, and every page view the gate makes is audited. The table gains rows between the two renders — from this page's own visits and from the other pages rendering in parallel workers — so the capture changes HEIGHT, which a mask cannot stabilise. Comparable only against a frozen audit store."
+  }
+}

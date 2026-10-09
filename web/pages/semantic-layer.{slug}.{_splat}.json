@@ -1,0 +1,8 @@
+{
+  "path": "/semantic-layer/{slug}/{_splat:path}",
+  "gate": {
+    "maxDiffRatio": 0.001,
+    "masks": [],
+    "seed": "semantic-object"
+  }
+}

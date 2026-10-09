@@ -1,0 +1,19 @@
+{
+  "path": "/admin/issues",
+  "route": {
+    "spa": true,
+    "legacy": false,
+    "title": "Issue reports",
+    "chrome": "admin",
+    "guard": "issue_reports",
+    "admin": true,
+    "stylesheets": [
+      "css/filter_toolbar.css"
+    ]
+  },
+  "gate": {
+    "maxDiffRatio": 0.001,
+    "masks": [],
+    "skip": "Same Postgres-only gate as /me/issues (A3 PG-first ratchet): the gate server's app-state is DuckDB, so the queue redirects home. Unblocked by running the gate server against Postgres."
+  }
+}

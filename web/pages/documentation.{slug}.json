@@ -1,0 +1,16 @@
+{
+  "path": "/documentation/{slug}",
+  "route": {
+    "spa": true,
+    "legacy": false,
+    "title": "Documentation",
+    "chrome": "app",
+    "admin": false,
+    "entity": "doc_page"
+  },
+  "gate": {
+    "maxDiffRatio": 0.001,
+    "masks": [],
+    "seed": "doc-page"
+  }
+}

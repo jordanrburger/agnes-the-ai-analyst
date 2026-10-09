@@ -1,0 +1,15 @@
+{
+  "path": "/admin/studio",
+  "route": {
+    "spa": true,
+    "legacy": false,
+    "title": "Studio",
+    "chrome": "app",
+    "guard": "studio",
+    "admin": false
+  },
+  "gate": {
+    "maxDiffRatio": 0.001,
+    "masks": []
+  }
+}

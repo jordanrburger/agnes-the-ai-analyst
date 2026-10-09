@@ -1,0 +1,12 @@
+{
+  "path": "/semantic-layer/{slug}/$",
+  "route": {
+    "spa": true,
+    "legacy": false,
+    "title": "Semantic object",
+    "chrome": "app",
+    "admin": false,
+    "entity": "semantic_model",
+    "sheet": true
+  }
+}

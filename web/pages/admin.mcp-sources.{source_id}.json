@@ -1,0 +1,24 @@
+{
+  "path": "/admin/mcp-sources/{source_id}",
+  "route": {
+    "spa": false,
+    "title": "MCP source",
+    "chrome": "admin",
+    "admin": true,
+    "entity": "admin_mcp_source"
+  },
+  "staged": {
+    "heads": {
+      "jinja": [
+        "app/web/templates/admin_mcp_source_detail.html",
+        "app/web/static/css/ds_dropdown.css",
+        "app/web/static/css/icon_btn.css"
+      ],
+      "react": [
+        "web/src/routes/admin/mcp-sources_.$source_id.tsx",
+        "web/src/features/mcp-source-detail/"
+      ]
+    },
+    "shared": []
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "path": "/admin/agents/requests",
+  "route": {
+    "spa": true,
+    "title": "Agent share requests",
+    "chrome": "admin",
+    "admin": true,
+    "legacy": false,
+    "section_tabs": true
+  },
+  "gate": {
+    "maxDiffRatio": 0.001,
+    "masks": []
+  }
+}

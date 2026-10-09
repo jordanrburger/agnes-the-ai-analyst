@@ -1,0 +1,7 @@
+{
+  "path": "/whats-new",
+  "gate": {
+    "maxDiffRatio": 0.001,
+    "masks": []
+  }
+}
