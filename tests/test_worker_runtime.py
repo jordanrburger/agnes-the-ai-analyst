@@ -1603,6 +1603,72 @@ def test_reap_exhausted_corpus_extraction_closes_its_extraction_run(worker_db, m
     assert calls == [(job["id"], "lease expired after max attempts")]
 
 
+def _register_folder_reindex(handler, *, retry_in_seconds):
+    from app.worker.registry import LIGHT_LANE, JobKind, register_kind
+    from connectors.sharepoint.folder_reindex import FOLDER_REINDEX_JOB_KIND
+
+    register_kind(
+        JobKind(
+            name=FOLDER_REINDEX_JOB_KIND,
+            handler=handler,
+            lane=LIGHT_LANE,
+            lease_seconds=30,
+            retry_in_seconds=retry_in_seconds,
+        )
+    )
+    return FOLDER_REINDEX_JOB_KIND
+
+
+def _record_folder_reindex_notices(monkeypatch):
+    sent: list = []
+    monkeypatch.setattr(
+        "app.services.folder_reindex_notify.notify_folder_reindex_finished",
+        lambda payload, *, result, failure: sent.append((payload["notify_user_id"], result, failure)),
+    )
+    return sent
+
+
+def test_a_folder_reindex_notifies_once_the_job_is_done(worker_db, monkeypatch):
+    from app.worker.runtime import worker_loop
+    from src.repositories import jobs_repo
+
+    kind = _register_folder_reindex(lambda payload: {"files_indexed": 1}, retry_in_seconds=None)
+    sent = _record_folder_reindex_notices(monkeypatch)
+    job = jobs_repo().enqueue(kind, {"notify_user_id": "u1"}, max_attempts=3)
+
+    asyncio.run(_run_and_cancel(worker_loop(worker_id="test-worker", poll_interval_s=0.05), 0.3, until=lambda: sent))
+
+    assert jobs_repo().get(job["id"])["status"] == "done"
+    assert sent == [("u1", {"files_indexed": 1}, None)]
+
+
+def test_a_folder_reindex_that_will_be_retried_does_not_notify_yet(worker_db, monkeypatch):
+    from app.worker.runtime import worker_loop
+    from src.repositories import jobs_repo
+
+    def boom(payload: dict) -> None:
+        raise RuntimeError("flaky")
+
+    kind = _register_folder_reindex(boom, retry_in_seconds=600)
+    sent = _record_folder_reindex_notices(monkeypatch)
+    job = jobs_repo().enqueue(kind, {"notify_user_id": "u1"}, max_attempts=3)
+
+    asyncio.run(
+        _run_and_cancel(
+            worker_loop(worker_id="test-worker", poll_interval_s=0.05),
+            0.3,
+            until=lambda: (
+                (jobs_repo().get(job["id"]) or {}).get("attempts", 0) >= 1
+                and jobs_repo().get(job["id"])["status"] == "queued"
+            ),
+        )
+    )
+
+    row = jobs_repo().get(job["id"])
+    assert (row["status"], row["attempts"]) == ("queued", 1)
+    assert sent == []
+
+
 def test_finalize_extraction_run_for_job_is_a_noop_for_non_owning_kinds(monkeypatch):
     """Only `corpus-extraction` opens an `extraction_runs` row — a job of
     any other kind reaching 'failed' must never even resolve the (PG-only)

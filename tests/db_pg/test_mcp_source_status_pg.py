@@ -369,12 +369,15 @@ def test_purchase_provisioning_records_the_buying_agent_and_funder(pg, monkeypat
         "adapter": "apify",
         "mcp_source_id": "src_bought",
         "buying_agent_id": "agent-9",
-        "funding_user_id": "analyst1",
+        "manager_user_id": "manager1",
     }
 
     class _AccessRepo:
         def get_access(self, access_id):
             return access
+
+        def active_credential(self, access_id):
+            return {"payer_user_id": "analyst1"}
 
         def access_lock(self, access_id):
             from contextlib import nullcontext
@@ -560,15 +563,15 @@ def test_the_rest_passthrough_names_the_broken_connection(pg):
 def test_the_mcp_tool_gives_the_same_wording(pg):
     from mcp.server.mcpserver import MCPServer
 
-    from app.api.mcp.tools_generator import register_passthrough_tools
+    from app.api.mcp.tools_generator import install_passthrough
+    from mcp.server.mcpserver.exceptions import ToolError
 
     _source(name="crm_tools", url=refused_url())
     _passthrough_tool()
     mcp = MCPServer("Test", instructions="t")
-    register_passthrough_tools(mcp, caller_id_fn=lambda: "admin1")
-    fn = mcp._tool_manager.get_tool("src_a_probe").fn
-    with pytest.raises(RuntimeError) as excinfo:
-        asyncio.run(fn())
+    install_passthrough(mcp, caller_id_fn=lambda: "admin1")
+    with pytest.raises(ToolError) as excinfo:
+        asyncio.run(mcp.call_tool("src_a_probe", {}))
     text = str(excinfo.value)
     assert text.startswith('Connection to MCP source "crm_tools" failed: could not connect')
     assert "Last successful call: never." in text

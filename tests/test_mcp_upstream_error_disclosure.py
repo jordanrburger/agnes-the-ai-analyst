@@ -63,11 +63,20 @@ def _rest_call(seeded_app, token_key: str, tool_id: str, raise_exc: BaseExceptio
 
 
 def _closure(exposed_name: str, caller_id_fn):
-    from app.api.mcp.tools_generator import register_passthrough_tools
+    from app.api.mcp.tools_generator import install_passthrough
+    from mcp.server.mcpserver.exceptions import ToolError
 
     mcp = MCPServer("Test", instructions="t")
-    register_passthrough_tools(mcp, caller_id_fn=caller_id_fn)
-    return mcp._tool_manager.get_tool(exposed_name).fn
+    install_passthrough(mcp, caller_id_fn=caller_id_fn)
+
+    async def call(arguments=None):
+        try:
+            result = await mcp.call_tool(exposed_name, arguments or {})
+        except ToolError as exc:
+            raise RuntimeError(str(exc)) from exc
+        return result.content[0].text
+
+    return call
 
 
 def _transport_error(fn, raise_exc: BaseException) -> str:

@@ -48,7 +48,7 @@ import os
 
 # Initialise structured logging BEFORE any module that emits logs at import
 # time. setup_logging is idempotent and safe to call once at process start.
-from app.logging_config import setup_logging
+from app.logging_config import redact_secret_path, setup_logging
 
 setup_logging("app")
 
@@ -728,6 +728,7 @@ from app.api.wallet_reports import router as wallet_reports_router
 from app.api.admin_support_secrets import router as admin_support_secrets_router
 from app.api.admin_voice_secrets import router as admin_voice_secrets_router
 from app.api.me_phone_numbers import router as me_phone_numbers_router
+from app.api.me_preferences import router as me_preferences_router
 from app.api.admin_sso import router as admin_sso_router
 from app.api.admin_group_sources import router as admin_group_sources_router
 from app.api.admin_source_connections import router as source_connections_admin_router
@@ -3437,6 +3438,7 @@ def create_app() -> FastAPI:
     app.include_router(admin_support_secrets_router)
     app.include_router(admin_voice_secrets_router)
     app.include_router(me_phone_numbers_router)
+    app.include_router(me_preferences_router)
     app.include_router(admin_jira_secrets_router)
     app.include_router(admin_sso_router)
     app.include_router(admin_group_sources_router)
@@ -3735,6 +3737,13 @@ def create_app() -> FastAPI:
         "/marketplace/cowork/",
         "/admin/chat/",
     )
+    _PAGES_UNDER_API_PREFIXES = frozenset({"/cli/auth/start"})
+
+    def _is_api_path(request) -> bool:
+        path = request.url.path
+        if request.method == "GET" and path in _PAGES_UNDER_API_PREFIXES:
+            return False
+        return path.startswith(_API_PATH_PREFIXES)
 
     # Reader-facing copy for every status the error page can render, keyed by
     # code: (headline, explanation, tone).
@@ -3820,7 +3829,7 @@ def create_app() -> FastAPI:
         substring check below covers that case.
         Devin ANALYSIS_0003 on PR #136 review.
         """
-        if request.url.path.startswith(_API_PATH_PREFIXES):
+        if _is_api_path(request):
             return False
         accept = request.headers.get("accept", "")
         return "text/html" in accept
@@ -4145,7 +4154,7 @@ def create_app() -> FastAPI:
           and non-HTML clients → JSON ``{"detail": "..."}`` per the existing
           contract.
         """
-        path_is_api = request.url.path.startswith(_API_PATH_PREFIXES) or (
+        path_is_api = _is_api_path(request) or (
             request.url.path == "/admin/chat" and _asks_for_json(request)
         )
 
@@ -4208,9 +4217,9 @@ def create_app() -> FastAPI:
         import os as _os
         import traceback as _tb
 
-        logger.exception("Unhandled exception on %s %s", request.method, request.url.path)
+        logger.exception("Unhandled exception on %s %s", request.method, redact_secret_path(request.url.path))
 
-        path_is_api = request.url.path.startswith(_API_PATH_PREFIXES)
+        path_is_api = _is_api_path(request)
         debug_on = _os.environ.get("DEBUG", "").lower() in ("1", "true", "yes")
         tb_str = _tb.format_exc() if debug_on else None
 

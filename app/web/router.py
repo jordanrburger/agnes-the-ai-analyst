@@ -3352,6 +3352,16 @@ async def agents_page(
     return templates.TemplateResponse(request, "agents.html", ctx)
 
 
+def _voice_enabled() -> bool:
+    from src.voice.config import voice_config
+
+    try:
+        return bool(voice_config().enabled)
+    except Exception:
+        logger.warning("chat page: voice configuration read failed", exc_info=True)
+        return False
+
+
 def _voice_page_state() -> dict[str, bool]:
     from src.voice.config import VoiceNotConfigured, require_voice_ready, voice_config
 
@@ -10075,6 +10085,11 @@ async def admin_initial_workspace_page(
 # REST API under /api/admin/mcp-sources and /api/admin/mcp-tools (built in
 # parallel; contract pinned in the RFC §5). Keeping the server side this
 # thin means a contract drift only requires touching the templates' JS.
+@router.get(
+    f"{LEGACY_MIRROR_PREFIX}/admin/mcp-sources/{{source_id}}",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
 @router.get("/admin/mcp-sources/{source_id}", response_class=HTMLResponse)
 async def admin_mcp_source_detail_page(
     source_id: str,
@@ -10082,20 +10097,14 @@ async def admin_mcp_source_detail_page(
     user: dict = Depends(require_admin),
 ):
     """Detail page for a single MCP source — config, introspect, curation."""
-    from app.api.mcp_oauth_connect import CONNECT_ERROR_FALLBACK, CONNECT_ERROR_MESSAGES
+    from app.api.mcp_oauth_connect import admin_connect_error_message
 
-    error_code = request.query_params.get("connect_error") or ""
+    connect_error = admin_connect_error_message(request.query_params.get("connect_error") or "")
     just_connected = False
     if request.query_params.get("connected"):
         from src.repositories import mcp_user_oauth_tokens_repo
 
         just_connected = mcp_user_oauth_tokens_repo().get(source_id, user["id"]) is not None
-    if error_code == "client_registration_missing":
-        connect_error = "no OAuth client is registered for this source yet — register one below, then reconnect"
-    elif error_code == "public_url_unset":
-        connect_error = "no public URL is configured for this server — set one at /admin/server-config, then reconnect"
-    else:
-        connect_error = CONNECT_ERROR_MESSAGES.get(error_code, CONNECT_ERROR_FALLBACK) if error_code else ""
     from src import mcp_source_health
     from src.repositories import mcp_sources_repo
 
@@ -10704,12 +10713,21 @@ async def profile_page(
         voice_enabled = voice_config().enabled
     except Exception:
         voice_enabled = False
+    preferred_language = None
+    if voice_enabled:
+        try:
+            from src.repositories import user_preferences_repo
+
+            preferred_language = user_preferences_repo().get_language(str(user["id"]))
+        except Exception:
+            preferred_language = None
 
     ctx = _build_context(
         request,
         user=user,
         memberships=memberships,
         voice_enabled=voice_enabled,
+        preferred_language=preferred_language,
         is_admin=is_user_admin(user["id"], conn),
         # Subject-scoped, not the bare no-argument form (task-13 brief parked
         # item, aligning with `app.auth_context.build_auth_context`'s own
@@ -11632,6 +11650,7 @@ async def chat_page(
     # exist in a test environment.
     ctx["web_journey_metrics"] = _web_journey_metrics_enabled()
     ctx["artifact_reader_origin"] = _chat_artifact_reader_origin()
+    ctx["voice_presence"] = _voice_enabled()
     return templates.TemplateResponse(request, "chat.html", ctx)
 
 

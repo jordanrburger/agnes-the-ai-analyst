@@ -101,7 +101,7 @@ def _service(repo, merchant, account, *, chain=None, intent=None, signer=None, e
 def _spender():
     from src.wallet.service import Spender
 
-    return Spender(agent_id="a1", session_id="s1", funding_user_id="u1")
+    return Spender(agent_id="a1", session_id="s1", spender_user_id="u1")
 
 
 def _request(url=None, *, key=None, max_usd="1", headers=None, body=None, method="GET"):
@@ -1473,7 +1473,7 @@ def test_purchase_after_a_refused_refetch_stays_refused(repo, world, account, fr
 def _teammate_spender():
     from src.wallet.service import Spender
 
-    return Spender(agent_id="a1", session_id=None, funding_user_id="u2")
+    return Spender(agent_id="a1", session_id=None, spender_user_id="u2")
 
 
 def _teammate_mandate(repo, world):
@@ -1521,7 +1521,7 @@ def test_teammate_without_a_mandate_is_refused_with_the_generic_detail(repo, wor
         asyncio.run(service.purchase(_teammate_spender(), _request()))
 
     assert exc.value.code == Refusal.no_active_mandate
-    assert exc.value.detail == "No budget for your runs. Create your own in Spending."
+    assert exc.value.detail == "No budget for your runs. Create your own in Spending or ask the agent owner to share."
     assert _count(repo, "wallet_purchases") == 0
 
 

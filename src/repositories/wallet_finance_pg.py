@@ -28,11 +28,13 @@ _PURCHASE_COLUMNS = (
     " p.session_id, p.turn_id, p.mandate_id, sm.task AS mandate_task, p.merchant_id,"
     " m.origin AS merchant_origin, m.display_name AS merchant_display_name, p.url, p.purpose,"
     " p.amount_atomic, p.state, p.refusal, p.tx_hash, p.response_status, p.send_attempts,"
-    " p.kind, p.response_size, p.response_sha256"
+    " p.kind, p.response_size, p.response_sha256, p.spent_by_user_id, su.email AS spent_by_email,"
+    " su.name AS spent_by_name, (su.id IS NOT NULL) AS spent_by_exists"
 )
 _PURCHASE_FROM = (
     " FROM wallet_purchases p JOIN wallets w ON w.id = p.wallet_id"
     " LEFT JOIN users u ON u.id = p.funding_user_id"
+    " LEFT JOIN users su ON su.id = p.spent_by_user_id"
     " LEFT JOIN agents ag ON ag.id = p.agent_id"
     " LEFT JOIN spending_mandates sm ON sm.id = p.mandate_id"
     " LEFT JOIN merchants m ON m.id = p.merchant_id"
@@ -62,6 +64,7 @@ def _aware(value: datetime | None, name: str) -> None:
 @dataclass(frozen=True)
 class PurchaseFilter:
     user_id: str | None = None
+    party_user_id: str | None = None
     agent_id: str | None = None
     merchant_id: str | None = None
     mandate_id: str | None = None
@@ -113,6 +116,9 @@ def _purchase_where(f: PurchaseFilter) -> tuple[list[str], dict[str, Any]]:
         if value is not None:
             clauses.append(f"{column} = :{name}")
             params[name] = value
+    if f.party_user_id is not None:
+        clauses.append("(p.funding_user_id = :party_user_id OR p.spent_by_user_id = :party_user_id)")
+        params["party_user_id"] = f.party_user_id
     unknown = set(f.states) - _PURCHASE_STATES
     if unknown:
         raise InvalidFinanceQuery(f"unknown purchase state: {sorted(unknown)}")
@@ -277,8 +283,10 @@ class FinanceSnapshot:
     halted_reason: str | None
     ledger_unknown_reason: Literal["no_journal_entries"] | None
     scan_failure: str | None
+    scan_failure_detail: str | None
     scan_failed_at: datetime | None
     wallet_created_at: datetime
+    generations_cursor_block: int | None = None
 
 
 @dataclass(frozen=True)
@@ -699,12 +707,20 @@ class WalletFinancePgRepository:
             wallet = conn.execute(
                 sa.text(
                     "SELECT scan_checked_at, scan_cursor_block, scan_cursor_hash, scan_cursor_time,"
-                    " scan_halted_reason, scan_failure, scan_failed_at, created_at FROM wallets WHERE id = :w"
+                    " scan_halted_reason, scan_failure, scan_failure_detail, scan_failed_at, created_at"
+                    " FROM wallets WHERE id = :w"
                 ),
                 {"w": wallet_id},
             ).first()
             if wallet is None:
                 return None
+            generations_cursor = conn.execute(
+                sa.text(
+                    f"SELECT MAX(scan_cursor_block) FROM wallets WHERE id IN {_generations()}"
+                    " AND scan_cursor_hash IS NOT NULL"
+                ),
+                {"w": wallet_id},
+            ).scalar()
             deposit = conn.execute(
                 sa.text(
                     "SELECT j.amount_atomic, j.occurred_at, j.recorded_at, j.time_basis, ce.tx_hash, ce.block_number"
@@ -732,8 +748,10 @@ class WalletFinancePgRepository:
             halted_reason=wallet.scan_halted_reason,
             ledger_unknown_reason="no_journal_entries" if ledger_balance is None else None,
             scan_failure=wallet.scan_failure,
+            scan_failure_detail=wallet.scan_failure_detail,
             scan_failed_at=wallet.scan_failed_at,
             wallet_created_at=wallet.created_at,
+            generations_cursor_block=None if generations_cursor is None else int(generations_cursor),
         )
 
     def period_cash(self, wallet_id: str, since: datetime, until: datetime) -> PeriodCash:

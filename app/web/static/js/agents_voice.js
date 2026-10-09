@@ -11,10 +11,12 @@
 
   var MESSAGES = {
     twilio_number_taken: 'Another agent already answers this phone number.',
+    agent_extensions_exhausted: 'Every agent extension on this instance is in use, so calls cannot be turned on for another agent.',
     prompt_bound_to_git: 'This agent\'s prompt is bound to a template-repo file; an admin must unbind it first.',
     artifact_not_found: 'That artifact no longer exists, or you cannot open it.',
     instructions_too_long: 'The artifact is too long to be an agent\'s instructions. Shorten it first.',
-    instruction_artifact_out_of_scope: 'This agent cannot read the artifact. Add it to the agent\'s Data & resources first.',
+    instruction_artifact_owner_cannot_read: 'The agent\'s owner cannot read the artifact. Share it with them first.',
+    instruction_artifact_unreadable: 'The artifact\'s published content could not be read right now. Try again; if it keeps failing, publish a new version.',
     artifacts_disabled: 'Artifacts are switched off on this instance.',
     requires_postgres_backend: 'This needs the Postgres app-state backend, which this instance does not run.',
     invalid_voice_settings: 'Check the voice name and the phone number. Write the number in international format, for example +420 followed by the number.'
@@ -72,7 +74,8 @@
       enabled: !!v.enabled,
       voice_name: v.voice_name || '',
       language_hint: v.language_hint || 'auto',
-      twilio_number: v.twilio_number || ''
+      twilio_number: v.twilio_number || '',
+      require_pin: !!v.require_pin
     };
   }
 
@@ -209,6 +212,59 @@
       esc(l.max_call_minutes || 0) + ' minutes.</div>';
   }
 
+  function vcardText(s) {
+    return String(s).replace(/\\/g, '\\\\').replace(/\n/g, '\\n').replace(/([,;])/g, '\\$1');
+  }
+
+  function phoneLineHtml(v) {
+    if (!v.extension) return '';
+    var html = '<div class="ag-row-desc">Agent extension: <strong>' + esc(v.extension) + '</strong></div>';
+    if (!v.dial_string) {
+      return html + '<span class="ag-hint">Callers type this code after dialling the switchboard, once an admin sets one up.</span>';
+    }
+    return html +
+      '<label class="ag-field"><span>Dial string</span>' +
+        '<input type="text" readonly data-vv-dial value="' + esc(v.dial_string) + '"></label>' +
+      '<span class="ag-hint">Callers dial the switchboard ' + esc(v.switchboard_number) + ' and type ' + esc(v.extension) +
+        '. Saved in a contact, the dial string waits a few seconds and types the extension by itself.</span>' +
+      '<div class="ag-sch-foot">' +
+        '<button type="button" class="cc-btn" data-vv-copy>Copy dial string</button>' +
+        '<button type="button" class="cc-btn" data-vv-vcard>Add to contacts</button>' +
+      '</div>';
+  }
+
+  function copyDial() {
+    var dial = S.voice && S.voice.dial_string;
+    if (!dial) return;
+    var done = function () { S.voiceMsg = 'Copied.'; refresh('voice'); };
+    if (window.navigator.clipboard && window.navigator.clipboard.writeText) {
+      window.navigator.clipboard.writeText(dial).then(done, function () {});
+    }
+  }
+
+  function downloadVcard() {
+    var v = S.voice;
+    if (!v || !v.dial_string) return;
+    var name = S.agent.name || S.agent.slug || 'Agent';
+    var card = [
+      'BEGIN:VCARD',
+      'VERSION:3.0',
+      'FN:' + vcardText(name),
+      'N:' + vcardText(name) + ';;;;',
+      'TEL;TYPE=VOICE:' + v.dial_string,
+      'NOTE:' + vcardText('Agent extension ' + v.extension + ' on ' + v.switchboard_number),
+      'END:VCARD'
+    ].join('\r\n') + '\r\n';
+    var url = window.URL.createObjectURL(new window.Blob([card], { type: 'text/vcard' }));
+    var link = document.createElement('a');
+    link.href = url;
+    link.download = (S.agent.slug || 'agent') + '.vcf';
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.setTimeout(function () { window.URL.revokeObjectURL(url); }, 1000);
+  }
+
   function voiceBody() {
     if (!S) return '';
     var notReady = readConfig().ready ? '' :
@@ -230,6 +286,9 @@
       '<label class="ag-field"><span>Phone number <em>— optional</em></span>' +
         '<input type="text" inputmode="tel" data-vv-field="twilio_number" value="' + esc(f.twilio_number) + '" placeholder="+420…" maxlength="16" autocomplete="off"></label>' +
       '<span class="ag-hint">The number callers dial to reach this agent. Only people who registered their own number in their profile get through.</span>' +
+      '<label class="ag-sch-en"><input type="checkbox" data-vv-field="require_pin"' + (f.require_pin ? ' checked' : '') + '> Ask phone callers for their personal PIN</label>' +
+      '<span class="ag-hint">Callers set their PIN on their profile page. Browser calls do not ask for it.</span>' +
+      phoneLineHtml(S.voice) +
       usageHtml(S.voice) +
       '<div class="ag-sch-foot">' +
         '<button type="button" class="cc-btn cc-btn--primary" data-vv-save' + (S.voiceBusy ? ' disabled' : '') + '>' +
@@ -361,7 +420,8 @@
       enabled: !!f.enabled,
       voice_name: f.voice_name.trim() || null,
       language_hint: f.language_hint,
-      twilio_number: f.twilio_number.replace(/[\s()-]/g, '') || null
+      twilio_number: f.twilio_number.replace(/[\s()-]/g, '') || null,
+      require_pin: !!f.require_pin
     };
     var g = gen;
     S.voiceBusy = true; S.voiceErr = ''; S.voiceMsg = ''; refresh('voice');
@@ -378,9 +438,11 @@
 
   document.addEventListener('click', function (ev) {
     if (!S || !ev.target.closest) return;
-    var t = ev.target.closest('[data-vi-pick],[data-vi-change],[data-vi-cancel],[data-vi-unbind],[data-vv-save]');
+    var t = ev.target.closest('[data-vi-pick],[data-vi-change],[data-vi-cancel],[data-vi-unbind],[data-vv-save],[data-vv-copy],[data-vv-vcard]');
     if (!t || t.disabled) return;
-    if (t.hasAttribute('data-vi-pick')) bind(t.getAttribute('data-vi-pick'));
+    if (t.hasAttribute('data-vv-copy')) copyDial();
+    else if (t.hasAttribute('data-vv-vcard')) downloadVcard();
+    else if (t.hasAttribute('data-vi-pick')) bind(t.getAttribute('data-vi-pick'));
     else if (t.hasAttribute('data-vi-change')) openPicker();
     else if (t.hasAttribute('data-vi-cancel')) { S.picker = blankPicker(); S.instrErr = ''; refresh('instructions'); }
     else if (t.hasAttribute('data-vi-unbind')) unbind();
@@ -398,7 +460,7 @@
     }
     var field = ev.target.getAttribute('data-vv-field');
     if (!field || !S.form || !Object.prototype.hasOwnProperty.call(S.form, field)) return;
-    S.form[field] = field === 'enabled' ? !!ev.target.checked : ev.target.value;
+    S.form[field] = field === 'enabled' || field === 'require_pin' ? !!ev.target.checked : ev.target.value;
     if (S.voiceMsg) {
       S.voiceMsg = '';
       var msg = document.querySelector('[data-vv-msg]');

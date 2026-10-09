@@ -19,6 +19,7 @@ logger = logging.getLogger(__name__)
 SWEEP_BATCH = 50
 TARGETED_SIGNAL_ATTEMPTS = 3
 SIGNAL_TIMEOUT_S = 30
+DEFAULT_TEARDOWN_DEADLINE_SECONDS = 20
 
 SIGNAL_DELIVERED = "delivered"
 SIGNAL_FORWARDED = "forwarded"
@@ -31,6 +32,19 @@ CONTROL_CANCEL = "cancel"
 CONTROL_CANCEL_TEARDOWN = "cancel_teardown"
 
 _WORKER_STATUS = {"done": "completed", "failed": "failed"}
+
+
+def teardown_deadline_seconds() -> float:
+    from app.instance_config import get_value
+
+    raw = get_value("agents", "agent_run_cancel_teardown_deadline_seconds", default=DEFAULT_TEARDOWN_DEADLINE_SECONDS)
+    if raw is None or isinstance(raw, bool):
+        return float(DEFAULT_TEARDOWN_DEADLINE_SECONDS)
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        return float(DEFAULT_TEARDOWN_DEADLINE_SECONDS)
+    return value if value > 0 else float(DEFAULT_TEARDOWN_DEADLINE_SECONDS)
 
 
 def _runs() -> Any:
@@ -209,7 +223,9 @@ def _escalate(row: Mapping[str, Any], owner: str | None) -> str:
     if owner is not None:
         op_id = inbound.new_kill_op_id()
         if manager is not None and loop is not None and owner == routing.this_gateway_id():
-            _on_loop(loop, manager.cancel_teardown(session_id, op_id, turn_id=row.get("turn_id")))
+            _on_loop(
+                loop, manager.cancel_teardown(session_id, op_id, turn_id=row.get("turn_id"), run_id=row.get("run_id"))
+            )
         else:
             _publish(
                 session_id,
@@ -219,7 +235,9 @@ def _escalate(row: Mapping[str, Any], owner: str | None) -> str:
         return "escalated"
     if manager is None or loop is None:
         return "skipped"
-    _on_loop(loop, manager.terminate_unowned_for_cancel(session_id))
+    _on_loop(
+        loop, manager.terminate_unowned_for_cancel(session_id, turn_id=row.get("turn_id"), run_id=row.get("run_id"))
+    )
     return "escalated"
 
 
@@ -231,12 +249,24 @@ def confirm_cancel(run_id: str) -> bool:
         return False
 
 
+def confirm_session_cancels(session_id: str) -> int:
+    if not session_id:
+        return 0
+    return int(_runs().confirm_cancels_for_session(session_id))
+
+
 def confirm_cancels_for_session(session_id: str) -> int:
     try:
         return int(_runs().confirm_cancels_for_session(session_id))
     except Exception:
         logger.warning("session %s: recording the stop evidence failed", session_id, exc_info=True)
         return 0
+
+
+def hold_unresolved_cancel(run_id: str, session_id: str, turn_id: str) -> Any:
+    if not _use_pg():
+        return None
+    return _runs().hold_unresolved_cancel(run_id, session_id, turn_id)
 
 
 def cancel_requested(run_id: str) -> bool:

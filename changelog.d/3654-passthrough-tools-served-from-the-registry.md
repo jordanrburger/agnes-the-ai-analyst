@@ -1,0 +1,2 @@
+### Fixed
+- MCP tools and sources registered, edited or disabled on a running server now reach agent runs and MCP clients on their next `tools/list` or `tools/call`, without a restart. Passthrough tools are no longer mounted when the server process starts: every request reads the registry, checks the caller's grants for the exact tool, and validates arguments and `Mcp-Param-*` headers against the same fresh row it forwards. When two enabled tools share an exposed name, the oldest registration is served and the others are skipped.

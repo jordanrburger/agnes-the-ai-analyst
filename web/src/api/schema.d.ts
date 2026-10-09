@@ -1910,6 +1910,33 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/agents/{agent_id}/tools": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Admin Agent Tools
+         * @description The passthrough tools a named person would have on this agent, each with a reason when one is missing.
+         *
+         *     Read-only diagnostic for an admin. It evaluates the named person's
+         *     identity the way a run starts for them, and has no execution path: no
+         *     token, session, upstream call or rate-limit allowance is used. The result
+         *     is the same sanitized shape the person gets from
+         *     `GET /api/v1/agents/{slug}/tools`, plus `evaluated_user_id`. Audited as
+         *     `admin.agent_tools_inspect`.
+         */
+        get: operations["admin_agent_tools_api_admin_agents__agent_id__tools_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/analytics/migrate": {
         parameters: {
             query?: never;
@@ -14763,6 +14790,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/chat/sessions/{chat_id}/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Turn Status
+         * @description Best-effort "is an answer still running" for one conversation, polled
+         *     by a page that has no live socket (a reload mid-answer). Read-only; the
+         *     owner or a live co-drive participant only, anyone else a uniform 404.
+         */
+        get: operations["get_turn_status_api_chat_sessions__chat_id__status_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/chat/sessions/{chat_id}/ticket": {
         parameters: {
             query?: never;
@@ -19332,7 +19381,7 @@ export interface paths {
         put?: never;
         /**
          * Start Phone Number Enrolment
-         * @description Start verifying a phone number: Agnes calls it and reads a six-digit code twice.
+         * @description Start verifying a phone number: Agnes calls it and reads a six-digit code three times, slowly.
          */
         post: operations["start_phone_number_enrolment_api_me_phone_numbers_post"];
         delete?: never;
@@ -19376,6 +19425,58 @@ export interface paths {
          * @description Remove one of the caller's phone numbers. Calls from it stop reaching agents at once.
          */
         delete: operations["delete_phone_number_api_me_phone_numbers__number_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/me/phone-pin": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Phone Pin
+         * @description Whether the caller has a personal phone PIN, used when phoning a PIN-protected agent, and whether it is locked.
+         */
+        get: operations["get_phone_pin_api_me_phone_pin_get"];
+        /**
+         * Set Phone Pin
+         * @description Set or change the caller's personal phone PIN (4 to 6 digits). Setting it also lifts a lock.
+         */
+        put: operations["set_phone_pin_api_me_phone_pin_put"];
+        post?: never;
+        /**
+         * Delete Phone Pin
+         * @description Remove the caller's personal phone PIN. PIN-protected agents then refuse their phone calls.
+         */
+        delete: operations["delete_phone_pin_api_me_phone_pin_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/me/preferences/language": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Preferred Language
+         * @description The caller's preferred language. It sets the language of the phone-number verification call and of voice calls with agents.
+         */
+        get: operations["get_preferred_language_api_me_preferences_language_get"];
+        /**
+         * Set Preferred Language
+         * @description Set or clear the caller's preferred language. Null clears it, so calls fall back to the browser language or the phone number's country.
+         */
+        put: operations["set_preferred_language_api_me_preferences_language_put"];
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -23753,7 +23854,9 @@ export interface paths {
         get: operations["get_voice_settings_api_v1_agents__agent_id__voice_settings_get"];
         /**
          * Put Voice Settings
-         * @description Turn calls to the agent on or off, pick its voice and language, and set the phone number that reaches it.
+         * @description Turn calls to the agent on or off, pick its voice and language, set the phone number that reaches it, and require the caller's phone PIN.
+         *
+         *     Turning calls on for the first time gives the agent its permanent switchboard extension.
          */
         put: operations["put_voice_settings_api_v1_agents__agent_id__voice_settings_put"];
         post?: never;
@@ -24073,6 +24176,34 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/agents/{slug}/tools": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Agent Tools
+         * @description The passthrough tools this agent has for YOU, each with a reason when one is missing.
+         *
+         *     Evaluated for the caller's own identity the way a run starts, without
+         *     starting one: no session, token or upstream call is made and no rate-limit
+         *     allowance is used. `check` is `ok`, `failed` (could not be checked; never
+         *     read it as an empty list) or `not_supported` (this instance's engine is not
+         *     checked yet). Reasons are fixed codes with fixed text, never URLs or
+         *     policy details. `surface` decides how an approval-gated tool reads: on
+         *     `api` a tool that needs approval and has none is `limited`.
+         */
+        get: operations["get_agent_tools_api_v1_agents__slug__tools_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/agents/{slug}/triggers": {
         parameters: {
             query?: never;
@@ -24252,6 +24383,38 @@ export interface paths {
         post?: never;
         /** Delete Webhook */
         delete: operations["delete_webhook_api_v1_agents__slug__webhooks__webhook_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/files/shared/{token}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Download Shared Agent File
+         * @description Serve a file through a signed link from `POST /api/v1/sessions/{session_id}/files/link`.
+         *
+         *     Carries no credential header by design: the link itself is the
+         *     credential. A wrong, tampered or other-typed token, a session that is no
+         *     longer the minting user's, and a path that no longer resolves all answer
+         *     the same uniform 404. The one exception is a token whose signature is
+         *     valid but whose lifetime has run out: it answers `410` with a short fixed
+         *     page (HTML when the client accepts it, plain text otherwise) telling the
+         *     reader to ask for a new link, and nothing else. Every response carries
+         *     `Cache-Control: no-store`, `Referrer-Policy: no-referrer` and
+         *     `X-Robots-Tag: noindex`. Read-only: nothing is mutated, so no CSRF token
+         *     applies. Self-audited (`agent.session_file_shared_download`) as the
+         *     minting user; the token never enters the audit row.
+         */
+        get: operations["download_shared_agent_file_api_v1_files_shared__token__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -24481,6 +24644,102 @@ export interface paths {
         put?: never;
         /** Cancel Session */
         post: operations["cancel_session_api_v1_sessions__session_id__cancel_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/sessions/{session_id}/files": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Agent Session Files
+         * @description List the files an agent session produced.
+         *
+         *     The key a SYNCHRONOUS `agent_ask` / `POST /api/v1/agents/{slug}/responses`
+         *     answer hands back is its `session_id` (a `200` carries no `job_id`), so
+         *     this is the route that reaches a quick answer's files; the job-keyed
+         *     `GET /api/v1/jobs/{job_id}/files` serves the same listing for a
+         *     background run. Same two sources and the same `SessionFilesResponse` shape.
+         *     Owner-only: 404 uniformly for an unknown session, someone else's session,
+         *     and (agent-PAT caller) a session of a different agent. Exempt from audit
+         *     (`exempt:self`) like the job listing: filenames and sizes only.
+         *
+         *     Files of sessions this one delegated to (`delegate_to_agent`) are listed
+         *     too, each entry carrying the `session_id` it lives in; download or link
+         *     such a file with that id. An entry of the session itself has no
+         *     `session_id`. Delegated sessions are discoverable on the Postgres backend
+         *     only.
+         */
+        get: operations["list_agent_session_files_api_v1_sessions__session_id__files_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/sessions/{session_id}/files/download": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Download Agent Session File
+         * @description Download one file an agent session produced.
+         *
+         *     Same owner scoping as `list_agent_session_files` and the same serving
+         *     posture as the job download: attachment + nosniff, from the live sandbox
+         *     when it still has the file, from the harvested copy otherwise; 404 for
+         *     anything that does not resolve. Self-audited (`agent.session_file_download`)
+         *     because the MCP tool self-calls it over a PAT, where a same-request
+         *     `token.first_use_new_ip` row would make the middleware skip the declared
+         *     action.
+         */
+        get: operations["download_agent_session_file_api_v1_sessions__session_id__files_download_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/sessions/{session_id}/files/link": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create Agent Session File Link
+         * @description Mint a short-lived signed link a browser can open without a token.
+         *
+         *     Owner-only, same scoping as the files listing. Only a deliverable can be
+         *     linked: the file must exist under `outputs/`, so a workspace file the
+         *     agent did not produce answers the same `404` as a missing one.
+         *     The link is `GET /api/v1/files/shared/{token}` on the instance's public
+         *     URL (`PUBLIC_URL` / `server.public_url` / `AGNES_BASE_URL` / `SERVER_URL`
+         *     when it is an absolute http(s) origin; the request's own host is never
+         *     used, and `409 public_url_not_pinned` is returned when no such origin is
+         *     configured). The token is signed with
+         *     the server key, carries only the owner, session and path, expires after
+         *     `agent_runtime.file_link_ttl_s` seconds (default 600, clamped 60-86400),
+         *     and is re-checked against the live session on every use. The audit row
+         *     records the path, never the token.
+         */
+        post: operations["create_agent_session_file_link_api_v1_sessions__session_id__files_link_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -25249,8 +25508,9 @@ export interface paths {
          *     read yet, a non-zero difference is expected and is not money gone missing. `checked_through` is the time of the
          *     last block read; `reconciliation_status` is `delayed` when the last check or that block is older than the stale
          *     threshold. `scan_failure` is a short code for why the last scan failed (`provider_refused_range`,
-         *     `provider_capacity_insufficient`, `provider_unavailable`, `not_configured`, `other`) and `scan_failed_at` the
-         *     first failure of the streak; both are null after a scan succeeds.
+         *     `provider_capacity_insufficient`, `provider_unavailable`, `provider_rate_limited`, `not_configured`, `other`),
+         *     `scan_failure_detail` the provider's sanitized answer as plain text, and `scan_failed_at` the first failure of
+         *     the streak; all three are null after a scan succeeds.
          */
         get: operations["wallet_reconciliation_api_v1_wallet_finance_reconciliation_get"];
         put?: never;
@@ -25337,6 +25597,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/wallet/funding": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Wallet Funding
+         * @description Whose Spending Mandate pays for your runs of an agent: `own` (your mandate, with its id), `shared` (the
+         *     agent owner's budget, with the owner's name) or `none`. A shared answer carries no balance and no
+         *     mandate id. `switched_from` names your own mandate when it lapsed and the shared budget took over. An
+         *     unknown agent and an agent you cannot run both answer `404 agent_not_found`. Read-only. Reached with a
+         *     person's own token (stack-surface CLI login included) or an agent run, which can only ask about its own agent.
+         */
+        get: operations["wallet_funding_api_v1_wallet_funding_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/wallet/mandates": {
         parameters: {
             query?: never;
@@ -25397,6 +25681,13 @@ export interface paths {
          *     your allowance like creation does. A purchase authorized before the edit is refused with
          *     `mandate_changed` and the agent retries it. A `409 mandate_revision_conflict` carries the current
          *     mandate as `detail.mandate`.
+         *
+         *     `spenders` replaces the whole list of people and groups allowed to spend from the agent owner's standing
+         *     mandate (`422 spenders_owner_only` for anyone else, `422 too_many_spenders` above 50,
+         *     `422 spender_cannot_run_agent`, `422 spender_not_found`, `422 spender_group_not_found`). It is applied in
+         *     the same transaction, revision and audit record as any term change. Removing spenders alone is allowed
+         *     while a purchase is being reserved; the reserved purchase is then refused before it is signed. Adding a
+         *     spender, or changing terms together with spenders, is refused during a reservation.
          */
         patch: operations["update_mandate_api_v1_wallet_mandates__mandate_id__patch"];
         trace?: never;
@@ -25635,9 +25926,16 @@ export interface paths {
          *     and no `resolved_by`. `can_manage_notices` is true when the caller may acknowledge and resolve notices.
          *     `reconciliation.checked_through` is the time of the last block reconciliation has read; `status` is `delayed`
          *     when the last check or that block is older than the stale threshold. `reconciliation.failure` is a short code
-         *     (`provider_refused_range`, `provider_capacity_insufficient`, `provider_unavailable`, `not_configured`, `other`)
-         *     for why the last scan failed, with `failed_at` the first failure of the streak; both are null after a scan
-         *     succeeds, which alone does not mean reconciliation has caught up.
+         *     (`provider_refused_range`, `provider_capacity_insufficient`, `provider_unavailable`, `provider_rate_limited`,
+         *     `not_configured`, `other`) for why the last scan failed, with `failure_detail` the provider's sanitized answer
+         *     (plain text, for example `eth_getLogs: HTTP 429; RPC -32011; request limit reached`) and `failed_at` the first
+         *     failure of the streak; all three are null after a scan succeeds, which alone does not mean reconciliation has
+         *     caught up. `balance_check` compares the chain balance
+         *     at one recent block with what the ledger can account for (the ledger balance minus every signed Wallet Purchase)
+         *     and does not depend on reconciliation having caught up: `shortfall` means the wallet holds less than that, with
+         *     `shortfall_usd` the gap, `block` the block read and `observed_at` the time; `unknown` (with `unknown_reason`)
+         *     means no verdict was possible and is never a clean bill. A shortfall is a lower bound and does not attribute or
+         *     prove a loss.
          */
         get: operations["wallet_overview_api_v1_wallet_overview_get"];
         put?: never;
@@ -25972,6 +26270,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/voice/twilio/extension": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Twilio Extension
+         * @description Twilio Gather callback on the switchboard: routes the call by the agent extension the caller typed.
+         */
+        post: operations["twilio_extension_api_voice_twilio_extension_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/voice/twilio/incoming": {
         parameters: {
             query?: never;
@@ -25983,9 +26301,29 @@ export interface paths {
         put?: never;
         /**
          * Twilio Incoming
-         * @description Twilio voice webhook for an agent's phone number: identifies the caller by caller ID and answers with TwiML.
+         * @description Twilio voice webhook for an agent's phone number or the switchboard: identifies the caller by caller ID and answers with TwiML.
          */
         post: operations["twilio_incoming_api_voice_twilio_incoming_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/voice/twilio/pin": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Twilio Pin
+         * @description Twilio Gather callback for a PIN-protected agent: checks the caller's personal phone PIN before connecting.
+         */
+        post: operations["twilio_pin_api_voice_twilio_pin_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -27316,15 +27654,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Start
-         * @description Render the authorize-CLI confirmation page (or bounce through login).
-         */
-        get: operations["start_cli_auth_start_get"];
+        get?: never;
         put?: never;
         /**
          * Confirm
-         * @description Mint a single-use code and redirect it to the CLI loopback listener.
+         * @description Mint a single-use code and return the CLI loopback URL that carries it.
          */
         post: operations["confirm_cli_auth_start_post"];
         delete?: never;
@@ -29100,10 +29434,14 @@ export interface components {
             outcome: "active" | "pending" | "superseded" | "failed_unpaid" | "failed_paid" | "paid_lost_activation";
             /** Paid */
             paid: boolean;
+            /** Payer User Id */
+            payer_user_id: string;
             /** Purchase Id */
             purchase_id: string | null;
             /** Purchase State */
             purchase_state: string | null;
+            /** Spent By User Id */
+            spent_by_user_id: string;
             /**
              * Status
              * @enum {string}
@@ -29317,10 +29655,20 @@ export interface components {
             buying_agent_id: string;
             /** Expires At */
             expires_at: string | null;
-            /** Funding User Id */
+            /** @description Whose budget paid this purchase; set on the purchase response only. */
+            funding?: components["schemas"]["FundingView"] | null;
+            /**
+             * Funding User Id
+             * @description Payer of the access's current generation.
+             */
             funding_user_id: string;
             /** Is Manager */
             is_manager: boolean;
+            /**
+             * Manager User Id
+             * @description Owner who manages the access: sharing and renewal.
+             */
+            manager_user_id: string;
             /** Mcp Source Id */
             mcp_source_id: string;
             /** Mutating Tools */
@@ -29736,6 +30084,13 @@ export interface components {
             asks_owner: boolean;
             /** Attention Reason */
             attention_reason?: string | null;
+            /**
+             * Can Cancel
+             * @default false
+             */
+            can_cancel: boolean;
+            /** Cancel Status */
+            cancel_status?: ("requested" | "stopped") | null;
             /** Cleared By */
             cleared_by?: ("person" | "later_success") | null;
             /** Compactions */
@@ -29857,6 +30212,13 @@ export interface components {
             asks_owner: boolean;
             /** Attention Reason */
             attention_reason?: string | null;
+            /**
+             * Can Cancel
+             * @default false
+             */
+            can_cancel: boolean;
+            /** Cancel Status */
+            cancel_status?: ("requested" | "stopped") | null;
             /** Cleared By */
             cleared_by?: ("person" | "later_success") | null;
             /** Compactions */
@@ -31846,6 +32208,37 @@ export interface components {
             /** Status */
             status: string;
         };
+        /** AuthorizeLoopbackRequest */
+        AuthorizeLoopbackRequest: {
+            /** Port */
+            port: number;
+            /** State */
+            state: string;
+        };
+        /** AuthorizeLoopbackResponse */
+        AuthorizeLoopbackResponse: {
+            /** Redirect Url */
+            redirect_url: string;
+        };
+        /** BalanceCheck */
+        BalanceCheck: {
+            /** Block */
+            block: number | null;
+            /**
+             * Observed At
+             * Format: date-time
+             */
+            observed_at: string;
+            /** Shortfall Usd */
+            shortfall_usd: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "ok" | "shortfall" | "unknown";
+            /** Unknown Reason */
+            unknown_reason: ("chain_mismatch" | "not_configured" | "chain_unavailable" | "block_behind_scan" | "block_changed" | "ledger_unknown") | null;
+        };
         /** BannerResponse */
         BannerResponse: {
             /** Content */
@@ -31902,13 +32295,6 @@ export interface components {
             register_as_table: boolean;
             /** Table Name */
             table_name?: string | null;
-        };
-        /** Body_confirm_cli_auth_start_post */
-        Body_confirm_cli_auth_start_post: {
-            /** Port */
-            port: number;
-            /** State */
-            state: string;
         };
         /** Body_create_entity_api_store_entities_post */
         Body_create_entity_api_store_entities_post: {
@@ -35779,9 +36165,14 @@ export interface components {
             created_at: string;
             /** Expires At */
             expires_at: string | null;
+            /** @description Whose budget paid this purchase; set on the purchase response only. */
+            funding?: components["schemas"]["FundingView"] | null;
             /** Funding User Email */
             funding_user_email: string | null;
-            /** Funding User Id */
+            /**
+             * Funding User Id
+             * @description Payer of the access's current generation.
+             */
             funding_user_id: string;
             /** Funding User Name */
             funding_user_name: string | null;
@@ -35793,6 +36184,15 @@ export interface components {
             };
             /** Is Manager */
             is_manager: boolean;
+            /** Manager User Email */
+            manager_user_email: string | null;
+            /**
+             * Manager User Id
+             * @description Owner who manages the access: sharing and renewal.
+             */
+            manager_user_id: string;
+            /** Manager User Name */
+            manager_user_name: string | null;
             /** Mcp Source Id */
             mcp_source_id: string;
             /** Merchant Name */
@@ -35887,6 +36287,8 @@ export interface components {
             session_id: string | null;
             /** Settled Usd */
             settled_usd: string;
+            /** Spenders */
+            spenders: components["schemas"]["SpenderView"][];
             /**
              * Status
              * @enum {string}
@@ -35944,6 +36346,7 @@ export interface components {
             /** Response Size */
             response_size: number | null;
             settlement: components["schemas"]["SettlementView"] | null;
+            spent_by: components["schemas"]["PersonRef"];
             technical: components["schemas"]["PurchaseTechnicalView"];
             /** Timeline */
             timeline: components["schemas"]["TimelineEvent"][];
@@ -36027,6 +36430,7 @@ export interface components {
             response_sha256: string | null;
             /** Response Size */
             response_size: number | null;
+            spent_by: components["schemas"]["PersonRef"];
             /** Tx Hash */
             tx_hash: string | null;
             /** Url */
@@ -36139,6 +36543,37 @@ export interface components {
             until?: string | null;
             /** Until Epoch */
             until_epoch?: number | null;
+        };
+        /** FundingSwitched */
+        FundingSwitched: {
+            /** Mandate Id */
+            mandate_id: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "expired" | "revoked";
+        };
+        /** FundingView */
+        FundingView: {
+            /**
+             * Notice
+             * @description Plain-language note for the caller when funding switched.
+             */
+            notice?: string | null;
+            /**
+             * Payer Name
+             * @description The agent owner paying, only for `shared`.
+             */
+            payer_name?: string | null;
+            /**
+             * Source
+             * @description Whose Spending Mandate pays: your own, the agent owner's shared one, or none.
+             * @enum {string}
+             */
+            source: "own" | "shared" | "none";
+            /** @description Your own mandate that lapsed, when this purchase moved to the shared budget. */
+            switched_from?: components["schemas"]["FundingSwitched"] | null;
         };
         /** GrantResponse */
         GrantResponse: {
@@ -36512,6 +36947,7 @@ export interface components {
             /** Mandate Id */
             mandate_id: string;
             merchant: components["schemas"]["HistoryMerchant"] | null;
+            payer: components["schemas"]["PersonRef"];
             /**
              * Payment State
              * @enum {string}
@@ -36532,6 +36968,7 @@ export interface components {
             resolved_at: string | null;
             /** Resource Url */
             resource_url: string;
+            spent_by: components["schemas"]["PersonRef"];
         };
         /** HistoryScopeView */
         HistoryScopeView: {
@@ -37615,6 +38052,38 @@ export interface components {
             /** Label */
             label: string;
         };
+        /** LinkedProjectionSummary */
+        LinkedProjectionSummary: {
+            /**
+             * Columns
+             * @default []
+             */
+            columns: string[];
+            /**
+             * Created
+             * @default 0
+             */
+            created: number;
+            /**
+             * Hidden
+             * @default 0
+             */
+            hidden: number;
+            /** Projection Map */
+            projection_map?: {
+                [key: string]: string;
+            } | null;
+            /**
+             * Skipped
+             * @default 0
+             */
+            skipped: number;
+            /**
+             * Updated
+             * @default 0
+             */
+            updated: number;
+        };
         /**
          * LintAuditBody
          * @description Body for ``POST /lint-audit``. ``force`` bypasses the self-guard.
@@ -37777,7 +38246,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "low_balance" | "reconciliation_halted" | "reconciliation_stale" | "unexplained_outflow" | "overdue_settlement";
+            kind: "low_balance" | "reconciliation_halted" | "reconciliation_stale" | "unexplained_outflow" | "overdue_settlement" | "balance_shortfall";
             /**
              * Severity
              * @enum {string}
@@ -37836,6 +38305,62 @@ export interface components {
             /** Entries */
             entries: components["schemas"]["MCPCatalogEntryResponse"][];
         };
+        /** MCPClassifyResponse */
+        MCPClassifyResponse: {
+            /**
+             * Proposals
+             * @default []
+             */
+            proposals: components["schemas"]["MCPToolProposal"][];
+        };
+        /**
+         * MCPConnectResult
+         * @description The outcome of an OAuth connect round trip that redirected back to the
+         *     detail page: ``error`` is the readable message for ``?connect_error=``,
+         *     ``connected`` is true only when the caller now holds a token.
+         */
+        MCPConnectResult: {
+            /**
+             * Connected
+             * @default false
+             */
+            connected: boolean;
+            /**
+             * Error
+             * @default
+             */
+            error: string;
+        };
+        /**
+         * MCPMaterializeResult
+         * @description The extractor's run summary, plus the linked-app projection when one ran.
+         */
+        MCPMaterializeResult: {
+            /**
+             * Carried Forward
+             * @default []
+             */
+            carried_forward: string[];
+            /**
+             * Errors
+             * @default []
+             */
+            errors: components["schemas"]["MaterializeError"][];
+            /** Extract Duckdb */
+            extract_duckdb?: string | null;
+            linked_projection?: components["schemas"]["LinkedProjectionSummary"] | null;
+            /** Note */
+            note?: string | null;
+            /** Source Id */
+            source_id?: string | null;
+            /** Source Name */
+            source_name?: string | null;
+            /**
+             * Tables
+             * @default []
+             */
+            tables: components["schemas"]["MaterializedTable"][];
+        };
         /** MCPOAuthClient */
         MCPOAuthClient: {
             /** Authorization Endpoint */
@@ -37879,6 +38404,123 @@ export interface components {
             kind: string;
             /** Label */
             label?: string | null;
+        };
+        /**
+         * MCPSourceDetail
+         * @description ``get_mcp_source``'s shape: the summary plus tools, per-user coverage,
+         *     the OAuth client registration and the source-level grants.
+         */
+        MCPSourceDetail: {
+            /**
+             * Args
+             * @default []
+             */
+            args: string[];
+            /** Auth Method */
+            auth_method?: string | null;
+            /** Auth Secret Env */
+            auth_secret_env?: string | null;
+            /** Catalog Icon Name */
+            catalog_icon_name?: string | null;
+            /** Catalog Slug */
+            catalog_slug?: string | null;
+            /** Command */
+            command?: string | null;
+            /** Connect Hint */
+            connect_hint?: string | null;
+            connect_result?: components["schemas"]["MCPConnectResult"] | null;
+            /** Created At */
+            created_at?: string | null;
+            created_by?: components["schemas"]["MCPSourceCreator"] | null;
+            /**
+             * Editable
+             * @default true
+             */
+            editable: boolean;
+            /**
+             * Enabled
+             * @default true
+             */
+            enabled: boolean;
+            /**
+             * Enabled Tool Count
+             * @default 0
+             */
+            enabled_tool_count: number;
+            /**
+             * Env
+             * @default {}
+             */
+            env: {
+                [key: string]: string;
+            };
+            /**
+             * Grants
+             * @default []
+             */
+            grants: string[];
+            /**
+             * Has Credential
+             * @default false
+             */
+            has_credential: boolean;
+            /**
+             * Has Env Secret
+             * @default false
+             */
+            has_env_secret: boolean;
+            /**
+             * Has Vault Secret
+             * @default false
+             */
+            has_vault_secret: boolean;
+            /** Id */
+            id: string;
+            last_check?: components["schemas"]["MCPSourceLastCheck"];
+            /** Name */
+            name?: string | null;
+            oauth_client?: components["schemas"]["MCPOAuthClient"] | null;
+            /**
+             * Partial Grants
+             * @default []
+             */
+            partial_grants: string[];
+            /**
+             * Per User Secrets
+             * @default []
+             */
+            per_user_secrets: components["schemas"]["PerUserSecretCoverage"][];
+            /**
+             * Possible Duplicate
+             * @default false
+             */
+            possible_duplicate: boolean;
+            /** Purchased Access Id */
+            purchased_access_id?: string | null;
+            /**
+             * Scope
+             * @default shared
+             */
+            scope: string;
+            /**
+             * Tool Count
+             * @default 0
+             */
+            tool_count: number;
+            /**
+             * Tools
+             * @default []
+             */
+            tools: components["schemas"]["MCPToolSummary"][];
+            /** Transport */
+            transport?: string | null;
+            /** Updated At */
+            updated_at?: string | null;
+            /** Url */
+            url?: string | null;
+            url_policy_verdict?: components["schemas"]["UrlPolicyVerdict"] | null;
+            /** Vault Secret Updated At */
+            vault_secret_updated_at?: string | null;
         };
         /**
          * MCPSourceFunder
@@ -38147,6 +38789,77 @@ export interface components {
             /** Tool Id */
             tool_id: string;
         };
+        /**
+         * MCPToolProposal
+         * @description One introspected tool with the classifier's suggested mode.
+         */
+        MCPToolProposal: {
+            /** Description */
+            description?: string | null;
+            /** Input Schema */
+            input_schema?: {
+                [key: string]: unknown;
+            } | null;
+            /** Name */
+            name: string;
+            /** Read Only */
+            read_only?: boolean | null;
+            /** Reason */
+            reason?: string | null;
+            /** Suggested Mode */
+            suggested_mode: string;
+        };
+        /**
+         * MCPToolSummary
+         * @description ``_serialize_tool``'s shape — the tool list and update ``response_model``.
+         */
+        MCPToolSummary: {
+            /** Created At */
+            created_at?: string | null;
+            /** Description */
+            description?: string | null;
+            /**
+             * Enabled
+             * @default true
+             */
+            enabled: boolean;
+            /** Exposed Name */
+            exposed_name?: string | null;
+            /** Input Schema */
+            input_schema?: {
+                [key: string]: unknown;
+            } | null;
+            /** Mode */
+            mode?: string | null;
+            /**
+             * Mutating
+             * @default false
+             */
+            mutating: boolean;
+            /** Original Name */
+            original_name?: string | null;
+            /**
+             * Pii Fields
+             * @default []
+             */
+            pii_fields: string[];
+            /** Projection Map */
+            projection_map?: {
+                [key: string]: string;
+            } | null;
+            /** Rate Limit Pm */
+            rate_limit_pm?: number | null;
+            /** Schedule */
+            schedule?: string | null;
+            /** Source Id */
+            source_id?: string | null;
+            /** Table Id */
+            table_id?: string | null;
+            /** Tool Id */
+            tool_id: string;
+            /** Updated At */
+            updated_at?: string | null;
+        };
         /** MagicLinkRequest */
         MagicLinkRequest: {
             /** Email */
@@ -38189,6 +38902,11 @@ export interface components {
             period: "none" | "monthly";
             /** Session Id */
             session_id?: string | null;
+            /**
+             * Spenders
+             * @description People and groups allowed to spend from this standing mandate; agent owner only.
+             */
+            spenders?: components["schemas"]["SpenderRef"][];
             /** Task */
             task: string;
         };
@@ -38225,6 +38943,11 @@ export interface components {
             expires_in_days?: number | null;
             /** Per Purchase Cap Usd */
             per_purchase_cap_usd?: string | null;
+            /**
+             * Spenders
+             * @description The full list of allowed spenders; omitted keeps it, an empty list removes everyone.
+             */
+            spenders?: components["schemas"]["SpenderRef"][] | null;
             /** Task */
             task?: string | null;
         };
@@ -38268,6 +38991,11 @@ export interface components {
             revoked_by: string | null;
             /** Session Id */
             session_id: string | null;
+            /**
+             * Spenders
+             * @description Allowed spenders; present only for the funding person and the Agent Wallet manager.
+             */
+            spenders?: components["schemas"]["SpenderView"][] | null;
             /** Status */
             status: string;
             /** Task */
@@ -38465,6 +39193,15 @@ export interface components {
             /** Plugin Count */
             plugin_count: number;
         };
+        /** MaterializeError */
+        MaterializeError: {
+            /** Code */
+            code?: string | null;
+            /** Error */
+            error?: string | null;
+            /** Tool */
+            tool?: string | null;
+        };
         /** MaterializeRequest */
         MaterializeRequest: {
             /**
@@ -38474,6 +39211,23 @@ export interface components {
             lister: boolean;
             /** Tool Id */
             tool_id?: string | null;
+        };
+        /** MaterializedTable */
+        MaterializedTable: {
+            /**
+             * Empty Upstream
+             * @default false
+             */
+            empty_upstream: boolean;
+            /**
+             * Rows
+             * @default 0
+             */
+            rows: number;
+            /** Size Bytes */
+            size_bytes?: number | null;
+            /** Table */
+            table: string;
         };
         /** McpConnectConfig */
         McpConnectConfig: {
@@ -40299,6 +41053,20 @@ export interface components {
             /** Title */
             title?: string | null;
         };
+        /**
+         * PerUserSecretCoverage
+         * @description One analyst who connected their own credential — identity and time only.
+         */
+        PerUserSecretCoverage: {
+            /** Email */
+            email?: string | null;
+            /** Name */
+            name?: string | null;
+            /** Updated At */
+            updated_at?: string | null;
+            /** User Id */
+            user_id: string;
+        };
         /** PersonRef */
         PersonRef: {
             /** Deleted */
@@ -40389,6 +41157,23 @@ export interface components {
         PhoneNumbers: {
             /** Numbers */
             numbers: components["schemas"]["PhoneNumber"][];
+        };
+        /**
+         * PhonePin
+         * @description Whether the caller has a personal phone PIN and whether wrong attempts have locked it; never the PIN.
+         */
+        PhonePin: {
+            /** Is Set */
+            is_set: boolean;
+            /** Locked */
+            locked: boolean;
+            /** Updated At */
+            updated_at?: string | null;
+        };
+        /** PhonePinBody */
+        PhonePinBody: {
+            /** Pin */
+            pin: string;
         };
         /** PinSessionBody */
         PinSessionBody: {
@@ -40681,6 +41466,14 @@ export interface components {
             as_user?: string | null;
             /** Sql */
             sql?: string | null;
+        };
+        /**
+         * PreferredLanguage
+         * @description The caller's preferred language: `cs`, `en`, or null when not set.
+         */
+        PreferredLanguage: {
+            /** Language */
+            language?: ("cs" | "en") | null;
         };
         /**
          * PreviewAgentRequest
@@ -40996,6 +41789,7 @@ export interface components {
             body_base64: string | null;
             /** Delivered */
             delivered: boolean;
+            funding?: components["schemas"]["FundingView"] | null;
             /** Headers */
             headers: {
                 [key: string]: string;
@@ -41025,6 +41819,7 @@ export interface components {
             amount_usd: string;
             /** Asset */
             asset: string;
+            funding?: components["schemas"]["FundingView"] | null;
             /** Merchant */
             merchant: {
                 [key: string]: unknown;
@@ -41217,7 +42012,9 @@ export interface components {
             /** Scan Failed At */
             scan_failed_at: string | null;
             /** Scan Failure */
-            scan_failure: ("provider_refused_range" | "provider_capacity_insufficient" | "provider_unavailable" | "not_configured" | "other") | null;
+            scan_failure: ("provider_refused_range" | "provider_capacity_insufficient" | "provider_unavailable" | "provider_rate_limited" | "not_configured" | "other") | null;
+            /** Scan Failure Detail */
+            scan_failure_detail: string | null;
             /** Signed Count */
             signed_count: number;
             /** Signed Pending Usd */
@@ -41295,7 +42092,9 @@ export interface components {
             /** Failed At */
             failed_at: string | null;
             /** Failure */
-            failure: ("provider_refused_range" | "provider_capacity_insufficient" | "provider_unavailable" | "not_configured" | "other") | null;
+            failure: ("provider_refused_range" | "provider_capacity_insufficient" | "provider_unavailable" | "provider_rate_limited" | "not_configured" | "other") | null;
+            /** Failure Detail */
+            failure_detail: string | null;
             /** Halted Reason */
             halted_reason: string | null;
             /**
@@ -41758,6 +42557,13 @@ export interface components {
             asks_owner: boolean;
             /** Attention Reason */
             attention_reason?: string | null;
+            /**
+             * Can Cancel
+             * @default false
+             */
+            can_cancel: boolean;
+            /** Cancel Status */
+            cancel_status?: ("requested" | "stopped") | null;
             /** Cleared By */
             cleared_by?: ("person" | "later_success") | null;
             /** Compactions */
@@ -42696,8 +43502,25 @@ export interface components {
             name: string;
             /** Path */
             path: string;
+            /** Session Id */
+            session_id?: string | null;
             /** Size Bytes */
             size_bytes: number;
+        };
+        /** SessionFileLinkRequest */
+        SessionFileLinkRequest: {
+            /**
+             * Path
+             * @description Session-relative file path, as returned by the files listing.
+             */
+            path: string;
+        };
+        /** SessionFileLinkResponse */
+        SessionFileLinkResponse: {
+            /** Expires At */
+            expires_at: string;
+            /** Url */
+            url: string;
         };
         /**
          * SessionFilePreview
@@ -43134,6 +43957,23 @@ export interface components {
             /** Mode */
             mode: string;
         };
+        /** SourceRowOut */
+        SourceRowOut: {
+            /** Code */
+            code: string;
+            /** Message */
+            message: string;
+            /** Source Id */
+            source_id?: string | null;
+            /** Source Name */
+            source_name?: string | null;
+            /**
+             * Status
+             * @default unavailable
+             * @constant
+             */
+            status: "unavailable";
+        };
         /** SourceToolDTO */
         SourceToolDTO: {
             /** Allowed */
@@ -43214,6 +44054,40 @@ export interface components {
              * Format: date
              */
             until: string;
+        };
+        /** SpenderRef */
+        SpenderRef: {
+            /**
+             * Id
+             * @description A group id, or a user id or email.
+             */
+            id: string;
+            /**
+             * Type
+             * @enum {string}
+             */
+            type: "user" | "group";
+        };
+        /** SpenderView */
+        SpenderView: {
+            /**
+             * Added At
+             * Format: date-time
+             */
+            added_at: string;
+            /** Added By */
+            added_by: string;
+            /** Email */
+            email?: string | null;
+            /** Id */
+            id: string;
+            /** Name */
+            name: string | null;
+            /**
+             * Type
+             * @enum {string}
+             */
+            type: "user" | "group";
         };
         /**
          * SplitApplyBody
@@ -44292,6 +45166,102 @@ export interface components {
             /** Grants */
             grants: components["schemas"]["ToolGrantResponse"][];
         };
+        /** ToolRowOut */
+        ToolRowOut: {
+            /**
+             * Asks Approval
+             * @default false
+             */
+            asks_approval: boolean;
+            /** Code */
+            code?: string | null;
+            /** Message */
+            message?: string | null;
+            /** Mutating */
+            mutating: boolean;
+            /** Name */
+            name: string;
+            /** Remedy */
+            remedy?: string | null;
+            /** Source Id */
+            source_id: string;
+            /** Source Name */
+            source_name: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "available" | "limited" | "unavailable";
+            /** Tool Id */
+            tool_id: string;
+        };
+        /** ToolsetOut */
+        ToolsetOut: {
+            /**
+             * Check
+             * @enum {string}
+             */
+            check: "ok" | "failed" | "not_supported";
+            /** Checked At */
+            checked_at: string;
+            /** Code */
+            code?: string | null;
+            /**
+             * Engine
+             * @enum {string}
+             */
+            engine: "kai" | "docker" | "unknown";
+            /** Evaluated User Id */
+            evaluated_user_id?: string | null;
+            /**
+             * Hidden Unavailable
+             * @default 0
+             */
+            hidden_unavailable: number;
+            /** Message */
+            message?: string | null;
+            /**
+             * Sources
+             * @default []
+             */
+            sources: components["schemas"]["SourceRowOut"][];
+            /**
+             * @default {
+             *       "available": 0,
+             *       "limited": 0,
+             *       "unavailable": 0
+             *     }
+             */
+            summary: components["schemas"]["ToolsetSummary"];
+            /**
+             * Surface
+             * @enum {string}
+             */
+            surface: "interactive" | "api";
+            /**
+             * Tools
+             * @default []
+             */
+            tools: components["schemas"]["ToolRowOut"][];
+        };
+        /** ToolsetSummary */
+        ToolsetSummary: {
+            /**
+             * Available
+             * @default 0
+             */
+            available: number;
+            /**
+             * Limited
+             * @default 0
+             */
+            limited: number;
+            /**
+             * Unavailable
+             * @default 0
+             */
+            unavailable: number;
+        };
         /** TopSpend */
         TopSpend: {
             /**
@@ -44483,6 +45453,24 @@ export interface components {
             updated_at: string;
             /** Verifier */
             verifier: string;
+        };
+        /**
+         * TurnStatusResponse
+         * @description Best-effort answer to "is an answer still being written for this
+         *     conversation": `running` (the owning gateway or a fresh busy snapshot says
+         *     so), `possibly_running` (an unanswered question inside the staleness
+         *     window), `uncertain` (the evidence expired without a completion proof) or
+         *     `idle`. `last_assistant_message_id` is the newest persisted answer, for
+         *     reconciling a rendered transcript.
+         */
+        TurnStatusResponse: {
+            /** Last Assistant Message Id */
+            last_assistant_message_id?: string | null;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "running" | "possibly_running" | "uncertain" | "idle";
         };
         /** UiPreviewFeedbackRow */
         UiPreviewFeedbackRow: {
@@ -45285,6 +46273,8 @@ export interface components {
              * @enum {string}
              */
             language_hint: "auto" | "cs" | "en";
+            /** Require Pin */
+            require_pin?: boolean | null;
             /** Twilio Number */
             twilio_number?: string | null;
             /** Voice Name */
@@ -45292,16 +46282,27 @@ export interface components {
         };
         /**
          * VoiceSettingsResponse
-         * @description Whether the agent takes calls, how it sounds, which phone number reaches it, and its usage.
+         * @description Whether the agent takes calls, how it sounds, which phone number and switchboard extension reach it, and its usage.
          */
         VoiceSettingsResponse: {
             /** Agent Id */
             agent_id: string;
+            /** Dial String */
+            dial_string?: string | null;
             /** Enabled */
             enabled: boolean;
+            /** Extension */
+            extension?: number | null;
             /** Language Hint */
             language_hint: string;
             limits: components["schemas"]["VoiceLimits"];
+            /**
+             * Require Pin
+             * @default false
+             */
+            require_pin: boolean;
+            /** Switchboard Number */
+            switchboard_number?: string | null;
             /** Twilio Number */
             twilio_number?: string | null;
             /** Updated At */
@@ -45402,6 +46403,32 @@ export interface components {
             detail?: string | null;
             /** Error */
             error: string;
+        };
+        /** WalletFundingView */
+        WalletFundingView: {
+            /**
+             * Mandate Id
+             * @description Your own mandate's id; `null` for shared or none.
+             */
+            mandate_id?: string | null;
+            /**
+             * Notice
+             * @description Plain-language note for the caller when funding switched.
+             */
+            notice?: string | null;
+            /**
+             * Payer Name
+             * @description The agent owner paying, only for `shared`.
+             */
+            payer_name?: string | null;
+            /**
+             * Source
+             * @description Whose Spending Mandate pays: your own, the agent owner's shared one, or none.
+             * @enum {string}
+             */
+            source: "own" | "shared" | "none";
+            /** @description Your own mandate that lapsed, when this purchase moved to the shared budget. */
+            switched_from?: components["schemas"]["FundingSwitched"] | null;
         };
         /** WalletKeyBody */
         WalletKeyBody: {
@@ -45535,6 +46562,7 @@ export interface components {
              * @constant
              */
             asset: "USDC";
+            balance_check: components["schemas"]["BalanceCheck"];
             /** Can Control */
             can_control: boolean;
             /** Can Manage Notices */
@@ -45652,6 +46680,8 @@ export interface components {
              * @description Payment window for newly signed payments: the longest time, in seconds, a merchant can collect a payment the wallet signs from now on. The wallet uses the merchant's `maxTimeoutSeconds` (60 if unset), up to this value. Payments signed earlier keep their own window. `null` when the instance setting is invalid.
              */
             authorization_ceiling_seconds?: number | null;
+            /** @description Whose budget pays the calling agent's purchases. */
+            funding: components["schemas"]["FundingView"];
             /**
              * Funds
              * @description `real` when purchases spend real USDC (mainnet), `test` on a testnet.
@@ -45674,12 +46704,18 @@ export interface components {
              * @description Human-readable network, e.g. `Base mainnet`.
              */
             network_label?: string | null;
-            /** Outstanding Usd */
-            outstanding_usd: string;
+            /**
+             * Outstanding Usd
+             * @description `null` when the budget is shared with you by the agent owner.
+             */
+            outstanding_usd?: string | null;
             /** Recent */
             recent: components["schemas"]["WalletPurchaseSummary"][];
-            /** Remaining Usd */
-            remaining_usd: string;
+            /**
+             * Remaining Usd
+             * @description `null` when the budget is shared with you by the agent owner.
+             */
+            remaining_usd?: string | null;
             /** Task */
             task: string | null;
         };
@@ -48713,6 +49749,57 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AdminAgentTokensRevoked"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    admin_agent_tools_api_admin_agents__agent_id__tools_get: {
+        parameters: {
+            query: {
+                /** @description User id or email whose tools are inspected */
+                user: string;
+                surface?: "interactive" | "api";
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                agent_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ToolsetOut"];
                 };
             };
             /** @description Not authenticated */
@@ -53965,7 +55052,10 @@ export interface operations {
     };
     get_mcp_source_api_admin_mcp_sources__source_id__get: {
         parameters: {
-            query?: never;
+            query?: {
+                connect_error?: string | null;
+                connected?: string | null;
+            };
             header?: {
                 authorization?: string | null;
             };
@@ -53982,7 +55072,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["MCPSourceDetail"];
                 };
             };
             /** @description Not authenticated */
@@ -54125,7 +55215,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["MCPClassifyResponse"];
                 };
             };
             /** @description Not authenticated */
@@ -54320,7 +55410,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["MCPMaterializeResult"];
                 };
             };
             /** @description Not authenticated */
@@ -54753,7 +55843,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["MCPToolSummary"][];
                 };
             };
             /** @description Not authenticated */
@@ -54900,7 +55990,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["MCPToolSummary"];
                 };
             };
             /** @description Not authenticated */
@@ -74342,6 +75432,53 @@ export interface operations {
             };
         };
     };
+    get_turn_status_api_chat_sessions__chat_id__status_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                chat_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TurnStatusResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     reissue_ticket_api_chat_sessions__chat_id__ticket_post: {
         parameters: {
             query?: never;
@@ -82708,6 +83845,244 @@ export interface operations {
             };
             /** @description Not Found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_phone_pin_api_me_phone_pin_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PhonePin"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_phone_pin_api_me_phone_pin_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PhonePinBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PhonePin"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_phone_pin_api_me_phone_pin_delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_preferred_language_api_me_preferences_language_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PreferredLanguage"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_preferred_language_api_me_preferences_language_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PreferredLanguage"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PreferredLanguage"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -92291,6 +93666,13 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description twilio_number_taken, twilio_number_is_switchboard or agent_extensions_exhausted */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description Validation Error */
             422: {
                 headers: {
@@ -92957,6 +94339,55 @@ export interface operations {
             };
         };
     };
+    get_agent_tools_api_v1_agents__slug__tools_get: {
+        parameters: {
+            query?: {
+                surface?: "interactive" | "api";
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ToolsetOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_triggers_api_v1_agents__slug__triggers_get: {
         parameters: {
             query?: never;
@@ -93526,6 +94957,61 @@ export interface operations {
             };
         };
     };
+    download_shared_agent_file_api_v1_files_shared__token__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                token: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": string;
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Gone */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/html": string;
+                    "text/plain": string;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_agent_job_api_v1_jobs__job_id__get: {
         parameters: {
             query?: never;
@@ -93947,6 +95433,157 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_agent_session_files_api_v1_sessions__session_id__files_get: {
+        parameters: {
+            query?: {
+                /** @description false skips the live engine sandbox call and lists only files already harvested or uploaded. */
+                live?: boolean;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionFilesResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    download_agent_session_file_api_v1_sessions__session_id__files_download_get: {
+        parameters: {
+            query: {
+                /** @description Session-relative file path, as returned by GET /api/v1/sessions/{session_id}/files. */
+                path: string;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": string;
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_agent_session_file_link_api_v1_sessions__session_id__files_link_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SessionFileLinkRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionFileLinkResponse"];
                 };
             };
             /** @description Not authenticated */
@@ -94786,7 +96423,7 @@ export interface operations {
                 status?: ("provisioning" | "active" | "provisioning_failed" | "failed" | "expired" | "revoked") | null;
                 /** @description Only this Access Adapter, e.g. apify */
                 adapter?: string | null;
-                /** @description Only accesses of this Funding User */
+                /** @description Only accesses this Funding User paid for in any generation */
                 funding_user_id?: string | null;
                 /** @description Most accesses returned, newest first */
                 limit?: number;
@@ -95952,6 +97589,63 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    wallet_funding_api_v1_wallet_funding_get: {
+        parameters: {
+            query: {
+                /** @description The agent's id */
+                agent_id: string;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WalletFundingView"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description `agent_not_found`: no agent you can run has this id. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WalletError"];
+                };
             };
             /** @description Validation Error */
             422: {
@@ -97377,7 +99071,89 @@ export interface operations {
             };
         };
     };
+    twilio_extension_api_voice_twilio_extension_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description TwiML that answers the call */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/xml": string;
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description invalid_signature, account_mismatch or twilio_not_configured */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description requires_postgres_backend */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     twilio_incoming_api_voice_twilio_incoming_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description TwiML that answers the call */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/xml": string;
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description invalid_signature, account_mismatch or twilio_not_configured */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description requires_postgres_backend */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    twilio_pin_api_voice_twilio_pin_post: {
         parameters: {
             query?: never;
             header?: never;
@@ -99136,40 +100912,6 @@ export interface operations {
             };
         };
     };
-    start_cli_auth_start_get: {
-        parameters: {
-            query: {
-                port: number;
-                state: string;
-            };
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     confirm_cli_auth_start_post: {
         parameters: {
             query?: never;
@@ -99181,7 +100923,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/x-www-form-urlencoded": components["schemas"]["Body_confirm_cli_auth_start_post"];
+                "application/json": components["schemas"]["AuthorizeLoopbackRequest"];
             };
         };
         responses: {
@@ -99191,7 +100933,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "text/html": string;
+                    "application/json": components["schemas"]["AuthorizeLoopbackResponse"];
                 };
             };
             /** @description Validation Error */

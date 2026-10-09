@@ -75,9 +75,13 @@ def lease_owner() -> str:
     return f"{socket.gethostname()}:{os.getpid()}"
 
 
-def call_language(hint: str | None, lang: str | None, caller_number: str | None) -> str:
+def call_language(
+    hint: str | None, lang: str | None, caller_number: str | None, *, preferred: str | None = None
+) -> str:
     if hint in ("cs", "en"):
         return hint
+    if preferred in ("cs", "en"):
+        return preferred
     if lang and lang.strip():
         return "cs" if lang.strip().lower().startswith("cs") else "en"
     if caller_number and caller_number.startswith("+420"):
@@ -128,7 +132,7 @@ def admit_call(
     caller_number: str | None = None,
     lang: str | None = None,
 ) -> dict:
-    from src.repositories import agent_voice_settings_repo
+    from src.repositories import agent_voice_settings_repo, user_preferences_repo
     from src.repositories.voice_calls_pg import AdmissionLimits
 
     try:
@@ -152,7 +156,12 @@ def admit_call(
         "model": config.model,
         "api_version": config.api_version,
         "voice_name": settings.get("voice_name") or config.default_voice,
-        "language": call_language(settings.get("language_hint"), lang, caller_number),
+        "language": call_language(
+            settings.get("language_hint"),
+            lang,
+            caller_number,
+            preferred=user_preferences_repo().get_language(str(user["id"])),
+        ),
         "instruction_text": instructions.text,
         "agent_name": agent.get("name") or agent.get("slug") or "",
     }
@@ -274,6 +283,8 @@ def _publish_for(call: dict | None) -> None:
         return
     if user is None:
         return
+    if call.get("post_end_done_at") is None and call.get("chat_session_id"):
+        call = {**call, "chat_session_id": None}
     publish_presence(user, call, agent or {"id": call["agent_id"]})
 
 
@@ -295,12 +306,20 @@ def finalize_call(call_id: str, terminal_state: str, reason: str) -> bool:
         },
         result=terminal_state,
     )
-    _publish_for(row)
     try:
         complete_post_end(call_id)
     except Exception:
         logger.exception("voice call %s: post-end steps failed; the sweeper retries them", call_id)
+    _publish_for(_reloaded(call_id, row))
     return True
+
+
+def _reloaded(call_id: str, row: dict) -> dict:
+    try:
+        return _calls().get(call_id) or row
+    except Exception:
+        logger.warning("voice call %s: could not reload the ended call", call_id, exc_info=True)
+        return row
 
 
 def _defang(text: str) -> str:
@@ -468,6 +487,9 @@ def sweep(now: datetime | None = None) -> SweepResult:
             post_end += 1
         except Exception:
             logger.exception("voice sweep: post-end steps of call %s failed", call.get("id"))
+            continue
+        if call.get("chat_session_id"):
+            _publish_for(_reloaded(str(call["id"]), call))
     return SweepResult(expired=expired, hung_up=hung_up, post_end=post_end)
 
 

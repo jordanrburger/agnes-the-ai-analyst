@@ -184,13 +184,17 @@ from src.models.telemetry import (
     UserObservabilityView,
 )
 from src.models.user_journey import UserJourneyState
+from src.models.user_preferences import UserPreference
 from src.models.voice import (
     AgentInstructionArtifact,
+    AgentVoiceExtension,
     AgentVoiceSettings,
     PhoneEnrolmentChallenge,
     UserPhoneNumber,
+    UserPhonePin,
     VoiceCall,
     VoiceCallTranscriptChunk,
+    VoiceDtmfFailure,
 )
 from src.models.vault import SystemSecret
 from src.models.wallet import (
@@ -418,6 +422,10 @@ __all__ = [
     "AgentVoiceSettings",
     "PhoneEnrolmentChallenge",
     "UserPhoneNumber",
+    "UserPreference",
     "VoiceCall",
     "VoiceCallTranscriptChunk",
+    "AgentVoiceExtension",
+    "UserPhonePin",
+    "VoiceDtmfFailure",
 ]

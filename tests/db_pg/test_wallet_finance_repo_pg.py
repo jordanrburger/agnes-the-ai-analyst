@@ -107,9 +107,9 @@ def _purchase(
     with engine.begin() as conn:
         conn.execute(
             sa.text(
-                "INSERT INTO wallet_purchases (id, wallet_id, mandate_id, merchant_id, funding_user_id, agent_id,"
+                "INSERT INTO wallet_purchases (id, wallet_id, mandate_id, merchant_id, funding_user_id, spent_by_user_id, agent_id,"
                 " idempotency_key, method, url, request_sha256, amount_atomic, state, reserved_at, signed_at)"
-                " VALUES (:i, :w, :md, :m, :u, :a, :i, 'GET', 'https://m1.example/x', 'sha', :amt, :st, :r, :sa)"
+                " VALUES (:i, :w, :md, :m, :u, :u, :a, :i, 'GET', 'https://m1.example/x', 'sha', :amt, :st, :r, :sa)"
             ),
             {
                 "i": pid,
@@ -297,9 +297,9 @@ def test_export_streams_all_rows_from_one_snapshot(repo, seeded):
     with seeded.begin() as conn:
         conn.execute(
             sa.text(
-                "INSERT INTO wallet_purchases (id, wallet_id, mandate_id, merchant_id, funding_user_id, agent_id,"
+                "INSERT INTO wallet_purchases (id, wallet_id, mandate_id, merchant_id, funding_user_id, spent_by_user_id, agent_id,"
                 " idempotency_key, method, url, request_sha256, amount_atomic, state, reserved_at)"
-                " SELECT 'p' || lpad(g::text, 5, '0'), :w, 'md1', 'm1', 'u1', 'a1', 'k' || g, 'GET', 'https://x',"
+                " SELECT 'p' || lpad(g::text, 5, '0'), :w, 'md1', 'm1', 'u1', 'u1', 'a1', 'k' || g, 'GET', 'https://x',"
                 " 'sha', g, 'signed', :r - make_interval(secs => g) FROM generate_series(1, 2500) AS g"
             ),
             {"w": WALLET, "r": NOW},
@@ -986,6 +986,19 @@ def test_reimported_wallet_carries_every_generation(repo, seeded):
     assert repo.exposure("wallet", "w2")["reserved"] == 500
     _reimport(seeded, "w3", network="base")
     assert repo.finance_snapshot("w3", NOW).ledger_balance is None
+
+
+def test_snapshot_carries_the_highest_scan_cursor_of_every_generation(repo, seeded):
+    assert repo.finance_snapshot(WALLET, NOW).generations_cursor_block == 77
+    with seeded.begin() as conn:
+        conn.execute(sa.text("UPDATE wallets SET scan_cursor_block = 90 WHERE id = :w"), {"w": WALLET})
+    _reimport(seeded, "w2")
+    assert repo.finance_snapshot("w2", NOW).generations_cursor_block == 90
+    _reimport(seeded, "w3", address="0xdef")
+    assert repo.finance_snapshot("w3", NOW).generations_cursor_block == 77
+    with seeded.begin() as conn:
+        conn.execute(sa.text("UPDATE wallets SET scan_cursor_hash = NULL WHERE id = 'w3'"))
+    assert repo.finance_snapshot("w3", NOW).generations_cursor_block is None
 
 
 def test_headroom_counts_exposure_reserved_before_the_window(repo, seeded):

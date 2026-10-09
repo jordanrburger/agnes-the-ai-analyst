@@ -353,6 +353,11 @@
       "masks": []
     },
     {
+      "path": "/cli/auth/start",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
       "path": "/corporate-memory",
       "maxDiffRatio": 0.001,
       "masks": [],

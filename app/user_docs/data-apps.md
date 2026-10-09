@@ -81,7 +81,10 @@ app is a per-person report ("your team's numbers"). Stay in **Owner** when
 the app deliberately shows everyone the same view, such as a comparison of
 all teams side by side, because Viewer would quietly show some people fewer
 rows than the chart is meant to compare. {{ brand }} only tells you about the
-rules; it never switches the mode for you.
+rules; it never switches the mode for you. When you confirm, {{ brand }}
+records the confirmation, with the packages it named, in the audit log. An app
+that runs outside {{ brand }} has no mode you can switch, so for it the
+confirmation only names the packages.
 
 Where BigQuery reads as each person (see
 [Connecting your Google account for BigQuery](/documentation/connect-bigquery-account)), a

@@ -41,6 +41,7 @@ def _conditions(**overrides):
         "checked_through": NOW - timedelta(minutes=15),
         "failure": None,
         "started_at": NOW - timedelta(days=30),
+        "failure_detail": None,
     }
     settings = {"stale_after": STALE, "urgent_after": timedelta(hours=4), "alert_after": timedelta(minutes=15)}
     rename = {"scan_checked_at": "checked_at"}
@@ -106,6 +107,22 @@ def test_a_scan_far_behind_the_chain_is_delayed_even_when_it_ran_recently():
     assert "still catching up" in found[0].detail
 
 
+def test_catching_up_asks_nobody_to_restore_checking():
+    found = _conditions(checked_through=NOW - timedelta(hours=14), scan_checked_at=NOW - timedelta(minutes=1))
+    detail = found[0].detail
+    assert "checks the remaining blocks by itself" in detail
+    assert "Nothing needs to be done." in detail
+    assert "administrator must restore checking" not in detail
+
+
+def test_a_job_that_stopped_running_still_asks_an_administrator():
+    found = _conditions(checked_through=NOW - timedelta(hours=14), scan_checked_at=NOW - timedelta(hours=2))
+    detail = found[0].detail
+    assert "has not run recently" in detail
+    assert "An Agnes administrator must restore checking." in detail
+    assert "Nothing needs to be done" not in detail
+
+
 def test_delayed_reconciliation_folds_overdue_purchases_into_one_card():
     awaiting = {"count": 194, "amount": 2_040_000, "oldest_at": NOW - timedelta(hours=18)}
     found = _conditions(
@@ -154,6 +171,7 @@ def test_a_never_checked_wallet_counts_its_delay_from_creation():
     ("failure", "phrase"),
     [
         ("provider_unavailable", "is not answering"),
+        ("provider_rate_limited", "is limiting Agnes's requests"),
         ("provider_capacity_insufficient", "too small for Agnes to catch up"),
         ("not_configured", "No blockchain data provider is configured"),
         ("other", "internal error"),
@@ -162,6 +180,29 @@ def test_a_never_checked_wallet_counts_its_delay_from_creation():
 def test_delay_names_its_cause(failure, phrase):
     found = _conditions(checked_through=NOW - timedelta(hours=1), failure=failure)
     assert phrase in found[0].detail
+
+
+def test_a_rate_limited_delay_says_agnes_retries_and_asks_for_no_administrator():
+    found = _conditions(checked_through=NOW - timedelta(hours=1), failure="provider_rate_limited")
+    assert "Agnes will retry automatically" in found[0].detail
+    assert "administrator must restore checking" not in found[0].detail
+
+
+def test_the_provider_answer_is_shown_under_the_cause():
+    found = _conditions(
+        checked_through=NOW - timedelta(hours=1),
+        failure="provider_rate_limited",
+        failure_detail="eth_getLogs: HTTP 429; RPC -32011; request limit reached",
+    )
+    assert "Provider answer: eth_getLogs: HTTP 429; RPC -32011; request limit reached" in found[0].detail
+    assert found[0].detail.index("Cause:") < found[0].detail.index("Provider answer:")
+    bare = _conditions(checked_through=NOW - timedelta(hours=1), failure="provider_rate_limited")
+    assert "Provider answer" not in bare[0].detail
+
+
+def test_other_delays_still_ask_an_administrator_to_restore_checking():
+    found = _conditions(checked_through=NOW - timedelta(hours=1), failure="provider_unavailable")
+    assert "An Agnes administrator must restore checking." in found[0].detail
 
 
 def test_unknown_balance_gives_no_low_balance_condition():
@@ -388,6 +429,7 @@ def test_classification_table():
         "wallet.low_balance",
         "wallet.scan_halted",
         "wallet.rpc_mismatch",
+        "wallet.balance_shortfall",
         "access.delivery_unrecoverable",
         "access.low_balance",
     }
@@ -420,3 +462,80 @@ def test_notice_item_flags_automatic_resolution():
     assert human.resolved_automatically is False
     assert human.workflow == "condition"
     assert _notice("n3", "wallet.low_balance", {"wallet_id": "w1"}).resolved_automatically is False
+
+
+def _shortfall(status="shortfall", amount=12_500_000):
+    from src.wallet.shortfall import BalanceObservation
+
+    return BalanceObservation(
+        status,
+        "base-sepolia",
+        "0xabc",
+        "w1",
+        NOW,
+        block_number=77,
+        chain_balance=108_500_000,
+        ledger_balance=122_500_000,
+        signed_pending=1_500_000,
+        shortfall_atomic=amount if status == "shortfall" else 0,
+    )
+
+
+@pytest.mark.parametrize("override", [{}, {"halted_reason": "rpc gap"}, {"scan_checked_at": NOW - timedelta(hours=5)}])
+def test_balance_shortfall_shows_whatever_the_reconciliation_status(override):
+    found = [c for c in _conditions(shortfall=_shortfall(), **override) if c.kind == "balance_shortfall"]
+    assert len(found) == 1
+    condition = found[0]
+    assert condition.severity == "urgent"
+    assert condition.title == "12.5 USD below the amount Agnes can account for"
+    assert "Ledger 122.5 USD" in condition.detail and "108.5 USD" in condition.detail and "block 77" in condition.detail
+    assert condition.action_label == "Open reconciliation"
+    assert condition.action_href == "/wallet/reconciliation"
+    assert condition.incident_key == "balance_shortfall:balance:base-sepolia:0xabc"
+
+
+@pytest.mark.parametrize("status", ["ok", "unknown"])
+def test_balance_shortfall_is_absent_unless_a_shortfall_was_observed(status):
+    assert _conditions(shortfall=_shortfall(status)) == []
+    assert _conditions() == []
+
+
+def test_balance_shortfall_does_not_depend_on_the_low_balance_input():
+    found = _conditions(shortfall=_shortfall(), balance_atomic=None)
+    assert [c.kind for c in found] == ["balance_shortfall"]
+
+
+def test_balance_shortfall_outranks_an_unexplained_outflow_and_a_low_balance():
+    found = _conditions(
+        shortfall=_shortfall(),
+        balance_atomic=1,
+        unexplained={"count": 1, "amount": 1_000_000, "latest_at": NOW},
+    )
+    assert [c.kind for c in found] == ["balance_shortfall", "unexplained_outflow", "low_balance"]
+
+
+def test_balance_shortfall_notice_is_an_urgent_condition_with_one_incident_per_balance():
+    assert notice_severity("wallet.balance_shortfall") == "urgent"
+    assert notice_workflow("wallet.balance_shortfall") == "condition"
+    assert "wallet.balance_shortfall" in URGENT_NOTICE_KINDS
+    payload = {"network": "base-sepolia", "address": "0xABC", "wallet_id": "w1"}
+    assert notice_incident_key("wallet.balance_shortfall", payload) == "balance_shortfall:balance:base-sepolia:0xabc"
+    assert notice_incident_key("wallet.balance_shortfall", {**payload, "wallet_id": "w2"}) == notice_incident_key(
+        "wallet.balance_shortfall", payload
+    )
+    assert notice_incident_key("wallet.balance_shortfall", {"wallet_id": "w1"}) is None
+
+
+def test_balance_shortfall_notice_groups_with_its_live_condition():
+    live = _conditions(shortfall=_shortfall())
+    notice = type(
+        "N",
+        (),
+        {
+            "incident_key": notice_incident_key(
+                "wallet.balance_shortfall", {"network": "base-sepolia", "address": "0xabc"}
+            )
+        },
+    )()
+    groups = group_attention(live, [notice])
+    assert len(groups) == 1 and groups[0].live is not None and groups[0].notices == [notice]

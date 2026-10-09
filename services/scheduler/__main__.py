@@ -593,7 +593,7 @@ def _next_action_mining_schedule() -> "str | None":
     return _seconds_to_schedule(_read_positive_int("SCHEDULER_NEXT_ACTION_MINING_INTERVAL"))
 
 
-def _corporate_memory_import_schedule() -> "str | None":
+def _corporate_memory_improve_schedule() -> "str | None":
     try:
         from app.instance_config import get_memory_config
         from src.repositories import use_pg
@@ -601,7 +601,7 @@ def _corporate_memory_import_schedule() -> "str | None":
         if not use_pg() or get_memory_config() is None:
             return None
     except Exception:
-        logger.exception("scheduler: could not read corporate memory config; no corporate-memory rows")
+        logger.exception("scheduler: could not read corporate memory config; no corporate-memory-improve row")
         return None
     return _seconds_to_schedule(3600)
 
@@ -974,10 +974,6 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
     "next-action-mining": {
         "kind": "next-action-mining",
         "idempotency_key": "next-action-mining",
-    },
-    "corporate-memory-import": {
-        "kind": "corporate-memory-import",
-        "idempotency_key": "corporate-memory-import",
     },
     "corporate-memory-improve": {
         "kind": "corporate-memory-improve",
@@ -1524,10 +1520,18 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
             )
         )
 
-    import_sched = _corporate_memory_import_schedule()
-    if import_sched is not None:
-        for row in ("corporate-memory-import", "corporate-memory-improve"):
-            jobs.append((row, import_sched, "/api/jobs", "POST", _ENQUEUE_TIMEOUT_SEC, _ENQUEUE_BODIES[row]))
+    improve_sched = _corporate_memory_improve_schedule()
+    if improve_sched is not None:
+        jobs.append(
+            (
+                "corporate-memory-improve",
+                improve_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["corporate-memory-improve"],
+            )
+        )
 
     # design 2026-09-16: conversation-topic clustering. Only ONE row — the
     # fit is job-chained off the assign tick, not cron'd (see

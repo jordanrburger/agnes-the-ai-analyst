@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import logging
 import time
 
 from app.instance_config import get_memory_config, get_session_analysis_config
@@ -9,22 +8,7 @@ from src.corporate_memory.improvement_agent import run_improvement
 from src.corporate_memory.retrieval import default_embedder
 from src.repository_errors import RequiresPostgresBackend
 
-logger = logging.getLogger(__name__)
-
 IMPROVE_TICK_BUDGET_SECONDS = 240
-
-
-def run_corporate_memory_import(payload: dict) -> dict:
-    if get_memory_config() is None:
-        return {"status": "skipped", "reason": "corporate_memory_v2 disabled"}
-    from src.corporate_memory.legacy_import import import_legacy_items
-
-    try:
-        result = import_legacy_items()
-    except RequiresPostgresBackend:
-        return {"status": "skipped", "reason": "requires the Postgres app-state backend"}
-    logger.info("corporate-memory-import: %s", result)
-    return {"status": "ok", **result}
 
 
 def _require_postgres() -> None:

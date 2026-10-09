@@ -167,7 +167,7 @@ def _service(repo, merchant, account, *, signer=None):
 def _spender():
     from src.wallet.service import Spender
 
-    return Spender(agent_id="a1", session_id="s1", funding_user_id="u1")
+    return Spender(agent_id="a1", session_id="s1", spender_user_id="u1")
 
 
 def _fingerprint(amount=USD, groups=()):
@@ -182,7 +182,7 @@ def _open(access_repo, key):
     cred, created = access_repo.open_operation(
         adapter="apify",
         buying_agent_id="a1",
-        funding_user_id="u1",
+        manager_user_id="u1",
         idempotency_key=key,
         fingerprint=_fingerprint(),
         amount_atomic=USD,
@@ -535,7 +535,7 @@ def _open_second(access_repo, key):
     cred, created = access_repo.open_operation(
         adapter="apify",
         buying_agent_id="a1",
-        funding_user_id="u1",
+        manager_user_id="u1",
         idempotency_key=key,
         fingerprint=_fingerprint(groups=["g2"]),
         amount_atomic=USD,
