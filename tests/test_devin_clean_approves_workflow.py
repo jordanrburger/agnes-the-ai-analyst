@@ -38,6 +38,7 @@ done
 all="${args[*]}"
 emit() { if [ -n "$jq_expr" ]; then jq -r "$jq_expr"; else cat; fi; }
 if [ "$method" = "POST" ] && [[ "$all" =~ pulls/([0-9]+)/reviews ]]; then
+  [[ "$all" == *"commit_id=$FAKE_HEAD"* ]] || { echo "fake gh: approval not pinned to the head" >&2; exit 3; }
   echo "APPROVE ${BASH_REMATCH[1]}" >> "$FAKE_LOG"
   echo '{"id": 900}' | emit
   exit 0
@@ -171,6 +172,7 @@ def run_bridge(
         "PATH": f"{fake_bin}{os.pathsep}{os.environ['PATH']}",
         "FAKE_DIR": str(fake_dir),
         "FAKE_LOG": str(log),
+        "FAKE_HEAD": HEAD,
         "GH_TOKEN": "fake",
         "ACTIONS_TOKEN": "fake",
         "TOKEN_KIND": "test",

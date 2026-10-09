@@ -231,7 +231,9 @@ jobs:
             if [ -n "$analysed_at" ]; then age=$(( $(date -u +%s) - $(date -u -d "$analysed_at" +%s) )); fi
             if [ -z "$analysed_at" ] || [ "$age" -lt 120 ]; then
               ours_commit=$(printf '%s\n' "$reviews" | jq -rs --arg id "$ours" '[.[] | select((.id | tostring) == $id) | .commit_id] | last // ""')
-              if [ -n "$ours" ] && { [ "$ours_commit" != "$head" ] || printf '%s' "$verdict" | grep -Eq "$issues_re"; }; then
+              if [ -n "$ours" ] && [ "$(gh api "repos/$REPO/pulls/$n" --jq '.head.sha')" != "$head" ]; then
+                echo "#$n: head moved past ${head:0:9} during this run; the next run decides"
+              elif [ -n "$ours" ] && { [ "$ours_commit" != "$head" ] || printf '%s' "$verdict" | grep -Eq "$issues_re"; }; then
                 gh api -X PUT "repos/$REPO/pulls/$n/reviews/$ours/dismissals" \
                   -f message="Dismissed: Devin has not analysed the head ${head:0:9} clean yet. It re-approves once Devin has." >/dev/null
                 echo "#$n: Devin has not analysed head ${head:0:9} clean (status: ${analysed_at:-none}); dismissed our approval $ours"
