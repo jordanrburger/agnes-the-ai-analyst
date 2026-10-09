@@ -48,7 +48,7 @@
    toolbar placement. Same reason as admin-nav.css above for living here
    rather than in `head_extra`. #}
 <link rel="stylesheet" href="{{ static_url('css/admin_page.css') }}">
-<div class="admin-split{% if nav_style != 'topbar' %} admin-split--single{% endif %}">
+<div class="admin-split{% if nav_style != 'topbar' or embedded_view(request) %} admin-split--single{% endif %}">
     {% if nav_style == 'topbar' and not embedded_view(request) %}{% include "_admin_nav.html" %}{% endif %}
     <div class="admin-main">
         {% block admin_content %}{% endblock %}
