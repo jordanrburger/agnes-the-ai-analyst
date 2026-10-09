@@ -628,6 +628,7 @@ function settingsSection(source: MCPSourceDetail, ctx: SourceSectionsContext): D
   return {
     id: 'advanced-settings',
     title: 'Advanced settings',
+    collapsible: 'closed',
     body: ctx.form(section),
   }
 }

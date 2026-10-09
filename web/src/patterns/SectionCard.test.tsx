@@ -1,4 +1,5 @@
 import { render, screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 import { SectionCard } from './SectionCard'
 
@@ -51,5 +52,32 @@ describe('SectionCard', () => {
       </SectionCard>,
     )
     expect(document.getElementById('danger')).toHaveAttribute('data-tone', 'danger')
+  })
+
+  it('starts a closed collapsible section folded and opens it from the title', async () => {
+    render(
+      <SectionCard id="advanced" title="Advanced" collapsible="closed">
+        <p>Body</p>
+      </SectionCard>,
+    )
+    const toggle = screen.getByRole('button', { name: 'Advanced' })
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.queryByText('Body')).not.toBeInTheDocument()
+    await userEvent.click(toggle)
+    expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByText('Body')).toBeInTheDocument()
+  })
+
+  it('starts an open collapsible section unfolded', () => {
+    render(
+      <SectionCard id="advanced" title="Advanced" collapsible="open">
+        <p>Body</p>
+      </SectionCard>,
+    )
+    expect(screen.getByRole('button', { name: 'Advanced' })).toHaveAttribute(
+      'aria-expanded',
+      'true',
+    )
+    expect(screen.getByText('Body')).toBeInTheDocument()
   })
 })

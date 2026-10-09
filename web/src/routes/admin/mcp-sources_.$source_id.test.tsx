@@ -122,6 +122,10 @@ describe('McpSourceDetailRoute', () => {
       'href',
       '/admin/mcp-sources/s1/edit',
     )
+    const toggle = screen.getByRole('button', { name: 'Advanced settings' })
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.queryByRole('form', { name: 'Advanced settings' })).not.toBeInTheDocument()
+    await userEvent.click(toggle)
     expect(screen.getByRole('form', { name: 'Advanced settings' })).toBeInTheDocument()
   })
 
