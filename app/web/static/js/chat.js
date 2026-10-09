@@ -1261,6 +1261,67 @@ function setStatus(text, kind = "info") {
   if (text) el.classList.add(`is-${kind}`);
 }
 
+const _toolsNoteByChat = new Map();
+
+const TOOLS_NOTE_LABEL = "Passthrough tools, checked at run start";
+
+function _toolsNoteLines(snapshot) {
+  if (!snapshot || !snapshot.tools_check) return [];
+  const label = snapshot.tools_label || TOOLS_NOTE_LABEL;
+  if (snapshot.tools_check === "not_supported") {
+    const lines = ["Tool availability not checked for this engine"];
+    for (const t of snapshot.tools_unavailable || []) {
+      lines.push(`Not available: ${t.name || "a tool"} (${t.source_name || "a connection you cannot see"}) - ${t.detail || t.reason || ""}`);
+    }
+    return lines;
+  }
+  if (snapshot.tools_check === "failed") {
+    return [`${label}: the check failed, so which of this agent's tools work is unknown.`];
+  }
+  const nameOf = (t) => `${t.name || "a tool"} (${t.source_name || "a connection you cannot see"})`;
+  const unavailable = snapshot.tools_unavailable || [];
+  const limited = snapshot.tools_limited || [];
+  const hidden = Number(snapshot.tools_hidden_unavailable) || 0;
+  if (!unavailable.length && !limited.length && !hidden) return [];
+  const lines = [`${label}:`];
+  for (const t of unavailable) lines.push(`Not available: ${nameOf(t)} - ${t.detail || t.reason || ""}`);
+  for (const t of limited) {
+    lines.push(`Limited: ${nameOf(t)} - ${[t.message, t.remedy].filter(Boolean).join(" ") || t.code || ""}`);
+  }
+  if (hidden) lines.push(`${hidden} more ${hidden === 1 ? "tool is" : "tools are"} unavailable; the agent's owner can say why.`);
+  return lines;
+}
+
+function _hideToolsNote() {
+  const host = $("chat-tools-note");
+  if (host) host.hidden = true;
+}
+
+function _renderToolsNote(snapshot) {
+  const host = $("chat-tools-note");
+  const body = $("chat-tools-note-body");
+  if (!host || !body) return;
+  const dismiss = $("chat-tools-note-dismiss");
+  if (dismiss) {
+    dismiss.onclick = () => {
+      _toolsNoteByChat.delete(currentChatId);
+      _hideToolsNote();
+    };
+  }
+  const lines = _toolsNoteLines(snapshot);
+  body.textContent = "";
+  if (!lines.length) {
+    host.hidden = true;
+    return;
+  }
+  lines.forEach((line, index) => {
+    const row = document.createElement(index === 0 ? "strong" : "div");
+    row.textContent = line;
+    body.appendChild(row);
+  });
+  host.hidden = false;
+}
+
 /** The one live note action on screen, if any — see `renderSystemNote`.
  *
  *  A note's action is an OFFER about the conversation's current tail ("pick up
@@ -4537,7 +4598,11 @@ async function api(path, init = {}) {
   // this. Calling .json() on an empty body throws "unexpected end of
   // data", which is what surfaced as `Could not delete: JSON.parse: …`.
   if (r.status === 204 || r.headers.get("content-length") === "0") return null;
-  return r.json();
+  const data = await r.json();
+  if (path === "/api/chat/sessions" && init.method === "POST" && data && data.id && data.tools_check) {
+    _toolsNoteByChat.set(data.id, data);
+  }
+  return data;
 }
 
 let _sessionsCache = [];
@@ -7027,6 +7092,9 @@ async function openSession(chatId, wsUrlOverride, { restoring = false, reconnect
   // Claim this open. Every await below is followed by a check that we are
   // still the newest one; a superseded call returns without touching the
   // transcript, `currentChatId` or `ws`.
+  if (typeof _renderToolsNote === "function" && chatId !== currentChatId) {
+    _renderToolsNote(_toolsNoteByChat.get(chatId) || null);
+  }
   _userNotesOnConversationChange(chatId, currentChatId);
   const openGen = ++_openGeneration;
   _stopTurnWatcher();

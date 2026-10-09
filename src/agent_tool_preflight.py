@@ -73,12 +73,6 @@ def _diff_owner_and_caller_views(agent: dict[str, Any], owner_id: str, caller_us
     return sorted(out, key=lambda t: (str(t["source_name"]), str(t["name"])))
 
 
-def describe_withheld(tool: dict[str, Any]) -> str:
-    source = tool.get("source_name") or "a connection you cannot see"
-    name = f"`{tool['name']}`" if tool.get("name") else "a tool"
-    return f"{name} ({source}): {tool['detail']}"
-
-
 def _reason(tool: dict[str, Any], source: dict[str, Any], caller_view: Any) -> str:
     from app.api.mcp_policy import mcp_source_is_visible_to, sign_in_plan
     from src.agent_credentials import AgentCredentialUnavailable
@@ -99,23 +93,6 @@ def _reason(tool: dict[str, Any], source: dict[str, Any], caller_view: Any) -> s
     if not tool_registry_repo().is_granted_to_groups(tool.get("tool_id"), list(_user_group_ids(user_id))):
         return "no_grant"
     return "source_hidden"
-
-
-def unavailable_tools_section(unavailable: list[dict[str, Any]]) -> str:
-    if not unavailable:
-        return ""
-    lines = [
-        "\n\n## Tools this agent lists that the current user cannot use\n\n",
-        "The person you are talking to is not this agent's owner, and these of the agent's tools are not ",
-        "available to them in this conversation:\n",
-    ]
-    for t in unavailable:
-        lines.append(f"- {describe_withheld(t)}\n")
-    lines.append(
-        "\nWhen a request needs one of them, say so in your first reply, naming the tool, the connection and the "
-        "reason above, instead of trying it or discovering it later. Do not call them."
-    )
-    return "".join(lines)
 
 
 OWNER_ONLY_CODES = frozenset(
@@ -527,3 +504,144 @@ def _scope_source_rows(
         name = (source or {}).get("name")
         out.append(SourceRowOut(source_id=source_id, source_name=name, code=code, message=toolset_text(code, name)[0]))
     return out, hidden
+
+
+TOOLS_LABEL = "Passthrough tools, checked at run start"
+
+SNAPSHOT_KEYS = (
+    "tools_label",
+    "tools_check",
+    "tools_check_message",
+    "tools_checked_at",
+    "tools_engine",
+    "tools_unavailable",
+    "tools_limited",
+    "tools_hidden_unavailable",
+)
+
+
+def snapshot_from_toolset(
+    toolset: ToolsetOut, fallback_unavailable: list[dict[str, Any]] | None = None
+) -> dict[str, Any]:
+    unavailable: list[dict[str, Any]] = []
+    limited: list[dict[str, Any]] = []
+    for tool in toolset.tools:
+        if tool.status == "unavailable":
+            unavailable.append(
+                {
+                    "tool_id": tool.tool_id,
+                    "name": tool.name,
+                    "source_id": tool.source_id,
+                    "source_name": tool.source_name,
+                    "reason": tool.code,
+                    "detail": f"{tool.message} {tool.remedy}".strip(),
+                }
+            )
+        elif tool.status == "limited":
+            limited.append(
+                {
+                    "tool_id": tool.tool_id,
+                    "name": tool.name,
+                    "source_id": tool.source_id,
+                    "source_name": tool.source_name,
+                    "code": tool.code,
+                    "message": tool.message,
+                    "remedy": tool.remedy,
+                }
+            )
+    for source in toolset.sources:
+        unavailable.append(
+            {
+                "tool_id": None,
+                "name": None,
+                "source_id": source.source_id,
+                "source_name": source.source_name,
+                "reason": source.code,
+                "detail": source.message,
+            }
+        )
+    if toolset.check == "not_supported":
+        unavailable = list(fallback_unavailable or [])
+    return {
+        "tools_label": TOOLS_LABEL,
+        "tools_check": toolset.check,
+        "tools_check_message": toolset.message if toolset.check != "ok" else None,
+        "tools_checked_at": toolset.checked_at,
+        "tools_engine": toolset.engine,
+        "tools_unavailable": unavailable,
+        "tools_limited": limited,
+        "tools_hidden_unavailable": toolset.hidden_unavailable,
+    }
+
+
+def failed_snapshot(surface: Surface = "interactive") -> dict[str, Any]:
+    return snapshot_from_toolset(_terminal("unknown", surface, "failed", "check_failed", None))
+
+
+def run_start_toolset(
+    agent: dict[str, Any], caller_user_id: str | None, surface: Surface = "interactive"
+) -> dict[str, Any] | None:
+    person = str(caller_user_id or "")
+    if not person:
+        return None
+    try:
+        owner_id = str(agent.get("owner_user_id") or "")
+        toolset = resolve_agent_toolset(
+            agent,
+            evaluated_user_id=person,
+            surface=surface,
+            viewer="owner" if person == owner_id else "person",
+        )
+        fallback = tools_unavailable_to_caller(agent, person) if toolset.check == "not_supported" else None
+        return snapshot_from_toolset(toolset, fallback)
+    except Exception:
+        logger.warning("run-start tool snapshot failed for agent %s", agent.get("id"), exc_info=True)
+        return failed_snapshot(surface)
+
+
+def _row_line(row: dict[str, Any]) -> str:
+    source = row.get("source_name") or "a connection you cannot see"
+    name = f"`{row['name']}`" if row.get("name") else "a tool"
+    return f"{name} ({source})"
+
+
+def toolset_prompt_section(snapshot: dict[str, Any] | None) -> str:
+    if not snapshot:
+        return ""
+    head = f"\n\n## {TOOLS_LABEL}\n\n"
+    if snapshot.get("tools_check") == "failed":
+        return (
+            head + "The check of this agent's passthrough tools failed when this conversation started, so which of "
+            "them work for the person you are talking to is unknown. Do not assume they are all available. "
+            "If a call is refused, tell the person the reason it gives."
+        )
+    unavailable = snapshot.get("tools_unavailable") or []
+    limited = snapshot.get("tools_limited") or []
+    hidden = int(snapshot.get("tools_hidden_unavailable") or 0)
+    if not (unavailable or limited or hidden):
+        return ""
+    lines = [head, "This is a snapshot from when the conversation started. It covers passthrough tools only.\n"]
+    if unavailable:
+        lines.append("\nUnavailable to the person you are talking to (do not call them):\n")
+        for t in unavailable:
+            lines.append(f"- {_row_line(t)}: {t.get('detail') or t.get('reason')}\n")
+    if limited:
+        lines.append("\nLimited (listed, but a call may be refused):\n")
+        for t in limited:
+            reason = " ".join(part for part in (t.get("message"), t.get("remedy")) if part)
+            lines.append(f"- {_row_line(t)}: {reason or t.get('code')}\n")
+    if hidden:
+        verb = "is" if hidden == 1 else "are"
+        noun = "tool" if hidden == 1 else "tools"
+        lines.append(f"\n{hidden} more {noun} {verb} unavailable; the agent's owner can say why.\n")
+    if unavailable:
+        lines.append(
+            "\nWhen a request needs an unavailable tool, say so in your first reply, naming the tool, the "
+            "connection and the reason above, instead of trying it or discovering it later."
+        )
+    if limited:
+        lines.append(
+            "\nA limited tool may work; use it only when the request needs it, and if it is refused, give the "
+            "person the reason and what they can do."
+        )
+    return "".join(lines)
