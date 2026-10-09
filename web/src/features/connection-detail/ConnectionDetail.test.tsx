@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
+import userEvent from '@testing-library/user-event'
 import { render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../api/client'
@@ -106,9 +107,9 @@ describe('ConnectionDetail — header', () => {
   })
 
   it('links back to the destination the server resolved for connections', async () => {
-    mount(PATH, ok(source()), { href: '/marketplace', label: 'Connections' })
+    mount(PATH, ok(source()), { href: '/marketplace', label: 'All connections' })
     await screen.findByRole('heading', { name: 'Snowflake Warehouse' })
-    expect(screen.getByRole('link', { name: 'Connections' })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: 'All connections' })).toHaveAttribute(
       'href',
       '/marketplace',
     )
@@ -131,35 +132,56 @@ describe('ConnectionDetail — header', () => {
   })
 })
 
-describe('ConnectionDetail — Your sign-in', () => {
-  it('omits the sign-in section for a shared connection', async () => {
+const ONE_READ_TOOL = [
+  { name: 'list_tables', description: 'List tables', allowed: true, mutating: false },
+]
+
+function header(): HTMLElement {
+  return document.querySelector('.page-header') as HTMLElement
+}
+
+describe('ConnectionDetail — sign-in in the header', () => {
+  it('has no sign-in section, status or primary action for a shared connection', async () => {
     mount(PATH, ok(source({ scope: 'shared' })))
     await screen.findByRole('heading', { name: 'Snowflake Warehouse' })
     expect(screen.queryByText('Your sign-in')).not.toBeInTheDocument()
+    expect(screen.queryByText('Connected')).not.toBeInTheDocument()
+    expect(screen.queryByText('Sign in needed')).not.toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Sign in' })).not.toBeInTheDocument()
   })
 
-  it('shows Connected with a manage-sign-in link when the caller is signed in', async () => {
+  it('shows Connected as the header status and offers manage in the menu', async () => {
+    const user = userEvent.setup()
     mount(PATH, ok(source({ scope: 'per_user', state: 'connected' })))
-    expect(await screen.findByText('Connected')).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'Manage your sign-in' })).toHaveAttribute(
+    await screen.findByRole('heading', { name: 'Snowflake Warehouse' })
+    expect(screen.queryByText('Your sign-in')).not.toBeInTheDocument()
+    expect(within(header()).getByText('Connected')).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Sign in again' })).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: /More actions/ }))
+    expect(await screen.findByRole('menuitem', { name: 'Manage your sign-in' })).toHaveAttribute(
       'href',
       '/me/connections',
     )
   })
 
-  it('shows an expired warning with a sign-in-again link', async () => {
+  it('shows Sign-in expired and a Sign in again primary action', async () => {
     mount(PATH, ok(source({ scope: 'per_user', state: 'expired' })))
-    expect(await screen.findByText('Sign-in expired')).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'Sign in again' })).toHaveAttribute(
+    await screen.findByRole('heading', { name: 'Snowflake Warehouse' })
+    expect(within(header()).getByText('Sign-in expired')).toBeInTheDocument()
+    expect(within(header()).getByRole('link', { name: 'Sign in again' })).toHaveAttribute(
       'href',
       '/me/connections',
     )
   })
 
-  it('shows a sign-in-needed warning when the caller has never connected', async () => {
+  it('shows Sign in needed and a Sign in primary action when never connected', async () => {
     mount(PATH, ok(source({ scope: 'per_user', state: null })))
-    expect(await screen.findByText('Sign in needed')).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'Sign in' })).toHaveAttribute('href', '/me/connections')
+    await screen.findByRole('heading', { name: 'Snowflake Warehouse' })
+    expect(within(header()).getByText('Sign in needed')).toBeInTheDocument()
+    expect(within(header()).getByRole('link', { name: 'Sign in' })).toHaveAttribute(
+      'href',
+      '/me/connections',
+    )
   })
 })
 
@@ -176,9 +198,11 @@ describe('ConnectionDetail — Tools', () => {
     expect(within(tools).getByText('Writes not allowed')).toBeInTheDocument()
   })
 
-  it('notes that blocked tools cannot be called when any tool is disallowed', async () => {
+  it('warns in a note, not a section footer, that blocked tools cannot be called', async () => {
     mount(PATH, ok(source()))
-    expect(await screen.findByText(/Your agents cannot call a tool marked/)).toBeInTheDocument()
+    const note = await screen.findByText(/Your agents cannot call a tool marked/)
+    expect(note.closest('.note--warn')).not.toBeNull()
+    expect(note.closest('#conn-tools')).toBeNull()
   })
 
   it('omits the blocked-tools note when every tool is allowed', async () => {
@@ -198,66 +222,52 @@ describe('ConnectionDetail — Tools', () => {
 
   it('shows the empty state when the connection offers no tools', async () => {
     mount(PATH, ok(source({ tools: [] })))
-    expect(await screen.findByText('This connection offers no tools.')).toBeInTheDocument()
+    expect(
+      await screen.findByText(
+        'This connection offers no tools yet. An admin adds them in MCP sources.',
+      ),
+    ).toBeInTheDocument()
   })
 })
 
-describe('ConnectionDetail — Facts', () => {
+describe('ConnectionDetail — facts band', () => {
+  function band(): HTMLElement {
+    return within(header()).getByLabelText('At a glance')
+  }
+
   it('counts only allowed tools and shows the blocked count separately', async () => {
     mount(PATH, ok(source()))
-    const facts = (await screen.findByRole('heading', { name: 'Facts' })).closest(
-      '#conn-facts',
-    ) as HTMLElement
-    expect(within(facts).getByText('Tools').nextElementSibling).toHaveTextContent('2')
-    expect(within(facts).getByText('Writes not allowed').nextElementSibling).toHaveTextContent('1')
+    await screen.findByRole('heading', { name: 'Snowflake Warehouse' })
+    expect(within(band()).getByText('Tools').nextElementSibling).toHaveTextContent('2')
+    expect(within(band()).getByText('Writes not allowed').nextElementSibling).toHaveTextContent('1')
   })
 
-  it('omits the Writes not allowed fact when nothing is blocked', async () => {
-    mount(
-      PATH,
-      ok(
-        source({
-          tools: [
-            { name: 'list_tables', description: 'List tables', allowed: true, mutating: false },
-          ],
-        }),
-      ),
-    )
-    const facts = (await screen.findByRole('heading', { name: 'Facts' })).closest(
-      '#conn-facts',
-    ) as HTMLElement
-    expect(within(facts).queryByText('Writes not allowed')).not.toBeInTheDocument()
+  it('omits Writes not allowed when nothing is blocked', async () => {
+    mount(PATH, ok(source({ tools: ONE_READ_TOOL })))
+    await screen.findByRole('heading', { name: 'Snowflake Warehouse' })
+    expect(within(band()).queryByText('Writes not allowed')).not.toBeInTheDocument()
   })
 
   it('labels a shared connection as shared and counts allowed writes', async () => {
     mount(PATH, ok(source({ scope: 'shared' })))
-    const facts = (await screen.findByRole('heading', { name: 'Facts' })).closest(
-      '#conn-facts',
-    ) as HTMLElement
-    expect(within(facts).getByText('Sign-in').nextElementSibling).toHaveTextContent(
+    await screen.findByRole('heading', { name: 'Snowflake Warehouse' })
+    expect(within(band()).getByText('Sign-in').nextElementSibling).toHaveTextContent(
       'Shared by your workspace',
     )
-    expect(within(facts).getByText('Can change data').nextElementSibling).toHaveTextContent('1')
+    expect(within(band()).getByText('Can change data').nextElementSibling).toHaveTextContent('1')
   })
 
   it('labels a personal connection as your own and shows None when nothing writes', async () => {
-    mount(
-      PATH,
-      ok(
-        source({
-          scope: 'per_user',
-          state: 'connected',
-          tools: [
-            { name: 'list_tables', description: 'List tables', allowed: true, mutating: false },
-          ],
-        }),
-      ),
-    )
-    const facts = (await screen.findByRole('heading', { name: 'Facts' })).closest(
-      '#conn-facts',
-    ) as HTMLElement
-    expect(within(facts).getByText('Sign-in').nextElementSibling).toHaveTextContent('Your own')
-    expect(within(facts).getByText('Can change data').nextElementSibling).toHaveTextContent('None')
+    mount(PATH, ok(source({ scope: 'per_user', state: 'connected', tools: ONE_READ_TOOL })))
+    await screen.findByRole('heading', { name: 'Snowflake Warehouse' })
+    expect(within(band()).getByText('Sign-in').nextElementSibling).toHaveTextContent('Your own')
+    expect(within(band()).getByText('Can change data').nextElementSibling).toHaveTextContent('None')
+  })
+
+  it('no longer renders a Facts section in the aside', async () => {
+    mount(PATH, ok(source()))
+    await screen.findByRole('heading', { name: 'Snowflake Warehouse' })
+    expect(screen.queryByRole('heading', { name: 'Facts' })).not.toBeInTheDocument()
   })
 })
 
