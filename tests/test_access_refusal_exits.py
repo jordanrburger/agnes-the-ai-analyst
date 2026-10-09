@@ -1454,15 +1454,16 @@ class TestADanglingGrantIsVisibleInstanceWide:
         assert 'data-review-request="r1"' in waiting
         assert "data-revoke" not in waiting, "a request is not a grant and has nothing to revoke"
 
-    def test_a_tier_filter_hides_waiting_shares(self):
-        """A request has no tier yet, so "Automatic" or "Optional" matches none."""
+    def test_a_tier_filter_keeps_waiting_shares(self):
+        """The waiting block ignores the page's facets, so the group's "N waiting"
+        chip always scrolls to every waiting request."""
         html = self._render_group_lens(
             grants=[{"id": "gr1", "group_id": "g1", "resource_type": "data_package", "resource_id": "pkg_live"}],
             items=[{"resource_id": "pkg_live", "name": "Sales"}],
             waiting=[{"id": "r1", "resource_id": "agent_1", "resource_name": "Close checker", "requested_group_id": "g1", "requested_by_email": "dana@example.com"}],
             tier_filter=True,
         )
-        assert "Close checker" not in html
+        assert "Close checker" in html
 
     def test_a_group_with_only_a_waiting_share_is_not_called_empty(self):
         html = self._render_group_lens(
