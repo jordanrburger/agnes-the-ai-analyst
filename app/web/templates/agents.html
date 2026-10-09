@@ -156,7 +156,7 @@
   .ag-card-attn { display: inline-flex; align-items: center; gap: 6px; margin-top: 6px; font-size: 12.5px; font-weight: 600; color: var(--ds-text-secondary); text-decoration: none; }
   .ag-card-attn:hover, .ag-card-attn:focus-visible { color: var(--ds-text-primary); text-decoration: underline; }
   .ag-card-attn-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--ds-primary); flex: 0 0 auto; }
-  .ag-card-acts { display: flex; align-items: center; gap: 6px; }
+  .ag-card-acts { display: flex; align-items: center; gap: 6px; min-width: 0; }
   /* The primary action on a card — an agent you cannot talk to is a form you
      filled in. Anchor, not a button: it is a navigation, and the card's own
      click handler opens the builder, so this must not inherit that. */
@@ -801,7 +801,8 @@
     lock: {{ ico.icon('lock', 14) | tojson }},
     waiting: {{ ico.icon('clock', 14) | tojson }},
     warning: {{ ico.icon('warning', 14) | tojson }},
-    chat: {{ ico.icon('chat', 14) | tojson }}
+    chat: {{ ico.icon('chat', 14) | tojson }},
+    phone: {{ ico.icon('phone', 14) | tojson }}
   };
   function statusPill(a) {
     return cardOf(a).status === 'ready'
@@ -1080,7 +1081,7 @@
     } else if (a.slug) {
       alt = '<a class="cc-btn ag-chat" href="/chat?agent=' + encodeURIComponent(a.slug) + '">' + FACT_ICONS.chat + 'Chat</a>';
       if (a.voice_enabled && AgnesVoiceCall.available()) {
-        alt = '<button type="button" class="cc-btn ag-chat" data-ag-call="' + esc(a.mine ? a.slug : a.id) + '" data-ag-call-name="' + esc(agentName(a)) + '">Call</button>' + alt;
+        alt = '<button type="button" class="cc-btn ag-chat" data-ag-call="' + esc(a.mine ? a.slug : a.id) + '" data-ag-call-name="' + esc(agentName(a)) + '" aria-label="Call ' + esc(agentName(a)) + '" title="Call ' + esc(agentName(a)) + '">' + FACT_ICONS.phone + '</button>' + alt;
       }
     }
     var facts = agentCounts(a);

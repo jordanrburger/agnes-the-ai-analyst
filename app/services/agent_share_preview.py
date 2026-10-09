@@ -318,7 +318,7 @@ def compute_severity(facts: ShareFacts) -> tuple[Severity, list[str], str]:
     severity: Severity = "high" if high else "review" if review else "low"
 
     if severity == "low":
-        return severity, reasons, "Nothing changes" if facts.total_count else "Nothing attached"
+        return severity, reasons, "Gets the agent · nothing new" if facts.total_count else "Nothing attached yet"
 
     lead: list[str] = []
     if facts.is_everyone:
