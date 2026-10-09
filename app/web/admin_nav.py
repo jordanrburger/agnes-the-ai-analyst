@@ -365,11 +365,6 @@ ADMIN_NAV_SECTIONS: list[dict] = [
                 "href": "/admin/agents",
                 "gloss": "Every agent people built, and requests to share one",
                 "match": ["/admin/agents"],
-                # An ITEM with a tab strip of its own — the one exception to
-                # "tabs belong to destinations". Agents is a row of this group,
-                # but share requests are a second page of the same job, not a
-                # second row. `resolve_section_tabs` renders these whenever the
-                # path is on this item; the sidebar still shows one row.
                 "tabs": [
                     {"label": "All agents", "href": "/admin/agents", "match": ["/admin/agents"]},
                     {

@@ -101,6 +101,9 @@ MAX_CONTENT_CHARS = 256 * 1024
 
 _lock = threading.Lock()
 _provider: Any = None
+_shared_provider: Any = None
+_shared_pid: int | None = None
+_retired_providers: list[Any] = []
 _injected = False
 _warned: set[str] = set()
 
@@ -324,13 +327,20 @@ def configure_otel(*, role: str | None = None, exporter: Any = None) -> bool:
     synchronous processor with no endpoint gate and NOT registered as the
     global API provider, so a test never leaks a provider into the process.
     """
-    global _provider, _injected
+    global _provider, _injected, _shared_provider, _shared_pid
     with _lock:
         if _provider is not None:
             return True
         if not _OTEL_API:
             return False
         injected = exporter is not None
+        if not injected and _shared_provider is not None:
+            if _shared_pid == os.getpid():
+                _provider = _shared_provider
+                _injected = False
+                return True
+            _retired_providers.append(_shared_provider)
+            _shared_provider = None
         try:
             from opentelemetry.sdk.trace import TracerProvider
             from opentelemetry.sdk.trace.export import BatchSpanProcessor, SimpleSpanProcessor
@@ -354,6 +364,8 @@ def configure_otel(*, role: str | None = None, exporter: Any = None) -> bool:
         _provider = provider
         _injected = injected
         if not injected:
+            _shared_provider = provider
+            _shared_pid = os.getpid()
             try:
                 trace.set_tracer_provider(provider)
             except Exception:
@@ -413,12 +425,14 @@ def shutdown_otel(timeout_ms: int = 5000) -> None:
     global _provider, _injected
     with _lock:
         provider, _provider = _provider, None
+        was_injected = _injected
         _injected = False
     if provider is None:
         return
     try:
         provider.force_flush(timeout_ms)
-        provider.shutdown()
+        if was_injected:
+            provider.shutdown()
     except Exception:
         logger.debug("otel: provider shutdown failed", exc_info=True)
 
