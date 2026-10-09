@@ -387,6 +387,7 @@ def test_the_native_runners_command_keeps_its_shape_with_the_password_masked():
     cut = {"command": 'artifact_password({"artifact_id": "x", "password": "hunt'}
     aa.mask_secret_arguments(cut, "artifact_password")
     assert "hunt" not in cut["command"]
+    assert cut["command"] == "artifact_password(arguments hidden: they include a secret)"
 
 
 def test_the_tool_row_frame_is_masked_without_touching_the_providers_dict():

@@ -1321,7 +1321,9 @@ def _masked_args(args: dict, secret: frozenset[str]) -> dict:
 
 
 #: The native runner's MCP approval command: ``<tool>(<json arguments>)``.
-_CALL_SHAPE = re.compile(r"\A(?P<name>[\w.\-]+)\((?P<args>.*)\)\Z", re.DOTALL)
+#: A command cut at the providers' 2 000-character bound has no closing
+#: parenthesis; it still keeps its tool name.
+_CALL_SHAPE = re.compile(r"\A(?P<name>[\w.\-]+)\((?P<args>.*?)\)?\Z", re.DOTALL)
 
 
 def _masked_command(command: str, secret: frozenset[str]) -> str:
