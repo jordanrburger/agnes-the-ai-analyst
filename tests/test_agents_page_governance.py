@@ -155,7 +155,7 @@ def test_a_person_without_the_chat_grant_is_told_before_building(seeded_app_fres
     assert "you cannot chat with them yet" in resp.text
     assert "Ask an admin to add you to a group that has chat" in resp.text
     # The Chat button itself is untouched — every card keeps it (decided).
-    assert '\'<a class="ag-chat" href="/chat?agent=' in resp.text
+    assert '\'<a class="cc-btn ag-chat" href="/chat?agent=' in resp.text
 
 
 def test_a_person_with_the_chat_grant_sees_no_notice(seeded_app_fresh):
