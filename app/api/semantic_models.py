@@ -1386,7 +1386,7 @@ async def get_semantic_model_overview(
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
-    """One semantic model's browse view, the same computation the Jinja route renders, as JSON.
+    """One semantic model's browse view as JSON.
 
     ``tab`` selects which object list ``q`` narrows (case-insensitive substring); counts
     always cover the whole model. ``model_id`` pins the row when a slug resolves to several.

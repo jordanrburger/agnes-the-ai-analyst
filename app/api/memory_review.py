@@ -60,6 +60,7 @@ class MemoryProposalSummaryOut(BaseModel):
     title: str
     statement: str
     audience: str
+    audience_hint: str | None = None
     domain_ids: list[str]
     conflict_item_ids: list[str]
     support_distinct_users: int
@@ -181,6 +182,7 @@ def _summary(row: dict[str, Any]) -> dict[str, Any]:
         "title": str(payload.get("title") or row["subject"]),
         "statement": str(payload.get("statement") or ""),
         "audience": str(payload.get("audience") or "all"),
+        "audience_hint": payload.get("audience_hint"),
         "domain_ids": list(payload.get("domain_ids") or []),
         "conflict_item_ids": list(payload.get("conflict_item_ids") or []),
         "support_distinct_users": int(row.get("support_distinct_users") or 0),

@@ -31,6 +31,7 @@ from app.auth.dependencies import _get_db
 from app.config_env_refs import SECRET_KEY_PATTERNS, refused_env_refs
 from app.coordination import CoordinationUnavailable
 from app.marketplace_server.git_backend import GIT_CACHE_DEFAULT_MAX_MB
+from app.services.admin_queue_notify import refreshes_admin_queue
 from app.switches import SWITCHES
 from app.utils import resolve_local_parquet_glob
 from connectors.bigquery.access import BqAccess, get_bq_access
@@ -1164,6 +1165,7 @@ _ARTIFACTS_EDITABLE_TOP_KEYS: frozenset[str] = frozenset(
         "usage_telemetry",
         "chat",
         "download_mode",
+        "external_access",
         "object_store",
         "limits",
     }
@@ -1196,7 +1198,8 @@ def _validate_artifacts_section(sections: dict[str, dict[str, Any]]) -> None:
             detail=(
                 f"artifacts.{unknown[0]} cannot be changed here; only artifacts.code_review.model, "
                 "artifacts.status_bars.*, artifacts.expiry_reminders.*, artifacts.usage_telemetry.* and "
-                "artifacts.chat.enabled, artifacts.chat.selection_images, artifacts.limits.form_response_max_bytes "
+                "artifacts.chat.enabled, artifacts.chat.selection_images, artifacts.limits.form_response_max_bytes, "
+                "artifacts.external_access "
                 "and artifacts.object_store.endpoint_url and region are editable at runtime. The rest of artifacts is set in "
                 "instance.yaml or by the deployment."
             ),
@@ -1313,6 +1316,26 @@ def _validate_artifacts_section(sections: dict[str, dict[str, Any]]) -> None:
             raise HTTPException(status_code=422, detail="artifacts.usage_telemetry.events must be a boolean")
     if "download_mode" in patch and patch["download_mode"] not in ("redirect", "stream"):
         raise HTTPException(status_code=422, detail='artifacts.download_mode must be "redirect" or "stream"')
+    if "external_access" in patch:
+        if patch["external_access"] not in ("allow", "deny"):
+            raise HTTPException(status_code=422, detail='artifacts.external_access must be "allow" or "deny"')
+        from app.instance_config import ARTIFACTS_EXTERNAL_ACCESS_ENV, artifacts_external_access_pin
+
+        if artifacts_external_access_pin() is not None:
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "error": "field_locked_by_deployment",
+                    "section": "artifacts",
+                    "field": "external_access",
+                    "env_var": ARTIFACTS_EXTERNAL_ACCESS_ENV,
+                    "message": (
+                        "artifacts.external_access is set by deployment (Terraform) via "
+                        f"{ARTIFACTS_EXTERNAL_ACCESS_ENV} and cannot be changed here; remove the env var "
+                        "on the deployment side first."
+                    ),
+                },
+            )
     if "chat" in patch:
         chat = patch["chat"]
         # Same null-replaces-the-subtree hazard as code_review/status_bars above.
@@ -1877,6 +1900,29 @@ def _apply_support_env_overrides(sections: dict[str, Any]) -> None:
             pinned = support_config.pinned_intake_url()
         if pinned is not None:
             support[key] = pinned
+
+
+def _apply_artifacts_env_overrides(sections: dict[str, Any]) -> None:
+    from app.instance_config import artifacts_external_access_pin
+
+    artifacts = sections.get("artifacts")
+    pinned = artifacts_external_access_pin()
+    if isinstance(artifacts, dict) and pinned is not None:
+        artifacts["external_access"] = pinned
+
+
+def _apply_artifacts_env_locks(fields: dict[str, Any]) -> None:
+    from app.instance_config import ARTIFACTS_EXTERNAL_ACCESS_ENV, artifacts_external_access_pin
+
+    artifacts = fields.get("artifacts")
+    spec = artifacts.get("external_access") if isinstance(artifacts, dict) else None
+    if not isinstance(spec, dict):
+        return
+    pinned = artifacts_external_access_pin()
+    spec["env_var"] = ARTIFACTS_EXTERNAL_ACCESS_ENV
+    spec["env_locked"] = pinned is not None
+    if pinned is not None:
+        spec["default"] = pinned
 
 
 def _apply_support_env_locks(fields: dict[str, Any]) -> None:
@@ -2504,6 +2550,7 @@ _PARTIAL_SECTION_LEAVES: dict[str, tuple[tuple[str, ...], ...]] = {
         ("chat", "enabled"),
         ("chat", "selection_images"),
         ("download_mode",),
+        ("external_access",),
         ("object_store", "endpoint_url"),
         ("object_store", "region"),
         ("limits", "form_response_max_bytes"),
@@ -2976,6 +3023,23 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
     # and what keeps them out of the secret redactor via
     # `_declared_boolean_fields()`.
     "chat": {
+        "durable_turn_lease_seconds": {
+            "kind": "int",
+            "default": 120,
+            "hint": (
+                "Seconds a gateway's claim on a chat lasts when durable chat turns are on "
+                "(chat_durable_turns). Another server can take the chat only after the claim "
+                "lapses or is released. Read on every call, so a save applies without a restart."
+            ),
+        },
+        "durable_turn_retention_days": {
+            "kind": "int",
+            "default": 30,
+            "hint": (
+                "Days finished chat turn records are kept when durable chat turns are on. "
+                "Older ones are deleted by the hourly sweep. Read on every call."
+            ),
+        },
         "enabled": {
             "kind": "bool",
             "default": _flag_default("chat", "enabled", False),
@@ -3400,7 +3464,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": 90,
             "hint": (
                 "How many days to keep web_journey_samples rows (client-measured "
-                "web-chat journey timings, #2951) before the daily retention-prune "
+                "web-chat journey timings) before the daily retention-prune "
                 "sweep deletes them. 0 = keep forever. Read fresh by the sweep, so a "
                 "save applies at the next run without a restart."
             ),
@@ -3562,6 +3626,17 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "How ?download=1 on a raw artifact is served. redirect sends the reader to a "
                 "short-lived link on the object store; stream serves the file through Agnes, "
                 "for stores readers cannot reach. Applies to the next download, no restart."
+            ),
+        },
+        "external_access": {
+            "kind": "select",
+            "default": "allow",
+            "options": ["allow", "deny"],
+            "hint": (
+                "deny turns off public links for every artifact on this instance: nobody can make "
+                "an artifact public, and artifacts that already had a public link open only for "
+                "signed-in people they are shared with. Switching back to allow restores those "
+                "links. Applies to the next request, no restart."
             ),
         },
         "chat": {
@@ -4540,7 +4615,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": _flag_default("features", "issue_reports_enabled", False),
             "hint": (
                 'The "Report a problem" rail/user-menu entry, its dialog, '
-                "/me/issues and /admin/issues (TCRD-396). OFF by default: the "
+                "/me/issues and /admin/issues. OFF by default: the "
                 "feature shipped ahead of an agreed support channel and reached "
                 "every instance with no way to withhold it. Also requires a "
                 "Postgres-backed instance (issue_reports/issue_comments are a "
@@ -4563,6 +4638,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "started after the change; no effect on the docker provider."
             ),
         },
+        "chat_durable_turns": {
+            "kind": "bool",
+            "default": _flag_default("features", "chat_durable_turns", False),
+            "hint": (
+                "Record each web chat turn and which server runs each conversation, so a restart "
+                "or a lost server ends a running answer as interrupted instead of leaving it "
+                "spinning. OFF by default. Needs a Postgres-backed instance. A deploy then ends "
+                "running answers instead of pausing them."
+            ),
+        },
         "chat_user_memory": {
             "kind": "bool",
             "default": _flag_default("features", "chat_user_memory", False),
@@ -4582,7 +4667,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": _flag_default("mcp", "allow_query_param_token", False),
             "hint": (
                 "Accept an MCP access token in the `?token=` query string as "
-                "well as the Authorization header. OFF by default (#1656 audit "
+                "well as the Authorization header. OFF by default (audit "
                 "follow-up) — a URL travels through proxy logs, browser history "
                 "and Referer headers (CWE-598). Turn it on only for a client "
                 "that genuinely cannot set the Authorization header; every "
@@ -4633,7 +4718,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "Enforce the scheme/literal-IP half of the url policy every time an "
                 "http/sse MCP source is dialed with a credential, not only when it is "
-                "configured (#1216). On by default. A source listed as would_refuse in "
+                "configured. On by default. A source listed as would_refuse in "
                 "the url_policy_verdict column of the MCP source list fails at call "
                 "time; fix its url. Private, loopback and hostname urls are not "
                 "affected. Turning this off restores the unenforced behaviour."
@@ -5329,7 +5414,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "optional channel at all (admin_curated's voting is a "
                 "feedback signal for admins, not a distribution trigger); "
                 "hybrid = default — an approved item also reaches a caller "
-                "who has personally upvoted it. Enforced (#1573) at "
+                "who has personally upvoted it. Enforced at "
                 "GET /api/memory/bundle, the per-domain markdown `agnes pull` "
                 "writes, and the sync-manifest md5 — all three call the same "
                 "predicate (select_distributable_items in app/api/memory.py)."
@@ -5363,7 +5448,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": 6,
             "hint": (
                 "How often approved/mandatory items are flagged for "
-                "re-review (months). Not yet wired (#1971) — no scheduled "
+                "re-review (months). Not yet wired — no scheduled "
                 "job reads this value or moves items to an expired state "
                 "yet; real item expiry is a standalone future feature."
             ),
@@ -5371,7 +5456,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         "notify_on_new_items": {
             "kind": "bool",
             "default": True,
-            "hint": "Keep one Notifications item for every admin while Corporate Memory items wait for review.",
+            "hint": "Send every admin a Notifications item for each new Corporate Memory item that waits for review.",
         },
         "sources": {
             "kind": "object",
@@ -5380,9 +5465,9 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "claude_local_md": {
                     "kind": "object",
                     "hint": (
-                        "Live (#1971): read fresh on every scheduled/manual "
+                        "Live: read fresh on every scheduled/manual "
                         "collector run — false skips the whole run (no LLM "
-                        "call). confidence_base was removed (#1971) — it was "
+                        "call). confidence_base was removed — it was "
                         "never read; items are always scored from "
                         "corporate_memory.confidence.base['claude_local_md'] "
                         "below."
@@ -5391,7 +5476,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                         "enabled": {
                             "kind": "bool",
                             "default": True,
-                            "hint": "Live (#1971) — false disables the nightly CLAUDE.local.md collection run entirely.",
+                            "hint": "Live — false disables the nightly CLAUDE.local.md collection run entirely.",
                         },
                     },
                 },
@@ -5412,7 +5497,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                             "kind": "int",
                             "default": 100,
                             "hint": (
-                                "Live (#1971): the per-session transcript "
+                                "Live: the per-session transcript "
                                 "truncation window, read fresh on every run. "
                                 "Falls back to the built-in default (100) when "
                                 "unset or not a positive integer."
@@ -5440,7 +5525,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         "extraction": {
             "kind": "object",
             "hint": (
-                "Mixed status (#1971): model and sensitivity_check are live; "
+                "Mixed status: model and sensitivity_check are live; "
                 "contradiction_check is still not wired (see its own hint)."
             ),
             "fields": {
@@ -5448,7 +5533,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "kind": "string",
                     "default": "claude-haiku-4-5-20251001",
                     "hint": (
-                        "Live (#1971) — overrides the top-level ai.model for "
+                        "Live — overrides the top-level ai.model for "
                         "BOTH extraction paths (collector + verification "
                         "processor), same pattern as extraction.facts.model "
                         "elsewhere in this schema. Unset falls back to "
@@ -5460,7 +5545,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "kind": "bool",
                     "default": True,
                     "hint": (
-                        "Live (#1971), collector path only — false skips the "
+                        "Live, collector path only — false skips the "
                         "per-item LLM safety check (a cost switch; the item "
                         "is still added, just not LLM-vetted). The "
                         "session-transcript path has no equivalent check to "
@@ -5471,7 +5556,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "kind": "bool",
                     "default": True,
                     "hint": (
-                        "Not yet wired (#1971) — contradiction_module."
+                        "Not yet wired — contradiction_module."
                         "detect_and_record() runs unconditionally on the "
                         "session-transcript path today; the collector runs "
                         "no contradiction check at all. Tracked together "
@@ -5556,7 +5641,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         "contradiction_detection": {
             "kind": "object",
             "hint": (
-                "Not yet wired (#1971) — see extraction.contradiction_check's "
+                "Not yet wired — see extraction.contradiction_check's "
                 "hint above; this is the other half of the same unwired knob."
             ),
             "fields": {
@@ -5571,7 +5656,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         "entity_resolution": {
             "kind": "object",
             "hint": (
-                "Not yet wired (#1971): no extraction or resolution path "
+                "Not yet wired: no extraction or resolution path "
                 "reads this section yet — entity names are extracted "
                 "freeform per item (services/verification_detector/schemas.py "
                 "`entities`), not matched against this vocabulary."
@@ -6551,6 +6636,7 @@ def _known_fields_resolved() -> dict:
     _apply_endpoint_env_locks(fields)
     # And for the `support` leaves an AGNES_SUPPORT_* variable overrides.
     _apply_support_env_locks(fields)
+    _apply_artifacts_env_locks(fields)
     return fields
 
 
@@ -6790,6 +6876,7 @@ async def get_server_config(
     # to hold underneath it — see `_apply_extraction_env_overrides`.
     _apply_extraction_env_overrides(sections)
     _apply_support_env_overrides(sections)
+    _apply_artifacts_env_overrides(sections)
     _apply_jira_in_force(sections)
     log_safe(
         user_id=user.get("id"),
@@ -7575,7 +7662,7 @@ class RegisterTableRequest(BaseModel):
             "Only applies to source_type='bigquery'. When set, overrides "
             "the legacy bucket+source_table path construction. Use this "
             "to register a table whose BQ dataset name differs from the "
-            "Agnes ``bucket`` label (issue #343)."
+            "Agnes ``bucket`` label."
         ),
     )
     # v74 (#607) — distribution flag decoupled from query_mode. When true the
@@ -8361,7 +8448,7 @@ def _validate_bigquery_register_payload(req: "RegisterTableRequest") -> None:
     if "*" in (req.source_table or "") or "*" in (req.bucket or ""):
         raise HTTPException(
             status_code=400,
-            detail="bigquery: wildcard / sharded tables are not supported (see #108 M3+)",
+            detail="bigquery: wildcard / sharded tables are not supported",
         )
     # Strict identifier on the DuckDB view name. CRITICAL: validate the RAW
     # name (the value that ``register_table`` actually persists to
@@ -16315,6 +16402,7 @@ class StoreSubmissionActionStatusResponse(BaseModel):
     "/store/submissions/{submission_id}/override",
     response_model=StoreSubmissionOverrideResponse,
 )
+@refreshes_admin_queue
 async def admin_override_store_submission(
     submission_id: str,
     body: _OverrideRequest,
@@ -16422,7 +16510,7 @@ async def admin_override_store_submission(
 
     from app.api.store import _notify_submitter
 
-    await run_in_threadpool(_notify_submitter, sub, decision="overridden", note=body.reason)
+    await run_in_threadpool(_notify_submitter, sub, decision="overridden", note=body.reason, actor=user)
     return {"ok": True, "submission_id": submission_id, "entity_id": entity_id}
 
 
@@ -16452,6 +16540,7 @@ def _claim_review_slot(submission_id: str) -> str:
     "/store/submissions/{submission_id}/rescan",
     response_model=StoreSubmissionActionStatusResponse,
 )
+@refreshes_admin_queue
 async def admin_rescan_store_submission(
     submission_id: str,
     background: BackgroundTasks,
@@ -16643,6 +16732,7 @@ def _rescan_under_claim(
     "/store/submissions/{submission_id}/retry",
     response_model=StoreSubmissionActionStatusResponse,
 )
+@refreshes_admin_queue
 async def admin_retry_store_submission(
     submission_id: str,
     background: BackgroundTasks,
@@ -16743,6 +16833,7 @@ async def admin_retry_store_submission(
 
 
 @router.delete("/store/submissions/{submission_id}", status_code=204)
+@refreshes_admin_queue
 async def admin_delete_store_submission(
     submission_id: str,
     user: dict = Depends(require_admin),
@@ -16835,7 +16926,7 @@ async def admin_delete_store_submission(
         },
     )
 
-    await run_in_threadpool(_notify_submitter, sub, decision="deleted")
+    await run_in_threadpool(_notify_submitter, sub, decision="deleted", actor=user)
 
 
 # ---------------------------------------------------------------------------

@@ -55,6 +55,7 @@ from src.models.artifacts import (
 from src.models.audit import AuditLog
 from src.models.chat import ChatMessage, ChatSession, UserWorkdir
 from src.models.chat_broker_tickets import ChatBrokerTicket
+from src.models.chat_turns import ChatOwner, ChatTurn
 from src.models.chat_uploads import ChatUpload
 from src.models.client_sessions import ClientIdentity, ClientSession, ClientSessionEvent, TelemetryBatch
 from src.models.collections import CorpusChunk, CorpusFile, CorpusFileEvent, CorpusFileSource, FileCorpus
@@ -131,7 +132,7 @@ from src.models.misc import (
     TableProfile,
     TelegramLink,
 )
-from src.models.notifications import Notification
+from src.models.notifications import Notification, NotificationInboxSeen
 from src.models.oauth import OAuthAccessToken, OAuthAuthCode, OAuthClient, OAuthRefreshToken
 from src.models.ontology_drafts import OntologyDraft
 from src.models.ops import SyncHistory, SyncState, TableRegistry
@@ -270,6 +271,8 @@ __all__ = [
     "ChatMessage",
     "ChatMessageFeedback",
     "ChatSession",
+    "ChatOwner",
+    "ChatTurn",
     "ChatUpload",
     "Claim",
     "ClientIdentity",
@@ -351,6 +354,7 @@ __all__ = [
     "MetricDefinition",
     "NewsTemplate",
     "Notification",
+    "NotificationInboxSeen",
     "AdminQueueNotificationState",
     "OAuthAccessToken",
     "OAuthAuthCode",

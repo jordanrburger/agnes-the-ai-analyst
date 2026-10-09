@@ -43,7 +43,7 @@ def api(pg_engine_with_schema, monkeypatch, tmp_path):
         assert decided.status_code == 200, decided.text
         return decided.json()["item"]["id"]
 
-    def propose(domains=("md_finance",), action="create", target_id=None, conflicts=()):
+    def propose(domains=("md_finance",), action="create", target_id=None, conflicts=(), hint=None):
         return proposals.create(
             action=action,
             subject="definition of bench",
@@ -55,6 +55,7 @@ def api(pg_engine_with_schema, monkeypatch, tmp_path):
                 "audience": "all",
                 "domain_ids": list(domains),
                 "conflict_item_ids": list(conflicts),
+                **({"audience_hint": hint} if hint else {}),
             },
             evidence=[
                 {
@@ -88,6 +89,18 @@ def test_an_admin_lists_and_reads_a_proposal_with_its_evidence(api):
     assert detail.status_code == 200
     assert detail.json()["evidence"][0]["evidence_quote"] == "bench is the is_bench flag"
     assert detail.json()["support_distinct_users"] == 1
+
+
+def test_a_proposal_shows_its_audience_hint_to_the_reviewer(api):
+    team = api["propose"](hint="team")
+    plain = api["propose"]()
+    c = api["client"]
+    detail = c.get(f"/api/memory/proposals/{team['id']}", headers=api["admin"])
+    assert detail.status_code == 200, detail.text
+    assert (detail.json()["audience"], detail.json()["audience_hint"]) == ("all", "team")
+    listed = {p["id"]: p for p in c.get("/api/memory/proposals", headers=api["admin"]).json()["proposals"]}
+    assert listed[team["id"]]["audience_hint"] == "team"
+    assert listed[plain["id"]]["audience_hint"] is None
 
 
 def test_approving_creates_an_item_visible_in_the_item_list(api):

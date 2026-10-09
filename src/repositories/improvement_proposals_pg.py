@@ -37,13 +37,21 @@ def _proposal_id() -> str:
     return "prop_" + secrets.token_hex(8)
 
 
+def _normalised(column) -> sa.ColumnElement:
+    return sa.func.lower(sa.func.trim(sa.func.regexp_replace(column, r"\s+", " ", "g")))
+
+
+def normalise_statement(text: Any) -> str:
+    return " ".join(str(text or "").split()).lower()
+
+
 def _evidence_key(evidence: dict[str, Any]) -> str:
     parts = [
         str(evidence.get("evidence_kind") or ""),
         str(evidence.get("source") or ""),
         str(evidence.get("thread_id") or ""),
         str(evidence.get("legacy_item_id") or ""),
-        " ".join(str(evidence.get("statement") or "").split()).lower(),
+        normalise_statement(evidence.get("statement")),
     ]
     return hashlib.sha256("\x1f".join(parts).encode("utf-8")).hexdigest()[:32]
 
@@ -135,9 +143,42 @@ class ImprovementProposalsPgRepository:
 
     def add_evidence(self, proposal_id: str, evidence: Sequence[dict], *, conn: Connection | None = None) -> int:
         with self._conn(conn) as c:
+            proposal = self.lock(proposal_id, conn=c)
+            if proposal is None or proposal["status"] not in OPEN_STATUSES:
+                raise ValueError("proposal_not_open")
             added = self._insert_evidence(c, proposal_id, evidence)
             self._refresh_support(c, proposal_id)
             return added
+
+    def handled_statements(self, *, source: str, thread_id: str) -> set[str]:
+        evidence, proposals = self._evidence, self._proposals
+        stmt = (
+            sa.select(evidence.c.statement)
+            .join(proposals, proposals.c.id == evidence.c.proposal_id)
+            .where(
+                evidence.c.source == source,
+                evidence.c.thread_id == thread_id,
+                proposals.c.target_kind == TARGET_KIND_MEMORY,
+            )
+        )
+        with self._engine.connect() as conn:
+            return {normalise_statement(row[0]) for row in conn.execute(stmt)}
+
+    def open_proposal_with_statement(self, statement_norm: str) -> str | None:
+        evidence, proposals = self._evidence, self._proposals
+        stmt = (
+            sa.select(evidence.c.proposal_id)
+            .join(proposals, proposals.c.id == evidence.c.proposal_id)
+            .where(
+                _normalised(evidence.c.statement) == statement_norm,
+                proposals.c.target_kind == TARGET_KIND_MEMORY,
+                proposals.c.status.in_(OPEN_STATUSES),
+            )
+            .order_by(proposals.c.created_at, proposals.c.id)
+            .limit(1)
+        )
+        with self._engine.connect() as conn:
+            return conn.execute(stmt).scalar()
 
     def _evidence_rows(self, conn: Connection, proposal_id: str) -> list[dict]:
         rows = conn.execute(
@@ -166,7 +207,7 @@ class ImprovementProposalsPgRepository:
         status: str | None = None,
         domain_ids: Sequence[str] | None = None,
         include_unassigned: bool = True,
-        limit: int = 50,
+        limit: int | None = 50,
     ) -> list[dict]:
         proposals = self._proposals
         stmt = (

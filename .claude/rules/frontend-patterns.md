@@ -4,6 +4,9 @@ paths: ["web/src/**"]
 
 # Frontend patterns
 
+Answered frontend questions live in `.claude/rules/frontend-decisions.md`;
+read it before asking one.
+
 ## Find the archetype first
 
 Every SPA page is one of a closed set of archetypes in `web/src/patterns/`:
@@ -64,7 +67,7 @@ component imported directly into a route.
 
 If a page needs something `web/src/patterns/` does not offer yet — a new
 column type, a new state, a new dialog shape — that element is added to
-`web/src/patterns/` in its own PR, with its own story and its own test, never
+`web/src/patterns/` in its own PR, with its own story, never
 copied into a local, one-off component next to the route. The story is
 enforced by `web/src/patterns/stories-coverage.test.ts` and published at
 <https://agnes-patterns.vercel.app> (`docs/frontend-spa.md` → *Patterns
@@ -78,7 +81,7 @@ Inside `web/src/features/`, a page's parts are built from `@keboola/design`
 components (`Card`, `Button`, `field.SelectField`, `TextInput`, `Textarea`,
 `Table`) — never a native `<select>`, `<input>`, `<button>`, `<table>` or
 `<textarea>`, never a `.css` import, never a new `stylesheets` entry in
-`web/spa-routes.json`. ESLint and `web/src/design-system-baseline.test.ts`
+`web/pages/`. ESLint and `web/src/design-system-baseline.test.ts`
 enforce this; `web/design-system-baseline.json` holds the pages that predate
 the rule and only shrinks.
 

@@ -516,6 +516,8 @@ A group is one object with two sides — an audience, and a bundle of what that 
   - **Who it reaches** — a member count stated as its consequence, avatars, and one search box that both adds someone and answers "is Maria in this group?". **Show all N** expands the full roster with each member's source (`added by admin` / `synced from Google` / `system-managed`) and a Remove button on admin-added rows only.
   - **What it can use** — the grant matrix, by resource type, with a filter matching name, `resource_id`, block, category and description. Backed by `/api/admin/access-overview` + `/api/admin/grants`.
 
+**Waiting shares.** An agent share an owner asked for is not a grant until an admin approves it, so Access shows it separately: a "N waiting" chip on the group row, a "Waiting for approval" section first in the opened group, and the same rows under the agent in the By resource view. **Review →** opens the Requests tab's review panel in a drawer; the drawer closes after a decision and Access updates in place. Requests for deleted agents or for a group that already holds the agent are not listed, and a group whose only entry is a waiting share stays in the list while the Agent kind filter is on. Postgres backend only.
+
 The second lens, **Simulate a person** (`/admin/access?lens=simulate`), walks one person's membership → grant → tier and names what is *not* shared with them.
 
 #### View a page as them (read-only)

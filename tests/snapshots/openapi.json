@@ -2144,6 +2144,62 @@
         "title": "AgentPromptBindingsResponse",
         "type": "object"
       },
+      "AgentReachResponse": {
+        "properties": {
+          "acts_as_owner": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/ReachActor"
+            },
+            "title": "Acts As Owner",
+            "type": "array"
+          },
+          "acts_as_owner_hidden": {
+            "default": 0,
+            "title": "Acts As Owner Hidden",
+            "type": "integer"
+          },
+          "agent_id": {
+            "title": "Agent Id",
+            "type": "string"
+          },
+          "areas": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/ReachArea"
+            },
+            "title": "Areas",
+            "type": "array"
+          },
+          "owner_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner Name"
+          },
+          "unavailable": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unavailable"
+          }
+        },
+        "required": [
+          "agent_id"
+        ],
+        "title": "AgentReachResponse",
+        "type": "object"
+      },
       "AgentRef": {
         "properties": {
           "deleted": {
@@ -4036,6 +4092,12 @@
           "edit": {
             "description": "The caller may change the artifact's settings (Editor or better).",
             "title": "Edit",
+            "type": "boolean"
+          },
+          "public_links": {
+            "default": true,
+            "description": "The instance allows public links; false when artifacts.external_access is deny.",
+            "title": "Public Links",
             "type": "boolean"
           },
           "share": {
@@ -19171,6 +19233,19 @@
         "title": "DelegateRequest",
         "type": "object"
       },
+      "DeletedCount": {
+        "properties": {
+          "deleted": {
+            "title": "Deleted",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "deleted"
+        ],
+        "title": "DeletedCount",
+        "type": "object"
+      },
       "DeliveryTestResult": {
         "description": "A synchronous test delivery \u2014 the receiver's answer, not an API error.\nAn agent watch channel's test answers ``job_id`` / ``run_id`` instead of\n``status_code`` / ``duration_ms``.",
         "properties": {
@@ -20950,6 +21025,14 @@
               "type": "string"
             },
             "title": "Allowed Templates",
+            "type": "array"
+          },
+          "egress_warnings": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Egress Warnings",
             "type": "array"
           },
           "max_turns_ceiling": {
@@ -31399,6 +31482,17 @@
             "title": "Audience",
             "type": "string"
           },
+          "audience_hint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Audience Hint"
+          },
           "conflict_item_ids": {
             "items": {
               "type": "string"
@@ -31566,6 +31660,17 @@
           "audience": {
             "title": "Audience",
             "type": "string"
+          },
+          "audience_hint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Audience Hint"
           },
           "conflict_item_ids": {
             "items": {
@@ -33589,6 +33694,17 @@
             "title": "Created At",
             "type": "string"
           },
+          "frame_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Frame Url"
+          },
           "id": {
             "title": "Id",
             "type": "string"
@@ -33640,6 +33756,11 @@
               }
             ],
             "title": "Resolved At"
+          },
+          "resolved_by_you": {
+            "default": false,
+            "title": "Resolved By You",
+            "type": "boolean"
           },
           "target_id": {
             "anyOf": [
@@ -37803,6 +37924,90 @@
         "title": "RateRequest",
         "type": "object"
       },
+      "ReachActor": {
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "ReachActor",
+        "type": "object"
+      },
+      "ReachArea": {
+        "properties": {
+          "area": {
+            "title": "Area",
+            "type": "string"
+          },
+          "hidden_count": {
+            "default": 0,
+            "title": "Hidden Count",
+            "type": "integer"
+          },
+          "hidden_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hidden Label"
+          },
+          "items": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/ReachItem"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "open_ended": {
+            "title": "Open Ended",
+            "type": "boolean"
+          },
+          "unresolved": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unresolved"
+          }
+        },
+        "required": [
+          "area",
+          "open_ended"
+        ],
+        "title": "ReachArea",
+        "type": "object"
+      },
+      "ReachItem": {
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "type": {
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "name"
+        ],
+        "title": "ReachItem",
+        "type": "object"
+      },
       "ReasonBody": {
         "properties": {
           "reason": {
@@ -38582,7 +38787,7 @@
                 "type": "null"
               }
             ],
-            "description": "Fully-qualified BigQuery path (``project.dataset.table``). Only applies to source_type='bigquery'. When set, overrides the legacy bucket+source_table path construction. Use this to register a table whose BQ dataset name differs from the Agnes ``bucket`` label (issue #343).",
+            "description": "Fully-qualified BigQuery path (``project.dataset.table``). Only applies to source_type='bigquery'. When set, overrides the legacy bucket+source_table path construction. Use this to register a table whose BQ dataset name differs from the Agnes ``bucket`` label.",
             "title": "Bq Fqn"
           },
           "bucket": {
@@ -43806,6 +44011,17 @@
             "title": "Requested By Email",
             "type": "string"
           },
+          "requested_by_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Requested By Name"
+          },
           "requested_group_id": {
             "title": "Requested Group Id",
             "type": "string"
@@ -43878,6 +44094,18 @@
       },
       "ShareStateResponse": {
         "properties": {
+          "audience": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Artifacts only: everyone (every signed-in account) | public_link | null (grants only)",
+            "title": "Audience"
+          },
           "declined": {
             "anyOf": [
               {
@@ -48689,8 +48917,42 @@
         "title": "TriggerWithSecretOut",
         "type": "object"
       },
+      "TurnRecordResponse": {
+        "description": "One tracked turn of a conversation when durable chat turns are on.\n`state` is `queued`, `running`, `stale` (its owner stopped renewing),\n`quiescing` (its sandbox is being stopped before input is accepted) or the\nturn's outcome (`completed`, `failed`, `interrupted`, `not_answered`);\n`exec_state` and `evidence` are the execution lifecycle and completion\nproof that the outcome is separate from.",
+        "properties": {
+          "evidence": {
+            "title": "Evidence",
+            "type": "string"
+          },
+          "exec_state": {
+            "title": "Exec State",
+            "type": "string"
+          },
+          "seq": {
+            "title": "Seq",
+            "type": "integer"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          },
+          "turn_id": {
+            "title": "Turn Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "turn_id",
+          "seq",
+          "state",
+          "exec_state",
+          "evidence"
+        ],
+        "title": "TurnRecordResponse",
+        "type": "object"
+      },
       "TurnStatusResponse": {
-        "description": "Best-effort answer to \"is an answer still being written for this\nconversation\": `running` (the owning gateway or a fresh busy snapshot says\nso), `possibly_running` (an unanswered question inside the staleness\nwindow), `uncertain` (the evidence expired without a completion proof) or\n`idle`. `last_assistant_message_id` is the newest persisted answer, for\nreconciling a rendered transcript.",
+        "description": "Best-effort answer to \"is an answer still being written for this\nconversation\": `running` (the owning gateway or a fresh busy snapshot says\nso), `possibly_running` (an unanswered question inside the staleness\nwindow), `uncertain` (the evidence expired without a completion proof) or\n`idle`. `last_assistant_message_id` is the newest persisted answer, for\nreconciling a rendered transcript. `turns` lists every pending turn plus\nthe ones asked for with `turn_ids`, whatever their state, and is empty\nunless durable chat turns are on.",
         "properties": {
           "last_assistant_message_id": {
             "anyOf": [
@@ -48712,6 +48974,13 @@
             ],
             "title": "State",
             "type": "string"
+          },
+          "turns": {
+            "items": {
+              "$ref": "#/components/schemas/TurnRecordResponse"
+            },
+            "title": "Turns",
+            "type": "array"
           }
         },
         "required": [
@@ -80377,7 +80646,7 @@
     },
     "/api/admin/sharepoint/connections/{connection_id}/extraction/status": {
       "get": {
-        "description": "A1 \u2014 the source card's live crawl cell and `Run` row.\n\n``running`` is the newest un-finalized run WITH its liveness derived\n(see :func:`_derived_outcome`); ``last_completed`` is the newest run\nthat actually ended. Both may be null, and null is rendered as \"never\nrun\", never as zeros.\n\n``as_of`` is this response's own read time \u2014 distinct from each run's\n``checkpoint_at``, which is when its numbers were last true. The card\nprints the run's, not this one, wherever it shows a counter.\n\n``next_run_at`` (D.16) is when this connection's own crawl cadence\n(``config.extraction.crawl.schedule`` \u2014 off / follow-the-instance-\ncadence / its own interval) next fires the scheduled sweep, best-effort\nand DISPLAY ONLY (:func:`_crawl_schedule_next_run_at`) \u2014 ``None`` when\nthis connection is ``off`` or the instance-wide sweep has no cadence\nconfigured at all.\n\n``facts_job`` is the queued/running standalone facts pass for this\nconnection (:func:`_facts_job_in_flight`) or ``null`` \u2014 a job, never a\nrun: it is what lets the card say \"a facts pass is running\" and lock\nits own \"Extract facts now\" button while one is, since that pass never\nappears in ``running``/``last_completed``.\n\n``last_failed`` is the newest run whose OWNING JOB the worker itself\nmarked ``failed`` (``app/worker/runtime.py``'s\n``_finalize_extraction_run_for_job`` \u2014 2026-09 incident: an\nattempts-exhausted `corpus-extraction` job must still be visible here,\neven though :meth:`ExtractionRunsPgRepository.last_completed` itself\ndeliberately excludes a ``failed`` row). Only populated when nothing is\ncurrently ``running`` AND it postdates ``last_completed`` \u2014 an old\nfailure from long before the run that actually finished last must\nnever eclipse it.\n\n``failed_items_count``/``empty_items_count`` are the SIZE of this\nconnection's persisted ``failed_items``/``empty_items`` backlogs\n(``connectors.sharepoint.crawler.load_state``), read with\n:func:`_crawl_backlog_counts` \u2014 a cheap count (``jsonb_object_keys`` on\nthe legacy blob plus a row count on the per-file table, migration\n``0110_sharepoint_crawl_items``), never a decode of either's\n(potentially huge) payload on this polled-every-few-seconds path. They\nare what the source card's \"Retry failed (N)\"/\"Retry empty (N)\"\nbuttons show as ``N``, and are ``0`` (never ``null``) for a connection\nthat has never crawled \u2014 an honest \"nothing to retry\", not a missing\nsignal.\n``skipped_unsupported_count`` is NOT a persisted backlog (no retry\nmechanism replays it \u2014 see ``CrawlStats.skipped_unsupported``'s\ndocstring), so it is read off whichever of ``running``/``last_failed``/\n``last_completed`` above is most recent, in that order, and is ``null``\nwhen none of the three exist.\n\n``files_per_min`` is :func:`_files_per_min` over ``running`` (``null``\nwhen nothing is running or the rate is not yet computable) \u2014 the source\ncard's live line (source-card redesign \u00a72.1) reads this rather than\ndividing absolute counters itself, the same windowed-rate computation\nthe fleet view's own ``files_per_min`` column already uses.\n\n``crawl_job`` is the queued/running ``corpus-extraction`` job for this\nconnection (:func:`_crawl_job_in_flight`) or ``null`` \u2014 mirrors\n``facts_job`` above, for the crawl trigger's own job kind. Fills the\nwindow between a trigger enqueueing a job and a worker claiming it and\nopening the first ``extraction_runs`` row, where ``running`` is still\n``null`` but the connection is not truly idle \u2014 the state chip's\n``Queued`` rung.",
+        "description": "A1 \u2014 the source card's live crawl cell and `Run` row.\n\n``running`` is the newest un-finalized run WITH its liveness derived\n(see :func:`_derived_outcome`); ``last_completed`` is the newest run\nthat actually ended. Both may be null, and null is rendered as \"never\nrun\", never as zeros.\n\n``as_of`` is this response's own read time \u2014 distinct from each run's\n``checkpoint_at``, which is when its numbers were last true. The card\nprints the run's, not this one, wherever it shows a counter.\n\n``next_run_at`` (D.16) is when this connection's own crawl cadence\n(``config.extraction.crawl.schedule`` \u2014 off / follow-the-instance-\ncadence / its own interval) next fires the scheduled sweep, best-effort\nand DISPLAY ONLY (:func:`_crawl_schedule_next_run_at`) \u2014 ``None`` when\nthis connection is ``off`` or the instance-wide sweep has no cadence\nconfigured at all.\n\n``facts_job`` is the queued/running standalone facts pass for this\nconnection (:func:`_facts_job_in_flight`) or ``null`` \u2014 a job, never a\nrun: it is what lets the card say \"a facts pass is running\" and lock\nits own \"Extract facts now\" button while one is, since that pass never\nappears in ``running``/``last_completed``.\n\n``last_failed`` is the newest run whose OWNING JOB the worker itself\nmarked ``failed`` (``app/worker/runtime.py``'s\n``_finalize_extraction_run_for_job`` \u2014 2026-09 incident: an\nattempts-exhausted `corpus-extraction` job must still be visible here,\neven though :meth:`ExtractionRunsPgRepository.last_completed` itself\ndeliberately excludes a ``failed`` row). Only populated when nothing is\ncurrently ``running`` AND it postdates ``last_completed`` \u2014 an old\nfailure from long before the run that actually finished last must\nnever eclipse it.\n\n``failed_items_count``/``empty_items_count`` are the SIZE of this\nconnection's persisted ``failed_items``/``empty_items`` backlogs\n(``connectors.sharepoint.crawler.load_state``), read with\n:func:`_crawl_backlog_counts` \u2014 a cheap count (``jsonb_object_keys`` on\nthe legacy blob plus a row count on the per-file table, migration\n``0110_sharepoint_crawl_items``), never a decode of either's\n(potentially huge) payload on this polled-every-few-seconds path. They\nare what the source card's \"Retry failed (N)\"/\"Retry empty (N)\"\nbuttons show as ``N``, and are ``0`` (never ``null``) for a connection\nthat has never crawled \u2014 an honest \"nothing to retry\", not a missing\nsignal.\n``skipped_unsupported_count`` is NOT a persisted backlog (no retry\nmechanism replays it \u2014 see ``CrawlStats.skipped_unsupported``'s\ndocstring), so it is read off whichever of ``running``/``last_failed``/\n``last_completed`` above is most recent, in that order, and is ``null``\nwhen none of the three exist.\n\n``files_per_min`` is :func:`_files_per_min` over ``running`` (``null``\nwhen nothing is running or the rate is not yet computable) \u2014 the source\ncard's live line (source-card redesign \u00a72.1) reads this rather than\ndividing absolute counters itself, the same windowed-rate computation\nthe fleet view's own ``files_per_min`` column already uses.\n\n``crawl_job`` is the queued/running ``corpus-extraction`` job for this\nconnection (:func:`_crawl_job_in_flight`) or ``null`` \u2014 mirrors\n``facts_job`` above, for the crawl trigger's own job kind. Fills the\nwindow between a trigger enqueueing a job and a worker claiming it and\nopening the first ``extraction_runs`` row, where ``running`` is still\n``null`` but the connection is not truly idle \u2014 the state chip's\n``Queued`` rung.\n\n``indexed_documents`` (:func:`_indexed_documents`) is the connection-wide\n``indexed`` file count, and each run carries ``trigger``\n(:func:`_run_trigger`) \u2014 the source card labels the Run row as the\nLATEST run and its kind, so a one-file retry never reads as the whole\nconnection's state.",
         "operationId": "extraction_status_api_admin_sharepoint_connections__connection_id__extraction_status_get",
         "parameters": [
           {
@@ -96394,7 +96663,7 @@
     },
     "/api/chat/sessions/{chat_id}/status": {
       "get": {
-        "description": "Best-effort \"is an answer still running\" for one conversation, polled\nby a page that has no live socket (a reload mid-answer). Read-only; the\nowner or a live co-drive participant only, anyone else a uniform 404.",
+        "description": "Best-effort \"is an answer still running\" for one conversation, polled\nby a page that has no live socket (a reload mid-answer). Read-only; the\nowner or a live co-drive participant only, anyone else a uniform 404.\n`turn_ids` (comma separated, at most 20) asks for those tracked turns\nwhatever their state, so a page learns how a turn it showed ended.",
         "operationId": "get_turn_status_api_chat_sessions__chat_id__status_get",
         "parameters": [
           {
@@ -96404,6 +96673,23 @@
             "schema": {
               "title": "Chat Id",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "turn_ids",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 1024,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Turn Ids"
             }
           },
           {
@@ -96469,6 +96755,23 @@
             "schema": {
               "title": "Chat Id",
               "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Turn-Ids",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 1024,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Turn-Ids"
             }
           },
           {
@@ -113065,8 +113368,85 @@
       }
     },
     "/api/notifications": {
+      "delete": {
+        "description": "Delete every update you have already read. Work that waits on you and unread updates are kept.",
+        "operationId": "delete_read_updates_api_notifications_delete",
+        "parameters": [
+          {
+            "description": "Only updates can be deleted in bulk",
+            "in": "query",
+            "name": "section",
+            "required": true,
+            "schema": {
+              "const": "updates",
+              "description": "Only updates can be deleted in bulk",
+              "title": "Section",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Must be true: only read updates are deleted",
+            "in": "query",
+            "name": "read",
+            "required": true,
+            "schema": {
+              "description": "Must be true: only read updates are deleted",
+              "title": "Read",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeletedCount"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Read Updates",
+        "tags": [
+          "notifications"
+        ]
+      },
       "get": {
-        "description": "Your notification inbox, most recent activity first.\n\nOnly your own items. Page with ``before=<next_cursor>``; ``next_cursor``\nis null on the last page. Each item says why you got it (``reason``)\nand, when there is one, where to act (``url``). ``resolved_at`` is set\nonce the work behind the item was handled, by you or someone else; a\nhandled item no longer counts as unread, ``unread=true`` leaves it out,\nand it sorts by when it was handled.\n``needs_you`` is true while the item asks you to do something that is not\ndone yet; reading it does not change that, only handling the work does.",
+        "description": "Your notification inbox, most recent activity first.\n\nOnly your own items. Page with ``before=<next_cursor>``; ``next_cursor``\nis null on the last page. Each item says why you got it (``reason``)\nand, when there is one, where to act (``url``). ``resolved_at`` is set\nonce the work behind the item was handled, by you or someone else\n(``resolution`` then reads \"... by you\" and ``resolved_by_you`` is true\nwhen it was you); a\nhandled item no longer counts as unread, ``unread=true`` leaves it out,\nand it sorts by when it was handled.\n``needs_you`` is true while the item asks you to do something that is not\ndone yet; reading it does not change that, only handling the work does.",
         "operationId": "list_notifications_api_notifications_get",
         "parameters": [
           {
@@ -113262,9 +113642,58 @@
         ]
       }
     },
+    "/api/notifications/seen": {
+      "post": {
+        "description": "Record that you have just looked at your Inbox.\n\nOnly the \"new\" badge on the bell moves: items stay unread and keep\nwaiting on you. An item that comes back after being handled counts as\nnew again.",
+        "operationId": "mark_inbox_seen_api_notifications_seen_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Mark Inbox Seen",
+        "tags": [
+          "notifications"
+        ]
+      }
+    },
     "/api/notifications/unread-count": {
       "get": {
-        "description": "What the bell shows.\n\n``count`` is every unread, unhandled notification. ``needs_you`` is how\nmany items still wait on you, read or not, and ``needs_you_new`` how many\nof those changed since you last looked. ``updates_unread`` counts unread\nitems that ask nothing of you.",
+        "description": "What the bell shows.\n\n``count`` is every unread, unhandled notification. ``needs_you`` is how\nmany items still wait on you, read or not, and ``needs_you_new`` how many\nof those arrived or came back since you last called ``POST /seen``. ``updates_unread`` counts unread\nitems that ask nothing of you.",
         "operationId": "unread_count_api_notifications_unread_count_get",
         "parameters": [
           {
@@ -113313,6 +113742,64 @@
           }
         },
         "summary": "Unread Count",
+        "tags": [
+          "notifications"
+        ]
+      }
+    },
+    "/api/notifications/{notification_id}": {
+      "delete": {
+        "description": "Delete one of your notifications.\n\nWork that still waits on you cannot be deleted: it answers ``409`` until\nthe work is handled, after which the item is an update like any other.",
+        "operationId": "delete_notification_api_notifications__notification_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "notification_id",
+            "required": true,
+            "schema": {
+              "title": "Notification Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Notification",
         "tags": [
           "notifications"
         ]
@@ -113378,6 +113865,71 @@
           }
         },
         "summary": "Mark Read",
+        "tags": [
+          "notifications"
+        ]
+      }
+    },
+    "/api/notifications/{notification_id}/unread": {
+      "post": {
+        "description": "Mark one of your notifications as unread again. Repeating it changes nothing.",
+        "operationId": "mark_unread_api_notifications__notification_id__unread_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "notification_id",
+            "required": true,
+            "schema": {
+              "title": "Notification Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MarkedRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Mark Unread",
         "tags": [
           "notifications"
         ]
@@ -114882,7 +115434,7 @@
     },
     "/api/semantic-models/{slug}/overview": {
       "get": {
-        "description": "One semantic model's browse view, the same computation the Jinja route renders, as JSON.\n\n``tab`` selects which object list ``q`` narrows (case-insensitive substring); counts\nalways cover the whole model. ``model_id`` pins the row when a slug resolves to several.",
+        "description": "One semantic model's browse view as JSON.\n\n``tab`` selects which object list ``q`` narrows (case-insensitive substring); counts\nalways cover the whole model. ``model_id`` pins the row when a slug resolves to several.",
         "operationId": "get_semantic_model_overview_api_semantic_models__slug__overview_get",
         "parameters": [
           {
@@ -122473,6 +123025,71 @@
         ]
       }
     },
+    "/api/v1/agents/{agent_id}/reach": {
+      "get": {
+        "description": "What this agent can reach, as the caller sees it: named items the caller\ncould see themselves, a count (never names) for the rest, and the\nconnections that run with the owner's login. Owner, grantee or admin;\nanyone else gets the same 404 as every other agent read.",
+        "operationId": "get_agent_reach_api_v1_agents__agent_id__reach_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "title": "Agent Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentReachResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Agent Reach",
+        "tags": [
+          "agents"
+        ]
+      }
+    },
     "/api/v1/agents/{agent_id}/scope": {
       "put": {
         "operationId": "set_agent_scope_api_v1_agents__agent_id__scope_put",
@@ -123263,7 +123880,7 @@
     },
     "/api/v1/agents/{slug}/runs/{run_id}/acknowledge": {
       "post": {
-        "description": "Mark that a human has seen this run's question or failure.\n\nDoes NOT change `status`: acknowledging is about the reader, not about\nrewriting what the run did, so a failed run stays failed and simply\nstops asking. Idempotent \u2014 a second call is not a second event.",
+        "description": "Mark that a human has seen this run's question or failure.\n\nDoes NOT change `status`: acknowledging is about the reader, not about\nrewriting what the run did, so a failed run stays failed and simply\nstops asking. Idempotent \u2014 a second call is not a second event.\n\nOwner only: the owner's session or PAT, or this agent's own agent PAT. A\nrun asks its owner, so only its owner may say it has been seen; a grantee\nwho may RUN a shared agent, admin included, may not silence the owner's\nnotice. One they started themselves is `403 agent_run_acknowledge_owner_only`;\nanyone else's run is a `404 run_not_found`.",
         "operationId": "acknowledge_agent_run_api_v1_agents__slug__runs__run_id__acknowledge_post",
         "parameters": [
           {
@@ -134644,7 +135261,7 @@
     },
     "/documentation/api": {
       "get": {
-        "description": "Render docs/api-reference.md as a logged-in HTML page.\n\nSame pattern and rationale as /marketplace/format-guide above: the\nMarkdown source lives in docs/ so it's readable on the GitHub mirror;\nthe web rendering is the in-product entry point (Admin menu \u2192\nDocumentation). Auth is ``get_current_user`` only \u2014 the audience is\n\"anyone scripting against the API\", which is broader than admins.\nFreshness is enforced by tests/test_api_docs_coverage.py, which fails\nCI when a public /api/* route is missing from the document.",
+        "description": "Render docs/api-reference.md as a logged-in HTML page.\n\nThe Markdown source lives in docs/ so it's readable on the GitHub mirror;\nthe web rendering is the in-product entry point (Admin menu \u2192\nDocumentation). Auth is ``get_current_user`` only \u2014 the audience is\n\"anyone scripting against the API\", which is broader than admins.\nFreshness is enforced by tests/test_api_docs_coverage.py, which fails\nCI when a public /api/* route is missing from the document.",
         "operationId": "documentation_api_documentation_api_get",
         "parameters": [
           {
@@ -136275,56 +136892,6 @@
         ]
       }
     },
-    "/marketplace/format-guide": {
-      "get": {
-        "description": "Render docs/curated-marketplace-format.md as a logged-in HTML page.\n\nThe Markdown source is the canonical reference for upstream curators \u2014\nliving it next to docs/ in the repo means it's also discoverable on the\npublic GitHub mirror, so an external maintainer can read it without\nneeding an Agnes account. The web rendering exists for the in-product\nflow (link from /admin/marketplaces) and uses Python's ``markdown``\nlibrary with the standard extensions for fenced code + tables.\n\nAuth: ``Depends(get_current_user)`` only \u2014 no admin requirement. The\naudience is \"anyone authoring or reviewing a curated marketplace,\"\nwhich is broader than admins and could include non-admin curators.",
-        "operationId": "marketplace_format_guide_marketplace_format_guide_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Marketplace Format Guide",
-        "tags": [
-          "web"
-        ]
-      }
-    },
     "/marketplace/info": {
       "get": {
         "operationId": "marketplace_info_marketplace_info_get",
@@ -136864,6 +137431,56 @@
         ]
       }
     },
+    "/notifications": {
+      "get": {
+        "description": "Redirect the Notifications page's old address to the Inbox, keeping its query.",
+        "operationId": "notifications_redirect_notifications_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Notifications Redirect",
+        "tags": [
+          "web"
+        ]
+      }
+    },
     "/privacy": {
       "get": {
         "description": "What this instance does with data \u2014 deliberately UNAUTHENTICATED.\n\nEvery connector directory asks for a privacy policy URL and fetches it\nwithout credentials; an unreachable one is an automatic rejection. The\nsame content already existed as ``/how-it-works#privacy``, but that route\nrequires a signed-in session, so handing out that anchor produced a\nlogin redirect rather than a policy.\n\nTwo shapes, one URL. When the operator has published their own policy\n(``instance.privacy_policy_url``) this redirects there, because on a\nself-hosted deployment *they* are the data controller and their document\nis the authoritative one. Otherwise it renders the built-in page, which\nstates that plainly and describes only what the software itself does \u2014\nthe honest limit of what a vendor can say about someone else's instance.\n\nNo auth, no DB read: it must answer for a reviewer, a crawler, and a\nlogged-out user on an instance whose database is down.",
@@ -137105,95 +137722,6 @@
           }
         },
         "summary": "Semantic Model Builder Page",
-        "tags": [
-          "web"
-        ]
-      }
-    },
-    "/semantic-layer/{slug}": {
-      "get": {
-        "description": "Level 2 \u2014 one model, one tab per object type (datasets default).\n\n``q`` is the cross-link prefilter carried from another tab (a metric\nrow links to its constraints with ``?tab=constraints&q=<metric name>``,\na dataset row links to its metrics with ``?tab=metrics&q=<dataset\nname>``) \u2014 a plain case-insensitive substring match scoped to whichever\ntab is active, not a new search endpoint.",
-        "operationId": "semantic_layer_detail_semantic_layer__slug__get",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "slug",
-            "required": true,
-            "schema": {
-              "title": "Slug",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "tab",
-            "required": false,
-            "schema": {
-              "default": "datasets",
-              "title": "Tab",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "q",
-            "required": false,
-            "schema": {
-              "default": "",
-              "title": "Q",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "model_id",
-            "required": false,
-            "schema": {
-              "default": "",
-              "title": "Model Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Semantic Layer Detail",
         "tags": [
           "web"
         ]

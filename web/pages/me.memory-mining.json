@@ -1,0 +1,20 @@
+{
+  "path": "/me/memory-mining",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "legacy": false,
+    "title": "Memory mining",
+    "chrome": "app",
+    "admin": false,
+    "stylesheets": [
+      "css/section_card.css"
+    ]
+  },
+  "gate": {
+    "maxDiffRatio": 0.001,
+    "masks": []
+  }
+}

@@ -246,13 +246,26 @@ def test_resolve_marks_the_event_handled_through_the_repo(monkeypatch):
     resolved: list[tuple] = []
 
     class _Resolving:
-        def resolve(self, event_key, resolution):
-            resolved.append((event_key, resolution))
+        def resolve(self, event_key, resolution, by_user_id=None):
+            resolved.append((event_key, resolution, by_user_id))
             return 1
 
     monkeypatch.setattr("src.repositories.notifications_inbox_repo", lambda: _Resolving())
     notif.resolve_notifications("access_request:r1:created", "Approved by Petr")
-    assert resolved == [("access_request:r1:created", "Approved by Petr")]
+    assert resolved == [("access_request:r1:created", "Approved by Petr", None)]
+
+
+def test_resolve_passes_who_handled_it_to_the_repo(monkeypatch):
+    resolved: list[tuple] = []
+
+    class _Resolving:
+        def resolve(self, event_key, resolution, by_user_id=None):
+            resolved.append((event_key, resolution, by_user_id))
+            return 1
+
+    monkeypatch.setattr("src.repositories.notifications_inbox_repo", lambda: _Resolving())
+    notif.resolve_notifications("access_request:r1:created", "Approved by Petr", by_user_id="u9")
+    assert resolved == [("access_request:r1:created", "Approved by Petr", "u9")]
 
 
 def test_resolve_on_the_duckdb_backend_does_nothing_quietly(monkeypatch):
@@ -288,3 +301,10 @@ def test_reopen_updates_in_place_and_brings_back_only_handled_work(monkeypatch):
     monkeypatch.setattr("src.repositories.notifications_inbox_repo", lambda: _Rolling())
     notif.record_in_inbox("u1", _ENVELOPE, reopen=True)
     assert len(calls) == 1 and calls[0]["user_id"] == "u1" and calls[0]["rearm"] is False
+
+
+def test_a_repeat_event_key_is_not_published_live_again(wired, monkeypatch):
+    repo, coord = wired
+    monkeypatch.setattr(repo, "add", lambda **kw: False)  # inbox already holds this event_key
+    notif.publish_notification("u1", dict(_ENVELOPE))
+    assert coord.published == []

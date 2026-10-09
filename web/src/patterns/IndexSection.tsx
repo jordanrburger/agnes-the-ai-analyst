@@ -6,6 +6,8 @@ import { IndexBody, type IndexBodyProps, type IndexGroup } from './IndexBody'
 import type { IndexSearch, QueryLike } from './IndexPage'
 import type { ViewState } from './StateView'
 
+export type ServerSearch = Omit<IndexSearch<unknown>, 'matches'>
+
 export interface IndexSectionProps<T> {
   /** Extra class on the section, for page CSS keyed on the legacy wrapper
       (e.g. `adp-section`). */
@@ -16,7 +18,8 @@ export interface IndexSectionProps<T> {
   /** Links or buttons in the section head (`.apg-sechead__end`). */
   actions?: ReactNode
   query: QueryLike<T[]>
-  search?: IndexSearch<T>
+  search?: IndexSearch<T> | ServerSearch
+  filter?: { control: ReactNode; active: boolean }
   facets?: {
     label: string
     list: Facet<T>[]
@@ -24,7 +27,7 @@ export interface IndexSectionProps<T> {
     onChange: (s: FacetSelection) => void
   }
   /** Filtered-count readout at the toolbar's end; `countText` from facets.ts. */
-  count?: { noun: string }
+  count?: { noun: string } | { text: ReactNode }
   /** Toolbar group aria-label, e.g. "Search and filter data packages". */
   toolbarLabel?: string
   /** Replaces the whole toolbar + body when the query returned no rows. */
@@ -41,10 +44,15 @@ export interface IndexSectionProps<T> {
   }
 }
 
-function sectionState<T>(query: QueryLike<T[]>, rows: T[], narrowed: boolean): ViewState | 'ready' {
+function sectionState<T>(
+  query: QueryLike<T[]>,
+  rows: T[],
+  narrowed: boolean,
+  narrowedOnServer: boolean,
+): ViewState | 'ready' {
   if (query.isPending) return 'loading'
   if (query.isError) return 'failed'
-  if ((query.data ?? []).length === 0) return 'empty'
+  if ((query.data ?? []).length === 0 && !narrowedOnServer) return 'empty'
   if (narrowed && rows.length === 0) return 'nothing_found'
   return 'ready'
 }
@@ -61,6 +69,7 @@ export function IndexSection<T>({
   actions,
   query,
   search,
+  filter,
   facets,
   count,
   toolbarLabel,
@@ -72,10 +81,14 @@ export function IndexSection<T>({
   const menu = useFacetMenu()
   const all = query.data ?? []
   const term = search?.value.trim() ?? ''
-  const searched = search && term !== '' ? all.filter((r) => search.matches(r, term)) : all
+  const searched =
+    search && 'matches' in search && term !== '' ? all.filter((r) => search.matches(r, term)) : all
   const rows = facets ? applyFacets(searched, facets.list, facets.selection) : searched
-  const narrowed = term !== '' || (facets ? appliedCount(facets.selection) > 0 : false)
-  const state = sectionState(query, rows, narrowed)
+  const narrowed =
+    term !== '' || filter?.active === true || (facets ? appliedCount(facets.selection) > 0 : false)
+  const narrowedOnServer =
+    filter?.active === true || (search !== undefined && !('matches' in search) && term !== '')
+  const state = sectionState(query, rows, narrowed, narrowedOnServer)
   const showEmpty = state === 'empty' && empty !== undefined
   const showToolbar = state === 'ready' || state === 'nothing_found'
   const belowTable = state === 'nothing_found' && nothingFound !== undefined
@@ -109,6 +122,7 @@ export function IndexSection<T>({
                     />
                   </div>
                 )}
+                {filter?.control}
                 {facets && (
                   <FacetFilter
                     label={facets.label}
@@ -123,7 +137,9 @@ export function IndexSection<T>({
                 {count && (
                   <span className="fbar__end">
                     <span className="fbar__count" role="status" aria-live="polite">
-                      {countText(rows.length, all.length, count.noun)}
+                      {'text' in count
+                        ? count.text
+                        : countText(rows.length, all.length, count.noun)}
                     </span>
                   </span>
                 )}

@@ -1699,6 +1699,13 @@ async def lifespan(app):
         except Exception as e:
             logger.warning("Could not seed memory-curator agent profile: %s", e)
 
+        try:
+            from app.services.memory_improvement_profile import ensure_memory_improvement_agent_profile
+
+            ensure_memory_improvement_agent_profile()
+        except Exception as e:
+            logger.warning("Could not seed memory-improvement agent profile: %s", e)
+
         # The DuckDB half of migration 0098 — "everyone" becoming a scope on
         # the grant instead of a group, and `marketplace_plugins.is_system`
         # becoming an ordinary required grant. Alembic runs on Postgres only
@@ -4037,6 +4044,24 @@ def create_app() -> FastAPI:
         return JSONResponse(
             status_code=503,
             content={"detail": str(exc), "error": "chat_shutting_down"},
+            headers={"Retry-After": "5"},
+        )
+
+    from app.chat.durable_turns import ChatOwnedElsewhere, ChatTurnQuiescing
+
+    @app.exception_handler(ChatTurnQuiescing)
+    async def _chat_turn_quiescing_handler(request, exc: ChatTurnQuiescing):
+        return JSONResponse(
+            status_code=503,
+            content={"detail": "the interrupted answer is still being finished", "error": "chat_turn_quiescing"},
+            headers={"Retry-After": "3"},
+        )
+
+    @app.exception_handler(ChatOwnedElsewhere)
+    async def _chat_owned_elsewhere_handler(request, exc: ChatOwnedElsewhere):
+        return JSONResponse(
+            status_code=503,
+            content={"detail": "another server is running this conversation", "error": "chat_owned_elsewhere"},
             headers={"Retry-After": "5"},
         )
 

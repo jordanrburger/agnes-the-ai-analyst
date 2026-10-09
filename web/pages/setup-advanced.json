@@ -1,0 +1,17 @@
+{
+  "path": "/setup-advanced",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "legacy": false,
+    "title": "Advanced setup",
+    "chrome": "app",
+    "admin": false
+  },
+  "gate": {
+    "maxDiffRatio": 0.001,
+    "masks": []
+  }
+}

@@ -291,6 +291,10 @@ function MadeByCell({ row, me }: { row: ArtifactRowData; me: string | null }) {
   )
 }
 
+export function publicLinksOn(row: Pick<ArtifactRowData, 'capabilities'>): boolean {
+  return row.capabilities?.public_links !== false
+}
+
 export const ACCESS_ICON = {
   only_owner: Lock,
   selected: Users,
@@ -306,12 +310,19 @@ const ACCESS_SHORT = {
 } as const
 
 export function accessHint(row: ArtifactRowData, me: string | null): string {
-  if (row.access_label === 'only_owner')
+  const hint = grantHint(row, me)
+  return row.visibility === 'public' && !publicLinksOn(row)
+    ? `Public links are turned off on this instance. ${hint}`
+    : hint
+}
+
+function grantHint(row: ArtifactRowData, me: string | null): string {
+  const label = row.access_label
+  if (label === 'only_owner')
     return isMine(row, me) ? 'Only you can open it' : 'Only the owner can open it'
-  if (row.access_label === 'selected')
-    return 'Only the people and groups it is shared with can open it'
-  if (row.access_label === 'everyone') return 'Everyone signed in can open it'
-  if (row.access_label === 'public') return 'Anyone with the link can open it'
+  if (label === 'selected') return 'Only the people and groups it is shared with can open it'
+  if (label === 'everyone') return 'Everyone signed in can open it'
+  if (label === 'public') return 'Anyone with the link can open it'
   return 'Who can open it is not known'
 }
 
@@ -321,9 +332,10 @@ export function accessShort(row: Pick<ArtifactRowData, 'access_label'>): string 
 
 function AccessCell({ row, me }: { row: ArtifactRowData; me: string | null }) {
   const label = accessHint(row, me)
-  const Icon = row.access_label ? ACCESS_ICON[row.access_label] : undefined
+  const effective = row.access_label
+  const Icon = effective ? ACCESS_ICON[effective] : undefined
   const short = accessShort(row) ?? '—'
-  const isPublic = row.access_label === 'public'
+  const isPublic = effective === 'public'
   return (
     <Tooltip tooltip={label} triggerAsChild>
       <span

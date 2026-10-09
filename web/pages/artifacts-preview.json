@@ -1,0 +1,19 @@
+{
+  "path": "/artifacts-preview",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Artifacts (new)",
+    "chrome": "app",
+    "guard": "artifacts_list_preview",
+    "admin": false,
+    "legacy": false
+  },
+  "gate": {
+    "maxDiffRatio": 0.001,
+    "masks": [],
+    "skip": "Behind the artifacts_list_preview switch, which also needs artifacts enabled and the Postgres app-state backend; the DuckDB-backed gate server cannot satisfy either (see /artifacts above), so the route 302s to `/`. Unblocked together with /artifacts by a gate server on Postgres with a reader host and an object-store bucket."
+  }
+}

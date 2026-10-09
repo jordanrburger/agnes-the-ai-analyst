@@ -221,3 +221,6 @@ tests/e2e/_videos/
 !src/_builtin_marketplace/plugins/data-app-builder/skills/agnes-data-apps-extras/scaffolds/nodejs-dashboard/server/
 
 web/storybook-static/
+
+.bench-data/
+.bench-runs/

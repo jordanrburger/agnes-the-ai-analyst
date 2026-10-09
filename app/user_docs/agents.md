@@ -175,7 +175,7 @@ prints the same list. Every tool is one of:
 - **available** — the agent can use it for you;
 - **limited** — it is offered but a call may be refused, for example because
   you have not connected your own account to that service, or because the tool
-  changes data and, on an unattended run, has not been approved in advance;
+  needs approval and, on an unattended run, has not been approved in advance;
 - **unavailable** — the agent does not get it, with the reason.
 
 Each tool that is not available carries a short reason and what to do about
@@ -183,8 +183,8 @@ it. Tools you cannot be told about (a service you have no access to) are only
 counted: "N more tools are unavailable; the agent's owner can say why". A
 message that says the tools could not be checked means the check itself did
 not run, which is not the same as having no tools. The check covers
-passthrough tools only, and on instances whose chat engine is not checked yet
-the page says "not checked" instead of a list.
+passthrough tools only. Where the check does not apply to the chat engine an
+instance runs, the page says "not checked" instead of a list.
 
 An Admin can look at the same list for a named person with
 `agnes admin mcp effective-tools <agent id> --user <email>`. It only reads: it
@@ -193,12 +193,31 @@ trail.
 
 ## Sharing an agent
 
-An agent shared with one of your groups appears in your own list at
-[Agents](/agents), marked with its owner. You can chat with it, but only the
-owner can change or delete it. Its **Chat** button opens [Chat](/chat) with
+An agent shared with one of your groups appears on [Agents](/agents) under
+**Shared with you**, apart from the agents you built. Each card names its
+owner and how it reached you (`Dana Novak · via Sales Ops`, or `shared with
+everyone`). You can chat with it, but only the owner can change or delete it,
+or dismiss its runs that are asking for attention, so a shared card has no
+menu. A draft someone else is still working on shows as
+**Draft · may still change**. Its **Chat** button opens [Chat](/chat) with
 the agent's name at the top. If the share was removed or the agent was
 deleted, Chat says "Agent unavailable or you lack access." and stays on your
 usual chat.
+
+Open a shared agent to see its **About** page. It is read-only and tells you:
+
+- **What it does**, and how it opens a conversation.
+- **What it answers with**: the data, skills, connections and memory it is
+  limited to, under its owner's access. Anything you cannot see yourself is
+  counted ("1 collection you can't see"), never named.
+- **Where it acts as the owner**: a connection that runs under the owner's
+  login says so, because what you change there is changed under their account.
+- **Which tools are not available to you**, and why.
+- **How it's instructed**, collapsed, in the owner's own words.
+
+**Preview** on that page runs the saved agent, and **Chat** starts a
+conversation. If the owner's account is deactivated the page warns that the
+agent may stop answering; ask an admin who should look after it.
 
 To share one of your agents, open **Share** from the card's **⋮** menu, from
 the sharing status on the card, or from the builder header. Tick the groups
@@ -254,11 +273,14 @@ named. If the check itself fails, every one of those places says so; that is
 never the same as "everything is available".
 
 On an unattended run (the API, a schedule or a trigger) nobody can approve a
-tool that changes data, so such a tool shows as **limited** until the agent's
-owner has approved it in advance. On a chat, whether someone can approve it
-depends on who is connected when the tool is called, so no approval state is
-shown. Instances that run agents on the Docker engine do not get this check
-yet; they keep the earlier warning for people who do not own the agent.
+tool that needs approval, so such a tool shows as **limited** until the agent's
+owner has approved it in advance. Which tools need approval depends on the
+engine the instance runs agents on: on the default engine, a tool that changes
+data; on the Docker engine, every connected-service tool, including read-only
+ones. On a chat, whether someone can approve it depends on who is connected
+when the tool is called, so no approval state is shown. The Docker engine gets
+the same check as the default one, and the list matches the tools the agent
+really starts with.
 
 **Runs of a shared agent.** Everyone who may use a shared agent sees its
 list of runs, but what a run was asked and answered is shown only to the
@@ -510,6 +532,20 @@ where others should not read it. A link stops working when the person who made
 it is deactivated or loses access to chat. The list in `agent_ask`'s result
 leaves out uploaded files and helper scripts, and `agnes agent ask` leaves out
 uploaded files; `agent_session_files` and `agnes agent files` list everything.
+
+### Extra egress hosts
+
+`agnes agent profile set <slug> --egress-host <host>` asks for an extra network
+host the agent's sandbox may reach (kai engine on E2B only, DNS names, no IP
+addresses). Two different things are involved: your request, and the instance
+ceiling `agents.execution.allowed_egress_hosts`, which the operator sets in
+`instance.yaml`. It is not editable in [Server config](/admin/server-config)
+today. A request outside the ceiling is refused, and the message tells you
+whether the ceiling is empty (no extra host is allowed at all) or lists what it
+allows. `agnes agent profile show <slug>` prints the ceiling and where it comes
+from; ask your operator to widen it. If the operator's list contains an entry
+that can never match (an IP address, or a DNS name spelling one), `show` prints
+a warning; the entry is still kept.
 
 ## Handing a request to another agent
 
