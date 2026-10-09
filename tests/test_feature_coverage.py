@@ -68,9 +68,11 @@ def widgets_post():
 def healthz():
     return {}
 """,
-    "web/spa-routes.json": json.dumps(
-        {"routes": [{"path": "/admin/widgets/{widget_id}", "spa": True}, {"path": "/widgets", "spa": False}]}
+    "web/pages/admin.widgets.{widget_id}.json": json.dumps(
+        {"path": "/admin/widgets/{widget_id}", "route": {"spa": True}}
     ),
+    "web/pages/widgets.json": json.dumps({"path": "/widgets", "route": {"spa": False}}),
+    "web/pages/healthz.json": json.dumps({"path": "/healthz", "gate": {}}),
     "web/src/routes/admin/widgets_.$widget_id.tsx": "export const Route = null\n",
     "app/worker/kinds.py": """
 def _run_sync(payload):
@@ -172,7 +174,7 @@ def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         ("page: /widgets", ["app/web/router.py"], [], ["app/web/router.py::widgets_page"]),
         (
             "page: /admin/widgets/{widget_id}",
-            ["web/spa-routes.json", "web/src/routes/admin/widgets_.$widget_id.tsx"],
+            ["web/pages/admin.widgets.{widget_id}.json", "web/src/routes/admin/widgets_.$widget_id.tsx"],
             [],
             [],
         ),

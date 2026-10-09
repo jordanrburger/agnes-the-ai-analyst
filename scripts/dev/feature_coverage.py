@@ -25,7 +25,8 @@ CLI_DIR = "cli/commands"
 CLI_MAIN = "cli/main.py"
 CLI_ROOT = "agnes"
 CONNECTORS_DIR = "connectors"
-SPA_ROUTES_FILE = "web/spa-routes.json"
+SPA_PAGES_DIR = "web/pages"
+SPA_ROUTE_KEY = "route"
 SPA_ROUTES_DIR = "web/src/routes"
 SPA_ROUTE_SUFFIXES = (".tsx", ".ts")
 WEB_ROUTER_FILE = "app/web/router.py"
@@ -441,16 +442,14 @@ def page_features(root: Path) -> list[Feature]:
                     paths=[path],
                 ),
             )
-    try:
-        spa = json.loads((root / SPA_ROUTES_FILE).read_text(encoding="utf-8")).get("routes", [])
-    except (OSError, json.JSONDecodeError):
-        spa = []
-    for route in spa:
-        path = route.get("path") if isinstance(route, dict) else None
-        if not isinstance(path, str) or path in features:
+    for fragment in sorted((root / SPA_PAGES_DIR).glob("*.json")):
+        data = json.loads(fragment.read_text(encoding="utf-8"))
+        path = data.get("path") if isinstance(data, dict) else None
+        if not isinstance(path, str) or not isinstance(data.get(SPA_ROUTE_KEY), dict) or path in features:
             continue
+        rel = fragment.relative_to(root).as_posix()
         features[path] = Feature(
-            name=f"page: {path}", area="page", files=[SPA_ROUTES_FILE], functions=[], paths=[path], traceable=False
+            name=f"page: {path}", area="page", files=[rel], functions=[], paths=[path], traceable=False
         )
     route_files = spa_route_files(root)
     for path, feature in features.items():
