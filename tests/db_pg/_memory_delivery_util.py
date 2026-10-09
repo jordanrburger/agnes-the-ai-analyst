@@ -58,10 +58,10 @@ class MemoryWorld:
 
         proposal = improvement_proposals_repo().create(
             action=action,
-            subject=title or statement[:60],
+            subject=title or "memory note",
             target_id=target_id,
             payload={
-                "title": title or statement[:60],
+                "title": title or "memory note",
                 "statement": statement,
                 "entities": [],
                 "audience": audience,
@@ -128,7 +128,9 @@ def consumer_texts(world: MemoryWorld, user_id: str) -> dict[str, str]:
 
 
 def manifest_hashes_match(world: MemoryWorld, user_id: str) -> bool:
-    for entry in _manifest_domains(world, user_id):
+    entries = _manifest_domains(world, user_id)
+    assert entries, "manifest has no memory_domains"
+    for entry in entries:
         body = world.client.get("/api/memory/bundle", params={"domain": entry["slug"]}, headers=world.headers(user_id))
         if hashlib.md5(body.content, usedforsecurity=False).hexdigest() != entry["md5"]:
             return False
