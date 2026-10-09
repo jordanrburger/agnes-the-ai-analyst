@@ -41,6 +41,7 @@ flowchart TB
   e_acmeCa["Public ACME CA<br/>[Software System]"]
   e_googleFonts["Google Fonts<br/>[Software System]"]
   e_cdnjs["cdnjs<br/>[Software System]"]
+  e_packageIndex["Python package index<br/>[Software System]"]
   e_externalMcpServers["Upstream MCP servers<br/>[Software System]"]
   e_slack["Slack<br/>[Software System]"]
   e_telegram["Telegram<br/>[Software System]"]
@@ -62,7 +63,9 @@ flowchart TB
   e_administrator -->|"Registers sources, grants access, sets budgets, reviews the audit trail"| e_agnes
   e_clientApp -->|"Calls the agent API with a PAT; fires signed trigger webhooks"| e_agnes
   e_mcpClients -->|"Calls Agnes's MCP server"| e_agnes
-  e_workstation -->|"Pulls the RBAC-filtered manifest and parquet; pushes sessions, CLAUDE.local.md…"| e_agnes
+  e_workstation -->|"Pulls the RBAC-filtered manifest, and parquet when no signed URL is offered…"| e_agnes
+  e_workstation -->|"Downloads parquet from signed URLs"| e_objectStore
+  e_workstation -->|"Lists Storage tables for discover-and-register"| e_keboola
   e_jira -->|"Pushes issue changes as signed webhooks"| e_agnes
   e_twilio -->|"Delivers phone calls as signed webhooks and media streams"| e_agnes
   e_supportTracker -->|"Pushes status changes of mirrored reports"| e_agnes
@@ -88,7 +91,7 @@ flowchart TB
   e_agnes -->|"Clones semantic models and the workspace template; agents' git"| e_gitHosts
   e_agnes -->|"Installs DuckDB extensions"| e_duckdbExtensions
   e_agnes -->|"Materializes and passes through upstream MCP tools"| e_externalMcpServers
-  e_agnes -->|"Socket Mode or HTTP events; replies and digests"| e_slack
+  e_agnes -->|"Socket Mode connection; threaded replies and digests"| e_slack
   e_agnes -->|"Notifications and verification codes"| e_telegram
   e_agnes -->|"Enrolment calls"| e_twilio
   e_agnes -->|"Sends email"| e_smtpRelay
@@ -98,13 +101,17 @@ flowchart TB
   e_agnes -->|"Reads USDC state"| e_evmChain
   e_agnes -->|"Buys access over x402"| e_x402Network
   e_agnes -->|"kai-agent sandboxes"| e_e2b
+  e_slack -->|"Delivers signed events, slash commands and interactivity over HTTP"| e_agnes
+  e_sharepoint -->|"Graph change notifications for subscribed drives"| e_agnes
+  e_agnes -->|"Fetches the pinned keboola-mcp-server for Keboola MCP tools"| e_packageIndex
   e_agnes -->|"Obtains TLS certificates"| e_acmeCa
   e_agnes -->|"Browsers load web fonts"| e_googleFonts
   e_agnes -->|"Browsers load the CodeMirror editor"| e_cdnjs
+  e_workstation -->|"Installs and upgrades the CLI's dependencies"| e_packageIndex
   classDef external fill:#1a5c33,stroke:#0f3a20,color:#ffffff
   classDef person fill:#08427b,stroke:#052e56,color:#ffffff
   classDef system fill:#1168bd,stroke:#0b4884,color:#ffffff
-  class e_aws,e_azure,e_gcp,e_keboola,e_bigquery,e_databricks,e_snowflake,e_jira,e_sharepoint,e_entra,e_googleWorkspace,e_oidcIdp,e_anthropic,e_vertex,e_openaiCompat,e_llmDispatcher,e_geminiLive,e_objectStore,e_marketplaceRepos,e_gitHosts,e_duckdbExtensions,e_acmeCa,e_googleFonts,e_cdnjs,e_externalMcpServers,e_slack,e_telegram,e_twilio,e_smtpRelay,e_webhookReceivers,e_supportTracker,e_otlpCollector,e_evmChain,e_x402Network,e_e2b,e_clientApp,e_mcpClients external
+  class e_aws,e_azure,e_gcp,e_keboola,e_bigquery,e_databricks,e_snowflake,e_jira,e_sharepoint,e_entra,e_googleWorkspace,e_oidcIdp,e_anthropic,e_vertex,e_openaiCompat,e_llmDispatcher,e_geminiLive,e_objectStore,e_marketplaceRepos,e_gitHosts,e_duckdbExtensions,e_acmeCa,e_googleFonts,e_cdnjs,e_packageIndex,e_externalMcpServers,e_slack,e_telegram,e_twilio,e_smtpRelay,e_webhookReceivers,e_supportTracker,e_otlpCollector,e_evmChain,e_x402Network,e_e2b,e_clientApp,e_mcpClients external
   class e_analyst,e_businessUser,e_administrator person
   class e_agnes,e_workstation system
 ```
@@ -125,6 +132,8 @@ flowchart TB
     e_worker["role: worker<br/>[Container: Python, FastAPI, Uvicorn]"]
     e_scheduler["Scheduler<br/>[Container: Python]"]
     e_migrate["Schema migrator<br/>[Container: Alembic]"]
+    e_stateApplier["DB backend state applier<br/>[Container: bash, systemd]"]
+    e_dataMigrate["DuckDB-to-Postgres copy<br/>[Container: Python]"]
     e_oneShotExtract["One-shot extract<br/>[Container: Python]"]
     e_appsRunner["apps-runner<br/>[Container: Python]"]
     e_egressProxy["egress-proxy<br/>[Container: Python]"]
@@ -151,6 +160,7 @@ flowchart TB
   e_administrator -->|"/admin console [HTTPS]"| e_caddy
   e_spa -->|"Same-origin JSON REST [HTTPS]"| e_caddy
   e_cli -->|"Manifest, downloads, queries, push [HTTPS + bearer PAT]"| e_caddy
+  e_cli -->|"Break-glass, metric import and repair commands open app state directly on the…"| e_appState
   e_cli -->|"Rebuilds views over pulled parquet [DuckDB]"| e_localAnalytics
   e_claudeCode -->|"Skills and hooks shell out to it"| e_cli
   e_claudeCode -->|"OTLP session telemetry [HTTPS]"| e_caddy
@@ -158,13 +168,15 @@ flowchart TB
   e_codex -->|"MCP and OTLP telemetry [HTTPS]"| e_caddy
   e_caddy -->|"REST, web, MCP, artifacts host and /apps/#lt;slug#gt; [HTTP]"| e_api
   e_caddy -->|"/api/chat/*, /api/notifications/ws, /api/slack/* [HTTP]"| e_gateway
+  e_caddy -->|"Reads the TLS certificate and key in cert-file mode, the default [File]"| e_stateDisk
+  e_caddy -->|"Serves whole-table parquet downloads straight from the extracts tree after…"| e_extracts
   e_api -->|"RBAC-checked proxy to /apps/#lt;slug#gt; [HTTP / WebSocket]"| e_dataApp
   e_api -->|"Data-app container control [HTTP]"| e_appsRunner
   e_api -->|"Reads and writes app state through the repository factory [SQL]"| e_appState
   e_api -->|"Answers read-only queries; some requests rebuild one source [DuckDB]"| e_analytics
-  e_api -->|"Serves parquet; writes Jira, collection, MCP-materialized and data-app table…"| e_extracts
+  e_api -->|"Serves the parquet downloads Caddy does not; writes Jira, collection…"| e_extracts
   e_api -->|"Rate limits, caches, leases, notifications [Redis]"| e_coordination
-  e_api -->|"Config overlay, uploads, clones and collection files [File]"| e_stateDisk
+  e_api -->|"Config overlay, uploads, clones, collection files and queued backend-switch…"| e_stateDisk
   e_api -->|"Queues jobs [job queue]"| e_worker
   e_gateway -->|"Creates the docker sandbox; stdin and frame stream [HTTP]"| e_appsRunner
   e_gateway -->|"Runs a turn on the kai-agent engine [HTTP + SSE]"| e_kaiAgent
@@ -178,23 +190,38 @@ flowchart TB
   e_worker -->|"Singleton leases for some job kinds; publishes notify:{user} [Redis]"| e_coordination
   e_worker -->|"Marketplace clones, packaged knowledge, collected sessions [File]"| e_stateDisk
   e_scheduler -->|"Calls run-* and other endpoints on offset cadences [HTTP + bearer]"| e_api
-  e_migrate -->|"alembic upgrade head; DuckDB-to-Postgres copy [SQL]"| e_appState
+  e_scheduler -->|"Reads the support-mirror vault secrets to decide whether to schedule…"| e_appState
+  e_gateway -->|"Queues agent_response and agent_run jobs [job queue]"| e_worker
+  e_stateApplier -->|"Reads the target flag and queued backend-switch jobs; writes job status, the…"| e_stateDisk
+  e_stateApplier -->|"Starts or stops the Postgres side-car [Docker socket]"| e_appState
+  e_stateApplier -->|"The migrator copies app state between DuckDB and Postgres [SQL]"| e_appState
+  e_stateApplier -->|"Stops and recreates the app container around a backend switch [Docker socket]"| e_api
+  e_stateApplier -->|"Recreates the scheduler after a backend switch [Docker socket]"| e_scheduler
+  e_migrate -->|"alembic upgrade head [SQL]"| e_appState
+  e_dataMigrate -->|"Reads the frozen system.duckdb app state [DuckDB]"| e_appState
+  e_dataMigrate -->|"Copies its rows into Postgres [SQL]"| e_appState
+  e_dataMigrate -->|"Completion marker next to system.duckdb [File]"| e_stateDisk
   e_oneShotExtract -->|"Registered keboola rows, the vault storage token when the environment has…"| e_appState
   e_oneShotExtract -->|"Writes the Keboola extract.duckdb and parquet [File]"| e_extracts
   e_oneShotExtract -->|"Rebuilds the master views once [DuckDB]"| e_analytics
-  e_appsRunner -->|"Creates and destroys the container [Docker socket]"| e_sandbox
+  e_appsRunner -->|"Creates, pauses, resumes and removes the container; relays stdin, the frame…"| e_sandbox
+  e_appsRunner -->|"Reverse-proxies the kai-agent engine's envd file and command calls to local…"| e_sandbox
+  e_appsRunner -->|"Reports data-app container lifecycle events for the audit log [HTTP]"| e_api
   e_appsRunner -->|"Creates, wakes and sleeps the container [Docker socket]"| e_dataApp
-  e_sandbox -->|"Agnes API and MCP calls; model calls through the broker [HTTP]"| e_api
+  e_sandbox -->|"Docker provider: Agnes API and MCP calls over the internal network; model…"| e_api
+  e_sandbox -->|"kai-agent provider: model, git, OTLP and MCP broker calls through the public…"| e_caddy
+  e_sandbox -->|"Docker provider: the session directory and the user's workspace, bind-mounted…"| e_stateDisk
   e_sandbox -->|"Outbound connections when the docker provider runs in allowlist egress mode…"| e_egressProxy
   e_dataApp -->|"Agnes API with a scoped token [HTTP]"| e_api
+  e_dataApp -->|"Reads its config.json (clone URL with token, secrets) from its bind-mounted…"| e_stateDisk
   e_dataApp -->|"Every other outbound connection [CONNECT]"| e_dataAppsEgressProxy
-  e_kaiAgent -->|"Scoped tickets, MCP proxy and workspace tarball [HTTP]"| e_api
+  e_kaiAgent -->|"Session-scoped broker tickets and the workspace tarball [HTTP]"| e_api
   e_kaiAgent -->|"E2B-compatible sandbox gateway when sandboxes run locally [HTTP]"| e_appsRunner
   e_telegramBot -->|"telegram-poll leader lease; publishes notify:{user} [Redis]"| e_coordination
   e_telegramBot -->|"Resolves users and writes audit rows [SQL]"| e_appState
   e_telegramBot -->|"Linked chat ids and pending verification codes as JSON [File]"| e_stateDisk
   e_scheduler -->|"Last-run timestamps; reads the instance.yaml overlay [File]"| e_stateDisk
-  e_appsRunner -->|"Data-app config.json and kai-sandbox state records; bind-mounted workspaces…"| e_stateDisk
+  e_appsRunner -->|"Data-app config.json and kai-sandbox state records [File]"| e_stateDisk
   classDef container fill:#438dd5,stroke:#2e6295,color:#ffffff
   classDef datastore fill:#4a6fa5,stroke:#33507a,color:#ffffff
   classDef ephemeral fill:#6a1b9a,stroke:#4a126b,color:#ffffff,stroke-dasharray:5 4
@@ -203,7 +230,7 @@ flowchart TB
   class e_spa,e_api,e_gateway,e_worker,e_cli,e_claudeCode,e_codex container
   class e_appState,e_extracts,e_analytics,e_stateDisk,e_localAnalytics datastore
   class e_sandbox,e_dataApp ephemeral
-  class e_caddy,e_scheduler,e_migrate,e_oneShotExtract,e_appsRunner,e_egressProxy,e_dataAppsEgressProxy,e_telegramBot,e_kaiAgent,e_coordination infra
+  class e_caddy,e_scheduler,e_migrate,e_stateApplier,e_dataMigrate,e_oneShotExtract,e_appsRunner,e_egressProxy,e_dataAppsEgressProxy,e_telegramBot,e_kaiAgent,e_coordination infra
   class e_businessUser,e_administrator person
 ```
 
@@ -457,13 +484,16 @@ flowchart TB
   e_api -->|"Data-app container control [HTTP]"| e_appsRunner
   e_api -->|"Reads and writes app state through the repository factory [SQL]"| e_appState
   e_api -->|"Rate limits, caches, leases, notifications [Redis]"| e_coordination
-  e_api -->|"Config overlay, uploads, clones and collection files [File]"| e_stateDisk
-  e_appsRunner -->|"Creates and destroys the container [Docker socket]"| e_sandbox
-  e_sandbox -->|"Agnes API and MCP calls; model calls through the broker [HTTP]"| e_api
+  e_api -->|"Config overlay, uploads, clones, collection files and queued backend-switch…"| e_stateDisk
+  e_appsRunner -->|"Creates, pauses, resumes and removes the container; relays stdin, the frame…"| e_sandbox
+  e_appsRunner -->|"Reverse-proxies the kai-agent engine's envd file and command calls to local…"| e_sandbox
+  e_appsRunner -->|"Reports data-app container lifecycle events for the audit log [HTTP]"| e_api
+  e_sandbox -->|"Docker provider: Agnes API and MCP calls over the internal network; model…"| e_api
+  e_sandbox -->|"Docker provider: the session directory and the user's workspace, bind-mounted…"| e_stateDisk
   e_sandbox -->|"Outbound connections when the docker provider runs in allowlist egress mode…"| e_egressProxy
-  e_kaiAgent -->|"Scoped tickets, MCP proxy and workspace tarball [HTTP]"| e_api
+  e_kaiAgent -->|"Session-scoped broker tickets and the workspace tarball [HTTP]"| e_api
   e_kaiAgent -->|"E2B-compatible sandbox gateway when sandboxes run locally [HTTP]"| e_appsRunner
-  e_appsRunner -->|"Data-app config.json and kai-sandbox state records; bind-mounted workspaces…"| e_stateDisk
+  e_appsRunner -->|"Data-app config.json and kai-sandbox state records [File]"| e_stateDisk
   e_gwChatApi -->|"Starts sessions, sends turns, streams frames [in-process]"| e_gwChatManager
   e_gwChatApi -->|"Join tickets; replay and inbound streams [Redis]"| e_coordination
   e_gwChatApi -->|"chat_sessions and chat_messages [SQL]"| e_appState
@@ -902,7 +932,6 @@ flowchart LR
   e_wkSnowflake["Snowflake connector<br/>[Component in role: worker: Python, DuckDB Snowflake extension]"]
   e_wkOrchestrator["SyncOrchestrator<br/>[Component in role: worker: Python, DuckDB]"]
   e_wkExtractContract["Extract contract and remote-attach gate<br/>[Component in role: worker: Python, DuckDB]"]
-  e_migrate["Schema migrator<br/>[Container in Agnes: Alembic]"]
   e_appState[("App state<br/>[Container in Agnes: PostgreSQL #124; DuckDB]")]
   e_extracts[("Extracts tree<br/>[Container in Agnes: Filesystem]")]
   e_analytics[("Analytics plane<br/>[Container in Agnes: DuckDB #124; DuckLake]")]
@@ -925,8 +954,7 @@ flowchart LR
   e_apiRepositories -->|"Reads and writes app-state rows [SQL]"| e_appState
   e_apiRepositories -->|"Encrypts vault, SSO, source-credential and OAuth-token columns [in-process]"| e_apiConfig
   e_apiRepositories -->|"BM25 indexes on the DuckDB backend [in-process]"| e_apiKnowledgeSearch
-  e_apiAppStateSchema -->|"Pooled connections, bounded statements, advisory locks [SQL]"| e_appState
-  e_apiAppStateSchema -->|"Checks and upgrades the schema at startup [Alembic]"| e_migrate
+  e_apiAppStateSchema -->|"Pooled connections, bounded statements, advisory locks; runs the Alembic…"| e_appState
   e_apiDuckdbSessions -->|"Read-only analytics session; DuckLake reader and writer [DuckDB / DuckLake]"| e_analytics
   e_apiDuckdbSessions -->|"Attaches each extract.duckdb read-only on the legacy read path [DuckDB]"| e_extracts
   e_apiDuckdbSessions -->|"system.duckdb on the frozen DuckDB backend [DuckDB]"| e_appState
@@ -949,11 +977,9 @@ flowchart LR
   classDef component fill:#85bbf0,stroke:#5d82a8,color:#000000
   classDef datastore fill:#4a6fa5,stroke:#33507a,color:#ffffff
   classDef external fill:#1a5c33,stroke:#0f3a20,color:#ffffff
-  classDef infra fill:#444444,stroke:#222222,color:#ffffff
   class e_apiAppFactory,e_apiConfig,e_apiEgressSafety,e_apiAudit,e_apiGrants,e_apiRepoFactory,e_apiRepositories,e_apiAppStateSchema,e_apiDuckdbSessions,e_apiSqlGate,e_apiPolicies,e_apiSourceAccess,e_apiKnowledgeSearch,e_wkKeboola,e_wkBigQuery,e_wkDatabricks,e_wkSnowflake,e_wkOrchestrator,e_wkExtractContract component
   class e_appState,e_extracts,e_analytics datastore
   class e_keboola,e_bigquery,e_databricks,e_snowflake,e_duckdbExtensions external
-  class e_migrate infra
 ```
 
 ### role: api › Data access and query
@@ -1299,6 +1325,7 @@ flowchart LR
   e_vertex["Google Vertex AI<br/>[Software System]"]
   e_llmDispatcher["LLM dispatcher<br/>[Software System]"]
   e_gitHosts["Git hosts<br/>[Software System]"]
+  e_packageIndex["Python package index<br/>[Software System]"]
   e_externalMcpServers["Upstream MCP servers<br/>[Software System]"]
   e_otlpCollector["OTLP collector<br/>[Software System]"]
   e_clientApp["Client application<br/>[Software System]"]
@@ -1393,6 +1420,7 @@ flowchart LR
   e_apiMcpConnector -->|"Materialized tool results as extract.duckdb and parquet [File]"| e_extracts
   e_apiMcpConnector -->|"mcp_sources, tool_registry and per-user OAuth tokens [SQL]"| e_appState
   e_apiMcpConnector -->|"Runs keboola-mcp-server with the connection's token in its environment [MCP…"| e_keboola
+  e_apiMcpConnector -->|"uv fetches the pinned keboola-mcp-server on first use [HTTPS]"| e_packageIndex
   e_apiMarketplaceServer -->|"Narrows an agent caller to its scope [in-process]"| e_apiAgentAuthority
   e_apiChatClient -->|"Runnable agents and agent memories [HTTPS]"| e_apiAgentsApi
   e_gwAgentSessions -->|"Flushes the broker usage ledger before reporting an agent's monthly usage…"| e_apiBroker
@@ -1413,7 +1441,7 @@ flowchart LR
   class e_spaAdminData,e_spaCatalog,e_spaPersonal,e_apiAppFactory,e_apiConfig,e_apiEgressSafety,e_apiAuthProviders,e_apiPatResolver,e_apiAccess,e_apiPolicies,e_apiCatalog,e_apiSourceConnections,e_apiAgentsApi,e_apiBuilders,e_apiBroker,e_apiAgentAuthority,e_apiMcp,e_apiMcpSources,e_apiMcpConnector,e_apiStackApi,e_apiMarketplaceServer,e_apiDataApps,e_apiLlmObservability,e_apiWalletAccess,e_apiChatClient,e_gwAgentSessions,e_gwChatManager,e_gwProvider,e_gwAgentRuns,e_gwTurnHandoff,e_wkLlmClient,e_cliMcp,e_cliAgents,e_cliAdminData component
   class e_appState,e_extracts,e_analytics datastore
   class e_sandbox ephemeral
-  class e_keboola,e_anthropic,e_vertex,e_llmDispatcher,e_gitHosts,e_externalMcpServers,e_otlpCollector,e_clientApp,e_mcpClients external
+  class e_keboola,e_anthropic,e_vertex,e_llmDispatcher,e_gitHosts,e_packageIndex,e_externalMcpServers,e_otlpCollector,e_clientApp,e_mcpClients external
   class e_coordination infra
 ```
 
@@ -1692,6 +1720,7 @@ flowchart LR
       end
     end
   end
+  e_appsRunner -->|"Reports data-app container lifecycle events for the audit log [HTTP]"| e_apiDataApps
   e_apiMiddleware -->|"Rewrites #lt;slug#gt;.#lt;subdomain#gt; to /apps/#lt;slug#gt; [in-process]"| e_apiDataApps
   e_apiBroker -->|"Data-app control-plane replay [in-process]"| e_apiDataApps
   e_apiDataApps -->|"Up, stop, resume, status and logs [HTTP]"| e_appsRunner
@@ -1819,7 +1848,7 @@ flowchart LR
   e_apiInstanceAdmin -->|"Regenerates knowledge digests on the scheduler's call [in-process]"| e_wkKnowledgePackaging
   e_apiInstanceAdmin -->|"Prices token usage [in-process]"| e_apiLlmObservability
   e_apiInstanceAdmin -->|"Master-view rebuild after a remote Keboola registration in every role; other…"| e_analytics
-  e_apiInstanceAdmin -->|"Server-config overlay and upgrade-freeze marker [File]"| e_stateDisk
+  e_apiInstanceAdmin -->|"Server-config overlay, upgrade-freeze marker and queued backend-switch jobs…"| e_stateDisk
   e_apiInstanceAdmin -->|"Support bundle probes the sidecar [HTTP]"| e_appsRunner
   e_apiInstanceAdmin -->|"Registry, policies, jobs, usage and audit [SQL]"| e_appState
   e_apiInstanceAdmin -->|"Validates, probes and compiles access policies at authoring time [in-process]"| e_apiPolicies
@@ -2340,6 +2369,7 @@ flowchart LR
     end
   end
   e_twilio -->|"Call webhooks and media streams [HTTPS + WSS, signed]"| e_gwVoice
+  e_slack -->|"Signed events, slash commands and interactivity [HTTPS]"| e_gwSlackBot
   e_apiChatClient -->|"Voice call WebSocket [WebSocket]"| e_gwVoice
   e_gwChatApi -->|"Hands signature-verified Slack events, commands and interactivity over…"| e_gwSlackBot
   e_gwChatManager -->|"Streams a Slack-started turn back through SlackSinkBridge [in-process]"| e_gwSlackBot

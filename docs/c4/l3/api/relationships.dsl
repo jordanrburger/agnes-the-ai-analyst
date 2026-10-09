@@ -78,8 +78,7 @@ apiRepositories -> appState "Reads and writes app-state rows" "SQL"
 apiRepositories -> apiConfig "Encrypts vault, SSO, source-credential and OAuth-token columns" "in-process"
 apiRepositories -> apiKnowledgeSearch "BM25 indexes on the DuckDB backend" "in-process"
 
-apiAppStateSchema -> appState "Pooled connections, bounded statements, advisory locks" "SQL"
-apiAppStateSchema -> migrate "Checks and upgrades the schema at startup" "Alembic"
+apiAppStateSchema -> appState "Pooled connections, bounded statements, advisory locks; runs the Alembic upgrade to head in-process at startup" "SQL"
 
 apiDuckdbSessions -> analytics "Read-only analytics session; DuckLake reader and writer" "DuckDB / DuckLake"
 apiDuckdbSessions -> extracts "Attaches each extract.duckdb read-only on the legacy read path" "DuckDB"
@@ -261,6 +260,7 @@ apiMcpConnector -> apiEgressSafety "SSRF-safe client for OAuth discovery, regist
 apiMcpConnector -> extracts "Materialized tool results as extract.duckdb and parquet" "File"
 apiMcpConnector -> appState "mcp_sources, tool_registry and per-user OAuth tokens" "SQL"
 apiMcpConnector -> keboola "Runs keboola-mcp-server with the connection's token in its environment" "MCP stdio"
+apiMcpConnector -> packageIndex "uv fetches the pinned keboola-mcp-server on first use" "HTTPS"
 
 apiArtifacts -> apiArtifactsService "Publishes, versions, comments, decisions, watches and settings" "in-process"
 apiArtifacts -> wkArtifactsJobs "Queues an admin-triggered GC" "job queue"
@@ -377,7 +377,7 @@ apiInstanceAdmin -> apiSessionPipeline "Runs session processors on the scheduler
 apiInstanceAdmin -> wkKnowledgePackaging "Regenerates knowledge digests on the scheduler's call" "in-process"
 apiInstanceAdmin -> apiLlmObservability "Prices token usage" "in-process"
 apiInstanceAdmin -> analytics "Master-view rebuild after a remote Keboola registration in every role; other rebuilds only with the worker role" "DuckDB"
-apiInstanceAdmin -> stateDisk "Server-config overlay and upgrade-freeze marker" "File"
+apiInstanceAdmin -> stateDisk "Server-config overlay, upgrade-freeze marker and queued backend-switch jobs" "File"
 apiInstanceAdmin -> appsRunner "Support bundle probes the sidecar" "HTTP"
 apiInstanceAdmin -> appState "Registry, policies, jobs, usage and audit" "SQL"
 apiInstanceAdmin -> apiPolicies "Validates, probes and compiles access policies at authoring time" "in-process"

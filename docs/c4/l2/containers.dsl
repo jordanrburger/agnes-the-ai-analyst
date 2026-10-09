@@ -22,7 +22,15 @@ scheduler = container "Scheduler" "No database of its own: calls /api/admin/run-
     tags "Infrastructure"
 }
 
-migrate = container "Schema migrator" "One-shot containers that run alembic upgrade head and the DuckDB-to-Postgres copy before the app and scheduler start." "Alembic" {
+migrate = container "Schema migrator" "One-shot container of the Postgres overlay that runs alembic upgrade head before the app and scheduler start." "Alembic" {
+    tags "Infrastructure"
+}
+
+stateApplier = container "DB backend state applier" "Host systemd timer, every 30 s, shipped in the image under scripts/ops: brings the Postgres side-car up or down to match the target flag and, for a backend-switch job an admin queued, stops the app, runs scripts.db_state_migrator in a one-off container (Alembic upgrade, backup, copy, row-count verify, instance.yaml flip) and recreates app and scheduler." "bash, systemd" {
+    tags "Infrastructure"
+}
+
+dataMigrate = container "DuckDB-to-Postgres copy" "One-shot container of the Postgres overlay that runs after the schema migrator on every boot: copies the frozen DuckDB app state into Postgres once, records a completion marker next to system.duckdb, and exits cleanly when there is no DuckDB file." "Python" {
     tags "Infrastructure"
 }
 
@@ -30,7 +38,7 @@ oneShotExtract = container "One-shot extract" "Operator-run container behind the
     tags "Infrastructure"
 }
 
-appsRunner = container "apps-runner" "The only process holding the Docker socket: creates, wakes, sleeps and removes chat sandboxes and data-app containers under an image allowlist with fixed mounts, and serves the E2B-compatible sandbox gateway for kai-agent. No RBAC of its own: it trusts the shared X-Runner-Token on /apps and /sandboxes and the X-API-KEY gateway key on /e2b." "Python" {
+appsRunner = container "apps-runner" "The only process holding the Docker socket: creates, wakes, sleeps and removes chat sandboxes and data-app containers under an image allowlist, and serves the E2B-compatible sandbox gateway for kai-agent. Data-app containers get fixed mounts (their config directory and a cache volume); chat-sandbox mounts are chosen by the gateway per spawn and limited only by a deny-prefix list and a mount cap. No RBAC of its own: it trusts the shared X-Runner-Token on /apps and /sandboxes and the X-API-KEY gateway key on /e2b." "Python" {
     tags "Infrastructure"
 }
 

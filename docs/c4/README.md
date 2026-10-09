@@ -68,9 +68,9 @@ Structurizr rolls a component's sentence up to its container and its system.
 **The model is idealized.** It shows every data source, identity provider and
 model provider Agnes supports; one instance connects a subset. Every runtime
 destination in `docs/on-prem-deployment.md` Appendix A has an element, except
-two that no Agnes process reaches: the container registry the host's Docker
-pulls images from, and npm and the package index used only to build the sandbox
-image.
+what only deployment and build tooling reaches: the container registry the
+host's Docker pulls images from, and the npm and package-index fetches of the
+sandbox image build.
 
 ## Views
 

@@ -39,7 +39,7 @@ Source-available, self-hosted AI harness: governed data access, agent profiles w
   - → `gitHosts` Git hosts — Clones semantic models and the workspace template; agents' git
   - → `duckdbExtensions` DuckDB extension repository — Installs DuckDB extensions
   - → `externalMcpServers` Upstream MCP servers — Materializes and passes through upstream MCP tools
-  - → `slack` Slack — Socket Mode or HTTP events; replies and digests
+  - → `slack` Slack — Socket Mode connection; threaded replies and digests
   - → `telegram` Telegram — Notifications and verification codes
   - → `twilio` Twilio — Enrolment calls
   - → `smtpRelay` SMTP relay — Sends email
@@ -49,6 +49,7 @@ Source-available, self-hosted AI harness: governed data access, agent profiles w
   - → `evmChain` EVM chain (Base) — Reads USDC state
   - → `x402Network` x402 merchants and discovery — Buys access over x402
   - → `e2b` E2B — kai-agent sandboxes
+  - → `packageIndex` Python package index — Fetches the pinned keboola-mcp-server for Keboola MCP tools
   - → `acmeCa` Public ACME CA — Obtains TLS certificates
   - → `googleFonts` Google Fonts — Browsers load web fonts
   - → `cdnjs` cdnjs — Browsers load the CodeMirror editor
@@ -58,10 +59,12 @@ Source-available, self-hosted AI harness: governed data access, agent profiles w
   - ← `administrator` Administrator — Registers sources, grants access, sets budgets, reviews the audit trail
   - ← `clientApp` Client application — Calls the agent API with a PAT; fires signed trigger webhooks
   - ← `mcpClients` MCP client — Calls Agnes's MCP server
-  - ← `workstation` Analyst workstation — Pulls the RBAC-filtered manifest and parquet; pushes sessions, CLAUDE.local.md and telemetry
+  - ← `workstation` Analyst workstation — Pulls the RBAC-filtered manifest, and parquet when no signed URL is offered; pushes sessions, CLAUDE.local.md and telemetry
   - ← `jira` Atlassian Jira — Pushes issue changes as signed webhooks
   - ← `twilio` Twilio — Delivers phone calls as signed webhooks and media streams
   - ← `supportTracker` Support tracker — Pushes status changes of mirrored reports
+  - ← `slack` Slack — Delivers signed events, slash commands and interactivity over HTTP
+  - ← `sharepoint` Microsoft SharePoint — Graph change notifications for subscribed drives
 
 ### Caddy — `caddy`
 
@@ -73,6 +76,8 @@ TLS termination, security headers and the reverse proxy; the only listener the n
   - → `api` role: api — REST, web, MCP, artifacts host and /apps/\<slug> [HTTP]
   - → `gateway` role: gateway — /api/chat/\*, /api/notifications/ws, /api/slack/\* [HTTP]
   - → `acmeCa` Public ACME CA — Obtains and renews TLS certificates [ACME over HTTPS]
+  - → `stateDisk` Instance data disk — Reads the TLS certificate and key in cert-file mode, the default [File]
+  - → `extracts` Extracts tree — Serves whole-table parquet downloads straight from the extracts tree after forward_auth to /check-access [File]
 - Used by:
   - ← `businessUser` Business user — Web chat, server-rendered pages, artifacts and data apps [HTTPS]
   - ← `administrator` Administrator — /admin console [HTTPS]
@@ -82,6 +87,7 @@ TLS termination, security headers and the reverse proxy; the only listener the n
   - ← `codex` Codex workspace — MCP and OTLP telemetry [HTTPS]
   - ← `clientApp` Client application — Agent API and trigger webhooks [HTTPS]
   - ← `mcpClients` MCP client — MCP over Streamable HTTP or SSE [HTTPS]
+  - ← `sandbox` Chat sandbox — kai-agent provider: model, git, OTLP and MCP broker calls through the public origin [HTTPS]
   - ← `cliCore` CLI core and HTTP client — Every server call: JSON REST with a bearer PAT [HTTPS]
   - ← `spaShell` SPA runtime and typed API client — Same-origin JSON REST with the session cookie and X-CSRF-Token [HTTPS]
 
@@ -219,17 +225,19 @@ REST routers, server-rendered pages and the MCP servers. Every router is mounted
   - → `appsRunner` apps-runner — Data-app container control [HTTP]
   - → `appState` App state — Reads and writes app state through the repository factory [SQL]
   - → `analytics` Analytics plane — Answers read-only queries; some requests rebuild one source [DuckDB]
-  - → `extracts` Extracts tree — Serves parquet; writes Jira, collection, MCP-materialized and data-app table extracts [File]
+  - → `extracts` Extracts tree — Serves the parquet downloads Caddy does not; writes Jira, collection, MCP-materialized and data-app table extracts [File]
   - → `coordination` Coordination backend — Rate limits, caches, leases, notifications [Redis]
-  - → `stateDisk` Instance data disk — Config overlay, uploads, clones and collection files [File]
+  - → `stateDisk` Instance data disk — Config overlay, uploads, clones, collection files and queued backend-switch jobs [File]
   - → `worker` role: worker — Queues jobs [job queue]
 - Used by:
   - ← `caddy` Caddy — REST, web, MCP, artifacts host and /apps/\<slug> [HTTP]
   - ← `gateway` role: gateway — In-process calls into shared api code: broker policy, artifacts, repositories [in-process]
   - ← `scheduler` Scheduler — Calls run-\* and other endpoints on offset cadences [HTTP + bearer]
-  - ← `sandbox` Chat sandbox — Agnes API and MCP calls; model calls through the broker [HTTP]
+  - ← `stateApplier` DB backend state applier — Stops and recreates the app container around a backend switch [Docker socket]
+  - ← `appsRunner` apps-runner — Reports data-app container lifecycle events for the audit log [HTTP]
+  - ← `sandbox` Chat sandbox — Docker provider: Agnes API and MCP calls over the internal network; model calls through the broker [HTTP]
   - ← `dataApp` Hosted data app — Agnes API with a scoped token [HTTP]
-  - ← `kaiAgent` kai-agent engine — Scoped tickets, MCP proxy and workspace tarball [HTTP]
+  - ← `kaiAgent` kai-agent engine — Session-scoped broker tickets and the workspace tarball [HTTP]
 
 #### Platform
 
@@ -510,8 +518,7 @@ Every app-state repository, one module per table family: identity and grants, th
 The pooled SQLAlchemy engine with statement timeouts, the Alembic head check and startup upgrade, cross-process advisory leases (rebuild, seed, knowledge, export) and one model module per table cluster on Base.metadata. A new app-state table is a model here plus an Alembic revision, never a src/db.py ladder step.
 
 - Uses:
-  - → `appState` App state — Pooled connections, bounded statements, advisory locks [SQL]
-  - → `migrate` Schema migrator — Checks and upgrades the schema at startup [Alembic]
+  - → `appState` App state — Pooled connections, bounded statements, advisory locks; runs the Alembic upgrade to head in-process at startup [SQL]
 - Used by:
   - ← `apiAppFactory` App factory and process roles — Upgrades the Postgres schema to head and takes the seed lease at boot [in-process]
   - ← `apiRepoFactory` Repositories factory — Postgres repositories get the SQLAlchemy engine [in-process]
@@ -989,6 +996,7 @@ Agnes as an MCP client to registered upstream servers over pooled stdio subproce
   - → `extracts` Extracts tree — Materialized tool results as extract.duckdb and parquet [File]
   - → `appState` App state — mcp_sources, tool_registry and per-user OAuth tokens [SQL]
   - → `keboola` Keboola — Runs keboola-mcp-server with the connection's token in its environment [MCP stdio]
+  - → `packageIndex` Python package index — uv fetches the pinned keboola-mcp-server on first use [HTTPS]
 - Used by:
   - ← `apiSourceConnections` Source connections — Introspects a derived MCP source's tools; PKCE for per-user source OAuth [in-process]
   - ← `apiMcpSources` MCP sources — Introspects and calls upstream tools [in-process]
@@ -1277,6 +1285,7 @@ The hosted data apps control plane (deploy, readiness, app-owned tables, idle re
   - → `appState` App state — Data app registry and linked apps [SQL]
   - → `apiDataAppTables` Data app tables write-back — App-owned table routes; applies the tables file on deploy [in-process]
 - Used by:
+  - ← `appsRunner` apps-runner — Reports data-app container lifecycle events for the audit log [HTTP]
   - ← `apiMiddleware` HTTP middleware — Rewrites \<slug>.\<subdomain> to /apps/\<slug> [in-process]
   - ← `apiBroker` Secret broker — Data-app control-plane replay [in-process]
   - ← `cliMcp` Stdio MCP server — Data app tools [HTTPS]
@@ -1316,7 +1325,7 @@ The /api/admin core (server-config overlay, table registry and access-policy aut
   - → `wkKnowledgePackaging` Knowledge packaging and digests — Regenerates knowledge digests on the scheduler's call [in-process]
   - → `apiLlmObservability` LLM observability and cost — Prices token usage [in-process]
   - → `analytics` Analytics plane — Master-view rebuild after a remote Keboola registration in every role; other rebuilds only with the worker role [DuckDB]
-  - → `stateDisk` Instance data disk — Server-config overlay and upgrade-freeze marker [File]
+  - → `stateDisk` Instance data disk — Server-config overlay, upgrade-freeze marker and queued backend-switch jobs [File]
   - → `appsRunner` apps-runner — Support bundle probes the sidecar [HTTP]
   - → `appState` App state — Registry, policies, jobs, usage and audit [SQL]
   - → `apiPolicies` Table access policies — Validates, probes and compiles access policies at authoring time [in-process]
@@ -1633,6 +1642,7 @@ Live chat and agent sessions: one sandbox per conversation, the turn pump, strea
   - → `coordination` Coordination backend — Routing leases, replay streams, notification pub/sub [Redis]
   - → `stateDisk` Instance data disk — Per-user and per-session workspaces [File]
   - → `api` role: api — In-process calls into shared api code: broker policy, artifacts, repositories [in-process]
+  - → `worker` role: worker — Queues agent_response and agent_run jobs [job queue]
 - Used by:
   - ← `caddy` Caddy — /api/chat/\*, /api/notifications/ws, /api/slack/\* [HTTP]
 
@@ -1900,6 +1910,7 @@ The Slack surface, running inside the gateway process: signature-verified HTTP e
   - → `appState` App state — Slack binding codes and audit rows [SQL]
   - → `coordination` Coordination backend — Stores and atomically claims Slack binding codes [Redis]
 - Used by:
+  - ← `slack` Slack — Signed events, slash commands and interactivity [HTTPS]
   - ← `gwChatApi` Chat API — Hands signature-verified Slack events, commands and interactivity over [in-process]
   - ← `gwChatManager` ChatManager — Streams a Slack-started turn back through SlackSinkBridge [in-process]
 
@@ -1931,6 +1942,7 @@ Durable jobs with lease and heartbeat: the data path (connectors, orchestrator, 
   - → `stateDisk` Instance data disk — Marketplace clones, packaged knowledge, collected sessions [File]
 - Used by:
   - ← `api` role: api — Queues jobs [job queue]
+  - ← `gateway` role: gateway — Queues agent_response and agent_run jobs [job queue]
 
 #### Job runtime
 
@@ -2342,7 +2354,7 @@ Conversation facet extraction (deterministic facets, one structured LLM call wit
 
 *Component · Python*
 
-Legacy session-collector job that copies home-directory transcripts into /data/user_sessions; a no-op wherever AGNES_SKIP_LEGACY_COLLECTOR=1, which every compose service sets.
+Legacy session-collector job that copies home-directory transcripts into /data/user_sessions; a no-op wherever AGNES_SKIP_LEGACY_COLLECTOR=1, which the app, scheduler and extraction-worker compose services set.
 
 - Uses:
   - → `stateDisk` Instance data disk — Copies home-directory transcripts into /data/user_sessions [File]
@@ -2412,19 +2424,44 @@ No database of its own: calls /api/admin/run-\* and other REST endpoints on offs
 
 - Uses:
   - → `api` role: api — Calls run-\* and other endpoints on offset cadences [HTTP + bearer]
+  - → `appState` App state — Reads the support-mirror vault secrets to decide whether to schedule support-sync [SQL]
   - → `apiInstanceAdmin` Instance admin and operations — run-\* maintenance endpoints [HTTP + bearer]
   - → `stateDisk` Instance data disk — Last-run timestamps; reads the instance.yaml overlay [File]
+- Used by:
+  - ← `stateApplier` DB backend state applier — Recreates the scheduler after a backend switch [Docker socket]
 
 ### Schema migrator — `migrate`
 
 *Container · Alembic*
 
-One-shot containers that run alembic upgrade head and the DuckDB-to-Postgres copy before the app and scheduler start.
+One-shot container of the Postgres overlay that runs alembic upgrade head before the app and scheduler start.
 
 - Uses:
-  - → `appState` App state — alembic upgrade head; DuckDB-to-Postgres copy [SQL]
-- Used by:
-  - ← `apiAppStateSchema` App-state schema models — Checks and upgrades the schema at startup [Alembic]
+  - → `appState` App state — alembic upgrade head [SQL]
+
+### DB backend state applier — `stateApplier`
+
+*Container · bash, systemd*
+
+Host systemd timer, every 30 s, shipped in the image under scripts/ops: brings the Postgres side-car up or down to match the target flag and, for a backend-switch job an admin queued, stops the app, runs scripts.db_state_migrator in a one-off container (Alembic upgrade, backup, copy, row-count verify, instance.yaml flip) and recreates app and scheduler.
+
+- Uses:
+  - → `stateDisk` Instance data disk — Reads the target flag and queued backend-switch jobs; writes job status, the heartbeat tick and the database block of instance.yaml [File]
+  - → `appState` App state — Starts or stops the Postgres side-car [Docker socket]
+  - → `appState` App state — The migrator copies app state between DuckDB and Postgres [SQL]
+  - → `api` role: api — Stops and recreates the app container around a backend switch [Docker socket]
+  - → `scheduler` Scheduler — Recreates the scheduler after a backend switch [Docker socket]
+
+### DuckDB-to-Postgres copy — `dataMigrate`
+
+*Container · Python*
+
+One-shot container of the Postgres overlay that runs after the schema migrator on every boot: copies the frozen DuckDB app state into Postgres once, records a completion marker next to system.duckdb, and exits cleanly when there is no DuckDB file.
+
+- Uses:
+  - → `appState` App state — Reads the frozen system.duckdb app state [DuckDB]
+  - → `appState` App state — Copies its rows into Postgres [SQL]
+  - → `stateDisk` Instance data disk — Completion marker next to system.duckdb [File]
 
 ### One-shot extract — `oneShotExtract`
 
@@ -2444,12 +2481,15 @@ Operator-run container behind the compose extract profile (docker compose --prof
 
 *Container · Python*
 
-The only process holding the Docker socket: creates, wakes, sleeps and removes chat sandboxes and data-app containers under an image allowlist with fixed mounts, and serves the E2B-compatible sandbox gateway for kai-agent. No RBAC of its own: it trusts the shared X-Runner-Token on /apps and /sandboxes and the X-API-KEY gateway key on /e2b.
+The only process holding the Docker socket: creates, wakes, sleeps and removes chat sandboxes and data-app containers under an image allowlist, and serves the E2B-compatible sandbox gateway for kai-agent. Data-app containers get fixed mounts (their config directory and a cache volume); chat-sandbox mounts are chosen by the gateway per spawn and limited only by a deny-prefix list and a mount cap. No RBAC of its own: it trusts the shared X-Runner-Token on /apps and /sandboxes and the X-API-KEY gateway key on /e2b.
 
 - Uses:
-  - → `sandbox` Chat sandbox — Creates and destroys the container [Docker socket]
+  - → `sandbox` Chat sandbox — Creates, pauses, resumes and removes the container; relays stdin, the frame stream and file copies [Docker socket]
+  - → `sandbox` Chat sandbox — Reverse-proxies the kai-agent engine's envd file and command calls to local kai sandboxes [HTTPS]
+  - → `api` role: api — Reports data-app container lifecycle events for the audit log [HTTP]
   - → `dataApp` Hosted data app — Creates, wakes and sleeps the container [Docker socket]
-  - → `stateDisk` Instance data disk — Data-app config.json and kai-sandbox state records; bind-mounted workspaces [File]
+  - → `apiDataApps` Hosted data apps — Reports data-app container lifecycle events for the audit log [HTTP]
+  - → `stateDisk` Instance data disk — Data-app config.json and kai-sandbox state records [File]
 - Used by:
   - ← `api` role: api — Data-app container control [HTTP]
   - ← `gateway` role: gateway — Creates the docker sandbox; stdin and frame stream [HTTP]
@@ -2495,12 +2535,15 @@ Long-poll bot under one telegram-poll lease: verification codes, /status and not
 One per chat or agent session with the caller's stack materialized (skills, data, CLAUDE.md, memory), holding no model credential: model calls go through the broker. Under the docker provider it runs the in-sandbox runner and relay on an internal network: no egress in docker_egress_mode none (the default), egress only through the egress proxy in allowlist mode, unrestricted in open mode. Under the default kai-agent provider the engine drives it on a non-internal network or as an E2B microVM, with direct internet egress.
 
 - Uses:
-  - → `api` role: api — Agnes API and MCP calls; model calls through the broker [HTTP]
+  - → `api` role: api — Docker provider: Agnes API and MCP calls over the internal network; model calls through the broker [HTTP]
+  - → `caddy` Caddy — kai-agent provider: model, git, OTLP and MCP broker calls through the public origin [HTTPS]
+  - → `stateDisk` Instance data disk — Docker provider: the session directory and the user's workspace, bind-mounted [File]
   - → `egressProxy` egress-proxy — Outbound connections when the docker provider runs in allowlist egress mode [CONNECT]
   - → `apiBroker` Secret broker — Every model call, ticket-gated [HTTP]
   - → `cliMcp` Stdio MCP server — Runs the agnes stdio MCP server per session [stdio]
 - Used by:
-  - ← `appsRunner` apps-runner — Creates and destroys the container [Docker socket]
+  - ← `appsRunner` apps-runner — Creates, pauses, resumes and removes the container; relays stdin, the frame stream and file copies [Docker socket]
+  - ← `appsRunner` apps-runner — Reverse-proxies the kai-agent engine's envd file and command calls to local kai sandboxes [HTTPS]
 
 ### kai-agent engine — `kaiAgent`
 
@@ -2509,7 +2552,7 @@ One per chat or agent session with the caller's stack materialized (skills, data
 External turn engine deployed next to Agnes and the default chat provider: its own agent loop and conversation store, calling back into Agnes with scoped tickets. services/kai_engine_stub is a development stand-in.
 
 - Uses:
-  - → `api` role: api — Scoped tickets, MCP proxy and workspace tarball [HTTP]
+  - → `api` role: api — Session-scoped broker tickets and the workspace tarball [HTTP]
   - → `appsRunner` apps-runner — E2B-compatible sandbox gateway when sandboxes run locally [HTTP]
   - → `e2b` E2B — Remote microVM sandboxes [HTTPS]
 - Used by:
@@ -2524,6 +2567,7 @@ Analyst-authored Flask, Dash or static app next to the data, reached only throug
 
 - Uses:
   - → `api` role: api — Agnes API with a scoped token [HTTP]
+  - → `stateDisk` Instance data disk — Reads its config.json (clone URL with token, secrets) from its bind-mounted app directory [File]
   - → `dataAppsEgressProxy` dataapps-egress-proxy — Every other outbound connection [CONNECT]
 - Used by:
   - ← `api` role: api — RBAC-checked proxy to /apps/\<slug> [HTTP / WebSocket]
@@ -2579,10 +2623,16 @@ Leases, pub/sub, streams, TTL keys and counters behind one contract with Redis a
 Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, agents, tokens, artifacts and audit_log. Postgres is required for any role split; the DuckDB backend is frozen.
 
 - Used by:
+  - ← `cli` agnes CLI — Break-glass, metric import and repair commands open app state directly on the server host [SQL]
   - ← `api` role: api — Reads and writes app state through the repository factory [SQL]
   - ← `gateway` role: gateway — Chat sessions, messages, agent runs and usage [SQL]
   - ← `worker` role: worker — Claims jobs; writes catalog, knowledge, facts and audit rows [SQL]
-  - ← `migrate` Schema migrator — alembic upgrade head; DuckDB-to-Postgres copy [SQL]
+  - ← `scheduler` Scheduler — Reads the support-mirror vault secrets to decide whether to schedule support-sync [SQL]
+  - ← `stateApplier` DB backend state applier — Starts or stops the Postgres side-car [Docker socket]
+  - ← `stateApplier` DB backend state applier — The migrator copies app state between DuckDB and Postgres [SQL]
+  - ← `migrate` Schema migrator — alembic upgrade head [SQL]
+  - ← `dataMigrate` DuckDB-to-Postgres copy — Reads the frozen system.duckdb app state [DuckDB]
+  - ← `dataMigrate` DuckDB-to-Postgres copy — Copies its rows into Postgres [SQL]
   - ← `oneShotExtract` One-shot extract — Registered keboola rows, the vault storage token when the environment has none, sync_state [SQL]
   - ← `telegramBot` Telegram bot — Resolves users and writes audit rows [SQL]
   - ← `apiAppFactory` App factory and process roles — Polls process_restart_requests and signals the addressed process [SQL]
@@ -2595,7 +2645,7 @@ Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, a
   - ← `apiAccess` Access gates — user_groups, memberships and resource_grants [SQL]
   - ← `apiIdentityApi` Users, groups and tokens API — Users, groups, members, grants and tokens [SQL]
   - ← `apiRepositories` App-state repositories — Reads and writes app-state rows [SQL]
-  - ← `apiAppStateSchema` App-state schema models — Pooled connections, bounded statements, advisory locks [SQL]
+  - ← `apiAppStateSchema` App-state schema models — Pooled connections, bounded statements, advisory locks; runs the Alembic upgrade to head in-process at startup [SQL]
   - ← `apiDuckdbSessions` DuckDB and DuckLake sessions — system.duckdb on the frozen DuckDB backend [DuckDB]
   - ← `apiQuery` Query API — table_registry rows; query audit rows [SQL]
   - ← `apiRemoteEngines` Remote engines — Remote table_registry rows per engine [SQL]
@@ -2680,7 +2730,8 @@ Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, a
 /data/extracts/\<source>/extract.duckdb plus data/\*.parquet: the distribution artifact and the rollback truth for both analytics backends. Written by the worker's connectors and by a few api requests (Jira webhook, collections ingest, MCP source materialization, data-app tables).
 
 - Used by:
-  - ← `api` role: api — Serves parquet; writes Jira, collection, MCP-materialized and data-app table extracts [File]
+  - ← `caddy` Caddy — Serves whole-table parquet downloads straight from the extracts tree after forward_auth to /check-access [File]
+  - ← `api` role: api — Serves the parquet downloads Caddy does not; writes Jira, collection, MCP-materialized and data-app table extracts [File]
   - ← `worker` role: worker — Connectors write the extract.duckdb contract [File]
   - ← `oneShotExtract` One-shot extract — Writes the Keboola extract.duckdb and parquet [File]
   - ← `apiDuckdbSessions` DuckDB and DuckLake sessions — Attaches each extract.duckdb read-only on the legacy read path [DuckDB]
@@ -2726,12 +2777,17 @@ legacy: a file rebuilt and swapped in atomically; ducklake: catalog in Postgres 
 DATA_DIR outside the extracts tree: the instance.yaml overlay and .env overlay, chat workspaces, uploaded sessions and CLAUDE.local.md, marketplace clones, Store entities, collection files, packaged knowledge and data-app repositories.
 
 - Used by:
-  - ← `api` role: api — Config overlay, uploads, clones and collection files [File]
+  - ← `caddy` Caddy — Reads the TLS certificate and key in cert-file mode, the default [File]
+  - ← `api` role: api — Config overlay, uploads, clones, collection files and queued backend-switch jobs [File]
   - ← `gateway` role: gateway — Per-user and per-session workspaces [File]
   - ← `worker` role: worker — Marketplace clones, packaged knowledge, collected sessions [File]
+  - ← `stateApplier` DB backend state applier — Reads the target flag and queued backend-switch jobs; writes job status, the heartbeat tick and the database block of instance.yaml [File]
+  - ← `dataMigrate` DuckDB-to-Postgres copy — Completion marker next to system.duckdb [File]
+  - ← `sandbox` Chat sandbox — Docker provider: the session directory and the user's workspace, bind-mounted [File]
+  - ← `dataApp` Hosted data app — Reads its config.json (clone URL with token, secrets) from its bind-mounted app directory [File]
   - ← `telegramBot` Telegram bot — Linked chat ids and pending verification codes as JSON [File]
   - ← `scheduler` Scheduler — Last-run timestamps; reads the instance.yaml overlay [File]
-  - ← `appsRunner` apps-runner — Data-app config.json and kai-sandbox state records; bind-mounted workspaces [File]
+  - ← `appsRunner` apps-runner — Data-app config.json and kai-sandbox state records [File]
   - ← `apiConfig` Runtime configuration, switches and secrets — Reads instance.yaml and its overlay; writes the .env overlay [File]
   - ← `apiManifest` Distribution and sync API — Uploaded session transcripts and CLAUDE.local.md [File]
   - ← `apiJiraConnector` Jira connector — Raw issue JSON and attachments [File]
@@ -2743,7 +2799,7 @@ DATA_DIR outside the extracts tree: the instance.yaml overlay and .env overlay, 
   - ← `apiMarketplaceServer` Aggregated marketplace server — Marketplace clones and the bare-repo cache [File]
   - ← `apiStore` Store guardrails — Purges blocked bundles; caches cover-image variants [File]
   - ← `apiDataApps` Hosted data apps — Bare git repositories of internal-mode apps [git]
-  - ← `apiInstanceAdmin` Instance admin and operations — Server-config overlay and upgrade-freeze marker [File]
+  - ← `apiInstanceAdmin` Instance admin and operations — Server-config overlay, upgrade-freeze marker and queued backend-switch jobs [File]
   - ← `apiOnboarding` Onboarding and self-service API — Initial workspace settings in the overlay [File]
   - ← `apiUsage` Usage and sessions admin API — Reads session transcripts, tails a chat run.log, stores the chat LLM key in the env overlay [File]
   - ← `apiSessionTelemetry` Session telemetry and search — Searches and purges session transcripts [File]
@@ -2766,7 +2822,9 @@ DATA_DIR outside the extracts tree: the instance.yaml overlay and .env overlay, 
 The analyst's own machine, converged by agent-client hooks rather than managed: SessionStart runs agnes update, SessionEnd runs agnes push.
 
 - Uses:
-  - → `agnes` Agnes — Pulls the RBAC-filtered manifest and parquet; pushes sessions, CLAUDE.local.md and telemetry
+  - → `agnes` Agnes — Pulls the RBAC-filtered manifest, and parquet when no signed URL is offered; pushes sessions, CLAUDE.local.md and telemetry
+  - → `objectStore` Object store — Downloads parquet from signed URLs
+  - → `keboola` Keboola — Lists Storage tables for discover-and-register
   - → `packageIndex` Python package index — Installs and upgrades the CLI's dependencies
 - Used by:
   - ← `analyst` Data analyst — Works here
@@ -2779,6 +2837,9 @@ pull, query, snapshot, push, stack, agent, chat, admin and the stdio MCP server.
 
 - Uses:
   - → `caddy` Caddy — Manifest, downloads, queries, push [HTTPS + bearer PAT]
+  - → `objectStore` Object store — Downloads parquet from signed URLs, md5-verified [HTTPS]
+  - → `keboola` Keboola — agnes admin discover-and-register lists Storage tables [HTTPS]
+  - → `appState` App state — Break-glass, metric import and repair commands open app state directly on the server host [SQL]
   - → `objectStore` Object store — Prefers the signed URL, falls back to the app route [HTTPS]
   - → `localAnalytics` Local analytics — Rebuilds views over pulled parquet [DuckDB]
   - → `packageIndex` Python package index — uv resolves the CLI's dependencies on install and self-upgrade [HTTPS]
@@ -3093,7 +3154,7 @@ The second agent client the CLI converges: config.toml with Agnes's MCP entry an
 - **Amazon Web Services** — `aws`: S3-compatible object storage for the distribution mirror and artifacts. Linked to: `agnes`.
 - **Microsoft Azure** — `azure`: Can host an instance; Entra ID and Microsoft Graph. Linked to: `agnes`.
 - **Google Cloud** — `gcp`: Hosts the fleet instances; BigQuery, Vertex AI, Cloud Storage and the metadata server. Linked to: `agnes`, `apiArtifactsBlobStore`, `wkBigQuery`.
-- **Keboola** — `keboola`: Storage tables pulled through the DuckDB extension or Storage API exports, the Metastore semantic layer, OAuth sign-in and the Keboola MCP server. Linked to: `agnes`, `apiAuthProviders`, `apiCatalog`, `apiDuckdbSessions`, `apiMcpConnector`, `apiPatResolver`, `apiSemanticEngine`, `apiSourceConnections`, `cliAdminData`, `oneShotExtract`, `wkKeboola`, `wkOrchestrator`.
+- **Keboola** — `keboola`: Storage tables pulled through the DuckDB extension or Storage API exports, the Metastore semantic layer, OAuth sign-in and the Keboola MCP server. Linked to: `agnes`, `apiAuthProviders`, `apiCatalog`, `apiDuckdbSessions`, `apiMcpConnector`, `apiPatResolver`, `apiSemanticEngine`, `apiSourceConnections`, `cli`, `cliAdminData`, `oneShotExtract`, `wkKeboola`, `wkOrchestrator`, `workstation`.
 - **Google BigQuery** — `bigquery`: Remote views through the DuckDB BigQuery extension, materialized SQL and per-user passthrough reads, under a dry-run scan cap. Linked to: `agnes`, `apiDuckdbSessions`, `apiQuery`, `apiRemoteEngines`, `apiSourceAccess`, `wkBigQuery`, `wkOrchestrator`.
 - **Databricks** — `databricks`: SQL warehouse through the Statement Execution API; Unity Catalog metric views. Linked to: `agnes`, `apiDuckdbSessions`, `apiQuery`, `apiSemanticEngine`, `apiSourceConnections`, `wkDatabricks`, `wkOrchestrator`.
 - **Snowflake** — `snowflake`: Attached through DuckDB's snowflake extension for remote rows and materialized SQL; semantic views. Linked to: `agnes`, `apiDuckdbSessions`, `apiQuery`, `apiSemanticEngine`, `apiSourceConnections`, `wkOrchestrator`, `wkSnowflake`.
@@ -3107,14 +3168,14 @@ The second agent client the CLI converges: config.toml with Agnes's MCP entry an
 - **OpenAI-compatible endpoint** — `openaiCompat`: LiteLLM, OpenRouter, vLLM or a self-hosted detector: any endpoint the LLM client or anonymization reaches by base URL. Linked to: `agnes`, `wkAnonymize`, `wkLlmClient`.
 - **LLM dispatcher** — `llmDispatcher`: Optional proxy the broker forwards /v1/messages to instead of Anthropic. Linked to: `agnes`, `apiBroker`.
 - **Gemini Live API** — `geminiLive`: Realtime voice model for phone and browser calls. Linked to: `agnes`, `apiVoice`.
-- **Object store** — `objectStore`: S3-compatible buckets: the parquet distribution mirror behind 15-minute signed URLs, artifact blobs and harvested chat files. Linked to: `agnes`, `apiArtifactsBlobStore`, `apiArtifactsReader`, `apiManifest`, `cli`, `cliPull`, `gwAgentSessions`, `gwArtifacts`, `gwChatApi`, `wkMirror`.
+- **Object store** — `objectStore`: S3-compatible buckets: the parquet distribution mirror behind 15-minute signed URLs, artifact blobs and harvested chat files. Linked to: `agnes`, `apiArtifactsBlobStore`, `apiArtifactsReader`, `apiManifest`, `cli`, `cliPull`, `gwAgentSessions`, `gwArtifacts`, `gwChatApi`, `wkMirror`, `workstation`.
 - **Marketplace git repositories** — `marketplaceRepos`: Admin-registered Claude Code marketplaces cloned nightly, and the asset hosts their metadata points to. Linked to: `agnes`, `wkMarketplaceSync`.
 - **Git hosts** — `gitHosts`: Customer git repositories: semantic-model sources, the initial workspace template and agents' git remotes. Linked to: `agnes`, `apiBroker`, `apiSemanticEngine`, `apiWorkspaceTemplates`.
 - **DuckDB extension repository** — `duckdbExtensions`: Community and core extensions installed at startup and named by \_remote_attach. Linked to: `agnes`, `apiDuckdbSessions`, `wkOrchestrator`.
 - **Public ACME CA** — `acmeCa`: The certificate authority Caddy obtains and renews TLS certificates from over ACME, unless the instance loads its own certificate. Linked to: `agnes`, `caddy`.
 - **Google Fonts** — `googleFonts`: fonts.googleapis.com: the Inter font the browser loads on the default paper theme, and design-system font stylesheets on the default font-host allowlist. Linked to: `agnes`, `apiArtifactsReader`, `apiWeb`.
 - **cdnjs** — `cdnjs`: Public CDN the browser loads the CodeMirror editor from on /admin/prompts. Linked to: `agnes`, `apiWeb`.
-- **Python package index** — `packageIndex`: PyPI or an internal mirror, from which uv resolves the agnes CLI's dependencies on install and self-upgrade. Linked to: `cli`, `cliConverge`, `workstation`.
+- **Python package index** — `packageIndex`: PyPI or an internal mirror: uv resolves the agnes CLI's dependencies on install and self-upgrade, and the server fetches the pinned keboola-mcp-server for Keboola MCP tools. Linked to: `agnes`, `apiMcpConnector`, `cli`, `cliConverge`, `workstation`.
 - **Upstream MCP servers** — `externalMcpServers`: Admin-registered remote or stdio MCP servers whose tools Agnes materializes or passes through, and paid MCP endpoints. Linked to: `agnes`, `apiMcpConnector`, `apiWalletAccess`.
 - **Slack** — `slack`: Events over HTTP or Socket Mode, threaded replies and artifact watch digests. Linked to: `agnes`, `gwSlackBot`, `wkDeliveries`.
 - **Telegram** — `telegram`: Bot API: verification codes, notifications and watch digests. Linked to: `agnes`, `telegramBot`, `wkDeliveries`.
