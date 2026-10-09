@@ -70,7 +70,10 @@ model provider Agnes supports; one instance connects a subset. Every runtime
 destination in `docs/on-prem-deployment.md` Appendix A has an element, except
 what only deployment and build tooling reaches: the container registry the
 host's Docker pulls images from, and the npm and package-index fetches of the
-sandbox image build.
+sandbox image build. Ingress is drawn for the TLS deployment, where every client
+reaches Agnes through Caddy; a plain-HTTP instance without the `tls` profile
+exposes the app's port 8000 directly, which the Caddy description states rather
+than every client relationship being drawn twice.
 
 ## Views
 
