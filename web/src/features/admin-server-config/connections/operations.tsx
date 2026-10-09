@@ -11,6 +11,7 @@ import { messageOf, OVERVIEW_QUERY_KEY, type ServerConfigApi, type SettingsRespo
 import {
   Loading,
   text,
+  fingerprint,
   timeAgo,
   TrackedConnectionCard,
   valueOf,
@@ -64,7 +65,6 @@ async function loadProcesses(api: ApiClient): Promise<ProcessData> {
   }
 }
 
-/** The one-line story of a target's most recent restart request. */
 function lastRestart(request: RestartRequest | undefined): string {
   if (!request) return 'No restart requested yet.'
   const when = request.requested_at ? timeAgo(request.requested_at) : 'earlier'
@@ -365,6 +365,7 @@ function SecurityCheckConnection({
     <TrackedConnectionCard
       id="card-cfg-s-artifacts"
       ready={configured}
+      config={fingerprint(draft)}
       title="Artifact security check"
       about="Before live data reaches an artifact's script, an AI model checks the code. Pick which model does it."
       status={status}

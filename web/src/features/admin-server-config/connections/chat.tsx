@@ -3,7 +3,6 @@ import type { ConnectionTone } from '../../../patterns/ConnectionCard'
 import { CHAT_READINESS_QUERY_KEY, OVERVIEW_QUERY_KEY, type ServerConfigApi } from '../api'
 import { fingerprint, Loading, TrackedConnectionCard, type ConnectionModule } from './shared'
 
-/** Plain names for the other things chat needs, as readiness reports them. */
 const CHAT_NEEDS: Record<string, string> = {
   anthropic_api_key: 'the chat key',
   jwt_secret_key: 'a sign-in secret on the server (JWT_SECRET_KEY)',
@@ -15,7 +14,6 @@ const CHAT_NEEDS: Record<string, string> = {
   google_credentials: 'Google Cloud credentials on the server',
 }
 
-/** Why the last chat call failed, by the reason the server classified. */
 const CHAT_FAILURE: Record<string, { status: string; text: string }> = {
   auth_invalid: {
     status: 'Key turned down',

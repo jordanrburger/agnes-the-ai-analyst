@@ -1,5 +1,3 @@
-"""Overview and history read models behind the redesigned Server config page."""
-
 from __future__ import annotations
 
 import json
@@ -34,7 +32,6 @@ def _attention(body: dict) -> dict[str, dict]:
 
 @pytest.fixture
 def quiet(monkeypatch):
-    """A healthy baseline: restricted sign-in, AI key, email, no pending restart."""
     monkeypatch.setattr("app.auth.providers.google.is_available", lambda: True)
     monkeypatch.setattr("app.instance_config.get_allowed_domains", lambda: ["example.com"])
     monkeypatch.setattr("app.instance_config.get_guardrails_llm_provider_ready", lambda: True)
@@ -542,18 +539,21 @@ def test_a_failed_test_stops_needing_attention_once_its_area_changes(seeded_app,
     assert "test_failed:card-chat-section" not in _attention(_overview(seeded_app))
 
 
-def test_a_test_result_goes_stale_when_its_area_changes_after_it(seeded_app, quiet):
+def test_a_test_result_goes_stale_only_when_its_own_connection_changes(seeded_app, quiet):
     from src.repositories import audit_repo
 
-    body = {"connection": "card-chat-section", "ok": True, "text": "Working."}
-    seeded_app["client"].post(TESTS_URL, json=body, headers=_auth(seeded_app))
+    for connection in ("card-chat-section", "card-slack-secrets-section"):
+        body = {"connection": connection, "ok": True, "text": "Working."}
+        seeded_app["client"].post(TESTS_URL, json=body, headers=_auth(seeded_app))
     results = seeded_app["client"].get(TESTS_URL, headers=_auth(seeded_app)).json()["results"]
     assert results["card-chat-section"]["stale"] is False
     audit_repo().log(
         user_id="admin1", action="chat.secrets.update", resource="chat", params={"changed": ["anthropic_api_key"]}
     )
+    audit_repo().log(user_id="admin1", action="jira.secret.set", resource="jira", params={})
     results = seeded_app["client"].get(TESTS_URL, headers=_auth(seeded_app)).json()["results"]
     assert results["card-chat-section"]["stale"] is True
+    assert results["card-slack-secrets-section"]["stale"] is False
 
 
 def test_only_a_usable_connection_counts_as_connected(seeded_app):

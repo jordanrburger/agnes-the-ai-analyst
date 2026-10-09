@@ -4,10 +4,8 @@ const text = (v: SettingValue): string => (typeof v === 'string' ? v.trim() : ''
 const empty = (v: SettingValue): boolean =>
   v === null || v === '' || (Array.isArray(v) && v.length === 0)
 
-/** connectors/llm/factory.py DEFAULT_MODEL: what runs when ai.model is empty. */
 const BUILT_IN_MODEL = 'claude-haiku-4-5'
 
-/** Readable names for option values; the stored value never changes. */
 export const OPTION_LABELS: Record<string, string> = {
   anthropic: 'Anthropic',
   openai_compat: 'OpenAI-compatible gateway',
@@ -22,13 +20,11 @@ export const OPTION_LABELS: Record<string, string> = {
   base: 'Live network, real money (base)',
 }
 
-/** What a domain chip accepts: "acme.com", "eu.acme.co.uk". */
 export const DOMAIN = {
   test: (v: string) => /^[a-z0-9-]+(\.[a-z0-9-]+)+$/i.test(v.replace(/^@/, '')),
   example: 'yourcompany.com',
 }
 
-/** Questions search answers directly, as setting keys or `card:<id>`. Checked in order. */
 const QUESTIONS: [RegExp, string[]][] = [
   [/\b(who|what)\b.*\b(chang|edit|did)|\b(history|audit|changed)\b/i, ['history']],
   [
@@ -79,8 +75,6 @@ export function answers(query: string): string[] {
   return QUESTIONS.find(([pattern]) => pattern.test(q))?.[1] ?? []
 }
 
-/** Plain names and one-line purposes for connections still set up on the classic page,
-    keyed by card id, or `card id:group` where one card covers several things. */
 export const CARD_COPY: Record<string, { title?: string; about: string }> = {
   'cfg-s-data_source:BigQuery': {
     title: 'BigQuery connection',
@@ -139,14 +133,12 @@ export const CARD_COPY: Record<string, { title?: string; about: string }> = {
   },
 }
 
-/** What each model family is like, in plain words; unknown families get no description. */
 const MODEL_FAMILIES: [RegExp, string][] = [
   [/opus/i, '$$$ · Most capable. Best for hard questions; costs the most.'],
   [/sonnet/i, '$$ · Balanced between quality and cost.'],
   [/haiku/i, '$ · Fast and low cost. Good for everyday questions.'],
 ]
 
-/** "claude-haiku-4-5-20251001" → "Claude Haiku 4.5"; anything else stays as it is. */
 export function modelName(id: string): string {
   const m = /^claude-([a-z]+)-(\d+)(?:-(\d+))?(?:-\d{8})?$/i.exec(id)
   if (!m?.[1] || !m[2]) return id
@@ -164,12 +156,10 @@ export function modelOption(id: string) {
   }
 }
 
-/** Options that are only old aliases of another one; hidden unless currently chosen. */
 export const ALIAS_OPTIONS: Record<string, string[]> = {
   'data_source.type': ['csv'],
 }
 
-/** Admin words people search for that the labels don't use. Whole-word matches only. */
 export const SYNONYMS: Record<string, string[]> = {
   llm: ['ai', 'model'],
   gpt: ['openai'],
@@ -198,7 +188,6 @@ export const SYNONYMS: Record<string, string[]> = {
 
 const brand = (view: SettingsView) => text(view('instance.brand')) || 'Agnes'
 
-/** app/instance_config.py resolvers: what is used while a setting is empty. */
 export function inUse(key: string, view: SettingsView): string | undefined {
   switch (key) {
     case 'ai.model':
@@ -232,7 +221,6 @@ export function inUse(key: string, view: SettingsView): string | undefined {
   }
 }
 
-/** Where people see each branding setting (templates under app/web/templates). */
 export const SHOWS_IN: Record<string, string> = {
   'instance.name':
     'Shows in: browser tab, sign-in page heading, under the logo in the side menu, sender name on sign-in emails',
@@ -250,7 +238,6 @@ export const SHOWS_IN: Record<string, string> = {
     "Shows in: the folder on each analyst's computer, and the command they type",
 }
 
-/** The concrete effect of a change that needs confirmation, shown in review. */
 export function consequence(change: SettingsChange): string | undefined {
   const v = change.after
   switch (change.item.key) {
@@ -305,7 +292,6 @@ export function consequence(change: SettingsChange): string | undefined {
   }
 }
 
-/** Notes at the top of a subgroup. */
 export function groupNote(group: string, view: SettingsView): string | undefined {
   const main = text(view('data_source.type'))
   switch (group) {
@@ -330,7 +316,6 @@ export function groupNote(group: string, view: SettingsView): string | undefined
   }
 }
 
-/** Example values for settings typed as JSON, shown while they are empty. */
 export const EXAMPLES: Record<string, string> = {
   'ai.vertex.model_regions': '{\n  "claude-haiku-4-5": "us-east5"\n}',
   'connectors.globals': '{\n  "AGNES_INSTANCE_BRAND": "Acme"\n}',

@@ -112,7 +112,6 @@ function ServerConfigAreaRoute() {
   )
 }
 
-/** The model in use stays nameable (in the review, for example) even when the list omits it. */
 function withCurrent(options: ReturnType<typeof modelOption>[], value: unknown) {
   return typeof value === 'string' && value && !options.some((o) => o.value === value)
     ? [...options, modelOption(value)]

@@ -36,7 +36,6 @@ function List({ label, values }: { label: string; values: string[] }) {
   )
 }
 
-/** The way back to the old page, kept for one release as a fallback. */
 export function ClassicPageLink() {
   return (
     <Button variant="inline" size="small" asChild>
@@ -45,7 +44,6 @@ export function ClassicPageLink() {
   )
 }
 
-/** Export (backup) and Import buttons, on the Server & operations page. */
 export function TransferActions({
   items,
   instanceName,
@@ -53,7 +51,6 @@ export function TransferActions({
 }: {
   items: SettingItem[]
   instanceName: string
-  /** Saves the imported values with any confirmations given; resolves with a plain confirmation. */
   onImport: (values: Record<string, SettingValue>, confirmations: string[]) => Promise<string>
 }) {
   const [exporting, setExporting] = useState(false)

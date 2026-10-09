@@ -632,12 +632,14 @@ def test_anonymous_json_client_gets_401_on_bare_route(tmp_path, monkeypatch, sha
 
 
 def test_readiness_says_where_the_chat_key_comes_from(api_client: TestClient, monkeypatch):
+    from app.secrets import _SERVER_ENV
+
     monkeypatch.setattr("app.secrets.overlay_token_present", lambda name: True)
     assert api_client.get("/admin/chat/readiness").json()["anthropic_api_key_source"] == "page"
     monkeypatch.setattr("app.secrets.overlay_token_present", lambda name: False)
-    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-from-the-server")
+    monkeypatch.setitem(_SERVER_ENV, "ANTHROPIC_API_KEY", "sk-from-the-server")
     assert api_client.get("/admin/chat/readiness").json()["anthropic_api_key_source"] == "server"
-    monkeypatch.delenv("ANTHROPIC_API_KEY")
+    monkeypatch.delitem(_SERVER_ENV, "ANTHROPIC_API_KEY")
     assert api_client.get("/admin/chat/readiness").json()["anthropic_api_key_source"] == "unset"
 
 

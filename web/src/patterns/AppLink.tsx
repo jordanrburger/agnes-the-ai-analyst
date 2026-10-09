@@ -1,8 +1,6 @@
 import { useRouter } from '@tanstack/react-router'
 import type { MouseEvent, ReactNode } from 'react'
 
-/** A plain link that moves inside the app (so unsaved-change guards still run) and
-    falls back to a normal page load for new-tab clicks. */
 export function AppLink({
   href,
   className,

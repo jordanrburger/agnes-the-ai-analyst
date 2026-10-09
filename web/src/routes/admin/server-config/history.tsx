@@ -18,7 +18,7 @@ function ServerConfigHistoryRoute() {
   const router = useRouter()
   const { client, settings, overview, restart } = useServerConfig(api)
   const history = useQuery({
-    queryKey: HISTORY_QUERY_KEY,
+    queryKey: [...HISTORY_QUERY_KEY, 200],
     queryFn: () => client.history(undefined, 200),
   })
 

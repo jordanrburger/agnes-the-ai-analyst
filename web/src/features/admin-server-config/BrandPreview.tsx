@@ -3,7 +3,6 @@ import { inUse } from './copy'
 
 const text = (v: unknown): string => (typeof v === 'string' ? v.trim() : '')
 
-/** Where the branding names appear, from the values as they'd be after saving. */
 export function BrandPreview({ view }: { view: SettingsView }) {
   const brand = text(view('instance.brand')) || 'Agnes'
   const name = text(view('instance.name')) || (inUse('instance.name', view) ?? brand)

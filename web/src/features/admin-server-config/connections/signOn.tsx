@@ -17,12 +17,10 @@ const CLASSIC = '/admin/server-config/classic'
 const NO_VAULT =
   "The server can't store secrets yet. Ask whoever runs it to set up the secrets vault."
 
-/** The server refuses these settings because it doesn't run on Postgres. */
 export function isPostgresOnly(err: unknown): boolean {
   return err instanceof ApiError && (err.status === 501 || /postgres/i.test(err.message))
 }
 
-/** A server message without its machine prefix ("last_login_door: …" becomes "…"). */
 function plain(err: unknown): string {
   const raw = err instanceof Error ? err.message : String(err)
   if (/vault_key_not_configured/.test(raw)) return NO_VAULT
@@ -152,7 +150,6 @@ function SsoConnection({ api }: { api: ApiClient }) {
   const ready = cfg.configured && secretSet
   const registration = cfg.idp_registration[shown.preset]
 
-  /** Saves the settings once every required one is filled in; until then they're held here. */
   const commit = async (next: Partial<SsoValues>): Promise<string> => {
     const merged = { ...draft, ...next }
     const missing = missingOf({ ...base, ...merged })
@@ -775,7 +772,6 @@ function OktaConnection({ api }: { api: ApiClient }) {
   )
 }
 
-/** Replaces classic cards: sso-section, group-sources-section. */
 export const signOnModules: ConnectionModule[] = [
   {
     area: 'access',

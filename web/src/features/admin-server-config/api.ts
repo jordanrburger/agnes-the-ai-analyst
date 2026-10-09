@@ -24,7 +24,6 @@ export const CONNECTION_TESTS_QUERY_KEY = ['server-config', 'connection-tests'] 
 export const CHAT_READINESS_QUERY_KEY = ['server-config', 'chat-readiness'] as const
 export const SOURCE_CONNECTIONS_QUERY_KEY = ['server-config', 'source-connections'] as const
 
-/** A named data source connection from the Data sources page. */
 export interface SourceConnection {
   id: string
   name: string
@@ -40,7 +39,6 @@ export const SETTINGS_QUERY_KEY = ['server-config', 'settings'] as const
 export const OVERVIEW_QUERY_KEY = ['server-config', 'overview'] as const
 export const HISTORY_QUERY_KEY = ['server-config', 'history'] as const
 
-/** Server refusals the page answers with one more confirmation instead of an error. */
 const CONFIRMATIONS: Record<string, { flag: string; title: string }> = {
   connection_change_affects_registrations: {
     flag: 'confirm_connection_change',
@@ -52,10 +50,6 @@ const CONFIRMATIONS: Record<string, { flag: string; title: string }> = {
   },
 }
 
-/**
- * The patch for one leaf. The server deep-merges objects, so a key removed from a map has to
- * be sent as `null` or it would quietly stay stored.
- */
 function leafPatch(before: SettingValue, after: SettingValue): unknown {
   const isObject = (v: unknown): v is Record<string, unknown> =>
     !!v && typeof v === 'object' && !Array.isArray(v)
@@ -68,7 +62,6 @@ function leafPatch(before: SettingValue, after: SettingValue): unknown {
   return patch
 }
 
-/** Nest the changed leaves under their section, `null` meaning "remove this page's override". */
 export function patchFor(
   changes: SettingsChange[],
   sectionOf: (key: string) => { section: string; path: string[] } | undefined,
@@ -97,7 +90,6 @@ type Detail = {
   detail?: unknown
 }
 
-/** The refusal code: `code`, or `error` (connection change) or `reason` (BigQuery widening). */
 export function codeOf(detail: unknown): string | undefined {
   if (detail && typeof detail === 'object') {
     const d = detail as Detail
@@ -117,7 +109,6 @@ export function messageOf(detail: unknown, fallback: string): string {
   return fallback
 }
 
-/** Turns an API refusal into an Error with the server's plain hint, never raw JSON. */
 async function plain<T>(request: Parameters<typeof unwrap<T>>[0]): Promise<T> {
   try {
     return await unwrap(request)
@@ -142,7 +133,6 @@ export const KEY_ERRORS: Record<string, string> = {
     "This server can't store keys yet. Ask whoever runs it to set AGNES_VAULT_KEY.",
 }
 
-/** Connection-test failures in plain words; the server's hint is kept as the reason. */
 function testFailure(err: unknown, service: string): string {
   if (!(err instanceof ApiError)) return err instanceof Error ? err.message : String(err)
   const d = (err.detail ?? {}) as { kind?: unknown; hint?: unknown; message?: unknown }
@@ -174,7 +164,6 @@ export function serverConfigApi(api: ApiClient) {
           params: { query: area ? { area, limit } : { limit } },
         }),
       ),
-    /** The models the AI company offers (live where it can list them, otherwise a curated list). */
     aiModels: (): Promise<components['schemas']['CodeReviewModelsResponse']> =>
       unwrap(api.GET('/api/admin/artifacts/code-review/models')),
     connectionTests: (): Promise<ConnectionTests> =>
@@ -217,7 +206,6 @@ export function serverConfigApi(api: ApiClient) {
         }
       return { ok: false, text: `Chat won't work yet: ${problems.join('; ')}.` }
     },
-    /** One tiny real call with the AI settings, through the same path the AI features use. */
     testAiKey: async (): Promise<{ ok: boolean; text: string }> => {
       const r = await plain(
         api.POST('/api/admin/artifacts/code-review/test', { body: { model: '' } }),
@@ -287,7 +275,6 @@ export function serverConfigApi(api: ApiClient) {
         return { ok: false, text: testFailure(err, 'BigQuery') }
       }
     },
-    /** Restarts every process the waiting changes need; the API, which answers, goes last. */
     restart: async (targets: string[]): Promise<string> => {
       const order = ['scheduler', 'worker', 'gateway', 'api'] as const
       const wanted = order.filter((t) => targets.includes(t))

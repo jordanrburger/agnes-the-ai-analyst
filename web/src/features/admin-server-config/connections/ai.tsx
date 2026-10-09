@@ -4,7 +4,6 @@ import { settingAnchor } from '../../../patterns/settingsParts'
 import type { ServerConfigApi, SettingsResponse } from '../api'
 import { fingerprint, text, TrackedConnectionCard, valueOf, type ConnectionModule } from './shared'
 
-/** The main AI key (ai.api_key): saved through the settings, tested with one tiny AI call. */
 function AiKeyConnection({ data, client }: { data: SettingsResponse; client: ServerConfigApi }) {
   const queryClient = useQueryClient()
   const setting = data.settings.find((s) => s.key === 'ai.api_key')

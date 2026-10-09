@@ -15,7 +15,6 @@ function plural(n: number, word: string) {
   return `${n} ${word}${n === 1 ? '' : 's'}`
 }
 
-/** Settings, overview and the save/restart actions shared by the server-config routes. */
 export function useServerConfig(api: ApiClient) {
   const client = useMemo(() => serverConfigApi(api), [api])
   const queryClient = useQueryClient()
@@ -36,7 +35,6 @@ export function useServerConfig(api: ApiClient) {
       : `Saved ${plural(changes.length, 'change')}. Some apply after Agnes restarts.`
   }
 
-  /** Saves values from an import file in one request. */
   const importValues = async (
     values: Record<string, SettingValue>,
     confirmations: string[],

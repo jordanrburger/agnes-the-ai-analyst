@@ -139,7 +139,6 @@ const SSO = '/api/admin/sso/config'
 const OKTA = '/api/admin/group-sources/okta'
 const PG = fail(501, 'This feature requires the Postgres backend')
 
-/** Cards start compact unless something needs fixing; this opens one to reach its fields. */
 async function open(cardId: string) {
   const toggle = await waitFor(() =>
     within(document.getElementById(cardId) as HTMLElement).getByRole('button', {

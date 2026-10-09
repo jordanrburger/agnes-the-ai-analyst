@@ -21,7 +21,6 @@ export const MODULES: ConnectionModule[] = [
   ...operationsModules,
 ]
 
-/** Card ids the new page renders itself, so the classic links for them are dropped. */
 export const NATIVE_CARDS = MODULES.flatMap((m) => m.replaces)
 
 export function AreaConnections({

@@ -101,7 +101,6 @@ const storeRoutes = (over: Record<string, Reply> = {}): Record<string, Reply> =>
   ...over,
 })
 
-/** Cards start compact unless something needs fixing; this opens one to reach its fields. */
 async function open(cardId: string) {
   const toggle = await waitFor(() =>
     within(document.getElementById(cardId) as HTMLElement).getByRole('button', {

@@ -44,7 +44,6 @@ export type {
   SettingValue,
 } from './settings'
 
-/** How an essential setting is presented; plain kinds fall back to a control by `kind`. */
 export type SettingControl =
   | 'chips'
   | 'checks'
@@ -64,11 +63,9 @@ export interface SettingOption {
   value: string
   label: string
   description?: string
-  /** A colour sample for `swatches`. */
   swatch?: string
 }
 
-/** One setting. Behaviour (effect, lock, confirmation) comes from the server. */
 export interface SettingItem {
   key: string
   area: string
@@ -76,7 +73,6 @@ export interface SettingItem {
   label: string
   help?: string
   tier: 'basic' | 'advanced'
-  /** Position among the area's essentials; unset means it sits under Advanced settings. */
   essential?: number | null
   kind: SettingKind
   control?: SettingControl
@@ -86,29 +82,19 @@ export interface SettingItem {
   value: SettingValue
   defaultValue: SettingValue
   source: SettingSource
-  /** Set when the value can't be changed here; says why and where it is changed instead. */
   lockedReason?: string | null
   effect: SettingEffect
   needsConfirmation?: boolean
-  /** The server reads this only while another setting in the same area has one of these
-      values; until then the page folds it away under a line that says `text`. */
   onlyWhen?: { key: string; values: SettingValue[]; text: string }
   secretSet?: boolean | null
-  /** Extra line under the help, e.g. where a name appears. */
   note?: string
-  /** Longer engineering detail, shown under Details. */
   technical?: string
   overridden?: boolean
   resetValue?: SettingValue
   resetFrom?: 'default' | 'config_file'
-  /** Values a chip list accepts, e.g. domains. */
   accepts?: { test: (value: string) => boolean; example: string }
-  /** What is actually in effect while the setting is empty, e.g. the sign-in methods the
-      server has set up. Choice controls show it as selected. */
   implicitValue?: SettingValue
-  /** What a typed value looks like, shown in an empty field, e.g. a JSON shape. */
   example?: string
-  /** A plain warning about the value in force, e.g. "Anyone with a Google account can sign in." */
   warning?: string
 }
 
@@ -119,10 +105,8 @@ export interface SettingsChange {
   reset: boolean
 }
 
-/** Read values as they would be after saving the current draft. */
 export type SettingsView = (key: string) => SettingValue
 
-/** Thrown by `onSave` when the server needs one more explicit confirmation. */
 export class SettingsConfirmationRequired extends Error {
   readonly confirmation: string
   readonly title: string
@@ -171,7 +155,6 @@ export function Tag({
   )
 }
 
-/** Values shown in review and history: plain words, never raw ids. */
 export function shownValue(item: SettingItem, value: SettingValue, reset = false): string {
   if (item.kind === 'secret' || item.control === 'secret') {
     if (reset) return 'removed'
@@ -312,8 +295,6 @@ const SPANS: [number, string][] = [
   [60, 'minute'],
 ]
 
-/** A long number said the way people read it: 86400 seconds is "24 hours", 2000000 is
-    "2,000,000". Nothing when the number already reads fine. */
 export function readable(n: number, unit?: string | null): string | null {
   if (!Number.isFinite(n) || n <= 0) return null
   const perUnit = unit === 'seconds' ? 1 : unit === 'minutes' ? 60 : unit === 'hours' ? 3600 : 0
@@ -657,7 +638,6 @@ export interface RowProps {
   pending?: boolean
   lastChange?: string
   compact?: boolean
-  /** The lock reason is already said once for the group, so the row only carries the tag. */
   lockSaid?: boolean
   onEdit: (next: DraftEntry) => void
   onUndo: () => void
@@ -822,7 +802,6 @@ interface ReviewProps {
   emptyMeaning?: (change: SettingsChange, side: 'before' | 'after') => string | undefined
   saving: boolean
   error: string | null
-  /** Whether this server can restart itself from the page. */
   canRestart?: boolean
   onCancel: () => void
   onSave: () => void
@@ -941,7 +920,6 @@ export interface PendingChange {
 export interface RestartState {
   pending: PendingChange[]
   canRestart: boolean
-  /** Why this instance can't restart itself, in plain words. */
   reason?: string | null
   onRestart?: () => Promise<string>
 }
@@ -1065,7 +1043,6 @@ export interface AreaNavItem {
   id: string
   name: string
   href: string
-  /** How many things in this area need attention; shown as a count, nothing when 0. */
   issues?: number
   operator?: boolean
 }
@@ -1114,7 +1091,6 @@ export function AreaNav({
 export interface SearchEntry {
   id: string
   title: string
-  /** Where it lives, e.g. "Sign-in & access". */
   where: string
   help?: string
   value?: string
@@ -1126,7 +1102,6 @@ export interface SearchEntry {
 export interface SettingsSearch<T> {
   index: (data: T) => SearchEntry[]
   synonyms?: Record<string, string[]>
-  /** Entry ids that answer a question, e.g. "who can log in". */
   answers?: (query: string) => string[]
 }
 
@@ -1137,7 +1112,6 @@ export function SearchBox({
 }: {
   value: string
   onChange: (q: string) => void
-  /** Enter: open the top result. */
   onSubmit?: () => void
 }) {
   return (
@@ -1159,7 +1133,6 @@ export function SearchBox({
   )
 }
 
-/** Opens the top search result, for Enter in the search box. */
 export function useOpenTopResult<T>(data: T, query: string, search: SettingsSearch<T> | undefined) {
   const router = useRouter()
   return () => {
@@ -1170,7 +1143,6 @@ export function useOpenTopResult<T>(data: T, query: string, search: SettingsSear
   }
 }
 
-/** Search results: question answers first, then matches ranked by how well they fit. */
 export function rankSearch<T>(
   data: T,
   query: string,
@@ -1262,16 +1234,12 @@ export function SearchResults<T>({
 
 export interface HistoryEntry {
   id: string
-  /** Shown as is, e.g. "8 Oct, 11:24". */
   at: string
-  /** The same moment as an ISO date, for filtering by period. */
   when?: string
   who: string
   areaName?: string
-  /** Area ids the entry touched, for filtering by area. */
   areas?: string[]
   items: string[]
-  /** The items with a link to the setting each one changed, when there is one. */
   lines?: { text: string; href?: string }[]
 }
 
@@ -1298,7 +1266,6 @@ export function HistoryList({ entries }: { entries: HistoryEntry[] }) {
   )
 }
 
-/** The page's two columns, kept while settings load or fail so nothing jumps when they arrive. */
 export function SettingsFrame({ children }: { children: ReactNode }) {
   return (
     <div className="settings">

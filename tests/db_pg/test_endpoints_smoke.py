@@ -1623,8 +1623,6 @@ class TestUploadSmoke:
 
 
 class TestServerConfigRedesignSmoke:
-    """The redesigned server config page's read models and connection-test log, on both backends."""
-
     COVERED_ROUTES = {
         "GET /api/admin/server-config/settings",
         "GET /api/admin/server-config/overview",

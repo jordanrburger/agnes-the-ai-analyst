@@ -164,11 +164,22 @@ def test_env_variable_names_are_shown_not_masked(seeded_app):
     assert rows["data_source.snowflake.private_key_env"]["value"] == "SNOWFLAKE_PRIVATE_KEY"
 
 
-def test_env_leaf_never_shows_a_credential(seeded_app, monkeypatch):
+def test_env_leaf_never_shows_a_credential(seeded_app, monkeypatch, tmp_path):
     _write_overlay({"data_source": {"snowflake": {"token_env": "sk-live-abc123def456"}}})
     assert _settings(seeded_app)["data_source.snowflake.token_env"]["value"] != "sk-live-abc123def456"
     monkeypatch.setenv("SNOWFLAKE_SECRET_FOR_TEST", "AKIAIOSFODNN7EXAMPLE")
     _write_overlay({"data_source": {"snowflake": {"token_env": "${SNOWFLAKE_SECRET_FOR_TEST}"}}})
+    response = seeded_app["client"].get(SETTINGS_URL, headers=_auth(seeded_app))
+    assert "AKIAIOSFODNN7EXAMPLE" not in response.text
+    rows = {row["key"]: row for row in response.json()["settings"]}
+    assert rows["data_source.snowflake.token_env"]["value"] == "${SNOWFLAKE_SECRET_FOR_TEST}"
+    config_dir = tmp_path / "static-config"
+    config_dir.mkdir()
+    (config_dir / "instance.yaml").write_text(
+        "data_source:\n  snowflake:\n    token_env: ${SNOWFLAKE_SECRET_FOR_TEST}\n"
+    )
+    monkeypatch.setattr("config.loader.CONFIG_DIR", config_dir)
+    _write_overlay({})
     response = seeded_app["client"].get(SETTINGS_URL, headers=_auth(seeded_app))
     assert "AKIAIOSFODNN7EXAMPLE" not in response.text
     rows = {row["key"]: row for row in response.json()["settings"]}
@@ -265,7 +276,6 @@ def test_save_response_model_matches_the_real_response(seeded_app):
 
 
 def test_settings_mask_any_value_whose_key_looks_like_a_credential():
-    """A credential-looking leaf is masked even when it is not declared as a secret."""
     from app.api.server_config_settings import _safe_value
 
     assert _safe_value("text", "abc123", "client_secret") != "abc123"
@@ -296,8 +306,6 @@ def test_reset_goes_back_to_the_config_file_value_when_it_sets_one(seeded_app, m
 
 
 def test_needs_confirmation_matches_the_servers_danger_rules(seeded_app):
-    """The page always sends confirm_danger after its own acknowledgement, so its flag
-    must cover exactly what POST /server-config refuses without one."""
     for key, row in _settings(seeded_app).items():
         section, path = row["section"], row["path"]
         expected = section in admin._DANGER_SECTIONS or (

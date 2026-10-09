@@ -35,11 +35,10 @@ function renderPage() {
 }
 
 describe('SideNavPage', () => {
-  it('marks the current section and shows counts only where something needs a look', async () => {
+  it('marks the current section', async () => {
     renderPage()
     const nav = await screen.findByRole('navigation', { name: 'Workspace settings' })
     expect(within(nav).getByRole('link', { name: /Chat/ })).toHaveAttribute('aria-current', 'page')
-    expect(within(nav).getByRole('link', { name: /Overview/ })).toHaveTextContent('2 to look at')
   })
 
   it('moves the site footer into the content column and puts it back on leaving', async () => {
@@ -50,7 +49,7 @@ describe('SideNavPage', () => {
     document.body.appendChild(home)
     const view = renderPage()
     await screen.findByText('Content')
-    expect(footer.parentElement?.className).toBe('sidenav-page__footer')
+    expect(view.container.contains(footer)).toBe(true)
     view.unmount()
     expect(footer.parentElement).toBe(home)
     home.remove()

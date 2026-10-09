@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+from pathlib import Path
 from typing import Any, Literal, cast
 
 import yaml  # type: ignore[import-untyped]
@@ -159,9 +160,6 @@ def _kind_from_value(value: Any) -> SettingKind:
 
 
 def _safe_value(kind: SettingKind, value: Any, leaf: str) -> Any:
-    """The value as the page may see it: never a secret, and any value whose key
-    looks like a credential (``*_token``, ``*_password``…) is masked the same way
-    ``GET /api/admin/server-config`` masks it, whatever kind it was given."""
     from app.api.admin import _redact
 
     if kind == "secret" or value is _MISSING:
@@ -170,11 +168,6 @@ def _safe_value(kind: SettingKind, value: Any, leaf: str) -> Any:
 
 
 def _env_name(leaf: str, unresolved: Any) -> str | None:
-    """What a ``*_env`` leaf shows instead of "***": the variable NAME it holds
-    (``SNOWFLAKE_TOKEN``) or the ``${VAR}`` reference as typed. Only ever given
-    an unresolved value (the raw overlay or a code default), never the loaded
-    config, where ``${VAR}`` has already become the credential itself; anything
-    not shaped like a name stays masked."""
     from app.api import admin
 
     if not admin._is_env_name_key(leaf):
@@ -197,14 +190,17 @@ def _env_reason(env_var: str) -> str:
 
 
 def _load_static_config() -> dict:
-    """The static instance.yaml alone (no overlay), or empty when there is none."""
-    try:
-        from config.loader import load_instance_config
+    from config.loader import CONFIG_DIR
 
-        loaded = load_instance_config()
-    except (FileNotFoundError, ValueError, OSError, yaml.YAMLError):
-        return {}
-    return loaded if isinstance(loaded, dict) else {}
+    for path in (CONFIG_DIR / "instance.yaml", Path("./config/instance.yaml")):
+        if not path.exists():
+            continue
+        try:
+            loaded = yaml.safe_load(path.read_text())
+        except (OSError, yaml.YAMLError):
+            return {}
+        return loaded if isinstance(loaded, dict) else {}
+    return {}
 
 
 def build_settings_response() -> ServerConfigSettingsResponse:
@@ -298,7 +294,16 @@ def build_settings_response() -> ServerConfigSettingsResponse:
                 raw_value = default
             value = _safe_value(kind, raw_value, parts[-1])
             in_overlay = _dig(overlay, parts)
-            unresolved = in_overlay if in_overlay is not _MISSING else default if in_merged is _MISSING else _MISSING
+            in_file = _dig(static, parts)
+            unresolved = (
+                in_overlay
+                if in_overlay is not _MISSING
+                else in_file
+                if in_file is not _MISSING
+                else default
+                if in_merged is _MISSING
+                else _MISSING
+            )
             if (name := _env_name(parts[-1], unresolved)) is not None:
                 value = name
 
@@ -355,8 +360,7 @@ def build_settings_response() -> ServerConfigSettingsResponse:
                 overridden=overridden,
                 reset_value=None
                 if kind == "secret" or reset_raw is None
-                else (reset_source == "default" and _env_name(parts[-1], reset_raw))
-                or _safe_value(kind, reset_raw, parts[-1]),
+                else _env_name(parts[-1], reset_raw) or _safe_value(kind, reset_raw, parts[-1]),
                 reset_source=reset_source,
             )
         )

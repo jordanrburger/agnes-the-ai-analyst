@@ -196,13 +196,11 @@ async def chat_readiness(request: Request, _admin: dict = Depends(require_admin)
 
 
 def _anthropic_key_source() -> Literal["page", "server", "unset"]:
-    import os
-
-    from app.secrets import overlay_token_present
+    from app.secrets import overlay_token_present, server_env_value
 
     if overlay_token_present(ENV_ANTHROPIC):
         return "page"
-    return "server" if os.environ.get(ENV_ANTHROPIC, "").strip() else "unset"
+    return "server" if server_env_value(ENV_ANTHROPIC) is not None else "unset"
 
 
 @router.post("/secrets", response_model=ChatSecretsSaveResponse)
@@ -274,16 +272,13 @@ async def remove_chat_key(admin: dict = Depends(require_admin)) -> None:
                 "Ask whoever runs the server to fix AGNES_VAULT_KEY.",
             },
         ) from exc
-    try:
-        audit_repo().log(
-            user_id=admin.get("id"),
-            action="chat.secrets.update",
-            resource="chat",
-            params={"removed": ["anthropic_api_key"]},
-            result="success",
-        )
-    except Exception:
-        logger.exception("failed to audit chat.secrets.update")
+    log_safe(
+        user_id=admin.get("id"),
+        action="chat.secrets.update",
+        resource="chat",
+        params={"removed": ["anthropic_api_key"]},
+        result="success",
+    )
 
 
 @router.post("/secrets/test", response_model=ChatSecretsTestResponse, response_model_exclude_none=True)

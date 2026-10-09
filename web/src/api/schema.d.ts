@@ -33873,7 +33873,7 @@ export interface components {
             ok: boolean;
             /**
              * Stale
-             * @description Something in this connection's area was saved after the test
+             * @description This connection's key or settings were saved after the test
              * @default false
              */
             stale: boolean;

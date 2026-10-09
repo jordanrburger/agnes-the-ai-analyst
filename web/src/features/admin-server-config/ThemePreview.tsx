@@ -8,11 +8,6 @@ const NAMES: Record<string, string> = {
   dark: 'Dark',
 }
 
-/**
- * Picking a colour theme previews it on this page right away, with the real colours, until it
- * is saved or undone. "Auto" follows each person's own light or dark setting, so it isn't
- * previewed. The page's own theme comes back as soon as the choice matches what's saved.
- */
 export function ThemePreview({ view, saved }: { view: SettingsView; saved: SettingValue }) {
   const chosen = typeof view('instance.theme') === 'string' ? String(view('instance.theme')) : ''
   const previewing = !!chosen && chosen !== saved && chosen !== 'auto' && !!NAMES[chosen]

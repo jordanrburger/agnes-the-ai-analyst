@@ -85,12 +85,16 @@ describe('export and import', () => {
         'chat.spend': 50,
         'slack.token': 'x',
         'legacy.toggle': true,
+        'ai.vertex.model_regions': ['eu'],
       },
       ITEMS,
     )
     expect(plan.apply).toEqual({ 'instance.theme': 'blue' })
     expect(plan.same).toEqual(['instance.name'])
-    expect(plan.wrongKind).toEqual(['chat.enabled (got "yes")'])
+    expect(plan.wrongKind).toEqual([
+      'chat.enabled (got "yes")',
+      'ai.vertex.model_regions (got ["eu"])',
+    ])
     expect(plan.locked).toEqual(['chat.spend'])
     expect(plan.notImportable).toEqual(['slack.token'])
     expect(plan.unknown).toEqual(['legacy.toggle'])

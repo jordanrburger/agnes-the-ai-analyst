@@ -16,16 +16,13 @@ interface SecretRow {
 
 interface ServiceState {
   secrets: SecretRow[]
-  /** Support only: the shortest value the server accepts. */
   minLength?: number
-  /** Jira only: where each plain setting comes from. */
   settings?: { name: string; source: string }[]
 }
 
 interface SecretSpec {
   name: string
   label: string
-  /** Missing it leaves the service incomplete once another required secret is saved. */
   required: boolean
 }
 
@@ -33,15 +30,11 @@ interface ServiceSpec {
   cardId: string
   title: string
   about: string
-  /** Query key for the service's secrets. */
   queryKey: string
   what: string
   secrets: SecretSpec[]
-  /** Whole-service guidance, shown in the first card. */
   intro: ReactNode
-  /** The server setting a secret comes from, for the "ask whoever runs it" line. */
   envName: (name: string) => string
-  /** True when a secret from the environment can't be replaced here. */
   envLocks: boolean
   load: () => Promise<ServiceState>
   put: (name: string, value: string) => Promise<string>
@@ -51,7 +44,6 @@ interface ServiceSpec {
 const VAULT_MISSING =
   "This server has no vault key, so secrets can't be stored. Ask whoever runs it to set AGNES_VAULT_KEY."
 
-/** Plain words for a failed save: no status codes, no "code: " prefixes. */
 function friendly(err: unknown): Error {
   if (err instanceof ApiError) {
     if (err.status === 409) return new Error(VAULT_MISSING)
@@ -77,7 +69,6 @@ const SOURCE_WORDS: Record<string, string> = {
   unset: 'Not set',
 }
 
-/** One status for the whole service, from every secret's state. */
 function serviceStatus(
   rows: SecretRow[],
   specs: SecretSpec[],
@@ -348,7 +339,6 @@ function supportService(api: ApiClient): ServiceSpec {
 const classicHref = (data: SettingsResponse, id: string) =>
   data.cards.find((c) => c.card_id === id)?.href
 
-/** Replaces classic cards: slack-secrets-section, jira-secrets-section, support-secrets-section. */
 export const messagingModules: ConnectionModule[] = [
   {
     area: 'integrations',

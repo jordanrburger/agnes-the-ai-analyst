@@ -96,7 +96,6 @@ class SsoConfigStatus(BaseModel):
 
 
 def _text(value: Any) -> str | None:
-    """A discovery field as text; a malformed document must read as data, not crash the probe."""
     return value if isinstance(value, str) else (None if value is None else str(value))
 
 

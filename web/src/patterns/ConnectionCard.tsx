@@ -6,33 +6,24 @@ import './patterns.css'
 
 export type ConnectionTone = 'ok' | 'warn' | 'bad' | 'off'
 
-/** The status text a connection uses when this server can't offer it at all. */
 export const notAvailableText = 'Not available on this server'
 
-/** Dispatched on a card's element to open it, e.g. when a link lands on it. */
 export const openConnectionEvent = 'connection:open'
 
 export interface ConnectionKey {
   label: string
   stored: boolean
-  /** Replaces the row's "Saved" / "Not set" tag, e.g. "Waiting for the other key". */
   statusText?: string
-  /** Set when the key can't be changed here (e.g. it comes from the server's environment). */
   lockedReason?: string
   multiline?: boolean
   placeholder?: string
-  /** Shown under the field, e.g. "Applies after Agnes restarts". */
   hint?: string
-  /** A plain reason the pasted value can't be right, checked before saving. */
   validate?: (value: string) => string | undefined
-  /** Saves the key; resolves with a plain confirmation. */
   onSave: (value: string) => Promise<string>
   onRemove?: () => Promise<string>
-  /** What removing the key does, for the confirmation. */
   removeNote?: string
 }
 
-/** A plain setting the connection needs, like its address; saved on its own. */
 export interface ConnectionField {
   label: string
   value: string
@@ -43,34 +34,24 @@ export interface ConnectionField {
 
 export interface ConnectionTest {
   label?: string
-  /** Why the test can't run yet; the button is disabled and this is shown instead. */
   blockedReason?: string
   run: () => Promise<{ ok: boolean; text: string }>
 }
 
 export interface ConnectionCardProps {
-  /** Anchor id, so links like "#card-chat-section" land here. */
   id: string
   title: string
   about: string
   status: { tone: ConnectionTone; text: string }
-  /** A short line next to the status, e.g. "checked 2 days ago by Dana". */
   statusNote?: string
-  /** Told about every finished test, e.g. so it can be recorded. */
   onTested?: (result: { ok: boolean; text: string }) => void
   facts?: { label: string; value: ReactNode }[]
   fields?: ConnectionField[]
   keyField?: ConnectionKey
-  /** Several keys under one status, e.g. a bot token and a signing secret. */
   keyFields?: ConnectionKey[]
   test?: ConnectionTest
-  /** Extra guidance inside the open card. */
   note?: ReactNode
-  /** Set when this server can't offer the connection at all: the card shows only why, quietly,
-      with nothing to open or set up. */
   unavailable?: string
-  /** Starts open; defaults to open only when something needs fixing (warn or bad). A connection
-      that simply isn't set up stays compact with a "Set up" button. */
   defaultOpen?: boolean
 }
 

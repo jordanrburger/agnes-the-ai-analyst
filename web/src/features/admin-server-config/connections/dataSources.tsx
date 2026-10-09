@@ -19,7 +19,6 @@ interface SourceSpec {
   keyLabel: string
   multiline?: boolean
   placeholder?: string
-  /** The address-like setting the connection needs, saved from the card. */
   where: { label: string; key: string; path: [string, string]; placeholder: string }
   optionalKey?: string
   validate: (value: string) => string | undefined

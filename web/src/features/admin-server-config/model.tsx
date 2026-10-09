@@ -47,7 +47,6 @@ const CONTROLS: readonly SettingControl[] = [
   'text',
 ]
 
-/** "paper" → "Paper", "any_evidence" → "Any evidence"; known values get their own wording. */
 function optionLabel(value: string): string {
   if (OPTION_LABELS[value]) return OPTION_LABELS[value]
   const words = value.replace(/[_-]+/g, ' ').trim()
@@ -84,7 +83,6 @@ function optionsOf(s: ApiSetting) {
 
 const SHORT_LOCK = 120
 
-/** A short, plain reason a setting can't be changed here; long engineering detail moves to Details. */
 function lockReason(s: ApiSetting): string | null {
   if (s.lock_reason && s.lock_reason.length <= SHORT_LOCK) return s.lock_reason
   if (s.env_var && (s.locked || s.lock_reason))
@@ -148,14 +146,11 @@ export function toItems(data: SettingsResponse): SettingItem[] {
   return items
 }
 
-/** Where each setting goes in the save request. */
 export function locator(data: SettingsResponse) {
   const at = new Map(data.settings.map((s) => [s.key, { section: s.section, path: s.path }]))
   return (key: string) => at.get(key)
 }
 
-/** Settings edited inside a connection card: the card is their only place on the page, and
-    links to them land on the card. */
 export const CARD_SETTINGS: Record<string, string> = {
   'data_source.keboola.stack_url': 'card:source-keboola',
   'data_source.bigquery.project': 'card:source-bigquery',
@@ -169,7 +164,6 @@ export function areaHref(area: string, target?: string): string {
   return `${BASE}/${area}#${anchor}`
 }
 
-/** Where an old classic-page link (`/admin/server-config#cfg-s-chat`, `#chat-section`) lands now. */
 export function legacyTarget(data: SettingsResponse, hash: string): string | undefined {
   const anchor = hash.replace(/^#/, '')
   if (!anchor) return undefined
@@ -239,8 +233,6 @@ export function signinNames(methods: string[]): string {
   return methods.map((m) => SIGNIN[m] ?? m).join(', ')
 }
 
-/** Notes at the top of an area page: server problems tied to a connection rather than to one
-    setting, plus why chat can't work yet. */
 export function areaNotices(overview: OverviewResponse | undefined, area: string) {
   const notes: { id: string; tone: 'bad' | 'warn'; text: string }[] = attentionItems(overview)
     .filter((a) => a.href.startsWith(`${BASE}/${area}#card-`))
@@ -255,7 +247,6 @@ export function areaNotices(overview: OverviewResponse | undefined, area: string
   return notes
 }
 
-/** A failing server check that points at this setting, shown under it. */
 export function warningFor(
   overview: OverviewResponse | undefined,
   key: string,
@@ -359,7 +350,6 @@ export function searchIndex(data: SettingsResponse): SearchEntry[] {
   ]
 }
 
-/** Stage 1: connection cards still live on the classic page; each opens it in a new tab. */
 export function ClassicConnections({
   data,
   area,

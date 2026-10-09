@@ -13,7 +13,6 @@ import type { ServerConfigApi, SettingsResponse } from '../api'
 import { operationsModules } from './operations'
 import { ConnectionTestsProvider } from './shared'
 
-/** Renders only this file's cards, so other modules in the same area stay out of the way. */
 function AreaConnections({
   api,
   data,
@@ -98,7 +97,6 @@ const RESTARTS = {
   cooldown_seconds: 120,
 }
 
-/** Cards start compact unless something needs fixing; this opens one to reach its fields. */
 async function open(cardId: string) {
   const toggle = await waitFor(() =>
     within(document.getElementById(cardId) as HTMLElement).getByRole('button', {

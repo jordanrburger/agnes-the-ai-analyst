@@ -5,7 +5,6 @@ type Tree = { [key: string]: Tree | { leaf: SettingValue } }
 const isLeaf = (node: Tree | { leaf: SettingValue }): node is { leaf: SettingValue } =>
   Object.prototype.hasOwnProperty.call(node, 'leaf') && Object.keys(node).length === 1
 
-/** Settings changed on this instance, skipping secrets and anything the server pins. */
 export function exportable(items: SettingItem[]): SettingItem[] {
   return items.filter((i) => i.source === 'changed' && i.kind !== 'secret' && !i.lockedReason)
 }
@@ -41,7 +40,6 @@ export function exportText(items: SettingItem[], instanceName: string, today: st
 
 export class ImportError extends Error {}
 
-/** Read an exported file (or JSON) into dotted key → value. */
 export function parseImport(source: string, known: Set<string>): Record<string, SettingValue> {
   const src = source.replace(/\r\n/g, '\n').trim()
   if (!src) throw new ImportError('The file is empty.')
@@ -104,6 +102,7 @@ function fitsKind(item: SettingItem, v: SettingValue): boolean {
     case 'toggle':
       return typeof v === 'boolean'
     case 'integer':
+      return Number.isInteger(v)
     case 'number':
       return typeof v === 'number' && Number.isFinite(v)
     case 'select':
@@ -112,7 +111,7 @@ function fitsKind(item: SettingItem, v: SettingValue): boolean {
       return Array.isArray(v) && v.every((x) => typeof x === 'string')
     case 'map':
     case 'json':
-      return typeof v === 'object'
+      return typeof v === 'object' && !Array.isArray(v)
     default:
       return typeof v === 'string'
   }

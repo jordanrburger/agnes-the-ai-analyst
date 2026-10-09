@@ -1,7 +1,11 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { createContext, useContext, type ReactNode } from 'react'
 import type { ApiClient } from '../../../api/client'
-import { ConnectionCard, type ConnectionCardProps } from '../../../patterns/ConnectionCard'
+import {
+  ConnectionCard,
+  type ConnectionCardProps,
+  type ConnectionKey,
+} from '../../../patterns/ConnectionCard'
 import {
   CONNECTION_TESTS_QUERY_KEY,
   type ConnectionTests,
@@ -12,14 +16,11 @@ import {
 export interface ConnectionContext {
   data: SettingsResponse
   client: ServerConfigApi
-  /** The raw API client, for endpoints only one connection uses. */
   api: ApiClient
 }
 
-/** One rebuilt connection (or a few that belong together) in one area. */
 export interface ConnectionModule {
   area: string
-  /** Classic-page card ids this replaces, so their "Open classic settings" links go away. */
   replaces: string[]
   render: (ctx: ConnectionContext) => ReactNode
 }
@@ -41,7 +42,6 @@ export function Loading({ failed, what }: { failed: boolean; what: string }) {
 
 const MINUTE = 60_000
 
-/** "just now", "5 minutes ago", "2 days ago". */
 export function timeAgo(iso: string, now = Date.now()): string {
   const ms = now - new Date(iso).getTime()
   if (!Number.isFinite(ms) || ms < MINUTE) return 'just now'
@@ -67,7 +67,6 @@ interface Tests {
 
 const TestsContext = createContext<Tests>({ results: {}, record: () => undefined })
 
-/** Loads the last recorded test of every connection and records new ones. */
 export function ConnectionTestsProvider({
   client,
   children,
@@ -91,26 +90,32 @@ export function ConnectionTestsProvider({
   )
 }
 
-/** A short, stable hash of the non-secret settings a test ran against (never a key). */
 export function fingerprint(...parts: unknown[]): string {
   let h = 5381
   for (const ch of JSON.stringify(parts)) h = ((h * 33) ^ ch.charCodeAt(0)) >>> 0
   return h.toString(36)
 }
 
-/**
- * A ConnectionCard that shows the last recorded test ("Working · checked 2 days ago by Dana")
- * once the connection has what a test needs (`ready`), and records every test it runs.
- * A live problem (warn or bad status) always wins over an old result, and a result recorded
- * against other settings (a different `config` fingerprint) no longer counts.
- */
 export function TrackedConnectionCard({
   ready,
   config,
   ...props
 }: ConnectionCardProps & { ready: boolean; config?: string }) {
   const { results, record } = useContext(TestsContext)
+  const queryClient = useQueryClient()
   const keys = props.keyFields ?? (props.keyField ? [props.keyField] : [])
+  const recheck =
+    <A extends unknown[]>(fn: (...args: A) => Promise<string>) =>
+    async (...args: A) => {
+      const text = await fn(...args)
+      void queryClient.invalidateQueries({ queryKey: CONNECTION_TESTS_QUERY_KEY })
+      return text
+    }
+  const tracked = (key: ConnectionKey): ConnectionKey => ({
+    ...key,
+    onSave: recheck(key.onSave),
+    onRemove: key.onRemove && recheck(key.onRemove),
+  })
   const settings =
     config ??
     fingerprint(
@@ -127,6 +132,8 @@ export function TrackedConnectionCard({
   return (
     <ConnectionCard
       {...props}
+      keyField={props.keyField && tracked(props.keyField)}
+      keyFields={props.keyFields?.map(tracked)}
       status={
         last
           ? { tone: last.ok ? 'ok' : 'bad', text: last.ok ? 'Working' : 'Test failed' }

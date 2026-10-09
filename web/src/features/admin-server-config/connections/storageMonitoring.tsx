@@ -13,7 +13,6 @@ const USAGE_KEY = ['server-config', 'monitoring', 'usage-telemetry'] as const
 
 const POSTGRES_ONLY = 'Needs the full server setup (a Postgres database). Ask whoever runs Agnes.'
 
-/** A link straight to one setting on this page's area. */
 const settingLink = (area: string, key: string, text: string) => (
   <AppLink href={`/admin/server-config/${area}#${settingAnchor(key)}`}>{text}</AppLink>
 )
@@ -22,18 +21,15 @@ const NO_VAULT =
 const HOURLY_LIMIT = 'Too many tests this hour. Try again later.'
 const BAD_HEADERS = 'Those headers are not a valid list of name=value pairs with safe values.'
 
-/** Postgres-only endpoints answer with an error naming the Postgres requirement on DuckDB. */
 const needsPostgres = (err: unknown) =>
   err instanceof Error && /requires[_ ](the )?postgres/i.test(err.message)
 
-/** A refusal because the server has no vault key to encrypt secrets with, in plain words. */
 function vaultAware(err: unknown): Error {
   if (err instanceof ApiError && err.status === 409 && /vault_key/i.test(err.message))
     return new Error(NO_VAULT, { cause: err })
   return err instanceof Error ? err : new Error(String(err))
 }
 
-/** A refused header list, in plain words. */
 function headersAware(err: unknown): Error {
   if (err instanceof ApiError && err.status === 422) return new Error(BAD_HEADERS, { cause: err })
   return vaultAware(err)

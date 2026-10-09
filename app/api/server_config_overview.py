@@ -127,7 +127,6 @@ class ServerConfigHistoryResponse(BaseModel):
 
 
 def _aware(value: Any) -> datetime | None:
-    """A row timestamp as an aware UTC datetime (DuckDB hands back naive UTC)."""
     if isinstance(value, str):
         try:
             value = datetime.fromisoformat(value)
@@ -139,7 +138,6 @@ def _aware(value: Any) -> datetime | None:
 
 
 def _params(row: dict[str, Any]) -> dict[str, Any]:
-    """Audit ``params`` as a dict: DuckDB returns a JSON string, Postgres a dict."""
     raw = row.get("params")
     if isinstance(raw, str):
         try:
@@ -155,8 +153,6 @@ def _diff_items(row: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 def _field_for_path(path: str) -> tuple[str, dict[str, Any] | None]:
-    """The layout key and entry a diff path belongs to. A deeper path (a leaf under a
-    wildcard entry such as ``auth.google.*``) resolves to the closest entry above it."""
     if path in FIELDS:
         return path, dict(FIELDS[path])
     parts = path.split(".")
@@ -206,8 +202,6 @@ def _nested(path: list[str]) -> dict[str, Any]:
 
 
 def _acked_restart(section: str, saved_at: datetime) -> bool:
-    """Best effort, Postgres only: every process the section needs was asked to restart
-    after the save and answered that it is restarting. DuckDB has no such table."""
     from app.api import admin
     from src.repositories import process_restart_requests_repo, use_pg
 
@@ -236,13 +230,6 @@ def _same(a: Any, b: Any) -> bool:
 def compute_pending_restart(
     rows: list[dict[str, Any]], started_at: datetime, acks: bool = False
 ) -> list[PendingRestart]:
-    """Settings saved since this process started whose save needs a restart to apply.
-
-    Known limits: a change that was later reverted still shows until the restart;
-    saves made before this API process started are assumed applied; other processes
-    (scheduler, worker) may have started later than the API, which is only visible
-    through the Postgres restart acknowledgements.
-    """
     from app.api import admin
 
     def applied_by_start(at: datetime, section: str) -> bool:
@@ -391,8 +378,6 @@ def _ai_ready() -> bool:
 
 
 def _ai_key_saved() -> bool:
-    """A key saved for the AI features in the instance config (``ai.api_key``, or the legacy
-    ``ai.anthropic_api_key``), already resolved from any ``${ENV}`` reference."""
     from app.instance_config import get_value
 
     for leaf in ("api_key", "anthropic_api_key"):
@@ -403,7 +388,6 @@ def _ai_key_saved() -> bool:
 
 
 def _model_name(model_id: str) -> str:
-    """ "claude-haiku-4-5-20251001" -> "Claude Haiku 4.5", the way the AI page names it."""
     m = re.match(r"^claude-([a-z]+)-(\d+)(?:-(\d+))?(?:-\d{8})?$", model_id, re.IGNORECASE)
     if not m:
         return model_id
@@ -712,13 +696,11 @@ def _diff_sentence(item: dict[str, Any]) -> str:
 
 
 def _setting_key(path: str) -> str | None:
-    """The layout key a diff path belongs to, when there is one setting to link to."""
     key, meta = _field_for_path(path)
     return key if meta is not None and not meta.get("hidden") and not key.endswith(".*") else None
 
 
 def _row_changes(row: dict[str, Any]) -> list[HistoryChange]:
-    """Each line of one audit row, with its area and (for settings) the key to link to."""
     if row.get("action") == _CONFIG_UPDATE:
         return [
             HistoryChange(text=_diff_sentence(i), area=_area_for_path(i["path"]), key=_setting_key(i["path"]))
@@ -728,7 +710,6 @@ def _row_changes(row: dict[str, Any]) -> list[HistoryChange]:
 
 
 def _row_items(row: dict[str, Any]) -> list[tuple[str, str]]:
-    """``(area, sentence)`` pairs for one audit row."""
     action = row.get("action")
     if action == _CONFIG_UPDATE:
         return [(_area_for_path(i["path"]), _diff_sentence(i)) for i in _diff_items(row)]
@@ -749,7 +730,25 @@ def _changes_since(results: Iterable[ConnectionTestResult]) -> list[tuple[dateti
     if not times:
         return []
     rows, _ = audit_repo().query(action_in=HISTORY_ACTIONS, since=min(times), limit=_HISTORY_SCAN_CAP)
-    return [(at, area) for row in rows if (at := _aware(row.get("timestamp"))) for area, _ in _row_items(row)]
+    changes: list[tuple[datetime, str]] = []
+    for row in rows:
+        at = _aware(row.get("timestamp"))
+        if at is None:
+            continue
+        action = str(row.get("action"))
+        if action == _CONFIG_UPDATE:
+            changes.extend((at, f"{_CONFIG_UPDATE}:{i['path']}") for i in _diff_items(row))
+        else:
+            changes.append((at, action))
+    return changes
+
+
+def _changes_connection(connection: str, change: str) -> bool:
+    actions, prefixes = _CONNECTION_CHANGED_BY.get(connection, ((), ()))
+    path = change.removeprefix(f"{_CONFIG_UPDATE}:")
+    if path != change:
+        return any(path == p.rstrip(".") or path.startswith(p) for p in prefixes)
+    return change in actions
 
 
 def build_history_response(area: str | None = None, limit: int = 50) -> ServerConfigHistoryResponse:
@@ -803,6 +802,49 @@ _CONNECTION_PLACES: dict[str, tuple[str, str]] = {
     "card-artifacts-store-credentials-section": ("server", "File storage"),
     "card-otlp-export-section": ("server", "Monitoring"),
 }
+_CONNECTION_CHANGED_BY: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
+    "setting-ai-api-key": (("ai.key.update",), ("ai.",)),
+    "card-chat-section": (("chat.secrets.update",), ("chat.provider",)),
+    "card-source-keboola": (("datasource.secret.set", "datasource.secret.clear"), ("data_source.keboola.",)),
+    "card-source-bigquery": (("datasource.secret.set", "datasource.secret.clear"), ("data_source.bigquery.",)),
+    "card-slack-secrets-section": (("slack.secret.set", "slack.secret.clear"), ("slack.",)),
+    "card-jira-secrets-section": (("jira.secret.set", "jira.secret.clear"), ("jira.",)),
+    "card-support-secrets-section": (("support.secret.set", "support.secret.clear"), ("support.",)),
+    "card-artifacts-usage-telemetry-section": (
+        ("artifact.usage_telemetry.headers.set", "artifact.usage_telemetry.headers.clear"),
+        ("artifacts.usage_telemetry.",),
+    ),
+    "card-cfg-s-artifacts": ((), ("artifacts.code_review.",)),
+    "card-sso-section": (
+        (
+            "sso.config.set",
+            "sso.config.enable",
+            "sso.config.disable",
+            "sso.config.delete",
+            "sso.secret.set",
+            "sso.secret.delete",
+        ),
+        (),
+    ),
+    "card-group-sources-section": (
+        (
+            "group_source.config_update",
+            "group_source.key_rotate",
+            "group_source.enable",
+            "group_source.disable",
+            "group_source.state_change",
+        ),
+        ("group_sources.",),
+    ),
+    "card-artifacts-store-credentials-section": (
+        ("artifact.store_credentials.set", "artifact.store_credentials.clear"),
+        ("artifacts.object_store.",),
+    ),
+    "card-otlp-export-section": (
+        ("observability.otlp_headers.set", "observability.otlp_headers.clear"),
+        ("observability.otlp.",),
+    ),
+}
 _CONNECTION_TEST_WINDOW_DAYS = 365
 _CONNECTION_TEST_SCAN = 2000
 _EMAIL = re.compile(r"[\w.+-]+@[\w-]+(\.[\w-]+)+")
@@ -812,7 +854,6 @@ _TOKEN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_\-./+=]{23,}")
 
 
 def _scrub(text: str) -> str:
-    """Results are shown to every admin and kept in the audit log: no emails, nothing key-like."""
     return _TOKEN.sub("[hidden]", _EMAIL.sub("[email]", text))
 
 
@@ -847,7 +888,7 @@ class ConnectionTestResult(BaseModel):
     at: str
     by: str
     fingerprint: str = ""
-    stale: bool = Field(default=False, description="Something in this connection's area was saved after the test")
+    stale: bool = Field(default=False, description="This connection's key or settings were saved after the test")
 
 
 class ConnectionTestsResponse(BaseModel):
@@ -880,7 +921,6 @@ def record_connection_test(record: ConnectionTestRecord, user: dict[str, Any]) -
 
 
 def build_connection_tests_response() -> ConnectionTestsResponse:
-    """The latest recorded test per connection."""
     from src.repositories import audit_repo
 
     since = datetime.now(UTC) - timedelta(days=_CONNECTION_TEST_WINDOW_DAYS)
@@ -905,7 +945,6 @@ def build_connection_tests_response() -> ConnectionTestsResponse:
     }
     changes = _changes_since(results.values())
     for connection, result in results.items():
-        area = _CONNECTION_PLACES.get(connection, ("",))[0]
         tested_at = latest[connection][1]
-        result.stale = any(changed == area and at > tested_at for at, changed in changes)
+        result.stale = any(at > tested_at and _changes_connection(connection, change) for at, change in changes)
     return ConnectionTestsResponse(results=results)

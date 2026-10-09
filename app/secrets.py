@@ -137,19 +137,16 @@ _SERVER_ENV: dict[str, str] = {}
 
 
 def remember_server_env() -> None:
-    """Capture the server's own environment. Call once at boot, before overlay values load."""
     if not _SERVER_ENV:
         _SERVER_ENV.update(os.environ)
 
 
 def server_env_value(env_name: str) -> Optional[str]:
-    """The value the server's own environment had for ``env_name`` at boot, if any."""
     value = _SERVER_ENV.get(env_name, "")
     return value if value.strip() else None
 
 
 def _unset_overlay_env(env_name: str) -> None:
-    """Drop a saved value from this process: back to the server's own value, or unset."""
     fallback = server_env_value(env_name)
     if fallback is not None:
         os.environ[env_name] = fallback
@@ -158,9 +155,6 @@ def _unset_overlay_env(env_name: str) -> None:
 
 
 def overlay_token_present(env_name: str) -> bool:
-    """Whether ``env_name`` was saved through :func:`persist_overlay_token` (the page), as
-    opposed to set in the server's own environment. Only an overlay value can be removed
-    from the page; the server's own value comes back on every restart."""
     from app.secrets_vault import VaultKeyState, vault_key_state
 
     if vault_key_state() is VaultKeyState.VALID:
@@ -217,8 +211,6 @@ def _persist_overlay_token_file(env_name: str, value: Optional[str]) -> None:
 
 
 def _drop_from_overlay_file(env_name: str) -> None:
-    """Remove ``env_name`` from the legacy file, which still loads at boot in vault mode.
-    Caller holds ``_overlay_lock``."""
     overlay_path = _state_dir() / ".env_overlay"
     existing = _read_overlay_file(overlay_path)
     if env_name in existing:

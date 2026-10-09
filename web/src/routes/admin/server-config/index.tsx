@@ -24,7 +24,10 @@ export const Route = createFileRoute('/admin/server-config/')({
 function ServerConfigOverviewRoute() {
   const { api } = Route.useRouteContext()
   const { client, settings, overview, restart } = useServerConfig(api)
-  const history = useQuery({ queryKey: HISTORY_QUERY_KEY, queryFn: () => client.history() })
+  const history = useQuery({
+    queryKey: [...HISTORY_QUERY_KEY, 50],
+    queryFn: () => client.history(),
+  })
   const router = useRouter()
   useEffect(() => {
     const to = settings.data && legacyTarget(settings.data, window.location.hash)

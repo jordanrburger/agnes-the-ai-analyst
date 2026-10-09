@@ -7,25 +7,18 @@ export interface SideNavItem {
   id: string
   label: string
   href: string
-  /** Something that needs a look here; shown as an amber count, nothing when 0. */
   count?: number
-  /** What the count means, read out with it, e.g. "things need attention". */
   countLabel?: string
-  /** Starts a new group: a hairline above the item. */
   separated?: boolean
 }
 
 export interface SideNavProps {
-  /** Small caps title above the items, e.g. "Server config". */
   title: string
-  /** What a screen reader calls the list; the title when not given. */
   label?: string
   items: SideNavItem[]
-  /** Id of the item for the page shown now. */
   current: string
 }
 
-/** The list of sections in a SideNavPage column. On phones it turns into a dropdown. */
 export function SideNav({ title, label, items, current }: SideNavProps) {
   const router = useRouter()
   return (
@@ -68,15 +61,10 @@ export function SideNav({ title, label, items, current }: SideNavProps) {
 }
 
 export interface SideNavPageProps {
-  /** The column: usually a SideNav. */
   nav: ReactNode
   children: ReactNode
 }
 
-/** A page with a secondary sidebar: a full-height column of sections next to the
-    content. The column belongs to the app's chrome, not to the page, so it never
-    scrolls with the content, and the site footer moves into the content column
-    while the page is shown. */
 export function SideNavPage({ nav, children }: SideNavPageProps) {
   const footerSlot = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {

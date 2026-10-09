@@ -43,21 +43,14 @@ export interface SettingsAreaProps<T> {
   query: QueryLike<T>
   header: (data: T) => PageHeaderProps
   nav: (data: T) => AreaNavProps
-  /** This area's settings. Items with `essential` set are shown on top, in that order. */
   settings: (data: T) => SettingItem[]
-  /** Shown under the essentials with values as they'd be after saving, e.g. a live preview. */
   preview?: (data: T, view: SettingsView) => ReactNode
-  /** Problems the server found in this area that aren't tied to one setting shown here. */
   notices?: (data: T) => { id: string; tone: 'bad' | 'warn'; text: string; action?: ReactNode }[]
-  /** Cards for services this area connects to, shown between essentials and advanced. */
   connections?: (data: T) => ReactNode
   restart?: (data: T) => RestartState
-  /** The change history, filtered to this area. */
   historyHref?: string
   search?: SettingsSearch<T>
-  /** What an empty value means in practice, e.g. "falls back to the instance name". */
   inUse?: (item: SettingItem, view: SettingsView) => string | undefined
-  /** What saving a risky change does, in plain words. */
   consequence?: (change: SettingsChange) => string | undefined
   groupNote?: (group: string) => string | undefined
   actions?: (data: T) => ReactNode
@@ -70,14 +63,12 @@ type BodyProps<T> = Omit<SettingsAreaProps<T>, 'query' | 'loading' | 'failed'> &
 
 const foldId = (i: SettingItem) => `${i.group}|${i.onlyWhen?.text ?? ''}`
 
-/** The line a fold shows: why these settings are out of the way. */
 function foldLine(items: SettingItem[]): string {
   const n = plural(items.length, 'setting')
   const one = items.length === 1
   return `${n} only ${one ? 'applies' : 'apply'} when ${items[0]?.onlyWhen?.text ?? ''}.`
 }
 
-/** Folded settings by reason, in the order they first appear. */
 function folds(items: SettingItem[]): [string, SettingItem[]][] {
   const out = new Map<string, [string, SettingItem[]]>()
   for (const i of items) {
@@ -89,7 +80,6 @@ function folds(items: SettingItem[]): [string, SettingItem[]][] {
   return [...out.values()]
 }
 
-/** A lock reason two or more settings of a group share, said once for the group. */
 function sharedLock(rows: SettingItem[]): string | undefined {
   const counts = new Map<string, number>()
   for (const r of rows)

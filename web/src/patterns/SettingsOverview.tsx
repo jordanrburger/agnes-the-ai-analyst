@@ -46,14 +46,10 @@ export interface SettingsOverviewProps<T> {
   attention: (data: T) => AttentionItem[]
   setup?: (data: T) => SetupStep[]
   restart?: (data: T) => RestartState
-  /** The latest few changes (overview) or all of them (history). */
   history?: (data: T) => HistoryEntry[] | undefined
   historyHref?: string
-  /** The area the history filter starts on, e.g. from `?area=chat`. */
   initialArea?: string
-  /** Told when the area filter changes, e.g. to keep `?area=` in the address. */
   onAreaChange?: (area: string) => void
-  /** Whether the health checks and history have loaded; never shows an all-clear before they have. */
   loadState?: { checks: LoadState; history?: LoadState }
   search?: SettingsSearch<T>
   actions?: (data: T) => ReactNode
