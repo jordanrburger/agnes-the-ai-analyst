@@ -19,6 +19,10 @@ _CHUNK = 500
 ORIGIN_SESSION_ANALYSIS = "session_analysis"
 ORIGIN_EXPLICIT_CAPTURE = "explicit_capture"
 DIRECT_PROMPT_VERSION = 0
+EXPLICIT_SIGNAL_KIND = "user_taught"
+_CONFLICT_KEYS = {
+    ORIGIN_EXPLICIT_CAPTURE: (("source", "thread_id", "turn_id", "capture_id"), "origin = 'explicit_capture'"),
+}
 
 _JSON_FIELDS = ("evidence_turn_ids", "entities", "pii_findings")
 
@@ -147,6 +151,115 @@ class MemorySignalsPgRepository:
                 reset_consumed=True,
             )
         return True
+
+    def _direct_values(self, **values: Any) -> dict[str, Any]:
+        return {
+            "id": "msig_" + secrets.token_hex(8),
+            "signal_ordinal": 0,
+            "prompt_version": DIRECT_PROMPT_VERSION,
+            "signal_kind": EXPLICIT_SIGNAL_KIND,
+            "evidence_quote": "",
+            "evidence_turn_ids": [],
+            "audience_hint": "org-wide",
+            "entities": [],
+            **values,
+        }
+
+    def _insert_direct(self, conn: Connection, values: dict[str, Any]) -> dict[str, Any] | None:
+        columns, where = _CONFLICT_KEYS[values["origin"]]
+        stmt = (
+            pg_insert(self._table)
+            .values(**values)
+            .on_conflict_do_nothing(index_elements=list(columns), index_where=sa.text(where))
+            .returning(*self._table.c)
+        )
+        row = conn.execute(stmt).first()
+        return _decode(dict(row._mapping)) if row is not None else None
+
+    def record_direct(
+        self,
+        *,
+        origin: str,
+        source: str,
+        thread_id: str,
+        user_id: str | None,
+        subject: str,
+        statement: str,
+        pii_findings: list[str],
+        confirmed_by_user: bool | None,
+        turn_id: str | None = None,
+        capture_id: str | None = None,
+        conversation_end: datetime | None = None,
+    ) -> dict[str, Any] | None:
+        values = self._direct_values(
+            origin=origin,
+            source=source,
+            thread_id=thread_id,
+            user_id=user_id,
+            subject=subject,
+            statement=statement,
+            pii_findings=pii_findings,
+            confirmed_by_user=confirmed_by_user,
+            turn_id=turn_id,
+            capture_id=capture_id,
+            conversation_end=conversation_end,
+        )
+        with self._engine.begin() as conn:
+            return self._insert_direct(conn, values)
+
+    def suggest_note(
+        self,
+        *,
+        note_id: str,
+        owner_user_id: str,
+        content: str | None,
+        subject: str,
+        statement: str,
+        pii_findings: list[str],
+    ) -> dict[str, Any] | None:
+        with self._engine.begin() as conn:
+            note = conn.execute(
+                sa.text(
+                    "SELECT id, owner_user_id, source_session_id, source_turn_id FROM agent_memories "
+                    "WHERE id = :id AND owner_user_id = :owner AND status = 'pending' FOR UPDATE"
+                ),
+                {"id": note_id, "owner": owner_user_id},
+            ).first()
+            if note is None:
+                return None
+            signal = self._insert_direct(
+                conn,
+                self._direct_values(
+                    origin=ORIGIN_EXPLICIT_CAPTURE,
+                    source="chat",
+                    thread_id=note.source_session_id or f"note:{note.id}",
+                    user_id=note.owner_user_id,
+                    subject=subject,
+                    statement=statement,
+                    pii_findings=pii_findings,
+                    confirmed_by_user=True,
+                    turn_id=note.source_turn_id,
+                    capture_id=note.id,
+                ),
+            )
+            if signal is None:
+                return None
+            conn.execute(
+                sa.text(
+                    "UPDATE agent_memories SET status = 'suggested', archived_at = now(), "
+                    "content = COALESCE(:content, content) WHERE id = :id"
+                ),
+                {"id": note_id, "content": content},
+            )
+            return signal
+
+    def count_direct_since(self, *, origin: str, user_id: str, since: datetime) -> int:
+        table = self._table
+        stmt = sa.select(sa.func.count()).where(
+            table.c.origin == origin, table.c.user_id == user_id, table.c.created_at >= since
+        )
+        with self._engine.connect() as conn:
+            return int(conn.execute(stmt).scalar() or 0)
 
     def record_incomplete(
         self,

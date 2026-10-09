@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import pytest
 import sqlalchemy as sa
@@ -96,3 +96,97 @@ def test_a_conversations_signals_exclude_its_captures(repo, pg_engine_with_schem
 def test_purging_a_conversation_deletes_its_captures(repo, pg_engine_with_schema):
     _insert_capture(pg_engine_with_schema, thread="s1")
     assert repo.delete_threads([("chat", "s1")]) == 1
+
+
+def _note(engine, note_id="n1", status="pending", owner="u1", session="s1", turn="t1"):
+    with engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO agent_memories (id, agent_id, owner_user_id, content, source_session_id, status, "
+                "source_turn_id) VALUES (:id, 'a1', :owner, 'Our fiscal year starts in July.', :session, :status, :turn)"
+            ),
+            {"id": note_id, "owner": owner, "session": session, "status": status, "turn": turn},
+        )
+
+
+def _suggest(repo, note_id="n1", owner="u1", content=None):
+    return repo.suggest_note(
+        note_id=note_id,
+        owner_user_id=owner,
+        content=content,
+        subject="Our fiscal year starts in July.",
+        statement=content or "Our fiscal year starts in July.",
+        pii_findings=[],
+    )
+
+
+def test_suggest_note_writes_a_confirmed_signal_from_the_notes_provenance(repo, pg_engine_with_schema):
+    _note(pg_engine_with_schema)
+    signal = _suggest(repo)
+    assert (signal["origin"], signal["source"], signal["thread_id"]) == ("explicit_capture", "chat", "s1")
+    assert (signal["turn_id"], signal["capture_id"], signal["user_id"]) == ("t1", "n1", "u1")
+    assert signal["confirmed_by_user"] is True
+    assert (signal["prompt_version"], signal["signal_kind"]) == (0, "user_taught")
+    with pg_engine_with_schema.connect() as conn:
+        assert conn.execute(sa.text("SELECT status FROM agent_memories WHERE id = 'n1'")).scalar() == "suggested"
+
+
+def test_suggest_note_only_once(repo, pg_engine_with_schema):
+    _note(pg_engine_with_schema)
+    assert _suggest(repo) is not None
+    assert _suggest(repo) is None
+    with pg_engine_with_schema.connect() as conn:
+        assert conn.execute(sa.text("SELECT count(*) FROM memory_signals")).scalar() == 1
+
+
+@pytest.mark.parametrize(("status", "owner"), [("active", "u1"), ("archived", "u1"), ("pending", "someone-else")])
+def test_suggest_note_refuses_a_note_that_is_not_the_owners_pending_note(repo, pg_engine_with_schema, status, owner):
+    _note(pg_engine_with_schema, status=status, owner=owner)
+    assert _suggest(repo) is None
+    with pg_engine_with_schema.connect() as conn:
+        assert conn.execute(sa.text("SELECT count(*) FROM memory_signals")).scalar() == 0
+
+
+def test_suggest_note_stores_the_edited_text_on_both(repo, pg_engine_with_schema):
+    _note(pg_engine_with_schema)
+    signal = _suggest(repo, content="Our fiscal year starts on 1 July.")
+    assert signal["statement"] == "Our fiscal year starts on 1 July."
+    with pg_engine_with_schema.connect() as conn:
+        content = conn.execute(sa.text("SELECT content FROM agent_memories WHERE id = 'n1'")).scalar()
+    assert content == "Our fiscal year starts on 1 July."
+
+
+def test_record_direct_is_idempotent_on_the_capture_key(repo):
+    kwargs = dict(
+        origin="explicit_capture",
+        source="chat",
+        thread_id="s1",
+        user_id="u1",
+        subject="fiscal year",
+        statement="Our fiscal year starts in July.",
+        pii_findings=[],
+        confirmed_by_user=False,
+        turn_id="t1",
+        capture_id="c1",
+    )
+    assert repo.record_direct(**kwargs)["confirmed_by_user"] is False
+    assert repo.record_direct(**kwargs) is None
+
+
+def test_count_direct_since_counts_one_users_recent_captures(repo):
+    for call in ("c1", "c2"):
+        repo.record_direct(
+            origin="explicit_capture",
+            source="chat",
+            thread_id="s1",
+            user_id="u1",
+            subject="x",
+            statement=f"Fact {call}.",
+            pii_findings=[],
+            confirmed_by_user=False,
+            turn_id="t1",
+            capture_id=call,
+        )
+    since = datetime.now(UTC) - timedelta(hours=1)
+    assert repo.count_direct_since(origin="explicit_capture", user_id="u1", since=since) == 2
+    assert repo.count_direct_since(origin="explicit_capture", user_id="u2", since=since) == 0
