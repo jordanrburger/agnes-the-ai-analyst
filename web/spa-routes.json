@@ -69,6 +69,15 @@
       "section_tabs": true
     },
     {
+      "path": "/admin/agents/requests",
+      "spa": true,
+      "title": "Agent share requests",
+      "chrome": "admin",
+      "admin": true,
+      "legacy": false,
+      "section_tabs": true
+    },
+    {
       "path": "/admin/datasource-credentials",
       "spa": true,
       "legacy": false,
@@ -183,6 +192,14 @@
       "chrome": "admin",
       "admin": true,
       "section_tabs": true
+    },
+    {
+      "path": "/marketplace/format-guide",
+      "spa": true,
+      "title": "Marketplace Format Guide",
+      "chrome": "app",
+      "admin": false,
+      "legacy": false
     },
     {
       "path": "/admin/marketplaces",
@@ -521,6 +538,16 @@
       "access": "wallet_settings",
       "admin": false,
       "legacy": false
+    },
+    {
+      "path": "/semantic-layer/{slug}",
+      "spa": true,
+      "legacy": false,
+      "title": "Semantic model — Definitions",
+      "chrome": "app",
+      "admin": false,
+      "entity": "semantic_model",
+      "sheet": true
     },
     {
       "path": "/semantic-layer/{slug}/$",

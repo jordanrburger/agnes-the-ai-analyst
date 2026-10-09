@@ -395,8 +395,7 @@ def _count_unavailable_message(table_name: str, source_name: str) -> str:
         f"{COUNT_UNAVAILABLE_MARKER} for table {table_name!r} in source "
         f"{source_name!r} — the extractor could not build/count its "
         f"view this pass; the published rows=0 is NOT a verified "
-        f"empty table. See server logs for the extractor's own error "
-        f"and #1364."
+        f"empty table. See server logs for the extractor's own error."
     )
 
 
@@ -427,7 +426,7 @@ def _corrupt_parts_message(table_name: str, source_name: str, rejected, *, count
         f"Corrupt parquet part(s) for table {table_name!r} in source "
         f"{source_name!r}: {', '.join(sorted(rejected))} — missing/"
         f"invalid PAR1 magic; frozen at last known-good manifest entry "
-        f"where one exists. See #1364."
+        f"where one exists."
     )
     if count_unavailable:
         message += f" {COUNT_UNAVAILABLE_MARKER} this pass as well: the published rows=0 is a placeholder, not a verified count."
@@ -2080,7 +2079,7 @@ class SyncOrchestrator:
                                 sync_key,
                                 f"Corrupt parquet {pq_path} for table {table_name!r} in "
                                 f"source {source_name!r} — missing/invalid PAR1 magic; "
-                                f"not (re)published this pass. See #1364.",
+                                f"not (re)published this pass.",
                                 # #2606: this is the one `set_error` in this loop
                                 # that can CREATE the row — it `continue`s before
                                 # `update_sync` below — so it is the one that has
@@ -2170,7 +2169,7 @@ class SyncOrchestrator:
                             f"Both a flat parquet ({pq_path}) and a partition "
                             f"directory ({table_dir}) exist for this table; "
                             f"{reason}, so the flat parquet was kept rather "
-                            f"than reclaimed. See #1339.",
+                            f"than reclaimed.",
                         )
                     elif not retire_superseded_parquet(pq_path, root=extracts_dir / source_name / "data"):
                         repo.set_error(
@@ -2178,7 +2177,7 @@ class SyncOrchestrator:
                             f"Both a flat parquet ({pq_path}) and a partition "
                             f"directory ({table_dir}) exist for this table; "
                             f"serving the partition directory, but the stale flat "
-                            f"parquet could not be removed. See #1339.",
+                            f"parquet could not be removed.",
                         )
                     else:
                         logger.warning(
@@ -2208,8 +2207,7 @@ class SyncOrchestrator:
                         f"Both a flat parquet ({pq_path}) and a partition "
                         f"directory ({table_dir}) exist for this table; the flat "
                         f"parquet is the fresher one and is being served, so the "
-                        f"partition directory is stale and can be removed. "
-                        f"See #1339.",
+                        f"partition directory is stale and can be removed.",
                     )
                 # Both of the checks below can fire on the SAME pass for the SAME
                 # table — a corrupt part is typically exactly why the extractor's

@@ -1286,8 +1286,7 @@ def validate_bigquery_startup_config() -> list[str]:
             f"cache will fall back to per-table REST dataset.get() and may "
             f"silently return 'provider returned no data' for some IAM "
             f"shapes. Set data_source.bigquery.location (e.g. 'us-central1' "
-            f"or 'EU') to the region where the dataset lives — see issue "
-            f"#343."
+            f"or 'EU') to the region where the dataset lives."
         )
     if not billing and project:
         # Heuristic detection of the common cross-project mistake: data
@@ -1304,6 +1303,6 @@ def validate_bigquery_startup_config() -> list[str]:
                 f"doesn't have serviceusage.services.use on {project!r}, "
                 f"every query will fail with 403. Set "
                 f"data_source.bigquery.billing_project to the SA's home "
-                f"project — see issue #343."
+                f"project."
             )
     return warnings

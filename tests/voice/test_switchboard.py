@@ -258,6 +258,7 @@ def test_silence_gets_one_prompt_then_goodbye(signed, registered):
     first = _dial(signed, sid)
     prompted = _press(signed, first, sid, "")
     assert "Zadejte prosím čtyřmístný kód agenta." in _gather(prompted)
+    assert 'voice="Google.cs-CZ-Wavenet-B"' in prompted and '<prosody rate="90%">' in prompted
     ended = _press(signed, prompted, sid, "")
     assert "<Gather" not in ended and "<Hangup/>" in ended and "Na shledanou" in ended
 
@@ -272,6 +273,7 @@ def test_english_caller_hears_the_english_prompt(signed, env, pg_engine):  # noq
     sid = _sid()
     prompted = _press(signed, _dial(signed, sid, From=foreign), sid, "", From=foreign)
     assert "Please enter the agent's four-digit code." in prompted
+    assert 'voice="Polly.Joanna-Neural"' in prompted and '<prosody rate="90%">' in prompted
 
 
 def test_unknown_disabled_and_inaccessible_agents_sound_the_same(signed, registered):
@@ -388,6 +390,7 @@ def test_locked_agent_asks_silently_then_connects_on_the_right_pin(signed, locke
     assert "/api/voice/twilio/pin?" in _action(gather)
     prompted = _press(signed, gather, sid, "", To="+420228811899")
     assert "Zadejte svůj osobní PIN a mřížku." in _gather(prompted)
+    assert 'voice="Google.cs-CZ-Wavenet-B"' in prompted
     connected = _press(signed, prompted, sid, "4826", To="+420228811899")
     assert "<Stream" in connected
     assert _row(sid)["agent_id"] == "agent-safe"
