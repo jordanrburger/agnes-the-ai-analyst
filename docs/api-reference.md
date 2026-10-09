@@ -1276,8 +1276,8 @@ see `src/mcp_catalog.py`). Connecting itself still goes through the existing
 
 `PUT …/mcp-tools/{tool_id}` is a partial update: only the fields in the body
 change, so grants and the stored `input_schema` survive. `agnes admin mcp tool
-update <tool_id>` is its CLI (`--mutating/--no-mutating`, `--description` or
-`--description-file`, `--input-schema`). The `mcp_tool.update` audit row
+update <tool_id>` is its CLI (`--mutating/--no-mutating`, `--enabled/--disabled`,
+`--description` or `--description-file`, `--input-schema`). The `mcp_tool.update` audit row
 records the changed field names (`changed_fields`) and the before/after of
 `mutating`, never the description or schema text. The route has no MCP tool on
 purpose: `mutating` gates approvals, so an agent must not be able to clear it.
