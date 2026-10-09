@@ -34,8 +34,16 @@ def normalise_text(text: str) -> str:
     return " ".join(unicodedata.normalize("NFKC", str(text or "")).casefold().split())
 
 
+def _strings(raw: Any, code: str) -> list[str]:
+    if raw is None:
+        return []
+    if not isinstance(raw, (list, tuple)) or not all(isinstance(v, str) for v in raw):
+        raise ExpectError(code)
+    return list(raw)
+
+
 def _literals(raw: Any) -> tuple[str, ...]:
-    values = [str(v) for v in (raw or [])]
+    values = _strings(raw, "invalid_literal")
     if len(values) > MAX_LITERALS:
         raise ExpectError("too_many_literals")
     for value in values:
@@ -47,7 +55,7 @@ def _literals(raw: Any) -> tuple[str, ...]:
 
 
 def _ids(raw: Any) -> tuple[str, ...]:
-    values = [str(v) for v in (raw or [])]
+    values = _strings(raw, "invalid_id")
     if len(values) > MAX_IDS or any(not _ID.match(v) for v in values):
         raise ExpectError("invalid_id")
     return tuple(values)

@@ -34,7 +34,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 
-from src.tool_call_capture import MalformedTranscript, ToolCall, _arguments, extract_tool_calls  # noqa: F401
+from src.tool_call_capture import MalformedTranscript, ToolCall, extract_tool_calls
 
 __all__ = [
     "FACT_CHAIN",

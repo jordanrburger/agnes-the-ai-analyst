@@ -73,3 +73,24 @@ def test_invalid_shapes_are_refused(overrides, code):
 def test_normalisation_is_case_width_and_space_insensitive():
     assert normalise_text("  Is_Bench  FLAG ") == "is_bench flag"
     assert normalise_text("ｉｓ＿ｂｅｎｃｈ") == "is_bench"
+
+
+@pytest.mark.parametrize(
+    ("field", "code"),
+    [
+        ("must_contain", "invalid_literal"),
+        ("must_not_contain", "invalid_literal"),
+        ("tables", "invalid_id"),
+        ("metrics", "invalid_id"),
+    ],
+)
+@pytest.mark.parametrize("bad", ["abc", {"a": "b"}, [None], [1], ["ok", 2]])
+def test_a_field_must_be_a_list_of_strings(field, code, bad):
+    with pytest.raises(ExpectError) as exc:
+        parse_expect(_raw(**{field: bad}))
+    assert exc.value.code == code
+
+
+def test_a_null_field_means_empty():
+    expect = parse_expect(_raw(must_not_contain=None, tables=None, metrics=None))
+    assert expect.must_not_contain == () and expect.tables == () and expect.metrics == ()
