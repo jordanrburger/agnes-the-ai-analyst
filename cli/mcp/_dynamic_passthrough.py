@@ -30,7 +30,7 @@ from typing import Any, Callable, Dict, List, Optional
 from mcp.types import ToolAnnotations
 
 from cli.v2_client import V2ClientError, api_get_json, api_post_json
-from src.mcp_tool_shape import passthrough_schema_problem
+from src.mcp_tool_shape import transport_schema_problem
 
 logger = logging.getLogger(__name__)
 
@@ -149,7 +149,7 @@ def register_passthrough_rows(mcp_instance, tools: List[Dict[str, Any]]) -> Pass
             rejected[tool_id] = "name_collision"
             continue
         raw_schema = tool.get("input_schema")
-        if passthrough_schema_problem(raw_schema):
+        if transport_schema_problem(raw_schema):
             rejected[tool_id] = "schema_invalid"
             print(f"[agnes mcp] skipped passthrough tool {client_exposed}: invalid input schema", file=sys.stderr)
             continue

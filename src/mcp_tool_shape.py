@@ -99,3 +99,17 @@ def passthrough_schema_problem(schema: Any) -> Optional[str]:
     if schema is None:
         return None
     return input_schema_problem(schema)
+
+
+def transport_schema_problem(schema: Any) -> Optional[str]:
+    if schema is None:
+        return None
+    if not isinstance(schema, dict):
+        return "input_schema must be a JSON object"
+    properties = schema.get("properties")
+    if properties is not None and not isinstance(properties, dict):
+        return "input_schema `properties` must be an object"
+    required = schema.get("required")
+    if required is not None and not (isinstance(required, list) and all(isinstance(n, str) for n in required)):
+        return "input_schema `required` must be a list of strings"
+    return None

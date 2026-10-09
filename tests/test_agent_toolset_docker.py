@@ -247,10 +247,9 @@ def test_rejected_rows_are_unavailable_and_good_rows_around_them_survive(seeded_
 @pytest.mark.parametrize(
     "schema",
     [
-        {"type": "object", "properties": {"__x": {"type": "string"}}},
-        {"type": "object", "properties": {"a": 7}},
         {"type": "object", "properties": {}, "required": 7},
-        {"type": "object", "properties": {}, "required": ["missing"]},
+        {"type": "object", "properties": [], "required": []},
+        {"type": "object", "properties": {}, "required": [1]},
         ["not", "an", "object"],
     ],
 )
@@ -271,6 +270,40 @@ def test_one_schema_policy_for_the_listing_the_registrar_and_the_resolver(seeded
     out = _docker_view(agent, owner)
     by_id = {t.tool_id: t for t in out.tools}
     assert (by_id[bad].status, by_id[bad].code) == ("unavailable", "schema_invalid")
+
+
+@pytest.mark.parametrize(
+    "schema",
+    [
+        {"type": "object", "properties": None, "required": None},
+        {"type": "object", "properties": {"__x": {"type": "string"}}},
+        {"type": "object", "properties": {"a": 7}},
+        {"type": "object", "properties": {"a": {"type": "string"}}, "required": ["missing"]},
+    ],
+)
+def test_shapes_that_work_today_still_register_and_invoke_on_rest_and_stdio(seeded_app, monkeypatch, schema):
+    from unittest.mock import AsyncMock, patch
+
+    from connectors.mcp.client import ToolCallResult
+
+    owner = _person(f"dk_owner_t_{uuid.uuid4().hex[:6]}")
+    group = _group(owner)
+    tool_id = _tool(_source("Sigma"), "legacy", group, schema=schema)
+    agent = _agent(owner)
+    rows = _broker_listing(seeded_app, agent, owner)
+    assert [r["tool_id"] for r in rows] == [tool_id]
+    out = _assert_matches_registry(agent, owner, rows, monkeypatch)
+    assert out.tools[0].status == "available"
+    token = seeded_app["admin_token"]
+    upstream = AsyncMock(return_value=ToolCallResult(text="ok", data=None, is_error=False))
+    with patch("app.api.mcp_passthrough.call_tool_async", new=upstream):
+        response = seeded_app["client"].post(
+            f"/api/mcp/passthrough/tools/{tool_id}/call",
+            headers={"Authorization": f"Bearer {token}"},
+            json={"arguments": {}},
+        )
+    assert response.status_code == 200, response.text
+    assert response.json()["is_error"] is False
 
 
 def test_a_null_schema_is_a_parameterless_tool_in_every_place(seeded_app, monkeypatch):
@@ -405,11 +438,12 @@ def test_the_broker_closes_the_gate_for_the_listing_and_keeps_it_open_for_an_adm
         user_email=f"{owner}@test.com", surface=Surface.WEB, agent_id=agent["id"]
     )
     ticket = ticket_repo().mint(session.id, "main", ttl_seconds=60)
-    seeded_app["client"].post(
+    response = seeded_app["client"].post(
         "/api/broker/agnes-api",
         headers={"Authorization": f"Bearer {ticket}"},
         json={"method": "GET", "path": "/api/admin/users"},
     )
+    assert response.status_code == 200, response.text
     assert seen == [True, False]
 
 
@@ -560,3 +594,39 @@ def test_the_shipped_consumers_agree_on_limited_hidden_and_failed_cases(seeded_a
     assert failed_own["check"] == failed_admin["check"] == failed_snapshot["tools_check"] == "failed"
     assert failed_own["tools"] == [] and failed_admin["tools"] == []
     assert any("check failed" in line for line in toolset_lines(failed_snapshot))
+
+
+def test_agnes_agent_tools_itself_prints_the_docker_result(seeded_app, monkeypatch):
+    from unittest.mock import patch
+
+    from cli.main import app as cli_app
+    from tests._cli import CliRunner
+    from tests.test_agent_tools_api import _seed
+
+    monkeypatch.setattr("src.agent_tool_preflight.current_engine", lambda: "docker")
+    env = _seed(seeded_app)
+
+    def through_the_app(path, params=None):
+        return env["client"].get(path, params=params, headers=env["owner"])
+
+    with patch("cli.commands.agent.api_get", side_effect=through_the_app):
+        result = CliRunner().invoke(cli_app, ["agent", "tools", env["slug"], "--surface", "api"])
+    assert result.exit_code == 0, result.output
+    assert "runner_create_run_" in result.output
+    assert "limited" in result.output and "approval" in result.output.lower()
+
+
+def test_native_foundation_isolation_leaves_the_docker_answer_and_gate_state_alone(seeded_app, monkeypatch):
+    from app.auth.run_identity import NATIVE_FOUNDATION, diagnostic_authority, run_shape
+
+    owner = _person("dk_admin_owner_4", admin=True)
+    _tool(_source("Tau"), "t", _group(owner))
+    agent = _agent(owner, is_default=True)
+    native = diagnostic_authority(agent, owner, run_shape(agent, owner, NATIVE_FOUNDATION))
+    assert native.is_admin is False
+    assert is_user_admin(owner) is True
+    before = _docker_view(agent, owner)
+    again = _docker_view(agent, owner)
+    assert [(t.tool_id, t.status) for t in before.tools] == [(t.tool_id, t.status) for t in again.tools]
+    assert is_user_admin(owner) is True
+    assert admin_gate.is_admin_closed_subject(owner) is False
