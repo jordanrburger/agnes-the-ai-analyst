@@ -991,6 +991,31 @@ class TestWithoutNetworkIsolation:
         assert UploadConversions(OWNER, "chat-1").resolve(entry).kind == "pending"
         assert len(repos.jobs.enqueued) == 1
 
+    def test_a_retry_is_due_for_an_old_isolation_outcome_only(self, objects_dir, repos):
+        entry = _docx(objects_dir)
+        conversions = UploadConversions(OWNER, "chat-1")
+        self._unavailable_row(repos, entry, minutes_ago=1)
+        assert conversions.retry_due(entry) is False
+        self._unavailable_row(repos, entry, minutes_ago=11)
+        assert conversions.retry_due(entry) is True
+
+    def test_a_retry_is_due_for_a_missing_soffice_once_it_appears(self, objects_dir, repos, monkeypatch):
+        entry = _docx(objects_dir)
+        self._unavailable_row(repos, entry, minutes_ago=1)
+        repos.conversions.rows[UPLOAD_ID]["error_class"] = "soffice_missing"
+        conversions = UploadConversions(OWNER, "chat-1")
+        monkeypatch.setattr(pdf_conversion, "soffice_available", lambda: False)
+        assert conversions.retry_due(entry) is False
+        monkeypatch.setattr(pdf_conversion, "soffice_available", lambda: True)
+        assert conversions.retry_due(entry) is True
+
+    def test_no_retry_is_due_without_an_unavailable_row(self, objects_dir, repos):
+        entry = _docx(objects_dir)
+        conversions = UploadConversions(OWNER, "chat-1")
+        assert conversions.retry_due(entry) is False
+        repos.conversions.start(upload_id=UPLOAD_ID, owner_email=OWNER, chat_id="chat-1")
+        assert conversions.retry_due(entry) is False
+
     def test_a_missing_soffice_is_reported_as_unavailable_before_anything_else(self, objects_dir, repos, monkeypatch):
         monkeypatch.setattr(pdf_conversion, "soffice_available", lambda: False)
         entry = _entry(objects_dir, "old.rtf", b"{\\rtf1\\ansi hello}")

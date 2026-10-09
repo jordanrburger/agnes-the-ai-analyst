@@ -1410,6 +1410,10 @@ class KaiEngineHandle:
             )
         unreported: list = []
         if archived is not None:
+            conversions = pdf_conversion.UploadConversions(self._user_email, self._chat_id)
+            for entry in too_big:
+                if entry.name in self._reported_undeliverable and conversions.retry_due(entry):
+                    del self._reported_undeliverable[entry.name]
             unreported = [e for e in too_big if self._reported_undeliverable.get(e.name) != e.stamp]
             if unreported:
                 logger.warning(
@@ -1423,7 +1427,7 @@ class KaiEngineHandle:
                     unreported,
                     remaining,
                     visible_names,
-                    pdf_conversion.UploadConversions(self._user_email, self._chat_id),
+                    conversions,
                 )
                 notes = []
                 if plan.sidecars:

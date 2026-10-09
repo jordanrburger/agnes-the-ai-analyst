@@ -275,6 +275,19 @@ class UploadConversions:
             logger.warning("pdf_conversion: could not resolve conversion of %s", entry.name, exc_info=True)
             return UNSUPPORTED
 
+    def retry_due(self, entry: UploadEntry) -> bool:
+        upload_id = upload_id_for(entry.path)
+        if upload_id is None or not has_convertible_extension(entry.name):
+            return False
+        try:
+            from src.repositories import chat_upload_conversions_repo
+
+            row = chat_upload_conversions_repo().get(upload_id)
+        except Exception:
+            logger.debug("pdf_conversion: could not check whether a retry is due for %s", entry.name, exc_info=True)
+            return False
+        return row is not None and row["status"] == STATUS_UNAVAILABLE and _unavailable_is_retryable(row)
+
     def _resolve(self, repo, cfg: PdfConversionSettings, upload_id: str, entry: UploadEntry) -> ConversionOutcome:
         row = repo.get(upload_id)
         if row is not None:
