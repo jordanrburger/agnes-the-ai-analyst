@@ -56,7 +56,7 @@ could wait for.
 | `closed` | DONE | `state == CLOSED` | Nothing, unless it was closed by mistake. |
 | `conflicts` | ACT | `mergeable == CONFLICTING` | `git fetch origin && git merge origin/main`, resolve, push. |
 | `ci-failed` | ACT | any check on the head is FAILURE, ERROR, CANCELLED, TIMED_OUT, ACTION_REQUIRED or STARTUP_FAILURE | See *Red CI* below. Auto-merge never gets past a red required check, so arming it or waiting for approval does nothing. |
-| `queue-ejected-checks` | ACT | last `RemovedFromMergeQueueEvent.reason == failed_checks`, after the last push | Read the merge-group run (`gh run list --workflow ci.yml --event merge_group --limit 5`). Your change: fix and push; auto-merge stays armed and re-enqueues it. Not your change: `gh pr merge <N> --merge --auto`. |
+| `queue-ejected-checks` | ACT | last `RemovedFromMergeQueueEvent.reason == failed_checks`, after the last push | Read the merge-group run (`gh run list --workflow ci.yml --event merge_group --limit 5`). The ejection turns auto-merge off (seen on #3796, Agent guidance: wait, act or escalate on a PR). Your change: fix and push; the classifier leads you back to arming it. Not your change: name the failing test in the PR body and arm it again: `gh pr merge <N> --merge --auto`. |
 | `queue-ejected-conflict` | ACT | reason `merge_conflict` | Merge `origin/main`, resolve, push. |
 | `queue-ejected-manual` | ESCALATE | any other reason | Someone took it out on purpose. Do not re-queue; ask the human you work for. |
 | `changes-requested` | ACT | `reviewDecision == CHANGES_REQUESTED` | Address the human review, push, ask that reviewer to re-review. |
