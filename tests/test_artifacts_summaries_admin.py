@@ -138,7 +138,7 @@ def test_the_server_config_page_carries_the_panel(env):
     c = app["client"]
     c.cookies.set("access_token", app["admin_token"])
     try:
-        body = c.get("/admin/server-config", headers={"Accept": "text/html"}).text
+        body = c.get("/admin/server-config/classic", headers={"Accept": "text/html"}).text
     finally:
         c.cookies.clear()
     assert 'id="artifact-summaries-section"' in body and 'id="asum-enabled"' in body

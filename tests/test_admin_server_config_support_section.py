@@ -228,7 +228,7 @@ def test_the_page_renders_the_section_and_the_secrets_card(seeded_app):
     c = seeded_app["client"]
     c.cookies.set("access_token", seeded_app["admin_token"])
     try:
-        body = c.get("/admin/server-config", headers={"Accept": "text/html"}).text
+        body = c.get("/admin/server-config/classic", headers={"Accept": "text/html"}).text
     finally:
         c.cookies.clear()
     assert 'id="support-secrets-section"' in body

@@ -1622,6 +1622,56 @@ class TestUploadSmoke:
 # ---------------------------------------------------------------------------
 
 
+class TestServerConfigRedesignSmoke:
+    COVERED_ROUTES = {
+        "GET /api/admin/server-config/settings",
+        "GET /api/admin/server-config/overview",
+        "GET /api/admin/server-config/history",
+        "GET /api/admin/server-config/connection-tests",
+        "POST /api/admin/server-config/connection-tests",
+        "DELETE /admin/chat/secrets/anthropic_api_key",
+    }
+
+    def test_read_models_answer_for_admins_only(self, seeded_app_both):
+        client = seeded_app_both["client"]
+        for path in (
+            "/api/admin/server-config/settings",
+            "/api/admin/server-config/overview",
+            "/api/admin/server-config/history",
+            "/api/admin/server-config/connection-tests",
+        ):
+            assert client.get(path, headers=_admin_headers(seeded_app_both)).status_code == 200, path
+            assert client.get(path, headers=_analyst_headers(seeded_app_both)).status_code == 403, path
+
+    def test_a_recorded_connection_test_reads_back(self, seeded_app_both):
+        client, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
+        body = {"connection": "card-source-keboola", "ok": True, "text": "Agnes reached Keboola."}
+        r = client.post("/api/admin/server-config/connection-tests", json=body, headers=h)
+        assert r.status_code == 201
+        results = client.get("/api/admin/server-config/connection-tests", headers=h).json()["results"]
+        assert results["card-source-keboola"]["ok"] is True
+
+    def test_a_real_save_shows_in_history_on_both_backends(self, seeded_app_both):
+        client, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
+        saved = client.post(
+            "/api/admin/server-config",
+            json={"sections": {"instance": {"name": "Smoke Co"}}, "confirm_danger": True},
+            headers=h,
+        )
+        assert saved.status_code == 200, saved.text
+        entries = client.get("/api/admin/server-config/history", headers=h).json()["entries"]
+        lines = [c for e in entries for c in e["changes"]]
+        assert any(c["key"] == "instance.name" and "Smoke Co" in c["text"] for c in lines)
+        assert client.get("/api/admin/server-config/overview", headers=h).status_code == 200
+
+    def test_removing_a_chat_key_set_nowhere_on_the_page_is_refused(self, seeded_app_both):
+        r = seeded_app_both["client"].delete(
+            "/admin/chat/secrets/anthropic_api_key", headers=_admin_headers(seeded_app_both)
+        )
+        assert r.status_code == 409
+        assert r.json()["detail"]["error"] == "set_on_server"
+
+
 class TestAdminRegistrySmoke:
     def test_registry_list(self, seeded_app_both):
         r = seeded_app_both["client"].get("/api/admin/registry", headers=_admin_headers(seeded_app_both))

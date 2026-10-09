@@ -48,6 +48,9 @@ import { Route as AdminAgentsRequestsRouteImport } from './routes/admin/agents/r
 import { Route as AdminDataPackagesIndexRouteImport } from './routes/admin/data-packages/index'
 import { Route as AdminDataPackagesPackage_idRouteImport } from './routes/admin/data-packages/$package_id'
 import { Route as AdminMcpSourcesSource_idRouteImport } from './routes/admin/mcp-sources_.$source_id'
+import { Route as AdminServerConfigIndexRouteImport } from './routes/admin/server-config/index'
+import { Route as AdminServerConfigAreaRouteImport } from './routes/admin/server-config/$area'
+import { Route as AdminServerConfigHistoryRouteImport } from './routes/admin/server-config/history'
 import { Route as AdminStoreIndexRouteImport } from './routes/admin/store/index'
 import { Route as AdminStoreLintRouteImport } from './routes/admin/store/lint'
 import { Route as AdminStudioIndexRouteImport } from './routes/admin/studio/index'
@@ -271,6 +274,22 @@ const AdminMcpSourcesSource_idRoute =
     path: '/admin/mcp-sources/$source_id',
     getParentRoute: () => rootRouteImport,
   } as any)
+const AdminServerConfigIndexRoute = AdminServerConfigIndexRouteImport.update({
+  id: '/admin/server-config/',
+  path: '/admin/server-config/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AdminServerConfigAreaRoute = AdminServerConfigAreaRouteImport.update({
+  id: '/admin/server-config/$area',
+  path: '/admin/server-config/$area',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AdminServerConfigHistoryRoute =
+  AdminServerConfigHistoryRouteImport.update({
+    id: '/admin/server-config/history',
+    path: '/admin/server-config/history',
+    getParentRoute: () => rootRouteImport,
+  } as any)
 const AdminStoreIndexRoute = AdminStoreIndexRouteImport.update({
   id: '/admin/store/',
   path: '/admin/store/',
@@ -436,6 +455,8 @@ export interface FileRoutesByFullPath {
   '/admin/agents/requests': typeof AdminAgentsRequestsRoute
   '/admin/data-packages/$package_id': typeof AdminDataPackagesPackage_idRoute
   '/admin/mcp-sources/$source_id': typeof AdminMcpSourcesSource_idRoute
+  '/admin/server-config/$area': typeof AdminServerConfigAreaRoute
+  '/admin/server-config/history': typeof AdminServerConfigHistoryRoute
   '/admin/store/lint': typeof AdminStoreLintRoute
   '/admin/studio/suggestions': typeof AdminStudioSuggestionsRoute
   '/apps/detail/$slug': typeof AppsDetailSlugRoute
@@ -452,6 +473,7 @@ export interface FileRoutesByFullPath {
   '/wallet/purchases/$purchase_id': typeof WalletPurchasesPurchase_idRoute
   '/admin/agents/': typeof AdminAgentsIndexRoute
   '/admin/data-packages/': typeof AdminDataPackagesIndexRoute
+  '/admin/server-config/': typeof AdminServerConfigIndexRoute
   '/admin/store/': typeof AdminStoreIndexRoute
   '/admin/studio/': typeof AdminStudioIndexRoute
   '/semantic-layer/$slug/': typeof SemanticLayerSlugIndexRoute
@@ -501,6 +523,8 @@ export interface FileRoutesByTo {
   '/admin/agents/requests': typeof AdminAgentsRequestsRoute
   '/admin/data-packages/$package_id': typeof AdminDataPackagesPackage_idRoute
   '/admin/mcp-sources/$source_id': typeof AdminMcpSourcesSource_idRoute
+  '/admin/server-config/$area': typeof AdminServerConfigAreaRoute
+  '/admin/server-config/history': typeof AdminServerConfigHistoryRoute
   '/admin/store/lint': typeof AdminStoreLintRoute
   '/admin/studio/suggestions': typeof AdminStudioSuggestionsRoute
   '/apps/detail/$slug': typeof AppsDetailSlugRoute
@@ -517,6 +541,7 @@ export interface FileRoutesByTo {
   '/wallet/purchases/$purchase_id': typeof WalletPurchasesPurchase_idRoute
   '/admin/agents': typeof AdminAgentsIndexRoute
   '/admin/data-packages': typeof AdminDataPackagesIndexRoute
+  '/admin/server-config': typeof AdminServerConfigIndexRoute
   '/admin/store': typeof AdminStoreIndexRoute
   '/admin/studio': typeof AdminStudioIndexRoute
   '/semantic-layer/$slug': typeof SemanticLayerSlugIndexRoute
@@ -567,6 +592,8 @@ export interface FileRoutesById {
   '/admin/agents/requests': typeof AdminAgentsRequestsRoute
   '/admin/data-packages/$package_id': typeof AdminDataPackagesPackage_idRoute
   '/admin/mcp-sources_/$source_id': typeof AdminMcpSourcesSource_idRoute
+  '/admin/server-config/$area': typeof AdminServerConfigAreaRoute
+  '/admin/server-config/history': typeof AdminServerConfigHistoryRoute
   '/admin/store/lint': typeof AdminStoreLintRoute
   '/admin/studio/suggestions': typeof AdminStudioSuggestionsRoute
   '/apps/detail/$slug': typeof AppsDetailSlugRoute
@@ -583,6 +610,7 @@ export interface FileRoutesById {
   '/wallet/purchases/$purchase_id': typeof WalletPurchasesPurchase_idRoute
   '/admin/agents/': typeof AdminAgentsIndexRoute
   '/admin/data-packages/': typeof AdminDataPackagesIndexRoute
+  '/admin/server-config/': typeof AdminServerConfigIndexRoute
   '/admin/store/': typeof AdminStoreIndexRoute
   '/admin/studio/': typeof AdminStudioIndexRoute
   '/semantic-layer/$slug/': typeof SemanticLayerSlugIndexRoute
@@ -634,6 +662,8 @@ export interface FileRouteTypes {
     | '/admin/agents/requests'
     | '/admin/data-packages/$package_id'
     | '/admin/mcp-sources/$source_id'
+    | '/admin/server-config/$area'
+    | '/admin/server-config/history'
     | '/admin/store/lint'
     | '/admin/studio/suggestions'
     | '/apps/detail/$slug'
@@ -650,6 +680,7 @@ export interface FileRouteTypes {
     | '/wallet/purchases/$purchase_id'
     | '/admin/agents/'
     | '/admin/data-packages/'
+    | '/admin/server-config/'
     | '/admin/store/'
     | '/admin/studio/'
     | '/semantic-layer/$slug/'
@@ -699,6 +730,8 @@ export interface FileRouteTypes {
     | '/admin/agents/requests'
     | '/admin/data-packages/$package_id'
     | '/admin/mcp-sources/$source_id'
+    | '/admin/server-config/$area'
+    | '/admin/server-config/history'
     | '/admin/store/lint'
     | '/admin/studio/suggestions'
     | '/apps/detail/$slug'
@@ -715,6 +748,7 @@ export interface FileRouteTypes {
     | '/wallet/purchases/$purchase_id'
     | '/admin/agents'
     | '/admin/data-packages'
+    | '/admin/server-config'
     | '/admin/store'
     | '/admin/studio'
     | '/semantic-layer/$slug'
@@ -764,6 +798,8 @@ export interface FileRouteTypes {
     | '/admin/agents/requests'
     | '/admin/data-packages/$package_id'
     | '/admin/mcp-sources_/$source_id'
+    | '/admin/server-config/$area'
+    | '/admin/server-config/history'
     | '/admin/store/lint'
     | '/admin/studio/suggestions'
     | '/apps/detail/$slug'
@@ -780,6 +816,7 @@ export interface FileRouteTypes {
     | '/wallet/purchases/$purchase_id'
     | '/admin/agents/'
     | '/admin/data-packages/'
+    | '/admin/server-config/'
     | '/admin/store/'
     | '/admin/studio/'
     | '/semantic-layer/$slug/'
@@ -830,6 +867,8 @@ export interface RootRouteChildren {
   AdminAgentsRequestsRoute: typeof AdminAgentsRequestsRoute
   AdminDataPackagesPackage_idRoute: typeof AdminDataPackagesPackage_idRoute
   AdminMcpSourcesSource_idRoute: typeof AdminMcpSourcesSource_idRoute
+  AdminServerConfigAreaRoute: typeof AdminServerConfigAreaRoute
+  AdminServerConfigHistoryRoute: typeof AdminServerConfigHistoryRoute
   AdminStoreLintRoute: typeof AdminStoreLintRoute
   AdminStudioSuggestionsRoute: typeof AdminStudioSuggestionsRoute
   AppsDetailSlugRoute: typeof AppsDetailSlugRoute
@@ -846,6 +885,7 @@ export interface RootRouteChildren {
   WalletPurchasesPurchase_idRoute: typeof WalletPurchasesPurchase_idRoute
   AdminAgentsIndexRoute: typeof AdminAgentsIndexRoute
   AdminDataPackagesIndexRoute: typeof AdminDataPackagesIndexRoute
+  AdminServerConfigIndexRoute: typeof AdminServerConfigIndexRoute
   AdminStoreIndexRoute: typeof AdminStoreIndexRoute
   AdminStudioIndexRoute: typeof AdminStudioIndexRoute
   SemanticLayerSlugIndexRoute: typeof SemanticLayerSlugIndexRoute
@@ -1133,6 +1173,27 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AdminMcpSourcesSource_idRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/admin/server-config/': {
+      id: '/admin/server-config/'
+      path: '/admin/server-config'
+      fullPath: '/admin/server-config/'
+      preLoaderRoute: typeof AdminServerConfigIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/admin/server-config/$area': {
+      id: '/admin/server-config/$area'
+      path: '/admin/server-config/$area'
+      fullPath: '/admin/server-config/$area'
+      preLoaderRoute: typeof AdminServerConfigAreaRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/admin/server-config/history': {
+      id: '/admin/server-config/history'
+      path: '/admin/server-config/history'
+      fullPath: '/admin/server-config/history'
+      preLoaderRoute: typeof AdminServerConfigHistoryRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/admin/store/': {
       id: '/admin/store/'
       path: '/admin/store'
@@ -1342,6 +1403,8 @@ const rootRouteChildren: RootRouteChildren = {
   AdminAgentsRequestsRoute: AdminAgentsRequestsRoute,
   AdminDataPackagesPackage_idRoute: AdminDataPackagesPackage_idRoute,
   AdminMcpSourcesSource_idRoute: AdminMcpSourcesSource_idRoute,
+  AdminServerConfigAreaRoute: AdminServerConfigAreaRoute,
+  AdminServerConfigHistoryRoute: AdminServerConfigHistoryRoute,
   AdminStoreLintRoute: AdminStoreLintRoute,
   AdminStudioSuggestionsRoute: AdminStudioSuggestionsRoute,
   AppsDetailSlugRoute: AppsDetailSlugRoute,
@@ -1358,6 +1421,7 @@ const rootRouteChildren: RootRouteChildren = {
   WalletPurchasesPurchase_idRoute: WalletPurchasesPurchase_idRoute,
   AdminAgentsIndexRoute: AdminAgentsIndexRoute,
   AdminDataPackagesIndexRoute: AdminDataPackagesIndexRoute,
+  AdminServerConfigIndexRoute: AdminServerConfigIndexRoute,
   AdminStoreIndexRoute: AdminStoreIndexRoute,
   AdminStudioIndexRoute: AdminStudioIndexRoute,
   SemanticLayerSlugIndexRoute: SemanticLayerSlugIndexRoute,

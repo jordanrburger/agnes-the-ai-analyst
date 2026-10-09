@@ -365,7 +365,7 @@ class TestEveryConnectionSaveSurfaceIsWired:
         c = seeded_app["client"]
         c.cookies.set("access_token", seeded_app["admin_token"])
         try:
-            body = c.get("/admin/server-config", headers={"Accept": "text/html"}).text
+            body = c.get("/admin/server-config/classic", headers={"Accept": "text/html"}).text
         finally:
             c.cookies.clear()
         assert "connection_repoint.js" in body

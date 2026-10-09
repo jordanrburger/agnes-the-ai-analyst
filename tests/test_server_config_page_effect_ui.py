@@ -32,7 +32,7 @@ def _load_page(seeded_app) -> str:
     token = seeded_app["admin_token"]
     c.cookies.set("access_token", token)
     try:
-        resp = c.get("/admin/server-config", headers={"Accept": "text/html"})
+        resp = c.get("/admin/server-config/classic", headers={"Accept": "text/html"})
     finally:
         c.cookies.clear()
     assert resp.status_code == 200, resp.text
