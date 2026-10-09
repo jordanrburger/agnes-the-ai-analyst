@@ -1,4 +1,4 @@
-import { AlertModal, Badge, Button, Combobox, Modal, Select } from '@keboola/design'
+import { Alert, AlertModal, Badge, Button, Combobox, Modal, Select } from '@keboola/design'
 import { Lock, Search, Users } from '@keboola/design/icons'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useMemo, useRef, useState, type ComponentProps } from 'react'
@@ -299,19 +299,11 @@ export function ShareDialog({ api, request, onClose, onSaved, onDeclinesSeen }: 
             ) : (
               <div className="tw:flex tw:flex-col">
                 {lines.length > 0 && (
-                  <div
-                    className="tw:flex tw:flex-col tw:gap-1.5 tw:rounded-lg tw:py-3 tw:text-sm"
-                    style={{
-                      background: C.sunken,
-                      color: C.textSecondary,
-                      marginBottom: 16,
-                      paddingInline: 14,
-                    }}
-                  >
+                  <div className="tw:flex tw:flex-col tw:gap-2" style={{ marginBottom: 16 }}>
                     {lines.map((l) => (
-                      <span key={l.text} style={l.warn ? { color: C.warnInk } : undefined}>
+                      <Alert key={l.text} variant={l.warn ? 'warning' : 'info'}>
                         {l.text}
-                      </span>
+                      </Alert>
                     ))}
                   </div>
                 )}
