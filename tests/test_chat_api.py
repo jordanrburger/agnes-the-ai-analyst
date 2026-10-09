@@ -2575,6 +2575,27 @@ def test_files_by_turn_groups_harvested_rows_by_turn(monkeypatch):
     assert all("size_bytes" in f for f in by_turn["t1"])
 
 
+def test_files_by_turn_drops_helper_scripts_beside_a_deliverable(monkeypatch):
+    from types import SimpleNamespace
+
+    import app.api.chat as chat_api
+
+    rows = [
+        {"filename": "report.docx", "size_bytes": 42, "turn_id": "t1"},
+        {"filename": "build.py", "size_bytes": 5, "turn_id": "t1"},
+        {"filename": "scrape.py", "size_bytes": 9, "turn_id": "t2"},
+    ]
+    monkeypatch.setattr(
+        "app.api.chat_session_files.agent_artifacts_repo",
+        lambda: SimpleNamespace(list_for_session=lambda chat_id: rows),
+    )
+
+    by_turn = chat_api._files_by_turn("c1")
+
+    assert [f["name"] for f in by_turn["t1"]] == ["report.docx"]
+    assert [f["name"] for f in by_turn["t2"]] == ["scrape.py"]
+
+
 def test_message_rows_attaches_files_for_the_assistant_rows_own_turn():
     from types import SimpleNamespace
 

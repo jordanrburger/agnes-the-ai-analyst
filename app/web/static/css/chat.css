@@ -7109,3 +7109,4 @@ span.cloud-chat-cite-ref.is-dead {
   background: var(--ds-surface);
 }
 .msg-image-link { overflow-wrap: anywhere; }
+.chat-page-body .vc-bar { top: 16px; bottom: auto; }

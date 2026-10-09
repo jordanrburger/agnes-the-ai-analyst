@@ -17,7 +17,11 @@ carry on in text from there.
 
 In a call the agent speaks with the same instructions it follows in chat, but
 it cannot look up data, run queries or use tools. Ask it to reason with you,
-not to fetch numbers.
+not to fetch numbers. When its instructions describe a person, for example a
+manager's working manual, the agent answers the way that person most likely
+would, as a sparring partner. It never claims to be them and never decides or
+approves anything on their behalf. When you say goodbye, the agent says
+goodbye too and hangs up.
 
 This feature is **experimental** and needs a Postgres-backed {{ brand }}
 instance. An admin turns it on and sets it up; an agent's owner then decides
@@ -43,8 +47,9 @@ work hands-free, for example from a car. Before your first phone call,
 register your number (below). A call from a number nobody has registered
 hears how to register and then ends.
 
-If you have the agents page open while you are on a phone call, it shows the
-call as it happens, and still does after a reload.
+If you have [Agents](/agents) or [Chat](/chat) open while you are on a phone
+call, the page shows the call as it happens, and still does after a reload.
+When the call ends, choose **Open transcript** there to go straight to it.
 
 ## Calling through the switchboard
 

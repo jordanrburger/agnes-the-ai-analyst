@@ -113,7 +113,7 @@ def _open(access_repo):
     cred, created = access_repo.open_operation(
         adapter="apify",
         buying_agent_id="a1",
-        funding_user_id="u1",
+        manager_user_id="u1",
         idempotency_key=uuid.uuid4().hex,
         fingerprint=access_fingerprint(
             adapter="apify", amount_atomic=USD, renew_access_id=None, share_everyone=False, group_ids=()
@@ -367,6 +367,63 @@ def test_low_balance_notice_once_per_day(repo, access_repo, world, account):
     assert payload["access_id"] == access["id"]
     assert (payload["balance_atomic"], payload["threshold_atomic"]) == (200_000, 500_000)
     assert notices[0]["dedupe_key"].endswith(f"{cred['id']}:{datetime.now(UTC):%Y-%m-%d}")
+
+
+def _split_identities(access_repo, access, payer="payer7", manager="manager9"):
+    _sql(
+        access_repo._engine,
+        "UPDATE purchased_access SET manager_user_id = :m WHERE id = :id",
+        m=manager,
+        id=access["id"],
+    )
+    _sql(
+        access_repo._engine,
+        "UPDATE access_credentials SET payer_user_id = :p WHERE access_id = :id",
+        p=payer,
+        id=access["id"],
+    )
+
+
+def _access_notices(repo):
+    return [n for n in repo.list_notices(limit=200) if n["kind"].startswith("access.")]
+
+
+def test_low_balance_notice_goes_to_the_manager_and_still_to_wallet_grant_holders(
+    repo, access_repo, world, account
+):
+    access, cred = _bought(repo, access_repo, account)
+    _split_identities(access_repo, access)
+    _age_balance(access_repo, cred["id"])
+    _reconcile(inner=_inner(BalanceApify(token=TOKEN)))
+    [notice] = _notices(repo, "access.low_balance")
+    assert notice["recipients"] == {"grant": "wallet", "user_id": "manager9"}
+    assert all("payer7" not in str(n["recipients"]) for n in _access_notices(repo))
+
+
+def test_expiring_notice_goes_to_the_manager_not_the_payer(repo, access_repo, world, account):
+    access, _ = _bought(repo, access_repo, account)
+    _split_identities(access_repo, access)
+    soon = datetime.now(UTC) + timedelta(hours=24)
+    _sql(access_repo._engine, "UPDATE purchased_access SET expires_at = :t WHERE id = :id", t=soon, id=access["id"])
+    _reconcile()
+    [notice] = _notices(repo, "access.expiring")
+    assert notice["recipients"] == {"user_id": "manager9"}
+    assert all("payer7" not in str(n["recipients"]) for n in _access_notices(repo))
+
+
+def test_expired_notice_goes_to_the_manager_not_the_payer(repo, access_repo, world, account):
+    access, _ = _bought(repo, access_repo, account)
+    _split_identities(access_repo, access)
+    _sql(
+        access_repo._engine,
+        "UPDATE purchased_access SET expires_at = :t WHERE id = :id",
+        t=datetime.now(UTC) - timedelta(minutes=1),
+        id=access["id"],
+    )
+    _reconcile()
+    [notice] = _notices(repo, "access.expired")
+    assert notice["recipients"] == {"user_id": "manager9"}
+    assert all("payer7" not in str(n["recipients"]) for n in _access_notices(repo))
 
 
 def test_balance_above_threshold_sends_no_notice(repo, access_repo, world, account):

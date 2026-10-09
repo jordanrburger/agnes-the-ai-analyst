@@ -976,6 +976,7 @@ TITLE_OVERRIDES: dict[str, str] = {
     "marketplace_detail": "Get Marketplace Plugin Detail",
     "admin_store_lint_findings": "List Store Lint Findings",
     "agent_usage": "Get Agent Usage",
+    "agent_tools": "List Your Agent Tools",
     "data_app_logs": "Get Data App Logs",
     "graph_neighbors": "Get Node Neighbors",
     "graph_edges": "List Node Edges Of One Type",
@@ -994,6 +995,8 @@ TITLE_OVERRIDES: dict[str, str] = {
     # wouldn't flag as an action clearly enough on their own for the first.
     "agent_job_files": "List Agent Job Files",
     "agent_job_file_download": "Download Agent Job File",
+    "agent_session_files": "List Agent Session Files",
+    "agent_session_file_download": "Download Agent Session File",
 }
 
 
