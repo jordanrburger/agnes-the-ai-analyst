@@ -211,7 +211,7 @@ class Signals:
     @property
     def ejection(self) -> str | None:
         removal = self.last_removal
-        if self.queued_since or removal is None or removal.reason == "MERGED":
+        if self.queued_since or self.is_draft or removal is None or removal.reason == "MERGED":
             return None
         return removal.reason if removal.at >= self.pushed_at else None
 

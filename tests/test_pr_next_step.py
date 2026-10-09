@@ -438,3 +438,9 @@ def test_a_draft_to_ship_is_repaired_before_it_is_marked_ready(changes, state):
 def test_a_red_draft_without_ship_intent_still_gets_its_repair_action():
     signals = _ready(is_draft=True, devin_status=None, checks=(Check("test", "FAILURE", _at(1), _at(9)),))
     assert _decide(signals).state == State.CI_FAILED
+
+
+@pytest.mark.parametrize("reason", ["FAILED_CHECKS", "MERGE_CONFLICT", "MANUAL"])
+def test_a_pr_put_back_in_draft_after_a_queue_ejection_is_a_draft(reason):
+    signals = _ready(is_draft=True, devin_status=None, last_removal=Removal(reason, _at(25)))
+    assert _decide(signals).state == State.DRAFT
