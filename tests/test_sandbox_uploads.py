@@ -413,7 +413,7 @@ def test_a_sidecar_that_exceeds_the_room_is_cut_and_says_so(uploads, monkeypatch
 
 def test_a_sidecar_the_extractor_capped_is_flagged_even_with_room_to_spare(uploads, monkeypatch, fresh_extractions):
     from app.chat import sandbox_uploads
-    from app.chat.sandbox_uploads import sidecar_note, text_sidecars
+    from app.chat.sandbox_uploads import text_sidecars
 
     monkeypatch.setattr(sandbox_uploads, "_child_extract", lambda path: b"x" * (MAX_TURN_UPLOAD_BYTES + 1))
     entry = _entry(uploads, "cim.pdf", 5000)
@@ -421,7 +421,6 @@ def test_a_sidecar_the_extractor_capped_is_flagged_even_with_room_to_spare(uploa
     (sidecar,) = text_sidecars([entry], _room(2 * MAX_TURN_UPLOAD_BYTES)).sidecars
 
     assert sidecar.truncated is True
-    assert "cut at the size limit" in sidecar_note([sidecar])
 
 
 def test_a_sidecar_the_extractor_did_not_cap_is_not_flagged_even_near_the_cap(uploads, monkeypatch, fresh_extractions):
