@@ -19,6 +19,22 @@ class PersonRef(BaseModel):
     deleted: bool
 
 
+class FundingSwitched(BaseModel):
+    mandate_id: str
+    status: Literal["expired", "revoked"]
+
+
+class FundingView(BaseModel):
+    source: Literal["own", "shared", "none"] = Field(
+        description="Whose Spending Mandate pays: your own, the agent owner's shared one, or none."
+    )
+    payer_name: str | None = Field(None, description="The agent owner paying, only for `shared`.")
+    switched_from: FundingSwitched | None = Field(
+        None, description="Your own mandate that lapsed, when this purchase moved to the shared budget."
+    )
+    notice: str | None = Field(None, description="Plain-language note for the caller when funding switched.")
+
+
 class AgentRef(BaseModel):
     id: str
     name: str | None

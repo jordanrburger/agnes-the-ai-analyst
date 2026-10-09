@@ -3291,6 +3291,20 @@ merchant's `maxTimeoutSeconds` is honoured up to it), and
 `authorization_ceiling_error`, set with a `null` window when the instance value
 is invalid. Answers `501 requires_postgres_backend` on DuckDB.
 
+Allowed spenders: `POST /mandates` and `PATCH /mandates/{mandate_id}` take `spenders:
+[{type: "user"|"group", id}]` (a user is an id or an email), the whole list of people and
+groups allowed to spend from the agent owner's standing mandate; on `PATCH` an omitted
+field keeps the list and `[]` empties it. Only the agent owner may set it, on a standing
+mandate (`422 spenders_owner_only`); at most 50 entries (`422 too_many_spenders`); a user
+must exist (`422 spender_not_found`) and be able to run the agent (`422
+spender_cannot_run_agent`); a group must exist (`422 spender_group_not_found`). A
+non-owner who sends `spenders` gets `404 mandate_not_found` before any entry is resolved.
+Terms and spenders in one `PATCH` are applied in a single transaction with one revision bump
+and one `wallet.mandate.updated` audit record. Removing spenders alone is allowed while a
+purchase on the mandate is `reserved`; adding one, or any term change, answers `409
+purchase_in_flight`. `MandateView.spenders` and `FinanceMandateView.spenders` are
+returned to the funding person and to wallet finance only, never to a spender.
+
 `GET /finance/mandates` (manager or Finance Reader; `status`
 `active|revoked|expired`, `user_id`, `agent_id`, `cursor`, `limit` 1..200
 default 50) returns `{mandates, next_cursor, last_page, total, as_of}`; each
@@ -3545,8 +3559,22 @@ active mandate), and the wallet's network (`network`, `network_caip2`,
 An `unsupported_terms` refusal names both the wallet's network and what the
 merchant offered. Answers `501 requires_postgres_backend` on DuckDB.
 
+Whose budget pays is decided by one resolver: the caller's own active mandate first (an
+exhausted one refuses and never falls back), then the agent owner's standing mandate that
+lists the caller, directly or through a group. `GET /status`, a purchase result and a
+Purchased Access purchase carry `funding: {source: own|shared|none, payer_name?,
+switched_from?, notice?}`; `switched_from` and `notice` appear when the caller's own mandate
+expired or was revoked and the shared budget paid. For `shared` funding `/status` returns
+`remaining_usd: null`, `outstanding_usd: null`, `mandate_id: null` and only the caller's own
+recent purchases. A caller on neither budget gets `402 no_active_mandate` with the same
+text whether or not the owner has a mandate. `GET /api/v1/wallet/funding?agent_id=` (person
+credential) returns the same `funding` plus `mandate_id` for `own`; an unknown agent and an
+agent the caller cannot run both answer `404 agent_not_found`. Audited as
+`wallet.funding.read`; MCP `wallet_funding`, CLI `agnes wallet funding --agent`.
+
 - /api/v1/wallet/purchases
 - /api/v1/wallet/status
+- /api/v1/wallet/funding
 
 ### `/api/v1/wallet/my/purchases` - Your purchase history
 
