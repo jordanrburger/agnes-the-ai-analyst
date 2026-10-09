@@ -11,6 +11,11 @@ import pytest
 COMPONENT = Path("app/web/static/js/components/approval_preview.js")
 CHAT_JS = Path("app/web/static/js/chat.js")
 CHAT_CSS = Path("app/web/static/css/chat.css")
+PREVIEW_CSS = Path("app/web/static/css/approval_preview.css")
+AGENTS_HTML = Path("app/web/templates/agents.html")
+BUILDER_JS = Path("app/web/static/js/components/builder_shell.js")
+BUILDER_CSS = Path("app/web/static/css/builder.css")
+CHAT_HTML = Path("app/web/templates/chat.html")
 
 
 def _read(p: Path) -> str:
@@ -141,6 +146,19 @@ def test_chat_card_headlines_the_write_and_renders_the_preview():
     )
     # A plan card is untouched: the preview branch is gated on `!planText`.
     assert "!planText && previewApi && frame.preview" in fn
+
+
+def test_the_preview_has_its_own_sheet_styled_with_tokens_only():
+    """The readable body is shared by /chat and the agent builder, so its
+    rules live in approval_preview.css, not in either page's sheet."""
+    block = _read(PREVIEW_CSS)
+    for cls in ("-lead", "-card", "-title", "-quote", "-body", "-plain", "-truncated", "-link", "-facts", "-warning"):
+        assert f".cloud-chat-approval-preview{cls}" in block, cls
+    assert ".cloud-chat-approval-preview" not in _read(CHAT_CSS), "preview rules duplicated in chat.css"
+    assert ".cloud-chat-approval-details" in _read(CHAT_CSS)
+    assert not re.search(r"#[0-9a-fA-F]{3,8}\b", block), "raw hex in the preview block"
+    assert "var(--primary)" not in block
+    assert "css/approval_preview.css" in _read(CHAT_HTML)
 
 
 # ── the review page honours a link straight to one thread ───────────────────
@@ -668,7 +686,7 @@ def test_render_puts_query_names_and_sql_in_text_nodes():
     ):
         assert cls in res["classes"], cls
     for cls in ("-queries", "-query", "-query-name"):
-        assert f".cloud-chat-approval-preview{cls}" in _read(CHAT_CSS), cls
+        assert f".cloud-chat-approval-preview{cls}" in _read(PREVIEW_CSS), cls
 
 
 # ── every argument is on the card (review round 4) ───────────────────────────
@@ -769,7 +787,7 @@ def test_render_puts_the_markdown_source_listing_and_generic_lines_in_text_nodes
     assert any(s.startswith("Also sets flag ") and ("val " + hostile) in s for s in res["strings"])
     assert ("Ignored: prefix " + hostile + " (no quote to anchor to).") in res["strings"]
     assert "cloud-chat-approval-preview-source" in res["classes"]
-    assert ".cloud-chat-approval-preview-source" in _read(CHAT_CSS)
+    assert ".cloud-chat-approval-preview-source" in _read(PREVIEW_CSS)
 
 
 # ── a refused write is said; every cut field is said (review round 6) ────────
@@ -866,7 +884,7 @@ def test_render_puts_the_refusal_and_export_label_in_text_nodes():
     assert "Markdown export (same text as the page)" in res["strings"]
     assert ("This version will be refused: the note is longer than 500 characters " + hostile + ".") in res["strings"]
     assert "cloud-chat-approval-preview-refused" in res["classes"]
-    assert ".cloud-chat-approval-preview-refused" in _read(CHAT_CSS)
+    assert ".cloud-chat-approval-preview-refused" in _read(PREVIEW_CSS)
 
 
 # ── #3020 folded in: require_head and the carried-forward bundle ─────────────
@@ -921,3 +939,221 @@ def test_require_head_and_a_carried_forward_bundle_are_said():
     )
     src = _read(COMPONENT)
     assert 'el(doc, "p", prefix + "-meta", d.requireHeadNote)' in src
+
+
+# ── action cards: every other artifact tool (TEAG-374) ──────────────────────
+
+ACTION_PREVIEW = {
+    "kind": "action",
+    "tool": "artifact_share",
+    "headline": "Share an artifact",
+    "readable": True,
+    "artifact_title": "Q3 board deck",
+    "artifact_url": "https://hub.example.com/p/S1",
+    "sentence": [
+        {"text": "share", "strong": True},
+        {"text": " "},
+        {"text": "Q3 board deck", "em": True, "href": "https://hub.example.com/p/S1"},
+        {"text": " with dana@example.com as Editor."},
+    ],
+    "facts": [
+        {"label": "People", "value": "dana@example.com"},
+        {"label": "Role", "value": "Editor (can also publish versions, change settings and moderate comments)"},
+    ],
+    "warnings": [],
+    "notes": [],
+    "body": None,
+    "body_format": None,
+    "body_truncated": False,
+    "body_total_chars": None,
+}
+
+
+def test_action_card_reads_as_a_sentence_with_labelled_facts():
+    res = _describe({"a": ACTION_PREVIEW, "no_headline": {**ACTION_PREVIEW, "headline": ""}})
+    d = res["a"]
+    assert d["headline"] == "Share an artifact"
+    assert _sentence_text(d) == "Agnes wants to share Q3 board deck with dana@example.com as Editor."
+    assert d["facts"][0] == {"label": "People", "value": "dana@example.com"}
+    assert d["link"] == "https://hub.example.com/p/S1"
+    # Without the server's wording there is nothing readable to show: the
+    # plain card, never a made-up sentence.
+    assert res["no_headline"] is None
+
+
+def test_action_card_drops_malformed_parts_and_non_http_links():
+    preview = {
+        **ACTION_PREVIEW,
+        "sentence": [
+            {"text": "trash", "strong": True},
+            {"text": " "},
+            {"text": "Doc", "em": True, "href": "javascript:alert(1)"},
+            {"nope": 1},
+            "string part",
+            {"text": "."},
+        ],
+        "facts": [{"label": "Ok", "value": "v"}, {"label": "Bad", "value": 3}, None],
+        "warnings": ["This can't be undone.", 5],
+    }
+    d = _describe({"x": preview})["x"]
+    assert _sentence_text(d) == "Agnes wants to trash Doc."
+    assert all(p.get("href") is None for p in d["sentence"])
+    assert d["facts"] == [{"label": "Ok", "value": "v"}]
+    assert d["warnings"] == ["This can't be undone."]
+
+
+def test_action_card_render_keeps_every_string_a_text_node():
+    hostile = HOSTILE_TITLE
+    preview = {
+        **ACTION_PREVIEW,
+        "artifact_title": hostile,
+        "sentence": [{"text": "share", "strong": True}, {"text": hostile, "em": True, "href": "https://h/p"}],
+        "facts": [{"label": hostile, "value": hostile}],
+        "warnings": [hostile],
+        "notes": [hostile],
+        "body": "<img src=x onerror=alert(1)>",
+        "body_format": "html",
+    }
+    script = (
+        _DOM_STUB
+        + f"const api = require({json.dumps(str(COMPONENT.resolve()))});\n"
+        + f"const preview = {json.dumps(preview)};\n"
+        + "function walk(node, out) { out.push(node); (node.children || []).forEach(function (c) { walk(c, out); }); return out; }\n"
+        + "const root = api.render(preview, { brand: 'Acme', renderMarkdown: function () { return 'SANITISED'; } });\n"
+        + "const nodes = walk(root, []);\n"
+        + "process.stdout.write(JSON.stringify({\n"
+        + "  strings: nodes.map(function (n) { return n.text !== undefined ? n.text : n.textContent; }).filter(Boolean),\n"
+        + "  inner: nodes.filter(function (n) { return n.innerHTML; }).length,\n"
+        + "  tags: nodes.map(function (n) { return n.tagName; }).filter(Boolean),\n"
+        + "  kind: root.attrs['data-approval-preview-kind'],\n"
+        + "}));\n"
+    )
+    res = json.loads(_node(script))
+    assert res["kind"] == "action"
+    # title, fact label, fact value, warning, note — all verbatim text.
+    assert res["strings"].count(hostile) == 5, res["strings"]
+    assert "Acme wants to " in res["strings"]
+    # An HTML body is never handed to the Markdown renderer: no innerHTML.
+    assert res["inner"] == 0
+    assert "<img src=x onerror=alert(1)>" in res["strings"]
+    assert {"dl", "dt", "dd"} <= set(res["tags"])
+
+
+def test_chat_css_styles_the_action_facts():
+    css = _read(PREVIEW_CSS)
+    assert ".cloud-chat-approval-preview-facts {" in css
+    assert ".cloud-chat-approval-preview-facts dd" in css
+
+
+def test_action_card_says_a_dead_call_will_fail_and_styles_risk_apart():
+    preview = {
+        **ACTION_PREVIEW,
+        "warnings": ["This can't be undone."],
+        "refusals": ["it doesn't confirm the permanent delete"],
+    }
+    d = _describe({"x": preview})["x"]
+    assert d["refusal"] == (
+        "This request will fail even if you allow it: it doesn't confirm the permanent delete. "
+        "Deny it and ask Agnes again."
+    )
+    src = _read(COMPONENT)
+    assert 'el(doc, "p", prefix + "-warning", w)' in src
+    assert ".cloud-chat-approval-preview-warning {" in _read(PREVIEW_CSS)
+
+
+# ── the agent builder's preview pane draws the same body (TEAG-374) ─────────
+
+
+def test_agents_page_loads_the_shared_component_and_sheet_before_the_shell():
+    html = _read(AGENTS_HTML)
+    assert "css/approval_preview.css" in html
+    component = html.index("js/components/approval_preview.js")
+    assert html.index("js/components/markdown_safe.js") < component < html.index("js/components/builder_shell.js")
+
+
+def test_builder_approval_card_uses_the_shared_body_with_details_behind_a_disclosure():
+    """Run the real BuilderShell.approval under node with a DOM shim: a
+    frame with a preview gets the readable body and the raw command behind
+    "Technical details"; one without keeps the plain card."""
+    stub = (
+        _DOM_STUB
+        + r"""
+function serialise(n) {
+  if (n.text !== undefined) return n.text.replace(/&/g, "&amp;").replace(/</g, "&lt;");
+  const attrs = Object.entries(n.attrs).map(([k, v]) => ` ${k}="${v}"`).join("");
+  const cls = n.className ? ` class="${n.className}"` : "";
+  const inner = n.innerHTML || (n.textContent ? n.textContent.replace(/&/g, "&amp;").replace(/</g, "&lt;") : "") +
+    n.children.map(serialise).join("");
+  return `<${n.tagName}${cls}${attrs}>${inner}</${n.tagName}>`;
+}
+document.addEventListener = function () {};
+const _make = document.createElement;
+document.createElement = function (t) { const n = _make(t); Object.defineProperty(n, "outerHTML", { get() { return serialise(n); } }); return n; };
+"""
+    )
+    hostile = {**ACTION_PREVIEW, "facts": [{"label": "People", "value": "<img src=x onerror=alert(1)>"}]}
+    frame = {
+        "request_id": "r1",
+        "tool": "mcp__host__artifact_share",
+        "command": '{"level": "editor"}',
+        "reason": "Nothing changes until you allow it.",
+        "preview": hostile,
+    }
+    script = (
+        stub
+        + f"require({json.dumps(str(COMPONENT.resolve()))});\n"
+        + f"require({json.dumps(str(BUILDER_JS.resolve()))});\n"
+        + f"const withPreview = window.BuilderShell.approval({json.dumps(frame)});\n"
+        + "const plain = window.BuilderShell.approval({request_id: 'r2', tool: 'mcp__host__x', command: 'x()', reason: 'why'});\n"
+        + "process.stdout.write(JSON.stringify({withPreview, plain}));\n"
+    )
+    res = json.loads(_node(script))
+    card = res["withPreview"]
+    assert '<div class="ag-q-head">Share an artifact</div>' in card
+    assert "The assistant wants to " in card and "cloud-chat-approval-preview-facts" in card
+    assert '<details class="ag-appr-details"><summary>Technical details</summary>' in card
+    assert "<img src=x" not in card and "&lt;img src=x" in card
+    assert card.count('data-ag-approve="') == 3
+    assert res["plain"].startswith('<div class="ag-appr" data-ag-appr="r2"')
+    assert "Allow mcp__host__x?" in res["plain"] and "ag-appr-details" not in res["plain"]
+
+
+def test_builder_css_styles_the_details_disclosure():
+    assert ".ag-appr-details {" in _read(BUILDER_CSS)
+
+
+def test_long_unbroken_text_wraps_inside_every_part_of_the_card():
+    """A title, email, address or document line with no spaces must wrap
+    inside the card on every surface, never run past its edge (TEAG-374:
+    measured with stress values at 760/560/360 px in the card gallery)."""
+    preview = _read(PREVIEW_CSS)
+    root = preview[preview.index(".cloud-chat-approval-preview {") :]
+    root = root[: root.index("}")]
+    assert "overflow-wrap: anywhere" in root and "min-width: 0" in root
+    assert ".cloud-chat-approval-preview-body :is(code, pre)" in preview
+    chat = _read(CHAT_CSS)
+    for rule in (
+        ".cloud-chat-approval .cloud-chat-tool-name {",
+        ".cloud-chat-approval .cloud-chat-tool-summary {",
+        ".cloud-chat-approval-details .cloud-chat-approval-cmd code {",
+    ):
+        block = chat[chat.index(rule) :]
+        block = block[: block.index("}")]
+        assert "overflow-wrap: anywhere" in block or "white-space: normal" in block, rule
+
+
+def test_action_card_renders_queries_the_export_and_a_plain_bundle():
+    preview = {
+        **ACTION_PREVIEW,
+        "queries": [{"name": "revenue", "sql": "select 1", "max_rows": 10}],
+        "markdown_source": "# Export",
+        "body": '{"color": {}}',
+        "body_format": "text",
+        "body_label": "The bundle",
+        "body_truncated": True,
+        "body_total_chars": 50,
+    }
+    d = _describe({"x": preview})["x"]
+    assert d["queries"][0]["name"] == "revenue" and d["queries"][0]["sql"] == "select 1"
+    assert d["markdownSource"] == "# Export" and d["markdownSourceLabel"] == "Markdown export"
+    assert d["bodyFormat"] == "plain" and d["truncatedNotice"].startswith("The bundle is longer than shown")
