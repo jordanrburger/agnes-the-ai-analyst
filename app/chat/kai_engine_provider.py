@@ -119,6 +119,7 @@ import httpx
 # what a turn may carry, what the tarball carries, what fits neither — and
 # `workdir` owns where a caller's uploads live, so the writer, the docker
 # provider's symlink and this provider cannot drift onto three directories.
+from app.chat import config as chat_config_live
 from app.chat import runner, sandbox_uploads
 from app.chat.config import ChatConfig
 
@@ -480,6 +481,23 @@ def _resolution_label(decision: str, approved: bool) -> str:
     return "unattended" if decision == "unattended" else "deny"
 
 
+def _reconcile_sidecar_progress(stored: dict[str, dict], memory: dict[str, dict]) -> dict[str, dict]:
+    merged = dict(stored)
+    for name, mem_state in memory.items():
+        cur_state = merged.get(name)
+        if not isinstance(cur_state, dict):
+            merged[name] = mem_state
+            continue
+        try:
+            mem_offset = int(mem_state.get("offset", 0))
+            cur_offset = int(cur_state.get("offset", 0))
+        except (TypeError, ValueError, AttributeError):
+            continue
+        if mem_offset > cur_offset:
+            merged[name] = mem_state
+    return merged
+
+
 class KaiEngineHandle:
     """SandboxHandle adapter driving one chat's turns against the engine.
 
@@ -503,9 +521,7 @@ class KaiEngineHandle:
         approvals_enabled: bool = True,
         fail_reason: str | None = None,
         uploads_dir: Path | None = None,
-        sidecar_max_parts: int = sandbox_uploads.DEFAULT_SIDECAR_MAX_PARTS,
-        sidecar_continuation_streak_cap: int = _MAX_AUTO_CONTINUATION_STREAK,
-        sidecar_progress_ttl_hours: int = sandbox_uploads.DEFAULT_SIDECAR_PROGRESS_TTL_HOURS,
+        chat_config: ChatConfig | None = None,
     ) -> None:
         self.pid = 1  # no host process; a stable placeholder for set_sandbox_ref
         self.sandbox_id = f"{_SANDBOX_ID_PREFIX}{chat_id}"
@@ -518,9 +534,7 @@ class KaiEngineHandle:
         self._question_timeout_seconds = question_timeout_seconds
         self._approvals_enabled = approvals_enabled
         self._fail_reason = fail_reason
-        self._sidecar_max_parts = sidecar_max_parts
-        self._sidecar_continuation_streak_cap = sidecar_continuation_streak_cap
-        self._sidecar_progress_ttl_s = sidecar_progress_ttl_hours * 3600
+        self._chat_config = chat_config or ChatConfig()
         self._token: str | None = None
         self._token_expires_at = 0
         #: The fingerprint (``sandbox_profile`` claim, stably serialized) the
@@ -593,6 +607,7 @@ class KaiEngineHandle:
         self._last_turn_sidecar_progress: dict[str, dict] = {}
         self._last_turn_progress_advanced = False
         self._sidecar_progress_memory: dict[str, dict] = {}
+        self._sidecar_progress_memory_set_at = 0.0
         self._current_turn_is_continuation = False
         self._auto_continuation_streak = 0
         self._main_task = asyncio.create_task(self._main_loop())
@@ -797,7 +812,12 @@ class KaiEngineHandle:
             if self._turn_task is not None and not self._turn_task.done():
                 self._stop_requested = True
                 self._interrupt_epoch += 1
-                self._pending_msgs = [(t, tid) for t, tid in self._pending_msgs if t != _CONTINUE_DELIVERY_TEXT]
+                for t, tid in self._pending_msgs:
+                    if t == _CONTINUE_DELIVERY_TEXT and tid is not None:
+                        self._dropped_turn_ids.add(tid)
+                self._pending_msgs = [
+                    m for m in self._pending_msgs if not (m[0] == _CONTINUE_DELIVERY_TEXT and m[1] is None)
+                ]
                 self._spawn_side_task(self._post_stop())
         elif kind == "approval_decision":
             request_id = str(frame.get("request_id", ""))
@@ -1392,9 +1412,7 @@ class KaiEngineHandle:
         return state is not None and request_id in state.pending_questions
 
     def _attachment_parts(self, text: str) -> _AttachmentPlan:
-        """The mid-session half of chat-upload delivery.
-
-        The workspace tarball (``GET /api/kai/workspace``) carries the
+        """The workspace tarball (``GET /api/kai/workspace``) carries the
         caller's ``uploads/`` whenever the engine builds a sandbox, but it is
         fetched only on a turn that starts a fresh SDK process. A file pasted
         into a running conversation therefore has exactly one route left: the
@@ -1460,9 +1478,21 @@ class KaiEngineHandle:
                     ", ".join(e.name for e in unreported),
                 )
                 remaining = sandbox_uploads.turn_upload_budget(text) - sum(e.size for e in ship)
-                sidecar_progress = sandbox_uploads.load_sidecar_progress(self._chat_id) or self._sidecar_progress_memory
+                memory_ttl_s = chat_config_live.sidecar_progress_ttl_hours(self._chat_config) * 3600
+                live_memory = (
+                    self._sidecar_progress_memory
+                    if time.monotonic() - self._sidecar_progress_memory_set_at < memory_ttl_s
+                    else {}
+                )
+                sidecar_progress = _reconcile_sidecar_progress(
+                    sandbox_uploads.load_sidecar_progress(self._chat_id), live_memory
+                )
                 plan = sandbox_uploads.text_sidecars(
-                    unreported, remaining, visible_names, sidecar_progress, max_parts=self._sidecar_max_parts
+                    unreported,
+                    remaining,
+                    visible_names,
+                    sidecar_progress,
+                    max_parts=chat_config_live.sidecar_max_parts(self._chat_config),
                 )
                 notes = []
                 if plan.sidecars:
@@ -1491,7 +1521,6 @@ class KaiEngineHandle:
                         merged_progress.pop(name, None)
                     else:
                         merged_progress[name] = update
-                self._sidecar_progress_memory = merged_progress
                 return _AttachmentPlan(
                     parts=parts,
                     text=text,
@@ -1545,6 +1574,8 @@ class KaiEngineHandle:
             if self._current_turn_is_continuation and not plan.parts and not plan.reported_undeliverable:
                 self._last_turn_sidecar_progress = plan.progress
                 self._last_turn_progress_advanced = plan.progress_advanced
+                self._sidecar_progress_memory = plan.progress
+                self._sidecar_progress_memory_set_at = time.monotonic()
                 self._finish_turn(state)
                 return
             attachments, text = plan.parts, plan.text
@@ -1608,8 +1639,12 @@ class KaiEngineHandle:
                         self._reported_undeliverable[entry.name] = entry.stamp
                     self._last_turn_sidecar_progress = plan.progress
                     self._last_turn_progress_advanced = plan.progress_advanced
+                    self._sidecar_progress_memory = plan.progress
+                    self._sidecar_progress_memory_set_at = time.monotonic()
                     sandbox_uploads.save_sidecar_progress(
-                        self._chat_id, plan.progress, ttl_s=self._sidecar_progress_ttl_s
+                        self._chat_id,
+                        plan.progress,
+                        ttl_s=chat_config_live.sidecar_progress_ttl_hours(self._chat_config) * 3600,
                     )
                     for note in plan.progress_notes:
                         self.stdout.feed_frame({"type": "attachment_progress", "message": note})
@@ -1856,7 +1891,7 @@ class KaiEngineHandle:
             self._auto_continuation_streak = 0
             return True
         self._auto_continuation_streak += 1
-        if self._auto_continuation_streak > self._sidecar_continuation_streak_cap:
+        if self._auto_continuation_streak > chat_config_live.sidecar_continuation_streak_cap(self._chat_config):
             logger.warning(
                 "kai engine: chunked delivery for %s gave up after %d automatic continuations in a row "
                 "that made no delivery progress — waiting for the next real message instead",
@@ -2164,9 +2199,7 @@ class KaiEngineProvider:
             approvals_enabled=str(env.get("AGNES_APPROVALS", "on")).lower() != "off",
             fail_reason=fail_reason,
             uploads_dir=uploads_dir,
-            sidecar_max_parts=self._chat_config.sidecar_max_parts,
-            sidecar_continuation_streak_cap=self._chat_config.sidecar_continuation_streak_cap,
-            sidecar_progress_ttl_hours=self._chat_config.sidecar_progress_ttl_hours,
+            chat_config=self._chat_config,
         )
 
     @staticmethod

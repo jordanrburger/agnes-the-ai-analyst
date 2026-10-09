@@ -1,5 +1,7 @@
 from pathlib import Path
 
+import pytest
+
 from app.chat.config import load_chat_config
 
 
@@ -556,6 +558,29 @@ def test_concurrency_cap_never_returns_a_boot_value_that_refuses_everyone(tmp_pa
     _reset_instance_config_cache()
     assert concurrency_cap(ChatConfig(concurrency_per_user=0)) == DEFAULT_CONCURRENCY_PER_USER
     assert concurrency_cap(ChatConfig(concurrency_per_user=-5)) == DEFAULT_CONCURRENCY_PER_USER
+
+
+@pytest.mark.parametrize(
+    "key,reader_name",
+    [
+        ("sidecar_max_parts", "sidecar_max_parts"),
+        ("sidecar_continuation_streak_cap", "sidecar_continuation_streak_cap"),
+        ("sidecar_progress_ttl_hours", "sidecar_progress_ttl_hours"),
+    ],
+)
+def test_sidecar_settings_read_an_admin_save_without_a_restart(tmp_path, monkeypatch, key, reader_name):
+    import app.chat.config as chat_config_module
+    from app.chat.config import ChatConfig
+
+    reader = getattr(chat_config_module, reader_name)
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    _write_overlay(tmp_path, f"chat:\n  {key}: 12\n")
+    _reset_instance_config_cache()
+
+    assert reader(ChatConfig(**{key: 3})) == 12
+
+    _write_overlay(tmp_path, f"chat:\n  {key}: 5\n")
+    assert reader(ChatConfig(**{key: 3})) == 5
 
 
 def test_kai_max_total_sandboxes_defaults_and_overrides(tmp_path: Path):

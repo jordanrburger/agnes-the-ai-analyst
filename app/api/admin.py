@@ -2695,6 +2695,9 @@ _KEY_EFFECT: dict[tuple[str, ...], str] = {
     ("corporate_memory", "confidence"): "restart",
     ("chat", "concurrency_per_user"): "live",
     ("chat", "companion_copy_stale_after_seconds"): "live",
+    ("chat", "sidecar_max_parts"): "live",
+    ("chat", "sidecar_continuation_streak_cap"): "live",
+    ("chat", "sidecar_progress_ttl_hours"): "live",
 }
 
 #: Rank used to pick the "strongest" effect among a section's baseline and
@@ -3084,8 +3087,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Chunked delivery of an oversized document's extracted text to a "
                 "running kai-agent sandbox (TEAG-280): parts per document before "
                 "the remainder is reported undeliverable. Trades completeness "
-                "against the LLM-billed turns a pathological upload can drive. "
-                "Read once at startup — restart the app process after saving."
+                "against the LLM-billed turns a pathological upload can drive."
             ),
         },
         "sidecar_continuation_streak_cap": {
@@ -3097,18 +3099,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "outage) before the chain gives up and waits for the next real "
                 "message. A turn that DOES advance a cursor resets this counter, "
                 "so it never limits a document's own part count — see "
-                "sidecar_max_parts. Read once at startup — restart the app "
-                "process after saving."
+                "sidecar_max_parts."
             ),
         },
         "sidecar_progress_ttl_hours": {
             "kind": "int",
             "default": _chat_config_default("sidecar_progress_ttl_hours"),
             "hint": (
-                "How long an in-flight chunked-delivery cursor survives in the "
-                "coordination backend with no further progress before it is "
-                "treated as abandoned. Read once at startup — restart the app "
-                "process after saving."
+                "How long an in-flight chunked-delivery cursor survives with no "
+                "further progress before it is treated as abandoned."
             ),
         },
         "companion_copy_stale_after_seconds": {

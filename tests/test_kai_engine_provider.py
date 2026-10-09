@@ -4758,6 +4758,58 @@ def test_a_stop_drops_a_continuation_already_queued_behind_it():
     asyncio.run(_run())
 
 
+def test_a_dropped_continuation_does_not_misattribute_a_later_real_turns_done():
+    """Dropping a queued continuation must not silently vanish from the
+    queue: the manager's ``turns_undone`` still expects a ``done`` for its
+    turn_id, so a later real turn queued behind it (not itself cancelled)
+    must still get its own, un-shifted ``done`` once its turn comes."""
+
+    async def _run():
+        from app.chat import kai_engine_provider as kep
+
+        engine = FakeEngine()
+        gate = asyncio.Event()
+        engine.turns = [
+            {
+                "pre": [{"type": "start"}, {"type": "text-start", "id": "a"}],
+                "gate": gate,
+                "post": [{"type": "finish"}],
+            },
+            {"pre": [{"type": "finish"}]},
+        ]
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
+        handle = await _spawn(provider)
+        await _send(handle, {"type": "user_msg", "text": "first", "turn_id": "turn-a"})
+        await asyncio.wait_for(handle.stdout.readline(), 5.0)
+
+        await _send(handle, {"type": "user_msg", "text": "second", "turn_id": "turn-b"})
+        await _send(handle, {"type": "user_msg", "text": kep._CONTINUE_DELIVERY_TEXT, "turn_id": "turn-c"})
+        await asyncio.sleep(0.05)
+        assert [tid for _, tid in handle._pending_msgs] == ["turn-b", "turn-c"]
+
+        await _send(handle, {"type": "cancel", "turn_id": "turn-a"})
+        await asyncio.sleep(0.05)
+        assert handle._dropped_turn_ids == {"turn-c"}
+        assert [tid for _, tid in handle._pending_msgs] == ["turn-b", "turn-c"]
+
+        gate.set()
+        await _drain_until_done(handle)
+        assert len(engine.chat_requests) == 1
+
+        frames = await _drain_until_done(handle)
+        assert len(engine.chat_requests) == 2
+        assert [f["type"] for f in frames][-1] == "done"
+
+        frames = await _read_trailing(handle)
+        await handle.kill()
+
+        assert len(engine.chat_requests) == 2
+        assert [f["type"] for f in frames] == ["done"]
+        assert frames[0]["completion"] == COMPLETION_NOT_SUBMITTED
+
+    asyncio.run(_run())
+
+
 def test_a_stop_of_an_unrelated_later_turn_still_drops_a_continuation_requested_earlier(tmp_path, monkeypatch):
     """A continuation can be requested (and round-tripped by the manager)
     well before an interrupt lands on some OTHER, independently queued turn
@@ -4980,6 +5032,149 @@ def test_a_persistent_coordination_outage_still_completes_delivery(tmp_path, mon
             base64.b64decode(_file_parts(r["body"])[0]["url"].split(",", 1)[1]) for r in engine.chat_requests
         )
         assert delivered == full_text.encode("utf-8")
+
+    asyncio.run(_run())
+
+
+def test_a_rejected_turns_post_does_not_skip_its_document_part(tmp_path, monkeypatch):
+    from app.chat import sandbox_uploads
+
+    monkeypatch.setattr(sandbox_uploads, "MAX_TURN_UPLOAD_BYTES", 2048)
+    monkeypatch.setattr(sandbox_uploads, "_NOTE_ALLOWANCE_BYTES", 0)
+    full_text = "x" * 5000
+    monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path: full_text)
+
+    async def _run():
+        engine = FakeEngine()
+        engine.turns = [
+            {"pre": [{"type": "finish"}]},
+            {"status": 400, "body": {"message": "refused"}},
+            {"pre": [{"type": "finish"}]},
+        ]
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
+        session_dir, uploads = _session_dir_with_uploads(tmp_path, monkeypatch)
+        chat_id = str(uuid.uuid4())
+        sandbox_uploads.record_archive_uploads(chat_id, [])
+        (uploads / "cim.pdf").write_bytes(b"x" * (128 * 1024))
+
+        handle = await provider.spawn(
+            workdir=session_dir,
+            env={"AGNES_SESSION_ID": chat_id, "AGNES_USER_EMAIL": "u@x"},
+            argv=[],
+        )
+        await _send(handle, {"type": "user_msg", "text": "summarize the cim"})
+        await _drain_until_done(handle)
+        trailing = await _read_trailing(handle)
+        (continuation,) = [f for f in trailing if f.get("type") == "continue_attachment_delivery"]
+
+        await _send(handle, {"type": "user_msg", "text": continuation["text"]})
+        await _drain_until_done(handle)
+
+        await _send(handle, {"type": "user_msg", "text": continuation["text"]})
+        await _drain_until_done(handle)
+        await handle.kill()
+
+        assert len(engine.chat_requests) == 3
+        retried = [p["filename"] for p in _file_parts(engine.chat_requests[2]["body"])]
+        assert retried == ["cim.pdf.part2.txt"], "the rejected part must be re-sent, not skipped"
+
+    asyncio.run(_run())
+
+
+def test_a_stale_stored_cursor_does_not_replay_an_already_delivered_part(tmp_path, monkeypatch):
+    from app.chat import sandbox_uploads
+
+    monkeypatch.setattr(sandbox_uploads, "MAX_TURN_UPLOAD_BYTES", 2048)
+    monkeypatch.setattr(sandbox_uploads, "_NOTE_ALLOWANCE_BYTES", 0)
+    full_text = "x" * 5000
+    monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path: full_text)
+    real_save = sandbox_uploads.save_sidecar_progress
+    skip_next_save = [False]
+
+    def _save(chat_id, progress, **kwargs):
+        if skip_next_save[0]:
+            skip_next_save[0] = False
+            return
+        real_save(chat_id, progress, **kwargs)
+
+    monkeypatch.setattr(sandbox_uploads, "save_sidecar_progress", _save)
+
+    async def _run():
+        engine = FakeEngine()
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
+        session_dir, uploads = _session_dir_with_uploads(tmp_path, monkeypatch)
+        chat_id = str(uuid.uuid4())
+        sandbox_uploads.record_archive_uploads(chat_id, [])
+        (uploads / "cim.pdf").write_bytes(b"x" * (128 * 1024))
+
+        handle = await provider.spawn(
+            workdir=session_dir,
+            env={"AGNES_SESSION_ID": chat_id, "AGNES_USER_EMAIL": "u@x"},
+            argv=[],
+        )
+        await _send(handle, {"type": "user_msg", "text": "summarize the cim"})
+        await _drain_until_done(handle)
+        trailing = await _read_trailing(handle)
+        (continuation,) = [f for f in trailing if f.get("type") == "continue_attachment_delivery"]
+
+        skip_next_save[0] = True
+        await _send(handle, {"type": "user_msg", "text": continuation["text"]})
+        await _drain_until_done(handle)
+        trailing = await _read_trailing(handle)
+        (continuation,) = [f for f in trailing if f.get("type") == "continue_attachment_delivery"]
+
+        await _send(handle, {"type": "user_msg", "text": continuation["text"]})
+        await _drain_until_done(handle)
+        await handle.kill()
+
+        names = [[p["filename"] for p in _file_parts(r["body"])] for r in engine.chat_requests]
+        assert names == [["cim.pdf.part1.txt"], ["cim.pdf.part2.txt"], ["cim.pdf.part3.txt"]], (
+            "the handle's own newer in-memory progress must win over a stale, durably-stored one"
+        )
+
+    asyncio.run(_run())
+
+
+def test_an_expired_in_memory_cursor_is_not_reused_past_its_ttl(tmp_path, monkeypatch):
+    from app.chat import sandbox_uploads
+
+    monkeypatch.setattr(sandbox_uploads, "MAX_TURN_UPLOAD_BYTES", 2048)
+    monkeypatch.setattr(sandbox_uploads, "_NOTE_ALLOWANCE_BYTES", 0)
+    full_text = "x" * 5000
+    monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path: full_text)
+    monkeypatch.setattr(sandbox_uploads, "load_sidecar_progress", lambda chat_id: {})
+    monkeypatch.setattr(sandbox_uploads, "save_sidecar_progress", lambda chat_id, progress, **kwargs: None)
+
+    async def _run():
+        engine = FakeEngine()
+        provider = KaiEngineProvider(
+            base_url="http://engine:3000",
+            mint=_mint_factory([]),
+            transport=engine,
+            chat_config=ChatConfig(sidecar_progress_ttl_hours=1),
+        )
+        session_dir, uploads = _session_dir_with_uploads(tmp_path, monkeypatch)
+        chat_id = str(uuid.uuid4())
+        sandbox_uploads.record_archive_uploads(chat_id, [])
+        (uploads / "cim.pdf").write_bytes(b"x" * (128 * 1024))
+
+        handle = await provider.spawn(
+            workdir=session_dir,
+            env={"AGNES_SESSION_ID": chat_id, "AGNES_USER_EMAIL": "u@x"},
+            argv=[],
+        )
+        await _send(handle, {"type": "user_msg", "text": "summarize the cim"})
+        await _drain_until_done(handle)
+        trailing = await _read_trailing(handle)
+        (continuation,) = [f for f in trailing if f.get("type") == "continue_attachment_delivery"]
+
+        handle._sidecar_progress_memory_set_at -= 2 * 3600
+        await _send(handle, {"type": "user_msg", "text": continuation["text"]})
+        await _drain_until_done(handle)
+        await handle.kill()
+
+        names = [p["filename"] for p in _file_parts(engine.chat_requests[1]["body"])]
+        assert names == ["cim.pdf.part1.txt"], "an abandoned in-memory cursor must not resume mid-document"
 
     asyncio.run(_run())
 

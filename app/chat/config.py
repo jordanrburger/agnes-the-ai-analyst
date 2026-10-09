@@ -473,6 +473,43 @@ def concurrency_cap(config: ChatConfig) -> int:
     return cap
 
 
+def _effective_chat_int(config_value: int, key: str, floor: int = 1) -> int:
+    fallback = max(config_value, floor)
+    try:
+        raw = get_value("chat", key, default=None)
+    except Exception:
+        logger.warning(
+            "could not read chat.%s — keeping the value this process booted with (%d)", key, fallback, exc_info=True
+        )
+        return fallback
+    if raw is None or (isinstance(raw, str) and not raw.strip()):
+        return fallback
+    if isinstance(raw, bool):
+        logger.warning("chat.%s is a boolean (%r), not a count — keeping %d", key, raw, fallback)
+        return fallback
+    try:
+        value = int(raw)
+    except (TypeError, ValueError):
+        logger.warning("invalid chat.%s %r — keeping %d", key, raw, fallback)
+        return fallback
+    if value < floor:
+        logger.warning("chat.%s=%d is below the minimum of %d — keeping %d", key, value, floor, fallback)
+        return fallback
+    return value
+
+
+def sidecar_max_parts(config: ChatConfig) -> int:
+    return _effective_chat_int(config.sidecar_max_parts, "sidecar_max_parts")
+
+
+def sidecar_continuation_streak_cap(config: ChatConfig) -> int:
+    return _effective_chat_int(config.sidecar_continuation_streak_cap, "sidecar_continuation_streak_cap")
+
+
+def sidecar_progress_ttl_hours(config: ChatConfig) -> int:
+    return _effective_chat_int(config.sidecar_progress_ttl_hours, "sidecar_progress_ttl_hours")
+
+
 def _resolve_chat_enabled(raw: dict) -> bool:
     """``chat.enabled`` resolution: ``AGNES_CHAT_ENABLED`` env (new, additive
     — #1022 feature-flag canonicalization) > the ``enabled`` key in the
