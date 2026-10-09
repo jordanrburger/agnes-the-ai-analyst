@@ -291,10 +291,13 @@ class MemorySignalsPgRepository:
                 .values(consumed_at=sa.func.now(), consumed_by_proposal_id=proposal_id, claimed_until=None)
             )
 
-    def release_direct(self, signal_id: str) -> None:
+    def release_direct(self, signal_id: str, *, refund: bool = False) -> None:
         table = self._table
+        values: dict[str, Any] = {"claimed_until": None}
+        if refund:
+            values["attempts"] = sa.func.greatest(table.c.attempts - 1, 0)
         with self._engine.begin() as conn:
-            conn.execute(sa.update(table).where(table.c.id == signal_id).values(claimed_until=None))
+            conn.execute(sa.update(table).where(table.c.id == signal_id).values(**values))
 
     def count_direct_since(self, *, origin: str, user_id: str, since: datetime) -> int:
         table = self._table

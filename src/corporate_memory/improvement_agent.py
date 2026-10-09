@@ -84,8 +84,10 @@ class _Run:
             "direct_signals": 0,
         }
         self.touched: list[str] = []
+        self._last_touched: str | None = None
 
     def _touch(self, proposal_id: str) -> None:
+        self._last_touched = proposal_id
         if proposal_id not in self.touched:
             self.touched.append(proposal_id)
 
@@ -134,7 +136,7 @@ class _Run:
         self._after_write(proposal["id"])
 
     def handle(self, signal: dict, handled: set[str]) -> str | None:
-        touched_before = len(self.touched)
+        self._last_touched = None
         norm = normalise(signal.get("statement") or "")
         if signal.get("signal_kind") in SKIPPED_KINDS or not norm or norm in handled:
             self.stats["skipped"] += 1
@@ -142,7 +144,7 @@ class _Run:
         existing = self.proposals.open_proposal_with_statement(norm)
         if existing is not None and self._attach(existing, signal):
             handled.add(norm)
-            return self._ended_on(touched_before)
+            return self._last_touched
         remaining = self.deadline - time.monotonic()
         if remaining < MIN_CALL_SECONDS:
             raise _Stop
@@ -162,10 +164,7 @@ class _Run:
         else:
             self._write(decision, signal)
         handled.add(norm)
-        return self._ended_on(touched_before)
-
-    def _ended_on(self, touched_before: int) -> str | None:
-        return self.touched[-1] if len(self.touched) > touched_before else None
+        return self._last_touched
 
     def snapshot(self) -> dict:
         return {**self.stats, "uses_embeddings": self.index.uses_embeddings, "proposal_ids": list(self.touched)}
@@ -197,7 +196,7 @@ class _Run:
         try:
             self._drain_direct(signals_repo, max_signals, failed)
         finally:
-            self._release(signals_repo, failed)
+            self._release(signals_repo, failed, refund=False)
 
     def _drain_direct(self, signals_repo, max_signals: int, failed: list[dict]) -> None:
         budget = max_signals
@@ -212,20 +211,20 @@ class _Run:
             for index, signal in enumerate(claimed):
                 if time.monotonic() >= self.deadline:
                     self.stats["stopped_early"] = True
-                    self._release(signals_repo, claimed[index:])
+                    self._release(signals_repo, claimed[index:], refund=True)
                     return
                 try:
                     handled = self.proposals.handled_statements(source=signal["source"], thread_id=signal["thread_id"])
                     proposal_id = self.handle(signal, handled)
                 except _Stop:
                     self.stats["stopped_early"] = True
-                    self._release(signals_repo, claimed[index:])
+                    self._release(signals_repo, claimed[index:], refund=True)
                     return
                 except ACCOUNT_LEVEL_LLM_ERRORS:
-                    self._release(signals_repo, claimed[index:])
+                    self._release(signals_repo, claimed[index:], refund=True)
                     raise
                 except Exception:
-                    logger.exception("memory-improvement: direct signal %s failed; released", signal["id"])
+                    logger.exception("memory-improvement: direct signal %s failed; it will be released at the end of the run", signal["id"])
                     failed.append(signal)
                     continue
                 signals_repo.mark_direct_consumed(signal["id"], proposal_id=proposal_id)
@@ -233,9 +232,9 @@ class _Run:
                 budget -= 1
 
     @staticmethod
-    def _release(signals_repo, signals: list[dict]) -> None:
+    def _release(signals_repo, signals: list[dict], *, refund: bool) -> None:
         for signal in signals:
-            signals_repo.release_direct(signal["id"])
+            signals_repo.release_direct(signal["id"], refund=refund)
 
     def drain(self, signals_repo, max_signals: int) -> None:
         budget = max_signals

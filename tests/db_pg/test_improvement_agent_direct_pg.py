@@ -172,3 +172,55 @@ def test_direct_only_leaves_conversation_signals_for_the_scheduled_run(store):
     extractor = Scripted()
     stats = _run(extractor, direct_only=True)
     assert extractor.calls == 0 and stats["conversations"] == 0
+
+
+def _consumed_proposal(signals, signal_id):
+    with signals._engine.connect() as conn:
+        return conn.execute(
+            sa.text("SELECT consumed_by_proposal_id FROM memory_signals WHERE id = :id"), {"id": signal_id}
+        ).scalar()
+
+
+def _attempts(signals, signal_id):
+    with signals._engine.connect() as conn:
+        return conn.execute(sa.text("SELECT attempts FROM memory_signals WHERE id = :id"), {"id": signal_id}).scalar()
+
+
+def test_a_signal_attaching_to_a_proposal_touched_in_the_same_run_records_it(store):
+    signals, _ = store
+    first = _capture(signals, "n1", user="u1", thread="s1")
+    second = _capture(signals, "n2", user="u2", thread="s2")
+    stats = _run(Scripted(_create()), direct_only=True)
+    assert len(stats["proposal_ids"]) == 1
+    assert _consumed_proposal(signals, first["id"]) == stats["proposal_ids"][0]
+    assert _consumed_proposal(signals, second["id"]) == stats["proposal_ids"][0]
+
+
+def test_a_run_that_stops_before_deciding_does_not_spend_an_attempt(store):
+    from connectors.llm.exceptions import LLMRateLimitError
+
+    signals, _ = store
+    signal = _capture(signals, "n1")
+    for _ in range(4):
+        stats = _run(Scripted(LLMRateLimitError("slow down")), direct_only=True)
+        assert stats["stopped_early"] is True
+    assert _attempts(signals, signal["id"]) == 0
+    assert len(signals.claim_direct(limit=10, lease_seconds=60, max_attempts=3)) == 1
+
+
+def test_an_account_level_error_releases_refunds_and_reraises(store):
+    from connectors.llm.exceptions import LLMAuthError
+
+    signals, _ = store
+    signal = _capture(signals, "n1")
+    with pytest.raises(LLMAuthError):
+        _run(Scripted(LLMAuthError("bad key")), direct_only=True)
+    assert _attempts(signals, signal["id"]) == 0
+    assert len(signals.claim_direct(limit=10, lease_seconds=60, max_attempts=3)) == 1
+
+
+def test_a_failed_decision_keeps_its_attempt(store):
+    signals, _ = store
+    signal = _capture(signals, "n1")
+    _run(Scripted(RuntimeError("boom")), direct_only=True)
+    assert _attempts(signals, signal["id"]) == 1
