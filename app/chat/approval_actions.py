@@ -950,7 +950,7 @@ def _channel_fields(ctx: _Ctx) -> None:
     active = ctx.get("active")
     if isinstance(active, bool):
         ctx.fact("Status", "Active" if active else "Paused")
-    if kind == "url" or (kind is None and url):
+    if url and kind != "agent":
         ctx.warn("Changes go to this outside address.")
 
 
