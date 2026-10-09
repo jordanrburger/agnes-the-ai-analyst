@@ -2227,6 +2227,15 @@ _EXEMPT: dict[str, str] = {
         "the approver sees the whole picture in one call; nothing here is "
         "reachable only through this route"
     ),
+    "/api/v1/agents/{agent_id}/reach": (
+        "read model for the About page of an agent someone shared with you on "
+        "/agents — what the agent can reach, phrased for the caller (named items "
+        "the caller could see themselves, a count for the rest). It is resolved "
+        "from grants, packages and connections that other already-classified "
+        "endpoints serve individually, and an agent running a task never needs "
+        "it: the runtime already enforces the same scope. Nothing here is "
+        "reachable only through this route"
+    ),
     "/api/admin/agents/{agent_id}/sharing-history": (
         "read model for the agent panel on /admin/agents — the same share "
         "requests GET /api/admin/share-requests already lists (filterable by "

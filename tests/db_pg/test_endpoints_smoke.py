@@ -5765,6 +5765,10 @@ KNOWN_UNTESTED = {
     "PUT /api/v1/agents/{agent_id}",
     "DELETE /api/v1/agents/{agent_id}",
     "PUT /api/v1/agents/{agent_id}/scope",
+    # What an agent reaches, phrased for the caller (owner, grantee or admin;
+    # 404 otherwise). Visibility/withholding and the 404 matrix are covered on
+    # both backends by tests/db_pg/test_agent_recipient_pg.py.
+    "GET /api/v1/agents/{agent_id}/reach",
     "POST /api/v1/agents/{agent_id}/tokens",
     # Unattended tool approvals (§B, 2026-09-23 autonomous-coding-agents
     # design) — Postgres-only. Both backends (PG behaviour + the DuckDB

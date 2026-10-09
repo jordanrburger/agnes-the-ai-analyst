@@ -30,7 +30,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, model_serializer
 from sqlalchemy import exc as sa_exc
 
-from app.agents_model import build_agent_card, may_manage_agent, sharing_summaries
+from app.agents_model import build_agent_card, may_manage_agent, shared_via_by_agent, sharing_summaries
 from app.auth.access import is_user_admin, require_agent_profiles_enabled
 from app.auth.dependencies import _get_db, require_session_or_user_pat, require_session_token
 from app.auth.jwt import create_access_token
@@ -388,6 +388,7 @@ def _serialize(
     auth: AuthContext | None = None,
     schedule_counts: dict[str, int] | None = None,
     sign_in_modes: dict[str, dict[str, str]] | None = None,
+    shared_via: dict[str, dict[str, Any]] | None = None,
     voice_enabled_ids: set[str] | None = None,
     with_toolset: bool = True,
 ) -> dict[str, Any]:
@@ -409,13 +410,10 @@ def _serialize(
     `list_agents`'s own `scope_by_agent` pattern.
 
     `uid`, when given, adds `mine` (Task C1.2) — the caller's OWN builder
-    field name for "did I create this row", used by the web chat agent
-    picker (`app/web/static/js/chat.js::_refreshAgents`, pinned by
-    `tests/test_chat_session_as_agent.py::test_the_picker_offers_only_
-    agents_the_caller_owns`) to filter out agents merely SHARED with them —
-    `_resolve_agent_id` in `app/api/chat.py` only ever resolves a slug
-    against the caller's OWN rows, so a shared agent in that menu would 404
-    on click. Every route below passes its caller's id, matching the
+    field name for "did I create this row". The web chat agent picker
+    (`app/web/static/js/chat.js::_refreshAgents`) uses it to group agents
+    shared with the caller under "Shared with you", and /agents to render
+    them read-only. Every route below passes its caller's id, matching the
     builder's own `_agent_out`, which computed `mine` unconditionally.
     """
     from app.api.agents_builder_shared import _decode, _hydrate_builder_axes
@@ -514,6 +512,7 @@ def _serialize(
             info = owner_names.get(owner_id)
             if info:
                 out["owner_name"] = info.get("name") or info.get("email")
+                out["owner_active"] = info.get("active") is not False
             # TEAG-220: `(owner_user_id, slug)` is the only unique key on
             # `agents.slug` (`AgentsRepository.get_by_slug`), so the real
             # slug is meaningless outside its owner's namespace — a grantee
@@ -540,7 +539,35 @@ def _serialize(
         # Built from `out` (post-hydration), never the raw `row`, so a
         # governance-scoped agent's `knowledge`/`plugins` counts and its
         # `owner_name` above are exactly what a caller reading `out` sees.
-        out["card"] = build_agent_card(out, auth)
+        shared = None
+        if out.get("mine") is False:
+            if shared_via is None:
+                shared_via = shared_via_by_agent(uid)
+            shared = shared_via.get(str(out["id"]))
+        out["card"] = build_agent_card(out, auth, shared)
+    if uid is not None and not (uid == row.get("owner_user_id") or is_user_admin(uid)):
+        # A recipient reads what the agent does through `/reach`, which names
+        # only what they could see themselves. The raw attachment ids would
+        # tell them what exists on the instance, so they are not sent. The
+        # card's counts (numbers only) were derived above and stay;
+        # `attachments_withheld` tells a script reading both why they differ.
+        out["knowledge"] = []
+        out["plugins"] = []
+        out["connections"] = []
+        out["attachments_withheld"] = True
+        # Sign-in modes say whose login a connection uses — the one thing a
+        # recipient must not be misled about — so keep the modes for the
+        # connections they can see and drop only the ones they can't.
+        modes = out.get("sign_in_modes") or {}
+        if modes:
+            from app.api.mcp_policy import visible_mcp_source_ids
+
+            try:
+                visible = visible_mcp_source_ids(uid, list(modes))
+            except Exception:
+                logger.warning("agents: sign-in mode visibility check failed for %s", out.get("id"), exc_info=True)
+                visible = frozenset()
+            out["sign_in_modes"] = {k: v for k, v in modes.items() if k in visible}
     return out
 
 
@@ -885,6 +912,8 @@ async def list_agents(
     # manage an agent from here.
     auth = build_auth_context(user)
     modes_by_agent = _sign_in_modes_by_agent([r["id"] for r in rows])
+    # ONE grant resolution for every shared card's "via <group>" line.
+    shared_via = shared_via_by_agent(uid) if any(r.get("owner_user_id") != uid for r in rows) else {}
     data = [
         _serialize(
             r,
@@ -896,6 +925,7 @@ async def list_agents(
             auth=auth,
             schedule_counts=schedules_by_agent,
             sign_in_modes=modes_by_agent,
+            shared_via=shared_via,
             voice_enabled_ids=voice_enabled_ids,
             with_toolset=False,
         )
@@ -941,8 +971,53 @@ async def get_agent(
     # Detail view carries the scope items so callers (the CLI's replace-not-
     # merge warning, the wiring runbooks) can see what a scope PUT would drop
     # without a second bespoke endpoint. List view stays lean.
-    out["scope"] = scope_rows
+    # Owner and admin only: scope rows carry the attached item ids.
+    if user["id"] == row.get("owner_user_id") or is_user_admin(user["id"], conn):
+        out["scope"] = scope_rows
     return out
+
+
+class ReachItem(BaseModel):
+    type: str
+    name: str
+
+
+class ReachArea(BaseModel):
+    area: str
+    open_ended: bool
+    items: list[ReachItem] = []
+    hidden_count: int = 0
+    hidden_label: str | None = None
+    unresolved: bool | None = None
+
+
+class ReachActor(BaseModel):
+    name: str
+
+
+class AgentReachResponse(BaseModel):
+    agent_id: str
+    owner_name: str | None = None
+    areas: list[ReachArea] = []
+    acts_as_owner: list[ReachActor] = []
+    acts_as_owner_hidden: int = 0
+    unavailable: bool | None = None
+
+
+@router.get("/{agent_id}/reach", response_model=AgentReachResponse, response_model_exclude_unset=True)
+async def get_agent_reach(
+    agent_id: str,
+    user: dict = Depends(require_session_or_user_pat(allow_stack_surface=True)),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+):
+    """What this agent can reach, as the caller sees it: named items the caller
+    could see themselves, a count (never names) for the rest, and the
+    connections that run with the owner's login. Owner, grantee or admin;
+    anyone else gets the same 404 as every other agent read."""
+    from app.services.agent_recipient_reach import build_recipient_reach
+
+    row = _load_agent(agent_id, user, conn, require_owner=False)
+    return build_recipient_reach(row, caller_id=user["id"], caller_is_admin=is_user_admin(user["id"], conn))
 
 
 @router.put("/{agent_id}")

@@ -47,7 +47,9 @@ def _seed(slug: str = _SLUG) -> None:
         ],
         "custom_extensions": [
             _agnes_extension(
-                constraints=[{"name": "revenue_positive", "rule": "revenue > 0", "severity": "error", "metrics": ["revenue"]}],
+                constraints=[
+                    {"name": "revenue_positive", "rule": "revenue > 0", "severity": "error", "metrics": ["revenue"]}
+                ],
                 glossary=[{"term": "ARR", "definition": "Annual recurring revenue", "see_also": ["MRR"]}],
             )
         ],
@@ -94,7 +96,9 @@ def test_overview_404_for_missing_and_unreadable(seeded_app):
     _seed()
     c = seeded_app["client"]
     assert c.get("/api/semantic-models/nope/overview", headers=_auth(seeded_app["admin_token"])).status_code == 404
-    assert c.get(f"/api/semantic-models/{_SLUG}/overview", headers=_auth(seeded_app["analyst_token"])).status_code == 404
+    assert (
+        c.get(f"/api/semantic-models/{_SLUG}/overview", headers=_auth(seeded_app["analyst_token"])).status_code == 404
+    )
 
 
 def test_overview_q_filters_metrics_by_dataset_name(seeded_app):
@@ -117,11 +121,10 @@ def test_overview_unknown_tab_falls_back_to_datasets(seeded_app):
     assert r.json()["active_tab"] == "datasets"
 
 
-def test_jinja_page_still_renders(seeded_app):
+def test_the_page_is_the_spa_shell(seeded_app):
     _seed()
     r = seeded_app["client"].get(
         f"/semantic-layer/{_SLUG}?tab=metrics&q=orders", headers=_auth(seeded_app["admin_token"])
     )
     assert r.status_code == 200
-    assert "revenue" in r.text
-    assert "signups" not in r.text
+    assert 'id="agnes-spa"' in r.text

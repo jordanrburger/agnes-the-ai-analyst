@@ -606,7 +606,8 @@ def proposals_show(proposal_id: str, as_json: bool = typer.Option(False, "--json
     typer.echo(f"{row['id']}  {row['action']}  {row['status']}")
     typer.echo(f"Statement: {_plain_excerpt(row['statement'])}")
     domains = ", ".join(_plain_excerpt(d) for d in row["domain_ids"]) or "(none)"
-    typer.echo(f"Domains: {domains}  Audience: {_plain_excerpt(row['audience'])}")
+    hint = f" (hint: {_plain_excerpt(row['audience_hint'])})" if row.get("audience_hint") else ""
+    typer.echo(f"Domains: {domains}  Audience: {_plain_excerpt(row['audience'])}{hint}")
     for evidence in row["evidence"]:
         origin = "/".join(_plain_excerpt(evidence.get(k)) for k in ("source", "thread_id") if evidence.get(k)) or "-"
         typer.echo(f'  - {origin}: "{_plain_excerpt(evidence["evidence_quote"])}"')

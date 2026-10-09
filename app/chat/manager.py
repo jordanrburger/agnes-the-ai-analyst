@@ -22,7 +22,16 @@ from uuid import uuid4
 # `runner` is imported for the stdin-protocol constants it defines (the
 # UNATTENDED approval decision) — it is stdlib-only at import time and does
 # not import back into this module.
-from app.chat import agent_job_turns, agent_profile, agent_run_cancel, approval_preview, inbound, routing, runner
+from app.chat import (
+    agent_job_turns,
+    agent_profile,
+    agent_run_cancel,
+    approval_actions,
+    approval_preview,
+    inbound,
+    routing,
+    runner,
+)
 from app.chat.agent_run_chat import (
     ChatRun,
     chat_run_outcome,
@@ -5623,6 +5632,19 @@ class ChatManager:
             # are preferred; see _audit_tool_call_finished).
             arrived = time.perf_counter()
             live.last_activity = datetime.now(UTC)
+            if frame.get("type") in ("tool_call", "approval_request"):
+                # A secret argument (a link password) is blanked on EVERY
+                # frame that carries the call's arguments, before anything
+                # fans out or is persisted: the tool row, the approval card,
+                # the pending replay, AG-UI and the Slack nudge (TEAG-374).
+                # A pure name lookup — no I/O on the loop.
+                approval_actions.mask_secret_arguments(
+                    frame,
+                    approval_preview.bare_tool_name(
+                        frame.get("tool"),
+                        engine=getattr(self._provider, "provides_own_credentials", False) is True,
+                    ),
+                )
             if frame.get("type") in ("approval_request", "question_request"):
                 # Stamped BEFORE the fan-out so every sink sees the same
                 # envelope (frame_seq contract) and a push-only sink can tell
@@ -5661,7 +5683,7 @@ class ChatManager:
                 # runner `agnes` — told apart the way `_maybe_auto_allow`
                 # tells them apart for session grants.
                 engine = getattr(self._provider, "provides_own_credentials", False) is True
-                if approval_preview.artifact_write_kind(frame.get("tool"), engine=engine) is None:
+                if not approval_preview.previewable_name(frame.get("tool"), engine=engine):
                     # Not a previewed write: no identity lookups at all (two
                     # thread hops before the card is even registered — pure
                     # cost on every Bash approval, and enough under CI load

@@ -3416,7 +3416,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": 90,
             "hint": (
                 "How many days to keep web_journey_samples rows (client-measured "
-                "web-chat journey timings, #2951) before the daily retention-prune "
+                "web-chat journey timings) before the daily retention-prune "
                 "sweep deletes them. 0 = keep forever. Read fresh by the sweep, so a "
                 "save applies at the next run without a restart."
             ),
@@ -4549,7 +4549,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": _flag_default("features", "issue_reports_enabled", False),
             "hint": (
                 'The "Report a problem" rail/user-menu entry, its dialog, '
-                "/me/issues and /admin/issues (TCRD-396). OFF by default: the "
+                "/me/issues and /admin/issues. OFF by default: the "
                 "feature shipped ahead of an agreed support channel and reached "
                 "every instance with no way to withhold it. Also requires a "
                 "Postgres-backed instance (issue_reports/issue_comments are a "
@@ -4601,7 +4601,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": _flag_default("mcp", "allow_query_param_token", False),
             "hint": (
                 "Accept an MCP access token in the `?token=` query string as "
-                "well as the Authorization header. OFF by default (#1656 audit "
+                "well as the Authorization header. OFF by default (audit "
                 "follow-up) — a URL travels through proxy logs, browser history "
                 "and Referer headers (CWE-598). Turn it on only for a client "
                 "that genuinely cannot set the Authorization header; every "
@@ -4652,7 +4652,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "Enforce the scheme/literal-IP half of the url policy every time an "
                 "http/sse MCP source is dialed with a credential, not only when it is "
-                "configured (#1216). On by default. A source listed as would_refuse in "
+                "configured. On by default. A source listed as would_refuse in "
                 "the url_policy_verdict column of the MCP source list fails at call "
                 "time; fix its url. Private, loopback and hostname urls are not "
                 "affected. Turning this off restores the unenforced behaviour."
@@ -5348,7 +5348,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "optional channel at all (admin_curated's voting is a "
                 "feedback signal for admins, not a distribution trigger); "
                 "hybrid = default — an approved item also reaches a caller "
-                "who has personally upvoted it. Enforced (#1573) at "
+                "who has personally upvoted it. Enforced at "
                 "GET /api/memory/bundle, the per-domain markdown `agnes pull` "
                 "writes, and the sync-manifest md5 — all three call the same "
                 "predicate (select_distributable_items in app/api/memory.py)."
@@ -5382,7 +5382,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": 6,
             "hint": (
                 "How often approved/mandatory items are flagged for "
-                "re-review (months). Not yet wired (#1971) — no scheduled "
+                "re-review (months). Not yet wired — no scheduled "
                 "job reads this value or moves items to an expired state "
                 "yet; real item expiry is a standalone future feature."
             ),
@@ -5399,9 +5399,9 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "claude_local_md": {
                     "kind": "object",
                     "hint": (
-                        "Live (#1971): read fresh on every scheduled/manual "
+                        "Live: read fresh on every scheduled/manual "
                         "collector run — false skips the whole run (no LLM "
-                        "call). confidence_base was removed (#1971) — it was "
+                        "call). confidence_base was removed — it was "
                         "never read; items are always scored from "
                         "corporate_memory.confidence.base['claude_local_md'] "
                         "below."
@@ -5410,7 +5410,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                         "enabled": {
                             "kind": "bool",
                             "default": True,
-                            "hint": "Live (#1971) — false disables the nightly CLAUDE.local.md collection run entirely.",
+                            "hint": "Live — false disables the nightly CLAUDE.local.md collection run entirely.",
                         },
                     },
                 },
@@ -5431,7 +5431,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                             "kind": "int",
                             "default": 100,
                             "hint": (
-                                "Live (#1971): the per-session transcript "
+                                "Live: the per-session transcript "
                                 "truncation window, read fresh on every run. "
                                 "Falls back to the built-in default (100) when "
                                 "unset or not a positive integer."
@@ -5459,7 +5459,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         "extraction": {
             "kind": "object",
             "hint": (
-                "Mixed status (#1971): model and sensitivity_check are live; "
+                "Mixed status: model and sensitivity_check are live; "
                 "contradiction_check is still not wired (see its own hint)."
             ),
             "fields": {
@@ -5467,7 +5467,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "kind": "string",
                     "default": "claude-haiku-4-5-20251001",
                     "hint": (
-                        "Live (#1971) — overrides the top-level ai.model for "
+                        "Live — overrides the top-level ai.model for "
                         "BOTH extraction paths (collector + verification "
                         "processor), same pattern as extraction.facts.model "
                         "elsewhere in this schema. Unset falls back to "
@@ -5479,7 +5479,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "kind": "bool",
                     "default": True,
                     "hint": (
-                        "Live (#1971), collector path only — false skips the "
+                        "Live, collector path only — false skips the "
                         "per-item LLM safety check (a cost switch; the item "
                         "is still added, just not LLM-vetted). The "
                         "session-transcript path has no equivalent check to "
@@ -5490,7 +5490,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "kind": "bool",
                     "default": True,
                     "hint": (
-                        "Not yet wired (#1971) — contradiction_module."
+                        "Not yet wired — contradiction_module."
                         "detect_and_record() runs unconditionally on the "
                         "session-transcript path today; the collector runs "
                         "no contradiction check at all. Tracked together "
@@ -5575,7 +5575,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         "contradiction_detection": {
             "kind": "object",
             "hint": (
-                "Not yet wired (#1971) — see extraction.contradiction_check's "
+                "Not yet wired — see extraction.contradiction_check's "
                 "hint above; this is the other half of the same unwired knob."
             ),
             "fields": {
@@ -5590,7 +5590,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         "entity_resolution": {
             "kind": "object",
             "hint": (
-                "Not yet wired (#1971): no extraction or resolution path "
+                "Not yet wired: no extraction or resolution path "
                 "reads this section yet — entity names are extracted "
                 "freeform per item (services/verification_detector/schemas.py "
                 "`entities`), not matched against this vocabulary."
@@ -7594,7 +7594,7 @@ class RegisterTableRequest(BaseModel):
             "Only applies to source_type='bigquery'. When set, overrides "
             "the legacy bucket+source_table path construction. Use this "
             "to register a table whose BQ dataset name differs from the "
-            "Agnes ``bucket`` label (issue #343)."
+            "Agnes ``bucket`` label."
         ),
     )
     # v74 (#607) — distribution flag decoupled from query_mode. When true the
@@ -8380,7 +8380,7 @@ def _validate_bigquery_register_payload(req: "RegisterTableRequest") -> None:
     if "*" in (req.source_table or "") or "*" in (req.bucket or ""):
         raise HTTPException(
             status_code=400,
-            detail="bigquery: wildcard / sharded tables are not supported (see #108 M3+)",
+            detail="bigquery: wildcard / sharded tables are not supported",
         )
     # Strict identifier on the DuckDB view name. CRITICAL: validate the RAW
     # name (the value that ``register_table`` actually persists to
