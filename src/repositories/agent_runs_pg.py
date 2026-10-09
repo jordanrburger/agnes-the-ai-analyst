@@ -626,6 +626,18 @@ def _close_reaped_run(
     row["run_status"] = closed.status if closed is not None else None
 
 
+class CancelClaim:
+    def __init__(self, conn: Any, trans: Any) -> None:
+        self._conn = conn
+        self._trans = trans
+
+    def release(self) -> None:
+        try:
+            self._trans.rollback()
+        finally:
+            self._conn.close()
+
+
 def bind_dispatch_on(conn: Any, run_id: str, session_id: str, turn_id: str, *, job_id: str | None = None) -> str:
     row = conn.execute(
         sa.text("SELECT status, session_id, turn_id, cancel_requested_at FROM agent_runs WHERE id = :id FOR UPDATE"),
@@ -1201,16 +1213,25 @@ class AgentRunsPgRepository:
             )
         return int(res.rowcount or 0)
 
-    def cancel_unresolved(self, run_id: str, session_id: str, turn_id: str) -> bool:
-        with self._engine.connect() as conn:
+    def hold_unresolved_cancel(self, run_id: str, session_id: str, turn_id: str) -> "CancelClaim | None":
+        conn = self._engine.connect()
+        try:
+            trans = conn.begin()
             found = conn.execute(
                 sa.text(
                     "SELECT 1 FROM agent_runs WHERE id = :id AND session_id = :s AND turn_id = :t "
-                    "AND cancel_requested_at IS NOT NULL AND cancel_confirmed_at IS NULL"
+                    "AND cancel_requested_at IS NOT NULL AND cancel_confirmed_at IS NULL FOR UPDATE"
                 ),
                 {"id": run_id, "s": session_id, "t": turn_id},
             ).scalar()
-        return found is not None
+        except Exception:
+            conn.close()
+            raise
+        if found is None:
+            trans.rollback()
+            conn.close()
+            return None
+        return CancelClaim(conn, trans)
 
     def cancel_requested(self, run_id: str) -> bool:
         with self._engine.connect() as conn:

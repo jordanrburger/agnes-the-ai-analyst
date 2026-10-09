@@ -1948,8 +1948,6 @@ class ChatManager:
         whatever ``turn_error_kind`` made it, because none of these is an
         error the turn itself reported.
         """
-        if live.turn_id:
-            self._run_dispatch.pop((live.chat_id, str(live.turn_id)), None)
         # Taken off the session BEFORE the span bookkeeping, which returns
         # early when there is no span to end: a run whose span never opened
         # (a tracer that raised) still has to be closed. Nothing else will
@@ -2099,9 +2097,9 @@ class ChatManager:
             return
         self._agent_job_turns.stamp_completion(live.chat_id, turn_id, completion)
         run_id = live.run_for_turn.pop(turn_id, None)
-        self._run_dispatch.pop((live.chat_id, turn_id), None)
         if run_id is None or not answered_turn or not completion_verified(completion):
             return
+        self._run_dispatch.pop((live.chat_id, turn_id), None)
         task = asyncio.create_task(asyncio.to_thread(agent_run_cancel.confirm_cancel, run_id))
         self._cancel_evidence_tasks.add(task)
         task.add_done_callback(self._cancel_evidence_tasks.discard)
@@ -2110,8 +2108,6 @@ class ChatManager:
         live = self._live.get(chat_id)
         if live is not None and turn_id and run_id:
             live.run_for_turn[turn_id] = run_id
-            sandbox_id = getattr(live.handle, "sandbox_id", None) if live.handle is not None else None
-            self._run_dispatch[(chat_id, turn_id)] = (run_id, sandbox_id or None)
 
     async def _refuse_cancelled_delivery(self, live: LiveSession, turn_id: str | None) -> None:
         run_id = live.run_for_turn.get(turn_id) if turn_id else None
@@ -2194,25 +2190,34 @@ class ChatManager:
         for key in [k for k in self._run_dispatch if k[0] == chat_id]:
             del self._run_dispatch[key]
 
+    @contextlib.asynccontextmanager
     async def _proven_cancel_target(
         self, chat_id: str, turn_id: str | None, run_id: str | None
-    ) -> tuple[str | None, str]:
+    ) -> AsyncIterator[tuple[str | None, str]]:
         if not (turn_id and run_id):
-            return None, "no_run_identity"
-        unresolved = await asyncio.to_thread(agent_run_cancel.cancel_unresolved, run_id, chat_id, turn_id)
-        if not unresolved:
-            self._run_dispatch.pop((chat_id, turn_id), None)
-            return None, "cancel_resolved"
+            yield None, "no_run_identity"
+            return
         recorded = self._run_dispatch.get((chat_id, turn_id))
         if recorded is None or recorded[0] != run_id or not recorded[1]:
-            return None, "no_dispatch_identity"
+            yield None, "no_dispatch_identity"
+            return
         session = await asyncio.to_thread(self._repo.get_session, chat_id)
         if getattr(session, "sandbox_id", None) != recorded[1]:
-            return None, "sandbox_replaced"
+            yield None, "sandbox_replaced"
+            return
         live = self._live.get(chat_id)
         if live is not None and live.handle is not None and getattr(live.handle, "sandbox_id", None) != recorded[1]:
-            return None, "sandbox_replaced"
-        return recorded[1], ""
+            yield None, "sandbox_replaced"
+            return
+        claim = await asyncio.to_thread(agent_run_cancel.hold_unresolved_cancel, run_id, chat_id, turn_id)
+        if claim is None:
+            self._run_dispatch.pop((chat_id, turn_id), None)
+            yield None, "cancel_resolved"
+            return
+        try:
+            yield recorded[1], ""
+        finally:
+            await asyncio.to_thread(claim.release)
 
     async def cancel_teardown(self, chat_id: str, op_id: str = "", *, turn_id: str | None, run_id: str | None) -> bool:
         async with self._get_session_lock(chat_id):
@@ -2231,8 +2236,7 @@ class ChatManager:
                 return False
             live = self._live.get(chat_id)
             barrier = live._stdin_lock if live is not None else contextlib.nullcontext()
-            async with barrier:
-                sandbox_id, reason = await self._proven_cancel_target(chat_id, turn_id, run_id)
+            async with barrier, self._proven_cancel_target(chat_id, turn_id, run_id) as (sandbox_id, reason):
                 if sandbox_id is None:
                     return False
                 if live is not None:
@@ -2274,14 +2278,14 @@ class ChatManager:
             if getattr(self._provider, "verifies_termination", False) is not True:
                 return False
             try:
-                sandbox_id, reason = await self._proven_cancel_target(chat_id, turn_id, run_id)
+                async with self._proven_cancel_target(chat_id, turn_id, run_id) as (sandbox_id, reason):
+                    if sandbox_id is None:
+                        logger.info("unowned cancel teardown of %s refused: %s", chat_id, reason)
+                        return False
+                    verified = await self._terminate_sandbox_verified(sandbox_id)
             except Exception:
                 logger.warning("cancel teardown: revalidating %s failed", chat_id, exc_info=True)
                 return False
-            if sandbox_id is None:
-                logger.info("unowned cancel teardown of %s refused: %s", chat_id, reason)
-                return False
-            verified = await self._terminate_sandbox_verified(sandbox_id)
             if verified is not True:
                 return False
             await asyncio.to_thread(agent_run_cancel.confirm_cancels_for_session, chat_id)
@@ -7051,6 +7055,12 @@ class ChatManager:
                 live.turns_undone.append(queued_turn_id)
                 live.handle.stdin.write(payload.encode("utf-8"))
                 await live.handle.stdin.drain()
+                dispatched_run = live.run_for_turn.get(queued_turn_id)
+                if dispatched_run is not None:
+                    self._run_dispatch[(live.chat_id, queued_turn_id)] = (
+                        dispatched_run,
+                        getattr(live.handle, "sandbox_id", None) or None,
+                    )
                 # A pending tool-call-budget stall is what this message most
                 # likely resumes (the "continue" the Slack/web nudge asked
                 # for) — cleared unconditionally rather than only when the

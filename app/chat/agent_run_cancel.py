@@ -243,10 +243,10 @@ def confirm_cancels_for_session(session_id: str) -> int:
         return 0
 
 
-def cancel_unresolved(run_id: str, session_id: str, turn_id: str) -> bool:
+def hold_unresolved_cancel(run_id: str, session_id: str, turn_id: str) -> Any:
     if not _use_pg():
-        return False
-    return bool(_runs().cancel_unresolved(run_id, session_id, turn_id))
+        return None
+    return _runs().hold_unresolved_cancel(run_id, session_id, turn_id)
 
 
 def cancel_requested(run_id: str) -> bool:

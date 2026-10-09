@@ -80,6 +80,11 @@ def _manager(tmp_path: Path, provider: FakeProvider) -> ChatManager:
     )
 
 
+class _Claim:
+    def release(self) -> None:
+        return None
+
+
 @pytest.fixture
 def evidence(monkeypatch):
     confirmed: list[str] = []
@@ -87,7 +92,7 @@ def evidence(monkeypatch):
     monkeypatch.setattr(agent_run_cancel, "confirm_cancel", lambda run_id: confirmed.append(run_id) or True)
     monkeypatch.setattr(agent_run_cancel, "confirm_cancels_for_session", lambda chat_id: sessions.append(chat_id) or 1)
     monkeypatch.setattr(agent_run_cancel, "cancel_requested", lambda run_id: False)
-    monkeypatch.setattr(agent_run_cancel, "cancel_unresolved", lambda run_id, session_id, turn_id: True)
+    monkeypatch.setattr(agent_run_cancel, "hold_unresolved_cancel", lambda run_id, session_id, turn_id: _Claim())
     monkeypatch.setattr(agent_run_cancel, "cancelled_run_for_turn", lambda chat_id, turn_id: None)
     monkeypatch.setattr(agent_run_cancel, "cancelled_run_for_session", lambda chat_id: None)
     return confirmed, sessions
@@ -393,7 +398,7 @@ def test_a_failed_teardown_keeps_the_identity_and_a_retry_on_the_same_sandbox_co
     async def run():
         session, _ws, live = await _live_session(mgr)
         sandbox_id = mgr._repo.get_session(session.id).sandbox_id
-        mgr.expect_run(session.id, "t1", "run_1")
+        mgr._run_dispatch[(session.id, "t1")] = ("run_1", sandbox_id)
         first = await mgr.cancel_teardown(session.id, "op1", turn_id="t1", run_id="run_1")
         after_first = (
             inbound.read_kill_ack(session.id, "op1"),
@@ -437,8 +442,8 @@ def test_an_exception_inside_the_teardown_still_acknowledges_failure(tmp_path, e
         raise RuntimeError("store down")
 
     async def run():
-        session, _ws, _live = await _live_session(mgr)
-        mgr.expect_run(session.id, "t1", "run_1")
+        session, _ws, live = await _live_session(mgr)
+        mgr._run_dispatch[(session.id, "t1")] = ("run_1", live.handle.sandbox_id)
         monkeypatch.setattr(mgr._repo, "get_session", broken)
         result = await mgr.cancel_teardown(session.id, "op1", turn_id="t1", run_id="run_1")
         ack = inbound.read_kill_ack(session.id, "op1")
@@ -519,14 +524,14 @@ def test_a_delayed_escalation_after_the_sandbox_was_replaced_spares_the_new_sand
 
 def test_a_delayed_escalation_after_the_cancel_was_confirmed_is_a_no_op(tmp_path, evidence, monkeypatch):
     _, sessions = evidence
-    monkeypatch.setattr(agent_run_cancel, "cancel_unresolved", lambda run_id, session_id, turn_id: False)
+    monkeypatch.setattr(agent_run_cancel, "hold_unresolved_cancel", lambda run_id, session_id, turn_id: None)
     provider = VerifyingProvider()
     provider.verify_results = [True]
     mgr = _manager(tmp_path, provider)
 
     async def run():
         session, _ws, live = await _live_session(mgr)
-        mgr.expect_run(session.id, "t1", "run_1")
+        mgr._run_dispatch[(session.id, "t1")] = ("run_1", live.handle.sandbox_id)
         result = await mgr.cancel_teardown(session.id, "op1", turn_id="t1", run_id="run_1")
         out = (result, inbound.read_kill_ack(session.id, "op1"), live.state, live.handle.killed)
         await _teardown(mgr)
@@ -979,8 +984,8 @@ def test_a_killed_session_leaves_no_dispatch_entry_behind(tmp_path, evidence):
     mgr = _manager(tmp_path, provider)
 
     async def run():
-        session, _ws, _live = await _live_session(mgr)
-        mgr.expect_run(session.id, "t1", "run_1")
+        session, _ws, live = await _live_session(mgr)
+        mgr._run_dispatch[(session.id, "t1")] = ("run_1", live.handle.sandbox_id)
         before = dict(mgr._run_dispatch)
         await mgr.kill(session.id, reason="test_done")
         for handle in provider.spawned:
@@ -990,3 +995,35 @@ def test_a_killed_session_leaves_no_dispatch_entry_behind(tmp_path, evidence):
     before, after = asyncio.run(run())
     assert len(before) == 1
     assert after == {}
+
+
+def test_a_delivered_turn_records_the_sandbox_it_was_written_to(tmp_path, evidence):
+    provider = VerifyingProvider()
+    mgr = _manager(tmp_path, provider)
+
+    async def run():
+        session, _ws, live = await _live_session(mgr)
+        mgr.expect_run(session.id, "t1", "run_1")
+        await mgr.send_user_message(session.id, "q1", sender_email="u@x", turn_id="t1")
+        out = (mgr._run_dispatch.get((session.id, "t1")), live.handle.sandbox_id)
+        await _teardown(mgr)
+        return out
+
+    recorded, sandbox_id = asyncio.run(run())
+    assert recorded == ("run_1", sandbox_id)
+
+
+def test_an_unverified_completion_keeps_the_dispatch_identity(tmp_path, evidence):
+    mgr = _manager(tmp_path, VerifyingProvider())
+
+    async def run():
+        session, _ws, live = await _live_session(mgr)
+        mgr.expect_run(session.id, "t1", "run_1")
+        mgr._run_dispatch[(session.id, "t1")] = ("run_1", "sbx")
+        mgr._record_turn_completion(live, "t1", "unverified", True)
+        kept = dict(mgr._run_dispatch)
+        await _teardown(mgr)
+        return session.id, kept
+
+    chat_id, kept = asyncio.run(run())
+    assert kept == {(chat_id, "t1"): ("run_1", "sbx")}
