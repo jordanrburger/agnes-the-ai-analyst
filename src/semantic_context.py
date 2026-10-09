@@ -24,6 +24,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from src.semantic.effective import caveats_of
+
 # Public API type name -> the document key that type's objects live under in
 # a semantic_model document (src/semantic_validation.py's documented shape).
 SEMANTIC_TYPES: dict[str, str] = {
@@ -68,6 +70,18 @@ def _summary(obj: dict[str, Any]) -> str:
         if isinstance(instructions, str) and instructions.strip():
             return _truncate(instructions)
     return ""
+
+
+def _compact(obj: dict[str, Any], semantic_type: str) -> dict[str, Any]:
+    entry: dict[str, Any] = {"name": obj["name"], "summary": _summary(obj)}
+    caveats = caveats_of(obj)
+    if semantic_type == "dataset":
+        for field in obj.get("fields") or []:
+            if isinstance(field, dict):
+                caveats.extend(f"{field.get('name')}: {c}" for c in caveats_of(field))
+    if caveats:
+        entry["caveats"] = caveats
+    return entry
 
 
 def get_semantic_context(
@@ -133,7 +147,7 @@ def get_semantic_context(
                     continue
                 if wanted is not None and str(obj["name"]).casefold() not in wanted:
                     continue
-                entry: dict[str, Any] = dict(obj) if mode == "full" else {"name": obj["name"], "summary": _summary(obj)}
+                entry: dict[str, Any] = dict(obj) if mode == "full" else _compact(obj, semantic_type)
                 entry["model"] = model_name
                 objects.append(entry)
 

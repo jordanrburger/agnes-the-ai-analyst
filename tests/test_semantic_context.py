@@ -192,3 +192,50 @@ class TestGetSemanticSchema:
         assert result["unknown_types"] == []
         # $defs is still the full vendored bag even with no types requested.
         assert "Dataset" in result["$defs"]
+
+
+def _caveat(address: str, text: str, annotation_id: str) -> dict:
+    from src.semantic.addresses import parse_address, read_text, text_hash
+    from tests.test_semantic_addresses import DOC
+
+    return {
+        "id": annotation_id,
+        "address": address,
+        "op": "append_caveat",
+        "text": text,
+        "base_hash": text_hash(read_text(DOC, parse_address(address))),
+    }
+
+
+def test_compact_entries_carry_dataset_and_field_caveats():
+    from src.semantic.effective import apply_annotations
+    from tests.test_semantic_addresses import DOC, MODEL_ID
+
+    annotated = apply_annotations(
+        DOC,
+        [
+            _caveat(f"{MODEL_ID}#dataset:orders/ai_context", "Sentinel rows.", "a1"),
+            _caveat(f"{MODEL_ID}#dataset:orders/field:status/ai_context", "Always 0.", "a2"),
+        ],
+    )
+    result = get_semantic_context(annotated["semantic_model"], [{"semantic_type": "dataset"}])
+    [entry] = result["results"][0]["objects"]
+    assert entry["summary"] == "Orders"
+    assert entry["caveats"] == ["Sentinel rows.", "status: Always 0."]
+
+
+def test_compact_entries_without_caveats_have_no_caveats_key():
+    from tests.test_semantic_addresses import DOC
+
+    result = get_semantic_context(DOC["semantic_model"], [{"semantic_type": "dataset"}])
+    assert "caveats" not in result["results"][0]["objects"][0]
+
+
+def test_compact_metric_entries_carry_their_own_caveats():
+    from src.semantic.effective import apply_annotations
+    from tests.test_semantic_addresses import DOC, MODEL_ID
+
+    annotated = apply_annotations(DOC, [_caveat(f"{MODEL_ID}#metric:revenue/ai_context", "Gross only.", "a3")])
+    result = get_semantic_context(annotated["semantic_model"], [{"semantic_type": "metric"}])
+    [entry] = result["results"][0]["objects"]
+    assert entry["caveats"] == ["Gross only."]

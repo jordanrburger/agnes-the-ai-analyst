@@ -21369,14 +21369,17 @@ export interface paths {
         };
         /**
          * Export Semantic Model
-         * @description Export the stored document byte-for-byte — never re-serialized, so
-         *     comments and key order survive.
+         * @description Export the model's document: the stored bytes, byte-for-byte, unless
+         *     approved semantic annotations apply, in which case the effective document
+         *     re-serialised as YAML. ``layer=source`` returns the stored bytes to an
+         *     admin even when annotations apply.
          *
          *     Provenance rides response HEADERS, never the body (issue #2153): ``ETag``
-         *     is the row's own ``content_hash`` (sha256 of the document), quoted per
-         *     RFC 7232, and ``X-Semantic-Model-Updated-At`` is ``updated_at`` in
-         *     ISO-8601 — the only two fields the row actually carries that identify
-         *     *which* revision this is. A caller that must pin provenance (a skill,
+         *     is the served document's ``content_hash`` (the row's own sha256, or the
+         *     effective hash when annotations apply), quoted per RFC 7232, and
+         *     ``X-Semantic-Model-Updated-At`` is ``updated_at`` in ISO-8601 — the
+         *     only two fields the row actually carries that identify *which* revision
+         *     this is. A caller that must pin provenance (a skill,
          *     an agent) reads these instead of re-hashing the body itself; the MCP
          *     tool `semantic_model_get` folds both into its response. No
          *     If-None-Match / conditional GET — the ETag is informational only, not
@@ -87881,7 +87884,10 @@ export interface operations {
     };
     export_semantic_model_api_semantic_models__slug__yaml_get: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description effective: with approved annotations; source: the stored document, reviewers only */
+                layer?: "effective" | "source";
+            };
             header?: {
                 authorization?: string | null;
             };

@@ -29,13 +29,13 @@ import hashlib
 import json
 import logging
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, Literal
 
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, field_serializer
 
-from app.auth.access import require_admin
+from app.auth.access import is_user_admin, require_admin
 from app.auth.dependencies import _get_db, get_current_user
 from app.instance_config import get_studio_enabled
 from app.resource_types import ResourceType
@@ -61,6 +61,7 @@ from src.repositories import (
 )
 from src.semantic.cache_render import DEFAULT_TTL_SECONDS
 from src.semantic.document_validation import validate_document
+from src.semantic.effective import effective_row, effective_rows
 from src.semantic.ownership import is_source_owned, with_owned_model_count
 from src.semantic.projection import project_document, prune_model
 from src.semantic.scan_scope import with_scan_scope
@@ -1320,11 +1321,10 @@ async def search_semantic_models(
     needle = q.lower()
     matches: list[dict[str, Any]] = []
     truncated = False
-    for row in semantic_model_repo().list_all():
+    readable = [row for row in semantic_model_repo().list_all() if _can_read_model(user, row, conn)]
+    for row in effective_rows(readable):
         haystack = " ".join(filter(None, [row.get("slug"), row.get("name"), row.get("description")])).lower()
         if needle and needle not in haystack:
-            continue
-        if not _can_read_model(user, row, conn):
             continue
         if len(matches) >= limit:
             truncated = True
@@ -1336,17 +1336,24 @@ async def search_semantic_models(
 @router.get("/api/semantic-models/{slug}.yaml")
 async def export_semantic_model(
     slug: str,
+    layer: Literal["effective", "source"] = Query(
+        "effective",
+        description="effective: with approved annotations; source: the stored document, reviewers only",
+    ),
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
-    """Export the stored document byte-for-byte — never re-serialized, so
-    comments and key order survive.
+    """Export the model's document: the stored bytes, byte-for-byte, unless
+    approved semantic annotations apply, in which case the effective document
+    re-serialised as YAML. ``layer=source`` returns the stored bytes to an
+    admin even when annotations apply.
 
     Provenance rides response HEADERS, never the body (issue #2153): ``ETag``
-    is the row's own ``content_hash`` (sha256 of the document), quoted per
-    RFC 7232, and ``X-Semantic-Model-Updated-At`` is ``updated_at`` in
-    ISO-8601 — the only two fields the row actually carries that identify
-    *which* revision this is. A caller that must pin provenance (a skill,
+    is the served document's ``content_hash`` (the row's own sha256, or the
+    effective hash when annotations apply), quoted per RFC 7232, and
+    ``X-Semantic-Model-Updated-At`` is ``updated_at`` in ISO-8601 — the
+    only two fields the row actually carries that identify *which* revision
+    this is. A caller that must pin provenance (a skill,
     an agent) reads these instead of re-hashing the body itself; the MCP
     tool `semantic_model_get` folds both into its response. No
     If-None-Match / conditional GET — the ETag is informational only, not
@@ -1356,11 +1363,18 @@ async def export_semantic_model(
         raise HTTPException(status_code=404, detail=f"Semantic model '{slug}' not found")
     if not _can_read_model(user, row, conn):
         raise HTTPException(status_code=403, detail=_export_denied_message(slug))
-    headers = {"ETag": f'"{row["content_hash"]}"'}
+    if layer == "source":
+        user_id = user.get("id") if isinstance(user, dict) else None
+        if not user_id or not is_user_admin(user_id, conn):
+            raise HTTPException(status_code=403, detail={"error": "source_layer_restricted"})
+        served = row
+    else:
+        served = effective_row(row)
+    headers = {"ETag": f'"{served["content_hash"]}"'}
     updated_at = row.get("updated_at")
     if updated_at:
         headers["X-Semantic-Model-Updated-At"] = updated_at.isoformat()
-    return Response(content=row["document"], media_type="text/yaml", headers=headers)
+    return Response(content=served["document"], media_type="text/yaml", headers=headers)
 
 
 @router.get("/api/semantic-models/{slug}/overview", response_model=SemanticModelOverview)
@@ -1434,11 +1448,12 @@ def _accessible_valid_documents(
     # Case-folded once, not per row (the match below is case-insensitive like
     # object-id matching).
     refs_cf = {str(r).casefold() for r in model_refs} if model_refs is not None else None
-    for row in semantic_model_repo().list_all():
-        if row.get("status") != "valid" or not row.get("document_json"):
-            continue
-        if not _can_read_model(user, row, conn):
-            continue
+    readable = [
+        row
+        for row in semantic_model_repo().list_all()
+        if row.get("status") == "valid" and row.get("document_json") and _can_read_model(user, row, conn)
+    ]
+    for row in effective_rows(readable):
         models = row["document_json"].get("semantic_model")
         if not isinstance(models, list):
             continue
@@ -1484,7 +1499,7 @@ def _accessible_valid_rows(user: dict, conn: duckdb.DuckDBPyConnection) -> list[
         if not _can_read_model(user, row, conn):
             continue
         rows.append(row)
-    return rows
+    return effective_rows(rows)
 
 
 # Object detection is best-effort text matching over declared names, not SQL
@@ -1835,7 +1850,7 @@ def readable_semantic_model_rows(user: dict, conn, *, surface: str) -> list[dict
     the log.
     """
     try:
-        return [row for row in semantic_model_repo().list_all() if _can_read_model(user, row, conn)]
+        return effective_rows([row for row in semantic_model_repo().list_all() if _can_read_model(user, row, conn)])
     except Exception as e:  # noqa: BLE001 - the links are best-effort
         logger.warning("%s: semantic-model existence check failed: %s", surface, e)
         return []
