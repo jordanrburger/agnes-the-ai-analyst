@@ -47,7 +47,7 @@
    scoping to a direct child leaves the DS component alone. */
 .fbar__search { position: relative; flex: 1 1 220px; min-width: 0; max-width: 420px; display: flex; align-items: center; }
 .fbar__search > svg { position: absolute; left: 11px; width: 16px; height: 16px; color: var(--ds-text-muted); pointer-events: none; }
-.fbar__search > input { width: 100%; height: 38px; padding: 0 12px 0 34px; font: inherit; font-size: 14px; color: var(--ds-text-primary); background: var(--ds-surface); border: 1px solid var(--ds-border); border-radius: 9px; }
+.fbar__search > input { width: 100%; height: 38px; padding: 0 12px 0 34px; font: inherit; font-size: 14px; color: var(--ds-text-primary); background: var(--ds-surface); border: 1px solid var(--ds-border); border-radius: var(--ds-radius-btn); }
 .fbar__search > input::placeholder { color: var(--ds-text-muted); }
 .fbar__search > input:focus { outline: none; border-color: var(--ds-primary); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ds-primary) 20%, transparent); }
 
@@ -71,7 +71,7 @@
    sneaks past the design-system contract guard. */
 .fbar-select { flex: 0 0 auto; position: relative; display: inline-flex; align-items: center; }
 .fbar-select::after { content: "▾"; position: absolute; right: 11px; top: 50%; transform: translateY(-50%); font-size: 11px; color: var(--ds-text-muted); pointer-events: none; }
-.fbar-select select { height: 38px; padding: 0 30px 0 12px; font: inherit; font-size: 13px; font-weight: 500; color: var(--ds-text-primary); background: var(--ds-surface); border: 1px solid var(--ds-border); border-radius: 9px; cursor: pointer; -webkit-appearance: none; appearance: none; }
+.fbar-select select { height: 38px; padding: 0 30px 0 12px; font: inherit; font-size: 13px; font-weight: 500; color: var(--ds-text-primary); background: var(--ds-surface); border: 1px solid var(--ds-border); border-radius: var(--ds-radius-btn); cursor: pointer; -webkit-appearance: none; appearance: none; }
 .fbar-select select:focus { outline: none; border-color: var(--ds-primary); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ds-primary) 20%, transparent); }
 
 /* =====================================================================
@@ -138,7 +138,7 @@
    (38px, 9px radius, same border and type) so the bar keeps one control height,
    and lights up in the primary colour when engaged — the same "on" vocabulary
    .fbar-filter__btn.is-active and .fbar-view__btn.is-active already speak. */
-.fbar-toggle { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 7px; height: 38px; padding: 0 12px; font: inherit; font-size: 13px; font-weight: 600; color: var(--ds-text-primary); background: var(--ds-surface); border: 1px solid var(--ds-border); border-radius: 9px; cursor: pointer; white-space: nowrap; }
+.fbar-toggle { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 7px; height: 38px; padding: 0 12px; font: inherit; font-size: 13px; font-weight: 600; color: var(--ds-text-primary); background: var(--ds-surface); border: 1px solid var(--ds-border); border-radius: var(--ds-radius-btn); cursor: pointer; white-space: nowrap; }
 .fbar-toggle:hover { border-color: var(--ds-text-muted); }
 .fbar-toggle svg { width: 15px; height: 15px; color: var(--ds-text-secondary); }
 .fbar-toggle:focus-visible { outline: var(--ds-focus-outline); outline-offset: var(--ds-focus-outline-offset); }
@@ -235,7 +235,7 @@
    icon buttons, active state on the --ds-primary tint. The pressed state is
    carried by aria-pressed (not colour alone) so it survives a
    high-contrast/forced-colours pass. */
-.fbar-view { flex: 0 0 auto; display: inline-flex; border: 1px solid var(--ds-border); border-radius: 9px; overflow: hidden; }
+.fbar-view { flex: 0 0 auto; display: inline-flex; border: 1px solid var(--ds-border); border-radius: var(--ds-radius-btn); overflow: hidden; }
 .fbar-view__btn { display: inline-grid; place-items: center; width: 38px; height: 38px; border: none; background: var(--ds-surface); color: var(--ds-text-muted); cursor: pointer; }
 .fbar-view__btn + .fbar-view__btn { border-left: 1px solid var(--ds-border); }
 .fbar-view__btn:hover { color: var(--ds-text-primary); }
