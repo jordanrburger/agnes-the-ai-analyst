@@ -137,10 +137,10 @@ def test_corp_memory_review_period_and_entity_resolution_still_marked_not_wired(
     token = seeded_app["admin_token"]
     r = c.get("/api/admin/server-config", headers=_auth(token))
     fields = r.json()["known_fields"]["corporate_memory"]
-    assert "#1971" in fields["review_period_months"]["hint"]
-    assert "#1971" in fields["entity_resolution"]["hint"]
-    assert "#1971" in fields["extraction"]["fields"]["contradiction_check"]["hint"]
-    assert "#1971" in fields["contradiction_detection"]["hint"]
+    assert "Not yet wired" in fields["review_period_months"]["hint"]
+    assert "Not yet wired" in fields["entity_resolution"]["hint"]
+    assert "Not yet wired" in fields["extraction"]["fields"]["contradiction_check"]["hint"]
+    assert "Not yet wired" in fields["contradiction_detection"]["hint"]
 
 
 def test_corp_memory_extraction_model_and_sensitivity_check_now_live(seeded_app):
