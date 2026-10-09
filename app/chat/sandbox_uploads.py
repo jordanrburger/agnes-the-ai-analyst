@@ -506,7 +506,7 @@ _MAX_SIDECARS_PER_TURN = 8
 
 _MAX_NAMES_IN_NOTE = 5
 
-_MAX_SIDECAR_PARTS = 40
+DEFAULT_SIDECAR_MAX_PARTS = 40
 
 _EXTRACTION_WORKERS = 2
 
@@ -551,7 +551,7 @@ def _sidecar_part_name(entry: UploadEntry, part: int) -> str:
     return f"{entry.name}.part{part}.txt"
 
 
-_SIDECAR_PROGRESS_TTL_S = 24 * 3600
+DEFAULT_SIDECAR_PROGRESS_TTL_HOURS = 24
 
 
 def _sidecar_progress_key(chat_id: str) -> str:
@@ -577,14 +577,16 @@ def load_sidecar_progress(chat_id: str) -> dict[str, dict]:
         return {}
 
 
-def save_sidecar_progress(chat_id: str, progress: dict[str, dict]) -> None:
+def save_sidecar_progress(
+    chat_id: str, progress: dict[str, dict], *, ttl_s: int = DEFAULT_SIDECAR_PROGRESS_TTL_HOURS * 3600
+) -> None:
     if not chat_id:
         return
     try:
         from app.coordination.factory import coordination
 
         if progress:
-            coordination().kv_set(_sidecar_progress_key(chat_id), json.dumps(progress), ttl_s=_SIDECAR_PROGRESS_TTL_S)
+            coordination().kv_set(_sidecar_progress_key(chat_id), json.dumps(progress), ttl_s=ttl_s)
         else:
             coordination().kv_delete(_sidecar_progress_key(chat_id))
     except Exception:
@@ -642,6 +644,7 @@ def text_sidecars(
     budget_bytes: int,
     taken_names: Collection[str] = frozenset(),
     progress: Mapping[str, dict] | None = None,
+    max_parts: int = DEFAULT_SIDECAR_MAX_PARTS,
 ) -> SidecarPlan:
     sidecars: list[TextSidecar] = []
     deferred: list[UploadEntry] = []
@@ -653,18 +656,29 @@ def text_sidecars(
     channel_has_room = MAX_TURN_UPLOAD_BYTES - _NOTE_ALLOWANCE_BYTES >= _MIN_SIDECAR_BYTES
     for entry in too_big:
         state = progress.get(entry.name)
-        resuming = isinstance(state, dict) and tuple(state.get("stamp") or ()) == entry.stamp
-        offset = int(state["offset"]) if resuming else 0
-        part = int(state["part"]) if resuming else 0
+        resuming = False
+        offset = 0
+        part = 0
+        if isinstance(state, dict) and tuple(state.get("stamp") or ()) == entry.stamp:
+            try:
+                offset = int(state["offset"])
+                part = int(state["part"])
+                resuming = True
+            except (KeyError, TypeError, ValueError):
+                pass
         if not channel_has_room or not has_text_sidecar_extension(entry.name):
             failed.append(entry)
             continue
         if remaining < _MIN_SIDECAR_BYTES or len(sidecars) >= _MAX_SIDECARS_PER_TURN:
             deferred.append(entry)
+            if not resuming:
+                progress_updates[entry.name] = {"stamp": list(entry.stamp), "offset": 0, "part": 0}
             continue
         text = _document_text(entry.path)
         if text is None:
             deferred.append(entry)
+            if not resuming:
+                progress_updates[entry.name] = {"stamp": list(entry.stamp), "offset": 0, "part": 0}
             continue
         if not text:
             unreadable.append(entry)
@@ -676,7 +690,7 @@ def text_sidecars(
         chunk_bytes = _utf8_safe_prefix(encoded[offset : offset + remaining])
         new_offset = offset + len(chunk_bytes)
         part += 1
-        capped = new_offset < total_bytes and part >= _MAX_SIDECAR_PARTS
+        capped = new_offset < total_bytes and part >= max_parts
         has_more = new_offset < total_bytes and not capped
         name = sidecar_name(entry) if part == 1 and not has_more else _sidecar_part_name(entry, part)
         if name in taken_names or (entry.path.parent / name).exists():

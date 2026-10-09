@@ -4634,6 +4634,62 @@ def test_a_finished_turn_asks_for_a_continuation_while_a_document_is_still_chunk
     asyncio.run(_run())
 
 
+def test_the_streak_cap_does_not_cross_documents(tmp_path, monkeypatch):
+    from app.chat import sandbox_uploads
+
+    monkeypatch.setattr(sandbox_uploads, "MAX_TURN_UPLOAD_BYTES", 2048)
+    monkeypatch.setattr(sandbox_uploads, "_NOTE_ALLOWANCE_BYTES", 0)
+    texts = {"a.pdf": "a" * 5000, "b.pdf": "b" * 5000}
+    monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path: texts[path.name])
+
+    async def _run():
+        engine = FakeEngine()
+        provider = KaiEngineProvider(
+            base_url="http://engine:3000",
+            mint=_mint_factory([]),
+            transport=engine,
+            chat_config=ChatConfig(sidecar_continuation_streak_cap=4),
+        )
+        session_dir, uploads = _session_dir_with_uploads(tmp_path, monkeypatch)
+        chat_id = str(uuid.uuid4())
+        sandbox_uploads.record_archive_uploads(chat_id, [])
+        (uploads / "a.pdf").write_bytes(b"a" * (128 * 1024))
+        (uploads / "b.pdf").write_bytes(b"b" * (128 * 1024))
+
+        handle = await provider.spawn(
+            workdir=session_dir,
+            env={"AGNES_SESSION_ID": chat_id, "AGNES_USER_EMAIL": "u@x"},
+            argv=[],
+        )
+        await _send(handle, {"type": "user_msg", "text": "summarize both"})
+
+        for _ in range(10):
+            await _drain_until_done(handle)
+            trailing = await _read_trailing(handle)
+            continuation = next((f for f in trailing if f.get("type") == "continue_attachment_delivery"), None)
+            if continuation is None:
+                break
+            await _send(handle, {"type": "user_msg", "text": continuation["text"]})
+        await handle.kill()
+
+        delivered_a = b"".join(
+            base64.b64decode(p["url"].split(",", 1)[1])
+            for r in engine.chat_requests
+            for p in _file_parts(r["body"])
+            if p["filename"].startswith("a.pdf")
+        )
+        delivered_b = b"".join(
+            base64.b64decode(p["url"].split(",", 1)[1])
+            for r in engine.chat_requests
+            for p in _file_parts(r["body"])
+            if p["filename"].startswith("b.pdf")
+        )
+        assert delivered_a == texts["a.pdf"].encode("utf-8")
+        assert delivered_b == texts["b.pdf"].encode("utf-8")
+
+    asyncio.run(_run())
+
+
 def test_no_continuation_is_asked_for_once_the_document_is_fully_delivered(tmp_path, monkeypatch):
     from app.chat import sandbox_uploads
 
@@ -4655,6 +4711,83 @@ def test_no_continuation_is_asked_for_once_the_document_is_fully_delivered(tmp_p
         await _send(handle, {"type": "user_msg", "text": "summarize the cim"})
         await _drain_until_done(handle)
         trailing = await _read_trailing(handle)
+        await handle.kill()
+
+        assert not [f for f in trailing if f.get("type") == "continue_attachment_delivery"]
+
+    asyncio.run(_run())
+
+
+def test_a_stop_drops_a_continuation_already_queued_behind_it():
+    async def _run():
+        from app.chat import kai_engine_provider as kep
+
+        engine = FakeEngine()
+        gate = asyncio.Event()
+        engine.turns = [
+            {
+                "pre": [
+                    {"type": "start"},
+                    {"type": "text-start", "id": "t1"},
+                    {"type": "text-delta", "id": "t1", "delta": "one"},
+                ],
+                "gate": gate,
+                "post": [{"type": "finish"}],
+            }
+        ]
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
+        handle = await _spawn(provider)
+        await _send(handle, {"type": "user_msg", "text": "first", "turn_id": "turn-1"})
+        first = [json.loads(await handle.stdout.readline()) for _ in range(3)]
+        assert _types(first) == ["activity", "activity", "token"]
+
+        await _send(handle, {"type": "user_msg", "text": kep._CONTINUE_DELIVERY_TEXT})
+        await asyncio.sleep(0.05)
+        assert handle._pending_msgs
+
+        await _send(handle, {"type": "cancel", "turn_id": "turn-1"})
+        await asyncio.sleep(0.05)
+        gate.set()
+        await _drain_until_done(handle)
+        await handle.kill()
+
+        assert not handle._pending_msgs
+        assert len(engine.chat_requests) == 1
+
+    asyncio.run(_run())
+
+
+def test_a_failed_turn_does_not_ask_for_a_continuation(tmp_path, monkeypatch):
+    from app.chat import sandbox_uploads
+
+    monkeypatch.setattr(sandbox_uploads, "MAX_TURN_UPLOAD_BYTES", 2048)
+    monkeypatch.setattr(sandbox_uploads, "_NOTE_ALLOWANCE_BYTES", 0)
+    monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path: "x" * 5000)
+
+    async def _run():
+        engine = FakeEngine()
+        engine.turns = [
+            {
+                "pre": [
+                    {"type": "start"},
+                    {"type": "error", "errorText": "SDK execution failed"},
+                    {"type": "finish", "finishReason": "stop"},
+                ]
+            }
+        ]
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
+        session_dir, uploads = _session_dir_with_uploads(tmp_path, monkeypatch)
+        chat_id = str(uuid.uuid4())
+        sandbox_uploads.record_archive_uploads(chat_id, [])
+        (uploads / "cim.pdf").write_bytes(b"x" * (128 * 1024))
+
+        handle = await provider.spawn(
+            workdir=session_dir,
+            env={"AGNES_SESSION_ID": chat_id, "AGNES_USER_EMAIL": "u@x"},
+            argv=[],
+        )
+        await _send(handle, {"type": "user_msg", "text": "summarize the cim"})
+        trailing = await _drain_until_done(handle)
         await handle.kill()
 
         assert not [f for f in trailing if f.get("type") == "continue_attachment_delivery"]
@@ -4701,13 +4834,17 @@ def test_a_chunked_delivery_stops_asking_once_the_cap_is_hit(tmp_path, monkeypat
 
     monkeypatch.setattr(sandbox_uploads, "MAX_TURN_UPLOAD_BYTES", 2048)
     monkeypatch.setattr(sandbox_uploads, "_NOTE_ALLOWANCE_BYTES", 0)
-    monkeypatch.setattr(sandbox_uploads, "_MAX_SIDECAR_PARTS", 2)
     full_text = "x" * 5000
     monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path: full_text)
 
     async def _run():
         engine = FakeEngine()
-        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
+        provider = KaiEngineProvider(
+            base_url="http://engine:3000",
+            mint=_mint_factory([]),
+            transport=engine,
+            chat_config=ChatConfig(sidecar_max_parts=2),
+        )
         session_dir, uploads = _session_dir_with_uploads(tmp_path, monkeypatch)
         chat_id = str(uuid.uuid4())
         sandbox_uploads.record_archive_uploads(chat_id, [])
@@ -4738,15 +4875,13 @@ def test_a_chunked_delivery_stops_asking_once_the_cap_is_hit(tmp_path, monkeypat
     asyncio.run(_run())
 
 
-def test_a_persistent_coordination_outage_does_not_loop_forever(tmp_path, monkeypatch):
-    from app.chat import kai_engine_provider as kep
+def test_a_persistent_coordination_outage_still_completes_delivery(tmp_path, monkeypatch):
     from app.chat import sandbox_uploads
 
-    monkeypatch.setattr(kep, "_MAX_AUTO_CONTINUATION_STREAK", 2)
     monkeypatch.setattr(sandbox_uploads, "MAX_TURN_UPLOAD_BYTES", 2048)
     monkeypatch.setattr(sandbox_uploads, "_NOTE_ALLOWANCE_BYTES", 0)
     monkeypatch.setattr(sandbox_uploads, "load_sidecar_progress", lambda chat_id: {})
-    monkeypatch.setattr(sandbox_uploads, "save_sidecar_progress", lambda chat_id, progress: None)
+    monkeypatch.setattr(sandbox_uploads, "save_sidecar_progress", lambda chat_id, progress, **kwargs: None)
     full_text = "x" * 5000
     monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path: full_text)
 
@@ -4776,8 +4911,45 @@ def test_a_persistent_coordination_outage_does_not_loop_forever(tmp_path, monkey
             await _send(handle, {"type": "user_msg", "text": continuation["text"]})
         await handle.kill()
 
-        assert continuations == 2, "bounded by the streak cap, never unbounded despite the outage"
-        assert len(engine.chat_requests) == 3
+        assert continuations == 2
+        names = [[p["filename"] for p in _file_parts(r["body"])] for r in engine.chat_requests]
+        assert names == [["cim.pdf.part1.txt"], ["cim.pdf.part2.txt"], ["cim.pdf.part3.txt"]]
+        delivered = b"".join(
+            base64.b64decode(_file_parts(r["body"])[0]["url"].split(",", 1)[1]) for r in engine.chat_requests
+        )
+        assert delivered == full_text.encode("utf-8")
+
+    asyncio.run(_run())
+
+
+def test_a_non_advancing_continuation_stops_instead_of_retrying(tmp_path, monkeypatch):
+    from app.chat import sandbox_uploads
+
+    monkeypatch.setattr(sandbox_uploads, "MAX_TURN_UPLOAD_BYTES", 2048)
+    monkeypatch.setattr(sandbox_uploads, "_NOTE_ALLOWANCE_BYTES", 0)
+    monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path: "x" * 5000)
+
+    async def _run():
+        engine = FakeEngine()
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
+        session_dir, uploads = _session_dir_with_uploads(tmp_path, monkeypatch)
+        chat_id = str(uuid.uuid4())
+        sandbox_uploads.record_archive_uploads(chat_id, [])
+        (uploads / "cim.pdf").write_bytes(b"x" * (128 * 1024))
+        (uploads / "cim.pdf.part1.txt").write_bytes(b"someone else's file")
+
+        handle = await provider.spawn(
+            workdir=session_dir,
+            env={"AGNES_SESSION_ID": chat_id, "AGNES_USER_EMAIL": "u@x"},
+            argv=[],
+        )
+        await _send(handle, {"type": "user_msg", "text": "summarize the cim"})
+        await _drain_until_done(handle)
+        trailing = await _read_trailing(handle)
+        await handle.kill()
+
+        assert not [f for f in trailing if f.get("type") == "continue_attachment_delivery"]
+        assert "could not be delivered" in _text_part(engine.chat_requests[0]["body"])
 
     asyncio.run(_run())
 
@@ -5483,9 +5655,7 @@ def test_kai_compactions_are_counted_from_the_compacting_transitions():
 def test_kai_compactions_are_a_lower_bound_when_the_stream_ends_without_a_finish():
     async def _run():
         engine = FakeEngine()
-        engine.turns = [
-            {"pre": [{"type": "start"}, {"type": "text-delta", "id": "t1", "delta": _COMPACTING}]}
-        ]
+        engine.turns = [{"pre": [{"type": "start"}, {"type": "text-delta", "id": "t1", "delta": _COMPACTING}]}]
         end = _the_run_end(await _turn_frames(engine))
         assert end["compactions"] == 1
         assert end["facts"]["compactions_complete"] is False

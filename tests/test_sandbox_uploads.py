@@ -417,14 +417,13 @@ def test_a_document_too_large_even_in_parts_is_capped_not_endless(uploads, monke
     from app.chat import sandbox_uploads
     from app.chat.sandbox_uploads import sidecar_note, text_sidecars
 
-    monkeypatch.setattr(sandbox_uploads, "_MAX_SIDECAR_PARTS", 2)
     monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path: "x" * 10_000)
     entry = _entry(uploads, "cim.pdf", 5000)
 
     progress: dict = {}
     last_plan = None
     for _ in range(5):
-        last_plan = text_sidecars([entry], _room(2048), progress=progress)
+        last_plan = text_sidecars([entry], _room(2048), progress=progress, max_parts=2)
         if not last_plan.sidecars:
             break
         update = last_plan.progress_updates.get(entry.name)
@@ -467,6 +466,34 @@ def test_a_document_with_no_room_left_is_deferred_not_failed(uploads, monkeypatc
 
     assert plan.sidecars == [] and plan.failed == []
     assert plan.deferred == [entry]
+
+
+def test_a_document_deferred_before_its_first_part_still_gets_a_cursor(uploads, monkeypatch, fresh_extractions):
+    from app.chat import sandbox_uploads
+    from app.chat.sandbox_uploads import text_sidecars
+
+    monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path: "text")
+    entry = _entry(uploads, "cim.pdf", 5000)
+
+    plan = text_sidecars([entry], _room(512))
+
+    assert plan.deferred == [entry]
+    assert plan.progress_updates[entry.name] == {"stamp": list(entry.stamp), "offset": 0, "part": 0}
+
+
+def test_a_malformed_cursor_is_discarded_not_raised(uploads, monkeypatch, fresh_extractions):
+    from app.chat import sandbox_uploads
+    from app.chat.sandbox_uploads import text_sidecars
+
+    monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path: "text")
+    entry = _entry(uploads, "cim.pdf", 5000)
+    progress = {entry.name: {"stamp": list(entry.stamp)}}
+
+    plan = text_sidecars([entry], _room(100_000), progress=progress)
+
+    assert plan.failed == [] and plan.deferred == []
+    (sidecar,) = plan.sidecars
+    assert sidecar.part == 1
 
 
 def test_a_sidecar_never_replaces_a_file_the_user_already_has(uploads, monkeypatch, fresh_extractions):

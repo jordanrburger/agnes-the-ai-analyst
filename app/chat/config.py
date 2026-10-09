@@ -147,6 +147,9 @@ class ChatConfig:
     docker_max_total_sandboxes: int = 10
     kai_max_total_sandboxes: int = 20
     kai_stop_paused_after_s: int = 3600
+    sidecar_max_parts: int = 40
+    sidecar_continuation_streak_cap: int = 40
+    sidecar_progress_ttl_hours: int = 24
     # Lifecycle when the last sink detaches: "pause" (snapshot, resumable)
     # or "kill" (legacy cost-minimizing behavior).
     on_detach: str = "pause"
@@ -252,7 +255,7 @@ class ChatConfig:
     # read once it exists — an operator setting this expecting it to bound
     # the pending cap will be silently misled until the reaper lands.
     agent_memory_pending_ttl_days: int = 30
-    slack: "SlackConfig" = field(default_factory=SlackConfig)
+    slack: SlackConfig = field(default_factory=SlackConfig)
 
 
 def _parse_slack_config(raw_chat: dict) -> SlackConfig:
@@ -612,6 +615,9 @@ def load_chat_config(instance_yaml: Path) -> ChatConfig:
         docker_max_total_sandboxes=_raw_int(raw, "docker_max_total_sandboxes", 10),
         kai_max_total_sandboxes=_raw_int(raw, "kai_max_total_sandboxes", 20),
         kai_stop_paused_after_s=_raw_int(raw, "kai_stop_paused_after_s", 3600),
+        sidecar_max_parts=_raw_int(raw, "sidecar_max_parts", 40),
+        sidecar_continuation_streak_cap=_raw_int(raw, "sidecar_continuation_streak_cap", 40),
+        sidecar_progress_ttl_hours=_raw_int(raw, "sidecar_progress_ttl_hours", 24),
         on_detach=_parse_on_detach(raw),
         detach_linger_seconds=detach_linger_seconds,
         # Falls back to detach_linger_seconds's own resolved value when the
@@ -815,7 +821,7 @@ def _resolve_rails(provider: str) -> tuple[str, str]:
     return "http://127.0.0.1:8000", ""
 
 
-def egress_compose_mismatches(cfg: "ChatConfig") -> list[str]:
+def egress_compose_mismatches(cfg: ChatConfig) -> list[str]:
     """Ways an allowlist-mode instance's config can disagree with compose.
 
     Allowlist mode is split across two owners: the app decides which

@@ -17,8 +17,26 @@ def test_default_disabled(tmp_path: Path):
     # A budget of tokens billed over the conversation's life, not a context
     # window — the 200k default matched one and tripped mid-conversation.
     assert cfg.max_session_tokens == 2_000_000
+    assert cfg.sidecar_max_parts == 40
+    assert cfg.sidecar_continuation_streak_cap == 40
+    assert cfg.sidecar_progress_ttl_hours == 24
     assert not hasattr(cfg, "e2b_template_id")
     assert not hasattr(cfg, "e2b_kill_on_ws_disconnect")
+
+
+def test_sidecar_limits_are_overridable(tmp_path: Path):
+    yaml = tmp_path / "instance.yaml"
+    yaml.write_text(
+        "instance_name: test\n"
+        "chat:\n"
+        "  sidecar_max_parts: 10\n"
+        "  sidecar_continuation_streak_cap: 5\n"
+        "  sidecar_progress_ttl_hours: 2\n"
+    )
+    cfg = load_chat_config(yaml)
+    assert cfg.sidecar_max_parts == 10
+    assert cfg.sidecar_continuation_streak_cap == 5
+    assert cfg.sidecar_progress_ttl_hours == 2
 
 
 def test_enabled_with_overrides(tmp_path: Path):

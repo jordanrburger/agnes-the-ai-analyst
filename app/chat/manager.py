@@ -5569,14 +5569,25 @@ class ChatManager:
             if frame.get("type") == "continue_attachment_delivery":
                 text = str(frame.get("text") or "")
                 if text:
+                    sender = live.user_email
                     try:
-                        await self._deliver_local_user_message(live, text, sender_email=live.user_email)
+                        await self._enforce_sender_limits(sender, live.chat_id, live)
                     except Exception:
                         logger.warning(
-                            "kai engine: could not queue a chunked-delivery continuation for %s",
+                            "kai engine: chunked-delivery continuation for %s refused by sender limits, "
+                            "stopping the chain",
                             live.chat_id,
                             exc_info=True,
                         )
+                    else:
+                        try:
+                            await self._deliver_local_user_message(live, text, sender_email=sender)
+                        except Exception:
+                            logger.warning(
+                                "kai engine: could not queue a chunked-delivery continuation for %s",
+                                live.chat_id,
+                                exc_info=True,
+                            )
                 continue
             if frame.get("type") in ("approval_request", "question_request"):
                 # Stamped BEFORE the fan-out so every sink sees the same

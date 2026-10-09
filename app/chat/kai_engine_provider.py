@@ -120,6 +120,7 @@ import httpx
 # `workdir` owns where a caller's uploads live, so the writer, the docker
 # provider's symlink and this provider cannot drift onto three directories.
 from app.chat import runner, sandbox_uploads
+from app.chat.config import ChatConfig
 
 # The shared queue+EOF StreamReader shim and the str→bytes write coercion —
 # the same cross-provider imports docker_provider.py already makes, so all
@@ -384,6 +385,7 @@ class _AttachmentPlan:
     reported_undeliverable: list
     progress: dict[str, dict]
     progress_notes: list[str] = field(default_factory=list)
+    progress_advanced: bool = False
 
 
 _CONTINUE_DELIVERY_TEXT = "[Agnes: continuing delivery of a large attachment]"
@@ -501,6 +503,9 @@ class KaiEngineHandle:
         approvals_enabled: bool = True,
         fail_reason: str | None = None,
         uploads_dir: Path | None = None,
+        sidecar_max_parts: int = sandbox_uploads.DEFAULT_SIDECAR_MAX_PARTS,
+        sidecar_continuation_streak_cap: int = _MAX_AUTO_CONTINUATION_STREAK,
+        sidecar_progress_ttl_hours: int = sandbox_uploads.DEFAULT_SIDECAR_PROGRESS_TTL_HOURS,
     ) -> None:
         self.pid = 1  # no host process; a stable placeholder for set_sandbox_ref
         self.sandbox_id = f"{_SANDBOX_ID_PREFIX}{chat_id}"
@@ -513,6 +518,9 @@ class KaiEngineHandle:
         self._question_timeout_seconds = question_timeout_seconds
         self._approvals_enabled = approvals_enabled
         self._fail_reason = fail_reason
+        self._sidecar_max_parts = sidecar_max_parts
+        self._sidecar_continuation_streak_cap = sidecar_continuation_streak_cap
+        self._sidecar_progress_ttl_s = sidecar_progress_ttl_hours * 3600
         self._token: str | None = None
         self._token_expires_at = 0
         #: The fingerprint (``sandbox_profile`` claim, stably serialized) the
@@ -581,6 +589,8 @@ class KaiEngineHandle:
         #: again.
         self._reported_undeliverable: dict[str, tuple[int, int, int]] = {}
         self._last_turn_sidecar_progress: dict[str, dict] = {}
+        self._last_turn_progress_advanced = False
+        self._sidecar_progress_memory: dict[str, dict] = {}
         self._current_turn_is_continuation = False
         self._auto_continuation_streak = 0
         self._main_task = asyncio.create_task(self._main_loop())
@@ -784,6 +794,7 @@ class KaiEngineHandle:
                 return
             if self._turn_task is not None and not self._turn_task.done():
                 self._stop_requested = True
+                self._pending_msgs = [(t, tid) for t, tid in self._pending_msgs if t != _CONTINUE_DELIVERY_TEXT]
                 self._spawn_side_task(self._post_stop())
         elif kind == "approval_decision":
             request_id = str(frame.get("request_id", ""))
@@ -1368,7 +1379,7 @@ class KaiEngineHandle:
         return state is not None and request_id in state.pending_questions
 
     def _attachment_parts(self, text: str) -> _AttachmentPlan:
-        """The mid-session half of chat-upload delivery for one turn.
+        """The mid-session half of chat-upload delivery.
 
         The workspace tarball (``GET /api/kai/workspace``) carries the
         caller's ``uploads/`` whenever the engine builds a sandbox, but it is
@@ -1394,10 +1405,7 @@ class KaiEngineHandle:
         once per turn — the scan is over the whole directory, not over this
         message's attachments.
 
-        Every list on the returned plan is applied by the caller rather than
-        here: the engine has not seen this turn yet, and one that dies on
-        the POST delivered nothing, so a refusal must leave every one of
-        them exactly where this turn found them.
+        Every list on the returned plan is applied by the caller, not here.
 
         Never raises: an unreadable uploads directory costs the turn its
         attachments, never the turn.
@@ -1439,8 +1447,10 @@ class KaiEngineHandle:
                     ", ".join(e.name for e in unreported),
                 )
                 remaining = sandbox_uploads.turn_upload_budget(text) - sum(e.size for e in ship)
-                sidecar_progress = sandbox_uploads.load_sidecar_progress(self._chat_id)
-                plan = sandbox_uploads.text_sidecars(unreported, remaining, visible_names, sidecar_progress)
+                sidecar_progress = sandbox_uploads.load_sidecar_progress(self._chat_id) or self._sidecar_progress_memory
+                plan = sandbox_uploads.text_sidecars(
+                    unreported, remaining, visible_names, sidecar_progress, max_parts=self._sidecar_max_parts
+                )
                 notes = []
                 if plan.sidecars:
                     parts.extend(sandbox_uploads.sidecar_part(s) for s in plan.sidecars)
@@ -1468,6 +1478,7 @@ class KaiEngineHandle:
                         merged_progress.pop(name, None)
                     else:
                         merged_progress[name] = update
+                self._sidecar_progress_memory = merged_progress
                 return _AttachmentPlan(
                     parts=parts,
                     text=text,
@@ -1475,6 +1486,7 @@ class KaiEngineHandle:
                     reported_undeliverable=reported_undeliverable,
                     progress=merged_progress,
                     progress_notes=progress_notes,
+                    progress_advanced=bool(plan.sidecars),
                 )
         return _AttachmentPlan(parts=parts, text=text, delivered=ship, reported_undeliverable=[], progress={})
 
@@ -1492,6 +1504,7 @@ class KaiEngineHandle:
         state.turn_id = self._running_turn_id
         self._turn_state = state
         self._last_turn_sidecar_progress = {}
+        self._last_turn_progress_advanced = False
         try:
             if self._stop_requested:
                 # The cancel raced ahead of this turn even starting (user_msg
@@ -1518,6 +1531,7 @@ class KaiEngineHandle:
             plan = await asyncio.to_thread(self._attachment_parts, text)
             if self._current_turn_is_continuation and not plan.parts and not plan.reported_undeliverable:
                 self._last_turn_sidecar_progress = plan.progress
+                self._last_turn_progress_advanced = plan.progress_advanced
                 self._finish_turn(state)
                 return
             attachments, text = plan.parts, plan.text
@@ -1580,7 +1594,10 @@ class KaiEngineHandle:
                     for entry in plan.reported_undeliverable:
                         self._reported_undeliverable[entry.name] = entry.stamp
                     self._last_turn_sidecar_progress = plan.progress
-                    sandbox_uploads.save_sidecar_progress(self._chat_id, plan.progress)
+                    self._last_turn_progress_advanced = plan.progress_advanced
+                    sandbox_uploads.save_sidecar_progress(
+                        self._chat_id, plan.progress, ttl_s=self._sidecar_progress_ttl_s
+                    )
                     for note in plan.progress_notes:
                         self.stdout.feed_frame({"type": "attachment_progress", "message": note})
 
@@ -1814,18 +1831,21 @@ class KaiEngineHandle:
                 }
             )
         self.stdout.feed_frame({"type": "done", "completion": completion})
-        if not state.paused_for_spend and self._should_continue_sidecar_delivery():
+        if not state.paused_for_spend and not state.failed and self._should_continue_sidecar_delivery():
             self.stdout.feed_frame({"type": "continue_attachment_delivery", "text": _CONTINUE_DELIVERY_TEXT})
 
     def _should_continue_sidecar_delivery(self) -> bool:
         if self._stop_requested or not self._last_turn_sidecar_progress:
             self._auto_continuation_streak = 0
             return False
-        self._auto_continuation_streak = self._auto_continuation_streak + 1 if self._current_turn_is_continuation else 1
-        if self._auto_continuation_streak > _MAX_AUTO_CONTINUATION_STREAK:
+        if self._last_turn_progress_advanced:
+            self._auto_continuation_streak = 0
+            return True
+        self._auto_continuation_streak += 1
+        if self._auto_continuation_streak > self._sidecar_continuation_streak_cap:
             logger.warning(
                 "kai engine: chunked delivery for %s gave up after %d automatic continuations in a row "
-                "(coordination backend likely unavailable) — waiting for the next real message instead",
+                "that made no delivery progress — waiting for the next real message instead",
                 self._chat_id,
                 self._auto_continuation_streak,
             )
@@ -2065,11 +2085,13 @@ class KaiEngineProvider:
         mint: Callable[[str, str], tuple[str, int]] | None = None,
         profile_fingerprint: Callable[[str], str] | None = None,
         transport: httpx.AsyncBaseTransport | None = None,
+        chat_config: ChatConfig | None = None,
     ) -> None:
         self._base_url = base_url
         self._mint = mint or _default_mint
         self._profile_fingerprint = profile_fingerprint or _default_profile_fingerprint
         self._transport = transport
+        self._chat_config = chat_config or ChatConfig()
         #: Latched once the engine answers 404 to a pre-warm: this build does
         #: not speak the route, and it will not start to without a redeploy
         #: (which replaces this process). Without the latch every composer
@@ -2128,6 +2150,9 @@ class KaiEngineProvider:
             approvals_enabled=str(env.get("AGNES_APPROVALS", "on")).lower() != "off",
             fail_reason=fail_reason,
             uploads_dir=uploads_dir,
+            sidecar_max_parts=self._chat_config.sidecar_max_parts,
+            sidecar_continuation_streak_cap=self._chat_config.sidecar_continuation_streak_cap,
+            sidecar_progress_ttl_hours=self._chat_config.sidecar_progress_ttl_hours,
         )
 
     @staticmethod
