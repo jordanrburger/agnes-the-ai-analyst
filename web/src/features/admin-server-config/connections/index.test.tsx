@@ -96,6 +96,7 @@ function client(over: Partial<ServerConfigApi> = {}): ServerConfigApi {
     datasourceSecrets: vi.fn().mockResolvedValue(NO_SECRETS),
     sourceConnections: vi.fn().mockResolvedValue([]),
     connectionTests: vi.fn().mockResolvedValue({ results: {} }),
+    aiKeySaved: vi.fn().mockResolvedValue(false),
     recordConnectionTest: vi.fn().mockResolvedValue(undefined),
     testKeboola: vi.fn(),
     testBigQuery: vi.fn(),
@@ -181,8 +182,8 @@ describe('AreaConnections', () => {
     expect(screen.getByRole('button', { name: 'Test the key' })).toBeDisabled()
   })
 
-  it('stores a new AI key as a secret and saves only its reference in the settings', async () => {
-    const setAiKey = vi.fn().mockResolvedValue('${LLM_API_KEY}')
+  it('stores a new AI key as a secret and leaves the settings untouched', async () => {
+    const setAiKey = vi.fn().mockResolvedValue(undefined)
     const save = vi.fn().mockResolvedValue({})
     renderIn(
       <AreaConnections
@@ -200,10 +201,8 @@ describe('AreaConnections', () => {
     const box = card.closest('.connection') as HTMLElement
     await userEvent.type(within(box).getByPlaceholderText('sk-ant-…'), 'sk-ant-new')
     await userEvent.click(within(box).getByRole('button', { name: /Save key/ }))
-    await waitFor(() =>
-      expect(save).toHaveBeenCalledWith({ ai: { api_key: '${LLM_API_KEY}' } }, []),
-    )
-    expect(setAiKey).toHaveBeenCalledWith('sk-ant-new')
+    await waitFor(() => expect(setAiKey).toHaveBeenCalledWith('sk-ant-new'))
+    expect(save).not.toHaveBeenCalled()
   })
 
   it('says chat cannot answer when it is on without a key, and keeps other classic links', async () => {

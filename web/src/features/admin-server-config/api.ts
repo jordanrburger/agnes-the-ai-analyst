@@ -20,6 +20,7 @@ export type DatasourceSecrets = components['schemas']['DatasourceSecretsResponse
 
 export type ConnectionTests = components['schemas']['ConnectionTestsResponse']
 export const CONNECTION_TESTS_QUERY_KEY = ['server-config', 'connection-tests'] as const
+export const AI_KEY_QUERY_KEY = ['server-config', 'ai-key'] as const
 
 export const CHAT_READINESS_QUERY_KEY = ['server-config', 'chat-readiness'] as const
 export const SOURCE_CONNECTIONS_QUERY_KEY = ['server-config', 'source-connections'] as const
@@ -240,8 +241,10 @@ export function serverConfigApi(api: ApiClient) {
         return { ok: false, text: testFailure(err, 'Keboola') }
       }
     },
-    setAiKey: async (value: string): Promise<string> =>
-      (await unwrap(api.PUT('/api/admin/ai/key', { body: { value } }))).reference,
+    aiKeySaved: async (): Promise<boolean> => (await unwrap(api.GET('/api/admin/ai/key'))).set,
+    setAiKey: async (value: string): Promise<void> => {
+      await plain(api.PUT('/api/admin/ai/key', { body: { value } }))
+    },
     removeAiKey: async (): Promise<void> => {
       await plain(api.DELETE('/api/admin/ai/key'))
     },

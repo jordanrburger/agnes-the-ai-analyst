@@ -352,18 +352,15 @@ def _data_sources() -> list[str]:
 
 
 def _has_connection(source_type: str) -> bool:
-    from src.repositories import connection_secrets_repo, source_connections_repo
+    from app.api.admin_source_connections import _resolve_token
+    from src.repositories import source_connections_repo
 
     for row in source_connections_repo().list(source_type=source_type):
         config = row.get("config") or {}
         if source_type == "bigquery" and str(config.get("project") or "").strip():
             return True
         has_address = bool(str(config.get("stack_url") or "").strip())
-        if (
-            source_type == "keboola"
-            and has_address
-            and (row.get("token_env") or connection_secrets_repo().has(row["id"]))
-        ):
+        if source_type == "keboola" and has_address and _resolve_token(row["id"], row):
             return True
     return False
 
@@ -379,8 +376,12 @@ def _ai_ready() -> bool:
 
 def _ai_key_saved() -> bool:
     from app.instance_config import get_value
+    from connectors.llm.factory import page_ai_key
 
-    for leaf in ("api_key", "anthropic_api_key"):
+    if page_ai_key():
+        return True
+    gateway = str(get_value("ai", "provider", default="anthropic") or "anthropic") == "openai_compat"
+    for leaf in ("api_key",) if gateway else ("api_key", "anthropic_api_key"):
         value = get_value("ai", leaf, default="")
         if isinstance(value, str) and value.strip() and not value.strip().startswith("${"):
             return True

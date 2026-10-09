@@ -556,7 +556,7 @@ def test_a_test_result_goes_stale_only_when_its_own_connection_changes(seeded_ap
     assert results["card-slack-secrets-section"]["stale"] is False
 
 
-def test_only_a_usable_connection_counts_as_connected(seeded_app):
+def test_only_a_usable_connection_counts_as_connected(seeded_app, monkeypatch):
     from app.api.server_config_overview import _has_connection
     from src.repositories import source_connections_repo
 
@@ -570,6 +570,9 @@ def test_only_a_usable_connection_counts_as_connected(seeded_app):
         config={"stack_url": "https://connection.example.com"},
         token_env="KEBOOLA_STORAGE_TOKEN",
     )
+    monkeypatch.delenv("KEBOOLA_STORAGE_TOKEN", raising=False)
+    assert _has_connection("keboola") is False
+    monkeypatch.setenv("KEBOOLA_STORAGE_TOKEN", "kbc-token")
     assert _has_connection("keboola") is True
     repo.create(id="bq-empty", name="BQ", source_type="bigquery", config={})
     assert _has_connection("bigquery") is False

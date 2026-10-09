@@ -1330,6 +1330,7 @@ READ_POSTURE: dict[str, str] = {
     # `split-plan` above; same disclosure class (folder counts, never
     # document content).
     "GET /api/admin/sharepoint/connections/{connection_id}/shard-plan": "sharepoint_connection.shard_plan_read",
+    "GET /api/admin/ai/key": "ai.key.read",
     # -- app.api.admin_slack_secrets --
     "GET /api/admin/slack-secrets": "slack.secret.read",
     "GET /api/admin/wallet/secrets": "wallet.secrets.read",

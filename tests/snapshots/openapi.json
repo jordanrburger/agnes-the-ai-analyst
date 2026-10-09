@@ -3406,23 +3406,18 @@
         "title": "AiKeyBody",
         "type": "object"
       },
-      "AiKeySaved": {
-        "description": "Where the key went and what `ai.api_key` must say to use it.",
+      "AiKeyStatus": {
+        "description": "Whether an AI key is saved from the admin page. Never the key itself.",
         "properties": {
-          "env_var": {
-            "title": "Env Var",
-            "type": "string"
-          },
-          "reference": {
-            "title": "Reference",
-            "type": "string"
+          "set": {
+            "title": "Set",
+            "type": "boolean"
           }
         },
         "required": [
-          "env_var",
-          "reference"
+          "set"
         ],
-        "title": "AiKeySaved",
+        "title": "AiKeyStatus",
         "type": "object"
       },
       "AllowanceBody": {
@@ -60247,7 +60242,7 @@
     },
     "/api/admin/ai/key": {
       "delete": {
-        "description": "Remove the AI key saved from the admin page. A key the server has of its own takes over.",
+        "description": "Remove the AI key saved from the admin page. The `ai.api_key` in the configuration, if any,\ntakes over.",
         "operationId": "remove_ai_key_api_admin_ai_key_delete",
         "parameters": [
           {
@@ -60293,8 +60288,62 @@
           "admin"
         ]
       },
+      "get": {
+        "description": "Whether the AI features have a key saved from the admin page.",
+        "operationId": "ai_key_status_api_admin_ai_key_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiKeyStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Ai Key Status",
+        "tags": [
+          "admin"
+        ]
+      },
       "put": {
-        "description": "Store the AI key as a secret (the vault when the server has one), never in the config\nfile. Point `ai.api_key` at the returned `reference` so the AI features use it.",
+        "description": "Store the AI key in the secrets vault. The AI features use it on their next call, ahead of\nany `ai.api_key` in the configuration.",
         "operationId": "set_ai_key_api_admin_ai_key_put",
         "parameters": [
           {
@@ -60325,14 +60374,7 @@
           "required": true
         },
         "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AiKeySaved"
-                }
-              }
-            },
+          "204": {
             "description": "Successful Response"
           },
           "401": {

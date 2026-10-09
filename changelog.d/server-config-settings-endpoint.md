@@ -25,10 +25,11 @@
 
 ### Fixed
 
-- The AI key saved from the Server config page goes to the secrets vault
-  (`PUT`/`DELETE /api/admin/ai/key`, admin only, audited as `ai.key.update`);
-  `ai.api_key` keeps only the `${LLM_API_KEY}` reference, so the key is never
-  written to the config file.
+- The AI key saved from the Server config page is a vault secret
+  (`ai/api_key`; `GET`/`PUT`/`DELETE /api/admin/ai/key`, admin only, CLI
+  `agnes admin ai-key status|set|clear`). The AI features read it on every
+  call and prefer it over `ai.api_key` in the configuration, so a rotation
+  reaches every replica at once and the key is never written to a config file.
 
 - Removing a token saved from an admin page (chat key, marketplace PAT,
   initial-workspace PAT) on a server with `AGNES_VAULT_KEY` set now also

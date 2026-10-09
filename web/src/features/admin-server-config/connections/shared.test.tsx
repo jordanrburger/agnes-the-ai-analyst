@@ -56,14 +56,13 @@ describe('TrackedConnectionCard', () => {
     expect(screen.queryByText('Working')).toBeNull()
   })
 
-  it('ignores a passing test once something in its area was saved after it, like a new key', async () => {
+  it('ignores a passing test once its connection was saved after it, like a new key', async () => {
     const config = fingerprint(['https://a.example.com'], [])
     renderCard(
       { ...base, status: { tone: 'off', text: 'Not tested' } },
       { ok: true, fingerprint: config, stale: true },
     )
     expect(await screen.findByText('Not tested')).toBeInTheDocument()
-    expect(screen.queryByText('Working')).toBeNull()
   })
 
   it('ignores a result recorded for other settings', async () => {

@@ -2011,17 +2011,22 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /**
+         * Ai Key Status
+         * @description Whether the AI features have a key saved from the admin page.
+         */
+        get: operations["ai_key_status_api_admin_ai_key_get"];
         /**
          * Set Ai Key
-         * @description Store the AI key as a secret (the vault when the server has one), never in the config
-         *     file. Point `ai.api_key` at the returned `reference` so the AI features use it.
+         * @description Store the AI key in the secrets vault. The AI features use it on their next call, ahead of
+         *     any `ai.api_key` in the configuration.
          */
         put: operations["set_ai_key_api_admin_ai_key_put"];
         post?: never;
         /**
          * Remove Ai Key
-         * @description Remove the AI key saved from the admin page. A key the server has of its own takes over.
+         * @description Remove the AI key saved from the admin page. The `ai.api_key` in the configuration, if any,
+         *     takes over.
          */
         delete: operations["remove_ai_key_api_admin_ai_key_delete"];
         options?: never;
@@ -30712,14 +30717,12 @@ export interface components {
             value: string;
         };
         /**
-         * AiKeySaved
-         * @description Where the key went and what `ai.api_key` must say to use it.
+         * AiKeyStatus
+         * @description Whether an AI key is saved from the admin page. Never the key itself.
          */
-        AiKeySaved: {
-            /** Env Var */
-            env_var: string;
-            /** Reference */
-            reference: string;
+        AiKeyStatus: {
+            /** Set */
+            set: boolean;
         };
         /** AllowanceBody */
         AllowanceBody: {
@@ -51171,6 +51174,51 @@ export interface operations {
             };
         };
     };
+    ai_key_status_api_admin_ai_key_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AiKeyStatus"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     set_ai_key_api_admin_ai_key_put: {
         parameters: {
             query?: never;
@@ -51187,13 +51235,11 @@ export interface operations {
         };
         responses: {
             /** @description Successful Response */
-            200: {
+            204: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content: {
-                    "application/json": components["schemas"]["AiKeySaved"];
-                };
+                content?: never;
             };
             /** @description Not authenticated */
             401: {

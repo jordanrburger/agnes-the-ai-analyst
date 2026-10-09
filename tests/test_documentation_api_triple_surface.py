@@ -2156,10 +2156,10 @@ _EXEMPT: dict[str, str] = {
         "reasoning as /api/admin/server-config/settings"
     ),
     "/api/admin/ai/key": (
-        "AI key set/clear (write-only: the vault, with ai.api_key only "
-        "referencing it), deliberately never MCP-exposed per the 'admin "
-        "credential-provisioning writes' standing exemption in CONTRIBUTING.md; "
-        "operators set the same key through the LLM_API_KEY env var"
+        "AI key presence/set/clear (write-only vault row ai/api_key), "
+        "deliberately never MCP-exposed per the 'admin credential-provisioning "
+        "writes' standing exemption in CONTRIBUTING.md; the CLI reaches it "
+        "through `agnes admin ai-key`"
     ),
     "/api/admin/server-config/history": (
         "plain-language configuration change list for the redesigned "

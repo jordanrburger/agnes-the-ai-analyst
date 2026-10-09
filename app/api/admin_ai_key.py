@@ -4,58 +4,61 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
 from app.auth.access import require_admin
-from app.secrets_vault import VaultKeyInvalidError
+from app.secrets_vault import VaultKeyInvalidError, VaultKeyNotConfiguredError
 from src.audit_helpers import log_safe
+from src.repositories import system_secrets_repo
 
 router = APIRouter(prefix="/api/admin/ai", tags=["admin"])
 
-AI_KEY_ENV = "LLM_API_KEY"
-AI_KEY_REFERENCE = "${" + AI_KEY_ENV + "}"
+AI_KEY_SECRET = "ai/api_key"
 
 
 class AiKeyBody(BaseModel):
     value: str
 
 
-class AiKeySaved(BaseModel):
-    """Where the key went and what `ai.api_key` must say to use it."""
+class AiKeyStatus(BaseModel):
+    """Whether an AI key is saved from the admin page. Never the key itself."""
 
-    env_var: str
-    reference: str
-
-
-def _persist(value: str | None) -> None:
-    from app.instance_config import reset_cache
-    from app.secrets import persist_overlay_token
-
-    try:
-        persist_overlay_token(AI_KEY_ENV, value)
-    except VaultKeyInvalidError as exc:
-        raise HTTPException(
-            status_code=409,
-            detail={
-                "error": "vault_key_invalid",
-                "hint": "The server's secrets key is misconfigured, so the AI key can't be stored. "
-                "Ask whoever runs the server to fix AGNES_VAULT_KEY.",
-            },
-        ) from exc
-    reset_cache()
+    set: bool
 
 
-@router.put("/key", response_model=AiKeySaved)
-async def set_ai_key(body: AiKeyBody, admin: dict = Depends(require_admin)) -> AiKeySaved:
-    """Store the AI key as a secret (the vault when the server has one), never in the config
-    file. Point `ai.api_key` at the returned `reference` so the AI features use it."""
+def _vault_unavailable(exc: Exception) -> HTTPException:
+    return HTTPException(
+        status_code=409,
+        detail={
+            "error": "vault_key_invalid" if isinstance(exc, VaultKeyInvalidError) else "vault_key_not_configured",
+            "hint": "The server's secrets key is missing or misconfigured, so the AI key can't be stored. "
+            "Ask whoever runs the server to set AGNES_VAULT_KEY.",
+        },
+    )
+
+
+@router.get("/key", response_model=AiKeyStatus)
+async def ai_key_status(admin: dict = Depends(require_admin)) -> AiKeyStatus:
+    """Whether the AI features have a key saved from the admin page."""
+    present = system_secrets_repo().has(AI_KEY_SECRET)
+    log_safe(user_id=admin.get("id"), action="ai.key.read", resource="ai")
+    return AiKeyStatus(set=present)
+
+
+@router.put("/key", status_code=204)
+async def set_ai_key(body: AiKeyBody, admin: dict = Depends(require_admin)) -> None:
+    """Store the AI key in the secrets vault. The AI features use it on their next call, ahead of
+    any `ai.api_key` in the configuration."""
     value = body.value.strip()
     if not value:
         raise HTTPException(status_code=422, detail="no key provided")
-    _persist(value)
+    try:
+        system_secrets_repo().upsert(AI_KEY_SECRET, value)
+    except (VaultKeyInvalidError, VaultKeyNotConfiguredError) as exc:
+        raise _vault_unavailable(exc) from exc
     log_safe(user_id=admin.get("id"), action="ai.key.update", resource="ai", params={"changed": ["api_key"]})
-    return AiKeySaved(env_var=AI_KEY_ENV, reference=AI_KEY_REFERENCE)
 
 
 @router.delete("/key", status_code=204)
 async def remove_ai_key(admin: dict = Depends(require_admin)) -> None:
-    """Remove the AI key saved from the admin page. A key the server has of its own takes over."""
-    _persist(None)
+    """Remove the AI key saved from the admin page. The `ai.api_key` in the configuration, if any,
+    takes over."""
+    system_secrets_repo().delete(AI_KEY_SECRET)
     log_safe(user_id=admin.get("id"), action="ai.key.update", resource="ai", params={"removed": ["api_key"]})
