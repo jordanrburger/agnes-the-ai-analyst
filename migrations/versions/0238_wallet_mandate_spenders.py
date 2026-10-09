@@ -1,7 +1,7 @@
 """Wallet: allowed spenders on a standing Spending Mandate
 
-Revision ID: 0233_wallet_mandate_spenders
-Revises: 0232_wallet_spender_identity
+Revision ID: 0238_wallet_mandate_spenders
+Revises: 0237_voice_phone_user_fk
 Create Date: 2026-10-09
 """
 
@@ -12,8 +12,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0233_wallet_mandate_spenders"
-down_revision: str | Sequence[str] | None = "0232_wallet_spender_identity"
+revision: str = "0238_wallet_mandate_spenders"
+down_revision: str | Sequence[str] | None = "0237_voice_phone_user_fk"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

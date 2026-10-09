@@ -197,7 +197,9 @@ def _already_applied(body: dict[str, Any], current: dict) -> bool:
     if "spenders" in body:
         wanted = {(x["type"], x["id"]) for x in body["spenders"]}
         held = {(x["type"], x["id"]) for x in current.get("spenders") or []}
-        if wanted != held:
+        aliases = {(x["type"], str(x["email"]).lower()): (x["type"], x["id"]) for x in current.get("spenders") or [] if x.get("email")}
+        canonical = {aliases.get((kind, ident.lower()), (kind, ident)) for kind, ident in wanted}
+        if canonical != held:
             return False
     if "expires_in_days" in body:
         expires = datetime.fromisoformat(str(current["expires_at"]))

@@ -159,6 +159,8 @@ def validate_spenders(
             continue
         if person["id"] == funding_user["id"]:
             raise MandateRefused("spender_is_owner", 422, "the owner already spends from their own budget")
+        if person.get("kind", "human") != "human":
+            raise MandateRefused("spender_not_a_person", 422, "a spender must be a person")
         if not bool(person.get("active", True)) or not can_run_agent(person["id"], agent_id):
             raise MandateRefused("spender_cannot_run_agent", 422, "a spender must be able to run the agent")
         resolved.add(("user", person["id"]))

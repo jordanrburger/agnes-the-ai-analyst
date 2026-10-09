@@ -25554,7 +25554,8 @@ export interface paths {
          * @description Whose Spending Mandate pays for your runs of an agent: `own` (your mandate, with its id), `shared` (the
          *     agent owner's budget, with the owner's name) or `none`. A shared answer carries no balance and no
          *     mandate id. `switched_from` names your own mandate when it lapsed and the shared budget took over. An
-         *     unknown agent and an agent you cannot run both answer `404 agent_not_found`. Read-only.
+         *     unknown agent and an agent you cannot run both answer `404 agent_not_found`. Read-only. Reached with a
+         *     person's own token (stack-surface CLI login included) or an agent run, which can only ask about its own agent.
          */
         get: operations["wallet_funding_api_v1_wallet_funding_get"];
         put?: never;
@@ -43629,6 +43630,8 @@ export interface components {
             added_at: string;
             /** Added By */
             added_by: string;
+            /** Email */
+            email?: string | null;
             /** Id */
             id: string;
             /** Name */

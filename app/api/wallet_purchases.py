@@ -11,9 +11,9 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
-from app.api.wallet_caller import CallerNotResolved, resolve
+from app.api.wallet_caller import CallerNotResolved, WalletCaller, resolve, resolve_wallet_caller
 from app.api.wallet_refs import FundingView
-from app.auth.dependencies import get_current_user, require_human_credential
+from app.auth.dependencies import get_current_user
 from app.instance_config import get_value
 from src.audit_helpers import log_safe
 from src.repositories import RequiresPostgresBackend, wallet_repo
@@ -34,7 +34,7 @@ from src.wallet.service import (
     funding_view,
     validate_purchase_request,
 )
-from src.wallet.runnable import agent_runnable
+from src.wallet.runnable import can_run_agent
 from src.wallet.signer import SignerMismatch
 from src.wallet.units import usd_to_atomic
 
@@ -341,15 +341,17 @@ async def wallet_status(resolved: tuple[Spender, str] = Depends(require_wallet_s
 )
 def wallet_funding(
     agent_id: str = Query(..., min_length=1, max_length=200, description="The agent's id"),
-    user: dict = Depends(require_human_credential),
+    caller: WalletCaller = Depends(resolve_wallet_caller),
 ):
     """Whose Spending Mandate pays for your runs of an agent: `own` (your mandate, with its id), `shared` (the
     agent owner's budget, with the owner's name) or `none`. A shared answer carries no balance and no
     mandate id. `switched_from` names your own mandate when it lapsed and the shared budget took over. An
-    unknown agent and an agent you cannot run both answer `404 agent_not_found`. Read-only."""
-    if not agent_runnable(user["id"], agent_id):
+    unknown agent and an agent you cannot run both answer `404 agent_not_found`. Read-only. Reached with a
+    person's own token (stack-surface CLI login included) or an agent run, which can only ask about its own agent."""
+    person_id = caller.spender_user_id
+    if not person_id or (caller.agent_id and caller.agent_id != agent_id) or not can_run_agent(person_id, agent_id):
         return _error(404, "agent_not_found")
-    decision = resolve_funding(wallet_repo(), agent_id, None, user["id"], datetime.now(UTC))
+    decision = resolve_funding(wallet_repo(), agent_id, caller.session_id, person_id, datetime.now(UTC))
     view = funding_view(decision, wallet_repo())
     view["mandate_id"] = decision.mandate["id"] if decision.source == "own" and decision.mandate else None
     return view

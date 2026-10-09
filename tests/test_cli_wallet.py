@@ -1115,3 +1115,12 @@ def test_status_for_a_shared_budget_shows_no_balance():
         result = runner.invoke(app, ["wallet", "status"])
     assert result.exit_code == 0, result.output
     assert "Grace's shared budget" in result.output and "Remaining" not in result.output
+
+
+def test_already_applied_recognises_an_email_spender_by_the_canonical_id():
+    from cli.commands.wallet import _already_applied
+
+    current = dict(MANDATE, spenders=[{"type": "user", "id": "u2", "name": "Bea", "email": "bea@example.com"}])
+    body = {"spenders": [{"type": "user", "id": "Bea@Example.com"}]}
+    assert _already_applied(body, current) is True
+    assert _already_applied({"spenders": [{"type": "user", "id": "other@example.com"}]}, current) is False

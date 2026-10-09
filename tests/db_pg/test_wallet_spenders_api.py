@@ -199,3 +199,40 @@ def test_finance_filter_stays_payer_only(shared_agent, enabled):  # noqa: F811
     assert spender_rows == []
     party_rows = finance.purchase_history(PurchaseFilter(party_user_id="other1"), after=None, limit=10).rows
     assert [r["id"] for r in party_rows] == [shared["id"]]
+
+
+def test_funding_is_not_found_without_the_chat_grant(shared_agent, enabled, monkeypatch):  # noqa: F811
+    env = shared_agent
+    _create(env)
+    monkeypatch.setattr("app.auth.access.can_access", lambda *args, **kwargs: False)
+    r = env["client"].get(f"{API}/funding", headers=env["owner"], params={"agent_id": env["agent_id"]})
+    assert r.status_code == 404 and r.json() == {"error": "agent_not_found"}
+
+
+def test_funding_works_with_a_stack_surface_token(shared_agent, enabled):  # noqa: F811
+    from tests.db_pg.test_wallet_mandates import _pat
+
+    env = shared_agent
+    _create(env, spenders=[SPENDER])
+    headers = _pat("other1", "other@test.com", surface="stack")
+    r = env["client"].get(f"{API}/funding", headers=headers, params={"agent_id": env["agent_id"]})
+    assert r.status_code == 200 and r.json()["source"] == "shared"
+
+
+def test_a_service_account_cannot_be_listed(shared_agent, enabled):  # noqa: F811
+    from src.repositories import users_repo
+
+    env = shared_agent
+    users_repo().create(id="svc1", email="svc@test.com", name="Svc")
+    from src.db import SYSTEM_EVERYONE_GROUP
+    from src.repositories import user_group_members_repo, user_groups_repo
+
+    everyone = user_groups_repo().get_by_name(SYSTEM_EVERYONE_GROUP)["id"]
+    user_group_members_repo().add_member("svc1", everyone, source="system_seed")
+    with wallet_repo()._engine.begin() as conn:
+        import sqlalchemy as sa
+
+        conn.execute(sa.text("UPDATE users SET kind = 'service' WHERE id = 'svc1'"))
+    m = _create(env)
+    r = _patch(env, m, spenders=[{"type": "user", "id": "svc@test.com"}])
+    assert r.status_code == 422 and _code(r) == "spender_not_a_person"

@@ -42271,6 +42271,17 @@
             "title": "Added By",
             "type": "string"
           },
+          "email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email"
+          },
           "id": {
             "title": "Id",
             "type": "string"
@@ -125976,7 +125987,7 @@
     },
     "/api/v1/wallet/funding": {
       "get": {
-        "description": "Whose Spending Mandate pays for your runs of an agent: `own` (your mandate, with its id), `shared` (the\nagent owner's budget, with the owner's name) or `none`. A shared answer carries no balance and no\nmandate id. `switched_from` names your own mandate when it lapsed and the shared budget took over. An\nunknown agent and an agent you cannot run both answer `404 agent_not_found`. Read-only.",
+        "description": "Whose Spending Mandate pays for your runs of an agent: `own` (your mandate, with its id), `shared` (the\nagent owner's budget, with the owner's name) or `none`. A shared answer carries no balance and no\nmandate id. `switched_from` names your own mandate when it lapsed and the shared budget took over. An\nunknown agent and an agent you cannot run both answer `404 agent_not_found`. Read-only. Reached with a\nperson's own token (stack-surface CLI login included) or an agent run, which can only ask about its own agent.",
         "operationId": "wallet_funding_api_v1_wallet_funding_get",
         "parameters": [
           {

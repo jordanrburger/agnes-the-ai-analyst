@@ -96,6 +96,7 @@ class SpenderView(BaseModel):
     type: Literal["user", "group"]
     id: str
     name: str | None
+    email: str | None = None
     added_by: str
     added_at: datetime
 
@@ -248,20 +249,20 @@ def _refusal(exc: MandateRefused) -> HTTPException:
     return HTTPException(status_code=exc.status, detail=detail)
 
 
-def _spender_names(rows: list[dict]) -> dict[tuple[str, str], str | None]:
+def _spender_names(rows: list[dict]) -> dict[tuple[str, str], tuple[str | None, str | None]]:
     from src.repositories import user_groups_repo
 
     user_ids = sorted({r["principal_id"] for r in rows if r["principal_type"] == "user"})
     people = users_repo().get_info_by_ids(user_ids) if user_ids else {}
-    names: dict[tuple[str, str], str | None] = {}
+    names: dict[tuple[str, str], tuple[str | None, str | None]] = {}
     for r in rows:
         key = (r["principal_type"], r["principal_id"])
         if r["principal_type"] == "user":
             person = people.get(r["principal_id"]) or {}
-            names[key] = person.get("name") or person.get("email")
+            names[key] = (person.get("name") or person.get("email"), person.get("email"))
         else:
             group = user_groups_repo().get(r["principal_id"])
-            names[key] = group["name"] if group else None
+            names[key] = (group["name"] if group else None, None)
     return names
 
 
@@ -277,7 +278,8 @@ def with_spenders(views: list[dict]) -> list[dict]:
             SpenderView(
                 type=r["principal_type"],
                 id=r["principal_id"],
-                name=names.get((r["principal_type"], r["principal_id"])),
+                name=names.get((r["principal_type"], r["principal_id"]), (None, None))[0],
+                email=names.get((r["principal_type"], r["principal_id"]), (None, None))[1],
                 added_by=r["added_by"],
                 added_at=r["added_at"],
             ).model_dump()

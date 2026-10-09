@@ -272,7 +272,17 @@ async def _replay(credential: dict[str, Any], caller: WalletCaller, service: Any
     await asyncio.to_thread(_check_replay_owner, credential, caller)
     if credential["status"] == "pending" or late_delivery(credential):
         await resume(credential["id"], inner=inner, service=service)
-    return await asyncio.to_thread(_view, credential["access_id"], credential["id"], caller)
+    view = await asyncio.to_thread(_view, credential["access_id"], credential["id"], caller)
+    stored = await asyncio.to_thread(_replayed_funding, credential["id"])
+    return view.model_copy(update={"funding": stored}) if stored is not None else view
+
+
+def _replayed_funding(credential_id: str) -> Any:
+    from app.api.wallet_refs import FundingView
+
+    repo = wallet_repo()
+    purchase = repo.purchase_for_credential(credential_id)
+    return FundingView(**stored_funding_view(purchase, repo)) if purchase is not None else None
 
 
 async def _sync(access_id: str) -> None:

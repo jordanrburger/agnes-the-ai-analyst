@@ -446,3 +446,14 @@ def test_resolver_requires_the_callers_run_authority(people, wallet, monkeypatch
     _share(people, shared, [("user", "u2")])
     monkeypatch.setattr("src.wallet.runnable.can_run_agent", lambda user_id, agent_id: False)
     assert resolve_funding(people, "a1", None, "u2", NOW).source == "none"
+
+
+def test_removal_after_signing_stops_the_resend_of_an_undelivered_authorization(people, wallet, merchant):
+    mandate = _setup(people, wallet)
+    _share(people, mandate, [("user", "u2")])
+    row = _reserve_as(people, wallet, mandate, merchant)
+    assert _sign(people, row) is True
+    assert people.send_authority_refusal(row["id"], NOW) is None
+    _share(people, mandate, [])
+    assert people.send_authority_refusal(row["id"], NOW) is Refusal.no_active_mandate
+    assert _state(people, row["id"]).state == "signed"

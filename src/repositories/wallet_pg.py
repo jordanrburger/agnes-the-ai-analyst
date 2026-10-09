@@ -1722,6 +1722,11 @@ class WalletPgRepository:
                 purchase["funding_user_id"],
                 now,
             )
+            if refusal is None and purchase["spent_by_user_id"] != purchase["funding_user_id"]:
+                assert mandate is not None
+                refusal = _shared_spend_refusal(
+                    conn, mandate, purchase["spent_by_user_id"], purchase["funding_user_id"]
+                )
             if refusal is None:
                 refusal = _run_fence(conn, purchase.get("session_id"))
             return refusal
