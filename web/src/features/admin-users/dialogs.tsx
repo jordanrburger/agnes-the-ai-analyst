@@ -324,18 +324,19 @@ export function AudienceDialog({
   onSubmit: (groupIds: string[] | null) => void
 }) {
   const [checked, setChecked] = useState<string[]>([])
-  const seededFor = useRef<string | null>(null)
+  const editedFor = useRef<string | null>(null)
   useEffect(() => {
     if (!account) {
-      seededFor.current = null
+      editedFor.current = null
       return
     }
-    if (initial === undefined || seededFor.current === account.id) return
-    seededFor.current = account.id
+    if (initial === undefined || editedFor.current === account.id) return
     setChecked(initial)
   }, [account, initial])
-  const toggle = (id: string, on: boolean) =>
+  const toggle = (id: string, on: boolean) => {
+    editedFor.current = account?.id ?? null
     setChecked((current) => (on ? [...current, id] : current.filter((x) => x !== id)))
+  }
   return (
     <FormDialog
       open={account !== null}
