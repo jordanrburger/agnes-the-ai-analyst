@@ -1308,11 +1308,18 @@ document.createElement = function (t) { const n = _make(t); Object.definePropert
 """
     )
     hostile = {**ACTION_PREVIEW, "facts": [{"label": "People", "value": "<img src=x onerror=alert(1)>"}]}
+    frame = {
+        "request_id": "r1",
+        "tool": "mcp__host__artifact_share",
+        "command": '{"level": "editor"}',
+        "reason": "Nothing changes until you allow it.",
+        "preview": hostile,
+    }
     script = (
         stub
         + f"require({json.dumps(str(COMPONENT.resolve()))});\n"
         + f"require({json.dumps(str(BUILDER_JS.resolve()))});\n"
-        + f"const withPreview = window.BuilderShell.approval({json.dumps({'request_id': 'r1', 'tool': 'mcp__host__artifact_share', 'command': '{"level": "editor"}', 'reason': 'Nothing changes until you allow it.', 'preview': hostile})});\n"
+        + f"const withPreview = window.BuilderShell.approval({json.dumps(frame)});\n"
         + "const plain = window.BuilderShell.approval({request_id: 'r2', tool: 'mcp__host__x', command: 'x()', reason: 'why'});\n"
         + "process.stdout.write(JSON.stringify({withPreview, plain}));\n"
     )
