@@ -32,14 +32,14 @@ The roadmap lists six sources under M5. This plan builds two and records why the
 
 M5c gets its own plan after M6 lands. All three later sources write through `record_direct` (Task A2) and the per-signal drain (Task A3) that this plan builds.
 
-## Decisions this plan makes (raised on #3273 where the spec is silent)
+## Decisions this plan makes (raised on #3273, all confirmed by the spec owner at 422107a32d)
 
 1. **The confirm line's draft is the pending personal note.**
    - With a line, `remember(scope="organization")` writes the same pending row in `agent_memories` that the personal line already writes. In `auto` notebook mode it is forced to `pending`.
    - **Suggest for everyone** then writes the signal and moves the note to a new status, `suggested`. Both happen in one transaction.
    - No new table and no new column on `agent_memories`. That table is a frozen DuckDB↔PG pair, and A3 forbids a DuckDB schema step. `status` has no CHECK constraint, so `suggested` is a code-only value. `/me/memories` shows only `pending`, `active` and `archived`, and materialisation reads only `active`.
    - Until the person chooses, nothing is in `memory_signals` (criterion 9).
-2. **`tool_call_id` is the server's id for the call:**
+2. **`capture_id` (§6, settled on #3273) is the server's id for the call:**
    - the pending note's id on the line path;
    - a fresh UUID on the REST path.
 
@@ -123,7 +123,7 @@ M5c gets its own plan after M6 lands. All three later sources write through `rec
 **Interfaces:**
 - Produces:
   - constants in `src/repositories/memory_signals_pg.py`: `ORIGIN_SESSION_ANALYSIS = "session_analysis"`, `ORIGIN_EXPLICIT_CAPTURE = "explicit_capture"`, `DIRECT_PROMPT_VERSION = 0`;
-  - columns on `memory_signals`: `origin`, `turn_id`, `tool_call_id`, `confirmed_by_user`, `consumed_at`, `consumed_by_proposal_id`, `claimed_until`, `attempts`;
+  - columns on `memory_signals`: `origin`, `turn_id`, `capture_id`, `confirmed_by_user`, `consumed_at`, `consumed_by_proposal_id`, `claimed_until`, `attempts`;
   - column on `improvement_proposal_evidence`: `confirmed_by_user`.
 
 - [ ] **Step 1: Write the failing test**
@@ -172,34 +172,34 @@ def _analysed(ordinal=0, statement="Bench means the is_bench flag."):
     }
 
 
-def _insert_capture(engine, *, thread="s1", tool_call_id="n1"):
+def _insert_capture(engine, *, thread="s1", capture_id="n1"):
     with engine.begin() as conn:
         conn.execute(
             sa.text(
                 "INSERT INTO memory_signals (id, source, thread_id, signal_ordinal, prompt_version, user_id, "
-                "signal_kind, subject, statement, origin, turn_id, tool_call_id, confirmed_by_user) VALUES "
+                "signal_kind, subject, statement, origin, turn_id, capture_id, confirmed_by_user) VALUES "
                 "(:id, 'chat', :thread, 0, 0, 'u1', 'user_taught', 'fiscal year', 'Our fiscal year starts in July.', "
                 "'explicit_capture', 't1', :call, true)"
             ),
-            {"id": f"msig_{tool_call_id}", "thread": thread, "call": tool_call_id},
+            {"id": f"msig_{capture_id}", "thread": thread, "call": capture_id},
         )
 
 
 def test_two_captures_in_one_turn_are_two_rows(repo, pg_engine_with_schema):
-    _insert_capture(pg_engine_with_schema, tool_call_id="n1")
-    _insert_capture(pg_engine_with_schema, tool_call_id="n2")
+    _insert_capture(pg_engine_with_schema, capture_id="n1")
+    _insert_capture(pg_engine_with_schema, capture_id="n2")
     with pg_engine_with_schema.connect() as conn:
         assert conn.execute(sa.text("SELECT count(*) FROM memory_signals")).scalar() == 2
 
 
 def test_the_same_capture_cannot_be_stored_twice(repo, pg_engine_with_schema):
-    _insert_capture(pg_engine_with_schema, tool_call_id="n1")
+    _insert_capture(pg_engine_with_schema, capture_id="n1")
     with pytest.raises(sa.exc.IntegrityError):
         with pg_engine_with_schema.begin() as conn:
             conn.execute(
                 sa.text(
                     "INSERT INTO memory_signals (id, source, thread_id, signal_ordinal, prompt_version, "
-                    "signal_kind, subject, origin, turn_id, tool_call_id) VALUES "
+                    "signal_kind, subject, origin, turn_id, capture_id) VALUES "
                     "('msig_dup', 'chat', 's1', 0, 0, 'user_taught', 'x', 'explicit_capture', 't1', 'n1')"
                 )
             )
@@ -262,7 +262,7 @@ def upgrade() -> None:
         "memory_signals", sa.Column("origin", sa.String(), nullable=False, server_default="session_analysis")
     )
     op.add_column("memory_signals", sa.Column("turn_id", sa.String(), nullable=True))
-    op.add_column("memory_signals", sa.Column("tool_call_id", sa.String(), nullable=True))
+    op.add_column("memory_signals", sa.Column("capture_id", sa.String(), nullable=True))
     op.add_column("memory_signals", sa.Column("confirmed_by_user", sa.Boolean(), nullable=True))
     op.add_column("memory_signals", sa.Column("consumed_at", sa.DateTime(timezone=True), nullable=True))
     op.add_column("memory_signals", sa.Column("consumed_by_proposal_id", sa.String(), nullable=True))
@@ -279,7 +279,7 @@ def upgrade() -> None:
     op.create_index(
         "uq_memory_signals_capture",
         "memory_signals",
-        ["source", "thread_id", "turn_id", "tool_call_id"],
+        ["source", "thread_id", "turn_id", "capture_id"],
         unique=True,
         postgresql_where=sa.text("origin = 'explicit_capture'"),
     )
@@ -309,7 +309,7 @@ def downgrade() -> None:
         "consumed_by_proposal_id",
         "consumed_at",
         "confirmed_by_user",
-        "tool_call_id",
+        "capture_id",
         "turn_id",
         "origin",
     ):
@@ -325,7 +325,7 @@ In `src/models/memory_signals.py`, add these columns to `MemorySignal` (add `Boo
 ```python
     origin: Mapped[str] = mapped_column(String, nullable=False, server_default="session_analysis")
     turn_id: Mapped[str | None] = mapped_column(String, nullable=True)
-    tool_call_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    capture_id: Mapped[str | None] = mapped_column(String, nullable=True)
     confirmed_by_user: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
     consumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     consumed_by_proposal_id: Mapped[str | None] = mapped_column(String, nullable=True)
@@ -350,7 +350,7 @@ Replace the `UniqueConstraint(...)` in `__table_args__` with:
             "source",
             "thread_id",
             "turn_id",
-            "tool_call_id",
+            "capture_id",
             unique=True,
             postgresql_where=text("origin = 'explicit_capture'"),
         ),
@@ -398,7 +398,7 @@ git push
 **Interfaces:**
 - Consumes: Task A1's columns and constants.
 - Produces:
-  - `MemorySignalsPgRepository.record_direct(*, origin: str, source: str, thread_id: str, user_id: str | None, subject: str, statement: str, pii_findings: list[str], confirmed_by_user: bool | None, turn_id: str | None = None, tool_call_id: str | None = None, conversation_end: datetime | None = None) -> dict | None`. It returns the stored row, or `None` when the origin's unique key already holds one.
+  - `MemorySignalsPgRepository.record_direct(*, origin: str, source: str, thread_id: str, user_id: str | None, subject: str, statement: str, pii_findings: list[str], confirmed_by_user: bool | None, turn_id: str | None = None, capture_id: str | None = None, conversation_end: datetime | None = None) -> dict | None`. It returns the stored row, or `None` when the origin's unique key already holds one.
   - `MemorySignalsPgRepository.suggest_note(*, note_id: str, owner_user_id: str, content: str | None, subject: str, statement: str, pii_findings: list[str]) -> dict | None`. In one transaction it locks the `agent_memories` row (`status = 'pending'`, owned by `owner_user_id`), inserts the confirmed signal and sets the note to `suggested`. It returns the signal, or `None` when the note is not pending.
   - `MemorySignalsPgRepository.count_direct_since(*, origin: str, user_id: str, since: datetime) -> int`.
   - In `src/corporate_memory/explicit_capture.py`:
@@ -440,7 +440,7 @@ def test_suggest_note_writes_a_confirmed_signal_from_the_notes_provenance(repo, 
     _note(pg_engine_with_schema)
     signal = _suggest(repo)
     assert (signal["origin"], signal["source"], signal["thread_id"]) == ("explicit_capture", "chat", "s1")
-    assert (signal["turn_id"], signal["tool_call_id"], signal["user_id"]) == ("t1", "n1", "u1")
+    assert (signal["turn_id"], signal["capture_id"], signal["user_id"]) == ("t1", "n1", "u1")
     assert signal["confirmed_by_user"] is True
     assert (signal["prompt_version"], signal["signal_kind"]) == (0, "user_taught")
     with pg_engine_with_schema.connect() as conn:
@@ -483,7 +483,7 @@ def test_record_direct_is_idempotent_on_the_capture_key(repo):
         pii_findings=[],
         confirmed_by_user=False,
         turn_id="t1",
-        tool_call_id="c1",
+        capture_id="c1",
     )
     assert repo.record_direct(**kwargs)["confirmed_by_user"] is False
     assert repo.record_direct(**kwargs) is None
@@ -501,7 +501,7 @@ def test_count_direct_since_counts_one_users_recent_captures(repo):
             pii_findings=[],
             confirmed_by_user=False,
             turn_id="t1",
-            tool_call_id=call,
+            capture_id=call,
         )
     since = datetime.now(UTC) - timedelta(hours=1)
     assert repo.count_direct_since(origin="explicit_capture", user_id="u1", since=since) == 2
@@ -565,7 +565,7 @@ In `src/repositories/memory_signals_pg.py` (the module already imports `secrets`
 ```python
 EXPLICIT_SIGNAL_KIND = "user_taught"
 _CONFLICT_KEYS = {
-    ORIGIN_EXPLICIT_CAPTURE: (("source", "thread_id", "turn_id", "tool_call_id"), "origin = 'explicit_capture'"),
+    ORIGIN_EXPLICIT_CAPTURE: (("source", "thread_id", "turn_id", "capture_id"), "origin = 'explicit_capture'"),
 }
 ```
 
@@ -608,7 +608,7 @@ Add these methods to `MemorySignalsPgRepository`:
         pii_findings: list[str],
         confirmed_by_user: bool | None,
         turn_id: str | None = None,
-        tool_call_id: str | None = None,
+        capture_id: str | None = None,
         conversation_end: datetime | None = None,
     ) -> dict[str, Any] | None:
         values = self._direct_values(
@@ -621,7 +621,7 @@ Add these methods to `MemorySignalsPgRepository`:
             pii_findings=pii_findings,
             confirmed_by_user=confirmed_by_user,
             turn_id=turn_id,
-            tool_call_id=tool_call_id,
+            capture_id=capture_id,
             conversation_end=conversation_end,
         )
         with self._engine.begin() as conn:
@@ -659,7 +659,7 @@ Add these methods to `MemorySignalsPgRepository`:
                     pii_findings=pii_findings,
                     confirmed_by_user=True,
                     turn_id=note.source_turn_id,
-                    tool_call_id=note.id,
+                    capture_id=note.id,
                 ),
             )
             if signal is None:
@@ -841,7 +841,7 @@ def _capture(signals, call, *, statement="Our fiscal year starts in July.", user
         pii_findings=[],
         confirmed_by_user=confirmed,
         turn_id="t1",
-        tool_call_id=call,
+        capture_id=call,
     )
 
 
@@ -1402,7 +1402,7 @@ def test_the_rest_route_writes_an_unconfirmed_signal_for_the_organization(monkey
     assert out["status"] == "queued_for_review" and out["id"] == "msig_1"
     assert (captured["source"], captured["thread_id"], captured["user_id"]) == ("chat", "s1", "u1")
     assert captured["confirmed_by_user"] is False and captured["origin"] == "explicit_capture"
-    assert captured["tool_call_id"]
+    assert captured["capture_id"]
     assert queued == [1]
 
 
@@ -1435,7 +1435,7 @@ def test_the_organization_tool_call_never_takes_provenance_from_arguments():
     from app.chat.user_memory import remember_from_chat
 
     params = set(inspect.signature(remember_from_chat).parameters)
-    assert not params & {"session_id", "user_id", "thread_id", "turn_id", "tool_call_id"}
+    assert not params & {"session_id", "user_id", "thread_id", "turn_id", "capture_id"}
 ```
 
 For `_context_skill`, add a test asserting that with `organization_capture_available` patched to `True` the rendered skill contains `"scope": "organization"`, and with it patched to `False` it does not.
@@ -1477,7 +1477,7 @@ def _capture_unconfirmed(*, user_id, agent, session_id, content, cfg, refuse) ->
         pii_findings=prepared.pii_findings,
         confirmed_by_user=False,
         turn_id=turn.turn_id if attribute_turn else None,
-        tool_call_id=str(uuid4()),
+        capture_id=str(uuid4()),
     )
     enqueue_direct_improvement()
     _audit(
