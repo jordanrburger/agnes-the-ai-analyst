@@ -469,8 +469,6 @@ async def update_user(
         if updates.get("active") is False:
             _reconcile_requester_notices(user_id)
         if "active" in updates:
-            # A deactivated owner's declines item closes; reactivating brings
-            # back any decline they still have to act on.
             _sync_owned_agent_declines(user_id)
     return _to_response(repo.get_by_id(user_id), conn)
 

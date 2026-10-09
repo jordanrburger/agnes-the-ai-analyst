@@ -315,9 +315,6 @@ def require_agent_runtime_principal(
 
 
 def refuse_paused_agent(agent: dict | None) -> None:
-    """403 ``agent_owner_deactivated`` at a door that STARTS a run. Only
-    there: reading runs, acknowledging them and answering a waiting session
-    keep working, so nothing a recipient already has gets stuck."""
     from app.auth.run_identity import agent_owner_paused
 
     if agent_owner_paused(agent):

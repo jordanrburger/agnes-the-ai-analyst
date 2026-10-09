@@ -3409,6 +3409,36 @@ async def _compose_user_msg(
     return composed
 
 
+def _session_agent_paused(repo: Any, chat_id: str) -> bool:
+    from app.auth.run_identity import agent_owner_paused
+
+    session = repo.get_session(chat_id)
+    agent_id = getattr(session, "agent_id", None) if session is not None else None
+    if not agent_id:
+        return False
+    try:
+        return agent_owner_paused(agents_repo().get_by_id(str(agent_id)))
+    except Exception:
+        logger.warning("chat: could not check whether the agent of %s is paused", chat_id, exc_info=True)
+        return False
+
+
+async def _refuse_paused_agent_turn(ws: WebSocket, chat_id: str, client_msg_id: str | None) -> None:
+    kind = "agent_owner_deactivated"
+    err: dict[str, Any] = {
+        "type": "error",
+        "kind": kind,
+        "persisted": False,
+        "message": "This agent is paused: its owner's account is deactivated.",
+    }
+    nack: dict[str, Any] = {"type": "user_message_nack", "reason": kind}
+    if client_msg_id:
+        err["client_msg_id"] = client_msg_id
+        nack["client_msg_id"] = client_msg_id
+    await _send_answer_frame(ws, chat_id, err)
+    await _send_answer_frame(ws, chat_id, nack)
+
+
 async def _submit_with_selection(
     ws: WebSocket,
     mgr: Any,
@@ -3685,6 +3715,7 @@ async def ws_stream(ws: WebSocket, chat_id: str, ticket: str, last_seq: int = 0)
 
     await ws.accept()
     mgr: ChatManager = ws.app.state.chat_manager
+    agent_paused = await asyncio.to_thread(_session_agent_paused, ws.app.state.chat_repo, chat_id_v)
     # CRITICAL fix (2026-07-18): wrap ws in a GapReplayGate and seat the
     # GATE as the live sink (via attach() below) BEFORE computing the
     # gap-replay/full_refresh decision — see _flush_gap_replay's docstring
@@ -3716,6 +3747,9 @@ async def ws_stream(ws: WebSocket, chat_id: str, ticket: str, last_seq: int = 0)
                     # an older client — the manager treats that as today.
                     raw_cmid = frame.get("client_msg_id")
                     client_msg_id = raw_cmid[:128] if isinstance(raw_cmid, str) and raw_cmid else None
+                    if agent_paused:
+                        await _refuse_paused_agent_turn(ws, chat_id_v, client_msg_id)
+                        continue
                     # Ask Agnes (C3): a companion page's staged quote rides
                     # as `selection`; grounded server-side or the frame is
                     # refused (`_compose_user_msg`). The composer's

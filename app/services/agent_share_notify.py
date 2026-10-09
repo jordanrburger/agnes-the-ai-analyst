@@ -70,13 +70,6 @@ def owner_declines_event_key(agent_id: str) -> str:
 
 
 def sync_owner_declines(agent_id: str) -> None:
-    """Keep ONE Needs-you item per agent while its owner has declines to act on.
-
-    Mirrors what the Share dialog calls declined (``unseen_declines``): it
-    opens when an admin declines a group, its line updates when another group
-    is declined, and it resolves once the owner asks again or dismisses every
-    decline (or the agent is gone). An approval never lands here; that stays
-    an Update. Best-effort: never raises."""
     try:
         _sync_owner_declines(agent_id)
     except Exception:
@@ -108,8 +101,6 @@ def _sync_owner_declines(agent_id: str) -> None:
         body = row_body(f"Share with {len(names)} groups declined", ", ".join(sorted(names, key=str.lower)))
     title = _one_line(agent.get("name") or "your agent")
     if _open_notice_says(str(owner["id"]), agent_id, title, body):
-        # Nothing changed for the owner: no repeat toast, and an item they
-        # already read stays read.
         return
     publish_notification(
         str(owner["id"]),
@@ -127,8 +118,6 @@ def _sync_owner_declines(agent_id: str) -> None:
 
 
 def _open_notice_says(owner_id: str, agent_id: str, title: str, body: str) -> bool:
-    """True when the owner's open declines item already reads exactly this
-    (compared as stored: the inbox clips long text)."""
     from app.notifications import INBOX_BODY_MAX, INBOX_TITLE_MAX, clip_text
 
     title, body = clip_text(title, INBOX_TITLE_MAX) or "", clip_text(body, INBOX_BODY_MAX) or ""
@@ -157,8 +146,6 @@ def _agent_display_name(agent_id: str) -> tuple[str, bool]:
 
 
 def _inbox_decision(row: dict[str, Any]) -> None:
-    # A decline is not an Update: it lives in the owner's Needs you, one item
-    # per agent (`sync_owner_declines`), until they act on it.
     if row.get("resource_type") != "agent" or row.get("status") != "approved":
         return
     if row.get("decided_by") == row.get("requested_by"):

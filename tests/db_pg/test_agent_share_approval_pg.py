@@ -1140,7 +1140,6 @@ def test_a_decline_lands_in_the_owners_needs_you_once_per_agent_with_the_reason(
         json={"decision": "reject", "note": "Finance data stays with finance"},
         headers=_auth(admin_token),
     )
-    # Not an Update any more: one Needs-you item for the agent.
     assert _inbox("owner1", "agent_share_decision") == []
     [item] = _inbox("owner1", "agent_share_declined")
     assert needs_you(item)
@@ -1190,7 +1189,6 @@ def test_the_declines_item_counts_groups_and_clears_on_dismiss_or_asking_again(t
     assert item["body"] == "Share with 2 groups declined · c6-group, c6-other"
     assert needs_you(item)
 
-    # Dismissing one leaves the other.
     client.post(
         f"/api/sharing/agent/{agent_id}/declines/seen",
         json={"group_id": other["id"]},
@@ -1200,14 +1198,12 @@ def test_the_declines_item_counts_groups_and_clears_on_dismiss_or_asking_again(t
     assert item["body"].startswith("Share with c6-group declined · ")
     assert needs_you(item)
 
-    # Asking again supersedes the last one: nothing left to act on.
     client.put(
         f"/api/sharing/agent/{agent_id}", json={"group_ids": [env["group_id"]]}, headers=_auth(env["owner_token"])
     )
     [item] = _inbox("owner1", "agent_share_declined")
     assert not needs_you(item)
 
-    # A second decline reopens the same item rather than adding another.
     [req] = client.get("/api/admin/share-requests?status=pending", headers=_auth(admin_token)).json()["data"]
     client.patch(f"/api/admin/share-requests/{req['id']}", json={"decision": "reject"}, headers=_auth(admin_token))
     [item] = _inbox("owner1", "agent_share_declined")
@@ -1464,8 +1460,7 @@ def test_inventory_lists_every_pending_request_beyond_one_page(tmp_path, monkeyp
     assert {agent_id, other_id} == {r["id"] for r in inventory["rows"] if r["pending_shares"]}
 
 
-def test_an_owners_request_approved_on_the_access_page_is_still_the_owners_share(tmp_path, monkeypatch, pg_engine):
-    """The recipient's About must not credit the approving admin: the owner asked."""
+def test_an_approved_request_credits_the_owner_until_an_admin_regrants_later(tmp_path, monkeypatch, pg_engine):
     client, admin_token = _pg_client(tmp_path, monkeypatch, pg_engine)
     env = _make_owner_and_group()
     agent_id = _create_agent(client, env["owner_token"], name="Monthly close checker")
@@ -1480,3 +1475,20 @@ def test_an_owners_request_approved_on_the_access_page_is_still_the_owners_share
     row = client.get(f"/api/v1/agents/{agent_id}", headers=_auth(env["grantee_token"])).json()
     [via] = row["card"]["ownership"]["via_groups"]
     assert via["added_by"] is None
+
+    import sqlalchemy as sa
+
+    with pg_engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE share_requests SET decided_at = decided_at - interval '1 day' WHERE resource_id = :a"),
+            {"a": agent_id},
+        )
+    client.delete(f"/api/admin/grants/{granted.json()['id']}", headers=_auth(admin_token))
+    client.post(
+        "/api/admin/grants",
+        json={"group_id": env["group_id"], "resource_type": "agent", "resource_id": agent_id},
+        headers=_auth(admin_token),
+    )
+    row = client.get(f"/api/v1/agents/{agent_id}", headers=_auth(env["grantee_token"])).json()
+    [via] = row["card"]["ownership"]["via_groups"]
+    assert via["added_by"] is not None

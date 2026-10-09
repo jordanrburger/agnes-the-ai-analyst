@@ -7967,7 +7967,6 @@ class ChatManager:
 
         from app.auth.run_identity import agent_owner_paused
 
-        # After the privacy refusal, which explains the stricter rule first.
         if agent_owner_paused(target):
             write_audit(
                 user_email=caller_email,

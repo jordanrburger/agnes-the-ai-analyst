@@ -1220,8 +1220,6 @@ async def put_share_state(
     if result["queued_group_ids"]:
         response.status_code = 202
     if resource_type == "agent":
-        # Asking again for a declined group supersedes that decline, so the
-        # owner's "declined" Needs-you item updates or clears.
         from app.services.agent_share_notify import sync_owner_declines
 
         sync_owner_declines(resource_id)

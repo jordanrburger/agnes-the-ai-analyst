@@ -136,19 +136,12 @@
   .ag-card-side, .ag-card-attn, .ag-card-foot { position: relative; z-index: 1; pointer-events: none; }
   .ag-card-attn, .ag-card-side :is(a, button), .ag-card-foot :is(a, button), .ag-card-foot [data-tip] { pointer-events: auto; }
   .ag-card-role { font-size: 13px; color: var(--ds-text-secondary); line-height: 1.5; min-height: 39px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-  /* One fixed-height line: icon facts on the left (sharing first, then what
-     the agent holds), one real button on the right. Fixed so every card's
-     footer sits at the same height; the facts never wrap and give way before
-     the button does. */
   .ag-card-foot { display: flex; flex-wrap: nowrap; align-items: center; justify-content: space-between; gap: 8px; box-sizing: border-box; height: 44px; border-top: 1px solid var(--ds-border); padding-top: 11px; margin-top: auto; }
   .ag-card-foot > :last-child { flex: 0 0 auto; margin-left: auto; }
   .ag-facts { display: flex; flex-wrap: nowrap; align-items: center; gap: 12px; min-width: 0; overflow: hidden; padding: 4px 6px; margin: -4px -6px; }
   .ag-fact { display: inline-flex; align-items: center; gap: 4px; font-size: 12.5px; font-weight: 500; color: var(--ds-text-muted); font-variant-numeric: tabular-nums; white-space: nowrap; pointer-events: auto; }
   .ag-fact .ui-ico { width: 14px; height: 14px; color: var(--ds-text-muted); flex: 0 0 auto; }
   .ag-share-slot { display: inline-flex; align-items: center; gap: 4px; }
-  /* Same type, colour and rhythm as the facts beside it: one row of equal
-     slots. The hover box bleeds 6px each side (padding cancelled by the
-     negative margin), so it never shifts the gaps. */
   .ag-share-status { display: inline-flex; align-items: center; gap: 12px; flex: 0 0 auto; border: 0; background: none; padding: 4px 6px; margin: -4px -6px; border-radius: 6px; font: inherit; font-size: 12.5px; font-weight: 500; line-height: 1.2; white-space: nowrap; color: var(--ds-text-muted); font-variant-numeric: tabular-nums; cursor: pointer; pointer-events: auto; }
   .ag-share-status .ui-ico { width: 14px; height: 14px; flex: 0 0 auto; }
   .ag-share-status:hover, .ag-share-status:focus-visible { background: var(--ds-surface-sunken); }
@@ -772,12 +765,6 @@
     };
   }
   function agentCounts(a) {
-    /* What the agent holds — knowledge, tools, schedules, and planned
-       surfaces — each an icon and a number, in the icon the builder section
-       of the same name wears, so a slot is learnable in a single visit. A
-       slot shows only when it is non-zero: a row of "0 0 0" on most cards
-       said nothing and buried the one that did. The slot's name is in the
-       tooltip and for a screen reader. */
     var c = cardOf(a).counts;
     function slot(n, key, one, many) {
       if (!n) return '';
@@ -953,15 +940,6 @@
       return '<span class="ag-share-chip ag-share-chip--' + c.tone + '">' + esc(c.label) + '</span>';
     }).join('');
   }
-  /* The sharing slots, first among the card's icon facts: shared, waiting
-     and declined, each an icon and a count of groups, each only when there
-     are any. Waiting and declined ride NEXT to who already has it, never
-     instead of it: an agent shared with Finance and declined for Legal must
-     not read as unshared. Each state has its own glyph as well as its own
-     colour, so it reads without colour; the tooltip and `aria-label` name the
-     groups per state. One button: it opens the Share dialog. "Only you" is
-     the default and shows nothing, like the rest of the card; Share… stays in
-     the row menu. */
   function sharingStatusHtml(a) {
     if (cardOf(a).ownership.kind !== 'mine') return '';
     var s = sharingSummary(a);
@@ -3923,10 +3901,6 @@
     return '<div class="ag-pane ag-abt-pv"><div class="ag-tabs" hidden></div>' + parts.above + parts.composer + '</div>';
   }
 
-  /* Who put it in front of you. A group an admin added by hand is credited
-     to the admin, never to the owner, who may not know it happened. The
-     owner's own shares win when there are both, since that is the reason the
-     reader most likely has it. */
   function aboutViaLineHtml(a) {
     var o = cardOf(a).ownership || {};
     var ol = ownerLabel(a) || 'a colleague';

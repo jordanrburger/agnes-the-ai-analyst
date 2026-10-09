@@ -169,6 +169,10 @@ def admit_call(
         raise _refuse(user, agent, channel, "voice_not_configured", str(exc)) from exc
     if not caller_may_run_agent(user, agent):
         raise _refuse(user, agent, channel, "agent_not_accessible")
+    from app.auth.run_identity import agent_owner_paused
+
+    if agent_owner_paused(agent):
+        raise _refuse(user, agent, channel, "agent_owner_deactivated")
     settings = agent_voice_settings_repo().get(str(agent["id"]))
     if not settings.get("enabled"):
         raise _refuse(user, agent, channel, "agent_voice_disabled")
