@@ -53,6 +53,7 @@ import { Route as AppsDetailSlugRouteImport } from './routes/apps/detail.$slug'
 import { Route as CatalogPSlugRouteImport } from './routes/catalog/p/$slug'
 import { Route as CatalogRSlugRouteImport } from './routes/catalog/r/$slug'
 import { Route as CatalogTTable_idRouteImport } from './routes/catalog/t/$table_id'
+import { Route as CliAuthStartRouteImport } from './routes/cli/auth/start'
 import { Route as MarketplaceGuideCuratedRouteImport } from './routes/marketplace/guide/curated'
 import { Route as MarketplaceGuideFleaRouteImport } from './routes/marketplace/guide/flea'
 import { Route as SemanticLayerSlugSplatRouteImport } from './routes/semantic-layer/$slug/$'
@@ -290,6 +291,11 @@ const CatalogTTable_idRoute = CatalogTTable_idRouteImport.update({
   path: '/catalog/t/$table_id',
   getParentRoute: () => rootRouteImport,
 } as any)
+const CliAuthStartRoute = CliAuthStartRouteImport.update({
+  id: '/cli/auth/start',
+  path: '/cli/auth/start',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const MarketplaceGuideCuratedRoute = MarketplaceGuideCuratedRouteImport.update({
   id: '/marketplace/guide/curated',
   path: '/marketplace/guide/curated',
@@ -409,6 +415,7 @@ export interface FileRoutesByFullPath {
   '/catalog/p/$slug': typeof CatalogPSlugRoute
   '/catalog/r/$slug': typeof CatalogRSlugRoute
   '/catalog/t/$table_id': typeof CatalogTTable_idRoute
+  '/cli/auth/start': typeof CliAuthStartRoute
   '/marketplace/guide/curated': typeof MarketplaceGuideCuratedRoute
   '/marketplace/guide/flea': typeof MarketplaceGuideFleaRoute
   '/semantic-layer/$slug/$': typeof SemanticLayerSlugSplatRoute
@@ -469,6 +476,7 @@ export interface FileRoutesByTo {
   '/catalog/p/$slug': typeof CatalogPSlugRoute
   '/catalog/r/$slug': typeof CatalogRSlugRoute
   '/catalog/t/$table_id': typeof CatalogTTable_idRoute
+  '/cli/auth/start': typeof CliAuthStartRoute
   '/marketplace/guide/curated': typeof MarketplaceGuideCuratedRoute
   '/marketplace/guide/flea': typeof MarketplaceGuideFleaRoute
   '/semantic-layer/$slug/$': typeof SemanticLayerSlugSplatRoute
@@ -530,6 +538,7 @@ export interface FileRoutesById {
   '/catalog/p/$slug': typeof CatalogPSlugRoute
   '/catalog/r/$slug': typeof CatalogRSlugRoute
   '/catalog/t/$table_id': typeof CatalogTTable_idRoute
+  '/cli/auth/start': typeof CliAuthStartRoute
   '/marketplace/guide/curated': typeof MarketplaceGuideCuratedRoute
   '/marketplace/guide/flea': typeof MarketplaceGuideFleaRoute
   '/semantic-layer/$slug/$': typeof SemanticLayerSlugSplatRoute
@@ -592,6 +601,7 @@ export interface FileRouteTypes {
     | '/catalog/p/$slug'
     | '/catalog/r/$slug'
     | '/catalog/t/$table_id'
+    | '/cli/auth/start'
     | '/marketplace/guide/curated'
     | '/marketplace/guide/flea'
     | '/semantic-layer/$slug/$'
@@ -652,6 +662,7 @@ export interface FileRouteTypes {
     | '/catalog/p/$slug'
     | '/catalog/r/$slug'
     | '/catalog/t/$table_id'
+    | '/cli/auth/start'
     | '/marketplace/guide/curated'
     | '/marketplace/guide/flea'
     | '/semantic-layer/$slug/$'
@@ -712,6 +723,7 @@ export interface FileRouteTypes {
     | '/catalog/p/$slug'
     | '/catalog/r/$slug'
     | '/catalog/t/$table_id'
+    | '/cli/auth/start'
     | '/marketplace/guide/curated'
     | '/marketplace/guide/flea'
     | '/semantic-layer/$slug/$'
@@ -773,6 +785,7 @@ export interface RootRouteChildren {
   CatalogPSlugRoute: typeof CatalogPSlugRoute
   CatalogRSlugRoute: typeof CatalogRSlugRoute
   CatalogTTable_idRoute: typeof CatalogTTable_idRoute
+  CliAuthStartRoute: typeof CliAuthStartRoute
   MarketplaceGuideCuratedRoute: typeof MarketplaceGuideCuratedRoute
   MarketplaceGuideFleaRoute: typeof MarketplaceGuideFleaRoute
   SemanticLayerSlugSplatRoute: typeof SemanticLayerSlugSplatRoute
@@ -1102,6 +1115,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof CatalogTTable_idRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/cli/auth/start': {
+      id: '/cli/auth/start'
+      path: '/cli/auth/start'
+      fullPath: '/cli/auth/start'
+      preLoaderRoute: typeof CliAuthStartRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/marketplace/guide/curated': {
       id: '/marketplace/guide/curated'
       path: '/marketplace/guide/curated'
@@ -1245,6 +1265,7 @@ const rootRouteChildren: RootRouteChildren = {
   CatalogPSlugRoute: CatalogPSlugRoute,
   CatalogRSlugRoute: CatalogRSlugRoute,
   CatalogTTable_idRoute: CatalogTTable_idRoute,
+  CliAuthStartRoute: CliAuthStartRoute,
   MarketplaceGuideCuratedRoute: MarketplaceGuideCuratedRoute,
   MarketplaceGuideFleaRoute: MarketplaceGuideFleaRoute,
   SemanticLayerSlugSplatRoute: SemanticLayerSlugSplatRoute,
