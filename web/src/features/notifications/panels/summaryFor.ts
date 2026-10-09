@@ -16,6 +16,7 @@ type SummaryItem = Pick<NotificationItem, 'kind' | 'title' | 'body' | 'url'>
 
 const ACTION_LABELS: Record<string, string> = {
   agent_share_decision: 'Open agent',
+  agent_share_declined: 'Change sharing',
   agent_share_changed: 'Open agent',
   artifact_watch: 'Open the chat',
   store_submission: 'Open the store',
