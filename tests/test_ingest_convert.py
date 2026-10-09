@@ -1391,3 +1391,81 @@ def test_xlsx_is_not_held_to_the_markup_limit(tmp_path, monkeypatch):
     monkeypatch.setattr(convert, "_OOXML_MAX_MARKUP_BYTES", 1000)
     sheet = _ooxml_with(tmp_path / "wide.xlsx", {"xl/worksheets/sheet1.xml": b"<c/>" * 5000})
     convert._refuse_oversized_ooxml(sheet, "wide.xlsx", ".xlsx")
+
+
+def _set_extraction_limits(monkeypatch, **limits):
+    import app.instance_config as instance_config
+
+    real = instance_config.get_value
+    monkeypatch.setattr(
+        instance_config,
+        "get_value",
+        lambda *keys, default=None: (
+            limits[keys[-1]] if keys[0] == "extraction" and keys[-1] in limits else real(*keys, default=default)
+        ),
+    )
+
+
+def test_a_media_part_counts_against_the_total_uncompressed_limit(tmp_path, monkeypatch):
+    import src.ingest.convert as convert
+
+    _set_extraction_limits(monkeypatch, ooxml_max_uncompressed_mb=1)
+    bomb = _ooxml_with(tmp_path / "pictures.docx", {"word/media/image1.png": b"\0" * (3 * 1024 * 1024)})
+    with pytest.raises(ConversionError, match="in total"):
+        convert._refuse_oversized_ooxml(bomb, "pictures.docx", ".docx")
+
+
+@pytest.mark.parametrize("value", [-1, -500, "lots"])
+def test_a_negative_or_non_numeric_ooxml_limit_means_the_default(monkeypatch, value):
+    import src.ingest.convert as convert
+
+    _set_extraction_limits(monkeypatch, ooxml_max_uncompressed_mb=value)
+    assert convert._ooxml_limit("ooxml_max_uncompressed_mb", 512) == 512
+
+
+def test_zero_still_disables_an_ooxml_limit(monkeypatch):
+    import src.ingest.convert as convert
+
+    _set_extraction_limits(monkeypatch, ooxml_max_uncompressed_mb=0)
+    assert convert._ooxml_limit("ooxml_max_uncompressed_mb", 512) == 0
+
+
+def test_a_highly_repetitive_document_is_not_refused(tmp_path):
+    import src.ingest.convert as convert
+
+    paragraphs = b"<w:p><w:r><w:t>Quarterly figures</w:t></w:r></w:p>" * 40_000
+    assert len(paragraphs) > 1_900_000
+    document = _ooxml_with(tmp_path / "repetitive.docx", {"word/document.xml": paragraphs})
+    assert convert.oversized_ooxml_reason(document) is None
+    convert._refuse_oversized_ooxml(document, "repetitive.docx", ".docx")
+
+
+def test_a_flat_colour_picture_is_not_refused(tmp_path):
+    import src.ingest.convert as convert
+
+    deck = _ooxml_with(tmp_path / "flat.pptx", {"ppt/embeddings/blank.tiff": b"\0" * (4 * 1024 * 1024)})
+    assert convert.oversized_ooxml_reason(deck) is None
+
+
+def test_a_binary_part_counts_against_the_total(tmp_path, monkeypatch):
+    import src.ingest.convert as convert
+
+    _set_extraction_limits(monkeypatch, ooxml_max_uncompressed_mb=2)
+    document = _ooxml_with(tmp_path / "flat.docx", {"word/media/image1.bmp": b"\xff" * (4 * 1024 * 1024)})
+    assert "in total" in (convert.oversized_ooxml_reason(document) or "")
+
+
+@pytest.mark.parametrize("suffix", [".docm", ".dotx", ".pptm", ".potx", ".ppsx", ".xlsm", ".xlsb", ".xltx"])
+def test_the_guard_covers_the_whole_ooxml_family(tmp_path, monkeypatch, suffix):
+    _set_extraction_limits(monkeypatch, ooxml_max_uncompressed_mb=1)
+    bomb = _ooxml_with(tmp_path / f"bomb{suffix}", {"x/media/a.bin": b"\0" * (3 * 1024 * 1024)})
+    with pytest.raises(ConversionError, match="in total"):
+        convert_to_markdown(bomb, bomb.name)
+
+
+def test_a_non_zip_xlsm_still_reaches_the_libreoffice_route(tmp_path, monkeypatch):
+    from src.ingest.convert import oversized_ooxml_reason
+
+    fake = tmp_path / "book.xlsm"
+    fake.write_bytes(b"not a zip")
+    assert oversized_ooxml_reason(fake) is None

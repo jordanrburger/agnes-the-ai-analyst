@@ -123,10 +123,10 @@
 }
 .obs-table { width: 100%; border-collapse: collapse; font-size: 13px; }
 .obs-table thead th {
-  text-align: left; padding: 10px 12px; background: var(--obs-soft);
+  text-align: left; padding: 10px 12px; background: var(--ds-surface);
   border-bottom: 1px solid var(--obs-border);
-  font-weight: 600; color: var(--obs-muted); font-size: 11px;
-  text-transform: uppercase; letter-spacing: 0.4px; white-space: nowrap;
+  font-weight: 500; color: var(--obs-muted); font-size: 12px; line-height: 16px;
+  white-space: nowrap;
 }
 .obs-table thead th button {
   background: none; border: 0; padding: 0; font: inherit; color: inherit; cursor: pointer;

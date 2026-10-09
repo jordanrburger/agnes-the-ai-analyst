@@ -277,6 +277,10 @@ Runs a table's stored access policy — or a **candidate** policy, checked befor
 ever saved — as a chosen persona, and reports what that persona would see. A policy is
 attached/replaced/cleared via `PUT /api/admin/registry/{table_id}` (`access_policy_sql`
 + mandatory `access_policy_note`, `policy_mapping`); this endpoint never writes anything.
+Setting or changing a policy returns `data_app_share_warnings` (slug, `kind`, group ids, package ids) plus a
+`hint` when a shared hosted data app in `owner` data identity (`kind: "hosted"`), or a shared linked app
+(`kind: "linked"`, which Agnes does not run, so its data identity is not Agnes's to switch), declares a package containing the table;
+each one is audited as `data_app.broad_share_risk_on_policy`. Nothing is changed automatically.
 Every call is recorded to the audit log (`access_policy.preview`) — it shows one admin
 another person's data slice.
 
@@ -6591,7 +6595,7 @@ metered server-side.
   (hybrid lexical+vector), corporate-memory knowledge items (fulltext),
   table catalog cards, business metrics and the glossary; typed results
   (`chunk | knowledge | table | metric | glossary | plugin`) with
-  citations, RBAC fail-closed per source (the glossary is public, no RBAC).
+  citations, RBAC fail-closed per source (an agent or session sees only glossary terms of semantic models it can read).
   With `corporate_memory_v2.enabled` on (Postgres), `knowledge` hits are memory items and
   carry `revision`.
   Params: `q` (required), `k` (1–50,

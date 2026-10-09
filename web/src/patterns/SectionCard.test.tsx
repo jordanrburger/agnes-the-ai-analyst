@@ -45,3 +45,27 @@ describe('SectionCard', () => {
     expect(screen.getByText('Body')).toBeInTheDocument()
   })
 })
+
+describe('SectionCard without a divider', () => {
+  it('marks the card so its header drops the band', () => {
+    render(
+      <SectionCard id="about" title="About" divider={false}>
+        <p>Body</p>
+      </SectionCard>,
+    )
+    expect(document.getElementById('about')).toHaveAttribute('data-divider', 'false')
+  })
+
+  it('keeps the collapsible state on the wrapper the closed-header padding keys off', () => {
+    render(
+      <SectionCard id="adv" title="Advanced" collapsible="closed" divider={false}>
+        <p>Body</p>
+      </SectionCard>,
+    )
+    const card = document.getElementById('adv') as HTMLElement
+    expect(card.querySelector('.pattern-section__collapsible')).toHaveAttribute(
+      'data-state',
+      'closed',
+    )
+  })
+})

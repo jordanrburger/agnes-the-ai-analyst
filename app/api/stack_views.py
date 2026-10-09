@@ -21,6 +21,7 @@ import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 
+from app.api.table_docs import TableGotcha, normalize_gotchas, normalize_platforms
 from app.auth.access import _allowed_ids_for_user, can_access, is_unrestricted_admin, is_user_admin
 from app.auth.dependencies import _get_db, get_current_user
 from app.instance_config import get_stack_auto_membership
@@ -202,11 +203,12 @@ class DataPackageDetailTable(BaseModel):
     source_type: str | None = None
     last_sync: str | None = None
     size_bytes: int = 0
+    rows: int | None = None
     grain: str | None = None
     platforms: list[str] = []
     partition_col: str | None = None
     history: str | None = None
-    gotchas: list[dict] = []
+    gotchas: list[TableGotcha] = []
     sample_questions: list[str] = []
 
 
@@ -255,11 +257,12 @@ def _package_detail(pkg: dict, user: dict, conn) -> DataPackageDetail:
                 "source_type": full.get("source_type"),
                 "last_sync": last_sync.isoformat() if hasattr(last_sync, "isoformat") else last_sync,
                 "size_bytes": size,
+                "rows": st.get("rows"),
                 "grain": full.get("grain"),
-                "platforms": full.get("platforms") or [],
+                "platforms": normalize_platforms(full.get("platforms")),
                 "partition_col": full.get("partition_col"),
                 "history": full.get("history"),
-                "gotchas": full.get("gotchas") or [],
+                "gotchas": normalize_gotchas(full.get("gotchas")),
                 "sample_questions": full.get("sample_questions") or [],
             }
         )

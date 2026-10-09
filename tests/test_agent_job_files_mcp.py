@@ -160,6 +160,27 @@ def test_list_files_non_owner_gets_404(env):
     assert excinfo.value.response.status_code == 404
 
 
+def test_job_file_routes_refuse_an_owner_who_lost_chat_access(env):
+    from src.db import SYSTEM_EVERYONE_GROUP
+    from src.repositories import user_group_members_repo, user_groups_repo
+
+    job_id = _enqueue_and_complete_job(env)
+    _seed_harvested("s1", env["agent_id"])
+    everyone = user_groups_repo().get_by_name(SYSTEM_EVERYONE_GROUP)
+    user_group_members_repo().remove_member("owner1", everyone["id"])
+
+    listing = env["client"].get(f"/api/v1/jobs/{job_id}/files", headers=_auth(env["owner_token"]))
+    download = env["client"].get(
+        f"/api/v1/jobs/{job_id}/files/download",
+        params={"path": "outputs/report.csv"},
+        headers=_auth(env["owner_token"]),
+    )
+
+    for response in (listing, download):
+        assert response.status_code == 403
+        assert response.json()["detail"]["code"] == "chat_access_denied"
+
+
 def test_download_small_file_returns_inline_base64(env, monkeypatch):
     job_id = _enqueue_and_complete_job(env)
     store = FakeObjectStore()

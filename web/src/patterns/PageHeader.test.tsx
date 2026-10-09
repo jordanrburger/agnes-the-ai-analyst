@@ -1,4 +1,5 @@
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 import { hueFor } from './LogoOrMonogram'
 import { PageHeader } from './PageHeader'
@@ -108,5 +109,92 @@ describe('PageHeader media and badges', () => {
     expect(back.compareDocumentPosition(heading) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(back.closest('.page-header__identity')).toBeNull()
     expect(heading.closest('.page-header__identity')).not.toBeNull()
+  })
+})
+
+describe('PageHeader kind tile and facts', () => {
+  it('lays out a kind tile, the text and the actions on one row, with the facts below', () => {
+    const { container } = render(
+      <PageHeader
+        title="Sales orders"
+        kind="data"
+        facts={[
+          { label: 'Tables', value: '4' },
+          { label: 'Owner', value: 'Jane Doe', hint: 'Revenue Operations' },
+        ]}
+      />,
+    )
+    const head = container.querySelector('.page-header--entity .page-header__head') as HTMLElement
+    expect(head.querySelector('[data-kind-tile="data"]')).not.toBeNull()
+    expect(screen.getByLabelText('At a glance')).toHaveTextContent('Tables4')
+    expect(screen.getByText('Jane Doe')).toHaveAttribute('tabindex', '0')
+  })
+
+  it('keeps media beside the title when both media and kind are given', () => {
+    const { container } = render(
+      <PageHeader title="Revenue" kind="data" media={{ name: 'Revenue', src: '/cover.png' }} />,
+    )
+    expect(container.querySelector('.page-header--entity')).toBeNull()
+    expect(container.querySelector('[data-kind-tile]')).toBeNull()
+  })
+})
+
+describe('PageHeader action slots and status', () => {
+  it('orders the slots secondary, primary, then the menu, after the subtitle', () => {
+    const { container } = render(
+      <PageHeader
+        eyebrow="Data package"
+        title="CRM"
+        kind="data"
+        subtitle="Accounts and pipeline."
+        primaryAction={<button type="button">Download locally</button>}
+        secondaryAction={<button type="button">Ask Agnes</button>}
+        menu={[{ label: 'Manage in Admin', href: '/admin/x' }]}
+      />,
+    )
+    const actions = container.querySelector('.page-header__actions') as HTMLElement
+    expect(
+      within(actions)
+        .getAllByRole('button')
+        .map((b) => b.textContent || b.getAttribute('aria-label')),
+    ).toEqual(['Ask Agnes', 'Download locally', 'More actions for CRM'])
+    const head = container.querySelector('.page-header__head') as HTMLElement
+    const order = [...head.children].map((el) => el.className)
+    expect(order.indexOf('page-header__subtitle')).toBeLessThan(
+      order.indexOf('page-header__actions'),
+    )
+  })
+
+  it('keeps destructive menu items last', async () => {
+    render(
+      <PageHeader
+        title="Dana Novak"
+        menu={[
+          { label: 'Delete person', onSelect: () => {}, danger: true },
+          { label: 'Reset password', onSelect: () => {} },
+        ]}
+      />,
+    )
+    await userEvent.click(screen.getByRole('button', { name: 'More actions for Dana Novak' }))
+    const items = await screen.findAllByRole('menuitem')
+    expect(items.map((i) => i.textContent)).toEqual(['Reset password', 'Delete person'])
+  })
+
+  it('renders one status badge beside the title, with its hint on focus', () => {
+    const { container } = render(
+      <PageHeader
+        title="CRM"
+        kind="data"
+        status={{ label: 'Not downloaded', hint: 'Download it to query locally.' }}
+      />,
+    )
+    const badges = container.querySelector('.page-header__badges') as HTMLElement
+    expect(badges).toHaveTextContent('Not downloaded')
+    expect(badges.querySelector('.page-header__status')).toHaveAttribute('tabindex', '0')
+  })
+
+  it('renders no actions row when no slot is given', () => {
+    const { container } = render(<PageHeader title="CRM" kind="data" />)
+    expect(container.querySelector('.page-header__actions')).toBeNull()
   })
 })

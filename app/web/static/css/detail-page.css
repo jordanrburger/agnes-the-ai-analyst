@@ -1493,10 +1493,9 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
     background: none;
     border-bottom: 1px solid var(--ds-border);
     color: var(--ds-text-muted);
-    font-size: 11px;
-    font-weight: 700;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
+    font-size: 12px;
+    line-height: 16px;
+    font-weight: 500;
 }
 
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-cols .ds-table td,

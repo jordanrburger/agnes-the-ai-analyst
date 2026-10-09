@@ -967,7 +967,7 @@
   }
 
   /* Column headers: a label for the column, not a heading in the list. */
-  .library-page .lib-table thead th { font-size: 10.5px; letter-spacing: .07em; color: var(--ds-text-muted); }
+  .library-page .lib-table thead th { font-size: 12px; color: var(--ds-text-muted); }
 
   /* The list follows the tabs directly. The shell puts 14px on `.idx-band` and
      28px more on its inner box — sized for a page whose header ends in prose
@@ -3261,6 +3261,7 @@
 <script src="{{ static_url('js/components/ds_dropdown.js') }}" defer></script>
 <script src="{{ static_url('js/filter_toolbar.js') }}"></script>
 <script src="{{ static_url('js/components/share_dialog.js') }}"></script>
+{{ spa_island_tags('src/islands/share-dialog/main.tsx') }}
 <script>
 (function () {
   'use strict';

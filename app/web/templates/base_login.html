@@ -34,6 +34,7 @@
     {% for s in custom_scripts | default([]) if s.placement == 'head_end' %}
     {{ s.html | safe }}
     {% endfor %}
+    {% block head_extra %}{% endblock %}
 </head>
 <body>
     {% with messages = get_flashed_messages(with_categories=true) %}
@@ -57,7 +58,7 @@
       plain external link. Guarded off `/privacy` itself (which also extends
       this base) so the page never links a popup of itself over itself.
     #}
-    {% if request.url.path != '/privacy' %}
+    {% if request.url.path not in ('/privacy', '/_legacy/privacy') %}
     <div class="pre-auth-privacy-link">
       {% if config.PRIVACY_POLICY_URL %}
       <a href="{{ config.PRIVACY_POLICY_URL }}" target="_blank" rel="noopener">Privacy</a>

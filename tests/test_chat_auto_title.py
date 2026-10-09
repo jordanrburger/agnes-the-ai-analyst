@@ -285,7 +285,7 @@ def test_the_title_call_is_recorded_against_the_session_it_titles(monkeypatch):
         ("***", None),
         (
             "[Attached file: uploads/deck-1.pptx — read it from your working directory before answering.]",
-            None,
+            "deck-1.pptx",
         ),
         (
             "[Attached image: uploads/a.png — open it with the Read tool before answering.]\n"

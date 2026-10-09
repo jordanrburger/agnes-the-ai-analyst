@@ -296,6 +296,21 @@ class TestMessageLimits:
         with pytest.raises(ValidationError):
             BuilderTurnRequest(message="m" * (builder_core.MAX_MESSAGE_CHARS + 1))
 
-    def test_a_replayed_turn_is_still_clipped_to_the_history_limit(self):
-        clipped = BuilderMessage(role="user", text="h" * 9000).text
-        assert len(clipped) == builder_core.MAX_HISTORY_MESSAGE_CHARS == 4000
+    def test_a_replayed_turn_keeps_a_long_message_whole_up_to_the_message_limit(self):
+        long_text = "h" * builder_core.MAX_MESSAGE_CHARS
+        assert BuilderMessage(role="user", text=long_text).text == long_text
+        clipped = BuilderMessage(role="user", text="h" * (builder_core.MAX_MESSAGE_CHARS + 1)).text
+        assert len(clipped) == builder_core.MAX_MESSAGE_CHARS
+
+    def test_a_long_first_message_reaches_the_prompt_whole(self):
+        first = "f" * 15000
+        history = [BuilderMessage(role="user", text=first), BuilderMessage(role="assistant", text="ok")]
+        assert f"Author: {first}" in builder_core.history_prompt_section(history)
+
+    def test_the_replayed_history_has_a_total_budget_that_drops_the_oldest_turns(self):
+        turns = [BuilderMessage(role="user", text=f"{i}" * 20000) for i in range(1, 9)]
+        lines = builder_core.history_prompt_section(turns)
+        replayed = [line for line in lines if line.startswith("Author: ")]
+        assert sum(len(line) - len("Author: ") for line in replayed) <= builder_core.MAX_HISTORY_TOTAL_CHARS
+        assert replayed[-1] == f"Author: {'8' * 20000}"
+        assert not any(line.startswith("Author: 1") for line in replayed)

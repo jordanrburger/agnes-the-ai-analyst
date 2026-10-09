@@ -39,7 +39,7 @@ Record these numbers. They go into the PR description as the "before" column.
 
 1. **Tests**: `pytest <area test files> --collect-only -q | tail -1`.
 2. **CPU seconds**: the sum of the area's `.test_durations` entries.
-3. **Features with a test**: which of the area's features (routes, CLI commands, pages, connectors, job kinds) at least one test exercises.
+3. **Features with a test**: which of the area's features (routes, CLI commands, pages, connectors, job kinds) at least one test exercises: `python3 scripts/dev/feature_coverage.py --feature <area path>`, and `--uncovered` for the gaps.
 4. **Mutation score**, as an overview, never a target: `python3 scripts/dev/mutation_probe.py --paths <area product files> --tests <area test files> --max-mutants 80 --json /tmp/area-before.json`.
 
 ## 3. Map tests to use cases

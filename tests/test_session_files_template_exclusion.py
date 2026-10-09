@@ -219,7 +219,7 @@ def test_the_engine_walk_falls_back_when_the_template_cannot_be_resolved(monkeyp
         raise RuntimeError("no template")
 
     monkeypatch.setattr(kai, "_workspace_template_root", _boom)
-    assert kef._template_entries_for() == frozenset(WORKSPACE_LINK_ENTRIES) | frozenset({kef.SEMANTIC_TOPLEVEL})
+    assert kef._template_entries_for() == frozenset(WORKSPACE_LINK_ENTRIES) | kef._SYNTHESIZED_TOPLEVEL
 
 
 def test_the_host_walk_lists_a_turn_made_tree_that_shares_a_template_name(tmp_path, monkeypatch):

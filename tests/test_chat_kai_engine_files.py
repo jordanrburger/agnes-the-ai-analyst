@@ -729,3 +729,41 @@ async def test_a_child_directory_400_is_not_swallowed() -> None:
             max_files=100,
             transport=httpx.MockTransport(handler),
         )
+
+
+@pytest.mark.anyio
+async def test_an_outputs_subfolder_is_never_walked_or_counted_as_truncation() -> None:
+    from app.chat.kai_engine_files import fetch_engine_listing
+
+    requested: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.params.get("path") or ""
+        requested.append(path)
+        if path == "":
+            return httpx.Response(200, json={"entries": [{"name": "outputs", "type": "dir", "path": "outputs"}]})
+        if path == "outputs":
+            return httpx.Response(
+                200,
+                json={
+                    "entries": [
+                        {"name": "summary.docx", "type": "file", "path": "outputs/summary.docx", "size": 4},
+                        {"name": "site", "type": "dir", "path": "outputs/site"},
+                    ]
+                },
+            )
+        return httpx.Response(500)
+
+    listing = await fetch_engine_listing(
+        base_url="http://engine",
+        chat_id="11111111-1111-1111-1111-111111111111",
+        token="jwt",
+        max_files=100,
+        transport=httpx.MockTransport(handler),
+    )
+
+    assert listing is not None
+    files, truncated = listing
+    assert [f["path"] for f in files] == ["outputs/summary.docx"]
+    assert truncated is False
+    assert "outputs/site" not in requested

@@ -6,6 +6,7 @@ import { PaneHostContext } from './PaneHost'
 const meta = {
   title: 'Patterns/PageHeader',
   component: PageHeader,
+  parameters: { sheet: true },
   args: {
     eyebrow: 'Admin',
     title: 'Data packages',
@@ -113,4 +114,32 @@ export const HostedInAPane: Story = {
       </PaneHostContext.Provider>
     ),
   ],
+}
+
+export const KindTileAndFacts: Story = {
+  args: {
+    eyebrow: 'Data package',
+    title: 'Sales orders',
+    subtitle: 'Orders, line items and refunds for the sales team.',
+    back: { href: '#', label: 'All data packages' },
+    kind: 'data',
+    facts: [
+      { label: 'Tables', value: '4' },
+      { label: 'Size', value: '312.4 MB' },
+      { label: 'Updated', value: 'Today', hint: 'Sep 20, 2026' },
+      { label: 'Owner', value: 'Jane Doe', hint: 'Revenue Operations' },
+    ],
+    status: { label: 'Not downloaded', hint: 'Download it to query it on your laptop.' },
+    secondaryAction: <Button variant="outline">Ask Agnes</Button>,
+    primaryAction: <Button>Download locally</Button>,
+    menu: [
+      { label: 'Manage in Admin', href: '#manage' },
+      { label: 'Delete package', onSelect: () => {}, danger: true },
+    ],
+  },
+}
+
+export const KindTileAndFactsOnPhone: Story = {
+  args: KindTileAndFacts.args,
+  decorators: LongUnbrokenTitleOnPhone.decorators,
 }

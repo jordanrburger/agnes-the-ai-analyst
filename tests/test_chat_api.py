@@ -2485,6 +2485,46 @@ def test_files_by_turn_drops_helper_scripts_beside_a_deliverable(monkeypatch):
     assert [f["name"] for f in by_turn["t2"]] == ["scrape.py"]
 
 
+def test_files_by_turn_gives_a_resaved_name_to_its_newest_turn_only(monkeypatch):
+    from types import SimpleNamespace
+
+    import app.api.chat as chat_api
+
+    rows = [
+        {"filename": "report.docx", "size_bytes": 10, "turn_id": "t1"},
+        {"filename": "chart.png", "size_bytes": 7, "turn_id": "t1"},
+        {"filename": "report.docx", "size_bytes": 20, "turn_id": "t3"},
+    ]
+    monkeypatch.setattr(
+        "app.api.chat_session_files.agent_artifacts_repo",
+        lambda: SimpleNamespace(list_for_session=lambda chat_id: rows),
+    )
+
+    by_turn = chat_api._files_by_turn("c1")
+
+    assert [f["name"] for f in by_turn["t1"]] == ["chart.png"]
+    assert [(f["name"], f["size_bytes"]) for f in by_turn["t3"]] == [("report.docx", 20)]
+
+
+def test_files_by_turn_keeps_the_chip_when_the_newest_harvest_row_has_no_turn(monkeypatch):
+    from types import SimpleNamespace
+
+    import app.api.chat as chat_api
+
+    rows = [
+        {"filename": "report.docx", "size_bytes": 10, "turn_id": "t1"},
+        {"filename": "report.docx", "size_bytes": 20, "turn_id": None},
+    ]
+    monkeypatch.setattr(
+        "app.api.chat_session_files.agent_artifacts_repo",
+        lambda: SimpleNamespace(list_for_session=lambda chat_id: rows),
+    )
+
+    by_turn = chat_api._files_by_turn("c1")
+
+    assert [f["name"] for f in by_turn["t1"]] == ["report.docx"]
+
+
 def test_get_messages_carries_a_files_list_on_every_assistant_row(api_client: TestClient, logged_in_user):
     c = api_client.post("/api/chat/sessions", json={"surface": "web"}).json()
     api_client.app.state.chat_repo.append_message(session_id=c["id"], role="user", content="make me a doc")
