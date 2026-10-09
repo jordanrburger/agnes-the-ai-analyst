@@ -1,7 +1,7 @@
 """Agent switchboard: permanent agent extensions, locked agents, personal phone PINs, DTMF failures.
 
 Revision ID: 0238_agent_switchboard
-Revises: 0232_wallet_spender_identity
+Revises: 0237_voice_phone_user_fk
 Create Date: 2026-10-08
 """
 
@@ -13,7 +13,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "0238_agent_switchboard"
-down_revision: str | Sequence[str] | None = "0232_wallet_spender_identity"
+down_revision: str | Sequence[str] | None = "0237_voice_phone_user_fk"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

@@ -118,6 +118,18 @@ are typing is also kept if you reload the page in the same browser tab, until
 the message has actually gone out; opening a link that starts the chat with a
 question puts that question in the box instead.
 
+### If you reload while an answer is being written
+
+An answer is saved only when it is finished, so a page you reload mid-answer
+shows your question with nothing after it. {{ brand }} checks whether the
+answer is still running and says so: the working indicator while it is, or
+"This answer may still be running" when it can only infer that from your last
+question. If it cannot tell, the page says it cannot confirm. This check is a
+best effort, not a guarantee: a stalled or lost answer is never reported as
+finished, so the message can stay up until you send something new or the answer
+appears. When the answer lands, the page loads it by itself, and the check
+pauses while the tab is in the background.
+
 ### If you send messages very quickly
 
 Sending several messages within a few seconds trips a short burst limit.

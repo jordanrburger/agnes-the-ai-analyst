@@ -3579,6 +3579,12 @@ _EXEMPT: dict[str, str] = {
     # terminal client holds a status socket, so there is no CLI verb, and an
     # agent's view of "what are my conversations doing" is already the
     # `status` field on GET /api/chat/sessions, so no MCP tool either.
+    "/api/chat/sessions/{chat_id}/status": (
+        "polled by the web page that reloaded mid-answer and has no live socket yet, "
+        "to keep its running indicator honest; a terminal client holds a stream or "
+        "reads the transcript, and an agent sees the same fact as `status` on "
+        "GET /api/chat/sessions, so no CLI verb or MCP tool"
+    ),
     "/api/chat/status/ticket": (
         "one-shot 60 s ticket that only opens the browser's per-user status "
         "WebSocket (WS /api/chat/status/stream); same kind of route as the "

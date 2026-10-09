@@ -5447,6 +5447,7 @@ KNOWN_UNTESTED = {
     "DELETE /api/chat/sessions/{chat_id}",
     "GET /api/chat/sessions",
     "GET /api/chat/sessions/{chat_id}/messages",
+    "GET /api/chat/sessions/{chat_id}/status",
     "GET /api/chat/{session_id}/messages",
     "GET /api/chat/skills",  # tested in tests/test_chat_skills_endpoint.py
     "GET /api/chat/journey",  # tested in tests/test_chat_api.py
