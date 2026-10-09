@@ -1340,8 +1340,15 @@ def _release_late_claim(future: asyncio.Future) -> None:
     if future.cancelled() or future.exception() is not None:
         return
     claim = future.result()
-    if claim is not None:
-        claim.release()
+    if claim is None:
+        return
+    released = asyncio.get_running_loop().run_in_executor(None, claim.release)
+    released.add_done_callback(_log_late_release)
+
+
+def _log_late_release(future: asyncio.Future) -> None:
+    if not future.cancelled() and future.exception() is not None:
+        logger.warning("releasing a late cancel claim failed", exc_info=future.exception())
 
 
 class ChatManager:
