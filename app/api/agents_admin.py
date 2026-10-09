@@ -977,7 +977,34 @@ async def get_agent(
     return out
 
 
-@router.get("/{agent_id}/reach")
+class ReachItem(BaseModel):
+    type: str
+    name: str
+
+
+class ReachArea(BaseModel):
+    area: str
+    open_ended: bool
+    items: list[ReachItem] = []
+    hidden_count: int = 0
+    hidden_label: str | None = None
+    unresolved: bool | None = None
+
+
+class ReachActor(BaseModel):
+    name: str
+
+
+class AgentReachResponse(BaseModel):
+    agent_id: str
+    owner_name: str | None = None
+    areas: list[ReachArea] = []
+    acts_as_owner: list[ReachActor] = []
+    acts_as_owner_hidden: int = 0
+    unavailable: bool | None = None
+
+
+@router.get("/{agent_id}/reach", response_model=AgentReachResponse, response_model_exclude_unset=True)
 async def get_agent_reach(
     agent_id: str,
     user: dict = Depends(require_session_or_user_pat(allow_stack_surface=True)),
