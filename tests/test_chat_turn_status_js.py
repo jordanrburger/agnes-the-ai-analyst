@@ -12,7 +12,7 @@ MODULE = Path(__file__).resolve().parent.parent / "app" / "web" / "static" / "js
 pytestmark = pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
 
 HARNESS = r"""
-import { createTurnStatusWatcher, lastAssistantId, TURN_COPY } from "./chat_turn_status.js";
+import { createTurnStatusWatcher, assistantIdFromFingerprint, TURN_COPY } from "./chat_turn_status.js";
 
 const flush = async () => { for (let i = 0; i < 10; i++) await Promise.resolve(); };
 
@@ -440,15 +440,23 @@ console.log(JSON.stringify(snapshot(h)));
     assert out["active"] is True
 
 
-def test_last_assistant_id_helper() -> None:
+def test_assistant_id_is_read_from_the_rendered_fingerprint() -> None:
     out = _run(
         """
+const fp = (rows) => JSON.stringify(rows);
 console.log(JSON.stringify({
-  none: lastAssistantId([{ id: "u1", role: "user" }]),
-  last: lastAssistantId([{ id: "a1", role: "assistant" }, { id: "u2", role: "user" }, { id: "a2", role: "assistant" }]),
-  notArray: lastAssistantId(null) === undefined,
+  none: assistantIdFromFingerprint(fp([["u1", "user", 1, 0, ""]])),
+  last: assistantIdFromFingerprint(fp([["a1", "assistant"], ["u2", "user"], ["a2", "assistant"]])),
+  missing: assistantIdFromFingerprint(null) === undefined,
+  broken: assistantIdFromFingerprint("{") === undefined,
   copy: Object.keys(TURN_COPY),
 }));
 """
     )
-    assert out == {"none": None, "last": "a2", "notArray": True, "copy": ["possibly_running", "uncertain"]}
+    assert out == {
+        "none": None,
+        "last": "a2",
+        "missing": True,
+        "broken": True,
+        "copy": ["possibly_running", "uncertain"],
+    }

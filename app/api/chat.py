@@ -1181,17 +1181,6 @@ def _resolve_turn_state(mgr: Any, chat_id: str, tail: list[Any]) -> TurnState:
 
 
 def turn_status(mgr: Any, repo: ChatRepository, chat_id: str) -> TurnStatus:
-    """Whether ``chat_id`` has an answer being written, decided across
-    gateways and never claiming more than the evidence proves.
-
-    The local manager knows only the sessions this gateway hosts; the owning
-    gateway's coordination snapshot answers for any gateway. A busy snapshot
-    counts only while its timestamp parses and is inside
-    ``chat.companion_copy_stale_after_seconds``; once it expires the answer is
-    `uncertain` unless a persisted answer newer than the snapshot proves the
-    turn ended. An idle snapshot is trusted only while no newer user message
-    contradicts it. With no usable snapshot the transcript tail decides.
-    Synchronous."""
     tail = repo.list_recent_messages(chat_id, limit=_TURN_STATUS_TAIL)
     last_assistant = next((m.id for m in tail if m.role == "assistant"), None)
     return TurnStatus(_resolve_turn_state(mgr, chat_id, tail), last_assistant)

@@ -84,6 +84,7 @@ def _node(script: str) -> dict:
         "const clearTimeout = (id) => { if (id) scheduled[id - 1].cleared = true; };\n"
         "const statuses = [];\n"
         "const setStatus = (text, kind) => statuses.push({ text, kind });\n"
+        "const _stopTurnWatcher = () => {};\n"
         # #2156: a spent budget also stops the turn reading as running, since
         # no frame — terminal or otherwise — can arrive on a socket we have
         # given up re-opening. Recorded so the guard below can assert it.
@@ -480,6 +481,7 @@ def _run_ready_case(
     const historyReloads = [];
     function reconcileHistory(chatId) {{ historyReloads.push(chatId); return Promise.resolve(); }}
     function setStatus() {{}}
+    function _stopTurnWatcher() {{}}
     let _turnInFlight = {json.dumps(turn_in_flight_before)};
     function setTurnInFlight(on) {{ _turnInFlight = !!on; }}
     let _reattachGuessedTurn = {json.dumps(reattach_guessed_turn)};

@@ -6,10 +6,17 @@ export const TURN_COPY = Object.freeze({
 const BUSY_STATES = new Set(["running", "possibly_running", "uncertain"]);
 const REFUSED_STATUSES = new Set([401, 403, 404]);
 
-export function lastAssistantId(history) {
-  if (!Array.isArray(history)) return undefined;
-  for (let i = history.length - 1; i >= 0; i--) {
-    if (history[i] && history[i].role === "assistant") return history[i].id ?? null;
+export function assistantIdFromFingerprint(fingerprint) {
+  if (typeof fingerprint !== "string") return undefined;
+  let rows;
+  try {
+    rows = JSON.parse(fingerprint);
+  } catch {
+    return undefined;
+  }
+  if (!Array.isArray(rows)) return undefined;
+  for (let i = rows.length - 1; i >= 0; i--) {
+    if (Array.isArray(rows[i]) && rows[i][1] === "assistant") return rows[i][0] ?? null;
   }
   return null;
 }
