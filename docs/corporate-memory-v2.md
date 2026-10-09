@@ -140,10 +140,50 @@ server-side.
 - **M2b** — the improvement agent: grouping memory signals, retrieving the
   nearest items and open proposals, the LLM decision itself, and attaching
   new evidence to an open proposal instead of creating a duplicate.
-- **M3** — delivery: selecting items for an agent, building per-domain
-  bundles, and `knowledge_search` reading from `memory_items`.
 - **M4** — memory checks, the only path that can ever mark a proposal
   `verified`, and so the only way `approval_policy: auto` becomes reachable.
 
 See [`session-analysis.md`](session-analysis.md) for the signal source memory
 proposals will eventually be built from.
+
+## Delivery (M3)
+
+With `corporate_memory_v2.enabled` on and the Postgres app-state backend, every
+delivery surface reads `memory_items` through one selection
+(`src/corporate_memory/delivery.py`); with it off, or on the DuckDB backend,
+they read the legacy store exactly as before.
+
+**Who receives an item.** Every active item whose audience includes the
+caller: its audience is `all` or a group the caller belongs to, and it sits in
+at least one memory domain the caller is granted. Admins are granted every
+domain but still need group membership for a group audience. An item with no
+domain reaches every unrestricted caller in its audience. A scoped agent or a
+co-session receives only items in its own domain scope (never a domainless
+item), with the groups shared by every person it acts for. There is no vote,
+no "required" flag and no `distribution_mode` on this path: approved means
+delivered.
+
+**Where it arrives.**
+
+| Surface | What it gets |
+|---|---|
+| `GET /api/memory/bundle`, the chat sandbox rules, the engine workspace | The core set, rendered into `.claude/rules/km_approved.md`; each note names its item id and revision |
+| `GET /api/memory/bundle?domain=<slug>` (`agnes pull`) | Every selected item in that domain |
+| `GET /api/sync/manifest` → `memory_domains[].md5` | The md5 of exactly the per-domain body above |
+| `knowledge_search` | Every selected item, ranked lexically (no embeddings needed) |
+
+**The core set.** The rules file holds at most the existing 6,000-token
+bundle budget. Items are ranked by the number of distinct people whose
+conversations support them, then by how many conversations used them in the
+last 30 days, then by recency; anything that does not fit stays reachable
+through `knowledge_search`. Personal Memory Notes (`agnes_memory.md`) keep
+their own budget; one allocator across both is separate work (spec §8.3).
+
+**Attribution.** `memory_item_usage` records, per chat conversation, the item
+revisions it was delivered (when its rules are materialised, natively or in
+the engine workspace) and retrieved (when it calls `knowledge_search` from the
+sandbox). Analyst sessions on a laptop are not attributed yet.
+
+**Not in M3.** Dismissing an item (no dismissal store exists yet for memory
+items), the user-facing `/memory` view, Library and overview counts, and the
+analyst corpus's attribution arrive with M6.
