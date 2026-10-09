@@ -31,6 +31,11 @@ def engine(pg_engine, monkeypatch):  # noqa: F811
     migrate_to_head(cfg)
     monkeypatch.setattr("src.repositories.use_pg", lambda: True)
     monkeypatch.setattr("src.repositories._pg_engine", lambda: pg_engine)
+    from src.repositories import users_repo
+
+    for user_id in ("u1", "u2"):
+        if users_repo().get_by_id(user_id) is None:
+            users_repo().create(id=user_id, email=f"{user_id}@example.com", name=user_id)
     return pg_engine
 
 

@@ -3727,6 +3727,9 @@ class ChatManager:
                 )
             dynamic_prof = None
             if agent_row and prof is None:
+                from app.chat.toolset_snapshot import snapshot_for_session
+
+                toolset = snapshot_for_session(session, agent_row)
                 # An explicitly requested profile wins. Web sessions open on
                 # the caller's DEFAULT agent, and a default agent its owner
                 # gave instructions to would otherwise hijack every Studio
@@ -3734,7 +3737,7 @@ class ChatManager:
                 # no profile keeps the agent's persona exactly as before.
                 try:
                     dynamic_prof = agent_profile.build_profile(
-                        agent_row, surface=session.surface, user_email=session.user_email
+                        agent_row, surface=session.surface, user_email=session.user_email, toolset=toolset
                     )
                 except Exception:
                     logger.exception(

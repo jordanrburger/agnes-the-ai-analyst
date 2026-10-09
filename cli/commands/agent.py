@@ -265,19 +265,18 @@ def _print_agent(row: dict) -> None:
     typer.echo(f"is_default:        {row.get('is_default', False)}")
     typer.echo(f"created_at:        {row.get('created_at')}")
     _print_policy_disclosure(row)
-    _print_tools_unavailable(row)
+    _print_toolset_warning(row)
 
 
-def _print_tools_unavailable(row: dict, *, err: bool = False) -> None:
-    unavailable = row.get("tools_unavailable") or []
-    if not unavailable:
+def _print_toolset_warning(row: dict, *, err: bool = False) -> None:
+    from cli.tool_preflight_text import toolset_lines
+
+    lines = toolset_lines(row)
+    if not lines:
         return
-    from cli.tool_preflight_text import unavailable_tools_lines
-
-    head, *details = unavailable_tools_lines(unavailable)
     typer.echo("", err=err)
-    typer.echo(f"Warning: {head}", err=err)
-    for line in details:
+    typer.echo(f"Warning: {lines[0]}", err=err)
+    for line in lines[1:]:
         typer.echo(line, err=err)
 
 
@@ -1187,7 +1186,7 @@ def _render_ask_answer(body: dict, as_json: bool) -> None:
         files = session_files(session_id, api_get) if session_id else []
         typer.echo(json.dumps({**body, "files": files} if files else body, indent=2))
         return
-    _print_tools_unavailable(body, err=True)
+    _print_toolset_warning(body, err=True)
     typer.echo(body.get("answer") or "(no answer)")
     announce_session(session_id, api_get)
 
@@ -1210,6 +1209,7 @@ def _render_job_result(job: dict, as_json: bool) -> None:
         files = session_files(session_id, api_get) if session_id else []
         typer.echo(json.dumps({**job, "files": files} if files else job, indent=2))
         return
+    _print_toolset_warning(result or {}, err=True)
     typer.echo(result.get("answer") or "(no answer)")
     announce_session(session_id, api_get)
 
