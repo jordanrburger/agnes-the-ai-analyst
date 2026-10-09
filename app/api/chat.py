@@ -9,6 +9,7 @@ import logging
 import secrets
 import time
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, Literal
 
@@ -165,6 +166,13 @@ def user_may_start_chat(app: Any, user: Any) -> bool:
     from app.auth.access import has_resource_access
 
     return has_resource_access(user, ResourceType.CHAT, "chat")
+
+
+def _hide_restricted_principal(user: object) -> None:
+    from app.auth.session_principal import PRINCIPAL_TYPES
+
+    if isinstance(user, PRINCIPAL_TYPES):
+        raise HTTPException(404)
 
 
 def _reject_restricted_principal(user: object, what: str) -> None:
@@ -1103,57 +1111,83 @@ def _companion_copy_stale_after_seconds() -> int:
         return 1800
 
 
-def _companion_turn_in_flight(mgr: Any, repo: ChatRepository, chat_id: str) -> bool:
-    """Whether ``chat_id`` has an answer being written RIGHT NOW, decided
-    across gateways.
+TurnState = Literal["running", "possibly_running", "uncertain", "idle"]
 
-    ``ChatManager.is_turn_in_flight`` knows only the sessions this gateway
-    hosts, so on a role-split deployment a turn owned by another gateway
-    looked idle here. The owning gateway publishes every turn flip to the
-    coordination KV (``publish_session_status``); that snapshot answers for
-    a session hosted anywhere. With no snapshot at all (never published,
-    expired, the backend down) the persisted transcript decides: its last
-    row a user turn with no answer after it is a turn in flight — unless it
-    is older than ``chat.companion_copy_stale_after_seconds``, after which
-    it is taken as abandoned (a runner that died writes an interrupted
-    assistant row; one that never started leaves nothing). Synchronous.
-    """
-    if mgr is not None and mgr.is_turn_in_flight(chat_id):
-        return True
-    stale_after = _companion_copy_stale_after_seconds()
-    status = read_session_status(chat_id)
-    if isinstance(status, dict) and status.get("state"):
-        busy = status.get("state") in _BUSY_SESSION_STATES
-        # A gateway killed mid-turn never publishes its idle transition and
-        # the snapshot outlives it by days, so a BUSY snapshot older than the
-        # window is not trusted — the persisted transcript decides instead.
-        # An idle snapshot is always authoritative; a snapshot without a
-        # parseable time is taken at its word.
-        if not busy or not _older_than(status.get("at"), stale_after):
-            return busy
-    tail = repo.list_recent_messages(chat_id, limit=1)
-    if not tail or tail[0].role != "user":
-        return False
-    at = tail[0].created_at
-    if at is None:
-        return False
-    if at.tzinfo is None:
-        at = at.replace(tzinfo=UTC)
-    return (datetime.now(UTC) - at).total_seconds() <= stale_after
+_TURN_STATUS_TAIL = 50
 
 
-def _older_than(stamp: Any, seconds: int) -> bool:
-    """Whether an ISO-8601 ``stamp`` lies more than ``seconds`` in the past;
-    ``False`` for a missing or unparseable stamp."""
+@dataclass(frozen=True)
+class TurnStatus:
+    state: TurnState
+    last_assistant_message_id: str | None
+
+    @property
+    def in_flight(self) -> bool:
+        return self.state in ("running", "possibly_running")
+
+
+class TurnStatusResponse(BaseModel):
+    """Best-effort answer to "is an answer still being written for this
+    conversation": `running` (the owning gateway or a fresh busy snapshot says
+    so), `possibly_running` (an unanswered question inside the staleness
+    window), `uncertain` (the evidence expired without a completion proof) or
+    `idle`. `last_assistant_message_id` is the newest persisted answer, for
+    reconciling a rendered transcript."""
+
+    state: TurnState
+    last_assistant_message_id: str | None = None
+
+
+def _aware(stamp: datetime) -> datetime:
+    return stamp if stamp.tzinfo is not None else stamp.replace(tzinfo=UTC)
+
+
+def _parse_stamp(stamp: Any) -> datetime | None:
     if not isinstance(stamp, str):
-        return False
+        return None
     try:
-        at = datetime.fromisoformat(stamp)
+        return _aware(datetime.fromisoformat(stamp))
     except ValueError:
-        return False
-    if at.tzinfo is None:
-        at = at.replace(tzinfo=UTC)
-    return (datetime.now(UTC) - at).total_seconds() > seconds
+        return None
+
+
+def _resolve_turn_state(mgr: Any, chat_id: str, tail: list[Any]) -> TurnState:
+    if mgr is not None and mgr.is_turn_in_flight(chat_id):
+        return "running"
+    stale_after = _companion_copy_stale_after_seconds()
+    now = datetime.now(UTC)
+    latest = tail[0] if tail else None
+    latest_at = _aware(latest.created_at) if latest is not None and latest.created_at is not None else None
+    snapshot = read_session_status(chat_id)
+    snapshot_state = snapshot.get("state") if isinstance(snapshot, dict) else None
+    snapshot_at = _parse_stamp(snapshot.get("at")) if isinstance(snapshot, dict) else None
+    if snapshot_state and snapshot_at is not None:
+        if snapshot_state in _BUSY_SESSION_STATES:
+            if (now - snapshot_at).total_seconds() <= stale_after:
+                return "running"
+            answered_since = (
+                latest is not None and latest.role == "assistant" and latest_at is not None and latest_at > snapshot_at
+            )
+            return "idle" if answered_since else "uncertain"
+        contradicted = (
+            latest is not None and latest.role == "user" and latest_at is not None and latest_at > snapshot_at
+        )
+        if not contradicted:
+            return "idle"
+        return "possibly_running" if (now - latest_at).total_seconds() <= stale_after else "uncertain"
+    if latest is None or latest.role != "user" or latest_at is None:
+        return "idle"
+    return "possibly_running" if (now - latest_at).total_seconds() <= stale_after else "idle"
+
+
+def turn_status(mgr: Any, repo: ChatRepository, chat_id: str) -> TurnStatus:
+    tail = repo.list_recent_messages(chat_id, limit=_TURN_STATUS_TAIL)
+    last_assistant = next((m.id for m in tail if m.role == "assistant"), None)
+    return TurnStatus(_resolve_turn_state(mgr, chat_id, tail), last_assistant)
+
+
+def _companion_turn_in_flight(mgr: Any, repo: ChatRepository, chat_id: str) -> bool:
+    return turn_status(mgr, repo, chat_id).in_flight
 
 
 class OpenInFullChatResponse(BaseModel):
@@ -2394,23 +2428,39 @@ async def reissue_ticket(
         raise HTTPException(404)
     ticket = _issue_ticket(chat_id, user["email"])
     log_safe(user_id=user["id"], action="chat.session.ticket", resource=f"session:{chat_id}")
-    # #1973: whether an answer is being written RIGHT NOW. A browser that
-    # reloaded mid-answer reloads history that ends on its own question (the
-    # reply is persisted only when the turn ends) and then waits on a socket
-    # whose attach can take seconds — for that window the page looked idle,
-    # which is what invited the second reload that produced duplicate
-    # questions and stuck sessions. Read straight off the manager, and
-    # deliberately not fatal: a replica with no ChatManager (api role) still
-    # mints tickets, it just reports False and the client behaves as before.
     mgr = getattr(request.app.state, "chat_manager", None)
-    turn_in_flight = bool(mgr is not None and mgr.is_turn_in_flight(chat_id))
+    status = await asyncio.to_thread(turn_status, mgr, repo, chat_id)
     ws_path = "join" if is_participant else "stream"
     return {
         "id": chat_id,
         "ws_ticket": ticket,
         "ws_url": f"/api/chat/sessions/{chat_id}/{ws_path}?ticket={ticket}",
-        "turn_in_flight": turn_in_flight,
+        "turn_in_flight": status.state == "running",
+        "turn_status": TurnStatusResponse(
+            state=status.state, last_assistant_message_id=status.last_assistant_message_id
+        ).model_dump(),
     }
+
+
+@router.get("/sessions/{chat_id}/status", response_model=TurnStatusResponse)
+async def get_turn_status(
+    chat_id: str,
+    request: Request,
+    user: dict = Depends(require_chat_access),
+) -> TurnStatusResponse:
+    """Best-effort "is an answer still running" for one conversation, polled
+    by a page that has no live socket (a reload mid-answer). Read-only; the
+    owner or a live co-drive participant only, anyone else a uniform 404."""
+    _hide_restricted_principal(user)
+    repo = _get_repo(request)
+    s = repo.get_session(chat_id)
+    if s is None or (s.user_email != user["email"] and not _is_live_participant(repo, s, user)):
+        raise HTTPException(404)
+    if session_audience.hidden_under_view_as(s, user):
+        raise HTTPException(404)
+    mgr = getattr(request.app.state, "chat_manager", None)
+    status = await asyncio.to_thread(turn_status, mgr, repo, chat_id)
+    return TurnStatusResponse(state=status.state, last_assistant_message_id=status.last_assistant_message_id)
 
 
 @router.post("/status/ticket", status_code=201)

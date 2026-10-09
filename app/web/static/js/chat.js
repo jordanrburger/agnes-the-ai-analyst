@@ -10,6 +10,7 @@ import {
 import { initChatDashboard, showSuggestionFailure, updateDashboardSuggestions } from "./chat_dashboard.js";
 import { applyInlineIcons, iconEl } from "./chat_icons.js";
 import { loadFoldCommentPrefill } from "./chat_fold_comment.js";
+import { TURN_COPY, assistantIdFromFingerprint, createTurnStatusWatcher } from "./chat_turn_status.js";
 import {
   chatErrorCopy,
   chatErrorTone,
@@ -1105,6 +1106,7 @@ function _resetWsReconnect() {
  *  budget spent, tell the reader what to do about it. */
 function _scheduleWsReconnect(chatId) {
   if (_wsReconnectAttempts >= WS_RECONNECT_MAX_ATTEMPTS) {
+    _stopTurnWatcher();
     setStatus(WS_RECONNECT_FAILED_COPY, "error");
     // A turn nobody can reach any more has stopped, whatever the server is
     // still doing with it: no frame can arrive on a socket we have given up
@@ -1154,6 +1156,7 @@ function _scheduleWsReconnect(chatId) {
         // socket exists. Dropped, it left a mid-answer recovery with no
         // spinner and no Stop button until the new socket said `ready`.
         turnInFlight: !!(t && t.turn_in_flight),
+        turnStatus: t && t.turn_status ? t.turn_status : null,
       });
     } catch (err) {
       console.error("chat: background reconnect attempt failed", err);
@@ -1171,6 +1174,7 @@ function _scheduleWsReconnect(chatId) {
         // turn this socket was carrying can never finish here either: its
         // spinner, Stop button and long-run nudge come down with it (round
         // 13), as the spent budget below already does.
+        _stopTurnWatcher();
         setTurnInFlight(false);
         onboardingNoteTurnEnded();
         _restoreUndeliveredSubmits(chatId);
@@ -6520,6 +6524,7 @@ async function _ensureUploadChatId() {
  *  moment a render wipes the panel and set again only by a fetch that
  *  succeeded, so a failed or superseded load can never pass for "unchanged". */
 let _renderedHistory = { chatId: null, fingerprint: null };
+
 //: Which conversation's history the last successful fetch was for — the only
 //: proof that "no turns" means no turns. `_sessionHasTurns` starts out false
 //: on a switch, so before this equals `currentChatId` it is not evidence.
@@ -6946,6 +6951,61 @@ function _renderResumeFailure(detail) {
   setStatus(`Could not resume chat: ${detail}`, "error");
 }
 
+let _turnWatchOwnsSpinner = false;
+let _turnWatchCopyShown = false;
+
+function _applyWatchedTurnState(state, chatId) {
+  if (chatId !== currentChatId) return;
+  if (state === "running") {
+    if (_turnWatchCopyShown) { setStatus(""); _turnWatchCopyShown = false; }
+    if (!_turnInFlight) {
+      _turnWatchOwnsSpinner = true;
+      _reattachGuessedTurn = true;
+      setTurnInFlight(true, { immediate: true });
+    }
+    return;
+  }
+  if (_turnWatchOwnsSpinner) {
+    _turnWatchOwnsSpinner = false;
+    setTurnInFlight(false);
+  }
+  const copy = TURN_COPY[state];
+  if (copy) {
+    setStatus(copy, "info");
+    _turnWatchCopyShown = true;
+  } else if (_turnWatchCopyShown) {
+    setStatus("");
+    _turnWatchCopyShown = false;
+  }
+}
+
+const _turnWatcher = createTurnStatusWatcher({
+  fetchStatus: (chatId) => api(`/api/chat/sessions/${chatId}/status`),
+  now: () => Date.now(),
+  setTimer: (fn, ms) => setTimeout(fn, ms),
+  clearTimer: (id) => clearTimeout(id),
+  isHidden: () => document.hidden,
+  socketLive: () => !!ws && ws.readyState === WebSocket.OPEN && _serverReadySettled,
+  currentChatId: () => currentChatId,
+  openGeneration: () => _openGeneration,
+  submitPending: () => _localSubmitPending,
+  renderedAssistantId: (chatId) => (_renderedHistory.chatId === chatId ? assistantIdFromFingerprint(_renderedHistory.fingerprint) : undefined),
+  reconcile: (chatId) => reconcileHistory(chatId),
+  onState: _applyWatchedTurnState,
+  onRefused: (err) => { handleExpiredSession(err); },
+});
+
+function _stopTurnWatcher() {
+  _turnWatcher.stop();
+  _turnWatchOwnsSpinner = false;
+  if (_turnWatchCopyShown) {
+    _turnWatchCopyShown = false;
+    setStatus("");
+  }
+}
+
+document.addEventListener("visibilitychange", () => _turnWatcher.visibilityChanged());
+
 /** Open (or resume) a chat session.
  *
  * For an existing ``chatId`` we POST ``/sessions/{id}/ticket`` to mint a
@@ -6963,12 +7023,13 @@ function _renderResumeFailure(detail) {
  * FAILS says so in the transcript instead of silently leaving the caller on
  * the pre-conversation hero with a dead id in hand.
  */
-async function openSession(chatId, wsUrlOverride, { restoring = false, reconnecting = false, turnInFlight: turnInFlightHint = null } = {}) {
+async function openSession(chatId, wsUrlOverride, { restoring = false, reconnecting = false, turnInFlight: turnInFlightHint = null, turnStatus: turnStatusHint = null } = {}) {
   // Claim this open. Every await below is followed by a check that we are
   // still the newest one; a superseded call returns without touching the
   // transcript, `currentChatId` or `ws`.
   _userNotesOnConversationChange(chatId, currentChatId);
   const openGen = ++_openGeneration;
+  _stopTurnWatcher();
   _journeyClaimOpen(openGen);
   const prevSock = ws;
   if (ws) { ws.close(); ws = null; }
@@ -7170,6 +7231,7 @@ async function openSession(chatId, wsUrlOverride, { restoring = false, reconnect
   // the ticket's `turn_in_flight` too — there is nothing else to read it from
   // before the socket exists.
   let turnInFlight = turnInFlightHint === true;
+  let turnStatus = turnStatusHint || (turnInFlightHint === true ? { state: "running" } : null);
   if (!wsUrl) {
     try {
       const t = await api(`/api/chat/sessions/${chatId}/ticket`, { method: "POST" });
@@ -7178,6 +7240,9 @@ async function openSession(chatId, wsUrlOverride, { restoring = false, reconnect
       // #1973: the server knows whether an answer is being written right now.
       // Absent on an older server — falsy, i.e. today's behavior.
       turnInFlight = !!(t && t.turn_in_flight);
+      turnStatus = t && t.turn_status && t.turn_status.state
+        ? t.turn_status
+        : { state: turnInFlight ? "running" : "idle" };
     } catch (err) {
       if (openGen !== _openGeneration) return;
       // NOT `_renderRestoreFailure`, even while restoring: the transcript
@@ -7208,6 +7273,7 @@ async function openSession(chatId, wsUrlOverride, { restoring = false, reconnect
   // guard could not do (#2156).
   _reattachGuessedTurn = !!turnInFlight;
   setTurnInFlight(!!turnInFlight, { immediate: true });
+  _turnWatchOwnsSpinner = !!turnInFlight;
   // Arms the reconciliation check in handleFrame's `ready`/`runner_ready`
   // case — see `_historyRecheckPending`'s own comment.
   _historyRecheckPending = true;
@@ -7264,6 +7330,7 @@ async function openSession(chatId, wsUrlOverride, { restoring = false, reconnect
     // A rejection is not a dropped connection — a new socket would be turned
     // away identically, so skip the retries and say so now.
     if (WS_CLOSE_REJECTED.has(ev.code)) {
+      _stopTurnWatcher();
       setStatus(WS_RECONNECT_FAILED_COPY, "error");
       return;
     }
@@ -7272,6 +7339,7 @@ async function openSession(chatId, wsUrlOverride, { restoring = false, reconnect
     // recovery here, the failure belongs in the transcript with the draft
     // it protects, not in a corner nobody is looking at while typing.
     if (WS_CLOSE_SHUTTING_DOWN.has(ev.code)) {
+      _stopTurnWatcher();
       _restoreUndeliveredSubmits(currentChatId);
       return;
     }
@@ -7283,6 +7351,7 @@ async function openSession(chatId, wsUrlOverride, { restoring = false, reconnect
     if (ev.code === 1000) return;
     _scheduleWsReconnect(chatId);
   };
+  _turnWatcher.observe(chatId, openGen, turnStatus);
 }
 
 function handleFrame(frame) {
@@ -7324,6 +7393,7 @@ function handleFrame(frame) {
   switch (frame.type) {
     case "ready":
     case "runner_ready":
+      _stopTurnWatcher();
       // Connected is the NORMAL state, and so is having reconnected — the
       // permanent "Connected." pill, the "Disconnected" one and the transient
       // "Resuming session…" line all told the reader about infrastructure
