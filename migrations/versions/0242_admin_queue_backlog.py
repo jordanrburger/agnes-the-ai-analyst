@@ -1,7 +1,7 @@
 """Admin queue notifications: the set of items summarised as backlog at rollout.
 
-Revision ID: 0234_admin_queue_backlog
-Revises: 0233_admin_queue_per_item_since
+Revision ID: 0242_admin_queue_backlog
+Revises: 0241_admin_queue_per_item_since
 Create Date: 2026-10-08
 """
 
@@ -12,8 +12,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0234_admin_queue_backlog"
-down_revision: str | Sequence[str] | None = "0233_admin_queue_per_item_since"
+revision: str = "0242_admin_queue_backlog"
+down_revision: str | Sequence[str] | None = "0241_admin_queue_per_item_since"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

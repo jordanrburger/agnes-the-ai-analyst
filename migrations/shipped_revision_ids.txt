@@ -302,5 +302,5 @@
 0238_agent_switchboard
 0239_wallet_scan_failure_detail
 0240_share_requests_owner_seen
-0233_admin_queue_per_item_since
-0234_admin_queue_backlog
+0241_admin_queue_per_item_since
+0242_admin_queue_backlog
