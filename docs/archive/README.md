@@ -20,6 +20,10 @@ reflect the state of the repo when they were written. For live docs, start at
   [`../../dev_docs/telegram_bot.md`](../../dev_docs/telegram_bot.md).
 - **`pd-ps-comments.md`** — review notes on the corporate-memory v1 branch.
   Accepted decisions live in [`../ADR-corporate-memory-v1.md`](../ADR-corporate-memory-v1.md).
+- **`corporate-memory-collector-README.md`** — the README of the legacy
+  corporate-memory services (the `CLAUDE.local.md` collector, confidence
+  scoring, governance, delivery), archived when the collector and the
+  transcript verification detector were removed (#3838).
 - **`security-audit-2026-04.md`** — point-in-time security audit snapshot.
   Findings addressed in later releases; see `CHANGELOG.md`.
 - **`testing/vm_test_plan.md`** — VM acceptance plan for the Flask/nginx-era

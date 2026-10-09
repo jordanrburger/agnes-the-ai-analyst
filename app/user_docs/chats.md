@@ -341,8 +341,8 @@ Ask for the form you need and {{ brand }} delivers it in one of these ways:
   conversation). When you come back to a conversation, the chips return on
   the answer that made each file. Helper scripts an agent leaves next to a
   document do not get a chip, and {{ brand }} asks the assistant to save
-  deliverables directly in `outputs/`: a file in a subfolder of it cannot be
-  restored once the session has ended. Every file of the conversation, scripts
+  deliverables directly in `outputs/`: a file in a subfolder of it is not listed
+  and cannot be restored once the session has ended. Every file of the conversation, scripts
   included, is in the **Files** panel, opened with the **Files** button at the top
   of the conversation. On a phone, tap the "N files" link under the
   conversation title, or **Session files** in the ⋮ menu. Click a file's name

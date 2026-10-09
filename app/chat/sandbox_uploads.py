@@ -60,6 +60,8 @@ import base64
 import json
 import logging
 import re
+import subprocess
+import sys
 import threading
 import time
 from collections import OrderedDict
@@ -68,7 +70,7 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FuturesTimeout
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Self
 
 logger = logging.getLogger(__name__)
 
@@ -224,6 +226,16 @@ def within_budget(entries: list[UploadEntry], budget_bytes: int) -> tuple[list[U
     return fits, dropped
 
 
+def is_refused_ooxml(entry: UploadEntry) -> bool:
+    from src.ingest.convert import oversized_ooxml_reason
+
+    try:
+        return oversized_ooxml_reason(entry.path) is not None
+    except Exception:
+        logger.warning("sandbox_uploads: size guard failed for %s; treating it as allowed", entry.name, exc_info=True)
+        return False
+
+
 def selected_archive_uploads(
     uploads_dir: Path | None,
     *,
@@ -240,6 +252,14 @@ def selected_archive_uploads(
     ``visible_names`` — see :func:`list_uploads`: the per-chat scoping gate.
     """
     entries = list_uploads(uploads_dir, visible_names=visible_names)
+    refused = [e for e in entries if is_refused_ooxml(e)]
+    if refused:
+        logger.warning(
+            "kai workspace: %d upload(s) refused by the Office size guard not shipped: %s",
+            len(refused),
+            ", ".join(e.name for e in refused),
+        )
+        entries = [e for e in entries if e not in refused]
     fits, dropped = within_budget(entries, budget_bytes)
     if dropped:
         logger.warning(
@@ -467,7 +487,10 @@ def pending_turn_uploads(
     fresh = [e for e in list_uploads(uploads_dir, visible_names=visible_names) if delivered.get(e.name) != e.stamp]
     fresh.sort(key=lambda e: e.name not in priority_names)
     too_big = [e for e in fresh if e.size > MAX_TURN_UPLOAD_BYTES]
-    ship, _deferred = within_budget([e for e in fresh if e.size <= MAX_TURN_UPLOAD_BYTES], budget_bytes)
+    small = [e for e in fresh if e.size <= MAX_TURN_UPLOAD_BYTES]
+    refused = [e for e in small if is_refused_ooxml(e)]
+    too_big.extend(refused)
+    ship, _deferred = within_budget([e for e in small if e not in refused], budget_bytes)
     return ship, too_big
 
 
@@ -517,7 +540,7 @@ _EXTRACTION_WORKERS = 2
 _FINISHED_EXTRACTIONS_KEPT = 8
 
 _extraction_pool = ThreadPoolExecutor(max_workers=_EXTRACTION_WORKERS, thread_name_prefix="sidecar-extract")
-_extractions: OrderedDict[tuple[str, int, int], Future] = OrderedDict()
+_extractions: OrderedDict[tuple[str, int, int, int, int], Future] = OrderedDict()
 _extractions_lock = threading.Lock()
 
 
@@ -542,6 +565,7 @@ class SidecarPlan:
     failed: list[UploadEntry]
     unreadable: list[UploadEntry]
     progress_updates: dict[str, dict | None]
+    refused: list[UploadEntry] = field(default_factory=list)
     converting: list[UploadEntry] = field(default_factory=list)
 
 
@@ -619,18 +643,88 @@ def save_sidecar_progress(
         logger.debug("kai workspace: could not save sidecar progress for %s", chat_id, exc_info=True)
 
 
-def _extraction_future(path: Path) -> Future:
-    from src.ingest.text_extract import extract_text
+class ExtractedText(str):
+    capped: bool
 
+    def __new__(cls, text: str, capped: bool = False) -> Self:
+        instance = super().__new__(cls, text)
+        instance.capped = capped
+        return instance
+
+
+_MAX_EXTRACTED_TEXT_BYTES = DEFAULT_SIDECAR_MAX_PARTS * MAX_TURN_UPLOAD_BYTES
+
+
+def _extraction_key(path: Path) -> tuple[str, int, int, int, int]:
+    from src.ingest.convert import ooxml_total_limit_mb
+
+    limits = (_child_memory_mb(), ooxml_total_limit_mb())
     try:
         stat = path.stat()
-        key = (str(path), stat.st_size, stat.st_mtime_ns)
+        return (str(path), stat.st_size, stat.st_mtime_ns, *limits)
     except OSError:
-        key = (str(path), 0, 0)
+        return (str(path), 0, 0, *limits)
+
+
+_CHILD_KILL_GRACE_S = 5
+
+
+def _child_command(path: str, memory_bytes: int) -> list[str]:
+    return [sys.executable, "-m", "src.ingest.extract_cli", path, str(memory_bytes), str(_MAX_EXTRACTED_TEXT_BYTES)]
+
+
+_DEFAULT_CHILD_MEMORY_MB = 4096
+
+
+def _child_memory_mb() -> int:
+    from app.instance_config import get_value
+
+    try:
+        memory_mb = int(get_value("extraction", "chat_extraction_memory_mb", default=_DEFAULT_CHILD_MEMORY_MB))
+    except (TypeError, ValueError):
+        return _DEFAULT_CHILD_MEMORY_MB
+    return _DEFAULT_CHILD_MEMORY_MB if memory_mb < 0 else memory_mb
+
+
+def _child_extract(path: str) -> bytes:
+    try:
+        result = subprocess.run(
+            _child_command(path, _child_memory_mb() * 1024 * 1024),
+            capture_output=True,
+            timeout=EXTRACTION_TIMEOUT_S + _CHILD_KILL_GRACE_S,
+            check=False,
+            cwd=str(Path(__file__).resolve().parents[2]),
+        )
+    except subprocess.TimeoutExpired:
+        logger.warning(
+            "sandbox_uploads: extraction child for %s timed out and was killed", Path(path).name, exc_info=True
+        )
+        raise
+    if result.returncode != 0:
+        detail = result.stderr.decode("utf-8", "replace")[-500:] or f"exit {result.returncode}"
+        logger.warning(
+            "sandbox_uploads: extraction child for %s exited with code %s: %s",
+            Path(path).name,
+            result.returncode,
+            detail,
+        )
+        raise RuntimeError(detail)
+    return result.stdout
+
+
+def _extract_capped_text(path: str) -> ExtractedText:
+    data = _child_extract(path)
+    return ExtractedText(
+        data[:_MAX_EXTRACTED_TEXT_BYTES].decode("utf-8", "ignore"), len(data) > _MAX_EXTRACTED_TEXT_BYTES
+    )
+
+
+def _extraction_future(path: Path) -> Future:
+    key = _extraction_key(path)
     with _extractions_lock:
         future = _extractions.get(key)
         if future is None:
-            future = _extraction_pool.submit(extract_text, str(path))
+            future = _extraction_pool.submit(_extract_capped_text, str(path))
             _extractions[key] = future
             finished = [k for k, f in _extractions.items() if f.done()]
             for k in finished[: max(0, len(finished) - _FINISHED_EXTRACTIONS_KEPT)]:
@@ -641,7 +735,7 @@ def _extraction_future(path: Path) -> Future:
 def _document_text(path: Path) -> str | None:
     future = _extraction_future(path)
     try:
-        return future.result(timeout=EXTRACTION_TIMEOUT_S).full_text.strip()
+        return future.result(timeout=EXTRACTION_TIMEOUT_S)
     except FuturesTimeout:
         if not future.running():
             logger.info("sandbox_uploads: text extraction of %s is still queued; retrying later", path.name)
@@ -651,7 +745,7 @@ def _document_text(path: Path) -> str | None:
         )
         return ""
     except Exception:
-        logger.info("sandbox_uploads: no text could be extracted from %s", path.name, exc_info=True)
+        logger.warning("sandbox_uploads: no text could be extracted from %s", path.name, exc_info=True)
         return ""
 
 
@@ -677,9 +771,12 @@ def text_sidecars(
     deferred: list[UploadEntry] = []
     failed: list[UploadEntry] = []
     unreadable: list[UploadEntry] = []
+    refused: list[UploadEntry] = []
     converting: list[UploadEntry] = []
     progress_updates: dict[str, dict | None] = {}
     progress = progress or {}
+    from src.ingest.convert import oversized_ooxml_reason
+
     remaining = budget_bytes - _NOTE_ALLOWANCE_BYTES
     channel_has_room = MAX_TURN_UPLOAD_BYTES - _NOTE_ALLOWANCE_BYTES >= _MIN_SIDECAR_BYTES
     for entry in too_big:
@@ -708,7 +805,11 @@ def text_sidecars(
             if not resuming:
                 progress_updates[entry.name] = {"stamp": list(entry.stamp), "offset": 0, "part": 0}
             continue
+        if oversized_ooxml_reason(entry.path):
+            refused.append(entry)
+            continue
         converted_to = None
+        extraction_capped = False
         if directly_readable:
             text = _document_text(entry.path)
             if text is None:
@@ -716,6 +817,7 @@ def text_sidecars(
                 if not resuming:
                     progress_updates[entry.name] = {"stamp": list(entry.stamp), "offset": 0, "part": 0}
                 continue
+            extraction_capped = getattr(text, "capped", False)
         else:
             text = ""
         if not text and convertible:
@@ -736,6 +838,7 @@ def text_sidecars(
                     if not resuming:
                         progress_updates[entry.name] = {"stamp": list(entry.stamp), "offset": 0, "part": 0}
                     continue
+                extraction_capped = getattr(text, "capped", False)
             elif outcome.kind == "unsupported" and not directly_readable:
                 failed.append(entry)
                 continue
@@ -750,7 +853,7 @@ def text_sidecars(
         chunk_bytes = _utf8_safe_prefix(encoded[offset : offset + remaining])
         new_offset = offset + len(chunk_bytes)
         part += 1
-        capped = new_offset < total_bytes and part >= max_parts
+        capped = (new_offset < total_bytes and part >= max_parts) or (new_offset >= total_bytes and extraction_capped)
         has_more = new_offset < total_bytes and not capped
         name = f"{base_name}.txt" if part == 1 and not has_more else _sidecar_part_name(base_name, part)
         if name in taken_names or (entry.path.parent / name).exists() or any(s.name == name for s in sidecars):
@@ -782,6 +885,7 @@ def text_sidecars(
         failed=failed,
         unreadable=unreadable,
         progress_updates=progress_updates,
+        refused=refused,
         converting=converting,
     )
 
@@ -853,9 +957,18 @@ def unreadable_note(names: list[str]) -> str:
     return (
         f"[Agnes: {_listed_names(names)} could not be delivered to this session's sandbox — "
         "too large to send mid-conversation, and its text could not be read (no text layer, "
-        "password-protected, damaged, or too slow to extract). Do not claim to have read it. "
+        "password-protected, damaged, too slow to extract, or the text extractor failed). Do not claim to have read it. "
         "Tell the user the document may be a scan, that a text-based copy would work here, and "
         "that a new conversation loads the original file into the workspace.]"
+    )
+
+
+def refused_note(names: list[str]) -> str:
+    return (
+        f"[Agnes: {_listed_names(names)} could not be delivered to this session's sandbox — "
+        "too large to send mid-conversation, and it expands to far more data than a normal document "
+        "of its size, so Agnes did not open it. Do not claim to have read it. "
+        "Tell the user a smaller copy would work here.]"
     )
 
 

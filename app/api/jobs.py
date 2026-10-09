@@ -16,7 +16,7 @@ already resolves a valid ``SCHEDULER_API_TOKEN`` bearer into the synthetic
 (``app/auth/scheduler_token.py``), so ``require_admin`` accepts it exactly
 like a human admin's session token. This is the same dual-accept pattern
 used by the existing scheduler-driven endpoints in ``app/api/admin.py``
-(e.g. ``run-session-collector``, ``run-corporate-memory``) — none of them
+(e.g. ``run-session-collector``) — none of them
 special-case the token either.
 
 Enqueueing validates ``kind`` against the process-wide ``JOB_KINDS``

@@ -234,12 +234,7 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
 }
 
 
-_HARNESS_SERVER_ERRORS: dict[str, tuple[int, str]] = {
-    "POST /api/memory/admin/detection-dry-run": (
-        500,
-        "answers HTTPException(500) when no LLM is configured (app/api/memory.py), and the harness configures none",
-    ),
-}
+_HARNESS_SERVER_ERRORS: dict[str, tuple[int, str]] = {}
 
 
 def test_mutation_status_is_identical_across_backends(tmp_path, monkeypatch, pg_engine):

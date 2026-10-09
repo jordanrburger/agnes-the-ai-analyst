@@ -1525,6 +1525,8 @@ class KaiEngineHandle:
                     notes.append(sandbox_uploads.undeliverable_note([e.name for e in plan.failed]))
                 if plan.unreadable:
                     notes.append(sandbox_uploads.unreadable_note([e.name for e in plan.unreadable]))
+                if plan.refused:
+                    notes.append(sandbox_uploads.refused_note([e.name for e in plan.refused]))
                 if plan.converting:
                     notes.append(sandbox_uploads.converting_note([e.name for e in plan.converting]))
                 if plan.deferred:
@@ -1532,7 +1534,7 @@ class KaiEngineHandle:
                 if notes:
                     text = "\n\n".join([text, *notes])
                 capped_sources = [s.source for s in plan.sidecars if s.capped]
-                reported_undeliverable = [*plan.failed, *plan.unreadable, *capped_sources]
+                reported_undeliverable = [*plan.failed, *plan.unreadable, *plan.refused, *capped_sources]
                 merged_progress = dict(sidecar_progress)
                 for name, update in plan.progress_updates.items():
                     if update is None:
