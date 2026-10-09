@@ -37,6 +37,7 @@
   - Three new keys under `corporate_memory_v2`: `check_daily_budget_usd`, `check_runs_per_arm` and `check_margin`.
   - Each is declared in `_KNOWN_FIELDS` and read on every call through `get_memory_config()`.
   - No environment variable, no restart.
+- **A check runs only where it can be faithful.** The runner has the access every person has. So only a proposal addressed to everyone (`audience: "all"`) is checked. A proposal addressed to a group ends `unverified` with reason `audience_not_checkable` before anything is drafted or spent: a run without that group's data access would test the wrong thing. `auto` never applies to it anyway, because of M2a's `audience_hint` rule.
 - **Fail closed.** All of these leave a proposal waiting for a person:
   - `check_daily_budget_usd: 0` means no check runs.
   - An unreadable ledger counts as an exhausted budget.
@@ -125,35 +126,24 @@ def test_check_keys_are_read(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    ("raw", "expected"),
-    [(-1, 0.0), (5000, 1000.0), ("nonsense", 5.0), (float("inf"), 5.0), (None, 5.0)],
+    ("key", "raw", "expected"),
+    [
+        ("check_daily_budget_usd", -1, 0.0),
+        ("check_daily_budget_usd", 5000, 1000.0),
+        ("check_daily_budget_usd", float("inf"), 5.0),
+        ("check_daily_budget_usd", "nonsense", 5.0),
+        ("check_runs_per_arm", 0, 1),
+        ("check_runs_per_arm", 99, 10),
+        ("check_margin", 0, 0.1),
+        ("check_margin", "x", 0.5),
+    ],
 )
-def test_the_budget_is_clamped(monkeypatch, raw, expected):
-    _patch_config(monkeypatch, {"enabled": True, "check_daily_budget_usd": raw})
-    assert get_memory_config()["check_daily_budget_usd"] == expected
-
-
-@pytest.mark.parametrize(("raw", "expected"), [(0, 1), (99, 10), ("x", 3)])
-def test_runs_per_arm_is_clamped(monkeypatch, raw, expected):
-    _patch_config(monkeypatch, {"enabled": True, "check_runs_per_arm": raw})
-    assert get_memory_config()["check_runs_per_arm"] == expected
-
-
-@pytest.mark.parametrize(("raw", "expected"), [(0, 0.1), (2, 1.0), ("x", 0.5)])
-def test_the_margin_is_clamped(monkeypatch, raw, expected):
-    _patch_config(monkeypatch, {"enabled": True, "check_margin": raw})
-    assert get_memory_config()["check_margin"] == expected
-
-
-def test_the_new_keys_are_declared_for_the_admin_panel():
-    from app.api.admin import _KNOWN_FIELDS
-
-    fields = _KNOWN_FIELDS["corporate_memory_v2"]
-    assert fields["check_daily_budget_usd"]["kind"] == "float"
-    assert fields["check_runs_per_arm"]["kind"] == "int"
-    assert fields["check_margin"]["kind"] == "float"
-    assert "not built yet" not in fields["approval_policy"]["hint"]
+def test_out_of_range_or_unreadable_values_never_fail_open(monkeypatch, key, raw, expected):
+    _patch_config(monkeypatch, {"enabled": True, key: raw})
+    assert get_memory_config()[key] == expected
 ```
+
+There is no separate test per setting, and none on the admin hint text. The behaviour that matters is that a value an admin types can never widen spending or weaken the margin, and the one table above covers that. That the panel renders the three keys is covered by the existing server-config panel tests run in Step 4.
 
 The `float("inf")` case falls back to the default, not to `hi`: YAML `.inf` is a configuration mistake, and treating it as "spend up to the cap" would fail open.
 
@@ -232,7 +222,7 @@ At the end of `get_memory_config()`, return `{..., **_memory_check_config()}`.
 
 Replace the `approval_policy` hint's last sentence, "Memory checks are not built yet, so auto currently applies nothing.", with "Under auto, a create or update proposal is applied without a person only when its memory check verified it, at least min_distinct_users people support it, it names one domain and its audience is not narrower than everyone."
 
-If the admin panel's `_KNOWN_FIELDS` has no `"float"` kind yet (`grep -n '"kind": "float"' app/api/admin.py`), use the kind the panel uses for decimal numbers (`grep -n 'daily_anthropic_spend_usd' app/api/admin.py` shows it). Adjust the Step 1 assertion to match.
+If the admin panel's `_KNOWN_FIELDS` has no `"float"` kind yet (`grep -n '"kind": "float"' app/api/admin.py`), use the kind the panel uses for decimal numbers (`grep -n 'daily_anthropic_spend_usd' app/api/admin.py` shows it).
 
 `config/instance.yaml.example`, in the commented block:
 
@@ -302,7 +292,7 @@ def test_the_four_tables_exist_with_the_shared_column_names(pg_engine_with_schem
     assert {
         "id", "proposal_id", "trigger", "status", "reason", "runs_per_arm", "margin",
         "regression_check_ids", "baseline_rate", "candidate_rate", "cost_usd", "started_at", "finished_at",
-        "attempt_count",
+        "attempt_count", "leased_by", "lease_expires_at",
     } <= _columns(engine, "memory_check_evaluations")
     assert {
         "id", "evaluation_id", "check_id", "arm", "role", "overlay", "verdict", "passes", "attempts",
@@ -356,6 +346,37 @@ def test_a_run_is_unique_per_check_and_arm(pg_engine_with_schema):
         conn.execute(sa.text(
             "INSERT INTO memory_check_runs (id, evaluation_id, check_id, arm, role) "
             "VALUES ('r2', 'e3', 'c1', 'baseline', 'proposal')"
+        ))
+
+
+def test_one_live_attempt_per_position(pg_engine_with_schema):
+    engine = pg_engine_with_schema
+    with engine.begin() as conn:
+        conn.execute(sa.text(
+            "INSERT INTO improvement_proposals (id, action, status, subject, payload) "
+            "VALUES ('p4', 'create', 'evaluating', 's', '{}'::jsonb)"
+        ))
+        conn.execute(sa.text(
+            "INSERT INTO memory_checks (id, kind, question, expectations, origin, proposal_id, status, runs_per_check) "
+            "VALUES ('c4', 'question', 'q', '{}'::jsonb, 'from_proposal', 'p4', 'active', 3)"
+        ))
+        conn.execute(sa.text(
+            "INSERT INTO memory_check_evaluations (id, proposal_id, trigger, status, runs_per_arm, margin) "
+            "VALUES ('e4', 'p4', 'proposal', 'running', 3, 0.5)"
+        ))
+        conn.execute(sa.text(
+            "INSERT INTO memory_check_runs (id, evaluation_id, check_id, arm, role) "
+            "VALUES ('r4', 'e4', 'c4', 'candidate', 'proposal')"
+        ))
+        for session_id, status in (("sa", "error"), ("sb", "running")):
+            conn.execute(sa.text(
+                "INSERT INTO memory_check_attempts (session_id, run_id, evaluation_id, check_id, arm, ordinal, status) "
+                f"VALUES ('{session_id}', 'r4', 'e4', 'c4', 'candidate', 0, '{status}')"
+            ))
+    with pytest.raises(sa.exc.IntegrityError), engine.begin() as conn:
+        conn.execute(sa.text(
+            "INSERT INTO memory_check_attempts (session_id, run_id, evaluation_id, check_id, arm, ordinal, status) "
+            "VALUES ('sc', 'r4', 'e4', 'c4', 'candidate', 0, 'running')"
         ))
 
 
@@ -450,6 +471,8 @@ class MemoryCheckEvaluation(Base):
     candidate_rate: Mapped[float | None] = mapped_column(Float, nullable=True)
     cost_usd: Mapped[float] = mapped_column(Float, nullable=False, server_default="0")
     attempt_count: Mapped[int] = mapped_column(Integer, nullable=False, server_default="1")
+    leased_by: Mapped[str | None] = mapped_column(String, nullable=True)
+    lease_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=_NOW, nullable=False)
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
@@ -527,6 +550,13 @@ class MemoryCheckAttempt(Base):
             "status IN ('running', 'passed', 'failed', 'error')", name="ck_memory_check_attempts_status"
         ),
         Index("idx_memory_check_attempts_run", "run_id", "ordinal"),
+        Index(
+            "uq_memory_check_attempts_live_position",
+            "run_id",
+            "ordinal",
+            unique=True,
+            postgresql_where=text("status IN ('running', 'passed', 'failed')"),
+        ),
     )
 ```
 
@@ -578,7 +608,7 @@ git commit -m "feat(memory): memory check tables and the drafted/evaluating prop
   - `initial_status(target_kind: str) -> str`: `drafted` for memory, `unverified` for anything else.
 - Produces on `ImprovementProposalsPgRepository`:
   - `claim_for_evaluation(*, limit: int) -> list[dict]`. It moves up to `limit` memory proposals from `drafted` to `evaluating`, oldest `created_at` first, using `FOR UPDATE SKIP LOCKED`, and returns the claimed rows.
-  - `finish_evaluation(proposal_id: str, *, status: str) -> bool`. A compare-and-set from `evaluating` to `verified` or `unverified`. It returns True only if it changed the row and raises `ValueError` for any other `status`.
+  - `finish_evaluation(proposal_id: str, *, status: str, conn: Connection | None = None) -> bool`. A compare-and-set from `evaluating` to `verified` or `unverified`. It returns True only if it changed the row and raises `ValueError` for any other `status`. The runner always passes `conn`, so the proposal's status and the evaluation's close commit together (Task 10).
   - `requeue_for_evaluation(proposal_id: str) -> bool`. It moves a memory proposal from `unverified`, `verified` or `evaluating` to `drafted`, and returns True when it moved.
 - Produces `MemoryChecksPgRepository` (via `memory_checks_repo()`). Every method returns plain dicts.
   - **Checks:**
@@ -589,12 +619,15 @@ git commit -m "feat(memory): memory check tables and the drafted/evaluating prop
     - `adopt_for_item(*, proposal_id: str, item_id: str, supersede_existing: bool, conn) -> int`
     - `retire_checks(*, proposal_id: str | None = None, item_id: str | None = None, conn=None) -> int`
   - **Evaluations:**
-    - `open_evaluation(*, proposal_id: str, trigger: str, runs_per_arm: int, margin: float, attempt_count: int = 1) -> dict`
+    - `open_evaluation(*, proposal_id: str, trigger: str, runs_per_arm: int, margin: float, leased_by: str, lease_seconds: int, attempt_count: int = 1) -> dict`, which is created already leased to `leased_by`
+    - `lease_evaluation(evaluation_id: str, *, owner: str, seconds: int) -> bool`. An atomic `UPDATE ... SET leased_by = :owner, lease_expires_at = now() + :seconds WHERE id = :id AND status = 'running' AND (leased_by = :owner OR lease_expires_at IS NULL OR lease_expires_at < now())`. True means the caller holds the lease, either newly taken or renewed.
+    - `release_evaluation(evaluation_id: str, *, owner: str) -> None`, which clears the lease only if `owner` holds it
+    - `abandon_running_attempts(evaluation_id: str) -> int`, which marks every `running` attempt of the evaluation `error` with `detail = {"reason": "lease_lost"}`; only a new lease holder calls it
     - `running_evaluation(proposal_id: str) -> dict | None`
-    - `running_evaluations(*, limit: int) -> list[dict]`, oldest `started_at` first
+    - `leasable_evaluations(*, limit: int) -> list[dict]`: `running` evaluations whose lease is free or expired, oldest `started_at` first
     - `set_regression_checks(evaluation_id: str, check_ids: Sequence[str]) -> None`
-    - `close_evaluation(evaluation_id: str, *, status: str, reason: str, baseline_rate: float | None, candidate_rate: float | None, cost_usd: float) -> bool` (only from `running`)
-    - `stale_evaluations(*, started_before: datetime) -> list[dict]`
+    - `close_evaluation(evaluation_id: str, *, status: str, reason: str, baseline_rate: float | None, candidate_rate: float | None, cost_usd: float, conn: Connection | None = None) -> bool` (only from `running`; it clears the lease)
+    - `stale_evaluations(*, started_before: datetime) -> list[dict]`: `running`, started before the cutoff, **and** with a free or expired lease, so an evaluation someone is still working on is never swept
     - `latest_evaluation(proposal_id: str) -> dict | None`
   - **Runs:**
     - `ensure_run(*, evaluation_id: str, check_id: str, arm: str, role: str, overlay: list[str] | None) -> dict`
@@ -701,6 +734,9 @@ def test_open_evaluation_refuses_a_second_running_one(checks, proposal_id): ...
 def test_close_evaluation_only_closes_a_running_one(checks, proposal_id): ...
 def test_attempts_round_trip_and_mark_materialised(checks, run): ...
 def test_stale_evaluations_lists_only_old_running_ones(checks, proposal_id): ...
+def test_a_held_lease_cannot_be_taken_and_an_expired_one_can(checks, proposal_id): ...
+def test_a_running_but_leased_evaluation_is_never_stale(checks, proposal_id): ...
+def test_closing_on_a_shared_connection_rolls_back_with_it(checks, proposal_id): ...
 ```
 
 Write each one out in full against the interface above. For example:
@@ -1800,7 +1836,7 @@ git commit -m "feat(memory): candidate overlay applied inside the one delivery s
   - `ensure_memory_check_runner_user() -> dict`. It creates the user and calls `users.mark_system_identity` (`kind='system'`), copying `ensure_semantic_drafter_user`. It adds no group membership and is **never Admin**, for the reason `semantic-drafter` is not (see that module's docstring).
 - Produces in `src/corporate_memory/check_sessions.py`:
   - `is_check_runner(email: str | None) -> bool`
-  - `check_audience(payload: Mapping) -> DeliveryAudience`
+  - `check_audience(payload: Mapping) -> DeliveryAudience | None`, which returns `None` for anything but `audience: "all"`
   - `check_delivery_for_session(session_id: str | None, user_email: str | None) -> CheckDelivery | None`
   - `rules_fingerprint(files: Mapping[str, str]) -> str`
 - Produces in `app/chat/memory_rules.py`: `render_check_session_rules(session: Any) -> dict[str, str] | None`. It returns `None` when the session is not a check session; otherwise it returns the files and records the materialisation.
@@ -1810,16 +1846,12 @@ git commit -m "feat(memory): candidate overlay applied inside the one delivery s
 
 **Why the everyone scope and not Admin.** A check answers a question about the organisation's data, so it needs the access an ordinary person has. A system identity gets none today: `_reaches_everyone_scope` returns `is_person(row)`. Admin would let an unattended, model-driven turn reach every table and every admin tool. Under the everyone scope, a question that needs a group-restricted table fails in both arms, so the proposal gets no lift, stays `unverified` and goes to a person. That is fail-closed. Open question 1 asks the spec owner to confirm.
 
-**The audience a check sees.** It is the audience of the proposal being evaluated, not the runner's own groups:
-- `audience: "all"` gives `DeliveryAudience(groups=frozenset(), domain_ids=None)`;
-- `audience: "group:Finance"` gives `DeliveryAudience(groups=frozenset({"Finance"}), domain_ids=None)`.
-
-Both arms use the same audience, so the only difference between them is the overlay.
+**The audience a check sees.** Only proposals addressed to everyone are checked (*Global Constraints*). For them, `check_audience` returns `DeliveryAudience(groups=frozenset(), domain_ids=None)`. That is the same bundle in both arms, with no group-addressed item, and the runner's data access matches the audience: the everyone scope for both. For any other audience it returns `None`, and the resolver returns `None`, so such a session gets no corporate memory at all. The runner never starts one anyway (Task 10).
 
 **Resolution rules** for `check_delivery_for_session`. Each line that does not hold returns the value in brackets:
 1. `is_check_runner(user_email)` [`None`].
 2. `memory_checks_repo().attempt_for_session(session_id)` exists [`None`].
-3. The attempt's evaluation's proposal exists, with `target_kind == "memory"` [`None`].
+3. The attempt's evaluation's proposal exists, with `target_kind == "memory"`, and `check_audience` of its payload is not `None` [`None`].
 4. Arm `baseline`: return `CheckDelivery(session_id, "baseline", check_audience(payload), overlay=None)`.
 5. Arm `candidate`: every proposal in `attempt["proposal_ids"]` is in `evaluating`, and `build_overlay` succeeds against `memory_items_rows_for(...)`. Then return the delivery with the overlay. If any of this fails, return `CheckDelivery(..., arm="candidate", overlay=None)`. Task 10 counts an attempt like that as an error, because its `overlay_fingerprint` stays `None`.
 
@@ -1952,12 +1984,12 @@ def test_a_check_session_records_no_usage(world):
     assert record_session_memory_delivery(_session("s-usage")) == 0
 
 
-def test_a_group_proposal_is_checked_as_that_group():
+def test_only_an_everyone_audience_is_checkable():
     from src.corporate_memory.check_sessions import check_audience
 
-    audience = check_audience({"audience": "group:Finance"})
-    assert audience.groups == frozenset({"Finance"}) and audience.domain_ids is None
-    assert check_audience({"audience": "all"}).groups == frozenset()
+    assert check_audience({"audience": "group:Finance"}) is None
+    everyone = check_audience({"audience": "all"})
+    assert everyone.groups == frozenset() and everyone.domain_ids is None
 ```
 
 Add `test_knowledge_search_in_a_check_session_sees_the_overlay_and_records_nothing` through the HTTP route:
@@ -2031,7 +2063,7 @@ import logging
 from collections.abc import Mapping
 
 from app.auth.system_users import MEMORY_CHECK_RUNNER_USER_EMAIL
-from src.corporate_memory.delivery import AUDIENCE_ALL, GROUP_PREFIX, DeliveryAudience, memory_items_rows_for
+from src.corporate_memory.delivery import AUDIENCE_ALL, DeliveryAudience, memory_items_rows_for
 from src.corporate_memory.overlay import CheckDelivery, OverlayError, build_overlay
 
 logger = logging.getLogger(__name__)
@@ -2043,10 +2075,10 @@ def is_check_runner(email: str | None) -> bool:
     return (email or "").strip().lower() == MEMORY_CHECK_RUNNER_USER_EMAIL
 
 
-def check_audience(payload: Mapping) -> DeliveryAudience:
-    audience = str(payload.get("audience") or AUDIENCE_ALL)
-    group = audience[len(GROUP_PREFIX):] if audience.startswith(GROUP_PREFIX) else ""
-    return DeliveryAudience(groups=frozenset({group}) if group else frozenset(), domain_ids=None)
+def check_audience(payload: Mapping) -> DeliveryAudience | None:
+    if str(payload.get("audience") or AUDIENCE_ALL) != AUDIENCE_ALL:
+        return None
+    return DeliveryAudience(groups=frozenset(), domain_ids=None)
 
 
 def rules_fingerprint(files: Mapping[str, str]) -> str:
@@ -2074,6 +2106,8 @@ def check_delivery_for_session(session_id: str | None, user_email: str | None) -
     if subject is None or (subject.get("target_kind") or MEMORY) != MEMORY:
         return None
     audience = check_audience(subject.get("payload") or {})
+    if audience is None:
+        return None
     if attempt["arm"] != "candidate":
         return CheckDelivery(session_id=session_id, arm="baseline", audience=audience, overlay=None)
     named = [proposals.get(pid) for pid in attempt.get("proposal_ids") or []]
@@ -2199,7 +2233,7 @@ git commit -m "feat(memory): check-runner sessions get the candidate overlay and
   - `run_verdict(passes: int, attempts: int, errors: int) -> str`.
   - `Verdict`, a frozen dataclass: `status: str`, `reason: str`, `baseline_rate: float | None`, `candidate_rate: float | None`.
   - `score_evaluation(results: Sequence[ArmResult], *, margin: float) -> Verdict`.
-  - `REASONS = ("verified", "no_checks", "incomplete", "error", "regression", "no_lift", "budget_exhausted", "decided", "stale")`.
+  - `REASONS = ("verified", "no_checks", "incomplete", "error", "regression", "no_lift", "budget_exhausted", "decided", "stale", "audience_not_checkable")`.
 
 **The scoring rule:**
 1. No proposal-role result means `unverified` / `no_checks`.
@@ -2210,7 +2244,7 @@ git commit -m "feat(memory): check-runner sessions get the candidate overlay and
 6. If `candidate_rate - baseline_rate < margin`, the result is `unverified` / `no_lift`. Use a `1e-9` tolerance.
 7. Otherwise the result is `verified` / `verified`.
 
-`budget_exhausted`, `decided` and `stale` are set by the runner (Task 10), never by this function.
+`budget_exhausted`, `decided`, `stale` and `audience_not_checkable` are set by the runner (Task 10), never by this function.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -2715,6 +2749,17 @@ def test_a_chat_spend_cap_reads_as_budget_exhausted(executor, fake_manager, monk
 
 def test_a_concurrency_cap_is_its_own_error(executor, fake_manager, monkeypatch): ...
 def test_a_kill_failure_is_logged_not_raised(executor, fake_manager, monkeypatch): ...
+def test_a_cancelled_wait_still_closes_the_sandbox(executor, fake_manager, monkeypatch):
+    async def stalls(manager, *, on_session_created, **_):
+        on_session_created("s-stuck")
+        await asyncio.sleep(3600)
+
+    monkeypatch.setattr("app.chat.check_executor.run_one_shot", stalls)
+    monkeypatch.setattr("app.chat.check_executor.WAIT_MARGIN_S", 0)
+    outcome = executor.run(question="q", on_session_created=lambda _sid: None, timeout_s=1)
+    assert (outcome.session_id, outcome.error) == ("s-stuck", "timeout")
+    assert fake_manager.killed == ["s-stuck"] or fake_manager.killed == ["s-stuck", "s-stuck"]
+    assert "s-stuck" in fake_manager.archived
 ```
 
 The fixture starts a real event loop on a background thread (`asyncio.new_event_loop()` plus `threading.Thread(target=loop.run_forever, daemon=True)`) and stops it on teardown, because the executor submits to a loop owned by another thread, exactly as the worker does.
@@ -2813,65 +2858,86 @@ class ChatTurnExecutor:
         except Exception:
             logger.exception("memory check: archiving session %s failed", chat_id)
 
-    async def _run(self, question: str, hook: Callable[[str], None], timeout_s: int) -> TurnOutcome:
-        created: list[str] = []
-
+    async def _run(
+        self, question: str, hook: Callable[[str], None], timeout_s: int, created: list[str]
+    ) -> TurnOutcome:
         def remember(chat_id: str) -> None:
             created.append(chat_id)
             hook(chat_id)
 
         result: dict = {}
         error: str | None = None
-        try:
-            result = await run_one_shot(
-                self._manager,
-                user_email=MEMORY_CHECK_RUNNER_USER_EMAIL,
-                agent_id=None,
-                prompt=question,
-                timeout_s=timeout_s,
-                memory_off=True,
-                on_session_created=remember,
-            )
-        except Exception as exc:
-            error = _error_code(exc)
-        chat_id = created[0] if created else None
         messages: list[dict] = []
-        cost = 0.0
-        if chat_id:
+        try:
             try:
-                messages = [_as_dict(m) for m in self._manager._repo.list_messages(chat_id)]
-            except Exception:
-                logger.exception("memory check: reading session %s failed", chat_id)
-                error = error or "turn_failed"
-            await self._close(chat_id)
-            try:
-                from src.repositories import llm_calls_repo
-
-                cost = llm_calls_repo().session_cost_usd(chat_id)
-            except Exception:
-                logger.exception("memory check: cost for session %s unreadable", chat_id)
+                result = await run_one_shot(
+                    self._manager,
+                    user_email=MEMORY_CHECK_RUNNER_USER_EMAIL,
+                    agent_id=None,
+                    prompt=question,
+                    timeout_s=timeout_s,
+                    memory_off=True,
+                    on_session_created=remember,
+                )
+            except Exception as exc:
+                error = _error_code(exc)
+            if created:
+                try:
+                    messages = [_as_dict(m) for m in self._manager._repo.list_messages(created[0])]
+                except Exception:
+                    logger.exception("memory check: reading session %s failed", created[0])
+                    error = error or "turn_failed"
+        finally:
+            if created:
+                await asyncio.shield(self._close(created[0]))
         timed_out = bool(result.get("timed_out"))
         if error is None and result.get("error"):
             error = "budget_exhausted" if DAILY_BUDGET in str(result.get("error")) else "turn_failed"
         if error is None and timed_out:
             error = "timeout"
         return TurnOutcome(
-            session_id=chat_id,
+            session_id=created[0] if created else None,
             answer=str(result.get("answer") or ""),
             messages=messages,
             timed_out=timed_out,
             error=error,
-            cost_usd=cost,
+            cost_usd=_session_cost(created[0]) if created else 0.0,
         )
 
     def run(self, *, question: str, on_session_created: Callable[[str], None], timeout_s: int) -> TurnOutcome:
-        future = asyncio.run_coroutine_threadsafe(self._run(question, on_session_created, timeout_s), self._loop)
+        created: list[str] = []
+        future = asyncio.run_coroutine_threadsafe(
+            self._run(question, on_session_created, timeout_s, created), self._loop
+        )
         try:
-            return future.result(timeout=timeout_s + 60)
+            return future.result(timeout=timeout_s + WAIT_MARGIN_S)
         except Exception as exc:
             future.cancel()
-            return TurnOutcome(None, "", [], True, _error_code(exc) if not isinstance(exc, TimeoutError) else "timeout", 0.0)
+            if created:
+                closing = asyncio.run_coroutine_threadsafe(self._close(created[0]), self._loop)
+                try:
+                    closing.result(timeout=CLOSE_TIMEOUT_S)
+                except Exception:
+                    logger.exception("memory check: closing session %s after a timed-out wait failed", created[0])
+            timed_out = isinstance(exc, TimeoutError)
+            return TurnOutcome(
+                session_id=created[0] if created else None,
+                answer="",
+                messages=[],
+                timed_out=timed_out,
+                error="timeout" if timed_out else _error_code(exc),
+                cost_usd=0.0,
+            )
 ```
+
+Add `WAIT_MARGIN_S = 60` and `CLOSE_TIMEOUT_S = 60` to the module constants, and a module-level `_session_cost(chat_id: str) -> float`. It wraps `llm_calls_repo().session_cost_usd(chat_id)` and logs, returning `0.0` on failure.
+
+The session is closed on every path:
+- **Normal return:** the `finally` closes it, after the messages are read.
+- **An exception inside the turn:** the `finally` closes it.
+- **The thread's wait times out:** `future.cancel()` raises `CancelledError` inside `_run`. The `finally` still runs, and `asyncio.shield` keeps that close from being cancelled in turn. `run()` then submits a second, independent close and waits up to `CLOSE_TIMEOUT_S` for it.
+
+`kill` and `archive_abandoned_session` on an already-closed session are no-ops wrapped in `_close`'s own handlers, so the double close is harmless. `created` lives in `run()`'s frame, so the session id survives the cancelled coroutine.
 
 `ConcurrencyCapHit` must be importable from `app.chat.manager`; confirm with `grep -n "class ConcurrencyCapHit" app/chat/*.py` and import it from wherever it lives.
 
@@ -2902,21 +2968,28 @@ git commit -m "feat(memory): run one check attempt as a headless agent turn and 
 **Interfaces:**
 - Consumes everything above.
 - Produces in `check_runner.py`:
-  - Constants: `ATTEMPT_TIMEOUT_S = 180`, `ATTEMPT_MARGIN_S = 30`, `MAX_REGRESSION_CHECKS = 2`, `MAX_PROPOSALS_PER_TICK = 3`, `STALE_AFTER = timedelta(hours=2)`, `MAX_EVALUATIONS_PER_PROPOSAL = 2`, `CHECK_RUNNER_ACTOR = "memory-check-runner"`.
-  - `run_checks(*, executor: TurnExecutor, extractor, deadline: float, catalog: Catalog, now: datetime | None = None) -> dict`, which returns stats.
-  - `evaluate_proposal(proposal: dict, evaluation: dict, *, executor, extractor, config: Mapping, deadline: float, catalog: Catalog) -> str`, which returns `"finished"` or `"paused"`.
+  - Constants: `ATTEMPT_TIMEOUT_S = 180`, `ATTEMPT_MARGIN_S = 30`, `LEASE_SECONDS = 2 * ATTEMPT_TIMEOUT_S + 60`, `MAX_REGRESSION_CHECKS = 2`, `MAX_PROPOSALS_PER_TICK = 3`, `STALE_AFTER = timedelta(hours=2)`, `MAX_EVALUATIONS_PER_PROPOSAL = 2`, `CHECK_RUNNER_ACTOR = "memory-check-runner"`.
+  - `run_checks(*, executor: TurnExecutor, extractor, deadline: float, catalog: Catalog, owner: str | None = None, now: datetime | None = None) -> dict`, which returns stats. `owner` is the lease holder's name. `None`, which is what the job passes, means a fresh `uuid4().hex` for that tick, so every tick is a distinct holder.
+  - `evaluate_proposal(proposal: dict, evaluation: dict, *, executor, extractor, config: Mapping, deadline: float, catalog: Catalog, owner: str) -> str`, which returns `"finished"` or `"paused"`.
   - `Catalog`, a frozen dataclass: `tables: frozenset[str]`, `metrics: frozenset[str]`.
 - Produces in `kinds_memory_checks.py`: `run_corporate_memory_checks(payload: dict) -> dict`.
 
 **What one tick does (`run_checks`):**
 1. **Gates.** `get_memory_config()` is not `None`, `memory_checks_repo()` resolves (Postgres), and a chat manager and loop exist in this process. Otherwise return `{"status": "skipped", "reason": ...}`.
-2. **Stale sweep.** Each `running` evaluation older than `STALE_AFTER` is closed as `unverified` / `stale`. If its proposal has fewer than `MAX_EVALUATIONS_PER_PROPOSAL` evaluations, the proposal goes back to `drafted`; otherwise it ends `unverified`.
-3. **Resume** `running_evaluations(limit=MAX_PROPOSALS_PER_TICK)` first. These are evaluations an earlier tick paused at its deadline.
+2. **Stale sweep.** Each `running` evaluation older than `STALE_AFTER` **whose lease has expired** is closed as `unverified` / `stale`. If its proposal has fewer than `MAX_EVALUATIONS_PER_PROPOSAL` evaluations, the proposal goes back to `drafted`; otherwise it ends `unverified`.
+3. **Resume** `leasable_evaluations(limit=MAX_PROPOSALS_PER_TICK)` first. These are evaluations an earlier tick paused at its deadline, or whose worker died. Each one is resumed only if `lease_evaluation(id, owner=tick_owner, seconds=LEASE_SECONDS)` returns True, and the new holder first calls `abandon_running_attempts`. `tick_owner` is `run_checks`'s `owner`. `LEASE_SECONDS = 2 * ATTEMPT_TIMEOUT_S + 60`.
 4. **Claim** `claim_for_evaluation(limit=MAX_PROPOSALS_PER_TICK - resumed)` and open an evaluation for each (`trigger="proposal"`, `runs_per_arm=config["check_runs_per_arm"]`, `margin=config["check_margin"]`, `attempt_count=` previous evaluations + 1).
-5. Call `evaluate_proposal` for each, in order, until the deadline.
+5. Call `evaluate_proposal` for each, in order, until the deadline. On `"paused"`, call `release_evaluation` so the next tick can take it over at once.
+
+**Why two workers never run one attempt.** Three things together:
+- the scheduler's fixed idempotency key (`corporate-memory-check`) keeps two scheduled ticks from being queued or running at once;
+- a requested run (Task 13), or a tick that outlives its 600 s cadence, can only touch an evaluation it leased;
+- the partial unique index on `(run_id, ordinal)` for live attempts rejects a second live attempt at the same position even if the first two fail.
+
+If `add_attempt` raises `IntegrityError`, the worker has lost a race it should not have reached. It stops that evaluation (`"paused"`), without counting an error.
 
 **What `evaluate_proposal` does.** It resumes; it never redoes a finished attempt.
-1. If `budget_left(config) <= 0`, finish `budget_exhausted`.
+1. If `check_audience(payload)` is `None`, finish `audience_not_checkable`, with no drafting, no attempt and no spend. Then, if `budget_left(config) <= 0`, finish `budget_exhausted`.
 2. **Checks.** If the proposal has no active checks, draft them (`draft_checks`, with `current = memory_items_rows_for(target and losers)`) and store them with `created_by=CHECK_RUNNER_ACTOR`. If there are still none, finish `no_checks`.
 3. **Regression set**, chosen once per evaluation and stored with `set_regression_checks`:
    - For `update` and `resolve_conflict`, the target's active checks come first.
@@ -2924,6 +2997,7 @@ git commit -m "feat(memory): run one check attempt as a headless agent turn and 
    - At most `MAX_REGRESSION_CHECKS` in total.
 4. **Attempt order.** For each check (proposal checks first, then regression checks), for `ordinal` in `range(k)`, for arm in `("baseline", "candidate")`. The arms are interleaved so model drift during the evaluation hits both equally. Skip any `(run, ordinal)` that already has a `passed` or `failed` attempt.
 5. **Before each attempt:**
+   - Renew the lease: `lease_evaluation(id, owner=tick_owner, seconds=LEASE_SECONDS)`. If it returns False, another worker took over: return `"paused"` and write nothing more.
    - If the time left is under `ATTEMPT_TIMEOUT_S + ATTEMPT_MARGIN_S`, return `"paused"`.
    - If `budget_left <= 0`, finish `budget_exhausted`.
    - If the proposal is no longer `evaluating`, close the evaluation as `abandoned` / `decided` and return `"finished"`.
@@ -2933,18 +3007,24 @@ git commit -m "feat(memory): run one check attempt as a headless agent turn and 
    - the attempt row's `rules_fingerprint` is `None` (the rules were never materialised);
    - it is a candidate attempt and its `overlay_fingerprint` is `None` (Review Focus 2).
 
-   Otherwise grade it with `grade_attempt(parse_expect(check["expectations"]), answer=outcome.answer, tool_calls=extract_tool_calls(outcome.messages), tool_results=extract_tool_results(outcome.messages), delivered_ids=attempt["detail"].get("delivered_ids") or [])`, and set `passed` or `failed` with `detail` = the grade's `matched`, `missed` and `grounded`. Record `cost_usd` on the attempt.
+   Otherwise grade it with `grade_attempt(parse_expect(check["expectations"]), answer=outcome.answer, tool_calls=extract_tool_calls(outcome.messages), tool_results=extract_tool_results(outcome.messages), delivered_ids=attempt["detail"].get("delivered_ids") or [])`, and set `passed` or `failed` with `detail` = the grade's `matched`, `missed` and `grounded`. Record `cost_usd` on the attempt from `llm_calls_repo().session_cost_usd(outcome.session_id)`, never from `outcome.cost_usd`. A timed-out wait returns before the broker's last row lands, and the ledger is the record either way.
 7. **Errors.**
    - `outcome.error == "budget_exhausted"` finishes the evaluation `budget_exhausted` immediately.
    - Any other error gets one retry for the same `(run, ordinal)`. A second error at that position finishes it `error`.
 8. **Closing.** When every planned attempt has a `passed` or `failed` result:
    - Close each run with `run_verdict` and with `knowledge_fingerprint` = the run's attempts' `rules_fingerprint`s joined and hashed.
    - Build the `ArmResult`s and call `score_evaluation`.
-   - `close_evaluation(...)` with the rates and the summed cost.
-   - `proposals.finish_evaluation(proposal_id, status=verdict.status)`. If that returns `False` (decided meanwhile), change the evaluation's status to `abandoned` with reason `decided`.
-   - If the status is `verified`, call `auto_apply_if_allowed(proposal_id)`.
+   - Then `_settle(evaluation, proposal_id, status, reason, rates, cost)`.
+   - After it commits, if the proposal really became `verified`, call `auto_apply_if_allowed(proposal_id)`.
 
-"Finish `<reason>`" means: close the evaluation `unverified` with that reason and the rates computed so far (or `None`), then `finish_evaluation(proposal_id, status="unverified")`. Nothing on any finish path writes `verified` except step 8 with a `verified` verdict.
+`_settle` is **one transaction** (`memory_items_repo().transaction()`, the one `review.decide` uses):
+1. `proposals.lock(proposal_id, conn=conn)`, a `FOR UPDATE` lock that serialises against `decide`.
+2. If the proposal is still `evaluating`, `finish_evaluation(proposal_id, status=status, conn=conn)` and `close_evaluation(..., status=status, reason=reason, conn=conn)`.
+3. Otherwise a reviewer decided it first. Then `close_evaluation(..., status="abandoned", reason="decided", conn=conn)` and leave the proposal alone.
+
+A reviewer's decision and the runner's verdict can therefore never both stand: the review page never shows `verified` on a rejected proposal. The evaluation is never closed while the proposal transition can still lose.
+
+"Finish `<reason>`" means `_settle` with `status="unverified"`, that reason and the rates computed so far (or `None`). Nothing on any finish path writes `verified` except step 8 with a `verified` verdict.
 
 - [ ] **Step 1: Write the failing runner tests**
 
@@ -2997,15 +3077,19 @@ def test_a_spent_budget_marks_the_proposal_unverified_never_verified(world):
 def test_budget_running_out_mid_evaluation_stops_it_unverified(world): ...
 def test_a_deadline_pauses_and_the_next_tick_resumes_without_rerunning_attempts(world): ...
 def test_a_decision_mid_evaluation_abandons_it_and_touches_nothing(world): ...
+def test_a_decision_racing_the_close_leaves_the_evaluation_abandoned_not_verified(world): ...
+def test_two_overlapping_ticks_never_run_the_same_attempt(world): ...
+def test_an_expired_lease_is_taken_over_and_its_running_attempt_is_errored(world): ...
 def test_a_stale_evaluation_is_requeued_once_then_unverified(world): ...
 def test_semantic_proposals_are_never_claimed(world): ...
 def test_verified_with_auto_policy_applies_the_proposal(world): ...
 def test_verified_with_review_policy_waits_for_a_person(world): ...
 def test_a_regression_in_the_targets_own_check_blocks_an_update(world): ...
+def test_a_group_proposal_ends_unverified_without_spending(world): ...
 def test_check_runs_record_cost_and_fingerprints(world): ...
 ```
 
-Write each one out in full. For `test_a_spent_budget_marks_the_proposal_unverified_never_verified`, use the `llm_calls` row builder from Task 3's test as `seed_llm_call`. For `test_semantic_proposals_are_never_claimed`, insert an `improvement_proposals` row with `target_kind='semantic_model'` and `status='drafted'` by raw SQL (the only way such a row could exist) and assert it is never claimed and keeps `drafted`. For `test_verified_with_auto_policy_applies_the_proposal`, use `approval_policy: auto`, two evidence rows from distinct users, one domain and `audience_hint` `org-wide`, then assert the proposal is `applied` and an item exists. For the deadline test, pass `deadline=time.monotonic() + ATTEMPT_TIMEOUT_S + ATTEMPT_MARGIN_S + 0.5` so exactly one attempt fits; assert `"paused"` and one attempt; run again with a long deadline; assert the total executor calls equal the planned attempts, with no repeats.
+Write each one out in full. For `test_a_spent_budget_marks_the_proposal_unverified_never_verified`, use the `llm_calls` row builder from Task 3's test as `seed_llm_call`. For `test_semantic_proposals_are_never_claimed`, insert an `improvement_proposals` row with `target_kind='semantic_model'` and `status='drafted'` by raw SQL (the only way such a row could exist) and assert it is never claimed and keeps `drafted`. For `test_verified_with_auto_policy_applies_the_proposal`, use `approval_policy: auto`, two evidence rows from distinct users, one domain and `audience_hint` `org-wide`, then assert the proposal is `applied` and an item exists. For `test_a_decision_racing_the_close_leaves_the_evaluation_abandoned_not_verified`, have the recorded executor's last attempt call `decide(..., "reject")` before it returns. Assert that the proposal is `rejected`, the evaluation is `abandoned` / `decided`, and `auto_apply_if_allowed` was not called. For `test_two_overlapping_ticks_never_run_the_same_attempt`, start `run_checks` on two threads with two `RecordedTurnExecutor`s that block on a shared `threading.Barrier` inside their first attempt. Assert that the union of their `(run_id, ordinal)` attempts has no duplicate live position, and that the total executor calls equal the planned attempts. For the deadline test, pass `deadline=time.monotonic() + ATTEMPT_TIMEOUT_S + ATTEMPT_MARGIN_S + 0.5` so exactly one attempt fits; assert `"paused"` and one attempt; run again with a long deadline; assert the total executor calls equal the planned attempts, with no repeats.
 
 - [ ] **Step 2: Run to verify they fail**
 
@@ -3021,9 +3105,9 @@ Write `src/corporate_memory/check_runner.py` to the algorithm above. Keep each n
 - `_regression_checks(proposal)`
 - `_plan(checks, regression, k)`, which returns `[(check, role, ordinal, arm)]`
 - `_run_attempt(...)`
-- `_close(evaluation, proposal, verdict)`
+- `_settle(evaluation, proposal_id, status, reason, rates, cost)`
 
-`_finish(evaluation, proposal_id, reason, rates)` is the only place that writes `unverified`. `_close` with a `verified` verdict is the only place that writes `verified`.
+`_settle` is the only place that writes a proposal's verdict. It writes `verified` only when step 8's verdict is `verified`.
 
 - [ ] **Step 4: Write the failing job and scheduler tests**
 
@@ -3287,9 +3371,9 @@ This task gives it a body. The proposals it names are queued for checking ahead 
 - Produces `enqueue_memory_checks(proposal_ids: Sequence[str]) -> dict | None` in `app/worker/kinds_memory_checks.py`. It calls `jobs_repo().enqueue("corporate-memory-check", {"proposal_ids": sorted_ids}, priority=CHECK_REQUEST_PRIORITY, max_attempts=job_max_attempts(KIND), idempotency_key=f"corporate-memory-check:{sha256(','.join(sorted_ids))[:16]}")` and returns the row. Two calls for the same ids while the first job is still queued or running return the same job (`deduped`).
 - Produces `CHECK_REQUEST_PRIORITY = 10`. This is above the scheduled tick's default `0`, so a worker claims a requested run first.
 - Changes `claim_for_evaluation(*, limit: int, proposal_ids: Sequence[str] | None = None)`. With `proposal_ids`, it claims only those: memory proposals in `drafted`, `FOR UPDATE SKIP LOCKED`.
-- Changes `run_checks(*, executor, extractor, deadline, catalog, now=None, proposal_ids: Sequence[str] | None = None)`. With `proposal_ids`:
+- Changes `run_checks(*, executor, extractor, deadline, catalog, owner=None, now=None, proposal_ids: Sequence[str] | None = None)`. With `proposal_ids`:
   - it still runs the stale sweep;
-  - it resumes only running evaluations of those proposals;
+  - it resumes only leasable running evaluations of those proposals;
   - it claims only those proposals;
   - it ignores `MAX_PROPOSALS_PER_TICK`.
 
@@ -3562,7 +3646,7 @@ In `tests/db_pg/test_memory_delivery_slice_pg.py`, add `test_an_open_evaluation_
 - Register candidate attempts for two runner session ids.
 - Assert that for every user and each of M3's five consumers (`bundle`, `sandbox`, `engine`, `domains`, `knowledge_search`) no candidate marker appears, and that every existing lesson still reaches exactly its receivers.
 
-Then add `test_a_check_session_of_a_group_proposal_sees_only_that_group`: the candidate session for a `group:Finance` proposal renders items addressed to Finance and `all`, and nothing addressed to Sales.
+Then add `test_a_group_proposal_is_never_run`. A `group:Finance` proposal ends `unverified` with reason `audience_not_checkable`. The executor is never called, nothing lands in the ledger, and a runner session registered for it by hand gets no corporate memory: `render_check_session_rules` returns `None`, and the user-level workspace is not rewritten.
 
 - [ ] **Step 3: Run**
 
@@ -3680,7 +3764,7 @@ git commit -m "docs(memory): memory checks in the glossary, reference doc, C4 mo
 
 These are raised on #3273 when this plan's PR opens. Each states what the plan does until it is answered.
 
-1. **Check-runner access.** The plan gives `memory-check-runner@system.local` the everyone scope: the access every person has, never Admin. A question that needs a group-restricted table then fails in both arms, and the proposal waits for a person. Is that right, or should a check run with the data access of its proposal's audience? That needs a grant per audience group.
+1. **Check-runner access.** The plan gives `memory-check-runner@system.local` the everyone scope: the access every person has, never Admin. A question that needs a group-restricted table then fails in both arms, and the proposal waits for a person. Because the runner cannot act as a group, the plan checks only proposals addressed to everyone. A group-addressed proposal ends `unverified` / `audience_not_checkable` without spending anything (review on #3974). Checking group proposals faithfully needs the runner to hold that group's data access for the run. Is that worth building, and when?
 2. **Expectation key names.** Rebuild §5.4 and §8.4 and the 2026-09-05 design name the result-side expectation `memory_items` (a list of ids). The CBB spec (#3932 §4.3) names it `expected_source` (one mapping) and says a check is promoted "by copying its `expect` block". The plan stores the CBB's block, `expected_source` included. On the instance it uses `{"memory_item": <id>}`, because the CBB's `{"memory_item_for": <lesson id>}` names a fixture lesson, which an instance does not have. It uses `{"annotation": <address>}` for the annotation variant, which the CBB spec leaves unnamed. Promotion renames the one key. Should §5.4 adopt `expected_source`, and is `annotation` the CBB's key?
 3. **Does grounding gate a check?** The 2026-09-05 design passes `memory_items` only when the id is in a tool result. In a memory check, the overlay puts the candidate into the delivered rules by construction, so gating on it would manufacture the lift. The plan records grounding on every attempt and leaves it out of the verdict.
 4. **`must_contain` on its own.** The 2026-09-05 design rejects a check whose only expectation is `must_contain`, or rolls it up as "weak". The plan accepts any check with an answer-side expectation, because the with/without contrast is the signal. It does drop any `must_contain` phrase that appears in the question.
@@ -3691,6 +3775,6 @@ These are raised on #3273 when this plan's PR opens. Each states what the plan d
 9. **Edit-then-approve.** When a reviewer edits a verified statement and approves it, the checks verified the unedited text. The plan adopts them anyway, and M6's re-check catches a mismatch. Should an edit re-run the checks before they become the item's checks?
 10. **What counts as a regression.** §5.4 says "no existing check that retrieves an item in the same subject regresses". The plan reads this as: the target's own checks plus up to two nearest items' checks, run in both arms, with a regression meaning fewer candidate passes than baseline passes. So an `update` that contradicts its target's existing checks always goes to a person. Is that the intent?
 11. **Retire and resolve-conflict checks.** They are never auto-applied (§5.5), but the plan still checks them, for the reviewer. That is worth the cost only if the review UI shows the result. Confirm?
-12. **The audience a check runs as.** The plan uses the audience of the proposal being evaluated, the same in both arms: a `group:X` proposal is checked as a member of X, with every domain granted. Is "every domain" right, or should the check also narrow to the proposal's domains?
+12. **The audience a check runs as.** An everyone-addressed proposal is checked with every memory domain granted, the same in both arms. Is "every domain" right, or should the check narrow to the proposal's domains?
 13. **The word "overlay".** The semantic-edits design lists "overlay" under _Avoid_ for **Effective Document**, while §5.4 names the **candidate overlay**. The plan adds both to the glossary, each _Avoid_-listing the other. Confirm, or rename one?
 14. **Chat spend cap.** The runner is also bound by `chat.daily_anthropic_spend_usd` (default 20 USD per sender). The plan documents that rather than exempting the runner. Should the runner be exempt, with only the memory check budget binding?
