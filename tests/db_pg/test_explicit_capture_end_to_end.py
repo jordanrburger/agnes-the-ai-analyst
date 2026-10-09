@@ -1,0 +1,140 @@
+from __future__ import annotations
+
+import pytest
+import sqlalchemy as sa
+
+from app.chat.config import ChatConfig
+
+pytestmark = pytest.mark.pg
+
+
+class Scripted:
+    def __init__(self, *replies):
+        self.replies = list(replies)
+
+    def extract_json(self, prompt, max_tokens, json_schema, schema_name, system=None, *, timeout_s=None):
+        return self.replies.pop(0)
+
+
+def _create(statement):
+    return {
+        "action": "create",
+        "target_id": "",
+        "conflict_item_ids": [],
+        "title": statement[:40],
+        "statement": statement,
+        "domain_ids": ["md_finance"],
+        "reason": "stated by the user",
+    }
+
+
+@pytest.fixture
+def instance(pg_engine_with_schema, monkeypatch, tmp_path):
+    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine_with_schema.url))
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    from src import db_pg
+
+    db_pg.dispose()
+    db_pg.get_engine()
+    import app.api.agent_memory as am
+    import app.worker.kinds_corporate_memory as job
+    from src.corporate_memory import explicit_capture, review
+
+    config = {"enabled": True, "approval_policy": "review", "min_distinct_users": 2}
+    for module in (explicit_capture, review, job):
+        monkeypatch.setattr(module, "get_memory_config", lambda: config)
+    queued = []
+    monkeypatch.setattr(explicit_capture, "_enqueue", lambda: queued.append(1) or True)
+    monkeypatch.setattr(am, "enqueue_direct_improvement", lambda: queued.append(1) or True)
+    monkeypatch.setattr(am, "read_turn", lambda session_id: None)
+    from src.repositories import memory_domains_repo
+
+    memory_domains_repo().ensure_seed(domain_id="md_finance", slug="finance", name="Finance")
+    return pg_engine_with_schema, queued
+
+
+def _remember(content, *, confirm_line=True):
+    import app.api.agent_memory as am
+
+    return am.write_memory(
+        user_id="u1",
+        agent={"id": "a1", "owner_user_id": "u1", "memory_write_mode": "propose"},
+        session=None,
+        session_id="s1",
+        content=content,
+        cfg=ChatConfig(),
+        scope="organization",
+        confirm_line=confirm_line,
+    )
+
+
+def _signals(engine):
+    with engine.connect() as conn:
+        return conn.execute(sa.text("SELECT count(*) FROM memory_signals")).scalar()
+
+
+def _run_fast_path(monkeypatch, *replies):
+    import app.worker.kinds_corporate_memory as job
+
+    monkeypatch.setattr(job, "get_session_analysis_config", lambda: {"model": "m"})
+    monkeypatch.setattr(job, "_build_extractor", lambda model: Scripted(*replies))
+    monkeypatch.setattr(job, "default_embedder", lambda: None)
+    return job.run_corporate_memory_improve({"only": "direct"})
+
+
+def test_suggest_for_everyone_reaches_the_review_queue(instance, monkeypatch):
+    from src.corporate_memory.explicit_capture import suggest_memory_note
+    from src.repositories import agent_memories_repo, improvement_proposals_repo
+
+    engine, queued = instance
+    note = _remember("Our fiscal year starts in July.")
+    assert _signals(engine) == 0
+    suggest_memory_note(note=agent_memories_repo().get(note["id"]), user_id="u1", content=None, cfg=ChatConfig())
+    assert queued == [1]
+    result = _run_fast_path(monkeypatch, _create("Our fiscal year starts in July."))
+    assert result["checks"]["status"] == "not_available"
+    proposal = improvement_proposals_repo().get(result["proposal_ids"][0])
+    assert proposal["status"] == "unverified"
+    assert [(e["source"], e["thread_id"], e["user_id"]) for e in proposal["evidence"]] == [("chat", "s1", "u1")]
+    assert proposal["support_distinct_users"] == 1
+
+
+def test_save_for_me_writes_no_signal(instance):
+    from src.repositories import agent_memories_repo
+
+    engine, queued = instance
+    note = _remember("Our fiscal year starts in July.")
+    agent_memories_repo().approve(note["id"])
+    assert _signals(engine) == 0 and queued == []
+
+
+def test_an_unconfirmed_call_on_a_line_writes_nothing(instance):
+    engine, queued = instance
+    _remember("Our fiscal year starts in July.")
+    assert _signals(engine) == 0 and queued == []
+
+
+def test_two_facts_in_one_turn_are_two_signals_and_two_proposals(instance, monkeypatch):
+    from src.corporate_memory.explicit_capture import suggest_memory_note
+    from src.repositories import agent_memories_repo
+
+    engine, _ = instance
+    for content in ("Our fiscal year starts in July.", "Test orders never count as revenue."):
+        note = _remember(content)
+        suggest_memory_note(note=agent_memories_repo().get(note["id"]), user_id="u1", content=None, cfg=ChatConfig())
+    assert _signals(engine) == 2
+    result = _run_fast_path(
+        monkeypatch, _create("Our fiscal year starts in July."), _create("Test orders never count as revenue.")
+    )
+    assert len(result["proposal_ids"]) == 2
+
+
+def test_without_a_line_the_signal_is_unconfirmed_and_carries_no_support(instance, monkeypatch):
+    from src.repositories import improvement_proposals_repo
+
+    engine, queued = instance
+    out = _remember("Our fiscal year starts in July.", confirm_line=False)
+    assert out["status"] == "queued_for_review" and queued == [1]
+    result = _run_fast_path(monkeypatch, _create("Our fiscal year starts in July."))
+    proposal = improvement_proposals_repo().get(result["proposal_ids"][0])
+    assert proposal["support_distinct_users"] == 0
