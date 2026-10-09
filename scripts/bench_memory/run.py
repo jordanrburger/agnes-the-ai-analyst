@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import queue
+import re
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -47,6 +48,7 @@ class Settings:
     pool_size: int
     relay_timeout_s: float
     arms: tuple[str, ...]
+    rejudge: bool = False
     tier_config: dict = field(default_factory=dict)
 
 
@@ -96,13 +98,36 @@ def _extractor(model: str) -> Any:
     return create_extractor_from_env_or_config(None, model=model)
 
 
+_SAFE_SEGMENT = re.compile(r"[^A-Za-z0-9_.-]")
+
+
+def _segment(value: str) -> str:
+    cleaned = _SAFE_SEGMENT.sub("_", value).strip(".")
+    if not cleaned:
+        raise ValueError(f"unusable path segment {value!r}")
+    return cleaned
+
+
 def _item_dir(settings: Settings, arm: str, item: Item) -> Path:
-    return settings.run_dir / arm / "items" / item.dataset / item.item_id.replace("/", "_")
+    root = (settings.run_dir / arm / "items").resolve()
+    directory = (root / _segment(item.dataset) / _segment(item.item_id)).resolve()
+    if not directory.is_relative_to(root):
+        raise ValueError(f"item directory {directory} escapes {root}")
+    return directory
 
 
 def _e2e_questions(settings: Settings, item: Item) -> list[Question]:
     limit = int(settings.tier_config.get("e2e_questions_per_item", {}).get(item.dataset, 0))
     return [q for q in item.questions if not q.abstention][:limit]
+
+
+def _e2e_missing(settings: Settings, arm: str, item: Item) -> bool:
+    if arm != "b1" or E2E_ARM not in settings.arms:
+        return False
+    answered = {
+        r["question_id"] for r in read_jsonl(settings.run_dir / E2E_ARM / "answers.jsonl") if not r.get("error")
+    }
+    return any(q.question_id not in answered for q in _e2e_questions(settings, item))
 
 
 def _relay_with_retry(settings: Settings, user: agnes.BenchUser, prompt: str) -> dict[str, Any]:
@@ -118,7 +143,7 @@ def _relay_with_retry(settings: Settings, user: agnes.BenchUser, prompt: str) ->
 
 def _ingest_item(settings: Settings, admin: agnes.Admin, user: agnes.BenchUser, arm: str, item: Item) -> None:
     directory = _item_dir(settings, arm, item)
-    if (directory / "notebook.json").exists():
+    if (directory / "notebook.json").exists() and not _e2e_missing(settings, arm, item):
         return
     directory.mkdir(parents=True, exist_ok=True)
     (directory / "ingest.jsonl").unlink(missing_ok=True)
@@ -264,7 +289,7 @@ def answer(settings: Settings, items: list[Item], arm: str) -> None:
     from src.observability.llm_context import llm_context
 
     path = settings.run_dir / arm / "answers.jsonl"
-    done = {row["question_id"] for row in read_jsonl(path)}
+    done = {row["question_id"] for row in latest(read_jsonl(path)) if not row.get("error")}
     extractor = _extractor(settings.answerer_model)
     pending = [(item, q) for item in items for q in item.questions if q.question_id not in done]
 
@@ -318,8 +343,15 @@ def judge(settings: Settings, arm: str) -> None:
     rows = sorted(read_jsonl(settings.run_dir / arm / "answers.jsonl"), key=lambda r: r.get("error") is None)
     answers = list({r["question_id"]: r for r in rows}.values())
     path = settings.run_dir / arm / "judged.jsonl"
-    done = {row["question_id"] for row in latest(read_jsonl(path)) if row["j"]["label"] != "ERROR"}
-    pending = [row for row in answers if row["question_id"] not in done]
+    verdicts = {row["question_id"]: row for row in latest(read_jsonl(path))}
+    pending = [
+        row
+        for row in answers
+        if settings.rejudge
+        or row["question_id"] not in verdicts
+        or verdicts[row["question_id"]]["j"]["label"] == "ERROR"
+        or verdicts[row["question_id"]]["response"] != row["response"]
+    ]
     extractor = _extractor(settings.judge_model)
 
     def one(row: dict) -> dict:

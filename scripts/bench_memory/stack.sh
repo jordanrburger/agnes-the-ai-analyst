@@ -34,12 +34,13 @@ secrets() {
   [ -f "$STATE/kai_host_jwt.secret" ] || openssl rand -hex 32 > "$STATE/kai_host_jwt.secret"
   [ -f "$STATE/gateway.key" ] || echo "e2b_$(openssl rand -hex 20)" > "$STATE/gateway.key"
   [ -f "$STATE/apps_runner.token" ] || openssl rand -hex 24 > "$STATE/apps_runner.token"
+  [ -f "$STATE/pg.secret" ] || openssl rand -hex 24 > "$STATE/pg.secret"
   cp "$REPO/scripts/bench_memory/instance.yaml" "$STATE/config/instance.yaml"
   cp "$REPO/scripts/bench_memory/instance.yaml" "$STATE/data/state/instance.yaml"
   {
     echo "DATA_DIR=$STATE/data"
     echo "CONFIG_DIR=$STATE/config"
-    echo "DATABASE_URL=postgresql+psycopg://bench:bench@127.0.0.1:$PG_PORT/agnes_bench"
+    echo "DATABASE_URL=postgresql+psycopg://bench:$(cat "$STATE/pg.secret")@127.0.0.1:$PG_PORT/agnes_bench"
     echo "JWT_SECRET_KEY=$(cat "$STATE/jwt.secret")"
     echo "SESSION_SECRET=$(cat "$STATE/session.secret")"
     echo "KAI_HOST_JWT_SECRET=$(cat "$STATE/kai_host_jwt.secret")"
@@ -52,7 +53,7 @@ secrets() {
 
 postgres() {
   if ! docker ps -a --format '{{.Names}}' | grep -qx agnes-bench-pg; then
-    docker run -d --name agnes-bench-pg -e POSTGRES_USER=bench -e POSTGRES_PASSWORD=bench \
+    docker run -d --name agnes-bench-pg -e POSTGRES_USER=bench -e POSTGRES_PASSWORD="$(cat "$STATE/pg.secret")" \
       -p "127.0.0.1:$PG_PORT:5432" postgres:16 >/dev/null
   fi
   docker start agnes-bench-pg >/dev/null
@@ -101,7 +102,7 @@ engine() {
   {
     echo "HOST_MODULE=jwt"
     echo "PORT=3000"
-    echo "POSTGRES_URL=postgresql://bench:bench@host.docker.internal:$PG_PORT/kai_agent_db"
+    echo "POSTGRES_URL=postgresql://bench:$(cat "$STATE/pg.secret")@host.docker.internal:$PG_PORT/kai_agent_db"
     echo "HOST_JWT_ISSUER=agnes"
     echo "HOST_JWT_AUDIENCE=kai-agent"
     echo "HOST_AGENT_IDENTITY=Agnes memory bench"

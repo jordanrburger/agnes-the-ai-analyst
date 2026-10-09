@@ -88,3 +88,17 @@ def test_interval_brackets_the_accuracy() -> None:
     rows = [_row(f"q{i}", "single-hop", i % 2 == 0) for i in range(40)]
     low, high = report._interval(rows)
     assert low <= 50.0 <= high
+
+
+def test_item_directories_stay_inside_the_run_directory(tmp_path: Path) -> None:
+    import pytest
+
+    from scripts.bench_memory.run import _item_dir
+
+    settings = _settings(tmp_path)
+    escaped = Item(dataset="longmemeval", item_id="../../etc", sessions=(), questions=())
+    directory = _item_dir(settings, "b1", escaped)
+    assert directory.is_relative_to((settings.run_dir / "b1" / "items").resolve())
+    assert directory.name == "_.._etc"
+    with pytest.raises(ValueError, match="unusable"):
+        _item_dir(settings, "b1", Item(dataset="longmemeval", item_id="..", sessions=(), questions=()))

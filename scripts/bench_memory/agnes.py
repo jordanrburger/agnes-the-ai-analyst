@@ -45,7 +45,7 @@ class Admin:
         return response
 
     def user_costs(self) -> dict[str, dict[str, float]]:
-        body = self.request("GET", "/api/admin/telemetry/llm-cost", params={"window": "1d", "by": "user"}).json()
+        body = self.request("GET", "/api/admin/telemetry/llm-cost", params={"window": "all", "by": "user"}).json()
         return {str(g.get("key")): {k: float(g.get(k) or 0) for k in TOKEN_KINDS} for g in body.get("groups", [])}
 
     def _create_user(self, email: str) -> str:

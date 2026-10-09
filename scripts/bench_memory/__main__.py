@@ -24,6 +24,9 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--workers", type=int, default=8, help="parallel answerer and judge calls")
     parser.add_argument("--pool-size", type=int, default=2, help="bench users, i.e. notebooks ingested in parallel")
     parser.add_argument("--relay-timeout-s", type=float, default=900.0)
+    parser.add_argument(
+        "--rejudge", action="store_true", help="judge every answer again, e.g. after changing --judge-model"
+    )
     return parser
 
 
@@ -70,6 +73,7 @@ def main() -> None:
         pool_size=args.pool_size,
         relay_timeout_s=args.relay_timeout_s,
         arms=arms,
+        rejudge=args.rejudge,
         tier_config=tier_config(args.tier),
     )
     items = load_items(settings)
