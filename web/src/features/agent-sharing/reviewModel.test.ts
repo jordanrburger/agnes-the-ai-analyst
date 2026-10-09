@@ -189,12 +189,12 @@ describe('summaryLines', () => {
     expect(lines[1]!.tone).toBe('risk')
   })
 
-  it('says Nothing new, and what could not be checked', () => {
+  it('says no new data or connections, and what could not be checked', () => {
     const none = summary({
       new_access: { ...summary().new_access, new_count: 0, has_count: 4, total_count: 4 },
     })
     expect(texts(summaryLines(req(), preview([], { summary: none }), { withNew: true }))[3]).toBe(
-      'new: Nothing new. Sales Ops already has everything it uses; 1 memory area can’t be checked',
+      'new: No new data or connections. Sales Ops can already reach everything it uses; 1 memory area can’t be checked',
     )
     const unknown = summary({ new_access: { ...summary().new_access, new_count: null } })
     expect(

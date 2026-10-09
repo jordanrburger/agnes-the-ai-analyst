@@ -30,7 +30,7 @@ def _make_pg_repo(pg_engine, monkeypatch):
     migrate_to_head(cfg)
 
     monkeypatch.setenv("AGNES_DB_URL", str(pg_engine.url))
-    import src.db_pg as db_pg
+    from src import db_pg
 
     db_pg.dispose()
     db_pg.get_engine()
@@ -99,6 +99,19 @@ def test_list_orders_by_term(repo):
     repo.create(id="b", term="Alpha", definition="a")
     terms = [r["term"] for r in repo.list()]
     assert terms == ["Alpha", "Zeta"]
+
+
+def test_list_and_search_page_through_offset(repo):
+    for i in range(5):
+        repo.create(id=f"t{i}", term=f"Churn {i}", definition="d")
+    first = [r["id"] for r in repo.list(limit=2, offset=0)]
+    second = [r["id"] for r in repo.list(limit=2, offset=2)]
+    rest = [r["id"] for r in repo.list(limit=2, offset=4)]
+    assert first + second + rest == ["t0", "t1", "t2", "t3", "t4"]
+    searched = [r["id"] for r in repo.search("churn", limit=2, offset=0)]
+    searched += [r["id"] for r in repo.search("churn", limit=2, offset=2)]
+    searched += [r["id"] for r in repo.search("churn", limit=2, offset=4)]
+    assert sorted(searched) == ["t0", "t1", "t2", "t3", "t4"]
 
 
 def test_delete_removes_row(repo):

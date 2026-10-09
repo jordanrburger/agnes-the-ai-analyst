@@ -60,6 +60,8 @@ import base64
 import json
 import logging
 import re
+import subprocess
+import sys
 import threading
 from collections import OrderedDict
 from collections.abc import Collection, Iterable, Mapping
@@ -223,6 +225,16 @@ def within_budget(entries: list[UploadEntry], budget_bytes: int) -> tuple[list[U
     return fits, dropped
 
 
+def is_refused_ooxml(entry: UploadEntry) -> bool:
+    from src.ingest.convert import oversized_ooxml_reason
+
+    try:
+        return oversized_ooxml_reason(entry.path) is not None
+    except Exception:
+        logger.warning("sandbox_uploads: size guard failed for %s; treating it as allowed", entry.name, exc_info=True)
+        return False
+
+
 def selected_archive_uploads(
     uploads_dir: Path | None,
     *,
@@ -239,6 +251,14 @@ def selected_archive_uploads(
     ``visible_names`` — see :func:`list_uploads`: the per-chat scoping gate.
     """
     entries = list_uploads(uploads_dir, visible_names=visible_names)
+    refused = [e for e in entries if is_refused_ooxml(e)]
+    if refused:
+        logger.warning(
+            "kai workspace: %d upload(s) refused by the Office size guard not shipped: %s",
+            len(refused),
+            ", ".join(e.name for e in refused),
+        )
+        entries = [e for e in entries if e not in refused]
     fits, dropped = within_budget(entries, budget_bytes)
     if dropped:
         logger.warning(
@@ -466,7 +486,10 @@ def pending_turn_uploads(
     fresh = [e for e in list_uploads(uploads_dir, visible_names=visible_names) if delivered.get(e.name) != e.stamp]
     fresh.sort(key=lambda e: e.name not in priority_names)
     too_big = [e for e in fresh if e.size > MAX_TURN_UPLOAD_BYTES]
-    ship, _deferred = within_budget([e for e in fresh if e.size <= MAX_TURN_UPLOAD_BYTES], budget_bytes)
+    small = [e for e in fresh if e.size <= MAX_TURN_UPLOAD_BYTES]
+    refused = [e for e in small if is_refused_ooxml(e)]
+    too_big.extend(refused)
+    ship, _deferred = within_budget([e for e in small if e not in refused], budget_bytes)
     return ship, too_big
 
 
@@ -514,7 +537,7 @@ _EXTRACTION_WORKERS = 2
 _FINISHED_EXTRACTIONS_KEPT = 8
 
 _extraction_pool = ThreadPoolExecutor(max_workers=_EXTRACTION_WORKERS, thread_name_prefix="sidecar-extract")
-_extractions: OrderedDict[tuple[str, int, int], Future] = OrderedDict()
+_extractions: OrderedDict[tuple[str, int, int, int, int], Future] = OrderedDict()
 _extractions_lock = threading.Lock()
 
 
@@ -533,6 +556,7 @@ class SidecarPlan:
     deferred: list[UploadEntry]
     failed: list[UploadEntry]
     unreadable: list[UploadEntry]
+    refused: list[UploadEntry] = field(default_factory=list)
     converting: list[UploadEntry] = field(default_factory=list)
 
 
@@ -557,18 +581,65 @@ class ExtractedText(str):
         return instance
 
 
-def _extraction_key(path: Path) -> tuple[str, int, int]:
+def _extraction_key(path: Path) -> tuple[str, int, int, int, int]:
+    from src.ingest.convert import ooxml_total_limit_mb
+
+    limits = (_child_memory_mb(), ooxml_total_limit_mb())
     try:
         stat = path.stat()
-        return (str(path), stat.st_size, stat.st_mtime_ns)
+        return (str(path), stat.st_size, stat.st_mtime_ns, *limits)
     except OSError:
-        return (str(path), 0, 0)
+        return (str(path), 0, 0, *limits)
+
+
+_CHILD_KILL_GRACE_S = 5
+
+
+def _child_command(path: str, memory_bytes: int) -> list[str]:
+    return [sys.executable, "-m", "src.ingest.extract_cli", path, str(memory_bytes), str(MAX_TURN_UPLOAD_BYTES)]
+
+
+_DEFAULT_CHILD_MEMORY_MB = 4096
+
+
+def _child_memory_mb() -> int:
+    from app.instance_config import get_value
+
+    try:
+        memory_mb = int(get_value("extraction", "chat_extraction_memory_mb", default=_DEFAULT_CHILD_MEMORY_MB))
+    except (TypeError, ValueError):
+        return _DEFAULT_CHILD_MEMORY_MB
+    return _DEFAULT_CHILD_MEMORY_MB if memory_mb < 0 else memory_mb
+
+
+def _child_extract(path: str) -> bytes:
+    try:
+        result = subprocess.run(
+            _child_command(path, _child_memory_mb() * 1024 * 1024),
+            capture_output=True,
+            timeout=EXTRACTION_TIMEOUT_S + _CHILD_KILL_GRACE_S,
+            check=False,
+            cwd=str(Path(__file__).resolve().parents[2]),
+        )
+    except subprocess.TimeoutExpired:
+        logger.warning(
+            "sandbox_uploads: extraction child for %s timed out and was killed", Path(path).name, exc_info=True
+        )
+        raise
+    if result.returncode != 0:
+        detail = result.stderr.decode("utf-8", "replace")[-500:] or f"exit {result.returncode}"
+        logger.warning(
+            "sandbox_uploads: extraction child for %s exited with code %s: %s",
+            Path(path).name,
+            result.returncode,
+            detail,
+        )
+        raise RuntimeError(detail)
+    return result.stdout
 
 
 def _extract_capped_text(path: str) -> ExtractedText:
-    from src.ingest.text_extract import extract_text
-
-    data = extract_text(path).full_text.strip().encode("utf-8")
+    data = _child_extract(path)
     return ExtractedText(data[:MAX_TURN_UPLOAD_BYTES].decode("utf-8", "ignore"), len(data) > MAX_TURN_UPLOAD_BYTES)
 
 
@@ -598,7 +669,7 @@ def _document_text(path: Path) -> str | None:
         )
         return ""
     except Exception:
-        logger.info("sandbox_uploads: no text could be extracted from %s", path.name, exc_info=True)
+        logger.warning("sandbox_uploads: no text could be extracted from %s", path.name, exc_info=True)
         return ""
 
 
@@ -619,7 +690,10 @@ def text_sidecars(
     deferred: list[UploadEntry] = []
     failed: list[UploadEntry] = []
     unreadable: list[UploadEntry] = []
+    refused: list[UploadEntry] = []
     converting: list[UploadEntry] = []
+    from src.ingest.convert import oversized_ooxml_reason
+
     remaining = budget_bytes - _NOTE_ALLOWANCE_BYTES
     channel_has_room = MAX_TURN_UPLOAD_BYTES - _NOTE_ALLOWANCE_BYTES >= _MIN_SIDECAR_BYTES
     for entry in too_big:
@@ -635,6 +709,9 @@ def text_sidecars(
             continue
         if remaining < _MIN_SIDECAR_BYTES or len(sidecars) >= _MAX_SIDECARS_PER_TURN:
             deferred.append(entry)
+            continue
+        if oversized_ooxml_reason(entry.path):
+            refused.append(entry)
             continue
         source = entry
         converted_to = None
@@ -678,7 +755,12 @@ def text_sidecars(
         )
         remaining -= len(text.encode("utf-8"))
     return SidecarPlan(
-        sidecars=sidecars, deferred=deferred, failed=failed, unreadable=unreadable, converting=converting
+        sidecars=sidecars,
+        deferred=deferred,
+        failed=failed,
+        unreadable=unreadable,
+        refused=refused,
+        converting=converting,
     )
 
 
@@ -727,9 +809,18 @@ def unreadable_note(names: list[str]) -> str:
     return (
         f"[Agnes: {_listed_names(names)} could not be delivered to this session's sandbox — "
         "too large to send mid-conversation, and its text could not be read (no text layer, "
-        "password-protected, damaged, or too slow to extract). Do not claim to have read it. "
+        "password-protected, damaged, too slow to extract, or the text extractor failed). Do not claim to have read it. "
         "Tell the user the document may be a scan, that a text-based copy would work here, and "
         "that a new conversation loads the original file into the workspace.]"
+    )
+
+
+def refused_note(names: list[str]) -> str:
+    return (
+        f"[Agnes: {_listed_names(names)} could not be delivered to this session's sandbox — "
+        "too large to send mid-conversation, and it expands to far more data than a normal document "
+        "of its size, so Agnes did not open it. Do not claim to have read it. "
+        "Tell the user a smaller copy would work here.]"
     )
 
 

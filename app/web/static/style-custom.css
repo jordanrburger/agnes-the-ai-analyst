@@ -6609,6 +6609,8 @@ details.section-card > summary {
 .pv-note { margin-top: 30px; color: var(--ds-text-secondary); line-height: 1.65; }
 .pv-h2 { font-size: 17px; margin: 0 0 8px; color: var(--ds-text-primary); }
 .pv-note p { margin: 0 0 10px; }
+.pv-page { padding: 56px 20px 72px; }
+.pv-wrap { max-width: 68ch; margin: 0 auto; }
 /* In the popup, the content sits inside .modal-card--wide's own padding —
    the bare /privacy page's .pv-wrap max-width/centering does not apply, so
    nothing here assumes a fixed reading width. */
