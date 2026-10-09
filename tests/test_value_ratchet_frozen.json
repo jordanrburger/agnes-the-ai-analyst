@@ -76,7 +76,7 @@
     "tests/test_chat_deployment_gates.py": 1,
     "tests/test_chat_frame_envelope.py": 3,
     "tests/test_chat_inbound.py": 3,
-    "tests/test_chat_manager.py": 12,
+    "tests/test_chat_manager.py": 13,
     "tests/test_chat_question_gate.py": 5,
     "tests/test_chat_restore_lifecycle.py": 2,
     "tests/test_chat_routing.py": 1,
