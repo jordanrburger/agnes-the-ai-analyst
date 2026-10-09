@@ -443,22 +443,33 @@ class MemorySignalsPgRepository:
                 deleted += result.rowcount or 0
         return deleted
 
+    def _version_filter(self, prompt_version: int, include_direct: bool) -> Any:
+        table = self._table
+        if include_direct:
+            return sa.or_(table.c.prompt_version == prompt_version, table.c.origin != ORIGIN_SESSION_ANALYSIS)
+        return table.c.prompt_version == prompt_version
+
     def list_signals(
-        self, *, limit: int = 50, kind: str | None = None, prompt_version: int | None = None
+        self,
+        *,
+        limit: int = 50,
+        kind: str | None = None,
+        prompt_version: int | None = None,
+        include_direct: bool = False,
     ) -> list[dict[str, Any]]:
         table = self._table
         stmt = sa.select(table).order_by(table.c.created_at.desc(), table.c.id).limit(limit)
         if kind is not None:
             stmt = stmt.where(table.c.signal_kind == kind)
         if prompt_version is not None:
-            stmt = stmt.where(table.c.prompt_version == prompt_version)
+            stmt = stmt.where(self._version_filter(prompt_version, include_direct))
         with self._engine.connect() as conn:
             return [_decode(dict(r._mapping)) for r in conn.execute(stmt)]
 
-    def counts_by_kind(self, *, prompt_version: int | None = None) -> dict[str, int]:
+    def counts_by_kind(self, *, prompt_version: int | None = None, include_direct: bool = False) -> dict[str, int]:
         table = self._table
         stmt = sa.select(table.c.signal_kind, sa.func.count()).group_by(table.c.signal_kind)
         if prompt_version is not None:
-            stmt = stmt.where(table.c.prompt_version == prompt_version)
+            stmt = stmt.where(self._version_filter(prompt_version, include_direct))
         with self._engine.connect() as conn:
             return {kind: int(count) for kind, count in conn.execute(stmt)}

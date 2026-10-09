@@ -31974,6 +31974,28 @@
             ],
             "title": "Audience Hint"
           },
+          "confirmed_by_user": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confirmed By User"
+          },
+          "consumed_by_proposal_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Consumed By Proposal Id"
+          },
           "conversation_end": {
             "anyOf": [
               {
@@ -32029,6 +32051,10 @@
             ],
             "title": "Model"
           },
+          "origin": {
+            "title": "Origin",
+            "type": "string"
+          },
           "pii_findings": {
             "items": {
               "type": "string"
@@ -32064,6 +32090,17 @@
             "title": "Thread Id",
             "type": "string"
           },
+          "turn_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Turn Id"
+          },
           "user_id": {
             "anyOf": [
               {
@@ -32093,7 +32130,8 @@
           "entities",
           "pii_findings",
           "model",
-          "created_at"
+          "created_at",
+          "origin"
         ],
         "title": "MemorySignalOut",
         "type": "object"
@@ -54138,7 +54176,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "1.3.0"
+    "version": "1.5.1"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -111664,7 +111702,7 @@
     },
     "/api/memory/signals": {
       "get": {
-        "description": "Memory signals from the current version of session analysis: what users taught or corrected, where the documented data sources are wrong or silent, and what knowledge was missing. Admin only.",
+        "description": "Memory signals from the current version of session analysis: what users taught or corrected, where the documented data sources are wrong or silent, and what knowledge was missing, and facts users chose to suggest for everyone. Admin only.",
         "operationId": "list_memory_signals_api_memory_signals_get",
         "parameters": [
           {
@@ -125343,6 +125381,7 @@
     },
     "/api/v1/sessions/{session_id}/memories": {
       "post": {
+        "description": "Write a note into the calling session's memory notebook.\n\nReturns `{\"id\", \"status\"}`. With the default personal scope `status` is\n`pending` or `active`, following the notebook's write mode. With\n`scope: organization` the fact is recorded as an unconfirmed signal for a\nreviewer and `status` is `queued_for_review`; it answers `501\norganization_scope_unavailable` while corporate memory is off.",
         "operationId": "remember_api_v1_sessions__session_id__memories_post",
         "parameters": [
           {
