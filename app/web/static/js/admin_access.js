@@ -902,18 +902,28 @@
       ? ` · <span title="${esc(fmtDate(req.created_at))}">${esc(ago)}</span>` : ""}`;
   };
   async function loadPendingShares() {
-    const rows = [];
+    let seen = new Map();
     try {
-      for (;;) {
-        const r = await fetch(`${SHARE_REQUESTS_API}&skip=${rows.length}`, { credentials: "include" });
-        if (!r.ok) { rows.length = 0; break; }
-        const body = await r.json();
-        const page = Array.isArray(body && body.data) ? body.data : [];
-        rows.push(...page);
-        if (!page.length || rows.length >= (body.total || 0)) break;
+      for (let pass = 0; pass < 2; pass++) {
+        seen = new Map();
+        let skip = 0;
+        let pages = 0;
+        let total = 0;
+        for (;;) {
+          const r = await fetch(`${SHARE_REQUESTS_API}&skip=${skip}`, { credentials: "include" });
+          if (!r.ok) { seen.clear(); pass = 2; break; }
+          const body = await r.json();
+          const page = Array.isArray(body && body.data) ? body.data : [];
+          total = (body && body.total) || 0;
+          pages++;
+          for (const row of page) seen.set(row.id, row);
+          skip += page.length;
+          if (!page.length || skip >= total) break;
+        }
+        if (pages === 1 && seen.size >= total) break;
       }
-    } catch (_) { rows.length = 0; }
-    pendingShares = rows;
+    } catch (_) { seen.clear(); }
+    pendingShares = [...seen.values()];
   }
 
   /* Who wrote this grant. Two writers, two shapes: the admin API records an
@@ -991,6 +1001,8 @@
     }
     const holdsMatch = (g) => grantsFor(g.id).some((gr) =>
       (itemText.get(`${gr.resource_type}:${gr.resource_id}`) || "").includes(q));
+    const waitingMatch = (g) => waitingForGroup(g.id).some((r) =>
+      (itemText.get(`agent:${r.resource_id}`) || "").includes(q));
     const nameHit = (g) => hay(g).includes(q);
     /* …and the third question admins actually arrive with: "which groups is
        this person in?". The box has always PROMISED this — its placeholder
@@ -1026,7 +1038,7 @@
        is GROUPS — so it shows the groups holding that kind, not just the
        rows inside a group somebody happens to have opened. Filtering rows
        nobody can see was the reason this control felt pointless here. */
-    const groups = (q ? all.filter((g) => nameHit(g) || holdsMatch(g) || memberHit(g)) : all).filter(kindHit);
+    const groups = (q ? all.filter((g) => nameHit(g) || holdsMatch(g) || waitingMatch(g) || memberHit(g)) : all).filter(kindHit);
     if (!groups.length) {
       // A miss says it is a miss. An admin sees every grant on the instance,
       // so "nothing matched" can never be a permission problem here — and
@@ -1040,7 +1052,7 @@
     // "no such thing". The first match opens unless something already is.
     if (q && !groups.some((g) => g.id === selectedGroup)) {
       selectedGroup = groups[0].id;
-      resourceFilter = nameHit(groups[0]) ? "" : groupFilter.trim();
+      resourceFilter = nameHit(groups[0]) || (!holdsMatch(groups[0]) && waitingMatch(groups[0])) ? "" : groupFilter.trim();
     }
     paintCount(groups.length, all.length);
 

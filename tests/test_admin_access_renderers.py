@@ -875,6 +875,23 @@ class TestAWaitingShareIsSaidButNotCounted:
         got = self._run_async("OUT = api.waitingForGroup('g-sales').length;", pages)
         assert got == 5
 
+    def test_a_request_leaving_the_queue_between_pages_is_not_lost(self):
+        pages = (
+            "(() => { let queue = Array.from({ length: 5 }, (_, i) => ({ id: 'r' + i, resource_id: 'a1',"
+            " requested_group_id: 'g-sales' })); let calls = 0; return async (url) => { const skip = Number(new URL(url,"
+            " 'http://x').searchParams.get('skip')); const page = queue.slice(skip, skip + 2); calls++;"
+            " if (calls === 1) queue = queue.filter((r) => r.id !== 'r0'); return { ok: true, json: async () =>"
+            " ({ data: page, total: queue.length }) }; }; })()"
+        )
+        got = self._run_async("OUT = api.waitingForGroup('g-sales').map((r) => r.id).sort();", pages)
+        assert got == ["r1", "r2", "r3", "r4"]
+
+    def test_group_search_also_matches_a_waiting_share(self):
+        src = access_js()
+        start = src.index("const groups = (q ?")
+        assert "waitingMatch(g)" in src[start : src.index(";", start)]
+        assert "waitingForGroup(g.id).some" in src[src.index("const waitingMatch") : start]
+
     def test_a_request_for_a_deleted_agent_is_not_waiting(self):
         pending = [{"id": "r9", "resource_id": "gone", "requested_group_id": "g-sales"}, *self.PENDING]
         ok = "async () => ({ ok: true, json: async () => ({ data: " + json.dumps(pending) + ", total: 4 }) })"
