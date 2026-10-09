@@ -2654,9 +2654,6 @@ tr.is-expired,
   padding-left: 16px;
   padding-right: 16px;
 }
-.settings__row[data-inactive] {
-  opacity: 0.75;
-}
 .settings__row-control :is(input, textarea, button) {
   scroll-margin-bottom: 160px;
 }

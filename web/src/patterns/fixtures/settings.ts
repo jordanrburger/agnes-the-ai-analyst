@@ -66,7 +66,6 @@ export const WORKSPACE_ITEMS: SettingItem[] = [
     kind: 'toggle',
     value: false,
     defaultValue: false,
-    inactive: true,
   },
   {
     ...base,

@@ -95,11 +95,7 @@ export function TransferActions({
   const risky = planned.filter((p) => p.item.needsConfirmation)
   const toApply = plan ? Object.keys(plan.apply).length : 0
   const skipped = plan
-    ? plan.unknown.length +
-      plan.wrongKind.length +
-      plan.locked.length +
-      plan.notActive.length +
-      plan.notImportable.length
+    ? plan.unknown.length + plan.wrongKind.length + plan.locked.length + plan.notImportable.length
     : 0
 
   return (
@@ -261,10 +257,9 @@ export function TransferActions({
                 <>
                   <p className="tw:m-0 tw:mt-2 tw:text-muted-foreground">Skipped:</p>
                   <ul className="tw:m-0 tw:text-muted-foreground">
-                    <List label="Not a setting on this version" values={plan.unknown} />
+                    <List label="Not managed on this page" values={plan.unknown} />
                     <List label="Wrong kind of value" values={plan.wrongKind} />
                     <List label="Set by the server here, ask your operator" values={plan.locked} />
-                    <List label="Not active" values={plan.notActive} />
                     <List label="Can't be imported" values={plan.notImportable} />
                   </ul>
                 </>

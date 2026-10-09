@@ -115,7 +115,6 @@ export function toItems(data: SettingsResponse): SettingItem[] {
       lockedReason: lockReason(s),
       effect: s.effect,
       needsConfirmation: s.needs_confirmation,
-      inactive: s.inactive,
       secretSet: s.secret_set ?? null,
       note: SHOWS_IN[s.key],
       example: EXAMPLES[s.key],
@@ -289,13 +288,14 @@ export function pendingChanges(
   data: SettingsResponse,
   overview: OverviewResponse | undefined,
 ): PendingChange[] {
+  const shown = new Set(data.settings.map((s) => s.key))
   return (overview?.restart.pending ?? []).map((p) => ({
     key: p.key,
     label: p.label,
     areaName: areaName(data, p.area) ?? p.area,
     savedAt: when(p.saved_at),
     savedBy: p.saved_by,
-    href: areaHref(p.area, p.key),
+    href: shown.has(p.key) ? areaHref(p.area, p.key) : undefined,
   }))
 }
 
@@ -323,21 +323,19 @@ export function historyEntries(
 export function searchIndex(data: SettingsResponse): SearchEntry[] {
   const items = toItems(data)
   return [
-    ...items
-      .filter((i) => !i.inactive)
-      .map((i) => ({
-        id: i.key,
-        title: i.label,
-        where:
-          i.essential !== null && i.essential !== undefined
-            ? (areaName(data, i.area) ?? i.area)
-            : [areaName(data, i.area), 'Advanced', i.group].filter(Boolean).join(' › '),
-        help: [i.help, ...(i.options ?? []).map((o) => o.label)].filter(Boolean).join(' '),
-        value: i.kind === 'secret' ? undefined : shownValue(i, i.value) || undefined,
-        href: areaHref(i.area, i.key),
-        kind: 'setting' as const,
-        essential: i.essential !== null && i.essential !== undefined,
-      })),
+    ...items.map((i) => ({
+      id: i.key,
+      title: i.label,
+      where:
+        i.essential !== null && i.essential !== undefined
+          ? (areaName(data, i.area) ?? i.area)
+          : [areaName(data, i.area), 'Advanced', i.group].filter(Boolean).join(' › '),
+      help: [i.help, ...(i.options ?? []).map((o) => o.label)].filter(Boolean).join(' '),
+      value: i.kind === 'secret' ? undefined : shownValue(i, i.value) || undefined,
+      href: areaHref(i.area, i.key),
+      kind: 'setting' as const,
+      essential: i.essential !== null && i.essential !== undefined,
+    })),
     ...data.cards
       .filter((c) => c.group !== 'Not active')
       .map((c) => {

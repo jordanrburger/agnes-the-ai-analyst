@@ -24,7 +24,12 @@
   every admin. Picking a colour theme previews it on the page before saving,
   the AI model is chosen from the provider's models, the change history can be
   filtered by area, person and time with each line linking to its setting, and
-  pressing Enter in search opens the best match. The current page stays
+  pressing Enter in search opens the best match. Area pages show what a company
+  admin decides; timeouts, capacity limits, storage and monitoring addresses
+  and rollout switches sit in the Server & operations area, grouped by the area
+  they belong to. Settings that only repeat another page, are locked to the
+  deployment, are internal tuning, or that nothing reads are left off the page
+  and keep working from the configuration file. The current page stays
   unchanged.
 
 ### Internal

@@ -44627,11 +44627,6 @@ export interface components {
             group: string;
             /** Help */
             help?: string | null;
-            /**
-             * Inactive
-             * @default false
-             */
-            inactive: boolean;
             /** Key */
             key: string;
             /**

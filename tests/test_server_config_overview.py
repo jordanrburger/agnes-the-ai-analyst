@@ -488,6 +488,20 @@ def test_history_lines_carry_their_area_and_setting(seeded_app):
     assert entry["changes"][0]["text"] == entry["items"][0]
 
 
+def test_history_lines_for_a_hidden_setting_link_nowhere(seeded_app):
+    from src.repositories import audit_repo
+
+    audit_repo().log(
+        user_id="admin1",
+        action="instance_config.update",
+        resource="instance.yaml",
+        params={"diff": [{"path": "server.hostname", "before": "", "after": "agnes.example.com"}]},
+    )
+    change = _history(seeded_app)[0]["changes"][0]
+    assert change["key"] is None
+    assert change["text"]
+
+
 def test_only_known_connection_cards_can_be_recorded(seeded_app):
     body = {"connection": "card-not-on-the-page", "ok": True, "text": "Working."}
     r = seeded_app["client"].post(TESTS_URL, json=body, headers=_auth(seeded_app))

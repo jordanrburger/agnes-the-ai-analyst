@@ -84,7 +84,6 @@ class SettingEntry(BaseModel):
     effect: Effect
     needs_confirmation: bool = False
     secret_set: bool | None = None
-    inactive: bool = False
     only_when: OnlyWhen | None = None
     overridden: bool = False
     reset_value: Any = None
@@ -222,6 +221,8 @@ def build_settings_response() -> ServerConfigSettingsResponse:
 
     settings: list[SettingEntry] = []
     for key, meta in FIELDS.items():
+        if meta.get("hidden"):
+            continue
         parts = key.split(".")
         wildcard = parts[-1] == "*"
         path = parts[1:-1] if wildcard else parts[1:]
@@ -350,7 +351,6 @@ def build_settings_response() -> ServerConfigSettingsResponse:
                 effect=cast(Effect, effect),
                 needs_confirmation=needs_confirmation,
                 secret_set=secret_set,
-                inactive=bool(meta.get("inactive", False)),
                 only_when=OnlyWhen(**rule) if (rule := only_when(key)) else None,
                 overridden=overridden,
                 reset_value=None
@@ -371,4 +371,16 @@ def build_settings_response() -> ServerConfigSettingsResponse:
         for card in CARDS
     ]
     areas = [SettingsArea(**area) for area in AREAS]
-    return ServerConfigSettingsResponse(areas=areas, settings=settings, cards=cards)
+    return ServerConfigSettingsResponse(areas=areas, settings=_operator_groups_last(settings), cards=cards)
+
+
+def _operator_groups_last(settings: list[SettingEntry]) -> list[SettingEntry]:
+    area_names = [area["name"] for area in AREAS]
+    operator_areas = {area["id"] for area in AREAS if area["operator"]}
+
+    def rank(entry: SettingEntry) -> int:
+        if entry.area not in operator_areas or entry.group not in area_names:
+            return 0
+        return 1 + area_names.index(entry.group)
+
+    return sorted(settings, key=rank)

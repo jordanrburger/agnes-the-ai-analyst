@@ -43717,11 +43717,6 @@
             ],
             "title": "Help"
           },
-          "inactive": {
-            "default": false,
-            "title": "Inactive",
-            "type": "boolean"
-          },
           "key": {
             "title": "Key",
             "type": "string"

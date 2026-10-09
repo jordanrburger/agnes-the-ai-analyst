@@ -690,7 +690,7 @@ def _diff_sentence(item: dict[str, Any]) -> str:
 def _setting_key(path: str) -> str | None:
     """The layout key a diff path belongs to, when there is one setting to link to."""
     key, meta = _field_for_path(path)
-    return key if meta is not None and not key.endswith(".*") else None
+    return key if meta is not None and not meta.get("hidden") and not key.endswith(".*") else None
 
 
 def _row_changes(row: dict[str, Any]) -> list[HistoryChange]:

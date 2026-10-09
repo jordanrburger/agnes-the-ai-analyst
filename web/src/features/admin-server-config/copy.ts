@@ -332,8 +332,5 @@ export function groupNote(group: string, view: SettingsView): string | undefined
 /** Example values for settings typed as JSON, shown while they are empty. */
 export const EXAMPLES: Record<string, string> = {
   'ai.vertex.model_regions': '{\n  "claude-haiku-4-5": "us-east5"\n}',
-  'corporate_memory.confidence.modifiers':
-    '{\n  "user_verification.correction": { "additional_verifiers": 0.05 }\n}',
-  'corporate_memory.domain_owners': '{\n  "finance": ["cfo@example.com"]\n}',
   'connectors.globals': '{\n  "AGNES_INSTANCE_BRAND": "Acme"\n}',
 }

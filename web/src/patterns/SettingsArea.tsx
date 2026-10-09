@@ -69,20 +69,19 @@ export interface SettingsAreaProps<T> {
 
 type BodyProps<T> = Omit<SettingsAreaProps<T>, 'query' | 'loading' | 'failed'> & { data: T }
 
-const foldId = (i: SettingItem) => `${i.group}|${i.inactive ? 'unused' : (i.onlyWhen?.text ?? '')}`
+const foldId = (i: SettingItem) => `${i.group}|${i.onlyWhen?.text ?? ''}`
 
 /** The line a fold shows: why these settings are out of the way. */
 function foldLine(items: SettingItem[]): string {
   const n = plural(items.length, 'setting')
   const one = items.length === 1
-  if (items[0]?.inactive) return `${n} ${one ? "isn't" : "aren't"} used by anything today.`
   return `${n} only ${one ? 'applies' : 'apply'} when ${items[0]?.onlyWhen?.text ?? ''}.`
 }
 
-/** Folded settings by reason, in the order they first appear; unused ones last. */
+/** Folded settings by reason, in the order they first appear. */
 function folds(items: SettingItem[]): [string, SettingItem[]][] {
   const out = new Map<string, [string, SettingItem[]]>()
-  for (const i of [...items.filter((x) => !x.inactive), ...items.filter((x) => x.inactive)]) {
+  for (const i of items) {
     const id = foldId(i)
     const entry = out.get(id) ?? [id, []]
     entry[1].push(i)
@@ -164,7 +163,7 @@ function SettingsAreaBody<T>({
     const item = itemsRef.current.find((i) => settingAnchor(i.key) === anchor)
     if (item && (item.essential === null || item.essential === undefined))
       setOpen((o) => ({ ...o, [item.group]: true }))
-    if (item?.onlyWhen || item?.inactive) setUnfolded((u) => ({ ...u, [foldId(item)]: true }))
+    if (item?.onlyWhen) setUnfolded((u) => ({ ...u, [foldId(item)]: true }))
     setQuery('')
     setFlash(anchor)
     let tries = 0
@@ -277,7 +276,6 @@ function SettingsAreaBody<T>({
   }
 
   const folded = (i: SettingItem) => {
-    if (i.inactive) return true
     if (!i.onlyWhen) return false
     const ruling = view(i.onlyWhen.key) ?? byKey.get(i.onlyWhen.key)?.defaultValue ?? null
     return !i.onlyWhen.values.some((v) => sameValue(v, ruling)) && !draft[i.key]

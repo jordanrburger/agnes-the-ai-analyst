@@ -25,7 +25,7 @@ class _Field(TypedDict, total=False):
     unit: str
     display_scale: int
     help: str
-    inactive: bool
+    hidden: str
     essential: int
     control: str
     option_labels: dict[str, list[str]]
@@ -266,8 +266,8 @@ FIELDS: dict[str, _Field] = {
         "group": "Chat",
         "tier": "basic",
         "help": "Lets everyone chat with Agnes in the browser.",
-        "essential": 9,
         "control": "toggle",
+        "essential": 8,
     },
     "chat.approvals_enabled": {
         "label": "Ask before the AI takes risky actions",
@@ -276,16 +276,15 @@ FIELDS: dict[str, _Field] = {
         "tier": "basic",
         "help": "When the AI wants to do something flagged as risky, the person approves "
         "it first. Off means those actions are refused.",
-        "essential": 100,
         "control": "toggle",
+        "essential": 11,
     },
     "chat.bootstrap_marketplace": {
         "label": "Use people's installed skills in chat",
         "area": "chat",
         "group": "Chat",
-        "tier": "basic",
+        "tier": "advanced",
         "help": "Skills people added from the Store show up in chat's / menu.",
-        "essential": 12,
         "control": "toggle",
     },
     "chat.broker_admin_reads": {
@@ -304,14 +303,14 @@ FIELDS: dict[str, _Field] = {
         "tier": "basic",
         "unit": "USD/day",
         "help": "Chat stops for the day when a person reaches this. It's estimated on the high side.",
-        "essential": 13,
         "control": "money",
+        "essential": 12,
     },
     "chat.max_session_tokens": {
         "label": "Token budget per conversation",
         "area": "costs",
         "group": "Chat limits",
-        "tier": "basic",
+        "tier": "advanced",
         "unit": "tokens",
         "help": "Total AI usage allowed in one conversation, counted in tokens across "
         "its whole life. Long agent runs use many tokens, so keep this "
@@ -324,13 +323,13 @@ FIELDS: dict[str, _Field] = {
         "tier": "basic",
         "unit": "messages/hour",
         "help": "Slows down runaway usage.",
-        "essential": 14,
         "control": "number",
+        "essential": 13,
     },
     "chat.companion_copy_stale_after_seconds": {
         "label": "Unanswered companion question timeout",
-        "area": "integrations",
-        "group": "Artifacts",
+        "area": "server",
+        "group": "Integrations",
         "tier": "advanced",
         "unit": "seconds",
         "help": "When an Ask Agnes conversation is copied into full "
@@ -342,16 +341,15 @@ FIELDS: dict[str, _Field] = {
         "label": "Chats at the same time",
         "area": "costs",
         "group": "Chat limits",
-        "tier": "basic",
+        "tier": "advanced",
         "unit": "conversations",
         "help": "How many conversations one person can run at once.",
-        "essential": 15,
         "control": "number",
     },
     "chat.kai_max_total_sandboxes": {
         "label": "Max chat sandboxes on this server",
-        "area": "costs",
-        "group": "Chat limits",
+        "area": "server",
+        "group": "Costs & limits",
         "tier": "advanced",
         "unit": "sandboxes",
         "help": "How many chat sandboxes this server keeps at once; past the limit "
@@ -360,8 +358,8 @@ FIELDS: dict[str, _Field] = {
     },
     "chat.kai_stop_paused_after_s": {
         "label": "Stop paused sandboxes after",
-        "area": "costs",
-        "group": "Chat limits",
+        "area": "server",
+        "group": "Costs & limits",
         "tier": "advanced",
         "unit": "seconds",
         "help": "Seconds a paused chat sandbox keeps its memory before it is "
@@ -374,8 +372,8 @@ FIELDS: dict[str, _Field] = {
         "group": "Studio",
         "tier": "basic",
         "help": "A workspace where people build and refine their own AI assistants.",
-        "essential": 8,
         "control": "toggle",
+        "essential": 7,
     },
     "sharepoint.enabled": {
         "label": "Read documents from SharePoint",
@@ -383,8 +381,8 @@ FIELDS: dict[str, _Field] = {
         "group": "SharePoint & extraction",
         "tier": "basic",
         "help": "Agnes can search and learn from your SharePoint documents, respecting who can open them.",
-        "essential": 21,
         "control": "toggle",
+        "essential": 21,
     },
     "access_policies.enabled": {
         "label": "Limit which rows people see",
@@ -392,30 +390,30 @@ FIELDS: dict[str, _Field] = {
         "group": "Access policies",
         "tier": "basic",
         "help": "Turn on rules that show each person only their part of a table, like their own region.",
-        "essential": 3,
         "control": "toggle",
+        "essential": 3,
     },
     "support.intake_url": {
         "label": "Support tracker intake URL",
-        "area": "integrations",
-        "group": "Support",
+        "area": "server",
+        "group": "Integrations",
         "tier": "advanced",
         "help": "The secure address where this instance sends support reports and replies to "
         "the support tracker. Leave empty to send nothing.",
     },
     "support.cutover_at": {
         "label": "Mirror reports filed after",
-        "area": "integrations",
-        "group": "Support",
-        "tier": "basic",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
         "help": "Only reports filed after this date and time are sent to the support "
         "tracker. Leave empty and no reports are sent. Times without a zone count as "
         "UTC.",
     },
     "support.retry_interval": {
         "label": "Retry failed sends every",
-        "area": "integrations",
-        "group": "Support",
+        "area": "server",
+        "group": "Integrations",
         "tier": "advanced",
         "unit": "seconds",
         "help": "How often, in seconds, to retry support reports that failed to send. "
@@ -428,7 +426,7 @@ FIELDS: dict[str, _Field] = {
         "tier": "basic",
         "help": "Shows whether Okta group sync is on. It switches on by itself after "
         "a passing test. Edit Okta in the Group sync card instead.",
-        "inactive": True,
+        "hidden": "duplicate",
     },
     "group_sources.okta.domain": {
         "label": "Okta domain",
@@ -436,7 +434,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Group sync",
         "tier": "basic",
         "help": "Shows the Okta address in use. Nothing is saved here. Edit Okta in the Group sync card instead.",
-        "inactive": True,
+        "hidden": "duplicate",
     },
     "group_sources.okta.client_id": {
         "label": "Okta client ID",
@@ -445,7 +443,7 @@ FIELDS: dict[str, _Field] = {
         "tier": "basic",
         "help": "Shows the client ID of the Okta app Agnes signs in with. Nothing "
         "is saved here. Edit Okta in the Group sync card instead.",
-        "inactive": True,
+        "hidden": "duplicate",
     },
     "group_sources.okta.group_prefix": {
         "label": "Okta group name prefix",
@@ -455,7 +453,7 @@ FIELDS: dict[str, _Field] = {
         "help": "Shows which Okta groups are mirrored: only those starting with "
         "this text, or all if empty. Edit Okta in the Group sync card "
         "instead.",
-        "inactive": True,
+        "hidden": "duplicate",
     },
     "jira.domain": {
         "label": "Jira site",
@@ -464,6 +462,8 @@ FIELDS: dict[str, _Field] = {
         "tier": "basic",
         "help": "Your Atlassian site address, for example your-org.atlassian.net. The API token and "
         "webhook secret are stored as secrets, not here.",
+        "control": "text",
+        "essential": 34,
     },
     "jira.email": {
         "label": "Jira account email",
@@ -471,6 +471,8 @@ FIELDS: dict[str, _Field] = {
         "group": "Jira",
         "tier": "basic",
         "help": "The email of the Jira account the API token belongs to.",
+        "control": "text",
+        "essential": 35,
     },
     "jira.cloud_id": {
         "label": "Jira cloud ID",
@@ -500,7 +502,7 @@ FIELDS: dict[str, _Field] = {
         "label": "Limit checks to project",
         "area": "integrations",
         "group": "Jira",
-        "tier": "basic",
+        "tier": "advanced",
         "help": "Limits the consistency check to one Jira project key, for example SUPPORT. Leave "
         "empty to check every project the token can read.",
     },
@@ -514,8 +516,8 @@ FIELDS: dict[str, _Field] = {
     },
     "data_apps.deploy_wait_seconds": {
         "label": "Wait for app health check",
-        "area": "integrations",
-        "group": "Hosted apps",
+        "area": "server",
+        "group": "Integrations",
         "tier": "advanced",
         "unit": "seconds",
         "help": "How long a hosted app deploy waits for the new app to report "
@@ -538,24 +540,23 @@ FIELDS: dict[str, _Field] = {
         "tier": "basic",
         "unit": "days",
         "help": "Older conversations are deleted. Choose Forever to keep everything.",
-        "essential": 25,
         "control": "duration",
+        "essential": 36,
     },
     "retention.daily_backups_days": {
         "label": "Daily backups kept",
         "area": "privacy",
         "group": "Retention",
-        "tier": "basic",
+        "tier": "advanced",
         "unit": "backups",
         "help": "How many nightly backups of Agnes's own settings and records are kept.",
-        "essential": 26,
         "control": "number",
     },
     "artifacts.code_review.model": {
         "label": "Security check model",
         "area": "integrations",
         "group": "Artifacts",
-        "tier": "basic",
+        "tier": "advanced",
         "help": "The AI model that checks an artifact's code before live data "
         "reaches it. Leave as Default to use the main AI model. A model "
         "that fails the test is not saved.",
@@ -564,7 +565,7 @@ FIELDS: dict[str, _Field] = {
         "label": "Warn before expiry",
         "area": "integrations",
         "group": "Artifacts",
-        "tier": "basic",
+        "tier": "advanced",
         "unit": "days",
         "help": "How many days before an artifact expires its expiry "
         "bar starts showing. 0 turns off the early warning. "
@@ -574,7 +575,7 @@ FIELDS: dict[str, _Field] = {
         "label": "Draft marker style",
         "area": "integrations",
         "group": "Artifacts",
-        "tier": "basic",
+        "tier": "advanced",
         "help": "How a draft artifact is marked: a small Draft badge that expands "
         "on click, or a full bar that is always open.",
         "option_labels": {
@@ -586,7 +587,7 @@ FIELDS: dict[str, _Field] = {
         "label": "Remind owners before expiry",
         "area": "integrations",
         "group": "Artifacts",
-        "tier": "basic",
+        "tier": "advanced",
         "unit": "days",
         "help": "How many days before expiry a final artifact's owner "
         "is reminded, when the artifact has no reminder of its "
@@ -596,7 +597,7 @@ FIELDS: dict[str, _Field] = {
         "label": "Enforce reminder lead time",
         "area": "integrations",
         "group": "Artifacts",
-        "tier": "basic",
+        "tier": "advanced",
         "help": "Makes every artifact use the default reminder lead time. "
         "Attempts to set a different number of days are then "
         "refused.",
@@ -661,12 +662,14 @@ FIELDS: dict[str, _Field] = {
         "tier": "basic",
         "help": "Lets editors turn on Ask Agnes chat for individual artifacts. Off by "
         "default. While off, every per-artifact chat setting is refused.",
+        "control": "toggle",
+        "essential": 33,
     },
     "artifacts.chat.selection_images": {
         "label": "Pictures per selection",
-        "area": "integrations",
-        "group": "Artifacts",
-        "tier": "basic",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
         "unit": "images",
         "help": "How many chart pictures go along with a reader's question when "
         "they select a region, 1 to 3. Extra pictures are left out.",
@@ -689,8 +692,8 @@ FIELDS: dict[str, _Field] = {
     },
     "artifacts.limits.form_response_max_bytes": {
         "label": "Largest form answer",
-        "area": "integrations",
-        "group": "Artifacts",
+        "area": "server",
+        "group": "Integrations",
         "tier": "advanced",
         "unit": "KiB",
         "help": "The largest answer a reader can send through an artifact form, 1 KiB to 200 KiB.",
@@ -701,8 +704,8 @@ FIELDS: dict[str, _Field] = {
         "group": "Session analysis",
         "tier": "basic",
         "help": "Agnes reviews conversations to find what people struggle with and what they teach it.",
-        "essential": 19,
         "control": "toggle",
+        "essential": 25,
     },
     "session_analysis.model": {
         "label": "Analysis model",
@@ -711,12 +714,14 @@ FIELDS: dict[str, _Field] = {
         "tier": "basic",
         "help": "The AI model used for session analysis. Blank uses the main AI model, "
         "which may be expensive. A small model here keeps costs down.",
+        "control": "model",
+        "essential": 26,
     },
     "session_analysis.corpora": {
         "label": "Conversations to analyse",
         "area": "knowledge",
         "group": "Session analysis",
-        "tier": "basic",
+        "tier": "advanced",
         "help": "Which conversations to analyse: chat (web, Slack, Telegram, agent "
         "API), uploaded analyst sessions, or both. Empty means both.",
     },
@@ -736,6 +741,7 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "unit": "minutes",
         "help": "Older way to set how often analysis runs, in minutes, 5 to 10080. Use the interval setting instead.",
+        "hidden": "duplicate",
     },
     "session_analysis.max_conversations_per_run": {
         "label": "Conversations per run",
@@ -749,8 +755,8 @@ FIELDS: dict[str, _Field] = {
     },
     "session_analysis.max_concurrent": {
         "label": "Parallel extractions",
-        "area": "knowledge",
-        "group": "Session analysis",
+        "area": "server",
+        "group": "Knowledge & memory",
         "tier": "advanced",
         "help": "How many analyses run at the same time, 1 to 32. Higher is "
         "faster but loads your AI provider's shared rate limit.",
@@ -759,7 +765,7 @@ FIELDS: dict[str, _Field] = {
         "label": "Group conversations into topics",
         "area": "knowledge",
         "group": "Session analysis",
-        "tier": "basic",
+        "tier": "advanced",
         "help": "Groups analysed conversations into topics. Off by default. "
         "It needs the embeddings add-on installed, or the page just "
         "says so.",
@@ -770,8 +776,8 @@ FIELDS: dict[str, _Field] = {
         "group": "Agent wallet",
         "tier": "basic",
         "help": "Agents can pay for data and services from a wallet you fund.",
-        "essential": 17,
         "control": "toggle",
+        "essential": 15,
     },
     "wallet.network": {
         "label": "Wallet network",
@@ -780,35 +786,37 @@ FIELDS: dict[str, _Field] = {
         "tier": "basic",
         "help": "Which network the next wallet uses: the test network with test USDC, or the "
         "live network with real USDC. The existing wallet keeps its network.",
+        "control": "radio",
+        "essential": 16,
     },
     "wallet.intent_check_enabled": {
         "label": "Check purchases match the task",
         "area": "costs",
         "group": "Agent wallet",
-        "tier": "basic",
+        "tier": "advanced",
         "help": "Before signing, checks that each purchase matches the task in its "
         "spending mandate and refuses a mismatch. On by default.",
     },
     "wallet.authorization_validity_seconds": {
         "label": "Payment authorization lifetime",
-        "area": "costs",
-        "group": "Agent wallet",
+        "area": "server",
+        "group": "Costs & limits",
         "tier": "advanced",
         "unit": "seconds",
         "help": "How long a signed payment authorization stays valid, in seconds.",
     },
     "wallet.reserved_lease_seconds": {
         "label": "Reserved purchase hold time",
-        "area": "costs",
-        "group": "Agent wallet",
+        "area": "server",
+        "group": "Costs & limits",
         "tier": "advanced",
         "unit": "seconds",
         "help": "How long a reserved purchase holds its amount before it is released, in seconds.",
     },
     "wallet.duplicate_window_seconds": {
         "label": "Duplicate request window",
-        "area": "costs",
-        "group": "Agent wallet",
+        "area": "server",
+        "group": "Costs & limits",
         "tier": "advanced",
         "unit": "seconds",
         "help": "Time window, in seconds, in which an identical request to the same merchant counts as a duplicate.",
@@ -820,11 +828,13 @@ FIELDS: dict[str, _Field] = {
         "tier": "basic",
         "unit": "USD",
         "help": "The most a single purchase may cost, in USD, across the whole instance.",
+        "control": "text",
+        "essential": 17,
     },
     "wallet.request_timeout_seconds": {
         "label": "Purchase request timeout",
-        "area": "costs",
-        "group": "Agent wallet",
+        "area": "server",
+        "group": "Costs & limits",
         "tier": "advanced",
         "unit": "seconds",
         "help": "How long to wait for the outgoing purchase request before giving up, in seconds.",
@@ -836,19 +846,21 @@ FIELDS: dict[str, _Field] = {
         "tier": "basic",
         "unit": "USD",
         "help": "The wallet is flagged as low when its balance falls below this amount, in USD.",
+        "control": "text",
+        "essential": 18,
     },
     "wallet.unresolved_alert_minutes": {
         "label": "Unresolved purchase alert after",
-        "area": "costs",
-        "group": "Agent wallet",
+        "area": "server",
+        "group": "Costs & limits",
         "tier": "advanced",
         "unit": "minutes",
         "help": "How many minutes a signed purchase can stay unresolved before an alert is raised.",
     },
     "wallet.reconciliation_stale_minutes": {
         "label": "Reconciliation delayed after",
-        "area": "costs",
-        "group": "Agent wallet",
+        "area": "server",
+        "group": "Costs & limits",
         "tier": "advanced",
         "unit": "minutes",
         "help": "Reconciliation is shown as delayed when the last check is older than this many minutes.",
@@ -863,16 +875,16 @@ FIELDS: dict[str, _Field] = {
     },
     "wallet.intent_check_timeout_seconds": {
         "label": "Intent check timeout",
-        "area": "costs",
-        "group": "Agent wallet",
+        "area": "server",
+        "group": "Costs & limits",
         "tier": "advanced",
         "unit": "seconds",
         "help": "How long to wait for the purchase intent check to answer, in seconds.",
     },
     "wallet.discovery_url": {
         "label": "Service catalog URL",
-        "area": "costs",
-        "group": "Agent wallet",
+        "area": "server",
+        "group": "Costs & limits",
         "tier": "advanced",
         "help": "Public https address of the catalog of payable services. It is copied "
         "hourly while the wallet is on, and agents search it. Needs no "
@@ -880,24 +892,24 @@ FIELDS: dict[str, _Field] = {
     },
     "wallet.access_call_timeout_seconds": {
         "label": "Purchased access call timeout",
-        "area": "costs",
-        "group": "Agent wallet",
+        "area": "server",
+        "group": "Costs & limits",
         "tier": "advanced",
         "unit": "seconds",
         "help": "How long one tool call through a purchased access may take, in seconds.",
     },
     "wallet.access_provision_timeout_seconds": {
         "label": "Access activation check timeout",
-        "area": "costs",
-        "group": "Agent wallet",
+        "area": "server",
+        "group": "Costs & limits",
         "tier": "advanced",
         "unit": "seconds",
         "help": "How long to wait when checking a newly bought access before it is activated, in seconds.",
     },
     "wallet.access_max_result_bytes": {
         "label": "Largest purchased access result",
-        "area": "costs",
-        "group": "Agent wallet",
+        "area": "server",
+        "group": "Costs & limits",
         "tier": "advanced",
         "unit": "MiB",
         "display_scale": 1048576,
@@ -905,8 +917,8 @@ FIELDS: dict[str, _Field] = {
     },
     "wallet.access_max_receive_bytes": {
         "label": "Largest merchant response",
-        "area": "costs",
-        "group": "Agent wallet",
+        "area": "server",
+        "group": "Costs & limits",
         "tier": "advanced",
         "unit": "MiB",
         "display_scale": 1048576,
@@ -916,7 +928,7 @@ FIELDS: dict[str, _Field] = {
         "label": "Purchased access calls per minute",
         "area": "costs",
         "group": "Agent wallet",
-        "tier": "basic",
+        "tier": "advanced",
         "unit": "calls/minute",
         "help": "How many calls per minute one person and their agents can make through one purchased access.",
     },
@@ -938,8 +950,8 @@ FIELDS: dict[str, _Field] = {
     },
     "wallet.access_balance_poll_minutes": {
         "label": "Check access balance every",
-        "area": "costs",
-        "group": "Agent wallet",
+        "area": "server",
+        "group": "Costs & limits",
         "tier": "advanced",
         "unit": "minutes",
         "help": "How often, in minutes, the balance of each active purchased access is checked.",
@@ -954,32 +966,32 @@ FIELDS: dict[str, _Field] = {
     },
     "wallet.access_usage_unknown_after_seconds": {
         "label": "Mark call outcome unknown after",
-        "area": "costs",
-        "group": "Agent wallet",
+        "area": "server",
+        "group": "Costs & limits",
         "tier": "advanced",
         "unit": "seconds",
         "help": "A call that was sent but has no recorded outcome shows as unknown in usage after this many seconds.",
     },
     "wallet.access_operation_lease_seconds": {
         "label": "Provisioning slot hold time",
-        "area": "costs",
-        "group": "Agent wallet",
+        "area": "server",
+        "group": "Costs & limits",
         "tier": "advanced",
         "unit": "seconds",
         "help": "How long a purchase, renewal or re-setup holds a purchased access's single setup slot, in seconds.",
     },
     "wallet.export_max_concurrent": {
         "label": "Parallel CSV exports",
-        "area": "costs",
-        "group": "Agent wallet",
+        "area": "server",
+        "group": "Costs & limits",
         "tier": "advanced",
         "unit": "exports",
         "help": "How many wallet CSV exports can run at once. Extra requests are refused until one finishes.",
     },
     "wallet.export_timeout_seconds": {
         "label": "CSV export timeout",
-        "area": "costs",
-        "group": "Agent wallet",
+        "area": "server",
+        "group": "Costs & limits",
         "tier": "advanced",
         "unit": "seconds",
         "help": "The longest a wallet CSV export waits on a slow database read or "
@@ -987,8 +999,8 @@ FIELDS: dict[str, _Field] = {
     },
     "wallet.reconciliation_urgent_minutes": {
         "label": "Reconciliation urgent after",
-        "area": "costs",
-        "group": "Agent wallet",
+        "area": "server",
+        "group": "Costs & limits",
         "tier": "advanced",
         "unit": "minutes",
         "help": "Minutes the wallet's payment check can fall behind before it is flagged as urgent.",
@@ -1000,12 +1012,14 @@ FIELDS: dict[str, _Field] = {
         "tier": "basic",
         "help": "Turns on the node graph, which extracts facts and relationships from your "
         "Collections documents, each backed by a source quote. Off by default.",
+        "control": "toggle",
+        "essential": 24,
     },
     "graph.visibility_mode": {
         "label": "Who can see a graph node",
         "area": "knowledge",
         "group": "Node graph",
-        "tier": "basic",
+        "tier": "advanced",
         "help": "When a graph node is visible: if any of its supporting documents is "
         "readable (default), or only if all of them are, which hides more.",
     },
@@ -1015,12 +1029,12 @@ FIELDS: dict[str, _Field] = {
         "group": "Document permissions",
         "tier": "basic",
         "help": "How strictly Agnes avoids showing a document to someone who can't open it in SharePoint.",
-        "essential": 27,
         "control": "radio",
         "option_labels": {
             "must_not": ["Strict", "When unsure, hide the document. Recommended"],
             "should_not": ["Best effort", "Fewer hidden documents, small risk of showing one"],
         },
+        "essential": 37,
     },
     "acl_sync.max_stale_hours": {
         "label": "Suspend stale grants after",
@@ -1042,8 +1056,8 @@ FIELDS: dict[str, _Field] = {
     },
     "acl_sync.sweep_interval_days": {
         "label": "Full folder sweep every",
-        "area": "privacy",
-        "group": "Document permissions",
+        "area": "server",
+        "group": "Privacy & data kept",
         "tier": "advanced",
         "unit": "days",
         "help": "Days between full folder sweeps that find folders with broken permission inheritance, per connection.",
@@ -1056,19 +1070,21 @@ FIELDS: dict[str, _Field] = {
         "help": "When documents are crawled, for example every 6h, daily 03:00 or a cron "
         "line, in UTC. Empty means no scheduled crawl. Admins can still run one by "
         "hand.",
+        "control": "text",
+        "essential": 22,
     },
     "extraction.concurrency": {
         "label": "Parallel extraction jobs",
-        "area": "knowledge",
-        "group": "SharePoint & extraction",
+        "area": "server",
+        "group": "Knowledge & memory",
         "tier": "advanced",
         "unit": "jobs",
         "help": "How many extraction jobs run at the same time across all connections. 1 runs them one after another.",
     },
     "extraction.timeout_s": {
         "label": "Crawl run time limit",
-        "area": "knowledge",
-        "group": "SharePoint & extraction",
+        "area": "server",
+        "group": "Knowledge & memory",
         "tier": "advanced",
         "unit": "seconds",
         "help": "The longest one crawl may run, 60 to 86400 seconds. It then stops, saves "
@@ -1076,24 +1092,24 @@ FIELDS: dict[str, _Field] = {
     },
     "extraction.stall_after_s": {
         "label": "Report a run stalled after",
-        "area": "knowledge",
-        "group": "SharePoint & extraction",
+        "area": "server",
+        "group": "Knowledge & memory",
         "tier": "advanced",
         "unit": "seconds",
         "help": "A running crawl is shown as stalled when its last checkpoint is older than this many seconds.",
     },
     "extraction.crawler.concurrency": {
         "label": "Files in flight per crawl",
-        "area": "knowledge",
-        "group": "SharePoint & extraction",
+        "area": "server",
+        "group": "Knowledge & memory",
         "tier": "advanced",
         "unit": "files",
         "help": "How many files one crawl processes at once, 1 to 64. Higher is faster but uses more worker memory.",
     },
     "extraction.crawler.convert_child_memory_limit_mb": {
         "label": "Converter memory headroom",
-        "area": "knowledge",
-        "group": "SharePoint & extraction",
+        "area": "server",
+        "group": "Knowledge & memory",
         "tier": "advanced",
         "unit": "MB",
         "help": "Extra memory in MB each document converter "
@@ -1102,16 +1118,16 @@ FIELDS: dict[str, _Field] = {
     },
     "extraction.crawler.convert_child_max_rss_mb": {
         "label": "Converter memory ceiling",
-        "area": "knowledge",
-        "group": "SharePoint & extraction",
+        "area": "server",
+        "group": "Knowledge & memory",
         "tier": "advanced",
         "unit": "MB",
         "help": "Absolute memory ceiling in MB for one document converter. A converter that goes over is stopped.",
     },
     "extraction.crawler.convert_spares_per_slot": {
         "label": "Standby converters per slot",
-        "area": "knowledge",
-        "group": "SharePoint & extraction",
+        "area": "server",
+        "group": "Knowledge & memory",
         "tier": "advanced",
         "help": "How many standby document converters each slot "
         "keeps ready, so a crashed one can be replaced "
@@ -1119,8 +1135,8 @@ FIELDS: dict[str, _Field] = {
     },
     "extraction.webhook_min_interval_s": {
         "label": "Min gap between change-triggered crawls",
-        "area": "knowledge",
-        "group": "SharePoint & extraction",
+        "area": "server",
+        "group": "Knowledge & memory",
         "tier": "advanced",
         "unit": "seconds",
         "help": "Minimum seconds between crawls of one SharePoint connection "
@@ -1134,11 +1150,13 @@ FIELDS: dict[str, _Field] = {
         "tier": "basic",
         "help": "Extracts facts from documents using AI. Off by default because this "
         "is the one step that spends AI tokens on every document.",
+        "control": "toggle",
+        "essential": 23,
     },
     "extraction.facts.concurrency": {
         "label": "Documents extracted in parallel",
-        "area": "knowledge",
-        "group": "Fact extraction",
+        "area": "server",
+        "group": "Knowledge & memory",
         "tier": "advanced",
         "unit": "documents",
         "help": "How many documents are fact-extracted at the same time, 1 to 64. "
@@ -1148,14 +1166,14 @@ FIELDS: dict[str, _Field] = {
         "label": "Fact extraction model",
         "area": "knowledge",
         "group": "Fact extraction",
-        "tier": "basic",
+        "tier": "advanced",
         "help": "AI model for fact extraction only: a tier name such as haiku, sonnet or "
         "opus, or an exact model ID. Empty uses the general extraction model.",
     },
     "extraction.facts.stream_every": {
         "label": "Extract while crawling every",
-        "area": "knowledge",
-        "group": "Fact extraction",
+        "area": "server",
+        "group": "Knowledge & memory",
         "tier": "advanced",
         "unit": "files",
         "help": "Starts a fact pass while a crawl is still running, after this "
@@ -1164,8 +1182,8 @@ FIELDS: dict[str, _Field] = {
     },
     "extraction.facts.run_timeout_s": {
         "label": "Fact pass time limit",
-        "area": "knowledge",
-        "group": "Fact extraction",
+        "area": "server",
+        "group": "Knowledge & memory",
         "tier": "advanced",
         "unit": "seconds",
         "help": "Time budget for one fact pass, in seconds. It stops between "
@@ -1173,8 +1191,8 @@ FIELDS: dict[str, _Field] = {
     },
     "extraction.facts.concurrency_passes": {
         "label": "Parallel fact passes",
-        "area": "knowledge",
-        "group": "Fact extraction",
+        "area": "server",
+        "group": "Knowledge & memory",
         "tier": "advanced",
         "unit": "passes",
         "help": "The most parallel parts one fact extraction run can split "
@@ -1207,8 +1225,8 @@ FIELDS: dict[str, _Field] = {
     },
     "extraction.facts.cache_user_turn": {
         "label": "Cache document for retry",
-        "area": "knowledge",
-        "group": "Fact extraction",
+        "area": "server",
+        "group": "Knowledge & memory",
         "tier": "advanced",
         "help": "Caches each document for the retry so resending it costs "
         "about a tenth. Off by default, as caching itself has a cost.",
@@ -1228,8 +1246,8 @@ FIELDS: dict[str, _Field] = {
     },
     "extraction.facts.vertex_region": {
         "label": "Vertex AI region",
-        "area": "knowledge",
-        "group": "Fact extraction",
+        "area": "server",
+        "group": "Knowledge & memory",
         "tier": "advanced",
         "help": "Which Google Vertex AI region fact extraction uses. Quotas are "
         "per region, so pinning different regions can raise total "
@@ -1243,37 +1261,38 @@ FIELDS: dict[str, _Field] = {
         "help": "On: every granted item is in a person's stack right away, and "
         "subscribing only controls local download. Off: people must "
         "subscribe to optional items.",
+        "control": "toggle",
+        "essential": 20,
     },
     "features.news_enabled": {
         "label": "Product news page",
         "area": "look",
         "group": "Optional pages",
-        "tier": "basic",
+        "tier": "advanced",
         "help": "A page with news about Agnes for everyone.",
-        "essential": 35,
         "control": "toggle",
     },
     "features.knowledge_digests_enabled": {
         "label": "Show knowledge digests page",
         "area": "knowledge",
         "group": "Corporate memory",
-        "tier": "basic",
+        "tier": "advanced",
         "help": "Shows the knowledge digests admin page and its menu entry. "
         "Off by default. Digests themselves keep working either "
         "way.",
     },
     "features.contribute_skill_enabled": {
         "label": "Show paste-a-skill page",
-        "area": "knowledge",
-        "group": "Marketplace & Store",
-        "tier": "basic",
+        "area": "server",
+        "group": "Knowledge & memory",
+        "tier": "advanced",
         "help": "Shows the page for pasting a skill file to publish it. Off "
         "by default. The Library's skill builder is the supported "
         "way.",
     },
     "features.chat_stream_block_sealing": {
         "label": "Incremental answer rendering",
-        "area": "chat",
+        "area": "server",
         "group": "Chat",
         "tier": "advanced",
         "help": "Renders a streaming chat answer more efficiently, finishing "
@@ -1295,22 +1314,22 @@ FIELDS: dict[str, _Field] = {
         "group": "Optional pages",
         "tier": "basic",
         "help": "Short guided tours for new people.",
-        "essential": 36,
         "control": "toggle",
+        "essential": 44,
     },
     "features.store_moderation_enabled": {
         "label": "Show moderation hub",
         "area": "knowledge",
         "group": "Marketplace & Store",
-        "tier": "basic",
+        "tier": "advanced",
         "help": "Shows the Moderation and Trust hub with its menu entries and "
         "shortcut. Off by default, since each of its parts has its "
         "own page.",
     },
     "features.claude_http_mcp": {
         "label": "Register hosted MCP in Claude Code",
-        "area": "integrations",
-        "group": "Claude Code & CLI",
+        "area": "server",
+        "group": "Integrations",
         "tier": "advanced",
         "help": "Also registers the hosted Agnes MCP server in Claude Code, next to "
         "the local one. Off by default, so Claude Code uses only the local "
@@ -1322,11 +1341,12 @@ FIELDS: dict[str, _Field] = {
         "group": "Optional pages",
         "tier": "advanced",
         "help": "Shows the redesigned Server config page at /admin/server-config-next, next to the current one.",
+        "hidden": "locked",
     },
     "features.mcp_fast_start_windows": {
         "label": "Fast MCP start on Windows",
-        "area": "integrations",
-        "group": "Claude Code & CLI",
+        "area": "server",
+        "group": "Integrations",
         "tier": "advanced",
         "help": "Lets the MCP server start faster on Windows by skipping some "
         "console setup. Off by default until verified on Windows.",
@@ -1339,12 +1359,13 @@ FIELDS: dict[str, _Field] = {
         "help": "Invites every user to try the new artifacts list, with a "
         "banner, a preview page and a thumbs vote with optional "
         "comment. Off hides all of it.",
+        "hidden": "internal",
     },
     "features.issue_reports_enabled": {
         "label": "Show Report a problem",
         "area": "integrations",
         "group": "Support",
-        "tier": "basic",
+        "tier": "advanced",
         "help": "Shows Report a problem in the menus, along with the My reports "
         "and admin issues pages. Off by default. Also needs a support "
         "channel set up.",
@@ -1360,8 +1381,8 @@ FIELDS: dict[str, _Field] = {
     },
     "mcp.session_pool": {
         "label": "Keep MCP servers warm",
-        "area": "integrations",
-        "group": "MCP access",
+        "area": "server",
+        "group": "Integrations",
         "tier": "advanced",
         "help": "Keeps each MCP server process running between tool calls, saving several "
         "seconds per call. Turn off to start a fresh process every time. On by "
@@ -1380,15 +1401,15 @@ FIELDS: dict[str, _Field] = {
         "label": "Show MCP connector pages",
         "area": "integrations",
         "group": "MCP access",
-        "tier": "basic",
+        "tier": "advanced",
         "help": "Shows the pages where people connect AI tools via MCP. On by default. "
         "Turn off if your instance is intranet-only and cloud tools cannot "
         "reach it.",
     },
     "mcp.source_url_runtime_enforce": {
         "label": "Check MCP address on every call",
-        "area": "integrations",
-        "group": "MCP access",
+        "area": "server",
+        "group": "Integrations",
         "tier": "advanced",
         "help": "Re-checks an MCP source's address every time it is called with "
         "a credential, not only when saved. On by default.",
@@ -1399,7 +1420,6 @@ FIELDS: dict[str, _Field] = {
         "group": "Branding",
         "tier": "basic",
         "help": "The colour theme everyone sees, unless they pick their own.",
-        "essential": 33,
         "control": "swatches",
         "option_labels": {
             "paper": ["Paper", ""],
@@ -1408,6 +1428,7 @@ FIELDS: dict[str, _Field] = {
             "dark": ["Dark", ""],
             "auto": ["Auto", "Follows each person's system"],
         },
+        "essential": 42,
     },
     "instance.nav_style": {
         "label": "Menu position",
@@ -1415,15 +1436,15 @@ FIELDS: dict[str, _Field] = {
         "group": "Navigation & home",
         "tier": "basic",
         "help": "Where the main menu sits.",
-        "essential": 34,
         "control": "seg",
         "option_labels": {"rail": ["Left side", ""], "topbar": ["Top bar", ""]},
+        "essential": 43,
     },
     "instance.named_browse_destinations": {
         "label": "Named sections instead of Library",
         "area": "knowledge",
         "group": "Library",
-        "tier": "basic",
+        "tier": "advanced",
         "help": "Replaces the single Library with separate named sections. "
         "Off by default, which keeps the Library as it is today.",
     },
@@ -1433,8 +1454,8 @@ FIELDS: dict[str, _Field] = {
         "group": "Branding",
         "tier": "basic",
         "help": "Shown in the browser tab, on the sign-in page and in emails.",
-        "essential": 29,
         "control": "text",
+        "essential": 38,
     },
     "instance.brand": {
         "label": "Product name",
@@ -1442,21 +1463,21 @@ FIELDS: dict[str, _Field] = {
         "group": "Branding",
         "tier": "basic",
         "help": 'What people call the product. Leave empty to keep "Agnes".',
-        "essential": 30,
         "control": "text",
+        "essential": 39,
     },
     "instance.brand_short": {
         "label": "Short product name",
         "area": "look",
         "group": "Branding",
-        "tier": "basic",
+        "tier": "advanced",
         "help": "A shorter product name for use mid-sentence, for example Foundry.",
     },
     "instance.subtitle": {
         "label": "Tagline",
         "area": "look",
         "group": "Branding",
-        "tier": "basic",
+        "tier": "advanced",
         "help": "A short line about this instance. Stored, but no page shows it today, so "
         "changing it has no visible effect.",
     },
@@ -1466,8 +1487,8 @@ FIELDS: dict[str, _Field] = {
         "group": "Branding",
         "tier": "basic",
         "help": "Your organisation's name in the footer and on the sign-in page.",
-        "essential": 31,
         "control": "text",
+        "essential": 40,
     },
     "instance.logo_svg": {
         "label": "Logo",
@@ -1475,14 +1496,14 @@ FIELDS: dict[str, _Field] = {
         "group": "Branding",
         "tier": "basic",
         "help": "Replaces the Agnes logo in the menu and on the sign-in page.",
-        "essential": 32,
         "control": "upload",
+        "essential": 41,
     },
     "instance.favicon": {
         "label": "Browser tab icon",
         "area": "look",
         "group": "Branding",
-        "tier": "basic",
+        "tier": "advanced",
         "help": "The small icon in the browser tab. Give a path, an embedded image or a full web address.",
     },
     "instance.custom_scripts": {
@@ -1498,7 +1519,7 @@ FIELDS: dict[str, _Field] = {
         "label": "Home page help panel",
         "area": "look",
         "group": "Navigation & home",
-        "tier": "basic",
+        "tier": "advanced",
         "help": "A short help message in the Support panel on the Home page. Usually an "
         "invitation linking to a chat space, mailing list or runbook.",
     },
@@ -1506,9 +1527,8 @@ FIELDS: dict[str, _Field] = {
         "label": "Show who uses Agnes most",
         "area": "privacy",
         "group": "Optional pages",
-        "tier": "basic",
+        "tier": "advanced",
         "help": "A top-10 list of the most active people, visible to everyone.",
-        "essential": 28,
         "control": "toggle",
     },
     "data_source.type": {
@@ -1517,7 +1537,6 @@ FIELDS: dict[str, _Field] = {
         "group": "Data source",
         "tier": "basic",
         "help": "Where new tables are listed from. Tables from other sources keep working.",
-        "essential": 18,
         "control": "radio",
         "option_labels": {
             "keboola": ["Keboola", "Your Keboola project's storage"],
@@ -1525,6 +1544,7 @@ FIELDS: dict[str, _Field] = {
             "local": ["Not connected yet", "Only files added by hand"],
             "csv": ["CSV files", "Files uploaded by hand"],
         },
+        "essential": 19,
     },
     "data_source.bigquery.project": {
         "label": "BigQuery project",
@@ -1541,6 +1561,7 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "The BigQuery region your datasets live in, for example EU or "
         "us-central1. It must match, or tables show as not found.",
+        "hidden": "duplicate",
     },
     "data_source.bigquery.billing_project": {
         "label": "BigQuery billing project",
@@ -1550,6 +1571,7 @@ FIELDS: dict[str, _Field] = {
         "help": "The Google Cloud project to bill BigQuery jobs to. Set "
         "when the service account can read the data project but "
         "not bill there. Defaults to the data project.",
+        "hidden": "duplicate",
     },
     "data_source.bigquery.max_bytes_per_materialize": {
         "label": "Largest scan for a saved query",
@@ -1572,13 +1594,13 @@ FIELDS: dict[str, _Field] = {
         "display_scale": 1073741824,
         "help": "BigQuery bills by the amount of data a query reads. A "
         "question that would read more than this is stopped.",
-        "essential": 16,
         "control": "number",
+        "essential": 14,
     },
     "data_source.bigquery.query_timeout_ms": {
         "label": "BigQuery query timeout",
-        "area": "data",
-        "group": "BigQuery",
+        "area": "server",
+        "group": "Data sources",
         "tier": "advanced",
         "unit": "seconds",
         "display_scale": 1000,
@@ -1600,6 +1622,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Databricks",
         "tier": "advanced",
         "help": "Your Databricks workspace address. Must be https with no path.",
+        "hidden": "duplicate",
     },
     "data_source.databricks.warehouse_id": {
         "label": "SQL warehouse ID",
@@ -1607,6 +1630,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Databricks",
         "tier": "advanced",
         "help": "The ID of the SQL warehouse that runs queries. Find it under SQL Warehouses, then Connection details.",
+        "hidden": "duplicate",
     },
     "data_source.databricks.catalog": {
         "label": "Default catalog",
@@ -1615,6 +1639,7 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "The default catalog. Registered tables are looked up as schemas "
         "inside it, and the metric view sync reads its metric views.",
+        "hidden": "duplicate",
     },
     "data_source.databricks.max_bytes_per_materialize": {
         "label": "Materialize result cap",
@@ -1649,16 +1674,16 @@ FIELDS: dict[str, _Field] = {
     },
     "data_source.databricks.remote_query_timeout_seconds": {
         "label": "Remote query timeout",
-        "area": "data",
-        "group": "Databricks",
+        "area": "server",
+        "group": "Data sources",
         "tier": "advanced",
         "unit": "seconds",
         "help": "How long a live Databricks query may run before it is cut off. Short, because someone is waiting.",
     },
     "data_source.databricks.scan_timeout_seconds": {
         "label": "Snapshot timeout",
-        "area": "data",
-        "group": "Databricks",
+        "area": "server",
+        "group": "Data sources",
         "tier": "advanced",
         "unit": "seconds",
         "help": "How long a snapshot query against a Databricks "
@@ -1676,8 +1701,8 @@ FIELDS: dict[str, _Field] = {
     },
     "data_source.databricks.attach_enabled": {
         "label": "Attach Unity Catalog (experimental)",
-        "area": "data",
-        "group": "Databricks",
+        "area": "server",
+        "group": "Data sources",
         "tier": "advanced",
         "help": "Experimental. Connects Unity Catalog so Databricks "
         "tables can be joined with local data. Off by default and "
@@ -1690,6 +1715,7 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Your Snowflake account identifier, for example xy12345 or "
         "xy12345.eu-central-1. Give it bare, without web address parts.",
+        "hidden": "duplicate",
     },
     "data_source.snowflake.user": {
         "label": "Snowflake user",
@@ -1697,6 +1723,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Snowflake",
         "tier": "advanced",
         "help": "The Snowflake user Agnes signs in as. Its default role applies unless a role is set below.",
+        "hidden": "duplicate",
     },
     "data_source.snowflake.database": {
         "label": "Default database",
@@ -1704,6 +1731,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Snowflake",
         "tier": "advanced",
         "help": "The default database tables are looked up in. A table can override it with database.schema.",
+        "hidden": "duplicate",
     },
     "data_source.snowflake.warehouse": {
         "label": "Snowflake warehouse",
@@ -1713,6 +1741,7 @@ FIELDS: dict[str, _Field] = {
         "help": "The Snowflake warehouse that runs saved and live queries. You "
         "size and bill it in Snowflake. Agnes does not start or stop "
         "it.",
+        "hidden": "duplicate",
     },
     "data_source.snowflake.role": {
         "label": "Snowflake role",
@@ -1720,6 +1749,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Snowflake",
         "tier": "advanced",
         "help": "The Snowflake role to use. Leave empty to use the user's default role.",
+        "hidden": "duplicate",
     },
     "data_source.snowflake.auth_type": {
         "label": "Snowflake sign-in method",
@@ -1727,19 +1757,20 @@ FIELDS: dict[str, _Field] = {
         "group": "Snowflake",
         "tier": "advanced",
         "help": "How Agnes signs in to Snowflake: with a password or with a key pair.",
+        "hidden": "duplicate",
     },
     "data_source.snowflake.token_env": {
         "label": "Password variable name",
-        "area": "data",
-        "group": "Snowflake",
+        "area": "server",
+        "group": "Data sources",
         "tier": "advanced",
         "help": "The name of the server variable that holds the Snowflake "
         "password, not the password itself. Used for password sign-in.",
     },
     "data_source.snowflake.private_key_env": {
         "label": "Private key variable name",
-        "area": "data",
-        "group": "Snowflake",
+        "area": "server",
+        "group": "Data sources",
         "tier": "advanced",
         "help": "The name of the server variable that holds the Snowflake "
         "private key, not the key itself. Used for key pair "
@@ -1747,8 +1778,8 @@ FIELDS: dict[str, _Field] = {
     },
     "data_source.snowflake.private_key_passphrase_env": {
         "label": "Key passphrase variable name",
-        "area": "data",
-        "group": "Snowflake",
+        "area": "server",
+        "group": "Data sources",
         "tier": "advanced",
         "help": "The name of the server variable that holds "
         "the private key's passphrase, if the key is "
@@ -1773,21 +1804,21 @@ FIELDS: dict[str, _Field] = {
         "help": "Only people with an email address at these domains can join. This covers Google, "
         "Microsoft and email-link sign-in. Password sign-in isn't limited, so turn it off below if "
         "only these domains should get in.",
-        "essential": 0,
         "control": "chips",
+        "essential": 2,
     },
     "auth.keboola.stack_url": {
         "label": "Keboola address for sign-in",
-        "area": "access",
-        "group": "Keboola sign-in",
+        "area": "server",
+        "group": "Sign-in & access",
         "tier": "advanced",
         "help": "The Keboola stack that sign-in tokens are checked against. Must be "
         "https. Empty uses the data source's Keboola stack.",
     },
     "auth.keboola.oauth_host": {
         "label": "Keboola OAuth host",
-        "area": "access",
-        "group": "Keboola sign-in",
+        "area": "server",
+        "group": "Sign-in & access",
         "tier": "advanced",
         "help": "The address that handles Keboola sign-in. Must be https. Empty uses the Keboola stack address.",
     },
@@ -1795,7 +1826,7 @@ FIELDS: dict[str, _Field] = {
         "label": "Keboola project",
         "area": "access",
         "group": "Keboola sign-in",
-        "tier": "basic",
+        "tier": "advanced",
         "help": "The Keboola project this instance is tied to. Tokens from other "
         "projects are rejected, unless multi-project mode lets people use any "
         "project they can sign in to.",
@@ -1811,8 +1842,8 @@ FIELDS: dict[str, _Field] = {
     },
     "auth.keboola.client_secret": {
         "label": "Keboola OAuth client secret",
-        "area": "access",
-        "group": "Keboola sign-in",
+        "area": "server",
+        "group": "Sign-in & access",
         "tier": "advanced",
         "help": "The OAuth client secret that goes with the client ID, issued by "
         "Keboola. Reference it as a server variable instead of pasting it "
@@ -1822,7 +1853,7 @@ FIELDS: dict[str, _Field] = {
         "label": "Keboola roles allowed to sign in",
         "area": "access",
         "group": "Keboola sign-in",
-        "tier": "basic",
+        "tier": "advanced",
         "help": "Which Keboola project roles may sign in, for example admin or "
         "share. Empty lets in any role the project admits, including guests "
         "and read-only.",
@@ -1840,9 +1871,8 @@ FIELDS: dict[str, _Field] = {
         "label": "People from other Keboola projects",
         "area": "access",
         "group": "Keboola sign-in",
-        "tier": "basic",
+        "tier": "advanced",
         "help": "Whether members of your other Keboola projects can sign in too.",
-        "essential": 2,
         "control": "radio",
         "option_labels": {
             "disabled": ["No", "Only your main Keboola project"],
@@ -1854,7 +1884,7 @@ FIELDS: dict[str, _Field] = {
         "label": "Sync Microsoft Entra groups",
         "area": "access",
         "group": "Group sync",
-        "tier": "basic",
+        "tier": "advanced",
         "help": "Syncs Microsoft Entra groups at sign-in. Off by default. It "
         "asks for extra permission that needs admin consent in Entra, "
         "and a restart.",
@@ -1869,8 +1899,8 @@ FIELDS: dict[str, _Field] = {
     },
     "ai.structured_output": {
         "label": "Structured output strictness",
-        "area": "ai",
-        "group": "AI provider",
+        "area": "server",
+        "group": "AI",
         "tier": "advanced",
         "help": "How strictly AI answers must follow a required format. Strict only "
         "accepts native support, json adds a fallback, auto tries everything and "
@@ -1880,7 +1910,7 @@ FIELDS: dict[str, _Field] = {
         "label": "How optional items reach users",
         "area": "knowledge",
         "group": "Corporate memory",
-        "tier": "basic",
+        "tier": "advanced",
         "help": "How optional memory items reach people. Required items "
         "always reach their audience. Other modes narrow or widen "
         "the optional channel only.",
@@ -1892,19 +1922,19 @@ FIELDS: dict[str, _Field] = {
         "tier": "basic",
         "help": "Knowledge Agnes finds can wait for an admin, go live right "
         "away, or go live only when Agnes is confident.",
-        "essential": 20,
         "control": "radio",
         "option_labels": {
             "review_queue": ["An admin approves each item", "Safest. Recommended"],
             "threshold": ["Only confident items go live", "The rest wait for review"],
             "auto_publish": ["Everything goes live", "Fastest, least control"],
         },
+        "essential": 27,
     },
     "corporate_memory.auto_publish_min_confidence": {
         "label": "Auto-publish above confidence",
         "area": "knowledge",
         "group": "Corporate memory",
-        "tier": "basic",
+        "tier": "advanced",
         "help": "With threshold approval, items scoring at or "
         "above this publish automatically and the rest go "
         "to review. A number from 0 to 1.",
@@ -1916,13 +1946,13 @@ FIELDS: dict[str, _Field] = {
         "tier": "basic",
         "unit": "months",
         "help": "Meant to flag approved items for re-review. Nothing reads this yet, so changing it has no effect.",
-        "inactive": True,
+        "hidden": "unused",
     },
     "corporate_memory.notify_on_new_items": {
         "label": "Notify admins of new items",
         "area": "knowledge",
         "group": "Corporate memory",
-        "tier": "basic",
+        "tier": "advanced",
         "help": "Sends every admin a desktop notification when a "
         "collection run leaves new items waiting for review. On by "
         "default.",
@@ -1931,7 +1961,7 @@ FIELDS: dict[str, _Field] = {
         "label": "Collect from CLAUDE.local.md files",
         "area": "knowledge",
         "group": "Corporate memory",
-        "tier": "basic",
+        "tier": "advanced",
         "help": "Collects memory from analysts' local notes "
         "files in a nightly run. Turn off to stop that "
         "collection. On by default.",
@@ -1940,15 +1970,15 @@ FIELDS: dict[str, _Field] = {
         "label": "Collect from session transcripts",
         "area": "knowledge",
         "group": "Corporate memory",
-        "tier": "basic",
+        "tier": "advanced",
         "help": "Learns from analyst session transcripts, "
         "checked every 15 minutes. Turn off to "
         "skip transcripts. On by default.",
     },
     "corporate_memory.sources.session_transcripts.max_turns_per_session": {
         "label": "Turns read per session",
-        "area": "knowledge",
-        "group": "Corporate memory",
+        "area": "server",
+        "group": "Knowledge & memory",
         "tier": "advanced",
         "unit": "turns",
         "help": "How many turns of each session transcript are read. Longer sessions are cut to this many.",
@@ -1967,14 +1997,14 @@ FIELDS: dict[str, _Field] = {
         "label": "Memory extraction model",
         "area": "knowledge",
         "group": "Corporate memory",
-        "tier": "basic",
+        "tier": "advanced",
         "help": "The AI model that extracts memory items. Empty uses the main AI model from the AI settings.",
     },
     "corporate_memory.extraction.sensitivity_check": {
         "label": "AI safety check per item",
         "area": "knowledge",
         "group": "Corporate memory",
-        "tier": "basic",
+        "tier": "advanced",
         "help": "Runs an AI safety check on each collected item. "
         "Turn off to save cost, and items are still added "
         "without that check. On by default.",
@@ -1987,7 +2017,7 @@ FIELDS: dict[str, _Field] = {
         "help": "Shows whether contradiction checking is on. It "
         "currently has no effect, since nothing reads "
         "this switch yet.",
-        "inactive": True,
+        "hidden": "unused",
     },
     "corporate_memory.confidence.base": {
         "label": "Base confidence per source",
@@ -1997,6 +2027,7 @@ FIELDS: dict[str, _Field] = {
         "help": "Starting confidence score for each source type, as a number "
         "from 0 to 1. Keys are the source, optionally with a signal "
         "type.",
+        "hidden": "internal",
     },
     "corporate_memory.confidence.modifiers": {
         "label": "Confidence modifiers",
@@ -2006,6 +2037,7 @@ FIELDS: dict[str, _Field] = {
         "help": "Bonus amounts added to a source's base score when "
         "optional signals are present. Outer keys match the base "
         "score keys.",
+        "hidden": "internal",
     },
     "corporate_memory.confidence.decay.mode": {
         "label": "Confidence decay curve",
@@ -2015,6 +2047,7 @@ FIELDS: dict[str, _Field] = {
         "help": "How an item's confidence fades over time: steadily "
         "(linear) or by halving over a fixed period "
         "(exponential).",
+        "hidden": "internal",
     },
     "corporate_memory.confidence.decay.half_life_months": {
         "label": "Decay half-life",
@@ -2023,6 +2056,7 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "unit": "months",
         "help": "With exponential decay, the months it takes confidence to halve.",
+        "hidden": "internal",
     },
     "corporate_memory.confidence.decay.decay_rate_monthly": {
         "label": "Monthly decay rate",
@@ -2030,6 +2064,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Corporate memory",
         "tier": "advanced",
         "help": "With linear decay, how much confidence is lost each month.",
+        "hidden": "internal",
     },
     "corporate_memory.confidence.decay.floor": {
         "label": "Minimum confidence per source",
@@ -2037,6 +2072,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Corporate memory",
         "tier": "advanced",
         "help": "The lowest confidence each source can fade to. Items never decay below it.",
+        "hidden": "internal",
     },
     "corporate_memory.contradiction_detection.enabled": {
         "label": "Contradiction detection",
@@ -2046,7 +2082,7 @@ FIELDS: dict[str, _Field] = {
         "help": "Meant to find items that contradict each "
         "other. Nothing reads this yet, so it "
         "currently has no effect.",
-        "inactive": True,
+        "hidden": "unused",
     },
     "corporate_memory.contradiction_detection.max_candidates": {
         "label": "Contradiction candidates per item",
@@ -2054,7 +2090,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Corporate memory",
         "tier": "advanced",
         "help": "Meant to cap how many contradiction candidates are checked per new item. Nothing reads this yet.",
-        "inactive": True,
+        "hidden": "unused",
     },
     "corporate_memory.entity_resolution.enabled": {
         "label": "Entity resolution",
@@ -2064,7 +2100,7 @@ FIELDS: dict[str, _Field] = {
         "help": "Meant to match different names for the same thing. "
         "Nothing reads this yet, so it currently has no "
         "effect.",
-        "inactive": True,
+        "hidden": "unused",
     },
     "corporate_memory.entity_resolution.entities": {
         "label": "Entity vocabulary",
@@ -2074,7 +2110,7 @@ FIELDS: dict[str, _Field] = {
         "help": "A list of known business terms by category, such "
         "as metrics and products. Nothing reads this yet, "
         "so it currently has no effect.",
-        "inactive": True,
+        "hidden": "unused",
     },
     "corporate_memory.domain_owners": {
         "label": "Domain owners",
@@ -2083,6 +2119,7 @@ FIELDS: dict[str, _Field] = {
         "tier": "basic",
         "help": "The admin emails responsible for each knowledge domain. Each "
         "key is a domain name and each value a list of emails.",
+        "hidden": "unused",
     },
     "corporate_memory.domains": {
         "label": "Knowledge domains",
@@ -2091,6 +2128,7 @@ FIELDS: dict[str, _Field] = {
         "tier": "basic",
         "help": "The knowledge domains analysts can target, for example finance or "
         "product. Each one needs an owner listed under domain owners.",
+        "hidden": "unused",
     },
     "corporate_memory_v2.enabled": {
         "label": "Turn on rebuilt corporate memory",
@@ -2100,11 +2138,13 @@ FIELDS: dict[str, _Field] = {
         "help": "Captures what users teach, correct or find missing in "
         "conversations as memory signals; needs session analysis on and "
         "re-analyzes past history once when turned on.",
+        "control": "toggle",
+        "essential": 28,
     },
     "materialize.lock_ttl_seconds": {
         "label": "Reclaim stale lock after",
-        "area": "data",
-        "group": "Materialize",
+        "area": "server",
+        "group": "Data sources",
         "tier": "advanced",
         "unit": "seconds",
         "help": "How long a leftover lock from a crashed refresh is kept before "
@@ -2153,14 +2193,14 @@ FIELDS: dict[str, _Field] = {
         "group": "Marketplace & Store",
         "tier": "basic",
         "help": "An AI reviews skills people upload to the Store before others can use them.",
-        "essential": 22,
         "control": "toggle",
+        "essential": 29,
     },
     "guardrails.review_model": {
         "label": "Upload review model",
         "area": "knowledge",
         "group": "Marketplace & Store",
-        "tier": "basic",
+        "tier": "advanced",
         "help": "Which AI tier reviews uploads. Haiku is cheapest and fastest. Sonnet "
         "and Opus catch subtler problems at higher cost per upload.",
     },
@@ -2183,8 +2223,8 @@ FIELDS: dict[str, _Field] = {
     },
     "guardrails.stuck_review_grace_seconds": {
         "label": "Fail a stuck review after",
-        "area": "knowledge",
-        "group": "Marketplace & Store",
+        "area": "server",
+        "group": "Knowledge & memory",
         "tier": "advanced",
         "unit": "seconds",
         "help": "How long an upload may wait for AI review before it is "
@@ -2196,14 +2236,14 @@ FIELDS: dict[str, _Field] = {
         "group": "Library",
         "tier": "basic",
         "help": "Items made by colleagues but not checked by your team get a visible label.",
-        "essential": 23,
         "control": "toggle",
+        "essential": 30,
     },
     "library.auto_share_admin_uploads": {
         "label": "Share admin uploads with everyone",
         "area": "knowledge",
         "group": "Library",
-        "tier": "basic",
+        "tier": "advanced",
         "help": "Shares collections an admin creates with everyone when they "
         "are made. Off by default. It can still be revoked per "
         "collection.",
@@ -2212,7 +2252,7 @@ FIELDS: dict[str, _Field] = {
         "label": "Show Library sections in sidebar",
         "area": "knowledge",
         "group": "Library",
-        "tier": "basic",
+        "tier": "advanced",
         "help": "Shows Marketplace, Data Packages and Memory as separate sidebar rows next "
         "to Library. Off by default, and they stay reachable from the Library.",
     },
@@ -2223,11 +2263,12 @@ FIELDS: dict[str, _Field] = {
         "tier": "basic",
         "help": "Where the See all curators link on the Marketplace points, for "
         "example an internal wiki page. Empty hides the link.",
+        "hidden": "unused",
     },
     "marketplace.git_cache_max_mb": {
         "label": "Marketplace download cache size",
-        "area": "knowledge",
-        "group": "Marketplace & Store",
+        "area": "server",
+        "group": "Knowledge & memory",
         "tier": "advanced",
         "unit": "MB",
         "help": "Disk space in MB the server may use for prepared marketplace "
@@ -2243,7 +2284,7 @@ FIELDS: dict[str, _Field] = {
     },
     "chat.provider": {
         "label": "Chat engine",
-        "area": "chat",
+        "area": "server",
         "group": "Chat",
         "tier": "advanced",
         "help": "Which engine runs chat conversations: the built-in agent or Docker. Needs a "
@@ -2267,6 +2308,7 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Shows whether hosted apps are on. It is locked and needs the apps Compose "
         "profile enabled when the server is deployed.",
+        "hidden": "locked",
     },
     "data_apps.allow_same_origin": {
         "label": "Serve apps on main origin",
@@ -2275,6 +2317,7 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Shows whether hosted apps are served from the main address. This "
         "is a deliberate security lock and cannot be changed here.",
+        "hidden": "locked",
     },
     "artifacts.enabled": {
         "label": "Artifacts on",
@@ -2283,6 +2326,7 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Shows whether artifacts are on. It needs a reader address and an object "
         "store set in the instance configuration file.",
+        "hidden": "locked",
     },
     "kai.broker_mcp_enabled": {
         "label": "Kai broker MCP",
@@ -2290,6 +2334,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Agents",
         "tier": "advanced",
         "help": "Shows whether the Kai broker MCP is on. It only matters with the built-in Kai agent engine.",
+        "hidden": "locked",
     },
     "agent_profiles.enabled": {
         "label": "Agent profiles on",
@@ -2297,6 +2342,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Agents",
         "tier": "advanced",
         "help": "Shows whether agent profiles are on. It can only be switched off through the server environment.",
+        "hidden": "locked",
     },
     "agents.inbound_triggers.enabled": {
         "label": "Inbound agent triggers",
@@ -2305,6 +2351,7 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Shows whether outside systems can trigger agents. It is a "
         "security lock and only signed requests are accepted when on.",
+        "hidden": "locked",
     },
     "ai.provider": {
         "label": "AI company",
@@ -2312,13 +2359,13 @@ FIELDS: dict[str, _Field] = {
         "group": "AI provider",
         "tier": "basic",
         "help": "Who runs the AI behind summaries, analysis and checks.",
-        "essential": 5,
         "control": "radio",
         "option_labels": {
             "anthropic": ["Anthropic", "Claude models, direct"],
             "vertex": ["Google Cloud (Vertex AI)", "Claude through your Google Cloud account"],
             "openai_compat": ["Other compatible service", "A gateway that speaks the OpenAI format"],
         },
+        "essential": 4,
     },
     "ai.model": {
         "label": "AI model",
@@ -2326,8 +2373,8 @@ FIELDS: dict[str, _Field] = {
         "group": "AI provider",
         "tier": "basic",
         "help": "Which model answers by default. Faster models cost less; stronger ones handle harder questions.",
-        "essential": 7,
         "control": "model",
+        "essential": 6,
     },
     "ai.api_key": {
         "label": "AI key",
@@ -2336,8 +2383,8 @@ FIELDS: dict[str, _Field] = {
         "tier": "basic",
         "help": "The key that lets Agnes use the AI company's service for summaries, analysis and "
         "checks. It's billed to your account. Chat uses its own key, set in the Chat area.",
-        "essential": 6,
         "control": "secret",
+        "essential": 5,
     },
     "ai.vertex.project_id": {
         "label": "Vertex project",
@@ -2367,7 +2414,6 @@ FIELDS: dict[str, _Field] = {
         "group": "Sign-in",
         "tier": "basic",
         "help": "The ways people can sign in. Ticked ones are on.",
-        "essential": 1,
         "control": "checks",
         "option_labels": {
             "google": ["Google", ""],
@@ -2376,6 +2422,7 @@ FIELDS: dict[str, _Field] = {
             "keboola": ["Keboola", ""],
             "microsoft": ["Microsoft", ""],
         },
+        "essential": 1,
     },
     "auth.google.*": {
         "label": "Google OAuth client",
@@ -2383,6 +2430,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Sign-in",
         "tier": "advanced",
         "help": "Google sign-in keys. Not editable here, and they are most likely set through the server environment.",
+        "hidden": "locked",
     },
     "server.public_url": {
         "label": "Public address",
@@ -2390,8 +2438,8 @@ FIELDS: dict[str, _Field] = {
         "group": "Server",
         "tier": "basic",
         "help": "The web address people use to reach Agnes. Links in Slack and emails use it.",
-        "essential": 37,
         "control": "text",
+        "essential": 45,
     },
     "server.hostname": {
         "label": "Telegram verification host",
@@ -2400,7 +2448,7 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "The host name used by the Telegram bot for verification. Saving it here does "
         "not reach the bot, so it currently has no effect.",
-        "inactive": True,
+        "hidden": "duplicate",
     },
     "server.host": {
         "label": "Server host",
@@ -2408,13 +2456,13 @@ FIELDS: dict[str, _Field] = {
         "group": "Server",
         "tier": "advanced",
         "help": "The address the server binds to. Nothing reads it live, so changing it currently has no effect.",
-        "inactive": True,
+        "hidden": "unused",
     },
     "theme.*": {
         "label": "Custom brand colors and fonts",
         "area": "look",
         "group": "Branding",
-        "tier": "basic",
+        "tier": "advanced",
         "help": "Custom brand colors, fonts and corner radius, entered as a JSON object. All optional. "
         "Anything you leave out keeps the default.",
     },
@@ -2424,8 +2472,8 @@ FIELDS: dict[str, _Field] = {
         "group": "Email",
         "tier": "basic",
         "help": "The address Agnes sends email from. The mail server itself is set up on the server.",
-        "essential": 24,
         "control": "text",
+        "essential": 31,
     },
     "telegram.domain_suffix": {
         "label": "Telegram domain suffix",
@@ -2434,27 +2482,27 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Nothing reads this yet, so it currently has no effect. The Telegram bot "
         "takes its settings from the server's static files.",
-        "inactive": True,
+        "hidden": "unused",
     },
     "instance.logo_mark_svg": {
         "label": "Square logo mark (SVG)",
         "area": "look",
         "group": "Branding",
-        "tier": "basic",
+        "tier": "advanced",
         "help": "A square version of your logo as SVG markup, for small spaces.",
     },
     "instance.overview": {
         "label": "Home page overview",
         "area": "look",
         "group": "Navigation & home",
-        "tier": "basic",
+        "tier": "advanced",
         "help": "The overview text shown on the Home page. Empty shows the default text.",
     },
     "instance.privacy_policy_url": {
         "label": "Privacy policy link",
         "area": "look",
         "group": "Branding",
-        "tier": "basic",
+        "tier": "advanced",
         "help": "Link to your privacy policy, shown to people using the instance. Empty hides the link.",
     },
     "instance.workspace_dir": {
@@ -2474,8 +2522,8 @@ FIELDS: dict[str, _Field] = {
     },
     "query.max_sql_bytes": {
         "label": "Max query length",
-        "area": "data",
-        "group": "Data source",
+        "area": "server",
+        "group": "Data sources",
         "tier": "advanced",
         "unit": "KB",
         "display_scale": 1024,
@@ -2495,8 +2543,8 @@ FIELDS: dict[str, _Field] = {
         "group": "Chat",
         "tier": "basic",
         "help": "New chats begin with a short summary of the person's tables, so answers come faster.",
-        "essential": 11,
         "control": "toggle",
+        "essential": 10,
     },
     "features.chat_user_memory": {
         "label": "Remember each person's preferences",
@@ -2504,8 +2552,8 @@ FIELDS: dict[str, _Field] = {
         "group": "Chat",
         "tier": "basic",
         "help": "Chat can keep notes about a person, with their approval, and use them next time.",
-        "essential": 10,
         "control": "toggle",
+        "essential": 9,
     },
     "voice.enabled": {
         "label": "Voice calls",
@@ -2520,6 +2568,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Voice calls",
         "tier": "advanced",
         "help": "The service that turns speech into answers and back. Only Gemini is supported today.",
+        "hidden": "internal",
     },
     "voice.model": {
         "label": "Voice model",
@@ -2530,8 +2579,8 @@ FIELDS: dict[str, _Field] = {
     },
     "voice.api_version": {
         "label": "Voice API version",
-        "area": "ai",
-        "group": "Voice calls",
+        "area": "server",
+        "group": "AI",
         "tier": "advanced",
         "help": "The Gemini Live API version the model is served on. Change only if your provider asks you to.",
     },
@@ -2591,47 +2640,47 @@ FIELDS: dict[str, _Field] = {
     },
     "voice.connect_timeout_s": {
         "label": "Wait for the voice service",
-        "area": "ai",
-        "group": "Voice calls",
+        "area": "server",
+        "group": "AI",
         "tier": "advanced",
         "unit": "seconds",
         "help": "Seconds to wait for the voice service to accept a call before giving up.",
     },
     "voice.drain_timeout_s": {
         "label": "Let calls finish when stopping",
-        "area": "ai",
-        "group": "Voice calls",
+        "area": "server",
+        "group": "AI",
         "tier": "advanced",
         "unit": "seconds",
         "help": "Seconds a stopping server lets running calls finish before ending them.",
     },
     "agents.run_start_deadline_seconds": {
         "label": "Start a queued agent run within",
-        "area": "ai",
-        "group": "Agents",
+        "area": "server",
+        "group": "AI",
         "tier": "advanced",
         "unit": "seconds",
         "help": "A queued agent run that hasn't started after this long is cancelled. 0 means no limit.",
     },
     "features.agent_job_durable_runs": {
         "label": "Run every agent call as a background job",
-        "area": "ai",
-        "group": "Agents",
+        "area": "server",
+        "group": "AI",
         "tier": "advanced",
         "help": "Queues every agent run, including quick ones, so a restart or crash can't lose it.",
     },
     "knowledge.packaging.max_chunks": {
         "label": "Largest collection to package",
-        "area": "knowledge",
-        "group": "Library",
+        "area": "server",
+        "group": "Knowledge & memory",
         "tier": "advanced",
         "unit": "chunks",
         "help": "Collections bigger than this aren't packaged for download (about 3.5 kB per chunk).",
     },
     "query.max_inspected_sql_bytes": {
         "label": "Longest query checked against access rules",
-        "area": "data",
-        "group": "Data source",
+        "area": "server",
+        "group": "Data sources",
         "tier": "advanced",
         "unit": "KB",
         "display_scale": 1024,
@@ -2639,8 +2688,8 @@ FIELDS: dict[str, _Field] = {
     },
     "wallet.manifest_refetch_seconds": {
         "label": "Re-check a seller's prices at most every",
-        "area": "costs",
-        "group": "Agent wallet",
+        "area": "server",
+        "group": "Costs & limits",
         "tier": "advanced",
         "unit": "seconds",
         "help": "When a price is higher than expected, Agnes re-reads the "
@@ -2657,10 +2706,12 @@ FIELDS: dict[str, _Field] = {
             "allow": ["Allowed", "Authors can share an artifact with anyone who has the link"],
             "deny": ["Off", "Only signed-in people it is shared with can open an artifact"],
         },
+        "control": "radio",
+        "essential": 32,
     },
     "features.chat_durable_turns": {
         "label": "Recover answers after a restart",
-        "area": "chat",
+        "area": "server",
         "group": "Chat",
         "tier": "advanced",
         "help": "Keeps track of every running answer, so a restart or a lost server marks it "
@@ -2668,7 +2719,7 @@ FIELDS: dict[str, _Field] = {
     },
     "chat.durable_turn_lease_seconds": {
         "label": "Hand a chat to another server after",
-        "area": "chat",
+        "area": "server",
         "group": "Chat",
         "tier": "advanced",
         "unit": "seconds",
@@ -2676,7 +2727,7 @@ FIELDS: dict[str, _Field] = {
     },
     "chat.durable_turn_retention_days": {
         "label": "Keep records of finished answers",
-        "area": "chat",
+        "area": "server",
         "group": "Chat",
         "tier": "advanced",
         "unit": "days",
@@ -2684,24 +2735,24 @@ FIELDS: dict[str, _Field] = {
     },
     "features.agent_run_cancel": {
         "label": "Let people stop a running agent",
-        "area": "ai",
-        "group": "Agents",
+        "area": "server",
+        "group": "AI",
         "tier": "advanced",
         "help": "Whoever started a run, the agent's owner and admins can stop it. Turn on only "
         "after every server process runs a release that supports it.",
     },
     "agents.agent_run_cancel_lock_timeout_ms": {
         "label": "Wait for a run before retrying a stop",
-        "area": "ai",
-        "group": "Agents",
+        "area": "server",
+        "group": "AI",
         "tier": "advanced",
         "unit": "ms",
         "help": "If the run is busy for longer, the stop stays requested and is retried later.",
     },
     "agents.agent_run_cancel_teardown_deadline_seconds": {
         "label": "Time to shut down a stopped run",
-        "area": "ai",
-        "group": "Agents",
+        "area": "server",
+        "group": "AI",
         "tier": "advanced",
         "unit": "seconds",
         "help": "How long a stop may spend closing the run's sandbox before it is retried later.",
@@ -2781,10 +2832,14 @@ _ONLY_WHEN_RULES: list[tuple[tuple[str, ...], _OnlyWhen]] = [
 
 
 def only_when(key: str) -> _OnlyWhen | None:
-    """The condition under which the server reads ``key``, or None when it always does."""
     for patterns, rule in _ONLY_WHEN_RULES:
         if key == rule["key"]:
             continue
         if any(key == p or (p.endswith(".") and key.startswith(p)) for p in patterns):
-            return rule
+            return rule if _shown_together(key, rule["key"]) else None
     return None
+
+
+def _shown_together(key: str, switch: str) -> bool:
+    here, there = FIELDS.get(key), FIELDS.get(switch)
+    return bool(here and there and here["area"] == there["area"] and not here.get("hidden") and not there.get("hidden"))

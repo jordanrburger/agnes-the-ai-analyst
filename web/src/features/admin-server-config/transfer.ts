@@ -12,7 +12,7 @@ export function exportable(items: SettingItem[]): SettingItem[] {
 
 export function exportText(items: SettingItem[], instanceName: string, today: string): string {
   const lines = [
-    '# Settings changed from their defaults on this instance',
+    '# Settings this page manages that differ from their defaults on this instance',
     `# Exported ${today} from ${instanceName || 'this instance'}. Secrets are not included.`,
   ]
   const tree: Tree = {}
@@ -95,7 +95,6 @@ export interface ImportPlan {
   unknown: string[]
   wrongKind: string[]
   locked: string[]
-  notActive: string[]
   notImportable: string[]
 }
 
@@ -127,14 +126,12 @@ export function planImport(values: Record<string, SettingValue>, items: SettingI
     unknown: [],
     wrongKind: [],
     locked: [],
-    notActive: [],
     notImportable: [],
   }
   for (const [key, value] of Object.entries(values)) {
     const item = byKey.get(key)
     if (!item) plan.unknown.push(key)
     else if (item.lockedReason) plan.locked.push(item.label)
-    else if (item.inactive) plan.notActive.push(item.label)
     else if (item.kind === 'secret' || item.kind === 'readonly') plan.notImportable.push(item.label)
     else if (!fitsKind(item, value))
       plan.wrongKind.push(`${item.label} (got ${JSON.stringify(value)})`)

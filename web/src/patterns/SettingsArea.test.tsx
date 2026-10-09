@@ -186,7 +186,6 @@ describe('SettingsArea', () => {
       label,
       area: 'look',
       group: 'Pages',
-      inactive: false,
       value,
       lockedReason: reason,
     })

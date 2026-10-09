@@ -103,10 +103,30 @@ def test_settings_requires_auth_and_admin(seeded_app):
     assert client.get(SETTINGS_URL, headers=analyst).status_code == 403
 
 
-def test_settings_returns_every_layout_entry_and_registry_leaf(seeded_app):
+def test_settings_returns_every_shown_layout_entry_and_registry_leaf(seeded_app):
     rows = _settings(seeded_app)
-    assert set(rows) == set(FIELDS)
-    assert _registry_leaf_keys() <= set(rows)
+    hidden = {key for key, meta in FIELDS.items() if meta.get("hidden")}
+    assert set(rows) == set(FIELDS) - hidden
+    assert _registry_leaf_keys() - hidden <= set(rows)
+
+
+def test_hidden_settings_say_why_and_never_lead_an_area():
+    for key, meta in FIELDS.items():
+        if "hidden" in meta:
+            assert meta["hidden"] in {"duplicate", "locked", "internal", "unused"}, key
+            assert "essential" not in meta, key
+
+
+def test_operator_settings_sit_in_the_operator_area():
+    operator_areas = {a["id"] for a in AREAS if a["operator"]}
+    assert FIELDS["wallet.request_timeout_seconds"]["area"] in operator_areas
+    assert FIELDS["features.agent_run_cancel"]["area"] in operator_areas
+
+
+def test_only_when_folds_only_next_to_a_visible_switch():
+    assert FIELDS["voice.api_version"]["area"] != FIELDS["voice.enabled"]["area"]
+    assert only_when("voice.api_version") is None
+    assert only_when("voice.max_call_minutes") == {"key": "voice.enabled", "values": [True]}
 
 
 def test_settings_cards_carry_a_link(seeded_app):
@@ -177,9 +197,9 @@ def test_unset_key_reports_source_default(seeded_app):
 
 
 def test_env_pinned_endpoint_leaf_is_locked(seeded_app, monkeypatch):
-    monkeypatch.setenv("AGNES_CONFIG_ENDPOINT_LOCKS", "data_source.databricks.host=https://pinned.example")
+    monkeypatch.setenv("AGNES_CONFIG_ENDPOINT_LOCKS", "observability.otlp.endpoint=https://pinned.example")
     reset_cache()
-    row = _settings(seeded_app)["data_source.databricks.host"]
+    row = _settings(seeded_app)["observability.otlp.endpoint"]
     assert row["source"] == "env"
     assert row["locked"] is True
     assert row["env_var"] == "AGNES_CONFIG_ENDPOINT_LOCKS"
@@ -214,9 +234,8 @@ def test_effect_matches_the_save_classification(seeded_app):
 
 def test_wildcard_and_unregistered_keys_get_sensible_kinds(seeded_app):
     rows = _settings(seeded_app)
-    assert rows["auth.google.*"]["kind"] == "readonly"
-    assert rows["auth.google.*"]["locked"] is True
     assert rows["theme.*"]["kind"] == "readonly"
+    assert rows["theme.*"]["locked"] is True
     assert rows["auth.providers"]["kind"] == "list"
     assert rows["ai.provider"]["kind"] == "select"
     assert rows["ai.provider"]["options"]
@@ -296,3 +315,12 @@ def test_settings_carry_area_group_and_presentation_hints(seeded_app):
     assert rows["ai.provider"]["option_labels"]["anthropic"][0] == "Anthropic"
     assert all("category" not in row and "subgroup" not in row for row in rows.values())
     assert any(row["essential"] is None and row["control"] is None for row in rows.values())
+
+
+def test_operator_area_lists_its_own_groups_before_moved_ones_in_menu_order(seeded_app):
+    body = seeded_app["client"].get(SETTINGS_URL, headers=_auth(seeded_app)).json()
+    groups = list(dict.fromkeys(s["group"] for s in body["settings"] if s["area"] == "server"))
+    area_names = [a["name"] for a in AREAS]
+    moved = [g for g in groups if g in area_names]
+    assert groups[: len(groups) - len(moved)] == [g for g in groups if g not in area_names]
+    assert moved == sorted(moved, key=area_names.index)

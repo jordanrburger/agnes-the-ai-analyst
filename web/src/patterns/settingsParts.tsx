@@ -98,7 +98,6 @@ export interface SettingItem {
   lockedReason?: string | null
   effect: SettingEffect
   needsConfirmation?: boolean
-  inactive?: boolean
   /** The server reads this only while another setting in the same area has one of these
       values; until then the page folds it away under a line that says `text`. */
   onlyWhen?: { key: string; values: SettingValue[]; text: string }
@@ -163,7 +162,7 @@ export function settingAnchor(key: string): string {
 }
 
 export function isEditable(item: SettingItem): boolean {
-  return !item.lockedReason && !item.inactive && item.kind !== 'readonly'
+  return !item.lockedReason && item.kind !== 'readonly'
 }
 
 export function Tag({
@@ -708,9 +707,8 @@ export function SettingRow({
       ? 'Not set'
       : `In use: ${shownValue(item, item.defaultValue)} (default)`
   const stated =
-    !!item.inactive ||
-    (!!item.lockedReason &&
-      (item.kind === 'toggle' || item.control === 'toggle' || item.kind === 'select'))
+    !!item.lockedReason &&
+    (item.kind === 'toggle' || item.control === 'toggle' || item.kind === 'select')
   const showInUseLine =
     !!inUse && ['chips', 'checks', 'upload', 'radio', 'model'].includes(item.control ?? '')
   return (
@@ -719,7 +717,6 @@ export function SettingRow({
       id={settingAnchor(item.key)}
       data-unsaved={unsaved || undefined}
       data-compact={compact || undefined}
-      data-inactive={item.inactive || undefined}
     >
       <div className="settings__row-head">
         {stated ? (
@@ -740,15 +737,10 @@ export function SettingRow({
             </Tag>
           </span>
         )}
-        {item.inactive && <Tag tone="muted">Not used</Tag>}
         {item.lockedReason && <Tag tone="muted">Set by the server</Tag>}
       </div>
       <div className="settings__row-control">
-        {item.inactive ? (
-          <p className="settings__readonly" aria-labelledby={`${id}-label`}>
-            Kept for reference. Nothing uses it today.
-          </p>
-        ) : stated ? (
+        {stated ? (
           <p className="settings__readonly" aria-labelledby={`${id}-label`}>
             {item.kind === 'select'
               ? shownValue(item, value ?? item.defaultValue)
