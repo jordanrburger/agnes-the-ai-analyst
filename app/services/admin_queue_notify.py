@@ -11,6 +11,10 @@ logger = logging.getLogger(__name__)
 ADMIN_QUEUE_KIND = "admin_queue"
 ADMIN_QUEUE_TARGET = "admin_queue"
 ITEMS_PER_QUEUE_CAP = 500
+# Queues whose waiting items always get their own Inbox row, including the ones
+# that were already waiting at rollout. Share requests are few and each one
+# needs a decision, so they are never folded into a "from before the Inbox" row.
+NO_BACKLOG_QUEUES = frozenset({"agent_share_requests"})
 
 _QUEUE_NOUNS: dict[str, tuple[str, str]] = {
     "store_submissions": ("store submission", "store submissions"),
@@ -335,10 +339,11 @@ def _run_queue(
             state.set_count(queue_key, 0)
         return 0
     if not rolled_out:
-        state.start_rollout(queue_key, sorted(waiting_ids))
+        state.start_rollout(queue_key, [] if queue_key in NO_BACKLOG_QUEUES else sorted(waiting_ids))
     backlog = state.backlog_ids(queue_key)
-    state.remove_backlog(queue_key, sorted(backlog - waiting_ids))
-    backlog &= waiting_ids
+    keep = set() if queue_key in NO_BACKLOG_QUEUES else waiting_ids
+    state.remove_backlog(queue_key, sorted(backlog - keep))
+    backlog &= keep
     if backlog:
         _announce_backlog(inbox, recipient_ids, resolved, len(backlog), rearm=len(backlog) > last)
         inbox.resolve_except(event_key, recipient_ids, "You are no longer an admin")
