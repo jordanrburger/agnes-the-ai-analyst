@@ -3011,6 +3011,23 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
     # and what keeps them out of the secret redactor via
     # `_declared_boolean_fields()`.
     "chat": {
+        "durable_turn_lease_seconds": {
+            "kind": "int",
+            "default": 120,
+            "hint": (
+                "Seconds a gateway's claim on a chat lasts when durable chat turns are on "
+                "(chat_durable_turns). Another server can take the chat only after the claim "
+                "lapses or is released. Read on every call, so a save applies without a restart."
+            ),
+        },
+        "durable_turn_retention_days": {
+            "kind": "int",
+            "default": 30,
+            "hint": (
+                "Days finished chat turn records are kept when durable chat turns are on. "
+                "Older ones are deleted by the hourly sweep. Read on every call."
+            ),
+        },
         "enabled": {
             "kind": "bool",
             "default": _flag_default("chat", "enabled", False),
@@ -4598,6 +4615,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "the agent is told to plan from them instead of calling catalog "
                 "and schema first. OFF by default. Takes effect for conversations "
                 "started after the change; no effect on the docker provider."
+            ),
+        },
+        "chat_durable_turns": {
+            "kind": "bool",
+            "default": _flag_default("features", "chat_durable_turns", False),
+            "hint": (
+                "Record each web chat turn and which server runs each conversation, so a restart "
+                "or a lost server ends a running answer as interrupted instead of leaving it "
+                "spinning. OFF by default. Needs a Postgres-backed instance. A deploy then ends "
+                "running answers instead of pausing them."
             ),
         },
         "chat_user_memory": {

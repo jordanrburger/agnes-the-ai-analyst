@@ -2312,6 +2312,8 @@ class KaiEngineProvider:
 
     verifies_termination = False
 
+    isolates_turns_on_new_handle = True
+
     done_provenance = True
 
     done_completion_default = None

@@ -48449,8 +48449,42 @@
         "title": "TriggerWithSecretOut",
         "type": "object"
       },
+      "TurnRecordResponse": {
+        "description": "One tracked turn of a conversation when durable chat turns are on.\n`state` is `queued`, `running`, `stale` (its owner stopped renewing),\n`quiescing` (its sandbox is being stopped before input is accepted) or the\nturn's outcome (`completed`, `failed`, `interrupted`, `not_answered`);\n`exec_state` and `evidence` are the execution lifecycle and completion\nproof that the outcome is separate from.",
+        "properties": {
+          "evidence": {
+            "title": "Evidence",
+            "type": "string"
+          },
+          "exec_state": {
+            "title": "Exec State",
+            "type": "string"
+          },
+          "seq": {
+            "title": "Seq",
+            "type": "integer"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          },
+          "turn_id": {
+            "title": "Turn Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "turn_id",
+          "seq",
+          "state",
+          "exec_state",
+          "evidence"
+        ],
+        "title": "TurnRecordResponse",
+        "type": "object"
+      },
       "TurnStatusResponse": {
-        "description": "Best-effort answer to \"is an answer still being written for this\nconversation\": `running` (the owning gateway or a fresh busy snapshot says\nso), `possibly_running` (an unanswered question inside the staleness\nwindow), `uncertain` (the evidence expired without a completion proof) or\n`idle`. `last_assistant_message_id` is the newest persisted answer, for\nreconciling a rendered transcript.",
+        "description": "Best-effort answer to \"is an answer still being written for this\nconversation\": `running` (the owning gateway or a fresh busy snapshot says\nso), `possibly_running` (an unanswered question inside the staleness\nwindow), `uncertain` (the evidence expired without a completion proof) or\n`idle`. `last_assistant_message_id` is the newest persisted answer, for\nreconciling a rendered transcript. `turns` lists every pending turn plus\nthe ones asked for with `turn_ids`, whatever their state, and is empty\nunless durable chat turns are on.",
         "properties": {
           "last_assistant_message_id": {
             "anyOf": [
@@ -48472,6 +48506,13 @@
             ],
             "title": "State",
             "type": "string"
+          },
+          "turns": {
+            "items": {
+              "$ref": "#/components/schemas/TurnRecordResponse"
+            },
+            "title": "Turns",
+            "type": "array"
           }
         },
         "required": [
@@ -95804,7 +95845,7 @@
     },
     "/api/chat/sessions/{chat_id}/status": {
       "get": {
-        "description": "Best-effort \"is an answer still running\" for one conversation, polled\nby a page that has no live socket (a reload mid-answer). Read-only; the\nowner or a live co-drive participant only, anyone else a uniform 404.",
+        "description": "Best-effort \"is an answer still running\" for one conversation, polled\nby a page that has no live socket (a reload mid-answer). Read-only; the\nowner or a live co-drive participant only, anyone else a uniform 404.\n`turn_ids` (comma separated, at most 20) asks for those tracked turns\nwhatever their state, so a page learns how a turn it showed ended.",
         "operationId": "get_turn_status_api_chat_sessions__chat_id__status_get",
         "parameters": [
           {
@@ -95814,6 +95855,23 @@
             "schema": {
               "title": "Chat Id",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "turn_ids",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 1024,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Turn Ids"
             }
           },
           {
@@ -95879,6 +95937,23 @@
             "schema": {
               "title": "Chat Id",
               "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Turn-Ids",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 1024,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Turn-Ids"
             }
           },
           {
