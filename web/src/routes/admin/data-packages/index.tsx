@@ -7,8 +7,8 @@ import { overviewApi } from '../../../features/data-packages-index/api'
 import {
   DOMAIN_COLUMNS,
   DOMAIN_FACETS,
-  matchesDomain,
-  matchesPackage,
+  domainSearchText,
+  packageSearchText,
   PACKAGE_ACTIONS_COLUMN,
   PACKAGE_COLUMNS,
   PACKAGE_FACETS,
@@ -100,7 +100,7 @@ function DataPackagesIndexRoute() {
               placeholder: 'Search packages…',
               value: pkgTerm,
               onChange: setPkgTerm,
-              matches: matchesPackage,
+              searchText: packageSearchText,
             }}
             facets={{
               label: 'Filter data packages',
@@ -145,7 +145,7 @@ function DataPackagesIndexRoute() {
               placeholder: 'Search memory domains…',
               value: domTerm,
               onChange: setDomTerm,
-              matches: matchesDomain,
+              searchText: domainSearchText,
             }}
             facets={{
               label: 'Filter memory domains',

@@ -3,7 +3,7 @@ import type { ReactNode } from 'react'
 import { FacetChips, FacetFilter, useFacetMenu } from './FacetFilter'
 import { applyFacets, appliedCount, countText, type Facet, type FacetSelection } from './facets'
 import { IndexBody, type IndexBodyProps } from './IndexBody'
-import type { IndexSearch, QueryLike } from './IndexPage'
+import { searchRows, type IndexSearch, type QueryLike } from './IndexPage'
 import type { ViewState } from './StateView'
 
 export interface IndexSectionProps<T> {
@@ -66,7 +66,7 @@ export function IndexSection<T>({
   const menu = useFacetMenu()
   const all = query.data ?? []
   const term = search?.value.trim() ?? ''
-  const searched = search && term !== '' ? all.filter((r) => search.matches(r, term)) : all
+  const searched = searchRows(all, search)
   const rows = facets ? applyFacets(searched, facets.list, facets.selection) : searched
   const narrowed = term !== '' || (facets ? appliedCount(facets.selection) > 0 : false)
   const state = sectionState(query, rows, narrowed)

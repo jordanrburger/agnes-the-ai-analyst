@@ -7,7 +7,7 @@ import { digestsApi } from '../../features/knowledge-digests/api'
 import {
   digestRowActions,
   DIGEST_COLUMNS,
-  matchesFilter,
+  searchText,
 } from '../../features/knowledge-digests/columns'
 import { EditDigestModal } from '../../features/knowledge-digests/EditDigestModal'
 import type {
@@ -199,7 +199,7 @@ function KnowledgeDigestsRoute() {
         placeholder: 'Filter by slug or title…',
         value: filter,
         onChange: setFilter,
-        matches: matchesFilter,
+        searchText,
       }}
       primaryAction={{ label: '+ New digest', onClick: openCreate }}
       body={{

@@ -22,7 +22,7 @@ import {
   LEAVER_FACET_KEY,
   LEAVER_FACET_VALUE,
   leaverText,
-  matchesAgent,
+  agentSearchText,
 } from '../../features/admin-agents/columns'
 import type { AdminAgentRow } from '../../features/admin-agents/types'
 
@@ -181,7 +181,7 @@ function AdminAgentsRoute() {
             placeholder: 'Search agents, owners…',
             value: term,
             onChange: setTerm,
-            matches: matchesAgent,
+            searchText: agentSearchText,
           }}
           facets={{
             label: 'Filter agents',

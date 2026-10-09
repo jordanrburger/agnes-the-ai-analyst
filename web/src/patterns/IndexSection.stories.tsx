@@ -37,7 +37,7 @@ function Controlled({
         placeholder: 'Search datasets…',
         value: term,
         onChange: setTerm,
-        matches: (d, t) => d.name.toLowerCase().includes(t.toLowerCase()),
+        searchText: (d) => [d.name, d.owner],
       }}
       facets={{
         label: 'Filter datasets',

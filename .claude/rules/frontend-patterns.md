@@ -60,6 +60,16 @@ under `web/src/routes/` is data hooks (queries, mutations, local state) plus
 exactly one archetype — never hand-built layout, and never a `@keboola/design`
 component imported directly into a route.
 
+`IndexPage` and `IndexSection` own list search: a page passes
+`search={{ label, value, onChange, searchText: (row) => string | string[] }}` and
+the pattern matches case- and accent-blind with every word required
+(`matchesAllTerms` in `patterns/quickFilter.ts`) — a page never writes its own
+`matches`. A collection whose query already searches the whole collection on
+the server (a paginated one) passes `server: true` instead of `searchText` and
+the pattern renders the box without filtering. Every list needs a `search`
+unless `web/ux-exemptions.json` exempts its file
+(`.claude/rules/ux-principles.md` → `list-quick-filter`).
+
 ## A missing element is a pattern change
 
 If a page needs something `web/src/patterns/` does not offer yet — a new

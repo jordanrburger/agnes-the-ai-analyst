@@ -3,6 +3,7 @@ import { LayoutGrid, Menu } from '@keboola/design/icons'
 import { useState, type ReactNode } from 'react'
 import { IndexBody, type IndexBodyProps, type IndexView } from './IndexBody'
 import { PageHeader, type PageHeaderProps } from './PageHeader'
+import { matchesAllTerms } from './quickFilter'
 import type { ViewState } from './StateView'
 
 export interface QueryLike<T> {
@@ -12,12 +13,29 @@ export interface QueryLike<T> {
   error?: unknown
 }
 
-export interface IndexSearch<T> {
+interface IndexSearchBase {
   label: string
   placeholder?: string
   value: string
   onChange: (v: string) => void
-  matches: (row: T, term: string) => boolean
+}
+
+export interface IndexSearchLocal<T> extends IndexSearchBase {
+  searchText: (row: T) => string | string[]
+  server?: never
+}
+
+export interface IndexSearchServer extends IndexSearchBase {
+  server: true
+  searchText?: never
+}
+
+export type IndexSearch<T> = IndexSearchLocal<T> | IndexSearchServer
+
+export function searchRows<T>(rows: T[], search: IndexSearch<T> | undefined): T[] {
+  if (!search || search.server || search.value.trim() === '') return rows
+  const { searchText, value } = search
+  return rows.filter((row) => matchesAllTerms(searchText(row), value))
 }
 
 export type PrimaryAction = { label: string } & ({ onClick: () => void } | { href: string })
@@ -186,7 +204,7 @@ function SingleList<T>({ query, search, filter, primaryAction, cards, body }: In
   )
   const all = query.data ?? []
   const term = search?.value ?? ''
-  const rows = search && term.trim() !== '' ? all.filter((row) => search.matches(row, term)) : all
+  const rows = searchRows(all, search)
   const state = deriveState(query, rows, term)
   const chooseView = (next: IndexView) => {
     setView(next)

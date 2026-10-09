@@ -2,13 +2,8 @@ import { Badge } from '@keboola/design'
 import type { Column } from '../../patterns'
 import type { DesignSystem } from './types'
 
-export function matchesFilter(row: DesignSystem, term: string): boolean {
-  const needle = term.toLowerCase()
-  return (
-    (row.name ?? '').toLowerCase().includes(needle) ||
-    (row.slug ?? '').toLowerCase().includes(needle) ||
-    (row.description ?? '').toLowerCase().includes(needle)
-  )
+export function searchText(row: DesignSystem): string[] {
+  return [row.name ?? '', row.slug ?? '', row.description ?? '']
 }
 
 const GUIDE_LINK_CLASS =

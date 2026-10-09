@@ -1,11 +1,12 @@
 import { render, screen } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
+import { matchesAllTerms } from '../../patterns'
 import {
   DOMAIN_COLUMNS,
   PACKAGE_ACTIONS_COLUMN,
   PACKAGE_COLUMNS,
   PACKAGE_FACETS,
-  matchesPackage,
+  packageSearchText,
   shareReadout,
 } from './columns'
 import type { OverviewPackage } from './types'
@@ -102,8 +103,8 @@ describe('package facets', () => {
     expect(facet('cat').values({ ...base, category: null })).toEqual([])
   })
   it('searches name, description and category', () => {
-    expect(matchesPackage(base, 'money')).toBe(true)
-    expect(matchesPackage(base, 'finance')).toBe(true)
-    expect(matchesPackage(base, 'churn')).toBe(false)
+    expect(matchesAllTerms(packageSearchText(base), 'money')).toBe(true)
+    expect(matchesAllTerms(packageSearchText(base), 'finance')).toBe(true)
+    expect(matchesAllTerms(packageSearchText(base), 'churn')).toBe(false)
   })
 })

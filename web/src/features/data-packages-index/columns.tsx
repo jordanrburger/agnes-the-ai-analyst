@@ -257,8 +257,6 @@ export const DOMAIN_FACETS: Facet<OverviewDomain>[] = [
   tierFacet(),
 ]
 
-export const matchesPackage = (p: OverviewPackage, term: string) =>
-  `${p.name} ${p.description} ${p.category ?? ''}`.toLowerCase().includes(term.toLowerCase())
+export const packageSearchText = (p: OverviewPackage) => [p.name, p.description, p.category ?? '']
 
-export const matchesDomain = (d: OverviewDomain, term: string) =>
-  `${d.name} ${d.description}`.toLowerCase().includes(term.toLowerCase())
+export const domainSearchText = (d: OverviewDomain) => [d.name, d.description]

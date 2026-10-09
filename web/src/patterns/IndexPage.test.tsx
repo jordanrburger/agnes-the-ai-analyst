@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { useState } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 import { ConfirmAction } from './ConfirmAction'
 import { IndexPage } from './IndexPage'
@@ -72,7 +73,7 @@ describe('IndexPage — state derivation', () => {
           label: 'Filter',
           value: 'zzz',
           onChange: () => {},
-          matches: (row: Row, term: string) => row.name.includes(term),
+          searchText: (row: Row) => row.name,
         }}
       />,
     )
@@ -83,7 +84,7 @@ describe('IndexPage — state derivation', () => {
 })
 
 describe('IndexPage — search', () => {
-  it('filters rows through the supplied matches function', () => {
+  it('list-quick-filter: filters rows through the supplied searchText', () => {
     render(
       <IndexPage
         {...baseProps({ isPending: false, isError: false, data: ROWS })}
@@ -91,12 +92,79 @@ describe('IndexPage — search', () => {
           label: 'Filter',
           value: 'alp',
           onChange: () => {},
-          matches: (row: Row, term: string) => row.name.includes(term),
+          searchText: (row: Row) => row.name,
         }}
       />,
     )
     expect(screen.getByText('alpha')).toBeInTheDocument()
     expect(screen.queryByText('beta')).not.toBeInTheDocument()
+  })
+
+  it('list-quick-filter: ignores case and accents and requires every word', () => {
+    const rows: Row[] = [
+      { id: '1', name: 'Skupina sdílených dat' },
+      { id: '2', name: 'Skupina soukromých dat' },
+    ]
+    render(
+      <IndexPage
+        {...baseProps({ isPending: false, isError: false, data: rows })}
+        search={{
+          label: 'Filter',
+          value: ' SDILENYCH  skupina ',
+          onChange: () => {},
+          searchText: (row: Row) => row.name,
+        }}
+      />,
+    )
+    expect(screen.getByText('Skupina sdílených dat')).toBeInTheDocument()
+    expect(screen.queryByText('Skupina soukromých dat')).not.toBeInTheDocument()
+  })
+
+  it('list-quick-filter: searches every field a row names', () => {
+    render(
+      <IndexPage
+        {...baseProps({ isPending: false, isError: false, data: ROWS })}
+        search={{
+          label: 'Filter',
+          value: 'alpha 1',
+          onChange: () => {},
+          searchText: (row: Row) => [row.name, row.id],
+        }}
+      />,
+    )
+    expect(screen.getByText('alpha')).toBeInTheDocument()
+    expect(screen.queryByText('beta')).not.toBeInTheDocument()
+  })
+
+  it('list-quick-filter: shows every row again once the term is cleared', () => {
+    function Harness() {
+      const [value, setValue] = useState('zzz')
+      return (
+        <IndexPage
+          {...baseProps({ isPending: false, isError: false, data: ROWS })}
+          search={{ label: 'Filter', value, onChange: setValue, searchText: (r: Row) => r.name }}
+        />
+      )
+    }
+    render(<Harness />)
+    expect(screen.getByText('No matches')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /clear/i }))
+    expect(screen.getByText('alpha')).toBeInTheDocument()
+    expect(screen.getByText('beta')).toBeInTheDocument()
+  })
+
+  it('list-quick-filter: leaves a server-searched collection to the query', () => {
+    render(
+      <IndexPage
+        header={{ title: 'Rows' }}
+        query={{ isPending: false, isError: false, data: ROWS }}
+        body={{ columns: COLUMNS, rowKey: (r) => r.id, messages: MESSAGES }}
+        search={{ label: 'Filter', value: 'zzz', onChange: () => {}, server: true }}
+      />,
+    )
+    expect(screen.getByText('alpha')).toBeInTheDocument()
+    expect(screen.getByText('beta')).toBeInTheDocument()
+    expect(screen.queryByText('No matches')).not.toBeInTheDocument()
   })
 
   it('calls onChange as the search field is typed into', async () => {
@@ -105,7 +173,7 @@ describe('IndexPage — search', () => {
     render(
       <IndexPage
         {...baseProps({ isPending: false, isError: false, data: ROWS })}
-        search={{ label: 'Filter', value: '', onChange, matches: () => true }}
+        search={{ label: 'Filter', value: '', onChange, searchText: (row: Row) => row.name }}
       />,
     )
     await user.type(screen.getByRole('searchbox', { name: 'Filter' }), 'a')

@@ -1,0 +1,76 @@
+{
+  "list-quick-filter": {
+    "routes/admin/chat.tsx": {
+      "kind": "debt",
+      "reason": "Running chat sessions are not capped at 6 and the table has no search."
+    },
+    "routes/admin/issues.tsx": {
+      "kind": "debt",
+      "reason": "Issue reports grow without bound; only a status filter exists."
+    },
+    "routes/admin/semantic-sources.tsx": {
+      "kind": "debt",
+      "reason": "Semantic sources are not capped at 6; searchText already exists in its columns file but is not wired."
+    },
+    "routes/admin/store/index.tsx": {
+      "kind": "debt",
+      "reason": "Pending agent shares and verification requests are queues with no upper bound."
+    },
+    "routes/admin/store/lint.tsx": {
+      "kind": "debt",
+      "reason": "Lint findings are not capped at 6; only a dismissed toggle exists."
+    },
+    "routes/admin/store/submissions/index.tsx": {
+      "kind": "debt",
+      "reason": "Skip/limit paginated by the server; needs a server-side search (server: true)."
+    },
+    "routes/admin/studio/index.tsx": {
+      "kind": "debt",
+      "reason": "Seven Studio domains are registered in code today, already past 6, and the set grows."
+    },
+    "routes/admin/studio/suggestions.tsx": {
+      "kind": "debt",
+      "reason": "Suggestions queue grows without bound; only a status filter exists."
+    },
+    "routes/apps/index.tsx": {
+      "kind": "debt",
+      "reason": "Data apps a person can see are not capped at 6."
+    },
+    "routes/artifacts/design-systems.tsx": {
+      "kind": "debt",
+      "reason": "Design systems are not capped at 6; searchText already exists in its columns file but is not wired."
+    },
+    "routes/documentation/index.tsx": {
+      "kind": "debt",
+      "reason": "Has its own submit-to-search box against the server instead of the pattern's search (server: true)."
+    },
+    "routes/me/issues.tsx": {
+      "kind": "debt",
+      "reason": "A person's own reports grow without bound; only a status filter exists."
+    },
+    "routes/me/memories.tsx": {
+      "kind": "debt",
+      "reason": "An agent's notes are not capped at 6 and the sections have no search."
+    },
+    "routes/notifications.tsx": {
+      "kind": "debt",
+      "reason": "Cursor paginated by the server; needs a server-side search (server: true)."
+    },
+    "features/wallet/access/AccessPanel.tsx": {
+      "kind": "debt",
+      "reason": "Offset paginated by the server; needs a server-side search (server: true)."
+    },
+    "features/wallet/mandates/MandatesPanel.tsx": {
+      "kind": "debt",
+      "reason": "Cursor paginated by the server; needs a server-side search (server: true)."
+    },
+    "features/wallet/notices/NoticesPanel.tsx": {
+      "kind": "debt",
+      "reason": "Cursor paginated by the server; needs a server-side search (server: true)."
+    },
+    "features/wallet/purchases/PurchasesPanel.tsx": {
+      "kind": "debt",
+      "reason": "Cursor paginated by the server; needs a server-side search (server: true)."
+    }
+  }
+}

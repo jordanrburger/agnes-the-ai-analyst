@@ -56,6 +56,8 @@ export {
   type IndexPageSections,
   type IndexPageSingle,
   type IndexSearch,
+  type IndexSearchLocal,
+  type IndexSearchServer,
   type PrimaryAction,
   type QueryLike,
 } from './IndexPage'
@@ -67,6 +69,7 @@ export { Note, type NoteProps } from './Note'
 export { PageHeader, type PageHeaderMedia, type PageHeaderProps } from './PageHeader'
 export { PanelSteps, type PanelStepsProps } from './PanelSteps'
 export { ResultDialog, type ResultDialogProps } from './ResultDialog'
+export { QUICK_FILTER_THRESHOLD, foldText, matchesAllTerms } from './quickFilter'
 export { RowActions, type RowAction, type RowActionsProps } from './RowActions'
 export { SectionTabs, type SectionTab } from './SectionTabs'
 export { SidePanel, type SidePanelProps } from './SidePanel'

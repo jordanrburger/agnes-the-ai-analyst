@@ -1,6 +1,7 @@
 import { render, screen } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
-import { SCHEDULE_COLUMNS, matchesFilter, scheduleRowActions } from './columns'
+import { matchesAllTerms } from '../../patterns'
+import { SCHEDULE_COLUMNS, scheduleRowActions, searchText } from './columns'
 import type { ScheduleRow } from './types'
 
 const BASE: ScheduleRow = {
@@ -40,15 +41,16 @@ const cell = (id: string, row: ScheduleRow) => {
   )
 }
 
-describe('matchesFilter', () => {
+describe('searchText', () => {
+  const matches = (term: string) => matchesAllTerms(searchText(BASE), term)
   it('matches name, agent name and prompt', () => {
-    expect(matchesFilter(BASE, 'morning')).toBe(true)
-    expect(matchesFilter(BASE, 'ada')).toBe(true)
-    expect(matchesFilter(BASE, 'overnight')).toBe(true)
-    expect(matchesFilter(BASE, 'nope')).toBe(false)
+    expect(matches('morning')).toBe(true)
+    expect(matches('ada')).toBe(true)
+    expect(matches('overnight')).toBe(true)
+    expect(matches('nope')).toBe(false)
   })
   it('matches everything on an empty filter', () => {
-    expect(matchesFilter(BASE, '')).toBe(true)
+    expect(matches('')).toBe(true)
   })
 })
 

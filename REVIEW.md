@@ -139,4 +139,5 @@ code is not precedent
 | An MCP tool | `app/api/mcp/foundation_tools.py` + `FOUNDATION_TOOL_NAMES` | a tool added to one transport module |
 | A server-rendered page | extend `base_page.html` or `base_ds.html`, `--ds-*` tokens | `base.html`, a raw `#hex`, `var(--primary)` |
 | A React SPA page (`web/`) | a `web/src/patterns/` archetype; a new page `"legacy": false`; a flipped or staged page changes both heads (`web/mirrors.json`) | a one-off layout component next to the route, a `@keboola/design` import in a route file, a new global file under `app/web/static/css\|js/` |
+| A list, picker or other web UI surface a UX principle covers | the shared pattern, honouring every accepted principle in `.claude/rules/ux-principles.md` (entries in `docs/ux-principles/`) | an added list or picker that violates an accepted principle: a bug when its entry enforces it on that surface, advisory when the entry says `review only`. A diff that fixes a UX problem on one page that would plausibly recur elsewhere gets an advisory suggestion to register a principle, never a requirement |
 | A CHANGELOG entry | a `changelog.d/<slug>.md` fragment | editing `CHANGELOG.md` |

@@ -278,6 +278,22 @@ config keys, `app/user_docs/`, `CHANGELOG` fragments.
 
 A purely internal identifier is not a domain term; don't flag it.
 
+### 12. UX principles
+
+Applies only when the diff touches `web/**` or `app/web/**`. Read
+`.claude/rules/ux-principles.md`, then the entry in `docs/ux-principles/` for
+each principle the diff's UI touches.
+
+- **Missing (blocking):** an added or changed list, picker or other surface
+  violates an accepted principle and its entry's Enforcement names a test or
+  guard for that surface.
+- **Warning (advisory):** it violates an accepted principle on a surface the
+  entry marks `review only`.
+- **Suggestion (advisory, never required):** the diff fixes a UX problem on one
+  page that would plausibly recur on others, the way a quick filter was added
+  to one picker, and no principle covers it. Suggest `Skill(agnes-ux-principles)`.
+- **Done:** the diff honours every accepted principle it touches, or touches no UI.
+
 ## Output format
 
 Markdown, one section per check, three-line max per finding:

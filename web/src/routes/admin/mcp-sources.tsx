@@ -9,7 +9,7 @@ import { duplicateNames } from '../../features/mcp-sources/duplicates'
 import { EmptyMessage } from '../../features/mcp-sources/EmptyMessage'
 import {
   MCP_SOURCE_COLUMNS,
-  matchesFilter,
+  searchText,
   mcpSourceRowActions,
 } from '../../features/mcp-sources/columns'
 import type { MCPSource } from '../../features/mcp-sources/types'
@@ -142,7 +142,7 @@ function MCPSourcesRoute() {
         placeholder: 'Filter by name, transport, or URL…',
         value: filter,
         onChange: setFilter,
-        matches: matchesFilter,
+        searchText,
       }}
       primaryAction={
         sources.isPending || sources.data?.length === 0
