@@ -216,6 +216,7 @@ __all__ = [
     "semantic_health_mutes_repo",
     # Per-chat upload visibility (TEAG-212) — Postgres-only
     "chat_uploads_repo",
+    "chat_upload_conversions_repo",
     "chat_turns_repo",
     # Corporate-memory detection run logs (issue #1971 Part 3) — Postgres-only
     "memory_detection_runs_repo",
@@ -825,6 +826,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     # src/repositories/chat_uploads_pg.py.
     "chat_uploads": {
         PG: ("src.repositories.chat_uploads_pg", "ChatUploadsPgRepository"),
+    },
+    "chat_upload_conversions": {
+        PG: ("src.repositories.chat_upload_conversions_pg", "ChatUploadConversionsPgRepository"),
     },
     "chat_turns": {
         PG: ("src.repositories.chat_turns_pg", "ChatTurnsPgRepository"),
@@ -1625,6 +1629,10 @@ def chat_uploads_repo() -> Any:
 
 def chat_turns_repo() -> Any:
     return _build("chat_turns")
+
+
+def chat_upload_conversions_repo() -> Any:
+    return _build("chat_upload_conversions")
 
 
 # Corporate-memory detection run logs (issue #1971 Part 3) — POSTGRES-ONLY.

@@ -12499,6 +12499,17 @@
       },
       "ChatUploadListItem": {
         "properties": {
+          "conversion": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Conversion"
+          },
           "created_at": {
             "anyOf": [
               {
