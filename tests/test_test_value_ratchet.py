@@ -59,6 +59,7 @@ def _is_tautology(test: ast.expr) -> bool:
             isinstance(op, (ast.Eq, ast.Is, ast.GtE, ast.LtE))
             and type(left) is type(right)
             and ast.dump(left) == ast.dump(right)
+            and not any(isinstance(node, ast.Call) for node in ast.walk(left))
         ):
             return True
         return (
@@ -95,7 +96,11 @@ def _local_values(node: ast.AST, walked: list[ast.AST] | None = None) -> dict[st
 def _imports_from(nodes: list[ast.stmt] | list[ast.AST]) -> dict[str, str]:
     found: dict[str, str] = {}
     for node in nodes:
-        if isinstance(node, ast.ImportFrom) and node.module:
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.asname:
+                    found[alias.asname] = alias.name
+        elif isinstance(node, ast.ImportFrom) and node.module:
             for alias in node.names:
                 found[alias.asname or alias.name] = f"{node.module}.{alias.name}"
     return found
@@ -295,7 +300,7 @@ class _Module:
                 continue
             func = sub.func
             if isinstance(func, ast.Attribute) and isinstance(func.value, ast.Name):
-                called.append((f"{func.value.id}.{func.attr}", sub))
+                called.append((f"{imported.get(func.value.id, func.value.id)}.{func.attr}", sub))
             elif isinstance(func, ast.Attribute):
                 called.append((func.attr, sub))
             elif isinstance(func, ast.Name):
