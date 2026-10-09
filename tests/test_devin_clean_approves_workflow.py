@@ -57,8 +57,8 @@ case "$all" in
     [[ "$all" =~ reviews/([0-9]+)/dismissals ]]
     if [ -n "${FAKE_FAIL_DISMISS:-}" ]; then echo "fake gh: dismissal refused" >&2; exit 1; fi
     echo "DISMISS ${BASH_REMATCH[1]}" >> "$FAKE_LOG" ;;
-  *"/compare/"*) cat "$FAKE_DIR/compare.json" | emit ;;
-  *"/statuses?"*) echo '[]' | emit ;;
+  *"/pulls/7") jq '{head: {sha: .data.repository.pullRequest.headRefOid}}' "$FAKE_DIR/pr.json" | emit ;;
+  *"/statuses?"*) cat "$FAKE_DIR/statuses.json" | emit ;;
   *graphql*reviewThreads*) cat "$FAKE_DIR/threads.json" | emit ;;
   *graphql*) cat "$FAKE_DIR/pr.json" | emit ;;
   *) echo "fake gh: unhandled: $all" >&2; exit 2 ;;
@@ -81,13 +81,10 @@ def devin_review(review_id: int, body: str, commit: str) -> dict:
     }
 
 
-def thread(
-    resolved: bool, review_id: int | None, finding: bool = True, resolved_by: str = "devin-ai-integration"
-) -> dict:
+def thread(resolved: bool, review_id: int | None, finding: bool = True) -> dict:
     marker = '<!-- devin-review-comment {"id": "BUG_0001", "kind": "bug"} -->\n' if finding else ""
     return {
         "isResolved": resolved,
-        "resolvedBy": {"login": resolved_by} if resolved else None,
         "comments": {
             "nodes": [
                 {
@@ -100,12 +97,22 @@ def thread(
     }
 
 
+DEVIN_ANALYSED_HEAD = [
+    {
+        "context": "Devin Review",
+        "state": "success",
+        "updated_at": "2020-01-01T00:00:00Z",
+        "creator": {"type": "Bot", "login": DEVIN},
+    }
+]
+
+
 def run_bridge(
     tmp_path: Path,
     *,
     reviews: list[dict],
     threads: list[dict],
-    compare_status: str = "ahead",
+    statuses: list[dict] | None = None,
     reviews_after: list[dict] | None = None,
     switch_at_review_call: int = 0,
     fail_dismissal: bool = False,
@@ -137,7 +144,9 @@ def run_bridge(
     if reviews_after is not None:
         (fake_dir / "reviews_after.json").write_text(json.dumps(reviews_after), encoding="utf-8")
         (fake_dir / "switch_at").write_text(str(switch_at_review_call), encoding="utf-8")
-    (fake_dir / "compare.json").write_text(json.dumps({"status": compare_status}), encoding="utf-8")
+    (fake_dir / "statuses.json").write_text(
+        json.dumps(DEVIN_ANALYSED_HEAD if statuses is None else statuses), encoding="utf-8"
+    )
     (fake_dir / "threads.json").write_text(
         json.dumps(
             {
@@ -338,42 +347,36 @@ def test_a_newer_clean_verdict_about_an_older_commit_does_not_cover_the_head(
     assert actions == []
 
 
-@pytest.mark.parametrize("reviewed_commit", [REVIEWED, HEAD])
-def test_a_finding_the_author_resolved_themselves_blocks(tmp_path: Path, reviewed_commit: str) -> None:
-    actions = run_bridge(
-        tmp_path,
-        reviews=[devin_review(VERDICT_ID, ONE_ISSUE, reviewed_commit)],
-        threads=[thread(True, VERDICT_ID, resolved_by="member")],
-    )
-    assert actions == []
+def our_approval(commit: str) -> dict:
+    return {"id": 777, "user": {"login": "github-actions[bot]"}, "state": "APPROVED", "body": "", "commit_id": commit}
 
 
-@pytest.mark.parametrize("reviewed_commit", [REVIEWED, HEAD])
-def test_a_finding_a_teammate_resolved_approves(tmp_path: Path, reviewed_commit: str) -> None:
+def test_a_thread_the_author_resolved_approves(tmp_path: Path) -> None:
+    resolved = thread(True, VERDICT_ID)
+    resolved["resolvedBy"] = {"login": "member"}
     actions = run_bridge(
         tmp_path,
-        reviews=[devin_review(VERDICT_ID, ONE_ISSUE, reviewed_commit)],
-        threads=[thread(True, VERDICT_ID, resolved_by="teammate")],
+        reviews=[devin_review(VERDICT_ID, ONE_ISSUE, HEAD)],
+        threads=[resolved],
     )
     assert actions == ["APPROVE", "7"]
 
 
-def test_a_resolved_thread_with_no_known_resolver_blocks(tmp_path: Path) -> None:
-    unknown = thread(True, VERDICT_ID)
-    unknown["resolvedBy"] = None
+def test_a_push_after_the_approval_dismisses_it_until_devin_analyses_the_new_head(tmp_path: Path) -> None:
     actions = run_bridge(
         tmp_path,
-        reviews=[devin_review(VERDICT_ID, ONE_ISSUE, REVIEWED)],
-        threads=[unknown],
-    )
-    assert actions == []
-
-
-def test_an_earlier_approval_falls_once_its_thread_turns_out_self_resolved(tmp_path: Path) -> None:
-    ours = {"id": 777, "user": {"login": "github-actions[bot]"}, "state": "APPROVED", "body": "", "commit_id": HEAD}
-    actions = run_bridge(
-        tmp_path,
-        reviews=[devin_review(VERDICT_ID, ONE_ISSUE, REVIEWED), ours],
-        threads=[thread(True, VERDICT_ID, resolved_by="member")],
+        reviews=[devin_review(VERDICT_ID, CLEAN, REVIEWED), our_approval(REVIEWED)],
+        threads=[],
+        statuses=[],
     )
     assert actions == ["DISMISS", "777"]
+
+
+def test_it_re_approves_once_devin_analysed_the_new_head(tmp_path: Path) -> None:
+    dismissed = {**our_approval(REVIEWED), "state": "DISMISSED"}
+    actions = run_bridge(
+        tmp_path,
+        reviews=[devin_review(VERDICT_ID, ONE_ISSUE, REVIEWED), dismissed],
+        threads=[thread(True, VERDICT_ID)],
+    )
+    assert actions == ["APPROVE", "7"]

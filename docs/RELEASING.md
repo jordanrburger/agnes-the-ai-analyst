@@ -335,22 +335,19 @@ most of `main` as `Train N: #…`; the hand-driven train is retired.
   member's PR a clean Devin verdict supplies that approval
   (`.github/workflows/devin-clean-approves.yml`, added in #2339: approves on "No Issues
   Found", dismisses its approval when a later verdict lists issues), so the
-  gate is CI green + Devin clean. The approval persists across later pushes,
-  as a human's does under this ruleset — Devin re-reviews only some pushes,
-  so pinning approval to one commit would strand most PRs. Findings you fixed
-  count as addressed once every Devin thread is resolved — by Devin itself or by
-  someone other than the PR's author — and the head has
-  either moved past the reviewed commit or — after a rebase, which makes the
-  head "diverged" rather than "ahead" — been analysed by Devin without a new
-  issue posted at it (Devin's own "Devin Review" commit status on the head is the
-  witness — only a status the Devin app itself created counts, never one merely
-  named like it). A finding answered without a push (the description, a question,
+  gate is CI green + Devin clean. The approval holds only while Devin has
+  analysed the current head: Devin's own "Devin Review" commit status on the
+  head is `success` and at least two minutes old (only a status the Devin app
+  itself created counts, never one merely named like it). A push moves the
+  head, so the bridge dismisses its approval on the push (#3619) and approves
+  again once Devin's status lands on the new head — the ruleset's "dismiss
+  stale reviews on push" stays off, because Devin often re-analyses a head
+  without posting a new review. Findings you fixed count as addressed once
+  every Devin thread is resolved — by Devin, by you after replying with your
+  reasoning, or by anyone — and Devin has analysed the head without a new
+  issue posted at it. A finding answered without a push (the description, a question,
   a won't-fix) counts too once Devin's review of the current head has a resolved
-  thread for every finding it counted, so no empty commit is needed. Devin
-  resolves a thread only when a later commit fixes it, and never answers a
-  rebuttal, so a disputed finding closes when a teammate reads the reply and
-  resolves the thread (unresolving it first if the author already resolved
-  it); a thread the author resolved themselves never counts (#3619). A head Devin
+  thread for every finding it counted, so no empty commit is needed. A head Devin
   never analysed still needs a fresh verdict or a person. An outside collaborator's PR needs a human approval. The cut PR is
   approved by `release-cut-approve.yml` instead (its commits are
   `github-actions[bot]`'s own, which the bridge cannot self-approve), and by
@@ -491,8 +488,8 @@ writes that field, there is no drift to reconcile and no need to cross-check
   forbids self-approval. For an organization member's PR the approval comes
   from Devin's clean verdict (`.github/workflows/devin-clean-approves.yml`,
   added in #2339): fix what Devin flagged, push, wait for the re-review. The
-  approval persists across later pushes and falls only to a later Devin
-  review that lists issues. An outside
+  approval falls on every push and comes back once Devin has analysed the
+  new head, and falls to a later Devin review that lists issues. An outside
   collaborator's PR needs a person other than the author to approve
   (`gh pr review <N> --approve`); the cut PR is approved by
   `release-cut-approve.yml`, and needs that person only while the workflow

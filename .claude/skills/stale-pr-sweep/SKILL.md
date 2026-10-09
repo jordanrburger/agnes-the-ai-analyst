@@ -35,11 +35,10 @@ explained draft from an abandoned one, and `daily-cut.yml` keys on the
 
 Stale = `updatedAt` older than 24 h. For each stale PR also pull:
 
-- review threads, resolved and unresolved — GraphQL `reviewThreads { isResolved
-  isOutdated resolvedBy{login} comments(first:1){nodes{author{login}}} }`. The
-  bridge counts **every** Devin thread that is unresolved or was resolved by the
-  PR's own author (or by nobody it can name), outdated or not, so `isOutdated`
-  is context for the author, never an exemption;
+- unresolved review threads — GraphQL `reviewThreads { isResolved isOutdated
+  comments(first:1){nodes{author{login}}} }`. The bridge counts **every**
+  unresolved thread whose first comment is Devin's, outdated or not, so
+  `isOutdated` is context for the author, never an exemption;
 - Devin's latest verdict — `gh api repos/{repo}/pulls/N/reviews`, filtered to
   `devin-ai-integration[bot]`, dropping bodies that say "This report is out of
   date";
@@ -96,8 +95,7 @@ outside collaborator`, `found N potential issues`, and `head moved on`.
 | Draft, no reason in the body | No Devin review, so no verdict, no approval, no queue | Comment: `gh pr ready N`, close it, or state why it is draft and who unblocks it |
 | Draft, reason stated (safety net, CI vehicle, stacked on another PR) | Legitimate | Comment asking only whether it is still needed |
 | Ready, Devin verdict lists issues, threads open | Findings unaddressed. An outdated thread still counts — the bridge does not check `isOutdated` | Comment: address them and resolve every thread, outdated ones included |
-| Ready, a Devin thread was resolved by the PR's own author | The bridge counts only threads Devin or someone other than the author resolved (#3619) | Comment: ask a teammate to read the rebuttal, then unresolve the thread and resolve it again under their own account |
-| Ready, threads all resolved, head **is** the commit Devin reviewed | Bridge needs the head to move past the reviewed commit | Comment: push anything (a rebase will do) |
+| Ready, threads all resolved, no Devin `success` status on the head | The bridge approves only a head Devin has analysed, and dismissed its approval on the last push | Wait for Devin's status on the head; if none comes, ask the author to push again |
 | Ready, clean, approved, no auto-merge | Nobody armed the queue | Comment: `gh pr merge N --merge --auto` |
 | Ready, clean, author is a bot or an outside collaborator | Bridge skips both by design | **Escalate.** Only a human approval clears it |
 | Ready but red or conflicting | CI or rebase | Comment naming the failing check or the conflict |

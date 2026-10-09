@@ -54,9 +54,9 @@ issues), so the gate reads **CI green + Devin clean = the author queues**. An
 outside collaborator's PR needs a human approval; the daily release-cut PR is
 approved by `release-cut-approve.yml`, and by a human only while its token is
 missing — a human always queues it.
-Like a human's approval under this ruleset, Devin's persists across later
-pushes (Devin re-reviews only some of them) and falls to a later Devin review
-that lists issues. What follows from that, for an agent or a person:
+Devin's approval holds only for a head Devin has analysed: a push dismisses
+it, and it comes back once Devin's "Devin Review" status lands on the new
+head; a later Devin review that lists issues dismisses it too. What follows from that, for an agent or a person:
 
 - **Make the PR ready as soon as it is finished — that is what starts the
   review.** Devin reviews ready (non-draft) PRs and ignores drafts, so a
@@ -91,8 +91,7 @@ that lists issues. What follows from that, for an agent or a person:
   reviewer asks for it — not on every `main` move.
 - **Waiting on a gate is a `BLOCKER` with an owner, not a wait.** Name the gate
   and who opens it — for a member's PR that is Devin's verdict (fix what it
-  flagged, have a teammate resolve any thread you answered instead of fixing
-  (the bridge ignores a thread its PR's author resolved), and push or wait for Devin to analyse the
+  flagged, resolve the threads, and push or wait for Devin to analyse the
   head — a rebase counts once Devin's status lands on the new head); for an outside
   collaborator's PR — or the cut PR while `release-cut-approve.yml` has no
   token — a named human approver — in the PR or the
