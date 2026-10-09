@@ -1,6 +1,6 @@
 # SPA rewrite acceleration — from page-by-page porting to a UI production line
 
-Status: design, awaiting review
+Status: approved
 Tracking: #3132 (pages), #3131 (patterns)
 Related: [`docs/frontend-spa.md`](../../frontend-spa.md), `.claude/rules/frontend-patterns.md`, `.claude/rules/frontend-mirrors.md`
 
@@ -169,7 +169,7 @@ hand.
 
 `.claude/rules/frontend-decisions.md` is loaded automatically for any work
 under `web/**`. One entry per decision: the question, the answer, the pages it
-came from, the date. Entries are append-only; a reversed decision gets a new
+came from. Entries are append-only; a reversed decision gets a new
 entry that names the one it replaces. A decision that can be checked
 mechanically moves on to a guard, a lint rule or a gate, and its entry links
 to that check — the log holds what still needs judgement.
@@ -189,14 +189,14 @@ next one. Questions are answered in batches like everything else.
 
 ## 7. Phases
 
-No dates: each phase starts when the previous one's exit condition holds, and
+Each phase starts when the previous one's exit condition holds, and
 phases overlap where the work allows.
 
 | Phase | Work | Exit condition |
 |---|---|---|
 | 0 — Foundation | conflict-free registries (§5.3), web-only CI scope (§5.4), decision log file, status records, gallery, `validate-ui` advisory in CI; questions prepared and the decision session held | a page PR touches no shared file; the decision log answers the known questions |
 | 1 — Patterns | the six missing patterns with stories and approved looks; the ~16 unblocked pages built in parallel | no remaining page is blocked on a missing pattern |
-| 2 — Main wave | six to eight agents on pages; specs, gallery and flips in daily batches | every page except the heavy ones is flipped |
+| 2 — Main wave | six to eight agents on pages; specs, gallery and flips in batches | every page except the heavy ones is flipped |
 | 3 — Heavy pages | chat, `/admin/tables`, `/admin/access` — each with its own spec and a person closely involved | no `spa: false` row and no Jinja twin remain |
 | 4 — Upstream | stable patterns into `@keboola/design`; `validate-ui` made blocking; platform gaps filed in keboola/ui | Agnes imports the patterns; the platform's first-pass rate is measured |
 
