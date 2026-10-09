@@ -20,7 +20,8 @@ export interface ShareState {
   declined?: DeclinedShare[] | null
   locked_groups?: { group_id: string; name: string }[] | null
   levels?: Record<string, string> | null
-  users?: unknown[] | null
+  users?:
+    { user_id: string; email?: string | null; name?: string | null; level?: string | null }[] | null
   audience?: string | null
   visibility?: string
 }
@@ -45,7 +46,7 @@ export interface Model {
   declined: DeclinedShare[]
   locked: { id: string; name: string }[]
   levelsAtOpen: Record<string, string>
-  people: number
+  people: { id: string; name: string; level: string }[]
   audience: string | null
   removed: Record<string, true>
   added: string[]
@@ -79,7 +80,11 @@ export function newModel(opts: OpenRequest, groups: ShareGroup[], state: ShareSt
     declined: agent ? [...(state.declined ?? [])] : [],
     locked,
     levelsAtOpen: { ...(state.levels ?? {}) },
-    people: (state.users ?? []).length,
+    people: (state.users ?? []).map((u) => ({
+      id: u.user_id,
+      name: u.name || u.email || u.user_id,
+      level: u.level || 'read',
+    })),
     audience: artifact ? (state.audience ?? null) : null,
     removed: {},
     added: [],
@@ -220,6 +225,18 @@ export function buildRows(m: Model, fmtDate: (iso: string) => string = (iso) => 
       }),
     )
   }
+  for (const p of m.people) {
+    rows.push(
+      row({
+        id: `user:${p.id}`,
+        kind: 'locked',
+        name: p.name,
+        status: LEVELS.find(([v]) => v === p.level)?.[1] ?? 'Reader',
+        tone: 'neutral',
+        meta: "Shared with them directly · change it in this artifact's own settings",
+      }),
+    )
+  }
   for (const l of m.locked) {
     rows.push(
       row({
@@ -299,7 +316,13 @@ export function changeSummary(m: Model): Summary {
   const dirty = parts.length > 0
   let text = dirty ? `Saving ${joinNames(parts)}.` : 'No changes yet.'
   if (c.asks) text += " You'll get a notification when an admin decides."
-  else if (c.removes && !desiredGroupIds(m).length && !m.locked.length && !m.people && !m.audience)
+  else if (
+    c.removes &&
+    !desiredGroupIds(m).length &&
+    !m.locked.length &&
+    !m.people.length &&
+    !m.audience
+  )
     text += m.agent ? ' Only you will be able to use it.' : ' Only you will see it.'
   return {
     text,

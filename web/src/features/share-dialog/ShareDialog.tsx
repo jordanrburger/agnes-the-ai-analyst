@@ -367,7 +367,7 @@ export function ShareDialog({ api, request, onClose, onSaved, onDeclinesSeen }: 
                   ref={listRef}
                   className="tw:m-0 tw:flex tw:list-none tw:flex-col tw:gap-1 tw:p-0"
                 >
-                  {rows.length === 0 && !model.people && !model.audience && (
+                  {rows.length === 0 && (
                     <li
                       className="tw:flex tw:flex-col tw:items-center tw:gap-1 tw:rounded-lg tw:px-4 tw:py-5 tw:text-center"
                       style={{ background: C.sunken }}

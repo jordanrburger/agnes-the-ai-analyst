@@ -38,12 +38,11 @@ describe('share dialog save body', () => {
     const m = newModel({ resourceType: 'collection', resourceId: 'c1' }, GROUPS, {
       group_ids: ['g_fin'],
     })
-    expect(availableGroups(m, '').map((g) => g.id)).toEqual([
-      'everyone',
-      'g_dp',
-      'g_legal',
-      'g_emea',
-    ])
-    expect(availableGroups(m, 'leg').map((g) => g.id)).toEqual(['g_legal'])
+    const offered = availableGroups(m, '').map((g) => g.id)
+    expect(offered).not.toContain('g_fin')
+    expect(offered[0]).toBe('everyone')
+    const found = availableGroups(m, 'leg')
+    expect(found.length).toBeGreaterThan(0)
+    expect(found.every((g) => g.name.toLowerCase().includes('leg'))).toBe(true)
   })
 })

@@ -102,8 +102,6 @@
 
 .share-dialog__acts { flex: none; display: flex; align-items: center; gap: 4px; min-height: 32px; }
 .share-dialog__locked-note { font-size: 12px; color: var(--ds-text-muted); padding: 0 4px; }
-/* Artifacts only (spec §7) — the contribute/manage refinement on top of
-   the plain read grant. */
 .share-dialog__level {
   font: inherit; font-size: 13px; color: var(--ds-text-primary);
   border: 1px solid var(--ds-border); border-radius: 7px; padding: 4px 6px; background: var(--ds-surface);

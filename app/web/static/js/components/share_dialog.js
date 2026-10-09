@@ -280,7 +280,9 @@
       declined: isAgentType(opts) ? (state.declined || []).slice() : [],
       locked: locked,
       levelsAtOpen: state.levels || {},
-      people: (state.users || []).length,
+      people: (state.users || []).map(function (u) {
+        return { id: u.user_id, name: u.name || u.email || u.user_id, level: u.level || 'read' };
+      }),
       audience: opts.resourceType === 'artifact' ? (state.audience || null) : null,
       removed: {},
       added: [],
@@ -355,6 +357,13 @@
         meta: "Set in this artifact's own settings, not here", actions: [],
       });
     }
+    m.people.forEach(function (p) {
+      var lv = LEVELS.filter(function (x) { return x[0] === p.level; })[0];
+      rows.push({
+        id: 'user:' + p.id, kind: 'person', name: p.name, status: lv ? lv[1] : 'Reader', tone: 'neutral',
+        meta: "Shared with them directly · change it in this artifact's own settings", actions: [],
+      });
+    });
     m.locked.forEach(function (l) {
       rows.push({
         id: l.id, kind: 'locked', name: l.name, status: m.agent ? 'Can use' : 'Can see', tone: 'neutral',
@@ -402,7 +411,7 @@
     var any = parts.length > 0;
     var text = any ? 'Saving ' + joinNames(parts) + '.' : 'No changes yet.';
     if (c.asks) text += " You'll get a notification when an admin decides.";
-    else if (c.removes && !desiredGroupIds(m).length && !m.locked.length && !m.people && !m.audience) {
+    else if (c.removes && !desiredGroupIds(m).length && !m.locked.length && !m.people.length && !m.audience) {
       text += m.agent ? ' Only you will be able to use it.' : ' Only you will see it.';
     }
     return {
@@ -416,7 +425,7 @@
     if (!model) return;
     var rows = buildRows(model);
     els.rows.innerHTML = '';
-    if (!rows.length && !model.people && !model.audience) {
+    if (!rows.length) {
       var empty = document.createElement('li');
       empty.className = 'share-dialog__empty';
       var t = document.createElement('strong');
@@ -449,7 +458,7 @@
     li.dataset.groupId = r.id;
     var ico = document.createElement('span');
     ico.className = 'share-dialog__ico share-dialog__ico--' + r.tone;
-    ico.innerHTML = r.kind === 'locked' ? LOCK_SVG : GROUP_SVG;
+    ico.innerHTML = r.kind === 'locked' || r.kind === 'person' ? LOCK_SVG : GROUP_SVG;
     var main = document.createElement('div');
     main.className = 'share-dialog__main';
     var line = document.createElement('div');
