@@ -151,7 +151,6 @@ def _ownership(row: dict[str, Any], shared: dict[str, Any] | None = None) -> dic
         return {
             "kind": "shared",
             "owner_name": row.get("owner_name"),
-            # Display only: a deactivated owner does not stop the agent (decided).
             "owner_active": row.get("owner_active") is not False,
             "via_groups": list(shared.get("via_groups") or []),
             "via_everyone": bool(shared.get("via_everyone")),

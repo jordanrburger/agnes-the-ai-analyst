@@ -78,6 +78,11 @@ def _visibility(items: list[dict[str, Any]], caller_id: str, sees_all: bool):
                 allowed[item_type] = _readable_memory_domains(
                     caller_id, [i["id"] for i in items if i["type"] == item_type]
                 )
+            elif item_type == "collection":
+                from app.auth.access import accessible_collection_ids
+
+                ids = accessible_collection_ids({"id": caller_id})
+                allowed[item_type] = frozenset(str(i) for i in (ids or []))
             else:
                 allowed[item_type] = _allowed_ids_for_user(caller_id, resource_type)
         except Exception:
@@ -141,7 +146,14 @@ def build_recipient_reach(agent: dict[str, Any], *, caller_id: str, caller_is_ad
         if area in unresolved:
             logger.warning("agent reach: area %s unresolved for %s", area, agent_id)
             out["areas"].append(
-                {"area": area, "open_ended": open_ended, "items": [], "hidden_count": 0, "hidden_label": None}
+                {
+                    "area": area,
+                    "open_ended": open_ended,
+                    "items": [],
+                    "hidden_count": 0,
+                    "hidden_label": None,
+                    "unresolved": True,
+                }
             )
             continue
         if not mine and not open_ended:

@@ -25,11 +25,47 @@ PROFILE = (ROOT / "app" / "web" / "templates" / "profile.html").read_text(encodi
 DOCS = (ROOT / "app" / "user_docs" / "agents.md").read_text(encoding="utf-8")
 
 FNS = [
-    "cardOf", "mayEdit", "isRecipient", "isPaused", "ownerLabel", "ownerFirstName", "viaGroupsText", "viaEveryone", "viaCardText",
-    "sharedMetaHtml", "canChatWith", "callButtonHtml", "statusPill", "possessive", "aboutCallout", "aboutStateCallout",
-    "aboutViaLineHtml", "aboutToolsHtml", "reachAreaHtml", "reachInnerHtml", "aboutActionsHtml",
-    "withheldCardLine", "metaLineHtml", "trailingControlHtml", "agentName", "agentMarkHtml", "attentionLineHtml",
-    "agentCounts", "plannedSurfaces", "sharingSummary", "sharingStatusHtml", "sharingTip", "sharingChips", "sharingChip", "sharingChipHtml", "sharingFactHtml", "trailingControlHtml", "statusPill", "withheldCardLine", "agentCard", "ownedByHtml",
+    "cardOf",
+    "mayEdit",
+    "isRecipient",
+    "isPaused",
+    "ownerLabel",
+    "ownerFirstName",
+    "viaGroupsText",
+    "viaEveryone",
+    "viaCardText",
+    "sharedMetaHtml",
+    "canChatWith",
+    "callButtonHtml",
+    "statusPill",
+    "possessive",
+    "aboutCallout",
+    "aboutStateCallout",
+    "aboutViaLineHtml",
+    "aboutToolsHtml",
+    "reachAreaHtml",
+    "reachInnerHtml",
+    "aboutActionsHtml",
+    "withheldCardLine",
+    "metaLineHtml",
+    "trailingControlHtml",
+    "agentName",
+    "agentMarkHtml",
+    "attentionLineHtml",
+    "agentCounts",
+    "plannedSurfaces",
+    "sharingSummary",
+    "sharingStatusHtml",
+    "sharingTip",
+    "sharingChips",
+    "sharingChip",
+    "sharingChipHtml",
+    "sharingFactHtml",
+    "trailingControlHtml",
+    "statusPill",
+    "withheldCardLine",
+    "agentCard",
+    "ownedByHtml",
 ]
 
 
@@ -85,9 +121,6 @@ def _out(expr: str, row: dict | None = None, prelude: str = "") -> object:
     return _run(body, prelude)
 
 
-# ---- list: via text ---------------------------------------------------------
-
-
 @pytest.mark.parametrize(
     ("groups", "everyone", "expected"),
     [
@@ -116,9 +149,6 @@ def test_meta_line_names_owner_and_via_and_flags_a_deactivated_owner():
     assert "Dana Novak" in html and "via Sales Ops" in html
     gone = _out("sharedMetaHtml(a)", _row(ownership={"owner_active": False}))
     assert "Dana Novak (deactivated)" in gone
-
-
-# ---- list: the shared card --------------------------------------------------
 
 
 def test_shared_card_has_no_menu_no_counts_and_chat_when_allowed():
@@ -151,10 +181,10 @@ def test_list_bands_keep_shared_out_of_own_bands():
     assert "own.filter(function (a) { return cardOf(a).status !== 'ready'; })" in body
     ready, shared, drafts = (body.index(x) for x in ("group('Ready'", "group('Shared with you'", "group('Drafts'"))
     assert ready < shared < drafts
-    assert "Built by colleagues. You can chat with them and see how they\\u2019re set up; only the owner can change them." in body
-
-
-# ---- About page --------------------------------------------------------------
+    assert (
+        "Built by colleagues. You can chat with them and see how they\\u2019re set up; only the owner can change them."
+        in body
+    )
 
 
 def test_about_via_line_variants():
@@ -221,7 +251,7 @@ def test_call_needs_the_chat_grant_but_not_web_chat():
     assert "data-ag-call=" in chat_off and "/chat?agent=" not in chat_off
     assert "data-ag-call=" not in _out("agentCard(a)", owner, voice + "CAN_CHAT = false;")
     shared = _row(voice_enabled=True)
-    assert "data-ag-call=\"a1\"" in _out("agentCard(a)", shared, voice + "CHAT_ENABLED = false;")
+    assert 'data-ag-call="a1"' in _out("agentCard(a)", shared, voice + "CHAT_ENABLED = false;")
     assert "data-ag-call=" not in _out("agentCard(a)", dict(shared, status="draft"), voice)
 
 
@@ -237,8 +267,11 @@ def test_reach_rows_hidden_phrase_open_ended_and_acts_as_owner():
         "areas": [
             {"area": "memory", "open_ended": False, "items": [{"name": "Notes"}], "hidden_count": 0},
             {
-                "area": "data", "open_ended": False, "items": [{"name": "Sales pipeline"}, {"name": "Churn"}],
-                "hidden_count": 1, "hidden_label": "1 collection you can't see",
+                "area": "data",
+                "open_ended": False,
+                "items": [{"name": "Sales pipeline"}, {"name": "Churn"}],
+                "hidden_count": 1,
+                "hidden_label": "1 collection you can't see",
             },
             {"area": "skills", "open_ended": True, "items": [{"name": "Forecast"}], "hidden_count": 2},
         ],
@@ -261,11 +294,16 @@ def test_open_ended_agent_gets_a_callout_and_connections_merge_into_one_warning(
     }
     html = _out("reachInnerHtml(a)", prelude=f"aboutReach = {{ id: 'a1', state: 'ok', data: {json.dumps(data)} }};")
     assert "Open-ended: this agent can use anything Dana can reach now or later, including data you can’t open." in html
-    assert html.index("data-ag-abt-callout=\"open-ended\"") < html.index("Everything Dana can reach")
-    assert html.count("data-ag-abt-callout=\"acts-as\"") == 1
+    assert html.index('data-ag-abt-callout="open-ended"') < html.index("Everything Dana can reach")
+    assert html.count('data-ag-abt-callout="acts-as"') == 1
     assert "Keboola, Jira act as Dana" in html
-    narrowed = {"areas": [{"area": "data", "open_ended": False, "items": [{"name": "X"}], "hidden_count": 0}], "acts_as_owner": []}
-    assert "open-ended" not in _out("reachInnerHtml(a)", prelude=f"aboutReach = {{ id: 'a1', state: 'ok', data: {json.dumps(narrowed)} }};")
+    narrowed = {
+        "areas": [{"area": "data", "open_ended": False, "items": [{"name": "X"}], "hidden_count": 0}],
+        "acts_as_owner": [],
+    }
+    assert "open-ended" not in _out(
+        "reachInnerHtml(a)", prelude=f"aboutReach = {{ id: 'a1', state: 'ok', data: {json.dumps(narrowed)} }};"
+    )
 
 
 def test_reach_empty_copy_depends_on_ready_or_draft():
@@ -280,10 +318,16 @@ def test_reach_empty_copy_depends_on_ready_or_draft():
 
 def test_hidden_acts_as_owner_connections_get_a_warning_and_degrade_when_absent():
     base = {"areas": [], "acts_as_owner": []}
-    one = _out("reachInnerHtml(a)", prelude=f"aboutReach = {{ id: 'a1', state: 'ok', data: {json.dumps(dict(base, acts_as_owner_hidden=1))} }};")
+    one = _out(
+        "reachInnerHtml(a)",
+        prelude=f"aboutReach = {{ id: 'a1', state: 'ok', data: {json.dumps(dict(base, acts_as_owner_hidden=1))} }};",
+    )
     assert "1 connection you can’t see acts as Dana" in one
     assert "Anything changed through it is changed under Dana’s account." in one
-    many = _out("reachInnerHtml(a)", prelude=f"aboutReach = {{ id: 'a1', state: 'ok', data: {json.dumps(dict(base, acts_as_owner_hidden=3))} }};")
+    many = _out(
+        "reachInnerHtml(a)",
+        prelude=f"aboutReach = {{ id: 'a1', state: 'ok', data: {json.dumps(dict(base, acts_as_owner_hidden=3))} }};",
+    )
     assert "3 connections you can’t see act as Dana" in many
     absent = _out("reachInnerHtml(a)", prelude=f"aboutReach = {{ id: 'a1', state: 'ok', data: {json.dumps(base)} }};")
     assert "you can’t see act" not in absent and "acts-as-hidden" not in absent
@@ -310,9 +354,6 @@ def test_tools_unavailable_callout():
     assert "2 tools aren’t available to you" in _out("aboutToolsHtml(a)", row)
 
 
-# ---- wiring pinned on source ---------------------------------------------------
-
-
 def test_recipient_open_never_reaches_the_builder_conversation():
     m = re.search(r"function openBuilder\(id, opts\) \{(.*?)\n  \}\n", TEMPLATE, re.DOTALL)
     body = m.group(1)
@@ -320,7 +361,6 @@ def test_recipient_open_never_reaches_the_builder_conversation():
     assert "loadReach(opened)" in branch and "renderBuilder()" in branch and "return;" in branch
     assert "restoreConversation" not in branch
     assert "baseline = null;" in branch and "AgentVoice.close();" in branch
-    # The recipient branch precedes the owner's restoreConversation call.
     assert body.index("isRecipient(opened)") < body.index("restoreConversation(id)")
     rb = re.search(r"function renderBuilder\(\) \{(.*?)\n  \}\n", TEMPLATE, re.DOTALL).group(1)
     assert rb.index("renderAbout(a)") < rb.index("BuilderShell.workspace")
@@ -328,7 +368,14 @@ def test_recipient_open_never_reaches_the_builder_conversation():
 
 def test_about_has_no_form_or_builder_surface():
     about = re.search(r"function renderAbout\(a\) \{(.*?)\n  \}\n", TEMPLATE, re.DOTALL).group(1)
-    for banned in ("BuilderShell.workspace", "BuilderShell.tabs", "<input", "<textarea", "data-ag-add", "restoreConversation"):
+    for banned in (
+        "BuilderShell.workspace",
+        "BuilderShell.tabs",
+        "<input",
+        "<textarea",
+        "data-ag-add",
+        "restoreConversation",
+    ):
         assert banned not in about
     assert "/api/v1/agents/' + encodeURIComponent(id) + '/reach" in TEMPLATE
     assert "How it’s instructed" in about and "<details" in about
@@ -347,13 +394,18 @@ def test_preview_error_copy_does_not_promise_saved_work_to_a_recipient():
             h.write_text(script, encoding="utf-8")
             out = subprocess.run(
                 ["node", str(h), str(ROOT / "app/web/static/js/components/builder_preview.js")],
-                capture_output=True, text=True, check=True,
+                capture_output=True,
+                text=True,
+                check=True,
             )
         recipient, owner = json.loads(out.stdout)
         assert "saved" not in recipient
         assert "saved" in owner
         if name == "chat_disabled":
-            assert recipient == "Web chat is off on this instance. Nobody can talk to agents here until an admin turns it on."
+            assert (
+                recipient
+                == "Web chat is off on this instance. Nobody can talk to agents here until an admin turns it on."
+            )
             assert "—" not in owner
 
 
@@ -388,6 +440,44 @@ def test_reach_marks_a_failed_resolution_unavailable(monkeypatch):
         raise RuntimeError("preview down")
 
     monkeypatch.setattr(reach.preview_svc, "build_share_preview", boom)
-    monkeypatch.setattr("src.repositories.users_repo", lambda: type("U", (), {"get_info_by_ids": lambda self, ids: {}})())
+    monkeypatch.setattr(
+        "src.repositories.users_repo", lambda: type("U", (), {"get_info_by_ids": lambda self, ids: {}})()
+    )
     out = reach.build_recipient_reach({"id": "a1", "owner_user_id": "u1"}, caller_id="u2", caller_is_admin=False)
     assert out["unavailable"] is True and out["areas"] == []
+
+
+def test_unresolved_area_reads_as_unchecked_not_empty():
+    area = {
+        "area": "data",
+        "open_ended": False,
+        "items": [],
+        "hidden_count": 0,
+        "hidden_label": None,
+        "unresolved": True,
+    }
+    prelude = f"aboutReach = {{ id: 'a1', state: 'ok', data: {{ areas: [{json.dumps(area)}], acts_as_owner: [] }} }};"
+    html = _out("reachInnerHtml(a)", prelude=prelude)
+    assert "data-ag-abt-reach-unresolved" in html
+    assert "data-ag-abt-reach-empty" not in html
+
+
+def test_reach_keeps_unresolved_marker_and_owned_collections_visible(monkeypatch):
+    from app.services import agent_recipient_reach as reach
+
+    items = [
+        {"area": "data", "type": "collection", "id": "c-own", "name": "Mine"},
+        {"area": "data", "type": "collection", "id": "c-other", "name": "Other"},
+        {"area": "skills", "type": "skill", "id": "s1", "name": "S"},
+    ]
+    built = {"items": items, "everything_areas": [], "unresolved_areas": ["skills"]}
+    monkeypatch.setattr(reach.preview_svc, "build_share_preview", lambda *a, **k: built)
+    monkeypatch.setattr(
+        "src.repositories.users_repo", lambda: type("U", (), {"get_info_by_ids": lambda self, ids: {}})()
+    )
+    monkeypatch.setattr("app.auth.access.accessible_collection_ids", lambda user, conn=None: frozenset({"c-own"}))
+    out = reach.build_recipient_reach({"id": "a1", "owner_user_id": "u1"}, caller_id="u2", caller_is_admin=False)
+    by_area = {a["area"]: a for a in out["areas"]}
+    assert by_area["skills"]["unresolved"] is True
+    assert [i["name"] for i in by_area["data"]["items"]] == ["Mine"]
+    assert by_area["data"]["hidden_count"] == 1

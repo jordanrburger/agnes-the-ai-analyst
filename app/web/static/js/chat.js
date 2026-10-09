@@ -6222,6 +6222,7 @@ function _summarizeReach(d) {
   const data = d && !d.areas && d.data ? d.data : d;
   if (!data || data.unavailable) return null;
   const areas = (data.areas || []).filter(Boolean);
+  if (areas.some((a) => a.unresolved)) return null;
   const dataArea = areas.find((a) => a.area === "data");
   return {
     dataOpen: !!(dataArea && dataArea.open_ended),
