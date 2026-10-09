@@ -27,7 +27,7 @@ def test_only_admins_can_set_the_ai_key(seeded_app, vault):
 
 def test_the_key_goes_to_the_vault_and_the_ai_features_use_it(seeded_app, vault):
     from app.secrets import _state_dir
-    from connectors.llm.factory import page_ai_key
+    from connectors.llm.factory import create_extractor, page_ai_key
     from src.repositories import system_secrets_repo
 
     client = seeded_app["client"]
@@ -36,6 +36,7 @@ def test_the_key_goes_to_the_vault_and_the_ai_features_use_it(seeded_app, vault)
     assert client.get(URL, headers=_auth(seeded_app)).json() == {"set": True}
     assert system_secrets_repo().get("ai/api_key") == "sk-ant-secret-value"
     assert page_ai_key() == "sk-ant-secret-value"
+    assert create_extractor({"model": "claude-haiku-4-5-20251001"}).__class__.__name__ == "AnthropicExtractor"
     assert "LLM_API_KEY" not in os.environ
     for path in _state_dir().rglob("*"):
         if path.is_file():

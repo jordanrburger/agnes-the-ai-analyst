@@ -66,7 +66,8 @@ def page_ai_key() -> str:
         from src.repositories import system_secrets_repo
 
         return (system_secrets_repo().get("ai/api_key") or "").strip()
-    except Exception:  # noqa: BLE001
+    except Exception:
+        logger.warning("could not read the AI key saved in the vault (ai/api_key)", exc_info=True)
         return ""
 
 
@@ -107,7 +108,9 @@ def create_extractor(ai_config: dict) -> StructuredExtractor:
             "Example:\n  ai:\n    provider: anthropic\n    api_key: ${ANTHROPIC_API_KEY}"
         )
 
-    provider = ai_config.get("provider")
+    provider = ai_config.get("provider") or (
+        "anthropic" if "anthropic_api_key" not in ai_config and page_ai_key() else None
+    )
 
     # Legacy format detection: anthropic_api_key present, no provider
     if not provider and "anthropic_api_key" in ai_config:
