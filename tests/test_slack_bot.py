@@ -65,6 +65,9 @@ class _RepoStub:
     def __init__(self, conn):
         self._conn = conn
 
+    def get_message_by_client_msg_id(self, session_id, client_msg_id):
+        return None
+
     def get_slack_thread_session(self, slack_channel_id, slack_thread_ts):
         """Minimal impl: look up a chat_sessions row by channel+thread_ts."""
         from datetime import datetime
@@ -1824,20 +1827,110 @@ def test_mention_send_carries_slack_event_identity_as_client_msg_id(monkeypatch)
     assert mgr.sent_kwargs["client_msg_id"] == "slack:C_OK:9.31"
 
 
-def test_mention_redelivery_while_first_is_in_flight_is_dropped(monkeypatch):
+def test_claim_busy_is_retried_until_the_first_producer_lets_go(monkeypatch):
     import asyncio
 
     import services.slack_bot.events as ev
-    from app.chat.manager import UserMessageClaimBusy
+    from app.chat.manager import claim_user_message, release_user_message_claim
+    from app.coordination.factory import reset_coordination_for_tests
 
+    reset_coordination_for_tests()
+    monkeypatch.setattr(ev, "_CLAIM_BUSY_DELAY_SECONDS", 0.01)
     conn = _mention_env(monkeypatch, "dedup-busy")
+
+    class _ClaimingMgr(_FakeMgr):
+        async def send_user_message(self, chat_id, text, **kw):
+            from app.chat.manager import UserMessageClaimBusy
+
+            if not await claim_user_message(chat_id, kw["client_msg_id"]):
+                raise UserMessageClaimBusy(chat_id, kw["client_msg_id"])
+            self.sent.append((chat_id, text))
+
+    mgr = _ClaimingMgr()
+    app = _FakeApp(conn=conn, mgr=mgr)
+
+    async def _run():
+        assert await claim_user_message("sess_new", "slack:C_OK:9.32") is True
+        handler = asyncio.create_task(
+            ev._handle_mention(app, {"channel": "C_OK", "ts": "9.32", "user": "U_OK", "text": "<@U07BOT> hi"})
+        )
+        await asyncio.sleep(0.05)
+        assert mgr.sent == []
+        await release_user_message_claim("sess_new", "slack:C_OK:9.32")
+        await handler
+
+    try:
+        asyncio.run(_run())
+    finally:
+        reset_coordination_for_tests()
+    assert [t for _c, t in mgr.sent] == ["hi"]
+
+
+def test_claim_busy_that_never_clears_surfaces_instead_of_dropping(monkeypatch):
+    import asyncio
+
+    import pytest
+
+    import services.slack_bot.events as ev
+    from app.chat.manager import UserMessageClaimBusy, claim_user_message
+    from app.coordination.factory import reset_coordination_for_tests
+
+    reset_coordination_for_tests()
+    monkeypatch.setattr(ev, "_CLAIM_BUSY_DELAY_SECONDS", 0.01)
+    monkeypatch.setattr(ev, "_CLAIM_BUSY_WAIT_SECONDS", 0.05)
+    conn = _mention_env(monkeypatch, "dedup-stuck")
+    attempts = []
 
     class _BusyMgr(_FakeMgr):
         async def send_user_message(self, chat_id, text, **kw):
+            attempts.append(1)
             raise UserMessageClaimBusy(chat_id, kw.get("client_msg_id"))
 
     app = _FakeApp(conn=conn, mgr=_BusyMgr())
-    asyncio.run(ev._handle_mention(app, {"channel": "C_OK", "ts": "9.32", "user": "U_OK", "text": "<@U07BOT> hi"}))
+
+    async def _run():
+        assert await claim_user_message("sess_new", "slack:C_OK:9.36") is True
+        await ev._handle_mention(app, {"channel": "C_OK", "ts": "9.36", "user": "U_OK", "text": "<@U07BOT> hi"})
+
+    try:
+        with pytest.raises(UserMessageClaimBusy):
+            asyncio.run(_run())
+    finally:
+        reset_coordination_for_tests()
+    assert len(attempts) == 1
+
+
+def test_redelivered_dm_from_unbound_user_gets_one_binding_link(monkeypatch):
+    import asyncio
+
+    import services.slack_bot.events as ev
+
+    ev._bind_prompted_message_ids.clear()
+    sent = []
+
+    async def _fake_reply(channel, thread_ts, text):
+        sent.append(text)
+
+    monkeypatch.setattr(ev, "send_thread_reply", _fake_reply)
+    app, _repo, _mgr, conn = _build_slack_app_state()
+    from services.slack_bot.binding import _ensure_table
+
+    _ensure_table(conn)
+    event = {
+        "type": "message",
+        "channel_type": "im",
+        "channel": "D_UNB",
+        "user": "U_NOBODY",
+        "ts": "9.37",
+        "text": "hi",
+    }
+
+    async def _run():
+        await asyncio.gather(ev.dispatch_event(app, event), ev.dispatch_event(app, dict(event)))
+
+    asyncio.run(_run())
+    ev._bind_prompted_message_ids.clear()
+    assert len(sent) == 1
 
 
 def test_overlapping_redelivery_waits_for_the_first_handler(monkeypatch):
