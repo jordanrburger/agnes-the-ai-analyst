@@ -181,6 +181,10 @@ class ArtifactCapabilities(_Out):
     edit: bool = Field(description="The caller may change the artifact's settings (Editor or better).")
     share: bool = Field(description="The caller may change who can open it (owner or admin).")
     ask_agnes: bool = Field(description="The instance allows Ask Agnes in artifacts, so the per-artifact switch works.")
+    public_links: bool = Field(
+        default=True,
+        description="The instance allows public links; false when artifacts.external_access is deny.",
+    )
 
 
 class ArtifactListItem(ArtifactDetail):

@@ -1,7 +1,7 @@
 """Drop memory_mining_consent
 
-Revision ID: 0244_drop_memory_mining_consent
-Revises: 0243_memory_signal_consumption
+Revision ID: 0250_drop_memory_mining_consent
+Revises: 0249_resolve_stuck_requests
 Create Date: 2026-10-09
 """
 
@@ -12,8 +12,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0244_drop_memory_mining_consent"
-down_revision: str | Sequence[str] | None = "0243_memory_signal_consumption"
+revision: str = "0250_drop_memory_mining_consent"
+down_revision: str | Sequence[str] | None = "0249_resolve_stuck_requests"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

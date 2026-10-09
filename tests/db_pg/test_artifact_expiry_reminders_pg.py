@@ -707,7 +707,8 @@ def test_each_recipient_gets_an_inbox_notice_even_when_email_fails(repo, svc, se
             "owner",
             {
                 "kind": "artifact_expiry",
-                "title": "“Q3 <plan>” expires on 2026-10-09",
+                "title": "Q3 <plan>",
+                "body": "Expires in 13 days · Oct 9",
                 "url": "/artifacts/p1#lifecycle",
                 "event_key": f"artifact_expiry:{notice['id']}",
                 "target_type": "artifact",
@@ -728,7 +729,7 @@ def inbox(repo, monkeypatch):
 
 def _reminders(inbox) -> list[tuple[str, str | None]]:
     return [
-        (row["title"], row["resolution"])
+        (row["body"], row["resolution"])
         for row in reversed(inbox.list_for_user("owner"))
         if row["kind"] == "artifact_expiry"
     ]
@@ -738,18 +739,18 @@ def test_the_expired_reminder_replaces_the_expiring_one_in_needs_you(repo, svc, 
     _run(repo, svc, DEADLINE - timedelta(days=2))
     _run(repo, svc, DEADLINE + timedelta(minutes=1))
     assert _reminders(inbox) == [
-        ("“Q3 <plan>” expires on 2026-10-09", "Replaced by a newer reminder"),
-        ("“Q3 <plan>” expired on 2026-10-09", None),
+        ("Expires tomorrow · Oct 9", "Replaced by a newer reminder"),
+        ("Expired · Oct 9", None),
     ]
 
 
 def test_changing_the_expiry_date_marks_the_reminder_handled(repo, svc, sent, inbox):
     _run(repo, svc, DEADLINE - timedelta(days=2))
     svc._write_settings("p1", {"expires_at": DEADLINE + timedelta(days=30)}, bump=False)
-    assert _reminders(inbox) == [("“Q3 <plan>” expires on 2026-10-09", "Expiry date changed")]
+    assert _reminders(inbox) == [("Expires tomorrow · Oct 9", "Expiry date changed")]
 
 
 def test_moving_the_artifact_to_the_bin_marks_the_reminder_handled(repo, svc, sent, inbox):
     _run(repo, svc, DEADLINE - timedelta(days=2))
     svc._write_settings("p1", {"status": "trashed"}, bump=False)
-    assert _reminders(inbox) == [("“Q3 <plan>” expires on 2026-10-09", "Moved to the bin")]
+    assert _reminders(inbox) == [("Expires tomorrow · Oct 9", "Moved to the bin")]

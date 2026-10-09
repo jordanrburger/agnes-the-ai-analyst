@@ -197,8 +197,9 @@ An agent shared with one of your groups appears on [Agents](/agents) under
 **Shared with you**, apart from the agents you built. Each card names its
 owner and how it reached you (`Dana Novak · via Sales Ops`, or `shared with
 everyone`). You can chat with it, but only the owner can change or delete it,
-so a shared card has no menu. A draft someone else is still working on shows
-as **Draft · may still change**. Its **Chat** button opens [Chat](/chat) with
+or dismiss its runs that are asking for attention, so a shared card has no
+menu. A draft someone else is still working on shows as
+**Draft · may still change**. Its **Chat** button opens [Chat](/chat) with
 the agent's name at the top. If the share was removed or the agent was
 deleted, Chat says "Agent unavailable or you lack access." and stays on your
 usual chat.
@@ -531,6 +532,20 @@ where others should not read it. A link stops working when the person who made
 it is deactivated or loses access to chat. The list in `agent_ask`'s result
 leaves out uploaded files and helper scripts, and `agnes agent ask` leaves out
 uploaded files; `agent_session_files` and `agnes agent files` list everything.
+
+### Extra egress hosts
+
+`agnes agent profile set <slug> --egress-host <host>` asks for an extra network
+host the agent's sandbox may reach (kai engine on E2B only, DNS names, no IP
+addresses). Two different things are involved: your request, and the instance
+ceiling `agents.execution.allowed_egress_hosts`, which the operator sets in
+`instance.yaml`. It is not editable in [Server config](/admin/server-config)
+today. A request outside the ceiling is refused, and the message tells you
+whether the ceiling is empty (no extra host is allowed at all) or lists what it
+allows. `agnes agent profile show <slug>` prints the ceiling and where it comes
+from; ask your operator to widen it. If the operator's list contains an entry
+that can never match (an IP address, or a DNS name spelling one), `show` prints
+a warning; the entry is still kept.
 
 ## Handing a request to another agent
 

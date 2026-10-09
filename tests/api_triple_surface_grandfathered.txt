@@ -42,7 +42,6 @@
 /api/admin/mcp-sources/{source_id}/secret
 /api/admin/mcp-sources/{source_id}/test
 /api/admin/mcp-tools
-/api/admin/mcp-tools/{tool_id}
 /api/admin/mcp-tools/{tool_id}/grants
 /api/admin/mcp-tools/{tool_id}/grants/{group_id}
 /api/admin/memory-domain-suggestions

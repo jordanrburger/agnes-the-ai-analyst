@@ -31,6 +31,7 @@ from app.auth.dependencies import _get_db
 from app.config_env_refs import SECRET_KEY_PATTERNS, refused_env_refs
 from app.coordination import CoordinationUnavailable
 from app.marketplace_server.git_backend import GIT_CACHE_DEFAULT_MAX_MB
+from app.services.admin_queue_notify import refreshes_admin_queue
 from app.switches import SWITCHES
 from app.utils import resolve_local_parquet_glob
 from connectors.bigquery.access import BqAccess, get_bq_access
@@ -1154,6 +1155,7 @@ _ARTIFACTS_EDITABLE_TOP_KEYS: frozenset[str] = frozenset(
         "usage_telemetry",
         "chat",
         "download_mode",
+        "external_access",
         "object_store",
         "limits",
     }
@@ -1186,7 +1188,8 @@ def _validate_artifacts_section(sections: dict[str, dict[str, Any]]) -> None:
             detail=(
                 f"artifacts.{unknown[0]} cannot be changed here; only artifacts.code_review.model, "
                 "artifacts.status_bars.*, artifacts.expiry_reminders.*, artifacts.usage_telemetry.* and "
-                "artifacts.chat.enabled, artifacts.chat.selection_images, artifacts.limits.form_response_max_bytes "
+                "artifacts.chat.enabled, artifacts.chat.selection_images, artifacts.limits.form_response_max_bytes, "
+                "artifacts.external_access "
                 "and artifacts.object_store.endpoint_url and region are editable at runtime. The rest of artifacts is set in "
                 "instance.yaml or by the deployment."
             ),
@@ -1303,6 +1306,26 @@ def _validate_artifacts_section(sections: dict[str, dict[str, Any]]) -> None:
             raise HTTPException(status_code=422, detail="artifacts.usage_telemetry.events must be a boolean")
     if "download_mode" in patch and patch["download_mode"] not in ("redirect", "stream"):
         raise HTTPException(status_code=422, detail='artifacts.download_mode must be "redirect" or "stream"')
+    if "external_access" in patch:
+        if patch["external_access"] not in ("allow", "deny"):
+            raise HTTPException(status_code=422, detail='artifacts.external_access must be "allow" or "deny"')
+        from app.instance_config import ARTIFACTS_EXTERNAL_ACCESS_ENV, artifacts_external_access_pin
+
+        if artifacts_external_access_pin() is not None:
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "error": "field_locked_by_deployment",
+                    "section": "artifacts",
+                    "field": "external_access",
+                    "env_var": ARTIFACTS_EXTERNAL_ACCESS_ENV,
+                    "message": (
+                        "artifacts.external_access is set by deployment (Terraform) via "
+                        f"{ARTIFACTS_EXTERNAL_ACCESS_ENV} and cannot be changed here; remove the env var "
+                        "on the deployment side first."
+                    ),
+                },
+            )
     if "chat" in patch:
         chat = patch["chat"]
         # Same null-replaces-the-subtree hazard as code_review/status_bars above.
@@ -1867,6 +1890,29 @@ def _apply_support_env_overrides(sections: dict[str, Any]) -> None:
             pinned = support_config.pinned_intake_url()
         if pinned is not None:
             support[key] = pinned
+
+
+def _apply_artifacts_env_overrides(sections: dict[str, Any]) -> None:
+    from app.instance_config import artifacts_external_access_pin
+
+    artifacts = sections.get("artifacts")
+    pinned = artifacts_external_access_pin()
+    if isinstance(artifacts, dict) and pinned is not None:
+        artifacts["external_access"] = pinned
+
+
+def _apply_artifacts_env_locks(fields: dict[str, Any]) -> None:
+    from app.instance_config import ARTIFACTS_EXTERNAL_ACCESS_ENV, artifacts_external_access_pin
+
+    artifacts = fields.get("artifacts")
+    spec = artifacts.get("external_access") if isinstance(artifacts, dict) else None
+    if not isinstance(spec, dict):
+        return
+    pinned = artifacts_external_access_pin()
+    spec["env_var"] = ARTIFACTS_EXTERNAL_ACCESS_ENV
+    spec["env_locked"] = pinned is not None
+    if pinned is not None:
+        spec["default"] = pinned
 
 
 def _apply_support_env_locks(fields: dict[str, Any]) -> None:
@@ -2494,6 +2540,7 @@ _PARTIAL_SECTION_LEAVES: dict[str, tuple[tuple[str, ...], ...]] = {
         ("chat", "enabled"),
         ("chat", "selection_images"),
         ("download_mode",),
+        ("external_access",),
         ("object_store", "endpoint_url"),
         ("object_store", "region"),
         ("limits", "form_response_max_bytes"),
@@ -3550,6 +3597,17 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "How ?download=1 on a raw artifact is served. redirect sends the reader to a "
                 "short-lived link on the object store; stream serves the file through Agnes, "
                 "for stores readers cannot reach. Applies to the next download, no restart."
+            ),
+        },
+        "external_access": {
+            "kind": "select",
+            "default": "allow",
+            "options": ["allow", "deny"],
+            "hint": (
+                "deny turns off public links for every artifact on this instance: nobody can make "
+                "an artifact public, and artifacts that already had a public link open only for "
+                "signed-in people they are shared with. Switching back to allow restores those "
+                "links. Applies to the next request, no restart."
             ),
         },
         "chat": {
@@ -5348,7 +5406,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         "notify_on_new_items": {
             "kind": "bool",
             "default": True,
-            "hint": "Keep one Notifications item for every admin while Corporate Memory items wait for review.",
+            "hint": "Send every admin a Notifications item for each new Corporate Memory item that waits for review.",
         },
         "extraction": {
             "kind": "object",
@@ -6325,6 +6383,7 @@ def _known_fields_resolved() -> dict:
     _apply_endpoint_env_locks(fields)
     # And for the `support` leaves an AGNES_SUPPORT_* variable overrides.
     _apply_support_env_locks(fields)
+    _apply_artifacts_env_locks(fields)
     return fields
 
 
@@ -6564,6 +6623,7 @@ async def get_server_config(
     # to hold underneath it — see `_apply_extraction_env_overrides`.
     _apply_extraction_env_overrides(sections)
     _apply_support_env_overrides(sections)
+    _apply_artifacts_env_overrides(sections)
     _apply_jira_in_force(sections)
     log_safe(
         user_id=user.get("id"),
@@ -16006,6 +16066,7 @@ class StoreSubmissionActionStatusResponse(BaseModel):
     "/store/submissions/{submission_id}/override",
     response_model=StoreSubmissionOverrideResponse,
 )
+@refreshes_admin_queue
 async def admin_override_store_submission(
     submission_id: str,
     body: _OverrideRequest,
@@ -16113,7 +16174,7 @@ async def admin_override_store_submission(
 
     from app.api.store import _notify_submitter
 
-    await run_in_threadpool(_notify_submitter, sub, decision="overridden", note=body.reason)
+    await run_in_threadpool(_notify_submitter, sub, decision="overridden", note=body.reason, actor=user)
     return {"ok": True, "submission_id": submission_id, "entity_id": entity_id}
 
 
@@ -16143,6 +16204,7 @@ def _claim_review_slot(submission_id: str) -> str:
     "/store/submissions/{submission_id}/rescan",
     response_model=StoreSubmissionActionStatusResponse,
 )
+@refreshes_admin_queue
 async def admin_rescan_store_submission(
     submission_id: str,
     background: BackgroundTasks,
@@ -16334,6 +16396,7 @@ def _rescan_under_claim(
     "/store/submissions/{submission_id}/retry",
     response_model=StoreSubmissionActionStatusResponse,
 )
+@refreshes_admin_queue
 async def admin_retry_store_submission(
     submission_id: str,
     background: BackgroundTasks,
@@ -16434,6 +16497,7 @@ async def admin_retry_store_submission(
 
 
 @router.delete("/store/submissions/{submission_id}", status_code=204)
+@refreshes_admin_queue
 async def admin_delete_store_submission(
     submission_id: str,
     user: dict = Depends(require_admin),
@@ -16526,7 +16590,7 @@ async def admin_delete_store_submission(
         },
     )
 
-    await run_in_threadpool(_notify_submitter, sub, decision="deleted")
+    await run_in_threadpool(_notify_submitter, sub, decision="deleted", actor=user)
 
 
 # ---------------------------------------------------------------------------

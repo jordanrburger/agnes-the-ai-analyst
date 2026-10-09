@@ -61,11 +61,13 @@ Use canonical classes (`.btn`, `.btn-primary`, `.search-input`, `.data-table`,
 
 ## Steps
 
-1. TDD: a route test asserting 200 + the page renders a key element; the
-   design-system contract test will also run against the new template.
-2. Create the template (extend `base_page.html`) + the route.
-3. Green both.
-4. **Wire an inbound link — a route is not a shipped page.** Pick one:
+1. Create the template (extend `base_page.html`) + the route.
+2. Open the page locally; the design-system contract test
+   (`tests/test_design_system_contract.py`) reads its template, and the route
+   parity sweep (`tests/db_pg/test_get_status_parity_sweep.py`) and the docker
+   smoke route sweep (`scripts/smoke_route_sweep.py`) refuse a raw 500 — no
+   page test of its own.
+3. **Wire an inbound link — a route is not a shipped page.** Pick one:
    admin page → register it in `app/web/admin_nav.py`, the single inventory
    for the `/admin` sidebar (`_admin_tabs.html` / `_admin_nav.html`) — the
    rail itself carries just one plain `Admin` link to `/admin`
@@ -74,9 +76,7 @@ Use canonical classes (`.btn`, `.btn-primary`, `.search-input`, `.data-table`,
    `require_admin`, template-rendering route has no entry there; per-user
    page → the user dropdown in `_app_rail.html` (`.app-user-menu`); a
    fallback/secondary surface → a contextual link from the page that owns
-   the job. Add a Cmd/Ctrl-K entry in `_app_scripts.html` too, and a guard
-   test pinning the link (`tests/test_web_nav_agents.py`,
-   `tests/test_web_nav_me_connections.py`) — three pages have shipped
+   the job. Add a Cmd/Ctrl-K entry in `_app_scripts.html` too — three pages have shipped
    URL-only so far, each found by audit rather than by a user.
 
 ## Anchors

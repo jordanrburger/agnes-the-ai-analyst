@@ -439,7 +439,7 @@
         {% else %}<span class="badge">draft</span>{% endif %}
         {% if p.data_mode and p.data_mode != 'none' %}<span class="badge badge--info" title="Refreshes its data from the warehouse">live data</span>{% endif %}
         {% if p.new_for_me %}<span class="badge badge--info" title="New — shared with you, not opened yet">New</span>{% endif %}
-        {% if p.visibility == 'public' %}<span class="badge" title="Anyone with the URL can open it">Public link</span>{% endif %}
+        {% if p.visibility == 'public' and external_access != 'deny' %}<span class="badge" title="Anyone with the URL can open it">Public link</span>{% elif p.visibility == 'public' %}<span class="badge" title="Public links are turned off on this instance">Signed-in</span>{% endif %}
       </div>
     </div>
   </li>
@@ -515,8 +515,9 @@
            holding a grant, as ONE pill. The sharing half is the shared
            sharing badge, which IS the share control for an owner/Admin and a
            read-out for everyone else (same rule as the Library table). #}
-        {%- set _link = 'Public link' if p.visibility == 'public' else 'Signed-in' -%}
-        {%- set _link_hint = 'anyone with the URL can open it' if p.visibility == 'public' else 'only people signed in to this instance can open it' -%}
+        {%- set _link_public = p.visibility == 'public' and external_access != 'deny' -%}
+        {%- set _link = 'Public link' if _link_public else 'Signed-in' -%}
+        {%- set _link_hint = 'anyone with the URL can open it' if _link_public else ('public links are turned off on this instance' if p.visibility == 'public' else 'only people signed in to this instance can open it') -%}
         {#- An instance-visible artifact open to everyone signed in reaches the
             whole instance whatever its group grants say, so the chip must not
             read "Private" for it. -#}
@@ -524,7 +525,7 @@
         {%- set _share_hint = {'private': 'not shared with any group', 'workspace': 'shared with everyone on this instance'}.get(_sv)
               or ('shared with ' ~ p.share_group_count ~ (' group' if p.share_group_count == 1 else ' groups')) -%}
         <td class="art-reach-cell" data-label="Reach">
-          <span class="art-reach{{ ' art-reach--public' if p.visibility == 'public' }}" title="{{ _link }}: {{ _link_hint }}; {{ _share_hint }}">
+          <span class="art-reach{{ ' art-reach--public' if _link_public }}" title="{{ _link }}: {{ _link_hint }}; {{ _share_hint }}">
             <span class="art-reach__link">{{ _link }}</span><span class="art-reach__sep" aria-hidden="true">·</span>
             {{- detail.visibility_chip(_sv,
                  share={'type': 'artifact', 'id': p.id, 'title': p.title,
@@ -800,10 +801,11 @@
 
     {{ ds.drawer_field(id='pub-new-title-input', label='Title', optional=True,
                         placeholder='Derived from the content when left blank') }}
-    {{ ds.drawer_select(id='pub-new-visibility', label='Who can open the link', selected=default_visibility, options=[
-         {'value': 'instance', 'label': 'Instance — everyone signed in (per sharing)'},
-         {'value': 'public', 'label': 'Public — anyone with the link'},
-       ]) }}
+    {% set _visibility_options = [{'value': 'instance', 'label': 'Instance — everyone signed in (per sharing)'}] %}
+    {% if external_access != 'deny' %}
+      {% set _ = _visibility_options.append({'value': 'public', 'label': 'Public — anyone with the link'}) %}
+    {% endif %}
+    {{ ds.drawer_select(id='pub-new-visibility', label='Who can open the link', selected=('instance' if external_access == 'deny' else default_visibility), options=_visibility_options) }}
     {% set _cs_options = [{'value': '', 'label': 'None'}] %}
     {% for c in content_systems %}
       {% set _ = _cs_options.append({'value': c.ref, 'label': c.title ~ ' · ' ~ c.ref}) %}
