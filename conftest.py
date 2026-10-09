@@ -9,8 +9,7 @@ touched three files paid for the full suite three or four times over. The
 dominant cost was never the assertions — it is that a test which creates a
 ``system.duckdb`` pays ~150 ms building the schema before its first line runs.
 
-``--lane impacted`` is the local gate that replaces it, and ``--lane fast``
-is its broad sibling, kept for reproducing CI failures. The fast lane keeps every test
+``--lane fast`` is kept for reproducing CI failures. The fast lane keeps every test
 whose *recorded* runtime (setup + call + teardown, from ``.test_durations``) is
 below ``--lane-budget-ms``, which sits under that DuckDB-creation floor — so
 what survives is, by construction, the half of the suite that never builds a
@@ -84,9 +83,10 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         "--lane",
         action="store",
         default="full",
-        choices=("full", "fast", "impacted"),
+        choices=("full", "fast", "impacted", "smoke"),
         help=(
             "full (default) = every collected test. "
+            "smoke = the curated smoke set (scripts/dev/impacted_tests.py), the local gate. "
             "fast = only tests whose recorded duration is under --lane-budget-ms, "
             "plus every test with no recorded duration in a file this branch changed; "
             "an unrecorded test elsewhere is judged by its file's or directory's recorded tests. "
@@ -146,6 +146,8 @@ def _broad_local_run(config: pytest.Config) -> str | None:
     if arg is None:
         return None
     lane = config.getoption("--lane")
+    if lane == "smoke":
+        return None
     if lane == "impacted":
         files, reason = _impacted_files(config)
         if files is None:
@@ -166,9 +168,10 @@ def pytest_configure(config: pytest.Config) -> None:
         return
     raise pytest.UsageError(
         f"refusing a broad local test run: {reason}.\n"
-        "Locally run only what your diff touches: `pytest tests/ connectors/ --lane impacted -n auto -q`, "
-        "or the test files you changed by path. CI runs the impacted lane on every pull request and the "
-        "full suite in the merge queue, so push and read the result there.\n"
+        "Locally run the smoke lane: `pytest tests/ connectors/ --lane smoke -n 4 -q`, "
+        "`--lane impacted` for the tests your diff touches, or the test files you changed by path. "
+        "CI runs the smoke set plus the impacted tests (or a stratified sample) on every pull request "
+        "and the full suite in the merge queue, so push and read the result there.\n"
         "Reproducing a CI failure that needs the broad run? Add --broad-local."
     )
 
@@ -195,8 +198,11 @@ def _shard_files(config: pytest.Config) -> frozenset[Path] | None:
 _IMPACTED_FILES: pytest.StashKey[frozenset[Path] | None] = pytest.StashKey()
 
 
-def _impacted_collect_files(config: pytest.Config) -> frozenset[Path] | None:
-    if config.getoption("--lane") != "impacted":
+def _lane_collect_files(config: pytest.Config) -> frozenset[Path] | None:
+    lane = config.getoption("--lane")
+    if lane == "smoke":
+        return frozenset((config.rootpath / path).resolve() for path in _smoke_files(config))
+    if lane != "impacted":
         return None
     if _IMPACTED_FILES not in config.stash:
         files, _ = _impacted_files(config)
@@ -221,7 +227,7 @@ def pytest_ignore_collect(collection_path: Path, config: pytest.Config) -> bool 
         return None
     keep = _shard_files(config)
     if keep is None:
-        keep = _impacted_collect_files(config)
+        keep = _lane_collect_files(config)
     if keep is not None:
         return True if collection_path.resolve() not in keep else None
     plan = _fast_lane_plan(config)
@@ -352,6 +358,12 @@ def _fast_lane_plan(config: pytest.Config) -> FastLanePlan | None:
 _IMPACTED_SELECTION: pytest.StashKey[tuple[list[str] | None, str]] = pytest.StashKey()
 
 
+def _smoke_files(config: pytest.Config) -> list[str]:
+    from scripts.dev.impacted_tests import smoke_tests
+
+    return smoke_tests(config.rootpath)
+
+
 def _impacted_files(config: pytest.Config) -> tuple[list[str] | None, str]:
     """``(test files, reason)`` for --lane impacted; ``None`` = too broad."""
     if _IMPACTED_SELECTION not in config.stash:
@@ -386,6 +398,11 @@ def pytest_collection_modifyitems(
     # everything. The `choices=` above makes that unreachable today; it stops a
     # lane added later from silently emptying the run before anyone notices.
     keep: set[str] = {item.nodeid for item in items}
+
+    if lane == "smoke":
+        wanted = set(_smoke_files(config))
+        keep = {item.nodeid for item in items if item.nodeid.split("::")[0] in wanted}
+        notes.append(f"smoke: {len(wanted)} test files")
 
     if lane == "impacted":
         files, reason = _impacted_files(config)
@@ -436,7 +453,7 @@ def pytest_report_header(config: pytest.Config) -> str | None:
     lane = config.getoption("--lane")
     if lane == "full":
         return None
-    return f"test lane: {lane} (the full suite runs in CI on push)"
+    return f"test lane: {lane} (the full suite runs in CI in the merge queue)"
 
 
 def pytest_terminal_summary(terminalreporter) -> None:  # type: ignore[no-untyped-def]

@@ -21,10 +21,10 @@ PR descriptions and CHANGELOG stay English.
    the test you are allowed to write, and name the case in the PR description
    (`agnes-test-writing`). Never a banned kind listed there. A test broken by
    an intended change is updated when its use case still holds and deleted
-   when it pinned a detail, unless protected. Before claiming done, run the impacted lane — NOT a broad
+   when it pinned a detail, unless protected. Before claiming done, run the smoke lane — NOT a broad
    suite, which is CI's job on the PR and in the merge queue:
-   `.venv/bin/pytest tests/ connectors/ --lane impacted --tb=short -n auto -q`,
-   or the test files you changed by path. A broad local run (the fast lane, the
+   `.venv/bin/pytest tests/ connectors/ --lane smoke --tb=short -n 4 -q`, plus
+   `--lane impacted` or the test files you changed by path. A broad local run (the fast lane, the
    whole suite, an impacted lane too broad to target) stops before collection;
    that stop is the answer, not an obstacle — push and let CI run it.
    `--broad-local` is only for reproducing a CI failure a narrower run will not show.

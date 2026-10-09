@@ -29,8 +29,11 @@ from conftest import (
     partition_fast_lane,
 )
 from scripts.dev.impacted_tests import (
+    ALWAYS_RUN,
     MAX_FILES_PER_TOKEN,
     MERGE_MAGNETS,
+    REPO_WIDE_GATES,
+    SMOKE_TESTS,
     is_test_path,
     search_tokens,
     select_for_paths,
@@ -48,6 +51,8 @@ FAST_LANE_RECORDED_BUDGET_SECONDS = 400.0
 # durations regeneration shifted the scale the other way, the lane would go
 # green having run almost nothing.
 FAST_LANE_MIN_SHARE = 0.30
+
+SMOKE_LANE_RECORDED_BUDGET_SECONDS = 400.0
 
 
 class TestFastLanePartition:
@@ -196,6 +201,24 @@ class TestFastLaneStaysFast:
             f"the fast lane now selects only {share:.0%} of recorded tests. A gate "
             "that runs almost nothing is worse than no gate — it reads as green."
         )
+
+
+class TestSmokeLane:
+    def test_every_smoke_file_exists_and_the_set_fits_its_recorded_budget(self):
+        smoke = {*ALWAYS_RUN, *REPO_WIDE_GATES, *SMOKE_TESTS}
+        assert not [path for path in smoke if not (REPO_ROOT / path).is_file()]
+        durations = load_recorded_durations(REPO_ROOT / ".test_durations")
+        cost = sum(seconds for nodeid, seconds in durations.items() if nodeid.split("::")[0] in smoke)
+        assert cost < SMOKE_LANE_RECORDED_BUDGET_SECONDS
+
+    def test_the_smoke_lane_collects_only_the_smoke_files(self, tmp_path, monkeypatch):
+        (tmp_path / "tests").mkdir()
+        for name in ("test_smoke.py", "test_other.py"):
+            (tmp_path / "tests" / name).write_text("")
+        monkeypatch.setattr(root_conftest, "_smoke_files", lambda config: ["tests/test_smoke.py"])
+        config = _LaneConfig("smoke", tmp_path)
+        assert root_conftest.pytest_ignore_collect(tmp_path / "tests" / "test_other.py", config) is True
+        assert root_conftest.pytest_ignore_collect(tmp_path / "tests" / "test_smoke.py", config) is None
 
 
 class TestImpactedSelection:
@@ -361,6 +384,9 @@ class TestBroadLocalRunIsRefused:
         monkeypatch.setattr(root_conftest, "_impacted_files", lambda config: (None, "src/db.py is a merge magnet"))
         with pytest.raises(pytest.UsageError, match="merge magnet"):
             root_conftest.pytest_configure(_InvocationConfig("impacted", root, ["tests/", "connectors/"]))
+
+    def test_the_smoke_lane_runs(self, root):
+        root_conftest.pytest_configure(_InvocationConfig("smoke", root, ["tests/", "connectors/"]))
 
     def test_an_impacted_lane_that_targets_runs(self, root, monkeypatch):
         monkeypatch.setattr(root_conftest, "_impacted_files", lambda config: (["tests/test_x.py"], "1 file"))
