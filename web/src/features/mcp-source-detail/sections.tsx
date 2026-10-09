@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { Badge, StatusDot } from '@keboola/design'
+import { Badge, Button } from '@keboola/design'
 import {
   EditableRows,
   FactList,
@@ -10,6 +10,8 @@ import {
   type DetailSection,
   type EditableRowEntry,
   type Fact,
+  type PageHeaderFact,
+  type PageHeaderStatus,
   type RowAction,
 } from '../../patterns'
 import type { FormSection, FormValues } from '../../patterns/FormPage'
@@ -20,7 +22,7 @@ import {
   staleAuthMessage,
   TRANSPORT_OPTIONS,
 } from './settings'
-import { creatorLabel, sourceStatus } from '../mcp-sources/status'
+import { creatorLabel, sourceStatus, type SourceStatus } from '../mcp-sources/status'
 import {
   authLabel,
   endpointText,
@@ -49,28 +51,39 @@ function Muted({ children }: { children: ReactNode }) {
   return <p className="tw:text-sm tw:text-muted-foreground">{children}</p>
 }
 
-export function HeaderBadges({ source }: { source: MCPSourceDetail }) {
+const STATUS_COLOR: Record<SourceStatus['dot'], PageHeaderStatus['color']> = {
+  success: 'green-inverse',
+  warning: 'orange-inverse',
+  info: 'gray-inverse',
+  destructive: 'red',
+  neutral: 'gray-inverse',
+}
+
+export function headerStatus(source: MCPSourceDetail): PageHeaderStatus {
   const status = sourceStatus(source)
+  return { label: status.label, color: STATUS_COLOR[status.dot] }
+}
+
+export function headerFacts(source: MCPSourceDetail): PageHeaderFact[] {
+  return [
+    { label: 'Tools', value: toolCountText(source.tool_count) },
+    { label: 'Auth', value: authLabel(source.auth_method) },
+    { label: 'Scope', value: isPerUser(source) ? 'Per user' : 'Shared' },
+    { label: 'Created', value: source.created_at?.slice(0, 10) || '—' },
+  ]
+}
+
+export function TestConnectionButton({
+  pending,
+  onTest,
+}: {
+  pending: boolean
+  onTest: () => void
+}) {
   return (
-    <>
-      <Badge variant="pill" color="gray-inverse">
-        <span className="tw:inline-flex tw:items-center tw:gap-1.5">
-          <StatusDot status={status.dot} />
-          {status.label}
-        </span>
-      </Badge>
-      <Badge variant="pill" color="gray-inverse">
-        {toolCountText(source.tool_count)}
-      </Badge>
-      <Badge variant="pill" color="gray-inverse">
-        {authLabel(source.auth_method)}
-      </Badge>
-      {source.possible_duplicate && (
-        <Badge variant="pill" color="orange">
-          Possible duplicate
-        </Badge>
-      )}
-    </>
+    <Button disabled={pending} onClick={onTest}>
+      {pending ? 'Testing…' : 'Test connection'}
+    </Button>
   )
 }
 
@@ -90,14 +103,10 @@ export function StatusNotes({ source }: { source: MCPSourceDetail }) {
 function configurationFacts(source: MCPSourceDetail): Fact[] {
   return [
     { label: 'ID', value: <code>{source.id}</code> },
-    { label: 'Name', value: source.name },
     { label: 'Transport', value: source.transport },
     { label: 'Endpoint', value: <code>{endpointText(source)}</code> },
-    { label: 'Auth method', value: source.auth_method || '—' },
     { label: 'Auth secret env', value: source.auth_secret_env || '—' },
-    { label: 'Enabled', value: source.enabled ? 'yes' : 'no' },
     { label: 'Created by', value: creatorLabel(source) },
-    { label: 'Created at', value: source.created_at || '—' },
   ]
 }
 
@@ -118,16 +127,7 @@ export function asideSections(source: MCPSourceDetail): DetailSection[] {
     {
       id: 'configuration',
       title: 'Configuration',
-      actions: (
-        <RowActions
-          actions={[
-            {
-              label: 'Edit in builder',
-              href: `/admin/mcp-sources/${encodeURIComponent(source.id)}/edit`,
-            },
-          ]}
-        />
-      ),
+      collapsible: 'open',
       body: <FactList facts={configurationFacts(source)} />,
     },
     { id: 'last-check', title: 'Last check', body: <LastCheck source={source} /> },
@@ -137,7 +137,6 @@ export function asideSections(source: MCPSourceDetail): DetailSection[] {
 export interface SourceSectionsContext {
   form: (section: FormSection) => ReactNode
   onSetSecret: (values: FormValues) => Promise<unknown>
-  onClearSecret: () => void
   oauth: {
     registering: boolean
     onRegister: () => void
@@ -150,7 +149,6 @@ export interface SourceSectionsContext {
     failed: boolean
     onSave: (values: FormValues) => Promise<unknown>
     onTest: () => Promise<{ ok: boolean; message: string }>
-    onDisconnect: () => void
   }
   discover: {
     proposals: MCPToolProposal[] | null
@@ -197,9 +195,6 @@ function vaultSection(source: MCPSourceDetail, ctx: SourceSectionsContext): Deta
     id: 'vault-secret',
     title: 'Vault secret',
     meta: status.text,
-    actions: source.has_vault_secret ? (
-      <RowActions actions={[{ label: 'Clear', tone: 'danger', onClick: ctx.onClearSecret }]} />
-    ) : undefined,
     body: ctx.form(section),
   }
 }
@@ -363,9 +358,6 @@ function myOAuthActions(source: MCPSourceDetail, ctx: SourceSectionsContext): Ro
       href: `/api/mcp/sources/${encodeURIComponent(source.id)}/oauth/authorize?origin=admin`,
     },
   ]
-  if (state !== 'none') {
-    actions.push({ label: 'Disconnect', tone: 'danger', onClick: ctx.my.onDisconnect })
-  }
   return actions
 }
 
@@ -404,12 +396,6 @@ function myConnectionSection(source: MCPSourceDetail, ctx: SourceSectionsContext
     id: 'my-connection',
     title: 'Your connection',
     meta: myStatusText(ctx),
-    actions:
-      state === 'none' ? undefined : (
-        <RowActions
-          actions={[{ label: 'Disconnect', tone: 'danger', onClick: ctx.my.onDisconnect }]}
-        />
-      ),
     body: ctx.form(section),
   }
 }
