@@ -694,6 +694,7 @@ flowchart LR
   e_apiAppFactory -->|"Configures OTLP trace export [in-process]"| e_apiLlmObservability
   e_apiAppFactory -->|"Polls process_restart_requests and signals the addressed process [SQL]"| e_appState
   e_apiAppFactory -->|"Warms the DuckLake reader on api and gateway roles [DuckDB]"| e_analytics
+  e_apiAppFactory -->|"Rebuilds master views before serving when AGNES_REBUILD_ON_BOOT is set and the…"| e_wkOrchestrator
   e_apiAppFactory -->|"Upgrades the Postgres schema to head and takes the seed lease at boot…"| e_apiAppStateSchema
   e_apiAppFactory -->|"Sets up JSON logging, HTTP metrics, the /metrics route and dev debug panels…"| e_apiTelemetry
   e_apiAppFactory -->|"slack-socket-mode leader lease [Redis]"| e_coordination
@@ -1802,14 +1803,14 @@ flowchart LR
   e_apiMarketplaceApi -->|"Review verdict and verification notices to submitters and authors [in-process]"| e_apiNotify
   e_apiInstanceAdmin -->|"Queues analytics-rebuild, knowledge-packaging and other registered kinds [job…"| e_wkRuntime
   e_apiInstanceAdmin -->|"Discovery and test-connection [in-process]"| e_wkBigQuery
-  e_apiInstanceAdmin -->|"Discovery and test-connection [in-process]"| e_wkKeboola
+  e_apiInstanceAdmin -->|"Discovery, test-connection and the remote extract rebuild on register…"| e_wkKeboola
   e_apiInstanceAdmin -->|"Discovery and extract init on register [in-process]"| e_wkDatabricks
   e_apiInstanceAdmin -->|"Discovery and extract init on register [in-process]"| e_wkSnowflake
   e_apiInstanceAdmin -->|"SLA poll and consistency check [in-process]"| e_apiJiraConnector
   e_apiInstanceAdmin -->|"Runs session processors on the scheduler's call [in-process]"| e_apiSessionPipeline
   e_apiInstanceAdmin -->|"Regenerates knowledge digests on the scheduler's call [in-process]"| e_wkKnowledgePackaging
   e_apiInstanceAdmin -->|"Prices token usage [in-process]"| e_apiLlmObservability
-  e_apiInstanceAdmin -->|"Rebuilds in-process when this process also holds the worker role [DuckDB]"| e_analytics
+  e_apiInstanceAdmin -->|"Master-view rebuild after a remote Keboola registration in every role; other…"| e_analytics
   e_apiInstanceAdmin -->|"Server-config overlay and upgrade-freeze marker [File]"| e_stateDisk
   e_apiInstanceAdmin -->|"Support bundle probes the sidecar [HTTP]"| e_appsRunner
   e_apiInstanceAdmin -->|"Registry, policies, jobs, usage and audit [SQL]"| e_appState
@@ -1818,7 +1819,7 @@ flowchart LR
   e_apiInstanceAdmin -->|"Store moderation re-runs, blocked-bundle purge and stuck-review reaping…"| e_apiStore
   e_apiInstanceAdmin -->|"Runs the session collector on the scheduler's call [in-process]"| e_wkSessionCollector
   e_apiInstanceAdmin -->|"Refreshes the corporate-memory catalog on the scheduler's call [in-process]"| e_wkMemoryCapture
-  e_apiInstanceAdmin -->|"Rebuilds the registry on a single-process instance [in-process]"| e_wkOrchestrator
+  e_apiInstanceAdmin -->|"Rebuilds the master views in the request after a remote Keboola row is…"| e_wkOrchestrator
   e_apiVaultSecrets -->|"Fernet-encrypted system_secrets [in-process]"| e_apiConfig
   e_apiVaultSecrets -->|"Vault rows and audit [SQL]"| e_appState
   e_apiOnboarding -->|"Initial workspace template and CLAUDE.md rendering [in-process]"| e_apiWorkspaceTemplates
@@ -2479,6 +2480,7 @@ flowchart LR
   e_snowflake["Snowflake<br/>[Software System]"]
   e_objectStore["Object store<br/>[Software System]"]
   e_duckdbExtensions["DuckDB extension repository<br/>[Software System]"]
+  e_apiAppFactory["App factory and process roles<br/>[Component in role: api: Python, FastAPI]"]
   e_apiConfig["Runtime configuration, switches and secrets<br/>[Component in role: api: Python]"]
   e_apiEgressSafety["Egress allowlists and outbound safety<br/>[Component in role: api: Python]"]
   e_apiDuckdbSessions["DuckDB and DuckLake sessions<br/>[Component in role: api: Python, DuckDB]"]
@@ -2515,6 +2517,7 @@ flowchart LR
   end
   e_oneShotExtract -->|"Runs the extractor's standalone entry point [in-process]"| e_wkKeboola
   e_oneShotExtract -->|"Runs one rebuild [in-process]"| e_wkOrchestrator
+  e_apiAppFactory -->|"Rebuilds master views before serving when AGNES_REBUILD_ON_BOOT is set and the…"| e_wkOrchestrator
   e_apiDuckdbSessions -->|"Replays _remote_attach only for registered remote sources [in-process]"| e_wkExtractContract
   e_apiDuckdbSessions -->|"Attach URL, metadata token and session settings for per-read re-attach…"| e_wkBigQuery
   e_apiDuckdbSessions -->|"attach_snowflake and the ADBC driver install [in-process]"| e_wkSnowflake
@@ -2539,10 +2542,10 @@ flowchart LR
   e_apiDataAppTables -->|"Atomic publish [in-process]"| e_wkExtractContract
   e_apiDataAppTables -->|"Rebuilds the source after a write [in-process]"| e_wkOrchestrator
   e_apiInstanceAdmin -->|"Discovery and test-connection [in-process]"| e_wkBigQuery
-  e_apiInstanceAdmin -->|"Discovery and test-connection [in-process]"| e_wkKeboola
+  e_apiInstanceAdmin -->|"Discovery, test-connection and the remote extract rebuild on register…"| e_wkKeboola
   e_apiInstanceAdmin -->|"Discovery and extract init on register [in-process]"| e_wkDatabricks
   e_apiInstanceAdmin -->|"Discovery and extract init on register [in-process]"| e_wkSnowflake
-  e_apiInstanceAdmin -->|"Rebuilds the registry on a single-process instance [in-process]"| e_wkOrchestrator
+  e_apiInstanceAdmin -->|"Rebuilds the master views in the request after a remote Keboola row is…"| e_wkOrchestrator
   e_gwAgentRuns -->|"Evaluates untrusted JSON Schemas in the JSON-over-stdin subprocess runner…"| e_wkProfiler
   e_wkRuntime -->|"analytics-rebuild, analytics-migrate, jira-refresh, ducklake-maintenance…"| e_wkOrchestrator
   e_wkRuntime -->|"distribution-mirror after every successful data-refresh [in-process]"| e_wkMirror
@@ -2599,7 +2602,7 @@ flowchart LR
   classDef datastore fill:#4a6fa5,stroke:#33507a,color:#ffffff
   classDef external fill:#1a5c33,stroke:#0f3a20,color:#ffffff
   classDef infra fill:#444444,stroke:#222222,color:#ffffff
-  class e_apiConfig,e_apiEgressSafety,e_apiDuckdbSessions,e_apiQuery,e_apiRemoteEngines,e_apiSourceAccess,e_apiCatalog,e_apiManifest,e_apiCollectionsApi,e_apiCollectionsIngest,e_apiArtifactsBlobStore,e_apiDataAppTables,e_apiInstanceAdmin,e_gwAgentRuns,e_wkRuntime,e_wkKeboola,e_wkBigQuery,e_wkDatabricks,e_wkSnowflake,e_wkOrchestrator,e_wkExtractContract,e_wkProfiler,e_wkMirror,e_cliAdminData component
+  class e_apiAppFactory,e_apiConfig,e_apiEgressSafety,e_apiDuckdbSessions,e_apiQuery,e_apiRemoteEngines,e_apiSourceAccess,e_apiCatalog,e_apiManifest,e_apiCollectionsApi,e_apiCollectionsIngest,e_apiArtifactsBlobStore,e_apiDataAppTables,e_apiInstanceAdmin,e_gwAgentRuns,e_wkRuntime,e_wkKeboola,e_wkBigQuery,e_wkDatabricks,e_wkSnowflake,e_wkOrchestrator,e_wkExtractContract,e_wkProfiler,e_wkMirror,e_cliAdminData component
   class e_appState,e_extracts,e_analytics datastore
   class e_gcp,e_keboola,e_bigquery,e_databricks,e_snowflake,e_objectStore,e_duckdbExtensions external
   class e_oneShotExtract infra

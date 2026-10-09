@@ -244,6 +244,7 @@ create_app() and the lifespan build the one FastAPI application every role runs.
   - → `apiLlmObservability` LLM observability and cost — Configures OTLP trace export [in-process]
   - → `appState` App state — Polls process_restart_requests and signals the addressed process [SQL]
   - → `analytics` Analytics plane — Warms the DuckLake reader on api and gateway roles [DuckDB]
+  - → `wkOrchestrator` SyncOrchestrator — Rebuilds master views before serving when AGNES_REBUILD_ON_BOOT is set and the process holds the worker role [in-process]
   - → `apiAppStateSchema` App-state schema models — Upgrades the Postgres schema to head and takes the seed lease at boot [in-process]
   - → `apiTelemetry` Metrics, logging and debug panels — Sets up JSON logging, HTTP metrics, the /metrics route and dev debug panels [in-process]
   - → `coordination` Coordination backend — slack-socket-mode leader lease [Redis]
@@ -1297,19 +1298,19 @@ App-owned tables: validates names and column types, writes parquet parts and the
 
 *Component · FastAPI*
 
-The /api/admin core (server-config overlay, table registry and access-policy authoring, discovery and test-connection, Store moderation, scheduler-triggered run-\* maintenance, generic /api/jobs, admin scripts, backend state, restart and upgrade-freeze markers), /api/health and the /healthz and /readyz probes, plus the read models behind the admin dashboard, usage statistics, the deployment doctor and the support bundle. Without the worker role, analytics writes are queued; admin scripts run in a subprocess that is not a sandbox.
+The /api/admin core (server-config overlay, table registry and access-policy authoring, discovery and test-connection, Store moderation, scheduler-triggered run-\* maintenance, generic /api/jobs, admin scripts, backend state, restart and upgrade-freeze markers), /api/health and the /healthz and /readyz probes, plus the read models behind the admin dashboard, usage statistics, the deployment doctor and the support bundle. Without the worker role, BigQuery materialization and other analytics rebuilds are queued, except that registering a remote Keboola row rebuilds its extract and the master views in the request; admin scripts run in a subprocess that is not a sandbox.
 
 - Uses:
   - → `wkRuntime` Job runtime — Queues analytics-rebuild, knowledge-packaging and other registered kinds [job queue]
   - → `wkBigQuery` BigQuery connector — Discovery and test-connection [in-process]
-  - → `wkKeboola` Keboola connector — Discovery and test-connection [in-process]
+  - → `wkKeboola` Keboola connector — Discovery, test-connection and the remote extract rebuild on register [in-process]
   - → `wkDatabricks` Databricks connector — Discovery and extract init on register [in-process]
   - → `wkSnowflake` Snowflake connector — Discovery and extract init on register [in-process]
   - → `apiJiraConnector` Jira connector — SLA poll and consistency check [in-process]
   - → `apiSessionPipeline` Session pipeline — Runs session processors on the scheduler's call [in-process]
   - → `wkKnowledgePackaging` Knowledge packaging and digests — Regenerates knowledge digests on the scheduler's call [in-process]
   - → `apiLlmObservability` LLM observability and cost — Prices token usage [in-process]
-  - → `analytics` Analytics plane — Rebuilds in-process when this process also holds the worker role [DuckDB]
+  - → `analytics` Analytics plane — Master-view rebuild after a remote Keboola registration in every role; other rebuilds only with the worker role [DuckDB]
   - → `stateDisk` Instance data disk — Server-config overlay and upgrade-freeze marker [File]
   - → `appsRunner` apps-runner — Support bundle probes the sidecar [HTTP]
   - → `appState` App state — Registry, policies, jobs, usage and audit [SQL]
@@ -1318,7 +1319,7 @@ The /api/admin core (server-config overlay, table registry and access-policy aut
   - → `apiStore` Store guardrails — Store moderation re-runs, blocked-bundle purge and stuck-review reaping [in-process]
   - → `wkSessionCollector` Session collector — Runs the session collector on the scheduler's call [in-process]
   - → `wkMemoryCapture` Corporate memory capture — Refreshes the corporate-memory catalog on the scheduler's call [in-process]
-  - → `wkOrchestrator` SyncOrchestrator — Rebuilds the registry on a single-process instance [in-process]
+  - → `wkOrchestrator` SyncOrchestrator — Rebuilds the master views in the request after a remote Keboola row is registered, in every role; after a BigQuery materialization only when this process holds the worker role [in-process]
 - Used by:
   - ← `scheduler` Scheduler — run-\* maintenance endpoints [HTTP + bearer]
   - ← `apiWeb` Web pages — Admin dashboard signals [in-process]
@@ -2032,7 +2033,7 @@ Pulls registered Keboola Storage tables into extracts/keboola: DuckDB extension 
   - ← `oneShotExtract` One-shot extract — Runs the extractor's standalone entry point [in-process]
   - ← `apiDuckdbSessions` DuckDB and DuckLake sessions — Per-connection attach token [in-process]
   - ← `apiManifest` Distribution and sync API — data-refresh runs the extractor in a subprocess and checks upstream change times [in-process]
-  - ← `apiInstanceAdmin` Instance admin and operations — Discovery and test-connection [in-process]
+  - ← `apiInstanceAdmin` Instance admin and operations — Discovery, test-connection and the remote extract rebuild on register [in-process]
   - ← `wkOrchestrator` SyncOrchestrator — Connection-scoped attach token on replay [in-process]
 
 ##### BigQuery connector — `wkBigQuery`
@@ -2122,11 +2123,12 @@ Scans /data/extracts, validates every source and table identifier, ATTACHes each
   - → `wkRuntime` Job runtime — Queues analytics-rebuild when the BigQuery attach URL drifts [job queue]
 - Used by:
   - ← `oneShotExtract` One-shot extract — Runs one rebuild [in-process]
+  - ← `apiAppFactory` App factory and process roles — Rebuilds master views before serving when AGNES_REBUILD_ON_BOOT is set and the process holds the worker role [in-process]
   - ← `apiManifest` Distribution and sync API — data-refresh rebuilds master views after extraction [in-process]
   - ← `apiCollectionsApi` Collections and fact graph API — Rebuilds the collection source after a purge [in-process]
   - ← `apiCollectionsIngest` Collections ingestion — Rebuilds the collection's source after a tabular ingest [in-process]
   - ← `apiDataAppTables` Data app tables write-back — Rebuilds the source after a write [in-process]
-  - ← `apiInstanceAdmin` Instance admin and operations — Rebuilds the registry on a single-process instance [in-process]
+  - ← `apiInstanceAdmin` Instance admin and operations — Rebuilds the master views in the request after a remote Keboola row is registered, in every role; after a BigQuery materialization only when this process holds the worker role [in-process]
   - ← `wkRuntime` Job runtime — analytics-rebuild, analytics-migrate, jira-refresh, ducklake-maintenance [in-process]
 
 ##### Extract contract and remote-attach gate — `wkExtractContract`
@@ -2707,7 +2709,7 @@ legacy: a file rebuilt and swapped in atomically; ducklake: catalog in Postgres 
   - ← `apiCatalog` Catalog and table metadata API — Sample and schema over local views [DuckDB]
   - ← `apiCollectionsApi` Collections and fact graph API — Purges and rebuilds derived tables when the process holds the worker role [DuckDB]
   - ← `apiMcp` MCP server — Constrained SELECT for /api/mcp/query-table [DuckDB]
-  - ← `apiInstanceAdmin` Instance admin and operations — Rebuilds in-process when this process also holds the worker role [DuckDB]
+  - ← `apiInstanceAdmin` Instance admin and operations — Master-view rebuild after a remote Keboola registration in every role; other rebuilds only with the worker role [DuckDB]
   - ← `wkOrchestrator` SyncOrchestrator — Rebuilds master views, or copy-ingests into DuckLake [DuckDB / DuckLake]
 
 ### Instance data disk — `stateDisk`

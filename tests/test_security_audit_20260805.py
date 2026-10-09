@@ -511,8 +511,20 @@ _NON_SQL_QUOTED_FAMILIES: list[tuple[str, str]] = [
         "ingest image-loss disclosure text (src/ingest/convert.py's _disclose_image_placeholders) — a markdown section heading quoted for a human-readable message, never a SQL identifier",
     ),
     (
-        r"scripts/c4\.py:\d+:",
-        "C4 model tool: quotes delimit Mermaid node and edge labels and DSL values in its own messages; it builds no SQL",
+        r'^scripts/c4\.py:\d+:.*[\[(]"\{(?:label|mermaid_text\([^)]*\))\}"[\])]',
+        "C4 model tool: a Mermaid node or subgraph label, already escaped by mermaid_text, not a SQL identifier",
+    ),
+    (
+        r'^scripts/c4\.py:\d+:.*-->\|"\{label\}"\|',
+        "C4 model tool: a Mermaid edge label, already escaped by mermaid_text, not a SQL identifier",
+    ),
+    (
+        r'^scripts/c4\.py:\d+:.*"\{markdown_text\([^)]*\)\}"',
+        "C4 model tool: a model value quoted in the Markdown architecture delta, not a SQL identifier",
+    ),
+    (
+        r'^scripts/c4\.py:\d+:.*"\{relationship\.label\}" \(first at ',
+        "C4 model tool: a relationship label quoted in its duplicate-relationship lint message, not a SQL identifier",
     ),
 ]
 
