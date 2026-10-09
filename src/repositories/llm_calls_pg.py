@@ -308,6 +308,15 @@ class LlmCallsPgRepository:
             ).scalar()
         return float(value or 0)
 
+    def cost_usd_since(self, *, workload: str, purposes: Sequence[str], since: datetime) -> float:
+        stmt = sa.text(
+            "SELECT COALESCE(SUM(cost_usd), 0) FROM llm_calls "
+            "WHERE workload = :workload AND purpose = ANY(:purposes) AND created_at >= :since"
+        )
+        with self._engine.connect() as conn:
+            value = conn.execute(stmt, {"workload": workload, "purposes": list(purposes), "since": since}).scalar()
+        return float(value or 0)
+
     # ------------------------------------------------ conversation export
 
     def totals_for_sessions(self, session_ids: Sequence[str]) -> dict[str, dict[str, Any]]:

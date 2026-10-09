@@ -286,7 +286,7 @@ def test_an_admins_agent_credential_is_refused(api, scope):
     assert {r.json()["detail"] for r in responses} == {_PERSON_CREDENTIAL_REQUIRED}
     from src.repositories import improvement_proposals_repo, memory_items_repo
 
-    assert improvement_proposals_repo().get(proposal["id"])["status"] == "unverified"
+    assert improvement_proposals_repo().get(proposal["id"])["status"] == "drafted"
     assert memory_items_repo().get(item_id)["status"] == "active"
 
 
@@ -398,7 +398,7 @@ def test_a_partial_curator_reads_but_cannot_decide_a_multi_domain_proposal_or_it
     assert decided.status_code == 403
     retired = c.post(f"/api/memory/items/{item_id}/retire", json={}, headers=api["curator"])
     assert retired.status_code == 403
-    assert improvement_proposals_repo().get(proposal["id"])["status"] == "unverified"
+    assert improvement_proposals_repo().get(proposal["id"])["status"] == "drafted"
     assert memory_items_repo().get(item_id)["status"] == "active"
 
 
@@ -467,7 +467,7 @@ def test_an_unknown_or_oversized_field_is_rejected(api, body):
     proposal = api["propose"]()
     response = api["client"].patch(f"/api/memory/proposals/{proposal['id']}", json=body, headers=api["admin"])
     assert response.status_code == 422, response.text
-    assert improvement_proposals_repo().get(proposal["id"])["status"] == "unverified"
+    assert improvement_proposals_repo().get(proposal["id"])["status"] == "drafted"
 
 
 def _decide_as_curator(api, proposal_id, decision="approve"):
@@ -491,7 +491,7 @@ def test_a_curator_cannot_update_an_item_in_a_domain_they_do_not_curate(api):
     assert refused.status_code == 403, refused.text
     assert refused.json()["detail"]["error"] == "not_a_curator"
     assert _state(other) == before
-    assert improvement_proposals_repo().get(proposal["id"])["status"] == "unverified"
+    assert improvement_proposals_repo().get(proposal["id"])["status"] == "drafted"
 
 
 def test_a_curator_cannot_retire_an_item_in_a_domain_they_do_not_curate_through_a_proposal(api):
@@ -504,7 +504,7 @@ def test_a_curator_cannot_retire_an_item_in_a_domain_they_do_not_curate_through_
     assert refused.status_code == 403, refused.text
     assert refused.json()["detail"]["error"] == "not_a_curator"
     assert _state(other) == before
-    assert improvement_proposals_repo().get(proposal["id"])["status"] == "unverified"
+    assert improvement_proposals_repo().get(proposal["id"])["status"] == "drafted"
 
 
 def test_a_curator_cannot_resolve_a_conflict_that_retires_an_item_they_do_not_curate(api):
@@ -518,7 +518,7 @@ def test_a_curator_cannot_resolve_a_conflict_that_retires_an_item_they_do_not_cu
     assert refused.status_code == 403, refused.text
     assert refused.json()["detail"]["error"] == "not_a_curator"
     assert (_state(mine), _state(other)) == before
-    assert improvement_proposals_repo().get(proposal["id"])["status"] == "unverified"
+    assert improvement_proposals_repo().get(proposal["id"])["status"] == "drafted"
 
 
 def test_a_curator_updates_and_resolves_conflicts_inside_their_domain(api):

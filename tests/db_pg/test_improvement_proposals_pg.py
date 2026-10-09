@@ -51,7 +51,7 @@ def test_support_counts_distinct_users_not_conversations(repo):
         created_by="improvement-agent",
         evidence=[_signal("u1", "c1"), _signal("u1", "c2")],
     )
-    assert proposal["status"] == "unverified"
+    assert proposal["status"] == "drafted"
     assert proposal["support_distinct_users"] == 1
     added = repo.add_evidence(proposal["id"], [_signal("u2", "c3"), _signal("u1", "c1")])
     assert added == 1
@@ -72,7 +72,7 @@ def test_listing_by_domain_hides_unassigned_unless_asked(repo):
     ids = lambda rows: {r["id"] for r in rows}
     assert ids(repo.list()) == {finance["id"], data["id"], unassigned["id"]}
     assert ids(repo.list(domain_ids=["md_finance"], include_unassigned=False)) == {finance["id"]}
-    assert ids(repo.list(status="unverified", domain_ids=["md_data"], include_unassigned=True)) == {
+    assert ids(repo.list(status="drafted", domain_ids=["md_data"], include_unassigned=True)) == {
         data["id"],
         unassigned["id"],
     }

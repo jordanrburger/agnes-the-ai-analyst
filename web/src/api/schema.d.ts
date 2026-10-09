@@ -86776,7 +86776,7 @@ export interface operations {
     list_memory_proposals_api_memory_proposals_get: {
         parameters: {
             query?: {
-                status?: ("unverified" | "verified" | "rejected" | "applied") | null;
+                status?: ("drafted" | "evaluating" | "unverified" | "verified" | "rejected" | "applied") | null;
                 limit?: number;
             };
             header?: {

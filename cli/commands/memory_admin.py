@@ -571,7 +571,7 @@ def _echo_json(payload) -> None:
 
 @proposals_app.command("list")
 def proposals_list(
-    status: Optional[str] = typer.Option(None, "--status", help="unverified, verified, rejected or applied"),
+    status: Optional[str] = typer.Option(None, "--status", help="drafted, evaluating, unverified, verified, rejected or applied"),
     limit: int = typer.Option(50, "--limit", min=1, max=200),
     as_json: bool = typer.Option(False, "--json"),
 ):

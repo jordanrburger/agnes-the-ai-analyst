@@ -16,11 +16,15 @@ from src.models.improvement_proposals import ImprovementProposal, ImprovementPro
 TARGET_KIND_MEMORY = "memory"
 PROPOSAL_ACTIONS = ("create", "update", "retire", "resolve_conflict")
 EVIDENCE_KINDS = ("signal", "legacy_item", "reviewer")
+STATUS_DRAFTED = "drafted"
+STATUS_EVALUATING = "evaluating"
 STATUS_UNVERIFIED = "unverified"
 STATUS_VERIFIED = "verified"
 STATUS_REJECTED = "rejected"
 STATUS_APPLIED = "applied"
-OPEN_STATUSES = (STATUS_UNVERIFIED, STATUS_VERIFIED)
+OPEN_STATUSES = (STATUS_DRAFTED, STATUS_EVALUATING, STATUS_UNVERIFIED, STATUS_VERIFIED)
+EVALUATION_VERDICTS = frozenset({STATUS_VERIFIED, STATUS_UNVERIFIED})
+CHECKED_TARGET_KINDS = frozenset({TARGET_KIND_MEMORY})
 _EVIDENCE_FIELDS = (
     "source",
     "thread_id",
@@ -31,6 +35,10 @@ _EVIDENCE_FIELDS = (
     "conversation_end",
     "legacy_item_id",
 )
+
+
+def initial_status(target_kind: str) -> str:
+    return STATUS_DRAFTED if target_kind in CHECKED_TARGET_KINDS else STATUS_UNVERIFIED
 
 
 def _proposal_id() -> str:
@@ -128,7 +136,7 @@ class ImprovementProposalsPgRepository:
                     id=proposal_id,
                     action=action,
                     target_id=target_id,
-                    status=STATUS_UNVERIFIED,
+                    status=initial_status(TARGET_KIND_MEMORY),
                     subject=subject,
                     payload=payload,
                     directive_findings=directive_findings or [],
@@ -255,3 +263,49 @@ class ImprovementProposalsPgRepository:
                 updated_at=sa.func.now(),
             )
         )
+
+    def claim_for_evaluation(self, *, limit: int) -> list[dict]:
+        proposals = self._proposals
+        with self._engine.begin() as conn:
+            ids = [
+                row[0]
+                for row in conn.execute(
+                    sa.select(proposals.c.id)
+                    .where(proposals.c.target_kind.in_(CHECKED_TARGET_KINDS), proposals.c.status == STATUS_DRAFTED)
+                    .order_by(proposals.c.created_at, proposals.c.id)
+                    .limit(limit)
+                    .with_for_update(skip_locked=True)
+                )
+            ]
+            if not ids:
+                return []
+            conn.execute(
+                sa.update(proposals)
+                .where(proposals.c.id.in_(ids))
+                .values(status=STATUS_EVALUATING, updated_at=sa.func.now())
+            )
+            return [self._get(conn, proposal_id) for proposal_id in ids]
+
+    def finish_evaluation(self, proposal_id: str, *, status: str, conn: Connection | None = None) -> bool:
+        if status not in EVALUATION_VERDICTS:
+            raise ValueError(f"not_an_evaluation_verdict:{status}")
+        with self._conn(conn) as c:
+            result = c.execute(
+                sa.update(self._proposals)
+                .where(self._proposals.c.id == proposal_id, self._proposals.c.status == STATUS_EVALUATING)
+                .values(status=status, updated_at=sa.func.now())
+            )
+            return result.rowcount == 1
+
+    def requeue_for_evaluation(self, proposal_id: str) -> bool:
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                sa.update(self._proposals)
+                .where(
+                    self._proposals.c.id == proposal_id,
+                    self._proposals.c.target_kind.in_(CHECKED_TARGET_KINDS),
+                    self._proposals.c.status.in_((STATUS_EVALUATING, STATUS_UNVERIFIED, STATUS_VERIFIED)),
+                )
+                .values(status=STATUS_DRAFTED, updated_at=sa.func.now())
+            )
+            return result.rowcount == 1

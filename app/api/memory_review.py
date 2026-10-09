@@ -17,7 +17,7 @@ from src.repositories import improvement_proposals_repo, memory_items_repo
 
 router = APIRouter(prefix="/api/memory", tags=["memory"])
 
-ProposalStatus = Literal["unverified", "verified", "rejected", "applied"]
+ProposalStatus = Literal["drafted", "evaluating", "unverified", "verified", "rejected", "applied"]
 ItemStatus = Literal["active", "retired"]
 
 

@@ -1,0 +1,480 @@
+from __future__ import annotations
+
+import secrets
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
+from datetime import datetime
+from typing import Any
+
+import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.engine import Connection, Engine
+
+from src.corporate_memory.candidates import candidate_item_id
+from src.models.memory_checks import MemoryCheck, MemoryCheckAttempt, MemoryCheckEvaluation, MemoryCheckRun
+
+CHECK_ACTIVE = "active"
+CHECK_SUPERSEDED = "superseded"
+CHECK_RETIRED = "retired"
+EVALUATION_RUNNING = "running"
+EVALUATION_CLOSING_STATUSES = frozenset({"verified", "unverified", "abandoned"})
+ATTEMPT_RUNNING = "running"
+ATTEMPT_ERROR = "error"
+ATTEMPT_FINISHED_STATUSES = frozenset({"passed", "failed", "error"})
+LEASE_LOST = {"reason": "lease_lost"}
+
+
+def _new_id(prefix: str) -> str:
+    return f"{prefix}_{secrets.token_hex(8)}"
+
+
+def _row(row: Any) -> dict:
+    return dict(row._mapping)
+
+
+def _lease_is_free(evaluations: Any) -> sa.ColumnElement:
+    return sa.or_(evaluations.c.lease_expires_at.is_(None), evaluations.c.lease_expires_at < sa.func.now())
+
+
+def _lease_expiry(seconds: int) -> sa.ColumnElement:
+    return sa.func.now() + sa.func.make_interval(0, 0, 0, 0, 0, 0, sa.cast(seconds, sa.Float))
+
+
+class MemoryChecksPgRepository:
+    def __init__(self, engine: Engine) -> None:
+        self._engine = engine
+        self._checks = MemoryCheck.__table__
+        self._evaluations = MemoryCheckEvaluation.__table__
+        self._runs = MemoryCheckRun.__table__
+        self._attempts = MemoryCheckAttempt.__table__
+
+    @contextmanager
+    def _conn(self, conn: Connection | None) -> Iterator[Connection]:
+        if conn is not None:
+            yield conn
+            return
+        with self._engine.begin() as own:
+            yield own
+
+    def create_check(
+        self,
+        *,
+        question: str,
+        expectations: dict,
+        runs_per_check: int,
+        created_by: str,
+        proposal_id: str | None = None,
+        item_id: str | None = None,
+        title: str = "",
+        origin: str = "from_proposal",
+        conn: Connection | None = None,
+    ) -> dict:
+        check_id = _new_id("mchk")
+        with self._conn(conn) as c:
+            c.execute(
+                sa.insert(self._checks).values(
+                    id=check_id,
+                    title=title,
+                    question=question,
+                    expectations=expectations,
+                    origin=origin,
+                    proposal_id=proposal_id,
+                    item_id=item_id,
+                    status=CHECK_ACTIVE,
+                    runs_per_check=runs_per_check,
+                    created_by=created_by,
+                )
+            )
+            return _row(c.execute(sa.select(self._checks).where(self._checks.c.id == check_id)).one())
+
+    def get_check(self, check_id: str) -> dict | None:
+        with self._engine.connect() as conn:
+            row = conn.execute(sa.select(self._checks).where(self._checks.c.id == check_id)).first()
+        return _row(row) if row is not None else None
+
+    def list_checks(
+        self,
+        *,
+        proposal_id: str | None = None,
+        item_id: str | None = None,
+        status: str | None = CHECK_ACTIVE,
+        limit: int = 50,
+    ) -> list[dict]:
+        checks = self._checks
+        stmt = sa.select(checks).order_by(checks.c.created_at, checks.c.id).limit(limit)
+        if proposal_id is not None:
+            stmt = stmt.where(checks.c.proposal_id == proposal_id)
+        if item_id is not None:
+            stmt = stmt.where(checks.c.item_id == item_id)
+        if status is not None:
+            stmt = stmt.where(checks.c.status == status)
+        with self._engine.connect() as conn:
+            return [_row(r) for r in conn.execute(stmt)]
+
+    def active_checks_for_items(self, item_ids: Sequence[str], *, limit: int) -> list[dict]:
+        wanted = list(dict.fromkeys(item_ids))
+        if not wanted:
+            return []
+        checks = self._checks
+        ranked = (
+            sa.select(
+                checks,
+                sa.func.row_number()
+                .over(partition_by=checks.c.item_id, order_by=(checks.c.created_at.desc(), checks.c.id))
+                .label("_rank"),
+            )
+            .where(checks.c.item_id.in_(wanted), checks.c.status == CHECK_ACTIVE)
+            .subquery()
+        )
+        stmt = (
+            sa.select(*[c for c in ranked.c if c.name != "_rank"])
+            .where(ranked.c._rank <= limit)
+            .order_by(ranked.c.item_id, ranked.c.created_at.desc(), ranked.c.id)
+        )
+        with self._engine.connect() as conn:
+            return [_row(r) for r in conn.execute(stmt)]
+
+    def adopt_for_item(self, *, proposal_id: str, item_id: str, supersede_existing: bool, conn: Connection) -> int:
+        checks = self._checks
+        if supersede_existing:
+            conn.execute(
+                sa.update(checks)
+                .where(checks.c.item_id == item_id, checks.c.status == CHECK_ACTIVE)
+                .values(status=CHECK_SUPERSEDED, updated_at=sa.func.now())
+            )
+        rows = conn.execute(
+            sa.select(checks.c.id, checks.c.expectations)
+            .where(checks.c.proposal_id == proposal_id, checks.c.status == CHECK_ACTIVE)
+            .order_by(checks.c.created_at, checks.c.id)
+            .with_for_update()
+        ).all()
+        placeholder = {"memory_item": candidate_item_id(proposal_id)}
+        for check_id, expectations in rows:
+            adopted = dict(expectations or {})
+            if adopted.get("expected_source") == placeholder:
+                adopted["expected_source"] = {"memory_item": item_id}
+            conn.execute(
+                sa.update(checks)
+                .where(checks.c.id == check_id)
+                .values(item_id=item_id, expectations=adopted, updated_at=sa.func.now())
+            )
+        return len(rows)
+
+    def retire_checks(
+        self, *, proposal_id: str | None = None, item_id: str | None = None, conn: Connection | None = None
+    ) -> int:
+        if proposal_id is None and item_id is None:
+            raise ValueError("retire_checks_needs_a_scope")
+        checks = self._checks
+        stmt = (
+            sa.update(checks)
+            .where(checks.c.status == CHECK_ACTIVE)
+            .values(status=CHECK_RETIRED, updated_at=sa.func.now())
+        )
+        if proposal_id is not None:
+            stmt = stmt.where(checks.c.proposal_id == proposal_id)
+        if item_id is not None:
+            stmt = stmt.where(checks.c.item_id == item_id)
+        with self._conn(conn) as c:
+            return c.execute(stmt).rowcount
+
+    def open_evaluation(
+        self,
+        *,
+        proposal_id: str,
+        trigger: str,
+        runs_per_arm: int,
+        margin: float,
+        leased_by: str,
+        lease_seconds: int,
+        attempt_count: int = 1,
+    ) -> dict:
+        evaluation_id = _new_id("meval")
+        evaluations = self._evaluations
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.insert(evaluations).values(
+                    id=evaluation_id,
+                    proposal_id=proposal_id,
+                    trigger=trigger,
+                    status=EVALUATION_RUNNING,
+                    runs_per_arm=runs_per_arm,
+                    margin=margin,
+                    attempt_count=attempt_count,
+                    leased_by=leased_by,
+                    lease_expires_at=_lease_expiry(lease_seconds),
+                )
+            )
+            return _row(conn.execute(sa.select(evaluations).where(evaluations.c.id == evaluation_id)).one())
+
+    def lease_evaluation(self, evaluation_id: str, *, owner: str, seconds: int) -> bool:
+        evaluations = self._evaluations
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                sa.update(evaluations)
+                .where(
+                    evaluations.c.id == evaluation_id,
+                    evaluations.c.status == EVALUATION_RUNNING,
+                    sa.or_(evaluations.c.leased_by == owner, _lease_is_free(evaluations)),
+                )
+                .values(leased_by=owner, lease_expires_at=_lease_expiry(seconds))
+            )
+            return result.rowcount == 1
+
+    def release_evaluation(self, evaluation_id: str, *, owner: str) -> None:
+        evaluations = self._evaluations
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.update(evaluations)
+                .where(evaluations.c.id == evaluation_id, evaluations.c.leased_by == owner)
+                .values(leased_by=None, lease_expires_at=None)
+            )
+
+    def abandon_running_attempts(self, evaluation_id: str) -> int:
+        attempts = self._attempts
+        with self._engine.begin() as conn:
+            return conn.execute(
+                sa.update(attempts)
+                .where(attempts.c.evaluation_id == evaluation_id, attempts.c.status == ATTEMPT_RUNNING)
+                .values(status=ATTEMPT_ERROR, detail=LEASE_LOST, finished_at=sa.func.now())
+            ).rowcount
+
+    def running_evaluation(self, proposal_id: str) -> dict | None:
+        evaluations = self._evaluations
+        with self._engine.connect() as conn:
+            row = conn.execute(
+                sa.select(evaluations).where(
+                    evaluations.c.proposal_id == proposal_id, evaluations.c.status == EVALUATION_RUNNING
+                )
+            ).first()
+        return _row(row) if row is not None else None
+
+    def leasable_evaluations(self, *, limit: int) -> list[dict]:
+        evaluations = self._evaluations
+        stmt = (
+            sa.select(evaluations)
+            .where(evaluations.c.status == EVALUATION_RUNNING, _lease_is_free(evaluations))
+            .order_by(evaluations.c.started_at, evaluations.c.id)
+            .limit(limit)
+        )
+        with self._engine.connect() as conn:
+            return [_row(r) for r in conn.execute(stmt)]
+
+    def set_regression_checks(self, evaluation_id: str, check_ids: Sequence[str]) -> None:
+        evaluations = self._evaluations
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.update(evaluations)
+                .where(evaluations.c.id == evaluation_id)
+                .values(regression_check_ids=list(check_ids))
+            )
+
+    def close_evaluation(
+        self,
+        evaluation_id: str,
+        *,
+        status: str,
+        reason: str,
+        baseline_rate: float | None,
+        candidate_rate: float | None,
+        cost_usd: float,
+        conn: Connection | None = None,
+    ) -> bool:
+        if status not in EVALUATION_CLOSING_STATUSES:
+            raise ValueError(f"not_an_evaluation_status:{status}")
+        evaluations = self._evaluations
+        with self._conn(conn) as c:
+            result = c.execute(
+                sa.update(evaluations)
+                .where(evaluations.c.id == evaluation_id, evaluations.c.status == EVALUATION_RUNNING)
+                .values(
+                    status=status,
+                    reason=reason,
+                    baseline_rate=baseline_rate,
+                    candidate_rate=candidate_rate,
+                    cost_usd=cost_usd,
+                    leased_by=None,
+                    lease_expires_at=None,
+                    finished_at=sa.func.now(),
+                )
+            )
+            return result.rowcount == 1
+
+    def stale_evaluations(self, *, started_before: datetime) -> list[dict]:
+        evaluations = self._evaluations
+        stmt = (
+            sa.select(evaluations)
+            .where(
+                evaluations.c.status == EVALUATION_RUNNING,
+                evaluations.c.started_at < started_before,
+                _lease_is_free(evaluations),
+            )
+            .order_by(evaluations.c.started_at, evaluations.c.id)
+        )
+        with self._engine.connect() as conn:
+            return [_row(r) for r in conn.execute(stmt)]
+
+    def latest_evaluation(self, proposal_id: str) -> dict | None:
+        evaluations = self._evaluations
+        with self._engine.connect() as conn:
+            row = conn.execute(
+                sa.select(evaluations)
+                .where(evaluations.c.proposal_id == proposal_id)
+                .order_by(evaluations.c.started_at.desc(), evaluations.c.id.desc())
+                .limit(1)
+            ).first()
+        return _row(row) if row is not None else None
+
+    def evaluation_count(self, proposal_id: str) -> int:
+        evaluations = self._evaluations
+        with self._engine.connect() as conn:
+            return int(
+                conn.execute(
+                    sa.select(sa.func.count()).select_from(evaluations).where(evaluations.c.proposal_id == proposal_id)
+                ).scalar()
+                or 0
+            )
+
+    def ensure_run(self, *, evaluation_id: str, check_id: str, arm: str, role: str, overlay: list[str] | None) -> dict:
+        runs = self._runs
+        with self._engine.begin() as conn:
+            conn.execute(
+                pg_insert(runs)
+                .values(
+                    id=_new_id("mrun"),
+                    evaluation_id=evaluation_id,
+                    check_id=check_id,
+                    arm=arm,
+                    role=role,
+                    overlay=overlay,
+                )
+                .on_conflict_do_nothing(constraint="uq_memory_check_runs_eval_check_arm")
+            )
+            return _row(
+                conn.execute(
+                    sa.select(runs).where(
+                        runs.c.evaluation_id == evaluation_id, runs.c.check_id == check_id, runs.c.arm == arm
+                    )
+                ).one()
+            )
+
+    def runs_for_evaluation(self, evaluation_id: str) -> list[dict]:
+        runs = self._runs
+        with self._engine.connect() as conn:
+            return [
+                _row(r)
+                for r in conn.execute(
+                    sa.select(runs)
+                    .where(runs.c.evaluation_id == evaluation_id)
+                    .order_by(runs.c.created_at, runs.c.arm, runs.c.id)
+                )
+            ]
+
+    def close_run(
+        self,
+        run_id: str,
+        *,
+        verdict: str,
+        passes: int,
+        attempts: int,
+        detail: dict,
+        retrieval_set: list,
+        attempts_detail: list,
+        knowledge_fingerprint: str | None,
+        cost_usd: float,
+    ) -> None:
+        runs = self._runs
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.update(runs)
+                .where(runs.c.id == run_id)
+                .values(
+                    verdict=verdict,
+                    passes=passes,
+                    attempts=attempts,
+                    detail=detail,
+                    retrieval_set=retrieval_set,
+                    attempts_detail=attempts_detail,
+                    knowledge_fingerprint=knowledge_fingerprint,
+                    cost_usd=cost_usd,
+                    closed_at=sa.func.now(),
+                )
+            )
+
+    def add_attempt(
+        self,
+        *,
+        session_id: str,
+        run_id: str,
+        evaluation_id: str,
+        check_id: str,
+        arm: str,
+        ordinal: int,
+        proposal_ids: Sequence[str],
+    ) -> dict:
+        attempts = self._attempts
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.insert(attempts).values(
+                    session_id=session_id,
+                    run_id=run_id,
+                    evaluation_id=evaluation_id,
+                    check_id=check_id,
+                    arm=arm,
+                    ordinal=ordinal,
+                    proposal_ids=list(proposal_ids),
+                    status=ATTEMPT_RUNNING,
+                )
+            )
+            return _row(conn.execute(sa.select(attempts).where(attempts.c.session_id == session_id)).one())
+
+    def attempt_for_session(self, session_id: str) -> dict | None:
+        attempts = self._attempts
+        with self._engine.connect() as conn:
+            row = conn.execute(sa.select(attempts).where(attempts.c.session_id == session_id)).first()
+        return _row(row) if row is not None else None
+
+    def mark_materialised(
+        self,
+        session_id: str,
+        *,
+        rules_fingerprint: str,
+        overlay_fingerprint: str | None,
+        delivered_ids: Sequence[str],
+    ) -> None:
+        attempts = self._attempts
+        with self._engine.begin() as conn:
+            current = conn.execute(
+                sa.select(attempts.c.detail).where(attempts.c.session_id == session_id).with_for_update()
+            ).scalar()
+            if current is None:
+                return
+            detail = {**current, "delivered_ids": list(delivered_ids)}
+            conn.execute(
+                sa.update(attempts)
+                .where(attempts.c.session_id == session_id)
+                .values(rules_fingerprint=rules_fingerprint, overlay_fingerprint=overlay_fingerprint, detail=detail)
+            )
+
+    def finish_attempt(self, session_id: str, *, status: str, detail: dict, cost_usd: float) -> None:
+        if status not in ATTEMPT_FINISHED_STATUSES:
+            raise ValueError(f"not_an_attempt_status:{status}")
+        attempts = self._attempts
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.update(attempts)
+                .where(attempts.c.session_id == session_id)
+                .values(status=status, detail=detail, cost_usd=cost_usd, finished_at=sa.func.now())
+            )
+
+    def attempts_for_run(self, run_id: str) -> list[dict]:
+        attempts = self._attempts
+        with self._engine.connect() as conn:
+            return [
+                _row(r)
+                for r in conn.execute(
+                    sa.select(attempts)
+                    .where(attempts.c.run_id == run_id)
+                    .order_by(attempts.c.ordinal, attempts.c.created_at, attempts.c.session_id)
+                )
+            ]

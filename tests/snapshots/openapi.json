@@ -111588,6 +111588,8 @@
               "anyOf": [
                 {
                   "enum": [
+                    "drafted",
+                    "evaluating",
                     "unverified",
                     "verified",
                     "rejected",
