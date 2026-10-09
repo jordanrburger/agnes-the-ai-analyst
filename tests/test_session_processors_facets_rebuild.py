@@ -37,7 +37,6 @@ def cfg(monkeypatch):
     monkeypatch.setattr(sp, "build_facets_processor", build)
     monkeypatch.setitem(sp._CONFIG_DEPENDENT_BUILDERS, "facets", build)
     monkeypatch.setattr(sp, "facets_config_fingerprint", fingerprint)
-    monkeypatch.setattr(sp, "build_verification_processor", lambda: (_ for _ in ()).throw(RuntimeError("no llm")))
     sp._build_registry.cache_clear()
     sp._built_for.clear()
     yield state

@@ -25,6 +25,32 @@ def _auth(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}
 
 
+def _seed_system_agent() -> dict:
+    from app.auth.system_users import ensure_memory_curator_user
+    from src.repositories import agents_repo
+
+    owner = ensure_memory_curator_user()
+    existing = agents_repo().get_by_slug(owner["id"], "memory-curator")
+    if existing is not None:
+        return existing
+    agent_id = str(uuid.uuid4())
+    agents_repo().create(
+        id=agent_id,
+        owner_user_id=owner["id"],
+        name="Memory Curator",
+        slug="memory-curator",
+        description="system-owned profile",
+        system_prompt="a system policy",
+        plugins_mode="selected",
+        connections_mode="selected",
+        tables_mode="selected",
+        memory_mode="selected",
+        memory_write_mode="off",
+        status="ready",
+    )
+    return agents_repo().get_by_id(agent_id)
+
+
 def _grant_table(user_id: str, table_id: str) -> None:
     """Direct `resource_grants(resource_type='table', ...)` row for
     `user_id` — the write-gate (C2.1) requires a non-admin writer to
@@ -779,9 +805,7 @@ def test_non_admin_cannot_edit_the_seeded_memory_curator_profile(mgmt_env):
     """Ownership rules alone already guarantee this — a non-owner, non-admin
     caller 404s on any {id} route, system-owned or not. No new gate needed
     to prove it; this just pins the property for this specific profile."""
-    from app.services.memory_curator_profile import ensure_memory_curator_agent_profile
-
-    agent = ensure_memory_curator_agent_profile()
+    agent = _seed_system_agent()
     r = mgmt_env["client"].put(
         f"/api/v1/agents/{agent['id']}",
         json={"instructions": "up to no good"},
@@ -794,9 +818,7 @@ def test_admin_can_edit_the_seeded_memory_curator_profile(mgmt_env):
     """The narrow carve-out in `_load_agent`: an admin CAN mutate this one
     system-owned profile, unlike any regular user's agent (see
     test_admin_cannot_mutate_foreign_agent)."""
-    from app.services.memory_curator_profile import ensure_memory_curator_agent_profile
-
-    agent = ensure_memory_curator_agent_profile()
+    agent = _seed_system_agent()
     r = mgmt_env["client"].put(
         f"/api/v1/agents/{agent['id']}",
         json={"instructions": "a retuned detection policy"},
@@ -805,15 +827,9 @@ def test_admin_can_edit_the_seeded_memory_curator_profile(mgmt_env):
     assert r.status_code == 200
     assert r.json()["instructions"] == "a retuned detection policy"
 
-    from app.services.memory_curator_profile import get_memory_curator_policy_text
-
-    assert get_memory_curator_policy_text() == "a retuned detection policy"
-
 
 def test_admin_can_get_the_seeded_memory_curator_profile(mgmt_env):
-    from app.services.memory_curator_profile import ensure_memory_curator_agent_profile
-
-    agent = ensure_memory_curator_agent_profile()
+    agent = _seed_system_agent()
     r = mgmt_env["client"].get(
         f"/api/v1/agents/{agent['id']}",
         headers=_auth(mgmt_env["admin"]["token"]),
@@ -829,9 +845,7 @@ def test_admin_sees_the_memory_curator_carve_out_reflected_in_the_card(mgmt_env)
     admin can in fact use. Pinned against the SAME agent id
     `test_admin_can_edit_the_seeded_memory_curator_profile` mutates, so a
     future change to the carve-out has to keep both in sync."""
-    from app.services.memory_curator_profile import ensure_memory_curator_agent_profile
-
-    agent = ensure_memory_curator_agent_profile()
+    agent = _seed_system_agent()
     r = mgmt_env["client"].get(
         f"/api/v1/agents/{agent['id']}",
         headers=_auth(mgmt_env["admin"]["token"]),
@@ -849,9 +863,7 @@ def test_non_admin_sees_no_card_at_all_for_the_seeded_memory_curator_profile(mgm
     """The carve-out is admin-only: a regular, non-owning caller still 404s
     on the whole row (existence never leaked), matching
     `test_non_admin_cannot_edit_the_seeded_memory_curator_profile`'s PUT."""
-    from app.services.memory_curator_profile import ensure_memory_curator_agent_profile
-
-    agent = ensure_memory_curator_agent_profile()
+    agent = _seed_system_agent()
     r = mgmt_env["client"].get(
         f"/api/v1/agents/{agent['id']}",
         headers=_auth(mgmt_env["owner"]["token"]),

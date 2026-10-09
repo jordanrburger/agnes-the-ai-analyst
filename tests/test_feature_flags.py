@@ -164,6 +164,7 @@ class TestServerConfigFeatureFlagsInventory:
             "chat_data_overview",
             "chat_durable_turns",
             "chat_user_memory",
+            "chat_pdf_conversion",
             "onboarding",
             "chat_stream_block_sealing",
             "web_journey_metrics",

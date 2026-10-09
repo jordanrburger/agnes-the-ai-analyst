@@ -839,3 +839,38 @@ def test_download_matching_agent_pat_succeeds(env, monkeypatch):
     )
     assert r.status_code == 200
     assert r.content == b"data"
+
+
+def _download(env, monkeypatch, *, filename, content_type, body=b"x"):
+    from app.api import agent_sessions
+
+    session_id = _create_session(env, monkeypatch)
+    store = FakeObjectStore()
+    key = f"agent-artifacts/{session_id}/stored"
+    store.put_bytes(key, body, "deadbeef")
+    monkeypatch.setattr(agent_sessions, "object_store", lambda: store)
+    artifact_id = _seed_artifact(
+        session_id, env["agent_id"], filename=filename, object_key=key, content_type=content_type
+    )
+    return env["client"].get(
+        f"/api/v1/sessions/{session_id}/artifacts/{artifact_id}",
+        headers=_auth(env["owner_token"]),
+    )
+
+
+def test_download_artifact_with_a_non_latin1_filename_keeps_the_real_name(env, monkeypatch):
+    r = _download(env, monkeypatch, filename="přehled-Q3.csv", content_type="text/csv")
+
+    assert r.status_code == 200
+    disposition = r.headers["content-disposition"]
+    assert disposition == "attachment; filename*=utf-8''p%C5%99ehled-Q3.csv"
+    assert disposition.isascii()
+
+
+def test_download_artifact_never_serves_active_content_as_renderable(env, monkeypatch):
+    r = _download(env, monkeypatch, filename="page.html", content_type="text/html; charset=utf-8")
+
+    assert r.status_code == 200
+    assert r.headers["content-type"].startswith("application/octet-stream")
+    assert r.headers["x-content-type-options"] == "nosniff"
+    assert r.headers["content-disposition"].startswith("attachment")

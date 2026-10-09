@@ -1,6 +1,5 @@
 """Prompts and JSON schema for the LLM security review.
 
-Mirrors the system+user split in ``services/corporate_memory/prompts.py``.
 Kept text-only here so admin operators can read what model sees without
 spelunking through code paths.
 """

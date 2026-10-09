@@ -99,7 +99,7 @@ class TestHowItWorksConnectTab:
 
 class TestNavEntriesHiddenOnBothContextBuilders:
     """`_build_context` (e.g. /dashboard) and `_chrome_ctx` (e.g.
-    /me/memory-mining) are two separate code paths that each render the same
+    /me/connections) are two separate code paths that each render the same
     chrome partials — a fix to only one is the dual-surface bug this repo has
     hit before (Studio's #1190 nav-hidden test uses the same two pages)."""
 
@@ -119,11 +119,11 @@ class TestNavEntriesHiddenOnBothContextBuilders:
         c = seeded_app["client"]
         token = seeded_app["analyst_token"]
 
-        body = c.get("/me/memory-mining", headers=_auth(token)).text
+        body = c.get("/me/connections", headers=_auth(token)).text
         assert '"href": "/mcp-connect"' in body
 
         monkeypatch.setattr("app.web.router.get_mcp_connector_ui_enabled", lambda: False)
-        body = c.get("/me/memory-mining", headers=_auth(token)).text
+        body = c.get("/me/connections", headers=_auth(token)).text
         assert '"href": "/mcp-connect"' not in body
 
 

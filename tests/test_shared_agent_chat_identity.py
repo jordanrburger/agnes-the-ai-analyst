@@ -18,6 +18,32 @@ def _auth(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}
 
 
+def _seed_system_agent() -> dict:
+    from app.auth.system_users import ensure_memory_curator_user
+    from src.repositories import agents_repo
+
+    owner = ensure_memory_curator_user()
+    existing = agents_repo().get_by_slug(owner["id"], "memory-curator")
+    if existing is not None:
+        return existing
+    agent_id = str(uuid.uuid4())
+    agents_repo().create(
+        id=agent_id,
+        owner_user_id=owner["id"],
+        name="Memory Curator",
+        slug="memory-curator",
+        description="system-owned profile",
+        system_prompt="a system policy",
+        plugins_mode="selected",
+        connections_mode="selected",
+        tables_mode="selected",
+        memory_mode="selected",
+        memory_write_mode="off",
+        status="ready",
+    )
+    return agents_repo().get_by_id(agent_id)
+
+
 def _make_agent(client, token: str, name: str) -> dict:
     resp = client.post("/api/v1/agents", json={"name": name}, headers=_auth(token))
     assert resp.status_code == 201, resp.text
@@ -143,10 +169,8 @@ class TestSaveGate:
         assert resp.json()["detail"]["message"] == "Admins may inspect but not modify another user's agent"
 
     def test_an_admin_still_manages_the_system_agent_but_cannot_run_it(self, seeded_app):
-        from app.services.memory_curator_profile import ensure_memory_curator_agent_profile
-
         client = seeded_app["client"]
-        agent = ensure_memory_curator_agent_profile()
+        agent = _seed_system_agent()
 
         resp = client.put(
             f"/api/v1/agents/{agent['id']}", json={"role": "Curates memory"}, headers=_auth(seeded_app["admin_token"])

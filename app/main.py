@@ -752,10 +752,6 @@ from app.api.authoring_suggestions import (
     public_router as authoring_suggestions_public_router,
     admin_router as authoring_suggestions_admin_router,
 )
-from app.api.memory_mining import (
-    public_router as memory_mining_public_router,
-    admin_router as memory_mining_admin_router,
-)
 from app.api.uploads import router as admin_uploads_router
 from app.api.collections import router as collections_router  # Slice 2: file corpus upload
 from app.api.collection_folder_reindex import router as collection_folder_reindex_router
@@ -1686,17 +1682,6 @@ async def lifespan(app):
             )
         except Exception as e:
             logger.warning("Could not seed engagement-scoped memory domain: %s", e)
-
-        # Seed the memory-curator agent profile (issue #1971) — config +
-        # identity for the corporate-memory detectors' editable detection
-        # policy. Insert-if-absent (see ensure_memory_curator_agent_profile),
-        # so an admin's edited policy text is never reset on reboot.
-        try:
-            from app.services.memory_curator_profile import ensure_memory_curator_agent_profile
-
-            ensure_memory_curator_agent_profile()
-        except Exception as e:
-            logger.warning("Could not seed memory-curator agent profile: %s", e)
 
         try:
             from app.services.memory_improvement_profile import ensure_memory_improvement_agent_profile
@@ -3212,18 +3197,6 @@ def create_app() -> FastAPI:
     except Exception as e:  # a warning must never be able to stop a boot
         logger.debug(f"Could not warm retired-knob resolvers: {e}")
 
-    # Configure confidence scoring from instance config (corporate_memory.confidence section)
-    try:
-        from app.instance_config import get_corporate_memory_config
-        from services.corporate_memory.confidence import configure as configure_confidence
-
-        cm_config = get_corporate_memory_config()
-        if cm_config and "confidence" in cm_config:
-            configure_confidence(cm_config["confidence"])
-            logger.info("Corporate memory confidence config applied")
-    except Exception as e:
-        logger.warning(f"Could not configure corporate memory confidence: {e}")
-
     # Startup banner
     from src.db import SCHEMA_VERSION
 
@@ -3463,8 +3436,6 @@ def create_app() -> FastAPI:
     app.include_router(memory_domain_suggestions_admin_router)
     app.include_router(authoring_suggestions_public_router)
     app.include_router(authoring_suggestions_admin_router)
-    app.include_router(memory_mining_public_router)
-    app.include_router(memory_mining_admin_router)
     app.include_router(admin_uploads_router)
     app.include_router(collections_router)
     app.include_router(collection_folder_reindex_router)

@@ -1119,10 +1119,6 @@ ai:
 #   # "threshold" — high-confidence auto-publish, low-confidence to review queue
 #   approval_mode: "review_queue"
 #
-#   # Confidence cutoff for approval_mode="threshold" — items scoring >= this
-#   # auto-publish, below it they go to the review queue. Ignored unless
-#   # approval_mode is "threshold". Compare against corporate_memory.confidence.base
-#   # below to pick a realistic cutoff per source type.
 #   auto_publish_min_confidence: 0.80
 #
 #   # Default review period for approved/mandatory items (months).
@@ -1136,100 +1132,8 @@ ai:
 #   # item that waits for review
 #   notify_on_new_items: true
 #
-#   # --- V1 Context Engineering ---
-#
-#   sources:
-#     claude_local_md:
-#       # Live — false skips the nightly collector run entirely (no LLM
-#       # call, no catalog refresh).
-#       enabled: true
-#       # DEAD — remove if present. The collector has only ever scored
-#       # items from confidence.base.claude_local_md below; this key was
-#       # never read. Use that one.
-#     session_transcripts:
-#       # Live — read fresh on every verification-processor run (every 15
-#       # minutes): false skips session-transcript extraction entirely.
-#       enabled: true
-#       # DEAD — remove if present. Extracted items are scored from
-#       # confidence.base['user_verification.<detection_type>'] below; this
-#       # key was never read.
-#       # Live — the per-session truncation window, read fresh on every
-#       # run. Falls back to the built-in default (100) when unset or not a
-#       # positive integer.
-#       max_turns_per_session: 100
-#       # Live — extracted items whose detection_type isn't listed here are
-#       # dropped before dedup/insert.
-#       detection_types:
-#         - correction
-#         - confirmation
-#         - unprompted_definition
-#
 #   extraction:
-#     # Live — per-feature override of the top-level ai.model for BOTH
-#     # extraction paths (mirrors the extraction.facts.model override
-#     # elsewhere in this file). Unset uses whatever model the ai: block
-#     # configures; only the model changes, credentials/provider are still
-#     # the shared ai: block's.
 #     model: "claude-haiku-4-5-20251001"
-#     # Live (collector path only) — false skips the per-item LLM
-#     # sensitivity check entirely (a cost switch; the item is still
-#     # added, just not LLM-vetted). The session-transcript path has no
-#     # equivalent check to gate.
-#     sensitivity_check: true
-#     # Still not wired — contradiction_module.detect_and_record() runs
-#     # unconditionally on the session-transcript path today (the collector
-#     # runs no contradiction check at all). Out of scope for issue #1971;
-#     # contradiction_detection.enabled/max_candidates below are likewise
-#     # still unread — both are one coherent future "wire contradiction
-#     # config" pass, not two.
-#     contradiction_check: true
-#
-#   confidence:
-#     # Base score per extraction source. Key format: "source_type" or "source_type.detection_type"
-#     base:
-#       user_verification.correction: 0.90
-#       user_verification.unprompted_definition: 0.90
-#       user_verification.confirmation: 0.60
-#       admin_mandate: 1.00
-#       claude_local_md: 0.50
-#       session_transcript: 0.50
-#     # Per-key modifier step sizes applied to base when optional signals are present.
-#     modifiers:
-#       user_verification.correction:
-#         additional_verifiers: 0.05    # per extra unique verifier
-#       user_verification.unprompted_definition:
-#         additional_verifiers: 0.05
-#       user_verification.confirmation:
-#         admin_confirmed: 0.20
-#       session_transcript:
-#         user_confirmed_in_session: 0.20
-#     # Confidence decay applied to items as they age.
-#     decay:
-#       mode: exponential               # linear | exponential
-#       half_life_months: 12            # used when mode=exponential
-#       decay_rate_monthly: 0.02        # used when mode=linear
-#       floor:
-#         admin_mandate: 0.50           # admin policies don't silently decay to zero
-#         user_verification: 0.40       # user-verified facts never fall below 0.40
-#         default: 0.0
-#
-#   # Still not wired — see the extraction.contradiction_check note above;
-#   # this is the other half of the same unwired knob.
-#   contradiction_detection:
-#     enabled: true
-#     max_candidates: 10
-#
-#   # Still not wired — no extraction or resolution path reads this
-#   # section; entity names are extracted freeform per item instead. The
-#   # matching logic already exists and is unit-tested
-#   # (services/corporate_memory/entities.py::resolve_and_merge) but is
-#   # never called from either extraction path. Out of scope for issue
-#   # #1971 (detection observability/routing, not entity tagging).
-#   entity_resolution:
-#     enabled: true
-#     entities:
-#       metrics: ["churn", "MRR", "ARR", "NPS", "CAC", "LTV"]
-#       products: ["Platform", "API", "Dashboard"]
 #
 #   domain_owners:
 #     finance: ["cfo@company.com"]

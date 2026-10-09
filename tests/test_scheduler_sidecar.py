@@ -115,9 +115,6 @@ def test_seconds_to_schedule_rounds_up_not_down(seconds, expected):
     )
 
 
-# ── Verification-detector off-peak schedule override ──
-
-
 # ── Initial Workspace Template nightly auto-sync (#622 Slice 3 PR-B) ──
 # No instance.yaml on the test box → get_value returns default "".
 

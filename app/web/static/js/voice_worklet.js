@@ -1,7 +1,7 @@
 'use strict';
 
 const TAPS = 31;
-const FRAME_MS = 20;
+const FRAME_MS = 100;
 
 function designLowpass(count, cutoff) {
   const taps = new Float32Array(count);
