@@ -323,7 +323,9 @@ html[data-lang="en"] .l-cs{display:none}
 .q--note summary{cursor:pointer;color:var(--ds-muted)}
 .q--note[open] summary{margin-bottom:var(--space-sm)}
 .q__text{white-space:pre-wrap;border-left:3px solid var(--color-status-warn);padding-left:var(--space-md);margin:var(--space-sm) 0}
-.q__ctx{font-size:var(--size-small);color:var(--ds-muted);white-space:pre-wrap}
+.q__ctx{font-size:var(--size-small);color:var(--ds-muted);white-space:pre-wrap;margin-top:var(--space-sm)}
+.q__more{margin:var(--space-sm) 0}
+.q__more summary{cursor:pointer;color:var(--ds-muted);font-size:var(--size-small)}
 .q textarea,.prompt textarea{width:100%;box-sizing:border-box;font-family:var(--font-family-body);font-size:var(--size-small);background:var(--ds-background);color:var(--ds-text);border:1px solid var(--ds-border);border-radius:var(--radius-sm);padding:var(--space-sm);margin-bottom:var(--space-sm)}
 .prompt textarea{font-family:var(--font-family-mono);min-height:12rem}
 .note{font-size:var(--size-small);color:var(--ds-muted);margin:var(--space-xs) 0 0}
@@ -528,11 +530,14 @@ def question_box(f, with_context):
         form = ""
     if with_context:
         head = f'<h3><a href="#{f["id"]}"><code>{f["id"]}</code></a> {bi(E(f["title"][0]), E(f["title"][1]))}</h3>'
-        ctx = f'<p class="note">{bi("Kontext, hlas", "Context, vote")}: {bi(vcs, ven)}</p><div class="q__ctx">{E(f["vote_comment"])}</div>'
+        ctx = (
+            f'<details class="q__more"><summary>{bi("Technický detail (hlas Zdeňka: ", "Technical detail (Zdeněk’s vote: ")}{bi(vcs, ven)})</summary>'
+            f'<div class="q__ctx">{E(f["vote_comment"])}</div></details>'
+        )
     else:
         head = f"<h4>{bi('Čeká na tvoje rozhodnutí', 'Waiting for your decision')}</h4>"
         ctx = ""
-    return f'<div class="q" data-finding="{f["id"]}" data-question="{E(q["cid"]) if q else ""}">{head}{qtxt}{ctx}{form}</div>'
+    return f'<div class="q" data-finding="{f["id"]}" data-question="{E(q["cid"]) if q else ""}">{head}{qtxt}{form}{ctx}</div>'
 
 
 def note_box(f):
