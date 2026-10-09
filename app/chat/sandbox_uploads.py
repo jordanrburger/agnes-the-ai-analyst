@@ -60,12 +60,14 @@ import base64
 import json
 import logging
 import re
+import subprocess
+import sys
 import threading
 from collections import OrderedDict
 from collections.abc import Collection, Iterable, Mapping
 from concurrent.futures import Future, ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FuturesTimeout
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
@@ -529,6 +531,7 @@ class SidecarPlan:
     deferred: list[UploadEntry]
     failed: list[UploadEntry]
     unreadable: list[UploadEntry]
+    refused: list[UploadEntry] = field(default_factory=list)
 
 
 def has_text_sidecar_extension(filename: str) -> bool:
@@ -550,10 +553,34 @@ def _extraction_key(path: Path) -> tuple[str, int, int]:
         return (str(path), 0, 0)
 
 
-def _extract_capped_text(path: str, key: tuple[str, int, int]) -> str:
-    from src.ingest.text_extract import extract_text
+_CHILD_KILL_GRACE_S = 5
 
-    data = extract_text(path).full_text.strip().encode("utf-8")
+
+def _child_command(path: str, memory_bytes: int) -> list[str]:
+    return [sys.executable, "-m", "src.ingest.extract_cli", path, str(memory_bytes), str(MAX_TURN_UPLOAD_BYTES)]
+
+
+def _child_extract(path: str) -> bytes:
+    from app.instance_config import get_value
+
+    try:
+        memory_mb = int(get_value("extraction", "chat_extraction_memory_mb", default=4096))
+    except (TypeError, ValueError):
+        memory_mb = 4096
+    result = subprocess.run(
+        _child_command(path, max(memory_mb, 0) * 1024 * 1024),
+        capture_output=True,
+        timeout=EXTRACTION_TIMEOUT_S + _CHILD_KILL_GRACE_S,
+        check=False,
+        cwd=str(Path(__file__).resolve().parents[2]),
+    )
+    if result.returncode != 0:
+        raise RuntimeError(result.stderr.decode("utf-8", "replace")[-500:] or f"exit {result.returncode}")
+    return result.stdout
+
+
+def _extract_capped_text(path: str, key: tuple[str, int, int]) -> str:
+    data = _child_extract(path)
     _extraction_capped[key] = len(data) > MAX_TURN_UPLOAD_BYTES
     return data[:MAX_TURN_UPLOAD_BYTES].decode("utf-8", "ignore")
 
@@ -600,6 +627,9 @@ def text_sidecars(
     deferred: list[UploadEntry] = []
     failed: list[UploadEntry] = []
     unreadable: list[UploadEntry] = []
+    refused: list[UploadEntry] = []
+    from src.ingest.convert import oversized_ooxml_reason
+
     remaining = budget_bytes - _NOTE_ALLOWANCE_BYTES
     channel_has_room = MAX_TURN_UPLOAD_BYTES - _NOTE_ALLOWANCE_BYTES >= _MIN_SIDECAR_BYTES
     for entry in too_big:
@@ -614,6 +644,9 @@ def text_sidecars(
         if remaining < _MIN_SIDECAR_BYTES or len(sidecars) >= _MAX_SIDECARS_PER_TURN:
             deferred.append(entry)
             continue
+        if oversized_ooxml_reason(entry.path):
+            refused.append(entry)
+            continue
         text = _document_text(entry.path)
         if text is None:
             deferred.append(entry)
@@ -627,7 +660,7 @@ def text_sidecars(
             text = encoded[:remaining].decode("utf-8", "ignore")
         sidecars.append(TextSidecar(source=entry, name=sidecar_name(entry), text=text, truncated=truncated))
         remaining -= len(text.encode("utf-8"))
-    return SidecarPlan(sidecars=sidecars, deferred=deferred, failed=failed, unreadable=unreadable)
+    return SidecarPlan(sidecars=sidecars, deferred=deferred, failed=failed, unreadable=unreadable, refused=refused)
 
 
 def sidecar_part(sidecar: TextSidecar) -> dict[str, str]:
@@ -663,6 +696,16 @@ def unreadable_note(names: list[str]) -> str:
         "password-protected, damaged, or too slow to extract). Do not claim to have read it. "
         "Tell the user the document may be a scan, that a text-based copy would work here, and "
         "that a new conversation loads the original file into the workspace.]"
+    )
+
+
+def refused_note(names: list[str]) -> str:
+    return (
+        f"[Agnes: {_listed_names(names)} could not be delivered to this session's sandbox — "
+        "too large to send mid-conversation, and it expands to far more data than a normal document "
+        "of its size, so Agnes did not open it. Do not claim to have read it. "
+        "Tell the user a new conversation loads the original file into the workspace, "
+        "or that a smaller copy would work here.]"
     )
 
 

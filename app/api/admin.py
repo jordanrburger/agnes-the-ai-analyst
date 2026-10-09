@@ -4106,6 +4106,35 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "is never silently re-clamped on the worker."
             ),
         },
+        "ooxml_max_uncompressed_mb": {
+            "kind": "int",
+            "default": 512,
+            "hint": (
+                "Largest total uncompressed size, in MiB, of every part of an Office package "
+                "(.docx/.pptx/.xlsx and their macro and template siblings, media and embeddings "
+                "included) that document conversion will open. A larger package is refused before "
+                "any parser reads it. 0 disables the check."
+            ),
+        },
+        "ooxml_max_compression_ratio": {
+            "kind": "int",
+            "default": 200,
+            "hint": (
+                "Highest compression ratio allowed for a single part of 1 MiB or more inside an "
+                "Office package. A part that deflates further than this is a zip bomb, not a "
+                "document, and the package is refused. 0 disables the check."
+            ),
+        },
+        "chat_extraction_memory_mb": {
+            "kind": "int",
+            "default": 4096,
+            "hint": (
+                "Address-space cap, in MiB, for the child process that extracts text from a "
+                "document too large to attach to a chat turn. A child that exceeds it fails and "
+                "frees its memory instead of taking the server down. Raise it if a heavy parser "
+                "such as Docling is installed. 0 disables the cap."
+            ),
+        },
         "timeout_s": {
             "kind": "int",
             "default": 3600,

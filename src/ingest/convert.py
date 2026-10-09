@@ -182,7 +182,23 @@ DOCLING_SUFFIXES = frozenset({".docx", ".pptx"})
 #: non-archive behind one of these suffixes as prose — ASCII garbage comes
 #: back as UTF-16 mojibake — and a silently indexed wrong document is worse
 #: than a refusal naming the file.
-_OOXML_SUFFIXES = frozenset({".docx", ".pptx", ".xlsx"})
+_OOXML_MUST_BE_ZIP_SUFFIXES = frozenset({".docx", ".pptx", ".xlsx"})
+_OOXML_SPREADSHEET_SUFFIXES = frozenset({".xlsx", ".xlsm", ".xlsb", ".xltx", ".xltm"})
+_OOXML_SUFFIXES = frozenset(
+    {
+        ".docx",
+        ".docm",
+        ".dotx",
+        ".dotm",
+        ".pptx",
+        ".pptm",
+        ".potx",
+        ".potm",
+        ".ppsx",
+        ".ppsm",
+    }
+    | _OOXML_SPREADSHEET_SUFFIXES
+)
 
 _OOXML_MAX_MEMBERS = 20_000
 
@@ -415,29 +431,72 @@ DETERMINISTIC_ERROR_CLASSES = frozenset(
 )
 
 
-def _refuse_oversized_ooxml(path: Path, filename: str, suffix: str) -> None:
+_OOXML_RATIO_MIN_MEMBER_BYTES = 1024 * 1024
+
+
+def _ooxml_limit(key: str, default: int) -> int:
+    from app.instance_config import get_value
+
     try:
-        with zipfile.ZipFile(path) as archive:
-            members = archive.infolist()
-    except (zipfile.BadZipFile, OSError) as exc:
-        raise ConversionError(filename, f"unreadable OOXML archive: {exc}") from exc
+        return int(get_value("extraction", key, default=default))
+    except (TypeError, ValueError):
+        return default
+
+
+def ooxml_size_violation(members: list[zipfile.ZipInfo], suffix: str) -> str | None:
     if len(members) > _OOXML_MAX_MEMBERS:
-        raise ConversionError(
-            filename, f"OOXML archive holds {len(members)} parts, over the {_OOXML_MAX_MEMBERS} limit"
+        return f"OOXML archive holds {len(members)} parts, over the {_OOXML_MAX_MEMBERS} limit"
+    total_limit = _ooxml_limit("ooxml_max_uncompressed_mb", 512) * 1024 * 1024
+    total = sum(member.file_size for member in members)
+    if total_limit > 0 and total > total_limit:
+        return (
+            f"OOXML archive expands to {total // (1024 * 1024)} MiB in total, "
+            f"over the {total_limit // (1024 * 1024)} MiB limit"
         )
-    if suffix == ".xlsx":
-        return
+    max_ratio = _ooxml_limit("ooxml_max_compression_ratio", 200)
+    if max_ratio > 0:
+        for member in members:
+            if (
+                member.file_size >= _OOXML_RATIO_MIN_MEMBER_BYTES
+                and member.file_size > max(member.compress_size, 1) * max_ratio
+            ):
+                return f"OOXML part '{member.filename}' compresses more than {max_ratio}:1, which no real document does"
+    if suffix in _OOXML_SPREADSHEET_SUFFIXES:
+        return None
     markup_bytes = sum(
         member.file_size
         for member in members
         if not any(marker in f"/{member.filename}" for marker in _OOXML_BINARY_PART_MARKERS)
     )
     if markup_bytes > _OOXML_MAX_MARKUP_BYTES:
-        raise ConversionError(
-            filename,
+        return (
             f"OOXML archive expands to {markup_bytes // (1024 * 1024)} MiB of markup, "
-            f"over the {_OOXML_MAX_MARKUP_BYTES // (1024 * 1024)} MiB limit",
+            f"over the {_OOXML_MAX_MARKUP_BYTES // (1024 * 1024)} MiB limit"
         )
+    return None
+
+
+def oversized_ooxml_reason(path: Path) -> str | None:
+    suffix = path.suffix.lower()
+    if suffix not in _OOXML_SUFFIXES:
+        return None
+    try:
+        with zipfile.ZipFile(path) as archive:
+            members = archive.infolist()
+    except (zipfile.BadZipFile, OSError):
+        return None
+    return ooxml_size_violation(members, suffix)
+
+
+def _refuse_oversized_ooxml(path: Path, filename: str, suffix: str) -> None:
+    try:
+        with zipfile.ZipFile(path) as archive:
+            members = archive.infolist()
+    except (zipfile.BadZipFile, OSError) as exc:
+        raise ConversionError(filename, f"unreadable OOXML archive: {exc}") from exc
+    reason = ooxml_size_violation(members, suffix)
+    if reason:
+        raise ConversionError(filename, reason)
 
 
 class ConversionError(RuntimeError):
@@ -998,9 +1057,9 @@ def convert_to_markdown(
     # and neither a LibreOffice resave nor a CSV/PDF rescue rung can make one
     # out of it — so the rescue chain would burn three subprocesses to reach
     # the same answer this line gives for free.
-    if suffix in _OOXML_SUFFIXES and not zipfile.is_zipfile(path):
+    if suffix in _OOXML_MUST_BE_ZIP_SUFFIXES and not zipfile.is_zipfile(path):
         raise ConversionError(filename, f"not an OOXML archive — a '{suffix}' must be a zip package")
-    if suffix in _OOXML_SUFFIXES:
+    if suffix in _OOXML_SUFFIXES and zipfile.is_zipfile(path):
         _refuse_oversized_ooxml(path, filename, suffix)
 
     rescue = ""

@@ -1866,3 +1866,50 @@ def test_xlsx_is_not_held_to_the_markup_limit(tmp_path, monkeypatch):
     monkeypatch.setattr(convert, "_OOXML_MAX_MARKUP_BYTES", 1000)
     sheet = _ooxml_with(tmp_path / "wide.xlsx", {"xl/worksheets/sheet1.xml": b"<c/>" * 5000})
     convert._refuse_oversized_ooxml(sheet, "wide.xlsx", ".xlsx")
+
+
+def _set_extraction_limits(monkeypatch, **limits):
+    import app.instance_config as instance_config
+
+    real = instance_config.get_value
+    monkeypatch.setattr(
+        instance_config,
+        "get_value",
+        lambda *keys, default=None: (
+            limits[keys[-1]] if keys[0] == "extraction" and keys[-1] in limits else real(*keys, default=default)
+        ),
+    )
+
+
+def test_a_media_part_counts_against_the_total_uncompressed_limit(tmp_path, monkeypatch):
+    import src.ingest.convert as convert
+
+    _set_extraction_limits(monkeypatch, ooxml_max_uncompressed_mb=1)
+    bomb = _ooxml_with(tmp_path / "pictures.docx", {"word/media/image1.png": b"\0" * (3 * 1024 * 1024)})
+    with pytest.raises(ConversionError, match="in total"):
+        convert._refuse_oversized_ooxml(bomb, "pictures.docx", ".docx")
+
+
+def test_a_highly_compressed_part_is_refused_by_ratio(tmp_path, monkeypatch):
+    import src.ingest.convert as convert
+
+    _set_extraction_limits(monkeypatch, ooxml_max_compression_ratio=50)
+    bomb = _ooxml_with(tmp_path / "bomb.docx", {"word/document.xml": b"<w:t>a</w:t>" * 400_000})
+    with pytest.raises(ConversionError, match="compresses more than"):
+        convert._refuse_oversized_ooxml(bomb, "bomb.docx", ".docx")
+
+
+@pytest.mark.parametrize("suffix", [".docm", ".dotx", ".pptm", ".potx", ".ppsx", ".xlsm", ".xlsb", ".xltx"])
+def test_the_guard_covers_the_whole_ooxml_family(tmp_path, monkeypatch, suffix):
+    _set_extraction_limits(monkeypatch, ooxml_max_uncompressed_mb=1)
+    bomb = _ooxml_with(tmp_path / f"bomb{suffix}", {"x/media/a.bin": b"\0" * (3 * 1024 * 1024)})
+    with pytest.raises(ConversionError, match="in total"):
+        convert_to_markdown(bomb, bomb.name)
+
+
+def test_a_non_zip_xlsm_still_reaches_the_libreoffice_route(tmp_path, monkeypatch):
+    from src.ingest.convert import oversized_ooxml_reason
+
+    fake = tmp_path / "book.xlsm"
+    fake.write_bytes(b"not a zip")
+    assert oversized_ooxml_reason(fake) is None
