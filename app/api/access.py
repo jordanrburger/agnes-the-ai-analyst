@@ -1514,14 +1514,25 @@ async def create_grant(
     if not fresh:
         raise HTTPException(status_code=500, detail="Grant created but lookup failed")
     if rt == ResourceType.AGENT:
+        granted_group = fresh.get("group_id") or group_id
         try:
-            granted_group = fresh.get("group_id") or group_id
-            if not approve_pending_for_grant(
+            closed = approve_pending_for_grant(
                 rt.value, payload.resource_id, granted_group, actor_id=user["id"], via="access_page"
-            ):
-                record_agent_share_added(payload.resource_id, granted_group, actor_id=user["id"], via="access_page")
+            )
         except Exception:
-            logger.warning("access: could not close the share request for agent %s", payload.resource_id, exc_info=True)
+            logger.exception(
+                "access: grant %s created for agent %s but its share request could not be closed",
+                grant_id,
+                payload.resource_id,
+            )
+            closed = False
+        if not closed:
+            try:
+                record_agent_share_added(payload.resource_id, granted_group, actor_id=user["id"], via="access_page")
+            except Exception:
+                logger.warning(
+                    "access: could not record the share event for agent %s", payload.resource_id, exc_info=True
+                )
     return _grant_to_response(fresh)
 
 
@@ -2581,15 +2592,31 @@ async def my_effective_access(
     # carrier group they have never been in.
     grants_rows = grants_reaching_user(user_id)
 
+    # Names come only for grants that reach THIS caller (`grants_rows` is
+    # already scoped to them), so a name never names something the caller
+    # cannot see. An item that no longer resolves keeps the id-only shape.
+    display = _resource_display_index({gr["resource_type"] for gr in grants_rows})
+
     grouped: dict[tuple[str, str], EffectiveAccessItem] = {}
-    for gr in sorted(grants_rows, key=lambda r: (r["resource_type"], r["resource_id"], r["audience_name"])):
+    for gr in sorted(
+        grants_rows,
+        key=lambda r: (
+            r["resource_type"],
+            (display.get((r["resource_type"], r["resource_id"])) or {}).get("name") or r["resource_id"],
+            r["audience_name"],
+        ),
+    ):
         rt, rid = gr["resource_type"], gr["resource_id"]
         key = (rt, rid)
         if key not in grouped:
+            shown = display.get(key)
             grouped[key] = EffectiveAccessItem(
                 resource_type=rt,
                 resource_id=rid,
                 via_groups=[],
+                name=(shown or {}).get("name") or rid,
+                href=(shown or {}).get("href"),
+                unresolved=shown is None,
             )
         grouped[key].via_groups.append(_via(gr))
 

@@ -16,6 +16,7 @@ _REPRESENTATIVE_ROW = {
     "requested_group_name": "Analysts",
     "requested_by": "owner1",
     "requested_by_email": "owner@test.com",
+    "requested_by_name": "Owner Name",
     "status": "pending",
     "decided_by": None,
     "decided_by_email": None,

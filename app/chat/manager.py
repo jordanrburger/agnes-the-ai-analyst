@@ -22,7 +22,16 @@ from uuid import uuid4
 # `runner` is imported for the stdin-protocol constants it defines (the
 # UNATTENDED approval decision) — it is stdlib-only at import time and does
 # not import back into this module.
-from app.chat import agent_job_turns, agent_profile, agent_run_cancel, approval_preview, inbound, routing, runner
+from app.chat import (
+    agent_job_turns,
+    agent_profile,
+    agent_run_cancel,
+    approval_actions,
+    approval_preview,
+    inbound,
+    routing,
+    runner,
+)
 from app.chat.agent_run_chat import (
     ChatRun,
     chat_run_outcome,
@@ -5566,6 +5575,19 @@ class ChatManager:
             # are preferred; see _audit_tool_call_finished).
             arrived = time.perf_counter()
             live.last_activity = datetime.now(UTC)
+            if frame.get("type") in ("tool_call", "approval_request"):
+                # A secret argument (a link password) is blanked on EVERY
+                # frame that carries the call's arguments, before anything
+                # fans out or is persisted: the tool row, the approval card,
+                # the pending replay, AG-UI and the Slack nudge (TEAG-374).
+                # A pure name lookup — no I/O on the loop.
+                approval_actions.mask_secret_arguments(
+                    frame,
+                    approval_preview.bare_tool_name(
+                        frame.get("tool"),
+                        engine=getattr(self._provider, "provides_own_credentials", False) is True,
+                    ),
+                )
             if frame.get("type") in ("approval_request", "question_request"):
                 # Stamped BEFORE the fan-out so every sink sees the same
                 # envelope (frame_seq contract) and a push-only sink can tell
@@ -5604,7 +5626,7 @@ class ChatManager:
                 # runner `agnes` — told apart the way `_maybe_auto_allow`
                 # tells them apart for session grants.
                 engine = getattr(self._provider, "provides_own_credentials", False) is True
-                if approval_preview.artifact_write_kind(frame.get("tool"), engine=engine) is None:
+                if not approval_preview.previewable_name(frame.get("tool"), engine=engine):
                     # Not a previewed write: no identity lookups at all (two
                     # thread hops before the card is even registered — pure
                     # cost on every Bash approval, and enough under CI load
@@ -8460,7 +8482,10 @@ class ChatManager:
         # before it can spawn a sandbox. The authoritative check is the atomic
         # claim at the persist below — this one is a check-then-act and cannot
         # be relied on alone.
-        if client_msg_id and self._already_accepted(chat_id, client_msg_id):
+        if client_msg_id and (
+            self._already_accepted(chat_id, client_msg_id)
+            or self._repo.get_message_by_client_msg_id(chat_id, client_msg_id) is not None
+        ):
             logger.info(
                 "dropping duplicate user_msg for %s (client_msg_id=%s already accepted)",
                 chat_id,
@@ -8925,6 +8950,9 @@ class ChatManager:
         """Whether THIS process holds ``chat_id``'s runner — the one case a
         release from here frees the session's concurrency slot."""
         return chat_id in self._live
+
+    def archive_abandoned_session(self, chat_id: str) -> None:
+        self._repo.archive_session(chat_id)
 
     async def kill(self, chat_id: str, *, reason: str, revoke_preview_tokens: bool = True) -> None:
         """Tear ``chat_id`` down (or forward a control:kill to its owner).
@@ -10572,6 +10600,13 @@ async def produce_inbound_user_message(
     session = repo.get_session(chat_id)
     if session is None:
         raise SessionNotFound(chat_id)
+    if client_msg_id and repo.get_message_by_client_msg_id(chat_id, client_msg_id) is not None:
+        logger.info(
+            "dropping duplicate inbound user_msg for %s (client_msg_id=%s already persisted)",
+            chat_id,
+            client_msg_id,
+        )
+        return
     sender = sender_email or session.user_email
     await enforce_sender_limits(repo, config, sender, chat_id)
     # TEAG-214 Devin finding ("Forwarded messages bypass conversation cap"):

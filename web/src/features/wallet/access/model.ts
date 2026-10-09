@@ -59,6 +59,19 @@ export function fundingPerson(a: FinanceAccess): PersonRef {
   }
 }
 
+export function managingPerson(a: FinanceAccess): PersonRef {
+  return {
+    id: a.manager_user_id,
+    name: a.manager_user_name,
+    email: a.manager_user_email,
+    deleted: a.manager_user_name === null && a.manager_user_email === null,
+  }
+}
+
+export function managerDiffersFromPayer(a: FinanceAccess): boolean {
+  return a.manager_user_id !== a.funding_user_id
+}
+
 function groupName(names: Record<string, string>, id: string): string {
   return names[id] ?? `a deleted group (${id})`
 }
