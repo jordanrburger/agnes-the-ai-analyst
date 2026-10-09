@@ -435,9 +435,9 @@ def test_farewell_exchange_after_the_greeting_hangs_up(env, fake_provider):
         AudioOut(b"\x04\x00" * 240),
         OutputTranscript("Dobrý den, tady CEO, asistent s umělou inteligencí."),
         TurnComplete(),
-        InputTranscript("Díky moc, to je všechno, ahoj."),
+        InputTranscript("Bye, thanks."),
         AudioOut(b"\x05\x00" * 240),
-        OutputTranscript("Není zač, měj se! Ahoj."),
+        OutputTranscript("Goodbye, have a great day."),
         TurnComplete(),
         _hold,
     ]

@@ -83,12 +83,18 @@ def make_provider() -> VoiceProvider:
     return GeminiLiveProvider(connect_timeout_s=timeout)
 
 
+_COURTESY_TAIL = (
+    r"(?:[\s,.!]+(?:thanks|thank you|díky|děkuju|děkuji|zatím|hezký den|have a (?:nice|good|great) day"
+    r"|měj(?:te)? se|ahoj|bye|goodbye|na shledanou))*[\s.!]*$"
+)
 CALLER_FAREWELL = re.compile(
-    r"\b(ahoj|čau|nashle|na shledanou|měj(?:te)? se|to je (?:všechno|vše)|bye|goodbye|that's all|that is all)[\s.!]*$",
+    r"\b(?:ahoj|čau|nashle|na shledanou|měj(?:te)? se|to je (?:všechno|vše)|bye|goodbye|that's all|that is all)"
+    + _COURTESY_TAIL,
     re.IGNORECASE,
 )
 AGENT_FAREWELL = re.compile(
-    r"\b(ahoj|čau|nashle|na shledanou|měj(?:te)? se|hezký den|bye|goodbye|take care)[\s.!]*$", re.IGNORECASE
+    r"\b(?:ahoj|čau|nashle|na shledanou|měj(?:te)? se|hezký den|bye|goodbye|take care)" + _COURTESY_TAIL,
+    re.IGNORECASE,
 )
 FAREWELL_REPLY_MAX_WORDS = 20
 SPOKEN_HANGUP = re.compile(r"[\s,]*\bend[_ ]call\b[.!]?\s*$", re.IGNORECASE)
