@@ -5,6 +5,7 @@ import {
   ageText,
   groupRequests,
   isStale,
+  peopleCount,
   sortRequests,
   summaryText,
   type ShareRequest,
@@ -141,5 +142,20 @@ describe('summaryText', () => {
   it('says how many wait, the oldest, and how many are for everyone', () => {
     expect(summaryText(ALL, NOW)).toBe('4 waiting · oldest 8 days · 1 for everyone')
     expect(summaryText([], NOW)).toBe('')
+  })
+})
+
+describe('peopleCount', () => {
+  const req = (member_count: number | null, is_everyone = false) =>
+    ({ member_count, is_everyone }) as AdminAgentPendingShare
+  it('says the owner is left out of a group count', () => {
+    expect(peopleCount(req(2), 'Dana Lee')).toBe('2 people besides Dana')
+    expect(peopleCount(req(1), 'Dana Lee')).toBe('1 person besides Dana')
+    expect(peopleCount(req(0), 'Dana Lee')).toBe('No one besides Dana')
+    expect(peopleCount(req(3), null)).toBe('3 people besides the owner')
+  })
+  it('counts Everyone as the whole instance, and stays empty when unknown', () => {
+    expect(peopleCount(req(214, true), 'Dana')).toBe('214 people')
+    expect(peopleCount(req(null), 'Dana')).toBe('')
   })
 })

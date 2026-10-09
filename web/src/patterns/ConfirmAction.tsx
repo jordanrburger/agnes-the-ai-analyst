@@ -14,6 +14,8 @@ export interface ConfirmActionProps {
   tone?: 'danger' | 'primary'
   onCancel: () => void
   onConfirm: () => void
+  /** Id of the field to focus when the dialog opens (default: Cancel). */
+  initialFocusId?: string
 }
 
 /** `ConfirmDeleteModal` generalised: `modal-backdrop`/`is-open`, `role="dialog"`,
@@ -33,6 +35,7 @@ export function ConfirmAction({
   tone = 'danger',
   onCancel,
   onConfirm,
+  initialFocusId,
 }: ConfirmActionProps) {
   return (
     <DialogShell
@@ -40,6 +43,7 @@ export function ConfirmAction({
       title={title}
       body={body}
       onDismiss={onCancel}
+      initialFocusId={initialFocusId}
       actions={
         <>
           <Button type="button" variant="outline" onClick={onCancel}>

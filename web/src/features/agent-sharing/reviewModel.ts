@@ -76,6 +76,7 @@ function whoLine(item: ShareRequest, summary: Summary | undefined, reasons: stri
   const group = audienceName(request)
   const people = summary ? summary.who.people : request.member_count
   const n = typeof people === 'number' ? people : null
+  const owner = ownerOf(item.row).name
   let segs: Seg[]
   if (request.is_everyone) {
     segs = [
@@ -83,11 +84,11 @@ function whoLine(item: ShareRequest, summary: Summary | undefined, reasons: stri
       plain(', and every person who joins later'),
     ]
   } else if (n === 0) {
-    segs = [bold('No one'), plain(` in ${group} yet, and anyone added later`)]
+    segs = [bold('No one'), plain(` besides ${owner} in ${group} yet, and anyone added later`)]
   } else {
     segs = [
       bold(n === null ? 'People' : plural(n, 'person', 'people')),
-      plain(` in ${group}, and anyone added later`),
+      plain(` besides ${owner} in ${group}, and anyone added later`),
     ]
   }
   return {
@@ -265,14 +266,23 @@ export function summaryLines(
   return lines
 }
 
-/** The sentence under “Nothing changes for {Group}”. */
-export function lowSentence(summary: Summary): string {
+/** The headline of the green low-risk box: it says the group gets the agent, then what is new. */
+export function lowHeadline(summary: Summary, group: string): string {
+  return summary.new_access.total_count === 0
+    ? `${group} gets the agent · nothing attached yet`
+    : `${group} gets the agent · no new data or connections`
+}
+
+/** The sentence under the low-risk headline. */
+export function lowSentence(summary: Summary, owner?: string): string {
   const na = summary.new_access
   const people = summary.who.people
   const out: string[] = []
-  if (typeof people === 'number') out.push(`${plural(people, 'person', 'people')}.`)
-  if (na.total_count === 0) out.push('It has nothing attached yet.')
-  else {
+  if (typeof people === 'number') {
+    const count = plural(people, 'person', 'people')
+    out.push(owner && !summary.who.is_everyone ? `${count} besides ${owner}.` : `${count}.`)
+  }
+  if (na.total_count > 0) {
     const own =
       summary.whose_login.each_person && summary.whose_login.shared_connections.length === 0
     out.push(

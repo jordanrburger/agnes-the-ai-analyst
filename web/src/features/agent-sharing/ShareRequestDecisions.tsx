@@ -15,6 +15,7 @@ import {
   type ShareRequestFilter,
 } from './api'
 import { RequestList } from './RequestList'
+import { audienceName } from './requests'
 import { RequestReview } from './RequestReview'
 
 function setLinkHash(hash: string) {
@@ -66,6 +67,7 @@ export function ShareRequestDecisions({
       setLinkHash(`#request-${openId}`)
     } else if (wasOpen.current) {
       wasOpen.current = false
+      setNotice(null)
       setLinkHash('')
     }
   }, [openId])
@@ -73,16 +75,34 @@ export function ShareRequestDecisions({
   // After a decision the review moves to the agent's next waiting request, or closes.
   const requestsRef = useRef(requests)
   requestsRef.current = requests
+  const openIdRef = useRef(openId)
+  openIdRef.current = openId
+  const [notice, setNotice] = useState<string | null>(null)
+  // The next waiting request of the agent that is open, if there is one.
+  const nextFor = (requestId: string) => {
+    const decided = requestsRef.current.find((r) => r.request.request_id === requestId)
+    return requestsRef.current.filter(
+      (r) => r.row.id === decided?.row.id && r.request.request_id !== requestId,
+    )
+  }
   const decisions = useShareDecisions({
     client,
     queryClient,
     queryKey: SHARE_QUERY_KEY,
     toast,
+    // The drawer moves on to the agent's next request and says so in a strip at its top;
+    // a toast would cover the Decline and Approve buttons. With nothing next the drawer
+    // closes, and the usual toast confirms.
+    quietSuccess: () => !!openIdRef.current && nextFor(openIdRef.current).length > 0,
     onDecided: (requestId, decision) => {
       const decided = requestsRef.current.find((r) => r.request.request_id === requestId)
-      const next = requestsRef.current.find(
-        (r) => r.row.id === decided?.row.id && r.request.request_id !== requestId,
-      )
+      const waiting = nextFor(requestId)
+      const next = waiting[0]
+      if (decided && next) {
+        setNotice(
+          `${audienceName(decided.request)} ${decision === 'approve' ? 'approved' : 'declined'} · Next for this agent: ${audienceName(next.request)} (${waiting.length} left)`,
+        )
+      }
       setOpenId(next?.request.request_id ?? null)
       onDecided?.(requestId, decision)
     },
@@ -146,7 +166,11 @@ export function ShareRequestDecisions({
         onShowAll={() => open && setAllFor(open.request.request_id)}
         history={history}
         actions={decisions.actions}
-        onSwitch={(item) => setOpenId(item.request.request_id)}
+        onSwitch={(item) => {
+          setNotice(null)
+          setOpenId(item.request.request_id)
+        }}
+        notice={notice}
         onClose={() => setOpenId(null)}
         dialogs={open ? decisions.dialogs : null}
       />
