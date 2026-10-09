@@ -59,6 +59,8 @@ There are several ways knowledge enters corporate memory. Which ones are active 
 
 On an instance where your admin has turned on the new corporate memory, the last three don't run. Instead, session analysis notes the moments in your conversations where you teach or correct the agent, and your admin can see them.
 
+If you want a fact shared, you can suggest it yourself while you chat: when the line under an answer reads **Remember for everyone**, press **Suggest for everyone**. The fact goes to your organization's reviewers as a proposal, usually within minutes, and nobody receives it until a reviewer approves it. See [What the chat remembers about you](/documentation/chat-memory).
+
 By default, an automatically detected item doesn't reach other people's agents until an admin approves it. Your admin can choose a different policy for your instance. Admins also merge duplicates and resolve contradictions between items. If you add an item that is almost word for word an existing one but negates it or changes a number, it is kept as its own item and flagged as a possible contradiction for an admin to review, instead of being merged into the original.
 
 ## Memory mining and your consent
