@@ -100,10 +100,6 @@ export function summaryText(items: readonly ShareRequest[], now: number): string
     .join(' · ')
 }
 
-// ---------------------------------------------------------------------------
-// Grouping and sorting the list.
-// ---------------------------------------------------------------------------
-
 export type GroupBy = 'severity' | 'date' | 'agent' | 'owner' | 'group' | 'none'
 export type SortBy = 'oldest' | 'newest' | 'people'
 

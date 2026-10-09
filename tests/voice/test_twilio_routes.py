@@ -212,6 +212,7 @@ def test_unregistered_number_rejected_with_hint(signed):
     r = signed(INCOMING, form(From="+420600000999"))
     assert r.status_code == 200
     assert "<Say" in r.text and "<Hangup/>" in r.text and 'language="cs-CZ"' in r.text
+    assert 'voice="Google.cs-CZ-Wavenet-B"' in r.text and '<prosody rate="90%">' in r.text
     assert "<Stream" not in r.text
     row = _row()
     assert (row["state"], row["end_reason"], row["caller_number"]) == (

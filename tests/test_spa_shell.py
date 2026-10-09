@@ -5,6 +5,7 @@ from __future__ import annotations
 import dataclasses
 import json
 import logging
+import re
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -1218,7 +1219,9 @@ def test_the_image_builds_the_bundle_the_islands_load() -> None:
     assert spa.ISLAND_ENTRIES, "no islands left — drop this test with the last one"
     for dockerfile in ("Dockerfile", "tests/e2e/Dockerfile.e2e"):
         text = (repo_root / dockerfile).read_text()
-        assert "FROM node:22-alpine AS web" in text, f"{dockerfile} has no web build stage"
+        assert re.search(r"^FROM node:22-alpine(@sha256:[0-9a-f]{64})? AS web$", text, re.MULTILINE), (
+            f"{dockerfile} has no web build stage"
+        )
         last_stage = text.rsplit("\nFROM ", 1)[-1]
         assert "COPY --from=web /src/app/web/static/spa /app/app/web/static/spa" in last_stage, (
             f"{dockerfile}: the final stage does not copy the built bundle, so the image "
