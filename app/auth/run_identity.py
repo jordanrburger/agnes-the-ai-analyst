@@ -16,6 +16,24 @@ _GATE_CLOSED_BY_TRANSPORT = {
 }
 
 
+def agent_owner_paused(agent: dict[str, Any] | None) -> bool:
+    """True when the agent's owner is deactivated. A shared agent answers
+    on its owner's access, so while the owner is deactivated the agent is
+    paused for everyone: no new run starts until an admin reassigns or
+    removes it. Every surface says "paused"; this is what makes it true at
+    the doors a run comes in through, not only for its tool calls."""
+    if not agent:
+        return False
+    owner_id = str(agent.get("owner_user_id") or "")
+    if not owner_id:
+        return False
+    from src.repositories import users_repo
+
+    owner = users_repo().get_by_id(owner_id)
+    # A missing owner fails every tool call too (`diagnostic_authority`).
+    return owner is None or not bool(owner.get("active", True))
+
+
 class AgentRunIdentityError(Exception):
     def __init__(self, code: str):
         super().__init__(code)

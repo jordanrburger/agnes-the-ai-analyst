@@ -58,7 +58,8 @@ def _agent(agent_id="ag1", owner="dana", name="Pipeline digest", **kw):
 def _grant(group_id, agent_id="ag1", **kw):
     from src.repositories import resource_grants_repo
 
-    return resource_grants_repo().ensure_grant(group_id, "agent", agent_id, assigned_by="admin1", **kw)
+    kw.setdefault("assigned_by", "admin1")
+    return resource_grants_repo().ensure_grant(group_id, "agent", agent_id, **kw)
 
 
 def _grant_everyone(agent_id="ag1"):
@@ -88,8 +89,9 @@ def test_shared_card_names_the_owner_and_the_groups_it_came_through(tmp_path, mo
         "kind": "shared",
         "owner_name": "Dana Novak",
         "owner_active": True,
-        "via_groups": [{"id": w["sales"], "name": "Sales Ops"}],
+        "via_groups": [{"id": w["sales"], "name": "Sales Ops", "added_by": "Admin"}],
         "via_everyone": False,
+        "via_everyone_added_by": None,
     }
     assert [g["name"] for g in rows["two"]["card"]["ownership"]["via_groups"]] == ["Finance", "Sales Ops"]
     assert rows["evr"]["card"]["ownership"]["via_groups"] == []
@@ -115,6 +117,72 @@ def test_deactivated_owner_reads_as_inactive_without_changing_access(tmp_path, m
     got = client.get("/api/v1/agents/ag1", headers=_auth(w["tok"]["tomas"]))
     assert got.status_code == 200
     assert got.json()["card"]["ownership"]["owner_active"] is False
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_a_group_an_admin_added_is_credited_to_the_admin_not_the_owner(tmp_path, monkeypatch, pg_engine, backend):
+    from src.repositories import users_repo
+
+    client, _ = _client(backend, tmp_path, monkeypatch, pg_engine)
+    w = _world()
+    users_repo().create(id="kris", email="kris@test.com", name="Kristina")
+    _agent("own")
+    _agent("adm", name="Added by an admin")
+    _agent("req", name="Approved request")
+    _grant(w["sales"], "own", assigned_by="dana")
+    _grant(w["sales"], "adm", assigned_by="kris")
+    _grant(w["sales"], "req", assigned_by="kris", **({"source": "share_request"} if backend == "pg" else {}))
+    # The Access page records the admin's email, not their id.
+    _agent("eml", name="Added on Access")
+    _agent("oem", name="Owner by email")
+    _grant(w["sales"], "eml", assigned_by="kris@test.com")
+    _grant(w["sales"], "oem", assigned_by="dana@test.com")
+
+    rows = {r["id"]: r for r in client.get("/api/v1/agents", headers=_auth(w["tok"]["tomas"])).json()["data"]}
+    assert rows["own"]["card"]["ownership"]["via_groups"][0]["added_by"] is None
+    assert rows["adm"]["card"]["ownership"]["via_groups"][0]["added_by"] == "Kristina"
+    assert rows["eml"]["card"]["ownership"]["via_groups"][0]["added_by"] == "Kristina"
+    assert rows["oem"]["card"]["ownership"]["via_groups"][0]["added_by"] is None
+    if backend == "pg":
+        # An approved request is the owner's share; the approver is not credited.
+        assert rows["req"]["card"]["ownership"]["via_groups"][0]["added_by"] is None
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_a_deactivated_owners_agent_is_paused_for_new_runs(tmp_path, monkeypatch, pg_engine, backend):
+    from src.repositories import resource_grants_repo, users_repo
+
+    client, _ = _client(backend, tmp_path, monkeypatch, pg_engine)
+    w = _world()
+    _agent("ag1")
+    _grant(w["sales"])
+    resource_grants_repo().create(w["sales"], "chat", "chat", assigned_by="test")
+    tomas = _auth(w["tok"]["tomas"])
+
+    live = client.post("/api/v1/agents/ag1/sessions", json={}, headers=tomas)
+    assert live.json().get("detail", {}).get("code") != "agent_owner_deactivated"
+
+    users_repo().update("dana", active=False)
+    for path, body in (("/api/v1/agents/ag1/sessions", {}), ("/api/v1/agents/ag1/responses", {"input": "hi"})):
+        got = client.post(path, json=body, headers=tomas)
+        assert got.status_code == 403, (path, got.text)
+        assert got.json()["detail"]["code"] == "agent_owner_deactivated"
+    # Still readable: the About page, the card and the run history keep
+    # working while it is paused, so nothing a recipient has gets stuck.
+    assert client.get("/api/v1/agents/ag1", headers=tomas).status_code == 200
+    runs = client.get("/api/v1/agents/ag1/runs", headers=tomas)
+    assert "agent_owner_deactivated" not in runs.text, runs.text
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_an_agent_whose_owner_row_is_gone_is_paused_too(tmp_path, monkeypatch, pg_engine, backend):
+    from app.auth.run_identity import agent_owner_paused
+
+    _client(backend, tmp_path, monkeypatch, pg_engine)
+    _world()
+    assert agent_owner_paused({"owner_user_id": "nobody"}) is True
+    assert agent_owner_paused({"owner_user_id": "dana"}) is False
+    assert agent_owner_paused(None) is False
 
 
 def _reach_world(w):

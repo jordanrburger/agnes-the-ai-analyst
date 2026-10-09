@@ -7861,6 +7861,21 @@ class ChatManager:
         live.delegated_this_turn = True
 
         target = agents_repo().get_runnable_by_slug(caller_user_id, target_slug)
+        from app.auth.run_identity import agent_owner_paused
+
+        if target is not None and agent_owner_paused(target):
+            write_audit(
+                user_email=caller_email,
+                action="chat.delegation_denied",
+                details={"session_id": chat_id, "target_slug": target_slug, "reason": "agent_owner_deactivated"},
+            )
+            return {
+                "status": "denied",
+                "reason": "agent_owner_deactivated",
+                "agent_slug": target_slug,
+                "answer": None,
+                "message": f"Agent '{target_slug}' is paused: its owner's account is deactivated.",
+            }
         if target is None:
             write_audit(
                 user_email=caller_email,

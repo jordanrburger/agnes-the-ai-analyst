@@ -99,6 +99,9 @@ async def issue_voice_ticket(
     principal: AgentRuntimePrincipal = Depends(require_agent_runtime_principal),
 ) -> Any:
     """Start a browser call to the agent: admit the call and mint the ticket that opens its audio socket."""
+    from app.api.agent_runtime import refuse_paused_agent
+
+    refuse_paused_agent(principal.agent)
     voice_calls_repo()
     lang = body.lang if body is not None else None
     try:

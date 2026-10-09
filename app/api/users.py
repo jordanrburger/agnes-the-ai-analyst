@@ -468,7 +468,22 @@ async def update_user(
         _audit(conn, user["id"], "user.update", user_id, {k: v for k, v in updates.items() if k != "deactivated_at"})
         if updates.get("active") is False:
             _reconcile_requester_notices(user_id)
+        if "active" in updates:
+            # A deactivated owner's declines item closes; reactivating brings
+            # back any decline they still have to act on.
+            _sync_owned_agent_declines(user_id)
     return _to_response(repo.get_by_id(user_id), conn)
+
+
+def _sync_owned_agent_declines(user_id: str) -> None:
+    try:
+        from app.services.agent_share_notify import sync_owner_declines
+        from src.repositories import agents_repo
+
+        for agent in agents_repo().list_for_user(user_id) or []:
+            sync_owner_declines(str(agent["id"]))
+    except Exception:
+        logger.warning("users: could not sync agent decline notices for %s", user_id, exc_info=True)
 
 
 def _reconcile_requester_notices(user_id: str) -> None:

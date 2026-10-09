@@ -357,6 +357,10 @@ def _resolve_agent_id(agent_slug: str | None, user: dict) -> str:
     row = agents_repo().get_runnable_by_slug(user["id"], agent_slug)
     if not row:
         raise HTTPException(status_code=404, detail={"kind": "agent_not_found", "hint": agent_slug})
+    from app.auth.run_identity import agent_owner_paused
+
+    if agent_owner_paused(row):
+        raise HTTPException(status_code=403, detail={"kind": "agent_owner_deactivated", "hint": agent_slug})
     return str(row["id"])
 
 

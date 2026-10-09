@@ -195,6 +195,43 @@ def test_about_via_line_variants():
     assert "Dana Novak (deactivated)" in _out("aboutViaLineHtml(a)", dead)
 
 
+def test_about_via_line_credits_an_admin_added_group_to_the_admin():
+    admin_only = _row(ownership={"via_groups": [{"id": "m", "name": "Marketing", "added_by": "Kristina"}]})
+    assert _out("aboutViaLineHtml(a)", admin_only) == (
+        "Shared with you via <b>Marketing</b> · added by <b>Kristina</b>"
+    )
+    # The owner's own share wins, naming only the groups the owner chose.
+    both = _row(
+        ownership={
+            "via_groups": [
+                {"id": "m", "name": "Marketing", "added_by": "Kristina"},
+                {"id": "s", "name": "Sales Ops", "added_by": None},
+            ]
+        }
+    )
+    assert _out("aboutViaLineHtml(a)", both) == "Shared with you by <b>Dana Novak</b> · via <b>Sales Ops</b>"
+    ev = _row(ownership={"via_groups": [], "via_everyone": True, "via_everyone_added_by": "Kristina"})
+    assert _out("aboutViaLineHtml(a)", ev) == "Shared with everyone · added by <b>Kristina</b>"
+    # The owner's Everyone share still outranks a group an admin added.
+    owner_ev = _row(
+        ownership={
+            "via_groups": [{"id": "m", "name": "Marketing", "added_by": "Kristina"}],
+            "via_everyone": True,
+            "via_everyone_added_by": None,
+        }
+    )
+    assert _out("aboutViaLineHtml(a)", owner_ev) == "Shared with everyone by <b>Dana Novak</b>"
+    two_admins = _row(
+        ownership={
+            "via_groups": [
+                {"id": "m", "name": "Marketing", "added_by": "Kristina"},
+                {"id": "l", "name": "Legal", "added_by": "Petr"},
+            ]
+        }
+    )
+    assert _out("aboutViaLineHtml(a)", two_admins) == "Shared with you via <b>Marketing and Legal</b> · added by admins"
+
+
 def _callout_kinds(row, prelude=""):
     html = _out("aboutStateCallout(a)", row, prelude)
     return re.findall(r'data-ag-abt-callout="([a-z-]+)"', html)

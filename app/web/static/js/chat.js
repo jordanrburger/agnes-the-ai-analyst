@@ -1063,10 +1063,14 @@ function handleExpiredSession(err) {
     // colleague, whose own conversations were listed in the rail, already
     // had. The sentence is the shared one, so the pill and the inline
     // notice on every other surface cannot describe the mode differently.
+    // A third: the agent's owner is deactivated, so the agent is paused for
+    // everyone. Not a missing grant either; it says what the About page says.
     setStatus(
       err.code === "view_as_read_only"
         ? SAY.viewAsReadOnly
-        : "You do not have access to chat — ask an administrator to grant it.",
+        : err.code === "agent_owner_deactivated"
+          ? "This agent is paused: its owner's account is deactivated."
+          : "You do not have access to chat — ask an administrator to grant it.",
       "error",
     );
     return true;

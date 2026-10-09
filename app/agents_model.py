@@ -125,13 +125,90 @@ def shared_via_by_agent(uid: str) -> dict[str, dict[str, Any]]:
         if g.get("resource_type") != ResourceType.AGENT.value:
             continue
         entry = out.setdefault(str(g["resource_id"]), {"via_groups": [], "via_everyone": False})
+        # Who wrote the grant, so the recipient is not told the owner shared
+        # it with a group an admin added. Resolved against the owner in
+        # `_ownership`, which knows who that is.
+        writer = {"assigned_by": g.get("assigned_by"), "source": g.get("source")}
         if g.get("audience_kind") == AUDIENCE_KIND_SCOPE:
             entry["via_everyone"] = True
+            entry["_everyone_writer"] = writer
         elif not any(v["id"] == g["audience"] for v in entry["via_groups"]):
-            entry["via_groups"].append({"id": g["audience"], "name": g["audience_name"]})
+            entry["via_groups"].append({"id": g["audience"], "name": g["audience_name"], "_writer": writer})
+    writer_ids = sorted(
+        {
+            str(w["assigned_by"])
+            for entry in out.values()
+            for w in [entry.get("_everyone_writer") or {}, *[v["_writer"] for v in entry["via_groups"]]]
+            if w.get("assigned_by")
+        }
+    )
+    # `assigned_by` is a user id on most writers, but the Access page stores
+    # the admin's email; both resolve to the same person here.
+    people: dict[str, dict[str, Any]] = {}
+    try:
+        from src.repositories import users_repo
+
+        users = users_repo()
+        people = dict(users.get_info_by_ids([w for w in writer_ids if "@" not in w]) or {})
+        for email in (w for w in writer_ids if "@" in w):
+            row = users.get_by_email_ci(email)
+            if row:
+                people[email] = row
+    except Exception:
+        logger.warning("agents: grant writers unreadable; shared-by stays the owner", exc_info=True)
+    # A group an admin granted by approving the owner's own request is the
+    # owner's share, whichever page the admin approved it on. The newest
+    # request per group says so (Postgres only; the queue does not exist on
+    # DuckDB, where an owner's share is granted directly).
+    approved: dict[tuple[str, str], str] = {}
+    try:
+        from src.grant_scopes import carrier_group_id
+        from src.repositories import RequiresPostgresBackend, share_requests_repo
+
+        try:
+            latest = share_requests_repo().list_latest_per_group(ResourceType.AGENT.value, sorted(out))
+        except RequiresPostgresBackend:
+            latest = []
+        approved = {
+            (str(r["resource_id"]), str(r["requested_group_id"])): str(r.get("requested_by") or "")
+            for r in latest
+            if r.get("status") == "approved"
+        }
+        carrier = carrier_group_id()
+    except Exception:
+        logger.warning("agents: share requests unreadable; shared-by falls back to the grant writer", exc_info=True)
+        carrier = None
+    for agent_id, entry in out.items():
+        if entry.get("_everyone_writer") and carrier:
+            entry["_everyone_writer"]["approved_for"] = approved.get((agent_id, str(carrier)))
+        for v in entry["via_groups"]:
+            v["_writer"]["approved_for"] = approved.get((agent_id, str(v["id"])))
     for entry in out.values():
+        for w in [entry.get("_everyone_writer") or {}, *[v["_writer"] for v in entry["via_groups"]]]:
+            who = people.get(str(w.get("assigned_by") or "")) or {}
+            w["assigned_by_id"] = who.get("id")
+            w["assigned_by_name"] = who.get("name") or who.get("email")
         entry["via_groups"].sort(key=lambda v: (str(v["name"]).lower(), v["id"]))
     return out
+
+
+def _added_by(writer: dict[str, Any] | None, owner_id: Any) -> str | None:
+    """The admin's name when an admin added this audience by hand; ``None``
+    when the owner shared it (directly, or by a request an admin approved)."""
+    if not writer or not writer.get("assigned_by"):
+        return None
+    owner = str(owner_id or "")
+    if (
+        writer.get("source") == "share_request"
+        or writer.get("approved_for") == owner
+        or owner
+        in (
+            str(writer["assigned_by"]),
+            str(writer.get("assigned_by_id") or ""),
+        )
+    ):
+        return None
+    return writer.get("assigned_by_name") or "an admin"
 
 
 def _ownership(row: dict[str, Any], shared: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -152,8 +229,14 @@ def _ownership(row: dict[str, Any], shared: dict[str, Any] | None = None) -> dic
             "kind": "shared",
             "owner_name": row.get("owner_name"),
             "owner_active": row.get("owner_active") is not False,
-            "via_groups": list(shared.get("via_groups") or []),
+            "via_groups": [
+                {"id": v["id"], "name": v["name"], "added_by": _added_by(v.get("_writer"), row.get("owner_user_id"))}
+                for v in shared.get("via_groups") or []
+            ],
             "via_everyone": bool(shared.get("via_everyone")),
+            "via_everyone_added_by": _added_by(shared.get("_everyone_writer"), row.get("owner_user_id"))
+            if shared.get("via_everyone")
+            else None,
         }
     if row.get("is_default"):
         return {"kind": "default", "owner_name": None}

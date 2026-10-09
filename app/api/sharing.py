@@ -286,6 +286,7 @@ class ShareUserOut(BaseModel):
 
 class DeclinedShareOut(BaseModel):
     group_id: str
+    group_name: str | None = Field(default=None, description="Display name; `Everyone` for the workspace.")
     decided_by_name: str | None = None
     decided_at: str | None = None
     note: str | None = None
@@ -482,6 +483,10 @@ async def mark_share_declines_seen(
         until=payload.until if payload else None,
         group_id=payload.group_id if payload else None,
     )
+    if count and resource_type == "agent":
+        from app.services.agent_share_notify import sync_owner_declines
+
+        sync_owner_declines(resource_id)
     if count:
         log_safe(
             user_id=user["id"],
@@ -1214,6 +1219,12 @@ async def put_share_state(
                 logger.exception("sharing: could not release deferred review for %s", resource_id)
     if result["queued_group_ids"]:
         response.status_code = 202
+    if resource_type == "agent":
+        # Asking again for a declined group supersedes that decline, so the
+        # owner's "declined" Needs-you item updates or clears.
+        from app.services.agent_share_notify import sync_owner_declines
+
+        sync_owner_declines(resource_id)
     levels = _artifact_levels(resource_id) if resource_type == "artifact" else None
     users = _share_users(resource_id) if resource_type == "artifact" else None
     if resource_type == "artifact":
