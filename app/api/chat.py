@@ -360,7 +360,7 @@ def _resolve_agent_id(agent_slug: str | None, user: dict) -> str:
         raise HTTPException(status_code=404, detail={"kind": "agent_not_found", "hint": agent_slug})
     from app.auth.run_identity import agent_owner_paused
 
-    if agent_owner_paused(row):
+    if agent_owner_paused(row, user["id"]):
         raise HTTPException(status_code=403, detail={"kind": "agent_owner_deactivated", "hint": agent_slug})
     return str(row["id"])
 
@@ -3409,18 +3409,39 @@ async def _compose_user_msg(
     return composed
 
 
-def _session_agent_paused(repo: Any, chat_id: str) -> bool:
+def _session_agent_paused(repo: Any, chat_id: str, sender_email: str) -> bool:
     from app.auth.run_identity import agent_owner_paused
+    from src.repositories import users_repo
 
-    session = repo.get_session(chat_id)
-    agent_id = getattr(session, "agent_id", None) if session is not None else None
-    if not agent_id:
+    if repo is None:
         return False
     try:
-        return agent_owner_paused(agents_repo().get_by_id(str(agent_id)))
+        session = repo.get_session(chat_id)
+        agent_id = getattr(session, "agent_id", None) if session is not None else None
+        if not agent_id:
+            return False
+        sender = users_repo().get_by_email_ci(sender_email) if sender_email else None
+        return agent_owner_paused(agents_repo().get_by_id(str(agent_id)), (sender or {}).get("id"))
     except Exception:
         logger.warning("chat: could not check whether the agent of %s is paused", chat_id, exc_info=True)
         return False
+
+
+_PAUSE_RECHECK_S = 30.0
+
+
+class _PausedAgentCheck:
+    def __init__(self, repo: Any, chat_id: str, sender_email: str) -> None:
+        self._args = (repo, chat_id, sender_email)
+        self._checked_at: float | None = None
+        self._paused = False
+
+    async def paused(self) -> bool:
+        now = time.monotonic()
+        if self._checked_at is None or now - self._checked_at >= _PAUSE_RECHECK_S:
+            self._paused = await asyncio.to_thread(_session_agent_paused, *self._args)
+            self._checked_at = now
+        return self._paused
 
 
 async def _refuse_paused_agent_turn(ws: WebSocket, chat_id: str, client_msg_id: str | None) -> None:
@@ -3715,7 +3736,8 @@ async def ws_stream(ws: WebSocket, chat_id: str, ticket: str, last_seq: int = 0)
 
     await ws.accept()
     mgr: ChatManager = ws.app.state.chat_manager
-    agent_paused = await asyncio.to_thread(_session_agent_paused, ws.app.state.chat_repo, chat_id_v)
+    pause_check = _PausedAgentCheck(getattr(ws.app.state, "chat_repo", None), chat_id_v, user_email)
+    await pause_check.paused()
     # CRITICAL fix (2026-07-18): wrap ws in a GapReplayGate and seat the
     # GATE as the live sink (via attach() below) BEFORE computing the
     # gap-replay/full_refresh decision — see _flush_gap_replay's docstring
@@ -3747,7 +3769,7 @@ async def ws_stream(ws: WebSocket, chat_id: str, ticket: str, last_seq: int = 0)
                     # an older client — the manager treats that as today.
                     raw_cmid = frame.get("client_msg_id")
                     client_msg_id = raw_cmid[:128] if isinstance(raw_cmid, str) and raw_cmid else None
-                    if agent_paused:
+                    if await pause_check.paused():
                         await _refuse_paused_agent_turn(ws, chat_id_v, client_msg_id)
                         continue
                     # Ask Agnes (C3): a companion page's staged quote rides
@@ -3904,6 +3926,8 @@ async def ws_join(ws: WebSocket, session_id: str, ticket: str, last_seq: int = 0
     gate = GapReplayGate(ws)
 
     refusal_budget = _RefusalBudget()
+    pause_check = _PausedAgentCheck(getattr(ws.app.state, "chat_repo", None), session_id, participant_email)
+    await pause_check.paused()
 
     async def joiner_reader_loop() -> None:
         try:
@@ -3917,6 +3941,9 @@ async def ws_join(ws: WebSocket, session_id: str, ticket: str, last_seq: int = 0
                     # owner's does.
                     raw_cmid = frame.get("client_msg_id")
                     client_msg_id = raw_cmid[:128] if isinstance(raw_cmid, str) and raw_cmid else None
+                    if await pause_check.paused():
+                        await _refuse_paused_agent_turn(ws, session_id, client_msg_id)
+                        continue
                     if frame.get("selection") is not None:
                         # A companion is never co-driven, so a co-driver's
                         # `selection` has nothing to ground against: the

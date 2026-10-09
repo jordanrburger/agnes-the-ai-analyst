@@ -314,10 +314,10 @@ def require_agent_runtime_principal(
     return AgentRuntimePrincipal(user=user, agent=agent)
 
 
-def refuse_paused_agent(agent: dict | None) -> None:
+def refuse_paused_agent(agent: dict | None, caller_id: Any = None) -> None:
     from app.auth.run_identity import agent_owner_paused
 
-    if agent_owner_paused(agent):
+    if agent_owner_paused(agent, caller_id):
         raise HTTPException(status_code=403, detail={"code": "agent_owner_deactivated"})
 
 
@@ -333,7 +333,7 @@ def require_agent_creation_principal(
 ) -> AgentRuntimePrincipal:
     try:
         principal = require_agent_runtime_principal(slug, request, user, conn)
-        refuse_paused_agent(principal.agent)
+        refuse_paused_agent(principal.agent, (principal.user or {}).get("id"))
         return principal
     except HTTPException as exc:
         if (

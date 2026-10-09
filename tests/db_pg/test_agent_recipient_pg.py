@@ -169,6 +169,12 @@ def test_a_deactivated_owners_agent_is_paused_for_new_runs(tmp_path, monkeypatch
     runs = client.get("/api/v1/agents/ag1/runs", headers=tomas)
     assert "agent_owner_deactivated" not in runs.text, runs.text
 
+    _agent("orphan", owner="ghost", name="Owner deleted")
+    _grant(w["sales"], "orphan")
+    gone = client.post("/api/v1/agents/orphan/sessions", json={}, headers=tomas)
+    assert gone.status_code == 403, gone.text
+    assert gone.json()["detail"]["code"] == "agent_owner_deactivated"
+
 
 def _reach_world(w):
     from src.repositories import agents_repo, data_packages_repo, resource_grants_repo, table_registry_repo

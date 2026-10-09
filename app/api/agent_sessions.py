@@ -872,7 +872,7 @@ async def post_session_message(
 ) -> StreamingResponse:
     from app.api.agent_runtime import refuse_paused_agent
 
-    refuse_paused_agent(getattr(principal, "agent", None))
+    refuse_paused_agent(getattr(principal, "agent", None), (getattr(principal, "user", None) or {}).get("id"))
     _refuse_companion(principal)
     manager = get_current_chat_manager()
     if manager is None:
