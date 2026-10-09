@@ -101,7 +101,7 @@ two-hour merge.
   always-run guards and repo-wide gates in `scripts/dev/impacted_tests.py`):
   the app boots and serves, the route parity sweeps, the OpenAPI snapshot and
   API design rules, the CLI help and CLI↔API parity, the audit and registry
-  guards. About a minute at `-n 4`; it is never too broad to run.
+  guards. One to two minutes at `-n 4`; it is never too broad to run.
 - **`--lane impacted`** is the opt-in for the test files your branch's diff
   plausibly touches (it always includes test files you edited):
   `.venv/bin/pytest tests/ connectors/ --lane impacted --tb=short -n auto -q`.

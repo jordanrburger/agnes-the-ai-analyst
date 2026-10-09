@@ -18,7 +18,7 @@ too. Full design: `docs/superpowers/specs/2026-06-05-agnes-dev-agent-kit-design.
    (including `changelog.d/` fragments) must not name a customer, project ID,
    internal hostname, service-account email, instance slug or secret. See
    `CLAUDE.md` → *Customer-specific content stays out of what ships*.
-4. Before pushing, run the smoke lane: `.venv/bin/pytest tests/ connectors/ --lane smoke --tb=short -n 4 -q` (about a minute; `--lane impacted` or the test files you changed by path when you want more). CI runs the smoke set plus the impacted tests on the PR and the full suite in the merge queue; a broad local run stops before collection unless you pass `--broad-local` (see *Test lanes* below).
+4. Before pushing, run the smoke lane: `.venv/bin/pytest tests/ connectors/ --lane smoke --tb=short -n 4 -q` (one to two minutes; `--lane impacted` or the test files you changed by path when you want more). CI runs the smoke set plus the impacted tests on the PR and the full suite in the merge queue; a broad local run stops before collection unless you pass `--broad-local` (see *Test lanes* below).
 5. Add a CHANGELOG fragment (`changelog.d/<slug>.md`, see `changelog.d/README.md`) for any user-visible behavior change. A feature/fix PR never edits `CHANGELOG.md` itself — only the daily release-cut PR does, when it folds the fragments in.
 
 ## Dependencies — `uv.lock` is what ships
@@ -156,7 +156,7 @@ fails until each passes:
 
 ```bash
 python3 scripts/verify_syncmap.py                                       # instant, no venv
-.venv/bin/pytest tests/ connectors/ --lane smoke --tb=short -n 4 -q   # about a minute
+.venv/bin/pytest tests/ connectors/ --lane smoke --tb=short -n 4 -q   # one to two minutes
 /agnes-review                            # judgment only, once the above are green
 ```
 
@@ -183,8 +183,8 @@ The smoke set is a curated list in `scripts/dev/impacted_tests.py`
 (`SMOKE_TESTS` plus the always-run guards and the repo-wide gates): the app
 boots and serves, every parameter-free GET and mutation route on both backends,
 the OpenAPI snapshot and the API design rules, the CLI help and CLI↔API parity,
-the audit, registry and switch guards, the changelog guard. It finishes in about
-a minute at `-n 4` (target: three minutes on a laptop), and
+the audit, registry and switch guards, the changelog guard. It finishes in one to
+two minutes at `-n 4` (target: three minutes on a laptop), and
 `tests/test_test_lanes.py` caps its recorded runtime. `--lane impacted` stays
 available when you also want the tests your diff touches.
 Outside CI (no `CI=true` in the environment), a run that would be broad stops
