@@ -1,12 +1,12 @@
 import { useQueryClient } from '@tanstack/react-query'
-import { useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useAppToast } from '../../components/Toaster'
 import type { adminAgentsApi } from '../admin-agents/api'
 import { useShareDecisions } from '../admin-agents/decisions'
 import type { ShareDecision } from '../admin-agents/types'
 import { SHARE_QUERY_KEY, useAgentSharingHistory, useSharePreview } from './api'
 import { RequestReview } from './RequestReview'
-import type { ShareRequest } from './requests'
+import { audienceName, type ShareRequest } from './requests'
 
 type Client = ReturnType<typeof adminAgentsApi>
 
@@ -51,18 +51,38 @@ export function useRequestReview({
   // After a decision the review moves to the agent's next waiting request, or closes.
   const requestsRef = useRef(requests)
   requestsRef.current = requests
+  const openIdRef = useRef(openId)
+  openIdRef.current = openId
+  const [notice, setNotice] = useState<string | null>(null)
+  useEffect(() => {
+    if (!openId) setNotice(null)
+  }, [openId])
+  // The agent's other waiting requests, when the review moves on after a decision.
+  const nextFor = (requestId: string) => {
+    if (!advance) return []
+    const decided = requestsRef.current.find((r) => r.request.request_id === requestId)
+    return requestsRef.current.filter(
+      (r) => r.row.id === decided?.row.id && r.request.request_id !== requestId,
+    )
+  }
   const decisions = useShareDecisions({
     client,
     queryClient,
     queryKey: SHARE_QUERY_KEY,
     toast,
+    // The review moves on to the agent's next request and says so in a strip at its top;
+    // a toast would cover the Decline and Approve buttons. With nothing next the review
+    // closes, and the usual toast confirms.
+    quietSuccess: () => !!openIdRef.current && nextFor(openIdRef.current).length > 0,
     onDecided: (requestId, decision) => {
       const decided = requestsRef.current.find((r) => r.request.request_id === requestId)
-      const next = advance
-        ? requestsRef.current.find(
-            (r) => r.row.id === decided?.row.id && r.request.request_id !== requestId,
-          )
-        : undefined
+      const waiting = nextFor(requestId)
+      const next = waiting[0]
+      if (decided && next) {
+        setNotice(
+          `${audienceName(decided.request)} ${decision === 'approve' ? 'approved' : 'declined'} · Next for this agent: ${audienceName(next.request)} (${waiting.length} left)`,
+        )
+      }
       setOpenId(next?.request.request_id ?? null)
       onDecided?.(requestId, decision)
     },
@@ -87,7 +107,11 @@ export function useRequestReview({
       onShowAll={() => open && setAllFor(open.request.request_id)}
       history={history}
       actions={decisions.actions}
-      onSwitch={(item) => setOpenId(item.request.request_id)}
+      onSwitch={(item) => {
+        setNotice(null)
+        setOpenId(item.request.request_id)
+      }}
+      notice={notice}
       onClose={() => setOpenId(null)}
       dialogs={open ? decisions.dialogs : null}
     />
