@@ -22,6 +22,7 @@ import logging
 from collections import OrderedDict
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Literal, Optional, Tuple
+from urllib.parse import quote
 
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -3112,8 +3113,10 @@ def _doc_disposition(filename: str) -> dict:
     open, programmatic fetch, curl, …). Filename is the basename so the
     browser save dialog shows something readable.
     """
-    safe = Path(filename).name or "download"
-    return {"Content-Disposition": f'attachment; filename="{safe}"'}
+    safe = Path(filename).name.replace("\r", "").replace("\n", "").replace('"', "") or "download"
+    quoted = quote(safe)
+    disposition = f'attachment; filename="{safe}"' if quoted == safe else f"attachment; filename*=utf-8''{quoted}"
+    return {"Content-Disposition": disposition}
 
 
 # Mapping from validated image extension to the Content-Type we serve.

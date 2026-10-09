@@ -113,7 +113,7 @@ def resolve_history_scope(request: Request, user: Any) -> HistoryScope:
             caller = resolve(request, user)
         except CallerNotResolved:
             raise _refuse("wallet_history_not_available", "This agent run has no funding user.") from None
-        return HistoryScope(funding_user_id=str(caller.funding_user_id), agent_id=caller.agent_id)
+        return HistoryScope(funding_user_id=str(caller.spender_user_id), agent_id=caller.agent_id)
     if not isinstance(user, dict) or not user.get("id"):
         raise _refuse("wallet_history_not_available", "This credential cannot read purchase history.")
     state = getattr(request, "state", None)
@@ -129,7 +129,7 @@ def resolve_history_scope(request: Request, user: Any) -> HistoryScope:
                 caller = resolve(request, user)
             except CallerNotResolved:
                 raise _refuse("wallet_history_not_available", "This agent run has no funding user.") from None
-            return HistoryScope(funding_user_id=str(caller.funding_user_id), agent_id=caller.agent_id)
+            return HistoryScope(funding_user_id=str(caller.spender_user_id), agent_id=caller.agent_id)
         return HistoryScope(funding_user_id=str(user["id"]), agent_id=None)
     if not payload and is_local_dev_mode():
         return HistoryScope(funding_user_id=str(user["id"]), agent_id=None)

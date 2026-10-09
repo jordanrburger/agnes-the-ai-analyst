@@ -120,12 +120,12 @@ def test_installing_the_audit_twice_still_writes_one_row_per_call(seeded_app):
 def test_installing_the_tools_list_filter_twice_keeps_one_filter(seeded_app):
     from mcp.server.mcpserver import MCPServer
 
-    from app.api.mcp.tools_generator import install_grant_filtered_list_tools
+    from app.api.mcp.tools_generator import install_passthrough
 
     mcp = MCPServer("test-list-filter-twice", instructions="t")
     before = len(mcp.middleware)
-    install_grant_filtered_list_tools(mcp, caller_id_fn=lambda: None, passthrough_names=[])
-    install_grant_filtered_list_tools(mcp, caller_id_fn=lambda: None, passthrough_names=[])
+    install_passthrough(mcp, caller_id_fn=lambda: None)
+    install_passthrough(mcp, caller_id_fn=lambda: None)
     assert len(mcp.middleware) == before + 1
 
 

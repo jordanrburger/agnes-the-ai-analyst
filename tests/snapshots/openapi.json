@@ -197,6 +197,10 @@
             "title": "Paid",
             "type": "boolean"
           },
+          "payer_user_id": {
+            "title": "Payer User Id",
+            "type": "string"
+          },
           "purchase_id": {
             "anyOf": [
               {
@@ -219,6 +223,10 @@
             ],
             "title": "Purchase State"
           },
+          "spent_by_user_id": {
+            "title": "Spent By User Id",
+            "type": "string"
+          },
           "status": {
             "enum": [
               "pending",
@@ -234,6 +242,8 @@
           "generation",
           "status",
           "outcome",
+          "payer_user_id",
+          "spent_by_user_id",
           "failure_reason",
           "paid",
           "amount_usd",
@@ -836,12 +846,18 @@
             "title": "Expires At"
           },
           "funding_user_id": {
+            "description": "Payer of the access's current generation.",
             "title": "Funding User Id",
             "type": "string"
           },
           "is_manager": {
             "title": "Is Manager",
             "type": "boolean"
+          },
+          "manager_user_id": {
+            "description": "Owner who manages the access: sharing and renewal.",
+            "title": "Manager User Id",
+            "type": "string"
           },
           "mcp_source_id": {
             "title": "Mcp Source Id",
@@ -911,6 +927,7 @@
           "sharing",
           "buying_agent_id",
           "funding_user_id",
+          "manager_user_id",
           "purchase_id",
           "purchase_state",
           "tools",
@@ -2308,6 +2325,26 @@
             ],
             "title": "Attention Reason"
           },
+          "can_cancel": {
+            "default": false,
+            "title": "Can Cancel",
+            "type": "boolean"
+          },
+          "cancel_status": {
+            "anyOf": [
+              {
+                "enum": [
+                  "requested",
+                  "stopped"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cancel Status"
+          },
           "cleared_by": {
             "anyOf": [
               {
@@ -2773,6 +2810,26 @@
               }
             ],
             "title": "Attention Reason"
+          },
+          "can_cancel": {
+            "default": false,
+            "title": "Can Cancel",
+            "type": "boolean"
+          },
+          "cancel_status": {
+            "anyOf": [
+              {
+                "enum": [
+                  "requested",
+                  "stopped"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cancel Status"
           },
           "cleared_by": {
             "anyOf": [
@@ -10565,6 +10622,74 @@
           "status"
         ],
         "title": "AuthoringSuggestion",
+        "type": "object"
+      },
+      "BalanceCheck": {
+        "properties": {
+          "block": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Block"
+          },
+          "observed_at": {
+            "format": "date-time",
+            "title": "Observed At",
+            "type": "string"
+          },
+          "shortfall_usd": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Shortfall Usd"
+          },
+          "status": {
+            "enum": [
+              "ok",
+              "shortfall",
+              "unknown"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "unknown_reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "chain_mismatch",
+                  "not_configured",
+                  "chain_unavailable",
+                  "block_behind_scan",
+                  "block_changed",
+                  "ledger_unknown"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unknown Reason"
+          }
+        },
+        "required": [
+          "status",
+          "shortfall_usd",
+          "block",
+          "observed_at",
+          "unknown_reason"
+        ],
+        "title": "BalanceCheck",
         "type": "object"
       },
       "BannerResponse": {
@@ -21534,6 +21659,7 @@
             "title": "Funding User Email"
           },
           "funding_user_id": {
+            "description": "Payer of the access's current generation.",
             "title": "Funding User Id",
             "type": "string"
           },
@@ -21565,6 +21691,33 @@
           "is_manager": {
             "title": "Is Manager",
             "type": "boolean"
+          },
+          "manager_user_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Manager User Email"
+          },
+          "manager_user_id": {
+            "description": "Owner who manages the access: sharing and renewal.",
+            "title": "Manager User Id",
+            "type": "string"
+          },
+          "manager_user_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Manager User Name"
           },
           "mcp_source_id": {
             "title": "Mcp Source Id",
@@ -21702,6 +21855,7 @@
           "sharing",
           "buying_agent_id",
           "funding_user_id",
+          "manager_user_id",
           "purchase_id",
           "purchase_state",
           "tools",
@@ -21720,6 +21874,8 @@
           "buying_agent_name",
           "funding_user_email",
           "funding_user_name",
+          "manager_user_email",
+          "manager_user_name",
           "group_names"
         ],
         "title": "FinanceAccessView",
@@ -26945,7 +27101,8 @@
               "reconciliation_halted",
               "reconciliation_stale",
               "unexplained_outflow",
-              "overdue_settlement"
+              "overdue_settlement",
+              "balance_shortfall"
             ],
             "title": "Kind",
             "type": "string"
@@ -34544,6 +34701,51 @@
         "title": "PhoneNumbers",
         "type": "object"
       },
+      "PhonePin": {
+        "description": "Whether the caller has a personal phone PIN and whether wrong attempts have locked it; never the PIN.",
+        "properties": {
+          "is_set": {
+            "title": "Is Set",
+            "type": "boolean"
+          },
+          "locked": {
+            "title": "Locked",
+            "type": "boolean"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          }
+        },
+        "required": [
+          "is_set",
+          "locked"
+        ],
+        "title": "PhonePin",
+        "type": "object"
+      },
+      "PhonePinBody": {
+        "properties": {
+          "pin": {
+            "pattern": "^[0-9]{4,6}$",
+            "title": "Pin",
+            "type": "string"
+          }
+        },
+        "required": [
+          "pin"
+        ],
+        "title": "PhonePinBody",
+        "type": "object"
+      },
       "PinSessionBody": {
         "properties": {
           "pinned": {
@@ -36850,6 +37052,7 @@
                   "provider_refused_range",
                   "provider_capacity_insufficient",
                   "provider_unavailable",
+                  "provider_rate_limited",
                   "not_configured",
                   "other"
                 ],
@@ -36860,6 +37063,17 @@
               }
             ],
             "title": "Scan Failure"
+          },
+          "scan_failure_detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scan Failure Detail"
           },
           "signed_count": {
             "title": "Signed Count",
@@ -36917,6 +37131,7 @@
           "halted_reason",
           "checked_through",
           "scan_failure",
+          "scan_failure_detail",
           "scan_failed_at"
         ],
         "title": "ReconciliationCurrent",
@@ -37128,6 +37343,7 @@
                   "provider_refused_range",
                   "provider_capacity_insufficient",
                   "provider_unavailable",
+                  "provider_rate_limited",
                   "not_configured",
                   "other"
                 ],
@@ -37138,6 +37354,17 @@
               }
             ],
             "title": "Failure"
+          },
+          "failure_detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failure Detail"
           },
           "halted_reason": {
             "anyOf": [
@@ -37167,6 +37394,7 @@
           "halted_reason",
           "checked_through",
           "failure",
+          "failure_detail",
           "failed_at"
         ],
         "title": "ReconciliationState",
@@ -38319,6 +38547,26 @@
               }
             ],
             "title": "Attention Reason"
+          },
+          "can_cancel": {
+            "default": false,
+            "title": "Can Cancel",
+            "type": "boolean"
+          },
+          "cancel_status": {
+            "anyOf": [
+              {
+                "enum": [
+                  "requested",
+                  "stopped"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cancel Status"
           },
           "cleared_by": {
             "anyOf": [
@@ -41011,6 +41259,17 @@
             "title": "Path",
             "type": "string"
           },
+          "session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session Id"
+          },
           "size_bytes": {
             "title": "Size Bytes",
             "type": "integer"
@@ -41022,6 +41281,38 @@
           "size_bytes"
         ],
         "title": "SessionFileEntry",
+        "type": "object"
+      },
+      "SessionFileLinkRequest": {
+        "properties": {
+          "path": {
+            "description": "Session-relative file path, as returned by the files listing.",
+            "title": "Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "title": "SessionFileLinkRequest",
+        "type": "object"
+      },
+      "SessionFileLinkResponse": {
+        "properties": {
+          "expires_at": {
+            "title": "Expires At",
+            "type": "string"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "url",
+          "expires_at"
+        ],
+        "title": "SessionFileLinkResponse",
         "type": "object"
       },
       "SessionFilePreview": {
@@ -42601,6 +42892,52 @@
           "mode"
         ],
         "title": "SourceRequest",
+        "type": "object"
+      },
+      "SourceRowOut": {
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "source_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Id"
+          },
+          "source_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Name"
+          },
+          "status": {
+            "const": "unavailable",
+            "default": "unavailable",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message"
+        ],
+        "title": "SourceRowOut",
         "type": "object"
       },
       "SourceToolDTO": {
@@ -46112,6 +46449,212 @@
         "title": "ToolGrantsListResponse",
         "type": "object"
       },
+      "ToolRowOut": {
+        "properties": {
+          "asks_approval": {
+            "default": false,
+            "title": "Asks Approval",
+            "type": "boolean"
+          },
+          "code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message"
+          },
+          "mutating": {
+            "title": "Mutating",
+            "type": "boolean"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "remedy": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Remedy"
+          },
+          "source_id": {
+            "title": "Source Id",
+            "type": "string"
+          },
+          "source_name": {
+            "title": "Source Name",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "available",
+              "limited",
+              "unavailable"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "tool_id": {
+            "title": "Tool Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tool_id",
+          "name",
+          "source_id",
+          "source_name",
+          "mutating",
+          "status"
+        ],
+        "title": "ToolRowOut",
+        "type": "object"
+      },
+      "ToolsetOut": {
+        "properties": {
+          "check": {
+            "enum": [
+              "ok",
+              "failed",
+              "not_supported"
+            ],
+            "title": "Check",
+            "type": "string"
+          },
+          "checked_at": {
+            "title": "Checked At",
+            "type": "string"
+          },
+          "code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code"
+          },
+          "engine": {
+            "enum": [
+              "kai",
+              "docker",
+              "unknown"
+            ],
+            "title": "Engine",
+            "type": "string"
+          },
+          "evaluated_user_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Evaluated User Id"
+          },
+          "hidden_unavailable": {
+            "default": 0,
+            "title": "Hidden Unavailable",
+            "type": "integer"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message"
+          },
+          "sources": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/SourceRowOut"
+            },
+            "title": "Sources",
+            "type": "array"
+          },
+          "summary": {
+            "$ref": "#/components/schemas/ToolsetSummary",
+            "default": {
+              "available": 0,
+              "limited": 0,
+              "unavailable": 0
+            }
+          },
+          "surface": {
+            "enum": [
+              "interactive",
+              "api"
+            ],
+            "title": "Surface",
+            "type": "string"
+          },
+          "tools": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/ToolRowOut"
+            },
+            "title": "Tools",
+            "type": "array"
+          }
+        },
+        "required": [
+          "engine",
+          "surface",
+          "checked_at",
+          "check"
+        ],
+        "title": "ToolsetOut",
+        "type": "object"
+      },
+      "ToolsetSummary": {
+        "properties": {
+          "available": {
+            "default": 0,
+            "title": "Available",
+            "type": "integer"
+          },
+          "limited": {
+            "default": 0,
+            "title": "Limited",
+            "type": "integer"
+          },
+          "unavailable": {
+            "default": 0,
+            "title": "Unavailable",
+            "type": "integer"
+          }
+        },
+        "title": "ToolsetSummary",
+        "type": "object"
+      },
       "TopSpend": {
         "properties": {
           "as_of": {
@@ -46630,6 +47173,37 @@
           "secret"
         ],
         "title": "TriggerWithSecretOut",
+        "type": "object"
+      },
+      "TurnStatusResponse": {
+        "description": "Best-effort answer to \"is an answer still being written for this\nconversation\": `running` (the owning gateway or a fresh busy snapshot says\nso), `possibly_running` (an unanswered question inside the staleness\nwindow), `uncertain` (the evidence expired without a completion proof) or\n`idle`. `last_assistant_message_id` is the newest persisted answer, for\nreconciling a rendered transcript.",
+        "properties": {
+          "last_assistant_message_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Assistant Message Id"
+          },
+          "state": {
+            "enum": [
+              "running",
+              "possibly_running",
+              "uncertain",
+              "idle"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state"
+        ],
+        "title": "TurnStatusResponse",
         "type": "object"
       },
       "UiPreviewFeedbackRow": {
@@ -49459,6 +50033,17 @@
             "title": "Language Hint",
             "type": "string"
           },
+          "require_pin": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Require Pin"
+          },
           "twilio_number": {
             "anyOf": [
               {
@@ -49491,15 +50076,37 @@
         "type": "object"
       },
       "VoiceSettingsResponse": {
-        "description": "Whether the agent takes calls, how it sounds, which phone number reaches it, and its usage.",
+        "description": "Whether the agent takes calls, how it sounds, which phone number and switchboard extension reach it, and its usage.",
         "properties": {
           "agent_id": {
             "title": "Agent Id",
             "type": "string"
           },
+          "dial_string": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dial String"
+          },
           "enabled": {
             "title": "Enabled",
             "type": "boolean"
+          },
+          "extension": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Extension"
           },
           "language_hint": {
             "title": "Language Hint",
@@ -49507,6 +50114,22 @@
           },
           "limits": {
             "$ref": "#/components/schemas/VoiceLimits"
+          },
+          "require_pin": {
+            "default": false,
+            "title": "Require Pin",
+            "type": "boolean"
+          },
+          "switchboard_number": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Switchboard Number"
           },
           "twilio_number": {
             "anyOf": [
@@ -50253,6 +50876,9 @@
             "title": "Asset",
             "type": "string"
           },
+          "balance_check": {
+            "$ref": "#/components/schemas/BalanceCheck"
+          },
           "can_control": {
             "title": "Can Control",
             "type": "boolean"
@@ -50375,6 +51001,7 @@
           "status_reason",
           "current",
           "chain",
+          "balance_check",
           "reconciliation",
           "settled_today_usd",
           "settled_month_usd",
@@ -56639,6 +57266,96 @@
           }
         },
         "summary": "Admin Agent Sharing History",
+        "tags": [
+          "admin-agents"
+        ]
+      }
+    },
+    "/api/admin/agents/{agent_id}/tools": {
+      "get": {
+        "description": "The passthrough tools a named person would have on this agent, each with a reason when one is missing.\n\nRead-only diagnostic for an admin. It evaluates the named person's\nidentity the way a run starts for them, and has no execution path: no\ntoken, session, upstream call or rate-limit allowance is used. The result\nis the same sanitized shape the person gets from\n`GET /api/v1/agents/{slug}/tools`, plus `evaluated_user_id`. Audited as\n`admin.agent_tools_inspect`.",
+        "operationId": "admin_agent_tools_api_admin_agents__agent_id__tools_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "title": "Agent Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "User id or email whose tools are inspected",
+            "in": "query",
+            "name": "user",
+            "required": true,
+            "schema": {
+              "description": "User id or email whose tools are inspected",
+              "title": "User",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "surface",
+            "required": false,
+            "schema": {
+              "default": "interactive",
+              "enum": [
+                "interactive",
+                "api"
+              ],
+              "title": "Surface",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ToolsetOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Admin Agent Tools",
         "tags": [
           "admin-agents"
         ]
@@ -93790,6 +94507,71 @@
         ]
       }
     },
+    "/api/chat/sessions/{chat_id}/status": {
+      "get": {
+        "description": "Best-effort \"is an answer still running\" for one conversation, polled\nby a page that has no live socket (a reload mid-answer). Read-only; the\nowner or a live co-drive participant only, anyone else a uniform 404.",
+        "operationId": "get_turn_status_api_chat_sessions__chat_id__status_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "chat_id",
+            "required": true,
+            "schema": {
+              "title": "Chat Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TurnStatusResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Turn Status",
+        "tags": [
+          "chat"
+        ]
+      }
+    },
     "/api/chat/sessions/{chat_id}/ticket": {
       "post": {
         "description": "Mint a fresh WS ticket for an EXISTING session.\n\nPOST /api/chat/sessions creates a new session every time. When the user\nclicks an old conversation in the sidebar after their WS dropped, the\nfrontend needs a way to re-attach to the SAME chat_id (so history\ncontext continues, message threading is preserved) rather than start\na new one. This endpoint is that path: 404 if the session doesn't\nexist or the caller is neither its owner nor a live co-drive\nparticipant, otherwise the same ticket+url shape that ``create_session``\nreturns.\n\nA live PARTICIPANT (invited via ``POST /api/chat/{id}/invite``, never the\nowner) gets a ``ws_url`` pointing at the participant join route\n(``/sessions/{id}/join``) rather than the owner's primary stream\n(``/sessions/{id}/stream``) \u2014 ``ws_join`` is the one path that calls\n``add_sink`` and fans a joiner's frames in alongside the owner's, while\n``ws_stream`` calls ``attach`` and assumes the single primary driver.\nThis is the ONLY session-open path the web client actually calls (see\n``openSession()`` in chat.js) \u2014 before this, a collaborator who followed\nthe working-looking \"Shared with me\" link on ``/chats`` (built from the\nexact same ``chat_id``, see ``_chats_rows``) 404'd here on every open,\neven though the co-drive backend (invite/join-ticket/leave/fork) already\nsupported them end to end.",
@@ -105922,6 +106704,176 @@
           }
         },
         "summary": "Delete Phone Number",
+        "tags": [
+          "me-phone-numbers"
+        ]
+      }
+    },
+    "/api/me/phone-pin": {
+      "delete": {
+        "description": "Remove the caller's personal phone PIN. PIN-protected agents then refuse their phone calls.",
+        "operationId": "delete_phone_pin_api_me_phone_pin_delete",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Phone Pin",
+        "tags": [
+          "me-phone-numbers"
+        ]
+      },
+      "get": {
+        "description": "Whether the caller has a personal phone PIN, used when phoning a PIN-protected agent, and whether it is locked.",
+        "operationId": "get_phone_pin_api_me_phone_pin_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PhonePin"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Phone Pin",
+        "tags": [
+          "me-phone-numbers"
+        ]
+      },
+      "put": {
+        "description": "Set or change the caller's personal phone PIN (4 to 6 digits). Setting it also lifts a lock.",
+        "operationId": "set_phone_pin_api_me_phone_pin_put",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PhonePinBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PhonePin"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Phone Pin",
         "tags": [
           "me-phone-numbers"
         ]
@@ -120015,7 +120967,7 @@
         ]
       },
       "put": {
-        "description": "Turn calls to the agent on or off, pick its voice and language, and set the phone number that reaches it.",
+        "description": "Turn calls to the agent on or off, pick its voice and language, set the phone number that reaches it, and require the caller's phone PIN.\n\nTurning calls on for the first time gives the agent its permanent switchboard extension.",
         "operationId": "put_voice_settings_api_v1_agents__agent_id__voice_settings_put",
         "parameters": [
           {
@@ -120070,6 +121022,9 @@
           },
           "403": {
             "description": "Insufficient permissions"
+          },
+          "409": {
+            "description": "twilio_number_taken, twilio_number_is_switchboard or agent_extensions_exhausted"
           },
           "422": {
             "content": {
@@ -121148,6 +122103,85 @@
         ]
       }
     },
+    "/api/v1/agents/{slug}/tools": {
+      "get": {
+        "description": "The passthrough tools this agent has for YOU, each with a reason when one is missing.\n\nEvaluated for the caller's own identity the way a run starts, without\nstarting one: no session, token or upstream call is made and no rate-limit\nallowance is used. `check` is `ok`, `failed` (could not be checked; never\nread it as an empty list) or `not_supported` (this instance's engine is not\nchecked yet). Reasons are fixed codes with fixed text, never URLs or\npolicy details. `surface` decides how an approval-gated tool reads: on\n`api` a tool that needs approval and has none is `limited`.",
+        "operationId": "get_agent_tools_api_v1_agents__slug__tools_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "surface",
+            "required": false,
+            "schema": {
+              "default": "interactive",
+              "enum": [
+                "interactive",
+                "api"
+              ],
+              "title": "Surface",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ToolsetOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Agent Tools",
+        "tags": [
+          "agent-runtime"
+        ]
+      }
+    },
     "/api/v1/agents/{slug}/triggers": {
       "get": {
         "operationId": "list_triggers_api_v1_agents__slug__triggers_get",
@@ -121986,6 +123020,71 @@
         ]
       }
     },
+    "/api/v1/files/shared/{token}": {
+      "get": {
+        "description": "Serve a file through a signed link from `POST /api/v1/sessions/{session_id}/files/link`.\n\nCarries no credential header by design: the link itself is the\ncredential. A wrong, tampered or other-typed token, a session that is no\nlonger the minting user's, and a path that no longer resolves all answer\nthe same uniform 404. The one exception is a token whose signature is\nvalid but whose lifetime has run out: it answers `410` with a short fixed\npage (HTML when the client accepts it, plain text otherwise) telling the\nreader to ask for a new link, and nothing else. Every response carries\n`Cache-Control: no-store`, `Referrer-Policy: no-referrer` and\n`X-Robots-Tag: noindex`. Read-only: nothing is mutated, so no CSRF token\napplies. Self-audited (`agent.session_file_shared_download`) as the\nminting user; the token never enters the audit row.",
+        "operationId": "download_shared_agent_file_api_v1_files_shared__token__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "token",
+            "required": true,
+            "schema": {
+              "title": "Token",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "410": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Gone"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Download Shared Agent File",
+        "tags": [
+          "agent-runtime"
+        ]
+      }
+    },
     "/api/v1/jobs/{job_id}": {
       "get": {
         "description": "Owner-scoped job read. 404 (not 403) when the job exists but belongs\nto someone else \u2014 existence is not leaked to a non-owner, matching the\nposture `app/api/agents_admin.py` documents for `{id}` routes.\n\nDefense-in-depth (mirrors `require_agent_runtime_principal`'s binding\non the responses endpoint): when the presented credential is an agent\nPAT, ALSO 404 unless the job's own payload `agent_id` matches the PAT's\n`agent_id` claim \u2014 an owner's agent-A PAT must not be able to read a job\nthat was created against agent B, even though both jobs belong to the\nsame owner user.",
@@ -122649,6 +123748,235 @@
         "summary": "Cancel Session",
         "tags": [
           "agent-sessions"
+        ]
+      }
+    },
+    "/api/v1/sessions/{session_id}/files": {
+      "get": {
+        "description": "List the files an agent session produced.\n\nThe key a SYNCHRONOUS `agent_ask` / `POST /api/v1/agents/{slug}/responses`\nanswer hands back is its `session_id` (a `200` carries no `job_id`), so\nthis is the route that reaches a quick answer's files; the job-keyed\n`GET /api/v1/jobs/{job_id}/files` serves the same listing for a\nbackground run. Same two sources and the same `SessionFilesResponse` shape.\nOwner-only: 404 uniformly for an unknown session, someone else's session,\nand (agent-PAT caller) a session of a different agent. Exempt from audit\n(`exempt:self`) like the job listing: filenames and sizes only.\n\nFiles of sessions this one delegated to (`delegate_to_agent`) are listed\ntoo, each entry carrying the `session_id` it lives in; download or link\nsuch a file with that id. An entry of the session itself has no\n`session_id`. Delegated sessions are discoverable on the Postgres backend\nonly.",
+        "operationId": "list_agent_session_files_api_v1_sessions__session_id__files_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "title": "Session Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "false skips the live engine sandbox call and lists only files already harvested or uploaded.",
+            "in": "query",
+            "name": "live",
+            "required": false,
+            "schema": {
+              "default": true,
+              "description": "false skips the live engine sandbox call and lists only files already harvested or uploaded.",
+              "title": "Live",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionFilesResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Agent Session Files",
+        "tags": [
+          "agent-runtime"
+        ]
+      }
+    },
+    "/api/v1/sessions/{session_id}/files/download": {
+      "get": {
+        "description": "Download one file an agent session produced.\n\nSame owner scoping as `list_agent_session_files` and the same serving\nposture as the job download: attachment + nosniff, from the live sandbox\nwhen it still has the file, from the harvested copy otherwise; 404 for\nanything that does not resolve. Self-audited (`agent.session_file_download`)\nbecause the MCP tool self-calls it over a PAT, where a same-request\n`token.first_use_new_ip` row would make the middleware skip the declared\naction.",
+        "operationId": "download_agent_session_file_api_v1_sessions__session_id__files_download_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "title": "Session Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Session-relative file path, as returned by GET /api/v1/sessions/{session_id}/files.",
+            "in": "query",
+            "name": "path",
+            "required": true,
+            "schema": {
+              "description": "Session-relative file path, as returned by GET /api/v1/sessions/{session_id}/files.",
+              "title": "Path",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Download Agent Session File",
+        "tags": [
+          "agent-runtime"
+        ]
+      }
+    },
+    "/api/v1/sessions/{session_id}/files/link": {
+      "post": {
+        "description": "Mint a short-lived signed link a browser can open without a token.\n\nOwner-only, same scoping as the files listing. Only a deliverable can be\nlinked: the file must exist under `outputs/`, so a workspace file the\nagent did not produce answers the same `404` as a missing one.\nThe link is `GET /api/v1/files/shared/{token}` on the instance's public\nURL (`PUBLIC_URL` / `server.public_url` / `AGNES_BASE_URL` / `SERVER_URL`\nwhen it is an absolute http(s) origin; the request's own host is never\nused, and `409 public_url_not_pinned` is returned when no such origin is\nconfigured). The token is signed with\nthe server key, carries only the owner, session and path, expires after\n`agent_runtime.file_link_ttl_s` seconds (default 600, clamped 60-86400),\nand is re-checked against the live session on every use. The audit row\nrecords the path, never the token.",
+        "operationId": "create_agent_session_file_link_api_v1_sessions__session_id__files_link_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "title": "Session Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SessionFileLinkRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionFileLinkResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Agent Session File Link",
+        "tags": [
+          "agent-runtime"
         ]
       }
     },
@@ -123917,7 +125245,7 @@
             }
           },
           {
-            "description": "Only accesses of this Funding User",
+            "description": "Only accesses this Funding User paid for in any generation",
             "in": "query",
             "name": "funding_user_id",
             "required": false,
@@ -123931,7 +125259,7 @@
                   "type": "null"
                 }
               ],
-              "description": "Only accesses of this Funding User",
+              "description": "Only accesses this Funding User paid for in any generation",
               "title": "Funding User Id"
             }
           },
@@ -125757,7 +127085,7 @@
     },
     "/api/v1/wallet/finance/reconciliation": {
       "get": {
-        "description": "Reconcile the Agent Wallet for a period by chain date, next to its current position.\n\n`period` is history: opening + deposits \u2212 settled outflows \u2212 unexplained outflows + adjustments = closing,\ndated by the block that moved the cash; `recorded_basis_entries` counts entries dated only by when they were\nrecorded. A figure without data is null, never zero. `period` never contains current pending:\n`period.as_of` is when it was read. `complete` is true only once the period has ended and reconciliation has\nread the chain through its end (`reconciled_through`, the time of the last block read, is at or after `until`);\nuntil then the period is \"to date\", and `bridge.reserved_in_settled_after_usd` and\n`bridge.reserved_in_still_pending_usd` change with time and are as of `period.as_of`. All bounds are returned\nin UTC. `current` is always now: the ledger position from one snapshot, the live chain balance with its own\nobservation time, and how far reconciliation has got (`reconciled_through_block` with `scan_checked_at`).\n`unreconciled_difference_usd` (chain minus ledger) is given only while reconciliation is current; otherwise it is\nnull and `unreconciled_difference_unknown_reason` says why. While purchases are pending or a deposit has not been\nread yet, a non-zero difference is expected and is not money gone missing. `checked_through` is the time of the\nlast block read; `reconciliation_status` is `delayed` when the last check or that block is older than the stale\nthreshold. `scan_failure` is a short code for why the last scan failed (`provider_refused_range`,\n`provider_capacity_insufficient`, `provider_unavailable`, `not_configured`, `other`) and `scan_failed_at` the\nfirst failure of the streak; both are null after a scan succeeds.",
+        "description": "Reconcile the Agent Wallet for a period by chain date, next to its current position.\n\n`period` is history: opening + deposits \u2212 settled outflows \u2212 unexplained outflows + adjustments = closing,\ndated by the block that moved the cash; `recorded_basis_entries` counts entries dated only by when they were\nrecorded. A figure without data is null, never zero. `period` never contains current pending:\n`period.as_of` is when it was read. `complete` is true only once the period has ended and reconciliation has\nread the chain through its end (`reconciled_through`, the time of the last block read, is at or after `until`);\nuntil then the period is \"to date\", and `bridge.reserved_in_settled_after_usd` and\n`bridge.reserved_in_still_pending_usd` change with time and are as of `period.as_of`. All bounds are returned\nin UTC. `current` is always now: the ledger position from one snapshot, the live chain balance with its own\nobservation time, and how far reconciliation has got (`reconciled_through_block` with `scan_checked_at`).\n`unreconciled_difference_usd` (chain minus ledger) is given only while reconciliation is current; otherwise it is\nnull and `unreconciled_difference_unknown_reason` says why. While purchases are pending or a deposit has not been\nread yet, a non-zero difference is expected and is not money gone missing. `checked_through` is the time of the\nlast block read; `reconciliation_status` is `delayed` when the last check or that block is older than the stale\nthreshold. `scan_failure` is a short code for why the last scan failed (`provider_refused_range`,\n`provider_capacity_insufficient`, `provider_unavailable`, `provider_rate_limited`, `not_configured`, `other`),\n`scan_failure_detail` the provider's sanitized answer as plain text, and `scan_failed_at` the first failure of\nthe streak; all three are null after a scan succeeds.",
         "operationId": "wallet_reconciliation_api_v1_wallet_finance_reconciliation_get",
         "parameters": [
           {
@@ -127255,7 +128583,7 @@
     },
     "/api/v1/wallet/overview": {
       "get": {
-        "description": "The Agent Wallet's status, current figures from one snapshot, the live chain balance and what needs action.\n\n`current` is read in one database snapshot (`as_of`); `available_usd` is the ledger balance minus pending and is\nnull when the ledger has no entries. `chain` is a separate live read with its own `observed_at`. Settled today and\nthis month are dated by reservation date in UTC. `action_items` lists live conditions first, then every unresolved\nnotice of a condition or an investigation, newest first, whatever its age, up to a cap; `action_truncated` is true\nwhen older ones were left out, and `GET /api/v1/wallet/notices?status=unresolved` lists them. `activity_items`\nlists notices that only inform (a new Merchant, a top-up, an allowance threshold, an expiry), resolved or not,\nfrom the attention window, newest first, up to its own cap with its own `activity_truncated`; a long run of\nactivity never hides an item that needs action. Every notice item carries a plain-text `message` that may quote\nuntrusted text. A notice that Agnes closed itself once the condition recovered has `resolved_automatically` true\nand no `resolved_by`. `can_manage_notices` is true when the caller may acknowledge and resolve notices.\n`reconciliation.checked_through` is the time of the last block reconciliation has read; `status` is `delayed`\nwhen the last check or that block is older than the stale threshold. `reconciliation.failure` is a short code\n(`provider_refused_range`, `provider_capacity_insufficient`, `provider_unavailable`, `not_configured`, `other`)\nfor why the last scan failed, with `failed_at` the first failure of the streak; both are null after a scan\nsucceeds, which alone does not mean reconciliation has caught up.",
+        "description": "The Agent Wallet's status, current figures from one snapshot, the live chain balance and what needs action.\n\n`current` is read in one database snapshot (`as_of`); `available_usd` is the ledger balance minus pending and is\nnull when the ledger has no entries. `chain` is a separate live read with its own `observed_at`. Settled today and\nthis month are dated by reservation date in UTC. `action_items` lists live conditions first, then every unresolved\nnotice of a condition or an investigation, newest first, whatever its age, up to a cap; `action_truncated` is true\nwhen older ones were left out, and `GET /api/v1/wallet/notices?status=unresolved` lists them. `activity_items`\nlists notices that only inform (a new Merchant, a top-up, an allowance threshold, an expiry), resolved or not,\nfrom the attention window, newest first, up to its own cap with its own `activity_truncated`; a long run of\nactivity never hides an item that needs action. Every notice item carries a plain-text `message` that may quote\nuntrusted text. A notice that Agnes closed itself once the condition recovered has `resolved_automatically` true\nand no `resolved_by`. `can_manage_notices` is true when the caller may acknowledge and resolve notices.\n`reconciliation.checked_through` is the time of the last block reconciliation has read; `status` is `delayed`\nwhen the last check or that block is older than the stale threshold. `reconciliation.failure` is a short code\n(`provider_refused_range`, `provider_capacity_insufficient`, `provider_unavailable`, `provider_rate_limited`,\n`not_configured`, `other`) for why the last scan failed, with `failure_detail` the provider's sanitized answer\n(plain text, for example `eth_getLogs: HTTP 429; RPC -32011; request limit reached`) and `failed_at` the first\nfailure of the streak; all three are null after a scan succeeds, which alone does not mean reconciliation has\ncaught up. `balance_check` compares the chain balance\nat one recent block with what the ledger can account for (the ledger balance minus every signed Wallet Purchase)\nand does not depend on reconciliation having caught up: `shortfall` means the wallet holds less than that, with\n`shortfall_usd` the gap, `block` the block read and `observed_at` the time; `unknown` (with `unknown_reason`)\nmeans no verdict was possible and is never a clean bill. A shortfall is a lower bound and does not attribute or\nprove a loss.",
         "operationId": "wallet_overview_api_v1_wallet_overview_get",
         "parameters": [
           {
@@ -128317,9 +129645,40 @@
         ]
       }
     },
+    "/api/voice/twilio/extension": {
+      "post": {
+        "description": "Twilio Gather callback on the switchboard: routes the call by the agent extension the caller typed.",
+        "operationId": "twilio_extension_api_voice_twilio_extension_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/xml": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "TwiML that answers the call"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "invalid_signature, account_mismatch or twilio_not_configured"
+          },
+          "501": {
+            "description": "requires_postgres_backend"
+          }
+        },
+        "summary": "Twilio Extension",
+        "tags": [
+          "voice"
+        ]
+      }
+    },
     "/api/voice/twilio/incoming": {
       "post": {
-        "description": "Twilio voice webhook for an agent's phone number: identifies the caller by caller ID and answers with TwiML.",
+        "description": "Twilio voice webhook for an agent's phone number or the switchboard: identifies the caller by caller ID and answers with TwiML.",
         "operationId": "twilio_incoming_api_voice_twilio_incoming_post",
         "responses": {
           "200": {
@@ -128343,6 +129702,37 @@
           }
         },
         "summary": "Twilio Incoming",
+        "tags": [
+          "voice"
+        ]
+      }
+    },
+    "/api/voice/twilio/pin": {
+      "post": {
+        "description": "Twilio Gather callback for a PIN-protected agent: checks the caller's personal phone PIN before connecting.",
+        "operationId": "twilio_pin_api_voice_twilio_pin_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/xml": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "TwiML that answers the call"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "invalid_signature, account_mismatch or twilio_not_configured"
+          },
+          "501": {
+            "description": "requires_postgres_backend"
+          }
+        },
+        "summary": "Twilio Pin",
         "tags": [
           "voice"
         ]

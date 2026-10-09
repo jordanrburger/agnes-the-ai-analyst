@@ -39,8 +39,8 @@ this way.
 
 ## Sharing
 
-The agent that bought the access, or the person whose budget paid for it,
-decides who may use it: `self`, one or more groups, or `everyone`.
+The agent that bought the access, or the person who manages it, decides who
+may use it: `self`, one or more groups, or `everyone`.
 
 - A share is capped by the reach of the person the agent serves. A group the
   person is not in cannot be shared with.
@@ -81,7 +81,7 @@ result somewhere public without reading it.
 ## Expiry and renewal
 
 An access expires at most 14 days after purchase, whatever is left on it, and
-{{ brand }} tells the person whose budget paid for it before it does. Renewal is a **new
+{{ brand }} tells the person who manages it before it does. Renewal is a **new
 purchase**: the agent buys again for the same access and keeps its sharing.
 Work started under the old token, such as an Actor run or its stored data, is
 not reachable through {{ brand }} after the new token takes over, so fetch what
