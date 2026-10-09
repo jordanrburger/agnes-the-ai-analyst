@@ -246,13 +246,26 @@ def test_resolve_marks_the_event_handled_through_the_repo(monkeypatch):
     resolved: list[tuple] = []
 
     class _Resolving:
-        def resolve(self, event_key, resolution):
-            resolved.append((event_key, resolution))
+        def resolve(self, event_key, resolution, by_user_id=None):
+            resolved.append((event_key, resolution, by_user_id))
             return 1
 
     monkeypatch.setattr("src.repositories.notifications_inbox_repo", lambda: _Resolving())
     notif.resolve_notifications("access_request:r1:created", "Approved by Petr")
-    assert resolved == [("access_request:r1:created", "Approved by Petr")]
+    assert resolved == [("access_request:r1:created", "Approved by Petr", None)]
+
+
+def test_resolve_passes_who_handled_it_to_the_repo(monkeypatch):
+    resolved: list[tuple] = []
+
+    class _Resolving:
+        def resolve(self, event_key, resolution, by_user_id=None):
+            resolved.append((event_key, resolution, by_user_id))
+            return 1
+
+    monkeypatch.setattr("src.repositories.notifications_inbox_repo", lambda: _Resolving())
+    notif.resolve_notifications("access_request:r1:created", "Approved by Petr", by_user_id="u9")
+    assert resolved == [("access_request:r1:created", "Approved by Petr", "u9")]
 
 
 def test_resolve_on_the_duckdb_backend_does_nothing_quietly(monkeypatch):

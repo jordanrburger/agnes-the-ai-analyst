@@ -1380,8 +1380,13 @@ def share(
         levels = state.get("levels") or {}
         group_ids = state.get("group_ids") or []
         people = state.get("users") or []
+        audience = state.get("audience")
         typer.echo(f"visibility={state.get('visibility')}")
-        if not group_ids and not people:
+        if audience == "everyone":
+            typer.echo("Every signed-in user can open this artifact.")
+        elif audience == "public_link":
+            typer.echo("Anyone with the link can open this artifact (see its password and external-access settings).")
+        if not group_ids and not people and audience is None:
             typer.echo(
                 "Not shared with any group. Grant one with: agnes artifact share ARTIFACT --group G --level reader"
             )

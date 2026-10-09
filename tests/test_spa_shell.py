@@ -787,7 +787,7 @@ def test_build_bootstrap_shape(monkeypatch: pytest.MonkeyPatch) -> None:
         "instance": {"name": "Acme Analyst", "brand": "Agnes", "brand_short": "Agnes"},
         "route": "/me",
         "routes": [
-            {"path": "/admin/widgets", "spa": True},
+            {"path": "/admin/widgets", "spa": True, "stylesheets": [spa._static_url("css/icon_btn.css")]},
             {"path": "/admin/gated", "spa": True},
             {"path": "/me", "spa": True},
             {"path": "/admin/still-jinja", "spa": False},
@@ -843,6 +843,18 @@ def test_route_entry_carries_section_tabs_only_when_opted_in() -> None:
     assert [t["active"] for t in tabs] == [False, False, True, False]
     assert [bool(t.get("chain")) for t in tabs] == [True, True, True, False]
     assert "section_tabs" not in by_path["/admin/data-packages/{package_id}"]
+
+
+def test_route_entry_carries_its_stylesheets_so_a_hosted_page_can_load_them() -> None:
+    styled = spa.SpaRoute(path="/admin/store/lint", spa=True, stylesheets=("css/admin_store_lint.css",))
+    plain = spa.SpaRoute(path="/inbox", spa=True)
+    off = spa.SpaRoute(path="/admin/old", spa=False, stylesheets=("css/admin_store_lint.css",))
+    boot = spa.build_bootstrap(PLAIN_USER, "tok", plain, [styled, plain, off])
+    by_path = {r["path"]: r for r in boot["routes"]}
+    assert len(by_path["/admin/store/lint"]["stylesheets"]) == 1
+    assert by_path["/admin/store/lint"]["stylesheets"][0].startswith("/static/css/admin_store_lint.css")
+    assert "stylesheets" not in by_path["/inbox"]
+    assert "stylesheets" not in by_path["/admin/old"]
 
 
 # ---------------------------------------------------------------- shell rendering
@@ -1291,6 +1303,19 @@ def test_a_full_width_route_drops_the_centred_container(tmp_path: Path, monkeypa
     assert "full=True" in client.get("/wide").text
     real = (Path(spa.__file__).parent / "templates" / "spa_shell.html").read_text()
     assert "{% if spa_full_width %}container--full{% endif %}" in real
+
+
+def test_an_app_screen_route_marks_the_body_and_the_stylesheet_strips_the_page_chrome(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    routes = [spa.SpaRoute(path="/screen", spa=True, title="Screen", chrome="app", admin=False, app_screen=True)]
+    client = _shell_client(tmp_path, monkeypatch, routes)
+    (tmp_path / "templates" / "spa_shell.html").write_text("APP|{{ spa_title }}|screen={{ spa_app_screen }}")
+    assert "screen=True" in client.get("/screen").text
+    real = (Path(spa.__file__).parent / "templates" / "spa_shell.html").read_text()
+    assert "{% if spa_app_screen %} container--app-screen{% endif %}" in real
+    css = (Path(spa.__file__).parent / "static" / "style-custom.css").read_text()
+    assert ".container.container--app-screen { max-width: none; padding: 0; }" in css
 
 
 class TestRecipeShellHidesWhatTheApiHides:

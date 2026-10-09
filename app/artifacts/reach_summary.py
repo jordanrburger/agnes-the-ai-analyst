@@ -94,9 +94,7 @@ def compose_reach_summary(
     people_phrase = _and_join(person_names) if names_people else _people_count(len(people))
     if anonymous_possible:
         who = "Anyone with the link"
-    elif is_public:
-        who = f"{signed_in_all} (public links are turned off on this instance)"
-    elif instance_audience == "everyone" or any(g.get("is_everyone") for g in shared_with):
+    elif (instance_audience == "everyone" and not is_public) or any(g.get("is_everyone") for g in shared_with):
         who = signed_in_all
     elif groups and person_names:
         who = (
@@ -111,6 +109,8 @@ def compose_reach_summary(
         who = "Only " + people_phrase
     else:
         who = "Only you" if viewer_is_owner else f"Only {owner_label}"
+    if is_public and external_denied:
+        who += " (public links are turned off on this instance)"
     if is_public and has_password:
         who += " — password required"
     managers = [str(g["name"]) for g in shared_with if g.get("level") == "manage"]

@@ -20,7 +20,7 @@
 | Semantic annotations slice 1 | may run in parallel (#3839); owns the effective document for semantic models; nothing here touches it |
 | M7 legacy clean-up | after M3 (#3838); deletes the legacy readers this plan leaves in place |
 
-To keep merges with M2b clean: new repository methods are **appended** to the end of `memory_items_pg.py` (no existing method changes), the reference doc gets a **new section at the end**, and the migration takes number `0244` (renumbered after M2b landed as `0243_memory_signal_consumption`) so its filename cannot collide with M2b's `0242`.
+To keep merges with M2b clean: new repository methods are **appended** to the end of `memory_items_pg.py` (no existing method changes), the reference doc gets a **new section at the end**, and the migration takes number `0250` (renumbered twice as `main` took 0243–0249) so its filename cannot collide with M2b's `0242`.
 
 ## Global Constraints
 
@@ -52,8 +52,8 @@ To keep merges with M2b clean: new repository methods are **appended** to the en
 **Files:**
 - Modify: `src/models/memory_items.py` (append `MemoryItemUsage`)
 - Modify: `src/models/__init__.py` (import + `__all__`)
-- Create: `migrations/versions/0244_memory_item_usage.py`
-- Modify: `migrations/shipped_revision_ids.txt` (append `0244_memory_item_usage`)
+- Create: `migrations/versions/0250_memory_item_usage.py`
+- Modify: `migrations/shipped_revision_ids.txt` (append `0250_memory_item_usage`)
 - Modify: `scripts/migrate_duckdb_to_pg/__init__.py` (`_PK_COLUMNS["memory_item_usage"]`)
 - Test: `tests/db_pg/test_memory_item_usage_schema_pg.py`
 
@@ -141,12 +141,12 @@ In `src/models/__init__.py`, extend the existing line to `from src.models.memory
 
 Read the head first: `alembic heads`. Use it as `down_revision` (today `0241_wallet_mandate_spenders`; `0242_memory_signal_consumption` if M2b has landed).
 
-`migrations/versions/0244_memory_item_usage.py`:
+`migrations/versions/0250_memory_item_usage.py`:
 
 ```python
 """memory item usage: which conversations were delivered or retrieved which item revisions
 
-Revision ID: 0244_memory_item_usage
+Revision ID: 0250_memory_item_usage
 Revises: 0241_wallet_mandate_spenders
 Create Date: 2026-10-09
 """
@@ -158,7 +158,7 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0244_memory_item_usage"
+revision: str = "0250_memory_item_usage"
 down_revision: str | Sequence[str] | None = "0241_wallet_mandate_spenders"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
@@ -187,7 +187,7 @@ def downgrade() -> None:
     op.drop_table("memory_item_usage")
 ```
 
-Append `0244_memory_item_usage` to `migrations/shipped_revision_ids.txt`. In `scripts/migrate_duckdb_to_pg/__init__.py`, after the `"memory_item_domains"` entry in `_PK_COLUMNS`, add:
+Append `0250_memory_item_usage` to `migrations/shipped_revision_ids.txt`. In `scripts/migrate_duckdb_to_pg/__init__.py`, after the `"memory_item_domains"` entry in `_PK_COLUMNS`, add:
 
 ```python
     "memory_item_usage": ["source", "thread_id", "item_id", "revision", "kind"],
@@ -196,12 +196,12 @@ Append `0244_memory_item_usage` to `migrations/shipped_revision_ids.txt`. In `sc
 - [ ] **Step 5: Run to verify it passes**
 
 Run: `.venv/bin/pytest tests/db_pg/test_memory_item_usage_schema_pg.py tests/test_alembic_revision_ratchet.py tests/db_pg/test_data_migration.py -q && alembic heads`
-Expected: PASS; `alembic heads` prints exactly one head, `0244_memory_item_usage`.
+Expected: PASS; `alembic heads` prints exactly one head, `0250_memory_item_usage`.
 
 - [ ] **Step 6: Commit and push**
 
 ```bash
-git add src/models/memory_items.py src/models/__init__.py migrations/versions/0244_memory_item_usage.py migrations/shipped_revision_ids.txt scripts/migrate_duckdb_to_pg/__init__.py tests/db_pg/test_memory_item_usage_schema_pg.py
+git add src/models/memory_items.py src/models/__init__.py migrations/versions/0250_memory_item_usage.py migrations/shipped_revision_ids.txt scripts/migrate_duckdb_to_pg/__init__.py tests/db_pg/test_memory_item_usage_schema_pg.py
 git commit -m "feat(memory): memory_item_usage table for delivered and retrieved items"
 git push
 ```

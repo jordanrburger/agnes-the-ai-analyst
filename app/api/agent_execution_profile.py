@@ -109,6 +109,7 @@ class EffectiveExecutionProfile(BaseModel):
 class ExecutionPolicyOut(BaseModel):
     allowed_templates: list[str]
     allowed_egress_hosts: list[str]
+    egress_warnings: list[str] = []
     max_turns_ceiling: int
     tool_timeout_s_ceiling: int
     run_budget_usd_ceiling: float

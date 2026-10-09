@@ -426,7 +426,7 @@
             _resetPending();
             if (target) {
               e.preventDefault();
-              window.location.href = target;
+              if (window.AgnesNav) window.AgnesNav.go(target); else window.location.href = target;
             }
           }
         });

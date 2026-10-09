@@ -13,6 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from app.auth.access import can_access, can_access_session, is_user_admin, require_admin
 from app.auth.dependencies import _get_db, get_current_user
 from app.auth.session_principal import PRINCIPAL_TYPES
+from app.services.admin_queue_notify import refreshes_admin_queue
 from src.audit_helpers import identity_for_audit, log_safe
 from src.knowledge_directive_scan import DELIVERY_NOTICE, scan_item
 from src.next_actions import validate_follow_ups
@@ -910,6 +911,7 @@ def _audit_action(conn, admin: dict, action: str, item_id: str, details: dict = 
 
 
 @router.post("/admin/approve")
+@refreshes_admin_queue
 async def admin_approve(
     item_id: str,
     user: dict = Depends(require_admin),
@@ -937,6 +939,7 @@ async def admin_approve(
 
 
 @router.post("/admin/reject")
+@refreshes_admin_queue
 async def admin_reject(
     item_id: str,
     request: AdminActionRequest,
@@ -1071,6 +1074,7 @@ async def mark_unmandatory(
 
 
 @router.post("/admin/revoke")
+@refreshes_admin_queue
 async def admin_revoke(
     item_id: str,
     request: AdminActionRequest,
@@ -1105,6 +1109,7 @@ async def admin_edit(
 
 
 @router.post("/admin/batch")
+@refreshes_admin_queue
 async def admin_batch(
     request: BatchActionRequest,
     user: dict = Depends(require_admin),
@@ -1710,6 +1715,7 @@ async def admin_bulk_update(
 
 
 @router.post("/admin/bulk-reject")
+@refreshes_admin_queue
 async def admin_bulk_reject(
     request: BulkRejectRequest,
     user: dict = Depends(require_admin),
