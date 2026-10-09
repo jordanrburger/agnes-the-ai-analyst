@@ -82,6 +82,22 @@ duckdbExtensions = softwareSystem "DuckDB extension repository" "Community and c
     tags "Vendor"
 }
 
+acmeCa = softwareSystem "Public ACME CA" "The certificate authority Caddy obtains and renews TLS certificates from over ACME, unless the instance loads its own certificate." {
+    tags "Vendor"
+}
+
+googleFonts = softwareSystem "Google Fonts" "fonts.googleapis.com: the Inter font the browser loads on the default paper theme, and design-system font stylesheets on the default font-host allowlist." {
+    tags "Vendor"
+}
+
+cdnjs = softwareSystem "cdnjs" "Public CDN the browser loads the CodeMirror editor from on /admin/prompts." {
+    tags "Vendor"
+}
+
+packageIndex = softwareSystem "Python package index" "PyPI or an internal mirror, from which uv resolves the agnes CLI's dependencies on install and self-upgrade." {
+    tags "Vendor"
+}
+
 externalMcpServers = softwareSystem "Upstream MCP servers" "Admin-registered remote or stdio MCP servers whose tools Agnes materializes or passes through, and paid MCP endpoints." {
     tags "Vendor"
 }

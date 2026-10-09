@@ -38,6 +38,9 @@ flowchart TB
   e_marketplaceRepos["Marketplace git repositories<br/>[Software System]"]
   e_gitHosts["Git hosts<br/>[Software System]"]
   e_duckdbExtensions["DuckDB extension repository<br/>[Software System]"]
+  e_acmeCa["Public ACME CA<br/>[Software System]"]
+  e_googleFonts["Google Fonts<br/>[Software System]"]
+  e_cdnjs["cdnjs<br/>[Software System]"]
   e_externalMcpServers["Upstream MCP servers<br/>[Software System]"]
   e_slack["Slack<br/>[Software System]"]
   e_telegram["Telegram<br/>[Software System]"]
@@ -95,10 +98,13 @@ flowchart TB
   e_agnes -->|"Reads USDC state"| e_evmChain
   e_agnes -->|"Buys access over x402"| e_x402Network
   e_agnes -->|"kai-agent sandboxes"| e_e2b
+  e_agnes -->|"Obtains TLS certificates"| e_acmeCa
+  e_agnes -->|"Browsers load web fonts"| e_googleFonts
+  e_agnes -->|"Browsers load the CodeMirror editor"| e_cdnjs
   classDef external fill:#1a5c33,stroke:#0f3a20,color:#ffffff
   classDef person fill:#08427b,stroke:#052e56,color:#ffffff
   classDef system fill:#1168bd,stroke:#0b4884,color:#ffffff
-  class e_aws,e_azure,e_gcp,e_keboola,e_bigquery,e_databricks,e_snowflake,e_jira,e_sharepoint,e_entra,e_googleWorkspace,e_oidcIdp,e_anthropic,e_vertex,e_openaiCompat,e_llmDispatcher,e_geminiLive,e_objectStore,e_marketplaceRepos,e_gitHosts,e_duckdbExtensions,e_externalMcpServers,e_slack,e_telegram,e_twilio,e_smtpRelay,e_webhookReceivers,e_supportTracker,e_otlpCollector,e_evmChain,e_x402Network,e_e2b,e_clientApp,e_mcpClients external
+  class e_aws,e_azure,e_gcp,e_keboola,e_bigquery,e_databricks,e_snowflake,e_jira,e_sharepoint,e_entra,e_googleWorkspace,e_oidcIdp,e_anthropic,e_vertex,e_openaiCompat,e_llmDispatcher,e_geminiLive,e_objectStore,e_marketplaceRepos,e_gitHosts,e_duckdbExtensions,e_acmeCa,e_googleFonts,e_cdnjs,e_externalMcpServers,e_slack,e_telegram,e_twilio,e_smtpRelay,e_webhookReceivers,e_supportTracker,e_otlpCollector,e_evmChain,e_x402Network,e_e2b,e_clientApp,e_mcpClients external
   class e_analyst,e_businessUser,e_administrator person
   class e_agnes,e_workstation system
 ```
@@ -1419,6 +1425,7 @@ Components of `api` in the group Artifacts.
 flowchart LR
   e_gcp["Google Cloud<br/>[Software System]"]
   e_objectStore["Object store<br/>[Software System]"]
+  e_googleFonts["Google Fonts<br/>[Software System]"]
   e_smtpRelay["SMTP relay<br/>[Software System]"]
   e_webhookReceivers["Webhook receivers<br/>[Software System]"]
   e_otlpCollector["OTLP collector<br/>[Software System]"]
@@ -1480,6 +1487,7 @@ flowchart LR
   e_apiArtifactsReader -->|"Streams head documents [S3]"| e_objectStore
   e_apiArtifactsReader -->|"Reader-session end markers and view-as epochs [Redis]"| e_coordination
   e_apiArtifactsReader -->|"Artifacts, comments, shares and reader sessions [SQL]"| e_appState
+  e_apiArtifactsReader -->|"A reader's browser loads a design system's font stylesheet from an allowlisted…"| e_googleFonts
   e_apiArtifactsService -->|"Writes and streams version blobs; presigns raw downloads [in-process]"| e_apiArtifactsBlobStore
   e_apiArtifactsService -->|"Resolves and pins a version's content system [in-process]"| e_apiContentSystems
   e_apiArtifactsService -->|"Validates a version's queries.json at publish [in-process]"| e_apiArtifactsLiveData
@@ -1536,7 +1544,7 @@ flowchart LR
   classDef infra fill:#444444,stroke:#222222,color:#ffffff
   class e_spaArtifacts,e_apiConfig,e_apiPatResolver,e_apiAccess,e_apiGrants,e_apiQuery,e_apiRemoteEngines,e_apiPolicies,e_apiSourceAccess,e_apiCollectionsApi,e_apiArtifacts,e_apiArtifactsReader,e_apiArtifactsService,e_apiArtifactsSharing,e_apiArtifactsLiveData,e_apiArtifactsBlobStore,e_apiContentSystems,e_apiStackApi,e_apiMarketplaceApi,e_apiStore,e_apiNotify,e_apiVoice,e_apiWeb,e_apiChatClient,e_gwChatApi,e_gwArtifactChat,e_wkRuntime,e_wkDeliveries,e_wkMirror,e_wkLlmClient,e_wkArtifactsJobs,e_cliPublish,e_cliAdminContent component
   class e_appState,e_stateDisk datastore
-  class e_gcp,e_objectStore,e_smtpRelay,e_webhookReceivers,e_otlpCollector external
+  class e_gcp,e_objectStore,e_googleFonts,e_smtpRelay,e_webhookReceivers,e_otlpCollector external
   class e_coordination infra
 ```
 
@@ -1994,6 +2002,8 @@ Components of `api` in the group Web UI.
 
 ```mermaid
 flowchart LR
+  e_googleFonts["Google Fonts<br/>[Software System]"]
+  e_cdnjs["cdnjs<br/>[Software System]"]
   e_spaShell["SPA runtime and typed API client<br/>[Component in Web SPA: React, TanStack Router, openapi-fetch]"]
   e_apiAppFactory["App factory and process roles<br/>[Component in role: api: Python, FastAPI]"]
   e_apiPatResolver["Caller resolution<br/>[Component in role: api: Python]"]
@@ -2028,6 +2038,8 @@ flowchart LR
   e_apiWeb -->|"Page data [SQL]"| e_appState
   e_apiWeb -->|"Store page visibility gate, covers and owner display [in-process]"| e_apiMarketplaceApi
   e_apiWeb -->|"Artifact list, detail and content-system pages [in-process]"| e_apiArtifactsService
+  e_apiWeb -->|"Pages link the Inter font stylesheet the browser loads on the default theme…"| e_googleFonts
+  e_apiWeb -->|"/admin/prompts links the CodeMirror editor the browser loads [HTTPS]"| e_cdnjs
   e_apiChatClient -->|"Chat WebSocket with last_seq; chat REST; per-user status stream [WebSocket…"| e_gwChatApi
   e_apiChatClient -->|"Voice call WebSocket [WebSocket]"| e_gwVoice
   e_apiChatClient -->|"Sanitizes markdown through markdown_safe.js [in-process]"| e_apiWebAssets
@@ -2040,8 +2052,10 @@ flowchart LR
   e_spaShell -->|"Bootstrap JSON (user, CSRF token, routes) and the hashed bundle [HTML + JSON]"| e_apiWeb
   classDef component fill:#85bbf0,stroke:#5d82a8,color:#000000
   classDef datastore fill:#4a6fa5,stroke:#33507a,color:#ffffff
+  classDef external fill:#1a5c33,stroke:#0f3a20,color:#ffffff
   class e_spaShell,e_apiAppFactory,e_apiPatResolver,e_apiAccess,e_apiAgentsApi,e_apiArtifacts,e_apiArtifactsService,e_apiLibraryModels,e_apiMarketplaceApi,e_apiInstanceAdmin,e_apiOnboarding,e_apiUsage,e_apiWeb,e_apiChatClient,e_apiWebAssets,e_gwChatApi,e_gwVoice,e_cliSharedContracts component
   class e_appState datastore
+  class e_googleFonts,e_cdnjs external
 ```
 
 ### role: gateway › Session lifecycle
@@ -2928,6 +2942,7 @@ Components of `cli` in the group Workspace convergence.
 
 ```mermaid
 flowchart LR
+  e_packageIndex["Python package index<br/>[Software System]"]
   e_apiIdentityApi["Users, groups and tokens API<br/>[Component in role: api: FastAPI]"]
   e_apiQuery["Query API<br/>[Component in role: api: FastAPI, DuckDB]"]
   e_apiCatalog["Catalog and table metadata API<br/>[Component in role: api: FastAPI, Arrow]"]
@@ -2970,6 +2985,7 @@ flowchart LR
   e_cliConverge -->|"Applies the initial workspace template with the shared extract and update…"| e_apiWorkspaceTemplates
   e_cliConverge -->|"Runs the user-scope, telemetry and Codex workspace steps [in-process]"| e_cliClients
   e_cliConverge -->|"Records the content-export policy and retracts sessions marked private…"| e_cliPush
+  e_cliConverge -->|"uv resolves dependencies when it installs or self-upgrades the CLI [HTTPS]"| e_packageIndex
   e_cliPush -->|"Reads session transcripts and CLAUDE.local.md [File]"| e_claudeCode
   e_cliPush -->|"Reads Codex rollout files [File]"| e_codex
   e_cliPush -->|"POST /api/upload/sessions, local-md and audit-events [HTTPS]"| e_apiManifest
@@ -2993,10 +3009,12 @@ flowchart LR
   classDef container fill:#438dd5,stroke:#2e6295,color:#ffffff
   classDef datastore fill:#4a6fa5,stroke:#33507a,color:#ffffff
   classDef ephemeral fill:#6a1b9a,stroke:#4a126b,color:#ffffff,stroke-dasharray:5 4
+  classDef external fill:#1a5c33,stroke:#0f3a20,color:#ffffff
   class e_apiIdentityApi,e_apiQuery,e_apiCatalog,e_apiManifest,e_apiKnowledgeApi,e_apiCollectionsApi,e_apiMcpSources,e_apiWorkspaceTemplates,e_apiDataApps,e_apiOnboarding,e_apiUsage,e_apiIssues,e_gwChatApi,e_cliSharedContracts,e_cliPull,e_cliQuery,e_cliConverge,e_cliPush,e_cliClients,e_cliMcp,e_cliStack component
   class e_claudeCode,e_codex container
   class e_localAnalytics datastore
   class e_sandbox ephemeral
+  class e_packageIndex external
 ```
 
 ### agnes CLI › Content

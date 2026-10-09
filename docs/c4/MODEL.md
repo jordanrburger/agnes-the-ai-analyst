@@ -49,6 +49,9 @@ Source-available, self-hosted AI harness: governed data access, agent profiles w
   - → `evmChain` EVM chain (Base) — Reads USDC state
   - → `x402Network` x402 merchants and discovery — Buys access over x402
   - → `e2b` E2B — kai-agent sandboxes
+  - → `acmeCa` Public ACME CA — Obtains TLS certificates
+  - → `googleFonts` Google Fonts — Browsers load web fonts
+  - → `cdnjs` cdnjs — Browsers load the CodeMirror editor
 - Used by:
   - ← `analyst` Data analyst — Pulls governed data, queries, publishes findings
   - ← `businessUser` Business user — Asks questions in chat, Slack or by phone; reads artifacts; gets Telegram notifications
@@ -69,6 +72,7 @@ TLS termination, security headers and the reverse proxy; the only listener the n
 - Uses:
   - → `api` role: api — REST, web, MCP, artifacts host and /apps/\<slug> [HTTP]
   - → `gateway` role: gateway — /api/chat/\*, /api/notifications/ws, /api/slack/\* [HTTP]
+  - → `acmeCa` Public ACME CA — Obtains and renews TLS certificates [ACME over HTTPS]
 - Used by:
   - ← `businessUser` Business user — Web chat, server-rendered pages, artifacts and data apps [HTTPS]
   - ← `administrator` Administrator — /admin console [HTTPS]
@@ -1029,6 +1033,7 @@ The artifacts.host side, reached only through ArtifactsHostMiddleware: renders /
   - → `objectStore` Object store — Streams head documents [S3]
   - → `coordination` Coordination backend — Reader-session end markers and view-as epochs [Redis]
   - → `appState` App state — Artifacts, comments, shares and reader sessions [SQL]
+  - → `googleFonts` Google Fonts — A reader's browser loads a design system's font stylesheet from an allowlisted host [HTTPS]
 
 ##### Artifacts service — `apiArtifactsService`
 
@@ -1582,6 +1587,8 @@ Every server-rendered page (base_ds and base_page templates with page-model help
   - → `appState` App state — Page data [SQL]
   - → `apiMarketplaceApi` Marketplace and Store API — Store page visibility gate, covers and owner display [in-process]
   - → `apiArtifactsService` Artifacts service — Artifact list, detail and content-system pages [in-process]
+  - → `googleFonts` Google Fonts — Pages link the Inter font stylesheet the browser loads on the default theme [HTTPS]
+  - → `cdnjs` cdnjs — /admin/prompts links the CodeMirror editor the browser loads [HTTPS]
 - Used by:
   - ← `apiAppFactory` App factory and process roles — Mounts static files, the SPA shell and every REST router [in-process]
   - ← `spaShell` SPA runtime and typed API client — Bootstrap JSON (user, CSRF token, routes) and the hashed bundle [HTML + JSON]
@@ -2760,6 +2767,7 @@ The analyst's own machine, converged by agent-client hooks rather than managed: 
 
 - Uses:
   - → `agnes` Agnes — Pulls the RBAC-filtered manifest and parquet; pushes sessions, CLAUDE.local.md and telemetry
+  - → `packageIndex` Python package index — Installs and upgrades the CLI's dependencies
 - Used by:
   - ← `analyst` Data analyst — Works here
 
@@ -2773,6 +2781,7 @@ pull, query, snapshot, push, stack, agent, chat, admin and the stdio MCP server.
   - → `caddy` Caddy — Manifest, downloads, queries, push [HTTPS + bearer PAT]
   - → `objectStore` Object store — Prefers the signed URL, falls back to the app route [HTTPS]
   - → `localAnalytics` Local analytics — Rebuilds views over pulled parquet [DuckDB]
+  - → `packageIndex` Python package index — uv resolves the CLI's dependencies on install and self-upgrade [HTTPS]
 - Used by:
   - ← `analyst` Data analyst — Runs pull, query, snapshot and chat
   - ← `claudeCode` Claude Code workspace — Skills and hooks shell out to it
@@ -2884,6 +2893,7 @@ agnes init, onboard, update, update-workspace and self-upgrade plus the client h
   - → `apiWorkspaceTemplates` Workspace templates and prompts — Applies the initial workspace template with the shared extract and update helpers [in-process]
   - → `cliClients` User scope and agent-client adapters — Runs the user-scope, telemetry and Codex workspace steps [in-process]
   - → `cliPush` Session and content upload — Records the content-export policy and retracts sessions marked private [in-process]
+  - → `packageIndex` Python package index — uv resolves dependencies when it installs or self-upgrades the CLI [HTTPS]
 
 ##### Session and content upload — `cliPush`
 
@@ -3101,6 +3111,10 @@ The second agent client the CLI converges: config.toml with Agnes's MCP entry an
 - **Marketplace git repositories** — `marketplaceRepos`: Admin-registered Claude Code marketplaces cloned nightly, and the asset hosts their metadata points to. Linked to: `agnes`, `wkMarketplaceSync`.
 - **Git hosts** — `gitHosts`: Customer git repositories: semantic-model sources, the initial workspace template and agents' git remotes. Linked to: `agnes`, `apiBroker`, `apiSemanticEngine`, `apiWorkspaceTemplates`.
 - **DuckDB extension repository** — `duckdbExtensions`: Community and core extensions installed at startup and named by \_remote_attach. Linked to: `agnes`, `apiDuckdbSessions`, `wkOrchestrator`.
+- **Public ACME CA** — `acmeCa`: The certificate authority Caddy obtains and renews TLS certificates from over ACME, unless the instance loads its own certificate. Linked to: `agnes`, `caddy`.
+- **Google Fonts** — `googleFonts`: fonts.googleapis.com: the Inter font the browser loads on the default paper theme, and design-system font stylesheets on the default font-host allowlist. Linked to: `agnes`, `apiArtifactsReader`, `apiWeb`.
+- **cdnjs** — `cdnjs`: Public CDN the browser loads the CodeMirror editor from on /admin/prompts. Linked to: `agnes`, `apiWeb`.
+- **Python package index** — `packageIndex`: PyPI or an internal mirror, from which uv resolves the agnes CLI's dependencies on install and self-upgrade. Linked to: `cli`, `cliConverge`, `workstation`.
 - **Upstream MCP servers** — `externalMcpServers`: Admin-registered remote or stdio MCP servers whose tools Agnes materializes or passes through, and paid MCP endpoints. Linked to: `agnes`, `apiMcpConnector`, `apiWalletAccess`.
 - **Slack** — `slack`: Events over HTTP or Socket Mode, threaded replies and artifact watch digests. Linked to: `agnes`, `gwSlackBot`, `wkDeliveries`.
 - **Telegram** — `telegram`: Bot API: verification codes, notifications and watch digests. Linked to: `agnes`, `telegramBot`, `wkDeliveries`.

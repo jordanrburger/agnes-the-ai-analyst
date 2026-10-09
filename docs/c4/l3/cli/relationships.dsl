@@ -36,6 +36,7 @@ cliConverge -> cliSharedContracts "Client ids and the launcher word" "in-process
 cliConverge -> apiWorkspaceTemplates "Applies the initial workspace template with the shared extract and update helpers" "in-process"
 cliConverge -> cliClients "Runs the user-scope, telemetry and Codex workspace steps" "in-process"
 cliConverge -> cliPush "Records the content-export policy and retracts sessions marked private" "in-process"
+cliConverge -> packageIndex "uv resolves dependencies when it installs or self-upgrades the CLI" "HTTPS"
 
 cliPush -> claudeCode "Reads session transcripts and CLAUDE.local.md" "File"
 cliPush -> codex "Reads Codex rollout files" "File"

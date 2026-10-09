@@ -1,6 +1,6 @@
 ### Internal
 - **A fuller C4 model of Agnes, with tooling for agents and reviewers.** The
-  model in `docs/c4/` grew from 75 to 195 elements with 897 relationships,
+  model in `docs/c4/` grew from 75 to 199 elements with 907 relationships,
   correcting what an audit found the code contradicted.
   `scripts/c4.py` (replacing `scripts/validate_c4.py`) checks the model, shows
   one element (`show`), prints the architecture delta of a branch (`diff`) and

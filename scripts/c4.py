@@ -228,6 +228,7 @@ class Parser:
         if self.word(tokens) != "workspace" or not opens:
             raise DslError(f'{location}: expected \'workspace "name" "description" {{\'')
         values = self.strings(tokens[1:], location)
+        self.at_most(values, 2, 'workspace ["name"] ["description"] {', location)
         self.workspace.name = values[0] if values else ""
         self.workspace.description = values[1] if len(values) > 1 else ""
         self.stack.append(("workspace", ""))
@@ -302,6 +303,7 @@ class Parser:
             values = self.strings(tokens[2:], location)
             if not scope or not values:
                 raise DslError(f'{location}: a view is \'{keyword} <scope> "key" "description" {{\'')
+            self.at_most(values, 2, f'{keyword} <scope> "key" ["description"] {{', location)
             view = View(keyword, scope, values[0], values[1] if len(values) > 1 else "", location)
             self.workspace.views.append(view)
             self.stack.append(("view", str(len(self.workspace.views) - 1)))
@@ -322,6 +324,10 @@ class Parser:
             view.direction = self.auto_layout(tokens, location)
         else:
             raise DslError(f"{location}: unsupported in a view: {' '.join(v for _, v in tokens)}")
+
+    def at_most(self, values: list[str], limit: int, shape: str, location: str) -> None:
+        if len(values) > limit:
+            raise DslError(f"{location}: too many values, expected '{shape}'")
 
     def auto_layout(self, tokens: list[tuple[str, str]], location: str) -> str:
         arguments = [value for _, value in tokens[1:]]
@@ -362,6 +368,10 @@ class Parser:
         if not values:
             raise DslError(f"{location}: {kind} '{identifier}' needs a name")
         has_technology = kind in ("container", "component")
+        shape = (
+            '"name" ["description"] ["technology"] ["tags"]' if has_technology else '"name" ["description"] ["tags"]'
+        )
+        self.at_most(values, 4 if has_technology else 3, f"<id> = {kind} {shape}", location)
         description = values[1] if len(values) > 1 else ""
         technology = values[2] if has_technology and len(values) > 2 else ""
         tag_index = 3 if has_technology else 2
@@ -385,6 +395,7 @@ class Parser:
         if not source or not target or source == "this" or target == "this":
             raise DslError(f'{location}: a relationship is \'<source> -> <target> "label" "technology"\'')
         values = self.strings(tokens[3:], location)
+        self.at_most(values, 3, '<source> -> <target> ["label"] ["technology"] ["tags"]', location)
         label = values[0] if values else ""
         technology = values[1] if len(values) > 1 else ""
         self.workspace.relationships.append(Relationship(source, target, label, technology, location))

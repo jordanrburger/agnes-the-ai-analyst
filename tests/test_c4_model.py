@@ -151,6 +151,20 @@ def test_model_text_survives_markdown_rendering(toy: Path) -> None:
     assert label in diff_text
 
 
+@pytest.mark.parametrize(
+    ("original", "surplus"),
+    [
+        ('workspace "Toy" "toy" {', 'workspace "Toy" "toy" "extra" {'),
+        ('"does alpha" "Python"', '"does alpha" "Python" "Tag" "extra"'),
+        ('"calls" "in-process"', '"calls" "in-process" "Tag" "extra"'),
+        ('component app "toy-app" "the app" {', 'component app "toy-app" "the app" "extra" {'),
+    ],
+)
+def test_surplus_values_fail(toy: Path, original: str, surplus: str) -> None:
+    write_model(toy, toy_model().replace(original, surplus))
+    assert_check_fails(toy, "too many values")
+
+
 def test_a_stale_generated_file_fails(toy: Path) -> None:
     write_model(toy, toy_model().replace('"Alpha"', '"Alpha renamed"'))
     assert_check_fails(toy, "docs/c4/MODEL.md: out of date", "docs/c4/DIAGRAMS.md: out of date")

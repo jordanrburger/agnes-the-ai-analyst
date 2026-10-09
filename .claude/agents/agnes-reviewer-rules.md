@@ -280,14 +280,14 @@ A purely internal identifier is not a domain term; don't flag it.
 
 ### 12. C4 architecture model (`docs/c4/`)
 
-Run `python3 scripts/c4.py check` and
-`python3 scripts/c4.py diff --base <base> --max-chars 30000`. Put the `diff`
-output, verbatim, at the top of this section: it is the architecture delta of
-the PR, and the consolidator carries it into the review. The cap keeps the
-report within GitHub's 65,536-character review body; a shortened delta keeps
-every count, says how many entries each section left out and names the command
-that prints the full delta. Judge the model from the full delta, not the
-shortened one.
+Run `python3 scripts/c4.py check` and `python3 scripts/c4.py diff --base <base>`,
+and judge the model from that full delta. Then run
+`python3 scripts/c4.py diff --base <base> --max-chars 30000` and put its output,
+verbatim, at the top of this section: it is the architecture delta of the PR,
+and the consolidator carries it into the review. The cap keeps the report
+within GitHub's 65,536-character review body; a shortened delta keeps every
+count, says how many entries each section left out and names the command that
+prints the full delta.
 If `check` fails, report Missing with its output. Then judge whether the model
 still matches the code — `docs/c4/MODEL.md` lists every component with what it
 does, and `python3 scripts/c4.py show <id>` prints one:

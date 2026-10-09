@@ -278,6 +278,7 @@ apiArtifactsReader -> apiPatResolver "Resolves the PAT a CLI or agent reader pre
 apiArtifactsReader -> objectStore "Streams head documents" "S3"
 apiArtifactsReader -> coordination "Reader-session end markers and view-as epochs" "Redis"
 apiArtifactsReader -> appState "Artifacts, comments, shares and reader sessions" "SQL"
+apiArtifactsReader -> googleFonts "A reader's browser loads a design system's font stylesheet from an allowlisted host" "HTTPS"
 
 apiArtifactsService -> apiArtifactsBlobStore "Writes and streams version blobs; presigns raw downloads" "in-process"
 apiArtifactsService -> apiContentSystems "Resolves and pins a version's content system" "in-process"
@@ -470,6 +471,8 @@ apiWeb -> cliSharedContracts "Client capability table" "in-process"
 apiWeb -> appState "Page data" "SQL"
 apiWeb -> apiMarketplaceApi "Store page visibility gate, covers and owner display" "in-process"
 apiWeb -> apiArtifactsService "Artifact list, detail and content-system pages" "in-process"
+apiWeb -> googleFonts "Pages link the Inter font stylesheet the browser loads on the default theme" "HTTPS"
+apiWeb -> cdnjs "/admin/prompts links the CodeMirror editor the browser loads" "HTTPS"
 
 apiChatClient -> gwChatApi "Chat WebSocket with last_seq; chat REST; per-user status stream" "WebSocket, HTTPS"
 apiChatClient -> gwVoice "Voice call WebSocket" "WebSocket"
