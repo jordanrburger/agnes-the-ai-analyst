@@ -1444,7 +1444,13 @@ def _accessible_valid_documents(
     span more than one row, so every accessible valid document is handed to
     the validator, which unions its detection across all of them.
     """
-    documents: list[dict[str, Any]] = []
+    return [document for document, _ in _accessible_valid_document_entries(user, conn, model_refs)]
+
+
+def _accessible_valid_document_entries(
+    user: dict, conn: duckdb.DuckDBPyConnection, model_refs: set[str] | None = None
+) -> list[tuple[dict[str, Any], list[str]]]:
+    documents: list[tuple[dict[str, Any], list[str]]] = []
     # Case-folded once, not per row (the match below is case-insensitive like
     # object-id matching).
     refs_cf = {str(r).casefold() for r in model_refs} if model_refs is not None else None
@@ -1457,7 +1463,8 @@ def _accessible_valid_documents(
         models = row["document_json"].get("semantic_model")
         if not isinstance(models, list):
             continue
-        model_dicts = [m for m in models if isinstance(m, dict)]
+        applied = row["annotation_ids"]
+        model_dicts = [(m, applied) for m in models if isinstance(m, dict)]
         if refs_cf is None:
             documents.extend(model_dicts)
             continue
@@ -1472,7 +1479,7 @@ def _accessible_valid_documents(
         if (str(row.get("id") or "")).casefold() in refs_cf or (str(row.get("slug") or "")).casefold() in refs_cf:
             documents.extend(model_dicts)
             continue
-        matched = [m for m in model_dicts if str(m.get("name") or "").casefold() in refs_cf]
+        matched = [(m, ids) for m, ids in model_dicts if str(m.get("name") or "").casefold() in refs_cf]
         documents.extend(matched)
     return documents
 
@@ -1685,8 +1692,8 @@ async def get_semantic_context_endpoint(
     if not isinstance(parsed_selections, list):
         raise HTTPException(status_code=400, detail="selections must be a JSON list of {semantic_type, ids?} objects")
 
-    documents = _accessible_valid_documents(user, conn, model_refs=set(model_ids) if model_ids else None)
-    result = _get_semantic_context(documents, parsed_selections)
+    entries = _accessible_valid_document_entries(user, conn, model_refs=set(model_ids) if model_ids else None)
+    result = _get_semantic_context([d for d, _ in entries], parsed_selections, [ids for _, ids in entries])
     result["model_hashes"] = {
         row["slug"]: row.get("content_hash") for row in _accessible_valid_rows(user, conn) if row.get("slug")
     }

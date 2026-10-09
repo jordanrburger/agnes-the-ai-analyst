@@ -97,13 +97,22 @@ def _dry_run(document_json: dict, address: Address, op: str, text: str) -> None:
         raise AnnotationReviewError(exc.code, 422) from exc
 
 
-def _submitted_target(annotations, action: str, annotation_id: str | None, address: Address) -> dict | None:
+def _same_address(stored: dict, recorded: str, address: Address) -> bool:
+    try:
+        return canonical(stored, parse_address(recorded)) == address
+    except AddressError:
+        return recorded.casefold() == str(address).casefold()
+
+
+def _submitted_target(
+    annotations, action: str, annotation_id: str | None, address: Address, stored: dict
+) -> dict | None:
     if action == "create":
         return None
     target = annotations.get(annotation_id) if annotation_id else None
     if target is None or target["status"] not in _LIVE:
         raise AnnotationReviewError("annotation_not_live", 409)
-    if target["address"] != str(address):
+    if not _same_address(stored, target["address"], address):
         raise AnnotationReviewError("address_mismatch", 422)
     return target
 
@@ -137,7 +146,7 @@ def submit_finding(
         shown_text = read_text(shown, parsed)
     except AddressError as exc:
         raise AnnotationReviewError(exc.code, 404) from exc
-    target = _submitted_target(annotations, action, annotation_id, parsed)
+    target = _submitted_target(annotations, action, annotation_id, parsed, stored)
     if target is not None:
         op = target["op"]
     if op is None:
@@ -208,7 +217,7 @@ def _locked_live(annotations, conn: Connection, annotation_id: str | None) -> di
 def _validate_effective(document_json: dict, live: list[dict], address: Address, op: str, text: str) -> None:
     from src.semantic.document_validation import validate_document
 
-    document = apply_annotations(document_json, live)
+    document = apply_annotations(document_json, live)[0]
     try:
         write_text(document, address, op, text)
     except AddressError as exc:

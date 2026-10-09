@@ -45,7 +45,7 @@ class SemanticAnnotation(Base):
         Index("idx_semantic_annotations_model_status", "model_id", "status"),
         Index(
             "uq_semantic_annotations_live_replace",
-            "address",
+            sql_text("lower(address)"),
             unique=True,
             postgresql_where=sql_text("op = 'replace_text' AND status IN ('active', 'suspended')"),
         ),

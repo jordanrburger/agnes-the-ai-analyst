@@ -5263,8 +5263,8 @@ queue below; nothing reaches a reader until that proposal is approved. Body
 what was found, up to 2000 characters), `action` (`create` (default),
 `update` or `retire`), `op` (`append_caveat` or `replace_text`; required
 for `create`, taken from the annotation for `update` and `retire`),
-`new_text` (the caveat, or the whole replacement text; up to 4000
-characters), `annotation_id` (the live annotation an `update` or `retire`
+`new_text` (the caveat, up to 2000 characters, or the whole replacement
+text, up to 4000 characters), `annotation_id` (the live annotation an `update` or `retire`
 acts on) and `supersedes_memory_item_ids` (memory items the finding
 replaces, at most 50). An address is
 `<model id>#<path>/<attribute>`, where the path is `model`,
@@ -5279,14 +5279,17 @@ Returns `201` with `{proposal_id, status, action, address,
 directive_findings}`, the address in its canonical spelling. Errors:
 `404 model_not_found` (no valid model with that id); `422
 model_not_source_owned` (a hand-authored or detached model is edited
-directly instead); `422 invalid_address`, `invalid_op`,
-`op_not_allowed_for_attribute`, `op_required`, `invalid_action`,
-`empty_text` or `text_too_long`; `404 address_not_found` (the object or
+directly instead); `422 invalid_address`,
+`op_not_allowed_for_attribute`, `op_required`, `empty_text` or
+`text_too_long`; an `action` or `op` outside its vocabulary, or a field over
+its length, is FastAPI's standard `422` validation body, not a typed code;
+`404 address_not_found` (the object or
 attribute is not in the document); `422 volatile_count` with `counts` (the
 text states a row or object count that goes stale, such as "12 datasets";
 each entry names the matched phrase); `409 annotation_not_live` (the
 `annotation_id` of an `update`/`retire` is not active or suspended) and
-`422 address_mismatch` (it belongs to another address); `409
+`422 address_mismatch` (it belongs to another address, compared in canonical
+spelling so an upstream change of letter case alone is not a mismatch); `409
 duplicate_open_proposal` (an open `replace_text` proposal already exists for
 the address).
 
@@ -5321,7 +5324,10 @@ A compact entry in `GET /api/semantic-models/context` carries `caveats`, a
 list of the `append_caveat` texts applied to the object (for a dataset, also
 its fields' caveats, each prefixed `<field>: `); the key is absent when there
 are none. Projected glossary terms, metric and column descriptions follow at
-each source's next sync.
+each source's next sync. An annotation on a glossary term is never projected
+into `glossary_terms` (`GET /api/glossary*` and `glossary_search` have no
+per-model grant); it reaches only the model's readers, through the effective
+document.
 
 Drift. A sync never deletes an annotation. At each sync, whatever the
 switch, an active annotation whose source text has changed is suspended
@@ -7205,11 +7211,14 @@ gets `403 not_a_curator` for the list, one proposal or a decision. A PATCH that
 approves one may edit only `new_text`; any other edit field is `422
 fields_not_editable`. An approval needs a `note` saying how the finding was
 verified (`422 verification_note_required`), re-checks the text (`422
-volatile_count` with `counts`, `empty_text`, `text_too_long`) and the source
-(`409 base_changed` when the source's text under the address changed since
+volatile_count` with `counts`, `empty_text`, `text_too_long`), the proposal
+(`404 model_not_found` when its model is gone or no longer valid, `422
+model_not_source_owned` when the model is no longer owned by a source, `422
+unsupported_action`, `422 invalid_payload` when its stored address or `op` is
+malformed) and the source (`409 base_changed` when the source's text under the address changed since
 submission, `409 address_not_found` when it is gone, `409
 duplicate_live_annotation` when another `replace_text` annotation is live at
-the address, `409 annotation_not_live` when the annotation an `update` or
+the address, ignoring letter case, `409 annotation_not_live` when the annotation an `update` or
 `retire` targets is no longer live, `422 effective_document_invalid` when the
 result would not validate), and answers `409 feature_disabled` while the
 switch is off. The response's `annotation` is the annotation written (or

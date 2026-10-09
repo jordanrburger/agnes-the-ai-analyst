@@ -580,8 +580,10 @@ entry lists its caveats under `caveats`, and an object that carries an
 annotation names it in an `AGNES` custom extension, so the origin is labelled.
 The `content_hash` readers see is the effective one, so caches refresh when an
 annotation changes. Projected glossary terms, metric and column descriptions
-follow at the source's next sync. While the switch is off, readers get the
-stored document, exactly as before.
+follow at the source's next sync. An annotation on a glossary term is never
+projected into the flat glossary, which every signed-in user can read; it
+reaches only the model's readers, through the effective document. While the
+switch is off, readers get the stored document, exactly as before.
 
 ### Drift: the source always wins on change
 

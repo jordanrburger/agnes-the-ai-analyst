@@ -42,6 +42,18 @@ def _moved(repo, annotation: dict, model_id: str, status: str, reason: str) -> b
     return True
 
 
+def _projectable(annotation: dict) -> bool:
+    try:
+        segments = parse_address(annotation["address"]).segments
+    except AddressError:
+        return True
+    return not segments or segments[0][0] != "glossary"
+
+
+def projected_document(document: dict, annotations: Sequence[dict]) -> dict:
+    return apply_annotations(document, [a for a in annotations if _projectable(a)])[0]
+
+
 def effective_scope_documents(pairs: Sequence[tuple[str, dict]], *, reconcile: bool) -> list[dict]:
     pairs = list(pairs)
     enabled = annotations_enabled()
@@ -62,7 +74,7 @@ def effective_scope_documents(pairs: Sequence[tuple[str, dict]], *, reconcile: b
                 _moved(repo, annotation, model_id, *moved)
             elif annotation.get("status") == ACTIVE:
                 served.append(annotation)
-        out.append(apply_annotations(document, served) if served and enabled else document)
+        out.append(projected_document(document, served) if served and enabled else document)
     return out
 
 

@@ -5,7 +5,7 @@ import json
 import pytest
 import yaml
 
-from tests.db_pg.test_semantic_annotation_review_pg import MODEL_ID
+from tests.db_pg.test_semantic_annotation_review_pg import MODEL_ID, _rewrite_upstream
 from tests.db_pg.test_semantic_annotation_review_pg import _setup as _seed
 
 pytestmark = pytest.mark.pg
@@ -277,3 +277,47 @@ def test_admin_routes_answer_requires_postgres_on_duckdb(tmp_path, monkeypatch, 
     ):
         assert resp.status_code == 501, resp.text
         assert resp.json()["error"] == "requires_postgres_backend"
+
+
+def test_a_glossary_correction_never_reaches_the_flat_glossary(tmp_path, monkeypatch, pg_engine):
+    from src.repositories import glossary_repo
+    from src.semantic.addresses import parse_address, read_text
+
+    corrected = "A confirmed and paid customer purchase."
+    client, token = _setup(tmp_path, monkeypatch, pg_engine)
+    created = _finding(
+        client, token, address=f"{MODEL_ID}#glossary:Order/definition", op="replace_text", new_text=corrected
+    )
+    assert created.status_code == 201, created.text
+    assert _approve(client, token, created.json()["proposal_id"]).status_code == 200
+    terms = glossary_repo().list(limit=50)
+    assert [(t["term"], t["definition"]) for t in terms] == [("Order", "Old")]
+    analyst = _auth(_analyst())
+    listed = client.get("/api/glossary", headers=analyst)
+    assert listed.status_code == 200, listed.text
+    assert [t["term"] for t in listed.json()["terms"]] == ["Order"]
+    assert corrected not in listed.text
+    searched = client.get("/api/glossary/search", params={"q": "confirmed"}, headers=analyst)
+    assert corrected not in searched.text
+    one = client.get(f"/api/glossary/{terms[0]['id']}", headers=analyst)
+    assert corrected not in one.text
+    assert client.get("/api/semantic-models/retail.yaml", headers=analyst).status_code == 403
+    _grant_model_to_analyst()
+    export = client.get("/api/semantic-models/retail.yaml", headers=analyst)
+    assert export.status_code == 200, export.text
+    glossary = parse_address(f"{MODEL_ID}#glossary:Order/definition")
+    assert read_text(yaml.safe_load(export.text), glossary) == corrected
+    [annotation] = client.get("/api/semantic-models/retail/annotations", headers=analyst).json()["annotations"]
+    assert annotation["text"] == corrected
+
+
+def test_the_reader_listing_leaves_out_an_annotation_that_no_longer_applies(tmp_path, monkeypatch, pg_engine):
+    client, token = _setup(tmp_path, monkeypatch, pg_engine)
+    assert _approve(client, token, _finding(client, token).json()["proposal_id"]).status_code == 200
+    before = client.get("/api/semantic-models/retail/annotations", headers=_auth(token)).json()["annotations"]
+    assert len(before) == 1
+    _rewrite_upstream(lambda doc: doc["semantic_model"][0]["datasets"][0].update(ai_context="Rewritten upstream."))
+    after = client.get("/api/semantic-models/retail/annotations", headers=_auth(token))
+    assert after.json()["annotations"] == []
+    model = client.get("/api/semantic-models/retail.yaml", headers=_auth(token))
+    assert "Sentinel" not in model.text

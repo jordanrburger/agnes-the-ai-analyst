@@ -55,7 +55,7 @@ def upgrade() -> None:
     op.create_index(
         "uq_semantic_annotations_live_replace",
         "semantic_annotations",
-        ["address"],
+        [sa.text("lower(address)")],
         unique=True,
         postgresql_where=sa.text("op = 'replace_text' AND status IN ('active', 'suspended')"),
     )

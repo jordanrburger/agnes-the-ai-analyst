@@ -211,14 +211,14 @@ def test_compact_entries_carry_dataset_and_field_caveats():
     from src.semantic.effective import apply_annotations
     from tests.test_semantic_addresses import DOC, MODEL_ID
 
-    annotated = apply_annotations(
+    annotated, applied = apply_annotations(
         DOC,
         [
             _caveat(f"{MODEL_ID}#dataset:orders/ai_context", "Sentinel rows.", "a1"),
             _caveat(f"{MODEL_ID}#dataset:orders/field:status/ai_context", "Always 0.", "a2"),
         ],
     )
-    result = get_semantic_context(annotated["semantic_model"], [{"semantic_type": "dataset"}])
+    result = get_semantic_context(annotated["semantic_model"], [{"semantic_type": "dataset"}], [applied])
     [entry] = result["results"][0]["objects"]
     assert entry["summary"] == "Orders"
     assert entry["caveats"] == ["Sentinel rows.", "status: Always 0."]
@@ -235,7 +235,22 @@ def test_compact_metric_entries_carry_their_own_caveats():
     from src.semantic.effective import apply_annotations
     from tests.test_semantic_addresses import DOC, MODEL_ID
 
-    annotated = apply_annotations(DOC, [_caveat(f"{MODEL_ID}#metric:revenue/ai_context", "Gross only.", "a3")])
-    result = get_semantic_context(annotated["semantic_model"], [{"semantic_type": "metric"}])
+    annotated, applied = apply_annotations(
+        DOC, [_caveat(f"{MODEL_ID}#metric:revenue/ai_context", "Gross only.", "a3")]
+    )
+    result = get_semantic_context(annotated["semantic_model"], [{"semantic_type": "metric"}], [applied])
     [entry] = result["results"][0]["objects"]
     assert entry["caveats"] == ["Gross only."]
+
+
+def test_caveats_need_the_ids_applied_to_that_document():
+    from src.semantic.effective import apply_annotations
+    from tests.test_semantic_addresses import DOC, MODEL_ID
+
+    annotated, applied = apply_annotations(
+        DOC, [_caveat(f"{MODEL_ID}#metric:revenue/ai_context", "Gross only.", "a3")]
+    )
+    selections = [{"semantic_type": "metric"}]
+    assert "caveats" not in get_semantic_context(annotated["semantic_model"], selections)["results"][0]["objects"][0]
+    other = get_semantic_context(annotated["semantic_model"], selections, [["a9"]])
+    assert "caveats" not in other["results"][0]["objects"][0]

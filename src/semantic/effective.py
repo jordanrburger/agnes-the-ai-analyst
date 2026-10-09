@@ -4,7 +4,8 @@ import copy
 import hashlib
 import json
 import logging
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
+from typing import Any
 
 import yaml
 
@@ -35,9 +36,52 @@ def effective_hash(content_hash: str, annotation_ids: Sequence[str]) -> str:
     return hashlib.sha256(f"{content_hash}:{joined}".encode()).hexdigest()
 
 
-def apply_annotations(document_json: dict, annotations: Sequence[dict]) -> dict:
+def _agnes_data(ext: Any) -> dict | None:
+    if not isinstance(ext, dict) or str(ext.get("vendor_name") or "").casefold() != AGNES_VENDOR.casefold():
+        return None
+    raw = ext.get("data")
+    if isinstance(raw, dict):
+        return raw
+    try:
+        data = json.loads(raw or "")
+    except (TypeError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _unmarked(ext: Any) -> Any | None:
+    data = _agnes_data(ext)
+    if data is None or "annotations" not in data:
+        return ext
+    rest = {key: value for key, value in data.items() if key != "annotations"}
+    if not rest:
+        return None
+    return {**ext, "data": rest if isinstance(ext.get("data"), dict) else json.dumps(rest, ensure_ascii=False)}
+
+
+def _strip_marks(node: Any) -> None:
+    if isinstance(node, list):
+        for item in node:
+            _strip_marks(item)
+        return
+    if not isinstance(node, dict):
+        return
+    extensions = node.get("custom_extensions")
+    if isinstance(extensions, list):
+        kept = [ext for ext in (_unmarked(e) for e in extensions) if ext is not None]
+        if kept or not extensions:
+            node["custom_extensions"] = kept
+        else:
+            node.pop("custom_extensions")
+    for value in node.values():
+        _strip_marks(value)
+
+
+def apply_annotations(document_json: dict, annotations: Sequence[dict]) -> tuple[dict, list[str]]:
     document = copy.deepcopy(document_json)
+    _strip_marks(document)
     marks: dict[int, tuple[dict, list[dict]]] = {}
+    applied: list[str] = []
     for annotation in annotations:
         try:
             address = parse_address(annotation["address"])
@@ -49,6 +93,7 @@ def apply_annotations(document_json: dict, annotations: Sequence[dict]) -> dict:
         except AddressError as exc:
             logger.warning("semantic annotation %s not applied: %s", annotation.get("id"), exc.code)
             continue
+        applied.append(annotation["id"])
         entry = {
             "id": annotation["id"],
             "address": annotation["address"],
@@ -61,26 +106,26 @@ def apply_annotations(document_json: dict, annotations: Sequence[dict]) -> dict:
         owner.setdefault("custom_extensions", []).append(
             {"vendor_name": AGNES_VENDOR, "data": json.dumps({"annotations": entries}, ensure_ascii=False)}
         )
-    return document
+    return document, applied
 
 
 def annotations_of(obj: dict) -> list[dict]:
     found: list[dict] = []
     for ext in obj.get("custom_extensions") or []:
-        if not isinstance(ext, dict) or str(ext.get("vendor_name") or "").casefold() != AGNES_VENDOR.casefold():
-            continue
-        try:
-            data = json.loads(ext.get("data") or "") if not isinstance(ext.get("data"), dict) else ext["data"]
-        except (TypeError, ValueError):
-            continue
-        entries = data.get("annotations") if isinstance(data, dict) else None
+        data = _agnes_data(ext)
+        entries = data.get("annotations") if data is not None else None
         if isinstance(entries, list):
             found.extend(e for e in entries if isinstance(e, dict))
     return found
 
 
-def caveats_of(obj: dict) -> list[str]:
-    return [str(a["text"]) for a in annotations_of(obj) if a.get("op") == "append_caveat" and a.get("text")]
+def caveats_of(obj: dict, applied_ids: Collection[str]) -> list[str]:
+    applied = set(applied_ids)
+    return [
+        str(a["text"])
+        for a in annotations_of(obj)
+        if isinstance(a.get("id"), str) and a["id"] in applied and a.get("op") == "append_caveat" and a.get("text")
+    ]
 
 
 def active_annotations_by_model(model_ids: Sequence[str]) -> dict[str, list[dict]]:
@@ -108,13 +153,15 @@ def _effective(row: dict, annotations: list[dict]) -> dict:
     out["annotation_ids"] = []
     if not annotations or not isinstance(row.get("document_json"), dict):
         return out
-    ids = [a["id"] for a in annotations]
-    document = apply_annotations(row["document_json"], annotations)
-    out["annotation_ids"] = ids
+    document, applied = apply_annotations(row["document_json"], annotations)
+    if not applied:
+        return out
+    out["annotation_ids"] = applied
     out["document_json"] = document
     out["document"] = yaml.safe_dump(document, sort_keys=False, allow_unicode=True)
-    out["content_hash"] = effective_hash(stored_hash, ids)
-    if any(_targets_model_description(a) for a in annotations):
+    out["content_hash"] = effective_hash(stored_hash, applied)
+    applied_set = set(applied)
+    if any(_targets_model_description(a) for a in annotations if a["id"] in applied_set):
         try:
             out["description"] = select_model(document, str(row.get("slug") or "")).get("description")
         except AddressError:

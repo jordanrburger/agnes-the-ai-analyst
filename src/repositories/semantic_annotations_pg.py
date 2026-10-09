@@ -126,7 +126,7 @@ class SemanticAnnotationsPgRepository:
 
     def has_live_replace(self, address: str, *, conn: Connection | None = None) -> bool:
         stmt = sa.select(self._table.c.id).where(
-            self._table.c.address == address,
+            sa.func.lower(self._table.c.address) == sa.func.lower(address),
             self._table.c.op == "replace_text",
             self._table.c.status.in_(LIVE_STATUSES),
         )

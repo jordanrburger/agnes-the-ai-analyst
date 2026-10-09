@@ -5,7 +5,8 @@
   verification note applies it as a semantic annotation. The source's document is never edited: every reader of
   the model receives the effective document, the source's document with its annotations applied (the YAML
   export, search, semantic-layer context, `semantic_model_get`, `agnes pull`, CLAUDE.md and the semantic-layer
-  pages, then projected glossary, metric and column descriptions at the next sync). Context entries list
+  pages, then projected metric and column descriptions at the next sync; a glossary-term correction reaches only
+  the model's readers, never the flat glossary). Context entries list
   caveats under `caveats`, and the export's `content_hash` changes with the annotations. Admins can read the
   stored document with `agnes semantic-model export --layer source`, list annotations with `agnes admin semantic
   annotations list|show`, and anyone who can read a model sees its annotations with `agnes semantic-model

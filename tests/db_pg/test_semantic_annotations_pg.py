@@ -71,6 +71,17 @@ def test_one_live_replace_per_address(pg_engine, monkeypatch):
         _create(repo, address=address, op="replace_text", text="b")
 
 
+def test_one_live_replace_per_address_ignores_case(pg_engine, monkeypatch):
+    from sqlalchemy.exc import IntegrityError
+
+    repo = _repo(pg_engine, monkeypatch)
+    _create(repo, address="git/repo-a/retail#dataset:orders/description", op="replace_text", text="a")
+    assert repo.has_live_replace("git/repo-a/retail#dataset:Orders/description") is True
+    with pytest.raises(IntegrityError) as exc:
+        _create(repo, address="git/repo-a/retail#dataset:Orders/description", op="replace_text", text="b")
+    assert "uq_semantic_annotations_live_replace" in str(exc.value.orig)
+
+
 def test_live_for_scope_matches_source_and_ref(pg_engine, monkeypatch):
     repo = _repo(pg_engine, monkeypatch)
     row = _create(repo)

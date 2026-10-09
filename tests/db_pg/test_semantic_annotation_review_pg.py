@@ -121,7 +121,7 @@ def test_approval_writes_an_annotation_readers_see(tmp_path, monkeypatch, pg_eng
     assert result["proposal"]["status"] == "applied"
     assert result["item"] is None
     row = effective_row(semantic_model_repo().get(MODEL_ID))
-    assert caveats_of(row["document_json"]["semantic_model"][0]["datasets"][0]) == [
+    assert caveats_of(row["document_json"]["semantic_model"][0]["datasets"][0], row["annotation_ids"]) == [
         "Sentinel 'N/A' stands in for null."
     ]
 
@@ -285,6 +285,78 @@ def test_update_supersedes_and_retire_retires(tmp_path, monkeypatch, pg_engine):
     retire = _submit(action="retire", annotation_id=updated["id"], op=None, new_text=None)
     _decide(retire["id"], decision="approve", note="source fixed upstream")
     assert semantic_annotations_repo().get(updated["id"])["status"] == "retired"
+
+
+def _rename_orders(doc):
+    doc["semantic_model"][0]["datasets"][0]["name"] = "Orders"
+
+
+def test_a_case_only_rename_keeps_update_and_retire_working(tmp_path, monkeypatch, pg_engine):
+    from src.repositories import semantic_annotations_repo
+
+    _setup(tmp_path, monkeypatch, pg_engine)
+    caveat = _decide(_submit()["id"], decision="approve", note="checked")["annotation"]
+    replaced = _decide(
+        _submit(address=f"{MODEL_ID}#dataset:orders/description", op="replace_text", new_text="Orders, all channels")[
+            "id"
+        ],
+        decision="approve",
+        note="checked",
+    )["annotation"]
+    _rewrite_upstream(_rename_orders)
+    update = _submit(
+        action="update",
+        annotation_id=caveat["id"],
+        address=f"{MODEL_ID}#dataset:Orders/ai_context",
+        new_text="Sentinel 'N/A' or '-' means null.",
+    )
+    updated = _decide(update["id"], decision="approve", note="checked")["annotation"]
+    assert updated["supersedes_id"] == caveat["id"]
+    assert semantic_annotations_repo().get(caveat["id"])["status"] == "superseded"
+    retire = _submit(
+        action="retire",
+        annotation_id=replaced["id"],
+        address=f"{MODEL_ID}#dataset:Orders/description",
+        op=None,
+        new_text=None,
+    )
+    _decide(retire["id"], decision="approve", note="source fixed upstream")
+    assert semantic_annotations_repo().get(replaced["id"])["status"] == "retired"
+
+
+def test_an_update_naming_another_object_is_still_a_mismatch(tmp_path, monkeypatch, pg_engine):
+    from src.semantic.annotation_review import AnnotationReviewError
+
+    _setup(tmp_path, monkeypatch, pg_engine)
+    caveat = _decide(_submit()["id"], decision="approve", note="checked")["annotation"]
+    with pytest.raises(AnnotationReviewError) as exc:
+        _submit(
+            action="update",
+            annotation_id=caveat["id"],
+            address=f"{MODEL_ID}#metric:revenue/ai_context",
+            new_text="Gross only.",
+        )
+    assert (exc.value.code, exc.value.status) == ("address_mismatch", 422)
+
+
+@pytest.mark.parametrize("racing", [False, True])
+def test_a_second_replace_on_a_recased_address_is_refused(tmp_path, monkeypatch, pg_engine, racing):
+    from src.corporate_memory.review import ReviewError
+    from src.repositories import semantic_annotations_repo
+
+    _setup(tmp_path, monkeypatch, pg_engine)
+    first = _submit(address=f"{MODEL_ID}#dataset:orders/description", op="replace_text", new_text="All channels")
+    _decide(first["id"], decision="approve", note="checked")
+    _rewrite_upstream(_rename_orders)
+    second = _submit(address=f"{MODEL_ID}#dataset:Orders/description", op="replace_text", new_text="Other")
+    assert second["payload"]["address"] == f"{MODEL_ID}#dataset:Orders/description"
+    if racing:
+        repo_class = type(semantic_annotations_repo())
+        monkeypatch.setattr(repo_class, "has_live_replace", lambda self, address, conn=None: False)
+    with pytest.raises(ReviewError) as exc:
+        _decide(second["id"], decision="approve", note="checked")
+    assert (exc.value.code, exc.value.status) == ("duplicate_live_annotation", 409)
+    assert len(semantic_annotations_repo().list(model_id=MODEL_ID)) == 1
 
 
 def test_a_retire_still_applies_after_the_source_text_moved(tmp_path, monkeypatch, pg_engine):

@@ -12,7 +12,7 @@ from app.auth.access import require_admin
 from app.auth.dependencies import _get_db, get_current_user
 from src.audit_helpers import log_safe
 from src.semantic.annotation_review import AnnotationReviewError, submit_finding
-from src.semantic.effective import active_annotations_by_model, annotations_enabled
+from src.semantic.effective import active_annotations_by_model, annotations_enabled, effective_row
 
 router = APIRouter(tags=["semantic"])
 
@@ -168,5 +168,8 @@ def list_model_annotations(
     """
     if not annotations_enabled():
         return SemanticAnnotationListOut(annotations=[])
+    applied = set(effective_row(row)["annotation_ids"])
     rows = active_annotations_by_model([row["id"]]).get(row["id"], [])
-    return SemanticAnnotationListOut(annotations=[SemanticAnnotationOut.model_validate(r) for r in rows])
+    return SemanticAnnotationListOut(
+        annotations=[SemanticAnnotationOut.model_validate(r) for r in rows if r["id"] in applied]
+    )

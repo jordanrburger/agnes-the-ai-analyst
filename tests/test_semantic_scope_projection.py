@@ -380,3 +380,21 @@ def test_keboola_empty_composition_orphans_nothing(monkeypatch, e2e_env):
     result = _run_keboola_sync()
     assert result["status"] == "ok"
     assert calls == []
+
+
+def test_glossary_annotations_are_reconciled_but_never_projected(monkeypatch):
+    audits: list[dict] = []
+    glossary = "glossary:Order/definition"
+    description = "dataset:orders/description"
+    _install(
+        monkeypatch,
+        [
+            _ann("g1", glossary, "replace_text", "Corrected definition", _hash_at(glossary)),
+            _ann("d1", description, "replace_text", "New", _hash_at(description)),
+        ],
+        audits,
+    )
+    [doc] = scope_projection.effective_scope_documents([(MODEL_ID, copy.deepcopy(DOC))], reconcile=True)
+    assert doc["semantic_model"][0]["datasets"][0]["description"] == "New"
+    assert "Corrected definition" not in str(doc)
+    assert read_text(doc, parse_address(f"{MODEL_ID}#{glossary}")) == "Old"
