@@ -120,6 +120,7 @@ class TestRegisterAllKinds:
         "artifacts-refresh",
         "session-facets",
         "client-session-projection",
+        "chat-upload-pdf-convert",
         "next-action-mining",
         "corporate-memory-improve",
         "support-sync",

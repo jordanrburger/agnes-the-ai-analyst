@@ -9512,7 +9512,7 @@ class ChatManager:
         up titled unless persisting the title itself fails or the task is
         cancelled mid-flight (TCRD-290)."""
         from app.chat.artifact_selection import question_of
-        from app.chat.auto_title import fallback_title, generate_title
+        from app.chat.auto_title import attachment_only_title, fallback_title, generate_title
 
         try:
             first_user = self._repo.get_first_user_message(live.chat_id)
@@ -9528,18 +9528,19 @@ class ChatManager:
                 # leaving it untitled for the rest of its live span.
                 live.auto_title_started = False
                 return
-            title: str | None = None
+            title: str | None = attachment_only_title(first_user)
             try:
-                title = await generate_title(
-                    first_user,
-                    llm_auth=self._config.llm_auth,
-                    llm_provider=getattr(self._config, "llm_provider", "anthropic"),
-                    vertex=(
-                        getattr(self._config, "vertex_project_id", ""),
-                        getattr(self._config, "vertex_region", ""),
-                    ),
-                    session_id=live.chat_id,
-                )
+                if title is None:
+                    title = await generate_title(
+                        first_user,
+                        llm_auth=self._config.llm_auth,
+                        llm_provider=getattr(self._config, "llm_provider", "anthropic"),
+                        vertex=(
+                            getattr(self._config, "vertex_project_id", ""),
+                            getattr(self._config, "vertex_region", ""),
+                        ),
+                        session_id=live.chat_id,
+                    )
             except asyncio.CancelledError:
                 # A pause or a kill cancels every task in ``live.tasks``, this
                 # one included. Stop here — never fall through to the fallback

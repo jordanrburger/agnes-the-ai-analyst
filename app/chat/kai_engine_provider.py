@@ -120,7 +120,7 @@ import httpx
 # `workdir` owns where a caller's uploads live, so the writer, the docker
 # provider's symlink and this provider cannot drift onto three directories.
 from app.chat import config as chat_config_live
-from app.chat import runner, sandbox_uploads
+from app.chat import pdf_conversion, runner, sandbox_uploads
 from app.chat.config import ChatConfig
 
 # The shared queue+EOF StreamReader shim and the str→bytes write coercion —
@@ -1480,6 +1480,10 @@ class KaiEngineHandle:
         progress_notes: list[str] = []
         done_sidecars: list = []
         if archived is not None:
+            conversions = pdf_conversion.UploadConversions(self._user_email, self._chat_id)
+            for entry in too_big:
+                if entry.name in self._reported_undeliverable and conversions.retry_due(entry):
+                    del self._reported_undeliverable[entry.name]
             unreported = [e for e in too_big if self._reported_undeliverable.get(e.name) != e.stamp]
             if unreported:
                 logger.warning(
@@ -1504,6 +1508,7 @@ class KaiEngineHandle:
                     visible_names,
                     sidecar_progress,
                     max_parts=chat_config_live.sidecar_max_parts(self._chat_config),
+                    conversions=conversions,
                 )
                 notes = []
                 if plan.sidecars:
@@ -1520,6 +1525,8 @@ class KaiEngineHandle:
                     notes.append(sandbox_uploads.undeliverable_note([e.name for e in plan.failed]))
                 if plan.unreadable:
                     notes.append(sandbox_uploads.unreadable_note([e.name for e in plan.unreadable]))
+                if plan.converting:
+                    notes.append(sandbox_uploads.converting_note([e.name for e in plan.converting]))
                 if plan.deferred:
                     notes.append(sandbox_uploads.deferred_note([e.name for e in plan.deferred]))
                 if notes:

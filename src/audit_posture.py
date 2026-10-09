@@ -2543,6 +2543,7 @@ JOB_POSTURE: dict[str, str] = {
     # already writes is the only one, so there is nothing more specific to
     # name (see "Supplements" above).
     "session-facets": "job.run",
+    "chat-upload-pdf-convert": "chat_upload.pdf_conversion",
     "client-session-projection": "job.run",
     # next-action-mining (spec 2026-09-16 §3) proposes pending knowledge
     # items through the repository factory and writes no `log_safe` row of

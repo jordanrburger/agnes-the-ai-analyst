@@ -66,8 +66,9 @@ from collections import OrderedDict
 from collections.abc import Collection, Iterable, Mapping
 from concurrent.futures import Future, ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FuturesTimeout
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 logger = logging.getLogger(__name__)
 
@@ -497,6 +498,8 @@ def file_part(entry: UploadEntry) -> dict[str, str]:
 
 TEXT_SIDECAR_EXTENSIONS = frozenset({".pdf", ".docx", ".pptx"})
 
+CONVERTIBLE_EXTENSIONS = frozenset({".docx", ".pptx", ".potx", ".odt", ".odp", ".rtf", ".doc", ".ppt"})
+
 _MIN_SIDECAR_BYTES = 1024
 
 EXTRACTION_TIMEOUT_S = 120
@@ -529,6 +532,7 @@ class TextSidecar:
     sent_bytes: int
     total_bytes: int
     capped: bool = False
+    converted_to: str | None = None
 
 
 @dataclass(frozen=True)
@@ -538,18 +542,23 @@ class SidecarPlan:
     failed: list[UploadEntry]
     unreadable: list[UploadEntry]
     progress_updates: dict[str, dict | None]
+    converting: list[UploadEntry] = field(default_factory=list)
 
 
 def has_text_sidecar_extension(filename: str) -> bool:
     return Path(filename).suffix.lower() in TEXT_SIDECAR_EXTENSIONS
 
 
+def has_convertible_extension(filename: str) -> bool:
+    return Path(filename).suffix.lower() in CONVERTIBLE_EXTENSIONS
+
+
 def sidecar_name(entry: UploadEntry) -> str:
     return f"{entry.name}.txt"
 
 
-def _sidecar_part_name(entry: UploadEntry, part: int) -> str:
-    return f"{entry.name}.part{part}.txt"
+def _sidecar_part_name(base_name: str, part: int) -> str:
+    return f"{base_name}.part{part}.txt"
 
 
 DEFAULT_SIDECAR_PROGRESS_TTL_HOURS = 24
@@ -662,16 +671,23 @@ def text_sidecars(
     taken_names: Collection[str] = frozenset(),
     progress: Mapping[str, dict] | None = None,
     max_parts: int = DEFAULT_SIDECAR_MAX_PARTS,
+    conversions: Any = None,
 ) -> SidecarPlan:
     sidecars: list[TextSidecar] = []
     deferred: list[UploadEntry] = []
     failed: list[UploadEntry] = []
     unreadable: list[UploadEntry] = []
+    converting: list[UploadEntry] = []
     progress_updates: dict[str, dict | None] = {}
     progress = progress or {}
     remaining = budget_bytes - _NOTE_ALLOWANCE_BYTES
     channel_has_room = MAX_TURN_UPLOAD_BYTES - _NOTE_ALLOWANCE_BYTES >= _MIN_SIDECAR_BYTES
     for entry in too_big:
+        directly_readable = has_text_sidecar_extension(entry.name)
+        convertible = conversions is not None and has_convertible_extension(entry.name)
+        if not channel_has_room or not (directly_readable or convertible):
+            failed.append(entry)
+            continue
         state = progress.get(entry.name)
         resuming = False
         offset = 0
@@ -687,23 +703,46 @@ def text_sidecars(
             failed.append(entry)
             progress_updates[entry.name] = None
             continue
-        if not channel_has_room or not has_text_sidecar_extension(entry.name):
-            failed.append(entry)
-            continue
         if remaining < _MIN_SIDECAR_BYTES or len(sidecars) >= _MAX_SIDECARS_PER_TURN:
             deferred.append(entry)
             if not resuming:
                 progress_updates[entry.name] = {"stamp": list(entry.stamp), "offset": 0, "part": 0}
             continue
-        text = _document_text(entry.path)
-        if text is None:
-            deferred.append(entry)
-            if not resuming:
-                progress_updates[entry.name] = {"stamp": list(entry.stamp), "offset": 0, "part": 0}
-            continue
+        converted_to = None
+        if directly_readable:
+            text = _document_text(entry.path)
+            if text is None:
+                deferred.append(entry)
+                if not resuming:
+                    progress_updates[entry.name] = {"stamp": list(entry.stamp), "offset": 0, "part": 0}
+                continue
+        else:
+            text = ""
+        if not text and convertible:
+            outcome = conversions.resolve(entry)
+            if outcome.kind == "pending":
+                converting.append(entry)
+                continue
+            if outcome.kind == "deferred":
+                deferred.append(entry)
+                if not resuming:
+                    progress_updates[entry.name] = {"stamp": list(entry.stamp), "offset": 0, "part": 0}
+                continue
+            if outcome.kind == "ready" and outcome.derived is not None:
+                converted_to = outcome.derived.name
+                text = _document_text(outcome.derived.path)
+                if text is None:
+                    deferred.append(entry)
+                    if not resuming:
+                        progress_updates[entry.name] = {"stamp": list(entry.stamp), "offset": 0, "part": 0}
+                    continue
+            elif outcome.kind == "unsupported" and not directly_readable:
+                failed.append(entry)
+                continue
         if not text:
             unreadable.append(entry)
             continue
+        base_name = converted_to if converted_to else entry.name
         encoded = text.encode("utf-8")
         total_bytes = len(encoded)
         if offset >= total_bytes:
@@ -713,7 +752,7 @@ def text_sidecars(
         part += 1
         capped = new_offset < total_bytes and part >= max_parts
         has_more = new_offset < total_bytes and not capped
-        name = sidecar_name(entry) if part == 1 and not has_more else _sidecar_part_name(entry, part)
+        name = f"{base_name}.txt" if part == 1 and not has_more else _sidecar_part_name(base_name, part)
         if name in taken_names or (entry.path.parent / name).exists():
             failed.append(entry)
             if resuming:
@@ -730,6 +769,7 @@ def text_sidecars(
                 sent_bytes=new_offset,
                 total_bytes=total_bytes,
                 capped=capped,
+                converted_to=converted_to,
             )
         )
         remaining -= len(chunk_bytes)
@@ -737,7 +777,12 @@ def text_sidecars(
             {"stamp": list(entry.stamp), "offset": new_offset, "part": part} if has_more else None
         )
     return SidecarPlan(
-        sidecars=sidecars, deferred=deferred, failed=failed, unreadable=unreadable, progress_updates=progress_updates
+        sidecars=sidecars,
+        deferred=deferred,
+        failed=failed,
+        unreadable=unreadable,
+        progress_updates=progress_updates,
+        converting=converting,
     )
 
 
@@ -749,18 +794,29 @@ def sidecar_note(sidecars: list[TextSidecar]) -> str:
     lines = []
     for sidecar in sidecars:
         if sidecar.part == 1 and not sidecar.has_more:
-            line = (
-                f"{sidecar.source.name} is too large to attach to a running session, so its extracted text "
-                f"was delivered as uploads/{sidecar.name} instead. Images, charts and layout are not included; "
-                "say so if they matter to the answer."
-            )
+            if sidecar.converted_to:
+                line = (
+                    f"{sidecar.source.name} could not be read directly, so it was converted to "
+                    f"{sidecar.converted_to} and the extracted text of that PDF was delivered as "
+                    f"uploads/{sidecar.name}. The original is unchanged. Images, charts and layout are not "
+                    "included; say so if they matter to the answer."
+                )
+            else:
+                line = (
+                    f"{sidecar.source.name} is too large to attach to a running session, so its extracted text "
+                    f"was delivered as uploads/{sidecar.name} instead. Images, charts and layout are not "
+                    "included; say so if they matter to the answer."
+                )
         elif sidecar.has_more:
             pct = sidecar.sent_bytes * 100 // sidecar.total_bytes if sidecar.total_bytes else 100
+            conversion_note = (
+                f" (converted from {sidecar.source.name} to {sidecar.converted_to})" if sidecar.converted_to else ""
+            )
             line = (
-                f"{sidecar.source.name} is too large to attach whole, so its extracted text is arriving as "
-                f"uploads/{sidecar.name} and further parts (part {sidecar.part}, {pct}% delivered so far). "
-                "More parts will follow on later turns automatically — tell the user delivery is in progress "
-                "and do not treat this as the whole document yet."
+                f"{sidecar.source.name} is too large to attach whole, so its extracted text{conversion_note} is "
+                f"arriving as uploads/{sidecar.name} and further parts (part {sidecar.part}, {pct}% delivered so "
+                "far). More parts will follow on later turns automatically — tell the user delivery is in "
+                "progress and do not treat this as the whole document yet."
             )
         elif sidecar.capped:
             line = (
@@ -784,6 +840,13 @@ def _listed_names(names: list[str]) -> str:
     if len(names) > len(shown):
         listed += f" and {len(names) - len(shown)} more"
     return listed
+
+
+def converting_note(names: list[str]) -> str:
+    return (
+        f"[Agnes: {_listed_names(names)} is being converted to PDF and its text will be available in a "
+        "following message. Do not claim to have read it yet; tell the user it is on its way.]"
+    )
 
 
 def unreadable_note(names: list[str]) -> str:
