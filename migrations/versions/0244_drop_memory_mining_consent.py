@@ -1,4 +1,4 @@
-"""Drop memory_mining_consent
+"""Drop memory_mining_consent and retire queued jobs of removed kinds
 
 Revision ID: 0244_drop_memory_mining_consent
 Revises: 0243_memory_signal_consumption
@@ -20,6 +20,13 @@ depends_on: str | Sequence[str] | None = None
 
 def upgrade() -> None:
     op.drop_table("memory_mining_consent", if_exists=True)
+    op.execute(
+        sa.text(
+            "UPDATE jobs SET status = 'failed', finished_at = CURRENT_TIMESTAMP, lease_expires_at = NULL, "
+            "error = 'job kind removed' "
+            "WHERE kind IN ('corporate-memory', 'next-action-mining') AND status IN ('queued', 'running')"
+        )
+    )
 
 
 def downgrade() -> None:

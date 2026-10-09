@@ -1,10 +1,11 @@
 ### Removed
 - **BREAKING** **The legacy corporate memory extraction pipeline is gone.** The `CLAUDE.local.md` collector
   (the `corporate-memory` job and `POST /api/admin/run-corporate-memory`), the transcript verification
-  detector (the `session-processor:verification` scheduler row), the `next-action-mining` job and the
-  `memory-curator` detection-policy profile no longer exist, whether or not `corporate_memory_v2` is on. The
-  rebuilt corporate memory captures lessons through session analysis instead. Existing knowledge items stay;
-  only the paths that created them automatically are removed.
+  detector (the `session-processor:verification` scheduler row) and the `next-action-mining` job no longer
+  exist, whether or not `corporate_memory_v2` is on, and their queued runs are marked failed on upgrade. The
+  `memory-curator` detection-policy profile is no longer seeded; one an instance already has stays as an inert,
+  admin-editable agent. The rebuilt corporate memory captures lessons through session analysis instead.
+  Existing knowledge items stay; only the paths that created them automatically are removed.
 - **BREAKING** **Memory mining is gone**: the `/me/memory-mining` consent page, the "Run memory mining" button
   on `/admin/studio/suggestions`, `GET`/`POST /api/studio/memory-mining/consent` and
   `POST /api/admin/memory-mining/run`. An Alembic revision drops the `memory_mining_consent` table.

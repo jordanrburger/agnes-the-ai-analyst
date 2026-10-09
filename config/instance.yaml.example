@@ -1119,9 +1119,6 @@ ai:
 #   # "threshold" — high-confidence auto-publish, low-confidence to review queue
 #   approval_mode: "review_queue"
 #
-#   # Confidence cutoff for approval_mode="threshold" — items scoring >= this
-#   # auto-publish, below it they go to the review queue. Ignored unless
-#   # approval_mode is "threshold". An item an admin adds by hand scores 0.50.
 #   auto_publish_min_confidence: 0.80
 #
 #   # Default review period for approved/mandatory items (months).
@@ -1136,9 +1133,6 @@ ai:
 #   notify_on_new_items: true
 #
 #   extraction:
-#     # Overrides extraction.model for the NER pass. Unset falls back to
-#     # extraction.model; only the model changes, credentials/provider are
-#     # still the shared ai: block's.
 #     model: "claude-haiku-4-5-20251001"
 #
 #   domain_owners:
