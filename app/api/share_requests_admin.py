@@ -240,7 +240,9 @@ def _decide(request_id: str, *, decision: str, user: dict, note: Optional[str] =
     )
     notify_decision(row)
     if decision == "approved" and row["resource_type"] == "agent":
-        notify_agent_shared_with_you(row["resource_id"], row["requested_group_id"], actor_id=user["id"])
+        notify_agent_shared_with_you(
+            row["resource_id"], row["requested_group_id"], actor_id=user["id"], from_request=True
+        )
     return _serialize(row)
 
 

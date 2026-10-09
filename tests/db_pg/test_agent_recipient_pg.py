@@ -290,8 +290,8 @@ def test_instant_share_notifies_group_members_but_not_owner_or_actor(tmp_path, m
     payload = next(p for u, p in sent if p["kind"] == "agent_shared_with_you")
     assert payload == {
         "kind": "agent_shared_with_you",
-        "title": "Dana Novak shared “Pipeline digest” with Sales Ops",
-        "body": "Open it to see what it does and whose access it uses.",
+        "title": "Pipeline digest",
+        "body": "Shared with you via Sales Ops · added by Sam",
         "url": "/agents?open=ag1",
         "event_key": f"agent_shared_with_you:ag1:{w['sales']}:tomas",
         "target_type": "agent",
@@ -325,7 +325,9 @@ def test_people_who_already_had_access_or_everyone_grants_are_not_notified(
 
 
 @pytest.mark.parametrize("backend", BACKENDS)
-def test_no_notice_for_a_deleted_agent_or_deactivated_owner(tmp_path, monkeypatch, pg_engine, backend, sent):
+def test_no_notice_for_a_deleted_agent_and_a_deactivated_owner_is_named(
+    tmp_path, monkeypatch, pg_engine, backend, sent
+):
     from app.services.agent_share_notify import notify_agent_shared_with_you
     from src.repositories import users_repo
 
@@ -334,10 +336,26 @@ def test_no_notice_for_a_deleted_agent_or_deactivated_owner(tmp_path, monkeypatc
     _agent("ag1")
     _grant(w["sales"])
     users_repo().update("dana", active=False)
-    notify_agent_shared_with_you("ag1", w["sales"], actor_id="admin1")
-    assert sent == []
+    notify_agent_shared_with_you("ag1", w["sales"], actor_id="admin1", from_request=True)
+    assert {p["body"] for _, p in sent} == {"Shared with you via Sales Ops · Dana Novak (deactivated)"}
+    sent.clear()
     notify_agent_shared_with_you("nope", w["sales"], actor_id="admin1")
     assert sent == []
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_an_approved_request_names_the_owner_and_an_admin_add_names_the_admin(
+    tmp_path, monkeypatch, pg_engine, backend, sent
+):
+    from app.services.agent_share_notify import notify_agent_shared_with_you
+
+    _client(backend, tmp_path, monkeypatch, pg_engine)
+    w = _world()
+    _agent("ag1")
+    _grant(w["sales"])
+    notify_agent_shared_with_you("ag1", w["sales"], actor_id="admin1", from_request=True)
+    assert {p["title"] for _, p in sent} == {"Pipeline digest"}
+    assert {p["body"] for _, p in sent} == {"Shared with you via Sales Ops · Dana Novak"}
 
 
 @pytest.mark.parametrize("backend", BACKENDS)
@@ -388,6 +406,7 @@ def test_approving_a_share_request_notifies_once(tmp_path, monkeypatch, pg_engin
     assert sorted(u for u, _ in shared) == ["sam", "tomas"]
     # The requester is the owner: the owner gets the decision notice, not this one.
     assert all(u != "dana" for u, _ in shared)
+    assert {p["body"] for _, p in shared} == {"Shared with you via Sales Ops · Dana Novak"}
 
 
 def test_removal_and_late_joiners_do_not_notify(tmp_path, monkeypatch, pg_engine, sent):

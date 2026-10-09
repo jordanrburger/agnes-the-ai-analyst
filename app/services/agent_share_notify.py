@@ -157,6 +157,7 @@ def notify_agent_shared_with_you(
     actor_id: str | None,
     prior_group_ids: Collection[str] | None = None,
     notified: set[str] | None = None,
+    from_request: bool = False,
 ) -> None:
     """Tell the active members of a NAMED group that an agent now reaches them.
 
@@ -171,7 +172,10 @@ def notify_agent_shared_with_you(
     ``prior_group_ids`` is then the agent's grant groups BEFORE that call, so
     a group written in the same call does not count as "already had access";
     ``notified`` collects who was told during the call so a member of two new
-    groups hears about it once. Left None, every existing grant counts."""
+    groups hears about it once. Left None, every existing grant counts.
+
+    ``from_request`` says the grant is the approval of the owner's own share
+    request; otherwise an admin added the group and the body names that admin."""
     try:
         from app.notifications import publish_notification
         from src.grant_scopes import audience_id, carrier_group_id
@@ -191,7 +195,7 @@ def notify_agent_shared_with_you(
         if not owner_id or agent.get("deleted_at") is not None:
             return
         owner = users_repo().get_by_id(owner_id)
-        if owner is None or owner.get("active") is False:
+        if owner is None:
             return
         group = user_groups_repo().get(group_id)
         if not group:
@@ -223,7 +227,16 @@ def notify_agent_shared_with_you(
             return
 
         name = _one_line(agent.get("name") or "an agent")
-        title = f"{_display_name(owner)} shared “{name}” with {_one_line(group.get('name') or 'your group')}"
+        group_name = _one_line(group.get("name") or "your group")
+        owner_label = _display_name(owner)
+        if owner.get("active") is False:
+            owner_label += " (deactivated)"
+        if from_request or not actor_id or str(actor_id) == owner_id:
+            who = owner_label
+        else:
+            who = f"added by {_display_name(users_repo().get_by_id(str(actor_id)))}"
+        title = name
+        body = f"Shared with you via {group_name} · {who}"
         for user_id in recipients:
             if notified is not None:
                 notified.add(user_id)
@@ -232,7 +245,7 @@ def notify_agent_shared_with_you(
                 {
                     "kind": "agent_shared_with_you",
                     "title": title,
-                    "body": "Open it to see what it does and whose access it uses.",
+                    "body": body,
                     "url": f"/agents?open={agent_id}",
                     "event_key": f"agent_shared_with_you:{agent_id}:{group_id}:{user_id}",
                     "target_type": "agent",

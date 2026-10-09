@@ -254,6 +254,20 @@ def test_reach_rows_hidden_phrase_open_ended_and_acts_as_owner():
     assert "Anything you change in Keboola through this agent is changed under Dana’s account." in html
 
 
+def test_open_ended_agent_gets_a_callout_and_connections_merge_into_one_warning():
+    data = {
+        "areas": [{"area": "data", "open_ended": True, "items": [], "hidden_count": 0}],
+        "acts_as_owner": [{"name": "Keboola"}, {"name": "Jira"}],
+    }
+    html = _out("reachInnerHtml(a)", prelude=f"aboutReach = {{ id: 'a1', state: 'ok', data: {json.dumps(data)} }};")
+    assert "Open-ended: this agent can use anything Dana can reach now or later, including data you can’t open." in html
+    assert html.index("data-ag-abt-callout=\"open-ended\"") < html.index("Everything Dana can reach")
+    assert html.count("data-ag-abt-callout=\"acts-as\"") == 1
+    assert "Keboola, Jira act as Dana" in html
+    narrowed = {"areas": [{"area": "data", "open_ended": False, "items": [{"name": "X"}], "hidden_count": 0}], "acts_as_owner": []}
+    assert "open-ended" not in _out("reachInnerHtml(a)", prelude=f"aboutReach = {{ id: 'a1', state: 'ok', data: {json.dumps(narrowed)} }};")
+
+
 def test_reach_empty_copy_depends_on_ready_or_draft():
     prelude = "aboutReach = { id: 'a1', state: 'ok', data: { areas: [], acts_as_owner: [] } };"
     ready = _out("reachInnerHtml(a)", prelude=prelude)

@@ -513,7 +513,7 @@ def approve_pending_for_grant(
     if resource_type == "agent":
         from app.services.agent_share_notify import notify_agent_shared_with_you
 
-        notify_agent_shared_with_you(resource_id, group_id, actor_id=actor_id)
+        notify_agent_shared_with_you(resource_id, group_id, actor_id=actor_id, from_request=True)
     return True
 
 
@@ -785,6 +785,7 @@ def set_shares(
                         actor_id=actor_id,
                         prior_group_ids=prior_grant_groups,
                         notified=notified_users,
+                        from_request=True,
                     )
 
     if resource_type == ResourceType.AGENT.value:

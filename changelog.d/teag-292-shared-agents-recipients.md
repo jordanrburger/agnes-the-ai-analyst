@@ -20,8 +20,18 @@
   via Sales Ops · About" and flags tools you can't use.
 - **"Agent shared with you" notification** for members of a named group when
   an agent is shared with it (approved request, Access page grant or an
-  admin's share). Not sent for Everyone shares, removals or people who already
-  had the agent.
+  admin's share). The row leads with the agent's name and says "Shared with
+  you via Sales Ops · Dana Novak", or "· added by <admin>" when an admin
+  added the group directly, with "(deactivated)" after a deactivated owner.
+  Not sent for Everyone shares, removals or people who already had the agent.
+- **Chat says whose access a shared agent answers with.** Under someone
+  else's agent the generic "reads only what you can already reach" line is
+  replaced by "Answers with Dana's access, limited to what they attached." or,
+  for an open-ended agent, "Answers with everything Dana can reach, including
+  data you can't open yourself."
+- **Open-ended agents are called out on the About page.** A callout at the top
+  of the reach block says the agent can use anything its owner can reach now
+  or later, and connections that act as the owner are listed in one warning.
 - `GET /api/v1/agents/{id}/reach`: what an agent can reach, phrased for the
   caller. Shared rows in `GET /api/v1/agents` carry `card.ownership.via_groups`,
   `via_everyone` and `owner_active`.

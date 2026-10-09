@@ -380,3 +380,38 @@ class TestRealApiRows:
         secondary = {r["name"]: r["secondary"] for r in got["rows"]}
         assert secondary["Pipeline digest"] == "Dana Novak"
         assert secondary["Partner deal-desk"] == "Maximilian van den Berg-Oppenheimer"
+
+
+def _trust(agent, open_ended=None, own_known=True) -> dict:
+    src = _src()
+    known = "" if open_ended is None else "_agentOpenEnded.set('s1', %s);" % json.dumps(open_ended)
+    script = "\n".join(
+        [
+            _FAKE_DOM,
+            "const _selectedAgent = () => null;",
+            "const fetch = () => new Promise(() => {});",
+            "const _agentOpenEnded = new Map(), _agentOpenEndedPending = new Set();",
+            known,
+            _slice(src, "function _agentOwnership(a) {"),
+            _slice(src, "function _sharedOwnerName(a) {"),
+            _slice(src, "function _paintTrustLine(host, agent) {"),
+            "const host = mkEl('p'); host.hidden = true;",
+            "_paintTrustLine(host, %s);" % json.dumps(agent),
+            "console.log(JSON.stringify({hidden: host.hidden, text: text(host)}));",
+        ]
+    )
+    return _run(script)
+
+
+class TestTrustLine:
+    def test_narrowed_agent_names_the_owner_and_the_limit(self):
+        got = _trust(_shared("s1", "Pipeline digest"), open_ended=False)
+        assert got == {"hidden": False, "text": "Answers with Dana Novak's access, limited to what they attached."}
+
+    def test_open_ended_agent_says_so(self):
+        got = _trust(_shared("s1", "Pipeline digest"), open_ended=True)
+        assert got["text"] == "Answers with everything Dana Novak can reach, including data you can't open yourself."
+
+    def test_hidden_until_the_scope_is_known_and_for_own_agents(self):
+        assert _trust(_shared("s1", "Pipeline digest"))["hidden"] is True
+        assert _trust(_own("a1", "Mine"), open_ended=False)["hidden"] is True
