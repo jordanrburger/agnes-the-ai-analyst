@@ -29,14 +29,13 @@ class TestSetupCodeMint:
         # to use IT to mint a setup code.
         r = client.post(
             "/cli/auth/start",
-            data={"port": 54321, "state": "s" * 24},
+            json={"port": 54321, "state": "s" * 24},
             headers=_auth(seeded_app["admin_token"]),
-            follow_redirects=False,
         )
-        assert r.status_code == 303
+        assert r.status_code == 200
         from urllib.parse import parse_qs, urlparse
 
-        code = parse_qs(urlparse(r.headers["location"]).query)["code"][0]
+        code = parse_qs(urlparse(r.json()["redirect_url"]).query)["code"][0]
         exch = client.post("/cli/auth/exchange", json={"code": code})
         assert exch.status_code == 200
         pat = exch.json()["token"]

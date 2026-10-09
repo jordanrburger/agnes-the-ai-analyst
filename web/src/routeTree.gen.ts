@@ -46,6 +46,7 @@ import { Route as AdminAgentsIndexRouteImport } from './routes/admin/agents/inde
 import { Route as AdminAgentsRequestsRouteImport } from './routes/admin/agents/requests'
 import { Route as AdminDataPackagesIndexRouteImport } from './routes/admin/data-packages/index'
 import { Route as AdminDataPackagesPackage_idRouteImport } from './routes/admin/data-packages/$package_id'
+import { Route as AdminMcpSourcesSource_idRouteImport } from './routes/admin/mcp-sources_.$source_id'
 import { Route as AdminStoreIndexRouteImport } from './routes/admin/store/index'
 import { Route as AdminStoreLintRouteImport } from './routes/admin/store/lint'
 import { Route as AdminStudioIndexRouteImport } from './routes/admin/studio/index'
@@ -54,6 +55,7 @@ import { Route as AppsDetailSlugRouteImport } from './routes/apps/detail.$slug'
 import { Route as CatalogPSlugRouteImport } from './routes/catalog/p/$slug'
 import { Route as CatalogRSlugRouteImport } from './routes/catalog/r/$slug'
 import { Route as CatalogTTable_idRouteImport } from './routes/catalog/t/$table_id'
+import { Route as CliAuthStartRouteImport } from './routes/cli/auth/start'
 import { Route as MarketplaceGuideCuratedRouteImport } from './routes/marketplace/guide/curated'
 import { Route as MarketplaceGuideFleaRouteImport } from './routes/marketplace/guide/flea'
 import { Route as SemanticLayerSlugSplatRouteImport } from './routes/semantic-layer/$slug/$'
@@ -256,6 +258,12 @@ const AdminDataPackagesPackage_idRoute =
     path: '/admin/data-packages/$package_id',
     getParentRoute: () => rootRouteImport,
   } as any)
+const AdminMcpSourcesSource_idRoute =
+  AdminMcpSourcesSource_idRouteImport.update({
+    id: '/admin/mcp-sources_/$source_id',
+    path: '/admin/mcp-sources/$source_id',
+    getParentRoute: () => rootRouteImport,
+  } as any)
 const AdminStoreIndexRoute = AdminStoreIndexRouteImport.update({
   id: '/admin/store/',
   path: '/admin/store/',
@@ -294,6 +302,11 @@ const CatalogRSlugRoute = CatalogRSlugRouteImport.update({
 const CatalogTTable_idRoute = CatalogTTable_idRouteImport.update({
   id: '/catalog/t/$table_id',
   path: '/catalog/t/$table_id',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const CliAuthStartRoute = CliAuthStartRouteImport.update({
+  id: '/cli/auth/start',
+  path: '/cli/auth/start',
   getParentRoute: () => rootRouteImport,
 } as any)
 const MarketplaceGuideCuratedRoute = MarketplaceGuideCuratedRouteImport.update({
@@ -409,12 +422,14 @@ export interface FileRoutesByFullPath {
   '/wallet/': typeof WalletIndexRoute
   '/admin/agents/requests': typeof AdminAgentsRequestsRoute
   '/admin/data-packages/$package_id': typeof AdminDataPackagesPackage_idRoute
+  '/admin/mcp-sources/$source_id': typeof AdminMcpSourcesSource_idRoute
   '/admin/store/lint': typeof AdminStoreLintRoute
   '/admin/studio/suggestions': typeof AdminStudioSuggestionsRoute
   '/apps/detail/$slug': typeof AppsDetailSlugRoute
   '/catalog/p/$slug': typeof CatalogPSlugRoute
   '/catalog/r/$slug': typeof CatalogRSlugRoute
   '/catalog/t/$table_id': typeof CatalogTTable_idRoute
+  '/cli/auth/start': typeof CliAuthStartRoute
   '/marketplace/guide/curated': typeof MarketplaceGuideCuratedRoute
   '/marketplace/guide/flea': typeof MarketplaceGuideFleaRoute
   '/semantic-layer/$slug/$': typeof SemanticLayerSlugSplatRoute
@@ -470,12 +485,14 @@ export interface FileRoutesByTo {
   '/wallet': typeof WalletIndexRoute
   '/admin/agents/requests': typeof AdminAgentsRequestsRoute
   '/admin/data-packages/$package_id': typeof AdminDataPackagesPackage_idRoute
+  '/admin/mcp-sources/$source_id': typeof AdminMcpSourcesSource_idRoute
   '/admin/store/lint': typeof AdminStoreLintRoute
   '/admin/studio/suggestions': typeof AdminStudioSuggestionsRoute
   '/apps/detail/$slug': typeof AppsDetailSlugRoute
   '/catalog/p/$slug': typeof CatalogPSlugRoute
   '/catalog/r/$slug': typeof CatalogRSlugRoute
   '/catalog/t/$table_id': typeof CatalogTTable_idRoute
+  '/cli/auth/start': typeof CliAuthStartRoute
   '/marketplace/guide/curated': typeof MarketplaceGuideCuratedRoute
   '/marketplace/guide/flea': typeof MarketplaceGuideFleaRoute
   '/semantic-layer/$slug/$': typeof SemanticLayerSlugSplatRoute
@@ -532,12 +549,14 @@ export interface FileRoutesById {
   '/wallet/': typeof WalletIndexRoute
   '/admin/agents/requests': typeof AdminAgentsRequestsRoute
   '/admin/data-packages/$package_id': typeof AdminDataPackagesPackage_idRoute
+  '/admin/mcp-sources_/$source_id': typeof AdminMcpSourcesSource_idRoute
   '/admin/store/lint': typeof AdminStoreLintRoute
   '/admin/studio/suggestions': typeof AdminStudioSuggestionsRoute
   '/apps/detail/$slug': typeof AppsDetailSlugRoute
   '/catalog/p/$slug': typeof CatalogPSlugRoute
   '/catalog/r/$slug': typeof CatalogRSlugRoute
   '/catalog/t/$table_id': typeof CatalogTTable_idRoute
+  '/cli/auth/start': typeof CliAuthStartRoute
   '/marketplace/guide/curated': typeof MarketplaceGuideCuratedRoute
   '/marketplace/guide/flea': typeof MarketplaceGuideFleaRoute
   '/semantic-layer/$slug/$': typeof SemanticLayerSlugSplatRoute
@@ -595,12 +614,14 @@ export interface FileRouteTypes {
     | '/wallet/'
     | '/admin/agents/requests'
     | '/admin/data-packages/$package_id'
+    | '/admin/mcp-sources/$source_id'
     | '/admin/store/lint'
     | '/admin/studio/suggestions'
     | '/apps/detail/$slug'
     | '/catalog/p/$slug'
     | '/catalog/r/$slug'
     | '/catalog/t/$table_id'
+    | '/cli/auth/start'
     | '/marketplace/guide/curated'
     | '/marketplace/guide/flea'
     | '/semantic-layer/$slug/$'
@@ -656,12 +677,14 @@ export interface FileRouteTypes {
     | '/wallet'
     | '/admin/agents/requests'
     | '/admin/data-packages/$package_id'
+    | '/admin/mcp-sources/$source_id'
     | '/admin/store/lint'
     | '/admin/studio/suggestions'
     | '/apps/detail/$slug'
     | '/catalog/p/$slug'
     | '/catalog/r/$slug'
     | '/catalog/t/$table_id'
+    | '/cli/auth/start'
     | '/marketplace/guide/curated'
     | '/marketplace/guide/flea'
     | '/semantic-layer/$slug/$'
@@ -717,12 +740,14 @@ export interface FileRouteTypes {
     | '/wallet/'
     | '/admin/agents/requests'
     | '/admin/data-packages/$package_id'
+    | '/admin/mcp-sources_/$source_id'
     | '/admin/store/lint'
     | '/admin/studio/suggestions'
     | '/apps/detail/$slug'
     | '/catalog/p/$slug'
     | '/catalog/r/$slug'
     | '/catalog/t/$table_id'
+    | '/cli/auth/start'
     | '/marketplace/guide/curated'
     | '/marketplace/guide/flea'
     | '/semantic-layer/$slug/$'
@@ -779,12 +804,14 @@ export interface RootRouteChildren {
   WalletIndexRoute: typeof WalletIndexRoute
   AdminAgentsRequestsRoute: typeof AdminAgentsRequestsRoute
   AdminDataPackagesPackage_idRoute: typeof AdminDataPackagesPackage_idRoute
+  AdminMcpSourcesSource_idRoute: typeof AdminMcpSourcesSource_idRoute
   AdminStoreLintRoute: typeof AdminStoreLintRoute
   AdminStudioSuggestionsRoute: typeof AdminStudioSuggestionsRoute
   AppsDetailSlugRoute: typeof AppsDetailSlugRoute
   CatalogPSlugRoute: typeof CatalogPSlugRoute
   CatalogRSlugRoute: typeof CatalogRSlugRoute
   CatalogTTable_idRoute: typeof CatalogTTable_idRoute
+  CliAuthStartRoute: typeof CliAuthStartRoute
   MarketplaceGuideCuratedRoute: typeof MarketplaceGuideCuratedRoute
   MarketplaceGuideFleaRoute: typeof MarketplaceGuideFleaRoute
   SemanticLayerSlugSplatRoute: typeof SemanticLayerSlugSplatRoute
@@ -1066,6 +1093,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AdminDataPackagesPackage_idRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/admin/mcp-sources_/$source_id': {
+      id: '/admin/mcp-sources_/$source_id'
+      path: '/admin/mcp-sources/$source_id'
+      fullPath: '/admin/mcp-sources/$source_id'
+      preLoaderRoute: typeof AdminMcpSourcesSource_idRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/admin/store/': {
       id: '/admin/store/'
       path: '/admin/store'
@@ -1120,6 +1154,13 @@ declare module '@tanstack/react-router' {
       path: '/catalog/t/$table_id'
       fullPath: '/catalog/t/$table_id'
       preLoaderRoute: typeof CatalogTTable_idRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/cli/auth/start': {
+      id: '/cli/auth/start'
+      path: '/cli/auth/start'
+      fullPath: '/cli/auth/start'
+      preLoaderRoute: typeof CliAuthStartRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/marketplace/guide/curated': {
@@ -1259,12 +1300,14 @@ const rootRouteChildren: RootRouteChildren = {
   WalletIndexRoute: WalletIndexRoute,
   AdminAgentsRequestsRoute: AdminAgentsRequestsRoute,
   AdminDataPackagesPackage_idRoute: AdminDataPackagesPackage_idRoute,
+  AdminMcpSourcesSource_idRoute: AdminMcpSourcesSource_idRoute,
   AdminStoreLintRoute: AdminStoreLintRoute,
   AdminStudioSuggestionsRoute: AdminStudioSuggestionsRoute,
   AppsDetailSlugRoute: AppsDetailSlugRoute,
   CatalogPSlugRoute: CatalogPSlugRoute,
   CatalogRSlugRoute: CatalogRSlugRoute,
   CatalogTTable_idRoute: CatalogTTable_idRoute,
+  CliAuthStartRoute: CliAuthStartRoute,
   MarketplaceGuideCuratedRoute: MarketplaceGuideCuratedRoute,
   MarketplaceGuideFleaRoute: MarketplaceGuideFleaRoute,
   SemanticLayerSlugSplatRoute: SemanticLayerSlugSplatRoute,

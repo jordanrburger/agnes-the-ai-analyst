@@ -301,6 +301,8 @@
 0237_voice_phone_user_fk
 0238_agent_switchboard
 0239_wallet_scan_failure_detail
-0240_share_requests_owner_seen
-0241_admin_queue_per_item_since
-0242_admin_queue_backlog
+0240_user_preferences
+0241_wallet_mandate_spenders
+0242_share_requests_owner_seen
+0243_admin_queue_per_item_since
+0244_admin_queue_backlog
