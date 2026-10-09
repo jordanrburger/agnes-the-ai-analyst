@@ -14,7 +14,8 @@ export interface MentionPanelProps {
   api: ApiClient
   item: NotificationItem
   artifactId: string
-  threadId: string
+  threadId: string | null
+  replyId?: string | null
   openUrl: string | null
   now: Date
   onMarkRead: (item: NotificationItem) => void
@@ -80,7 +81,7 @@ function ReplyBox({
         event.preventDefault()
         if (!body || pending) return
         void onSend(body)
-          .then(() => setDraft(''))
+          .then(() => setDraft((current) => (current.trim() === body ? '' : current)))
           .catch(() => undefined)
       }}
     >
@@ -115,20 +116,31 @@ export function MentionPanel({
   item,
   artifactId,
   threadId,
+  replyId = null,
   openUrl,
   now,
   onMarkRead,
 }: MentionPanelProps) {
   const client = useMemo(() => artifactPanelApi(api), [api])
   const queryClient = useQueryClient()
-  const key = useMemo(() => ['inbox-mention-thread', artifactId, threadId], [artifactId, threadId])
+  const key = useMemo(
+    () => ['inbox-mention-thread', artifactId, threadId ?? replyId],
+    [artifactId, threadId, replyId],
+  )
   const thread = useQuery({
     queryKey: key,
-    queryFn: () => client.thread(artifactId, threadId),
+    queryFn: async () => {
+      if (threadId) return client.thread(artifactId, threadId)
+      const found = (await client.threads(artifactId)).find((entry) =>
+        (entry.replies ?? []).some((r) => r.id === replyId),
+      )
+      if (!found) throw new ApiError('Thread not found', 404)
+      return found
+    },
     retry: false,
   })
   const reply = useMutation({
-    mutationFn: (body: string) => client.reply(artifactId, threadId, body),
+    mutationFn: (body: string) => client.reply(artifactId, threadId ?? thread.data?.id ?? '', body),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: key }),
   })
   const sender = bodyParts(item.body).details[0]

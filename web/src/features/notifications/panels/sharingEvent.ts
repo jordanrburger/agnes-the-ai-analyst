@@ -6,8 +6,6 @@ export interface SharingEvent {
   headline: string
 }
 
-/** Reads the owner's sharing notice (`Share with X declined · Admin`,
-    `Shared with X`, `Removed from X · Admin`) into what happened and to which group. */
 export function sharingEvent(
   kind: string,
   title: string,

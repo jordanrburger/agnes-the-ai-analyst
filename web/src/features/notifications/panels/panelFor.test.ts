@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { bodyParts, detailsSrc, panelFor, threadIdFromUrl } from './panelFor'
+import { bodyParts, detailsSrc, panelFor, replyIdFromUrl, threadIdFromUrl } from './panelFor'
 import { summaryFor } from './summaryFor'
 
 describe('threadIdFromUrl', () => {
@@ -12,6 +12,16 @@ describe('threadIdFromUrl', () => {
     ['not a url at all %%', null],
   ])('%s -> %s', (url, expected) => {
     expect(threadIdFromUrl(url)).toBe(expected)
+  })
+})
+
+describe('replyIdFromUrl', () => {
+  it.each([
+    ['https://reader.example.com/p/sh_9f2/review#rv-reply-rp_2', 'rp_2'],
+    ['https://reader.example.com/p/sh_9f2/review#rv-thread-th_1', null],
+    [null, null],
+  ])('%s -> %s', (url, expected) => {
+    expect(replyIdFromUrl(url)).toBe(expected)
   })
 })
 
@@ -56,10 +66,22 @@ describe('panelFor', () => {
       name: 'mention',
       artifactId: 'a1',
       threadId: 'th_1',
+      replyId: null,
       openUrl: url,
     })
     expect(panelFor({ kind: 'artifact_mention', url: null, target_id: 'a1' })).toBeNull()
     expect(panelFor({ kind: 'artifact_mention', url, target_id: null })).toBeNull()
+  })
+
+  it('opens a mention panel for a reply link, resolved to its thread later', () => {
+    const url = 'https://reader.example.com/p/s/review#rv-reply-rp_2'
+    expect(panelFor({ kind: 'artifact_mention', url, target_id: 'a1' })).toEqual({
+      name: 'mention',
+      artifactId: 'a1',
+      threadId: null,
+      replyId: 'rp_2',
+      openUrl: url,
+    })
   })
 
   it('opens a share panel for a share', () => {

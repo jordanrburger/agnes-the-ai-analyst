@@ -36,8 +36,6 @@ interface Decided {
   audience: string
 }
 
-/** The admin's review of one agent share request, shown as the Inbox pane body:
-    the same review the Requests page opens in its drawer, without the drawer. */
 export function ShareRequestPanel({ api, item, requestId, onLeave }: ShareRequestPanelProps) {
   const client = useMemo(() => adminAgentsApi(api), [api])
   const queryClient = useQueryClient()

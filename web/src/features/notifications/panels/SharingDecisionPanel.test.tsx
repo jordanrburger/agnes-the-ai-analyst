@@ -119,6 +119,15 @@ describe('SharingDecisionPanel', () => {
     expect(screen.getByText('You asked again · waiting for an admin')).toBeInTheDocument()
   })
 
+  it('does not bind an unrelated decline to a notice whose group no longer exists', async () => {
+    mountPanel(DECLINED, { declined: [{ group_id: 'g_fin', note: 'Finance reason.' }] }, [
+      { id: 'g_fin', name: 'Finance', is_everyone: false },
+    ])
+    await screen.findByRole('link', { name: 'Change sharing…' })
+    expect(screen.queryByText('Finance reason.')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Dismiss' })).toBeNull()
+  })
+
   it('has no Dismiss for an approval', async () => {
     mountPanel(notification({ ...DECLINED, body: 'Shared with Sales Ops' }), {
       group_ids: ['g_sales'],

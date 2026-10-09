@@ -59,8 +59,6 @@ export function SidePanel({
   lockEscape = false,
 }: SidePanelProps) {
   const host = usePaneHost()
-  // InlineSidePanelContext is for single-panel hosts: the inline path renders no
-  // title and ignores lockEscape and onOpenChange.
   const inline = useContext(InlineSidePanelContext)
   const contained = host !== null
   const paneWidth = useElementWidth(host?.element ?? null)
@@ -78,7 +76,6 @@ export function SidePanel({
     return (
       <div data-inline-side-panel>
         {subtitle && <div className="tw:px-6 tw:pt-4 tw:text-sm">{subtitle}</div>}
-        {/* .rd cancels a 16px sheet-body gutter that this path lacks; 18px puts its 22px rows on the 24px header text edge. */}
         <div style={{ padding: '0 18px' }}>{children}</div>
         {footer && (
           <div

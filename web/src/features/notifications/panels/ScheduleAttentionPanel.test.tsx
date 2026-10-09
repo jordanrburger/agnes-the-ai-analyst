@@ -68,6 +68,12 @@ describe('ScheduleAttentionPanel', () => {
     expect(onOpenPage).toHaveBeenCalledWith(expect.anything(), '/agents/schedules#schedule-s1')
   })
 
+  it('does not quote a run when several are waiting and the notified one is unknown', async () => {
+    mountPanel(ITEM, [{ ...ROW, attention_run_ids: ['run1', 'run2'] }])
+    await screen.findByRole('link', { name: 'Open schedule' })
+    expect(screen.queryByText('Which week should it cover?')).toBeNull()
+  })
+
   it('quotes the body text when it carries one', async () => {
     mountPanel({ ...ITEM, body: 'Asking you something · Which quarter?' })
     expect(await screen.findByText('Which quarter?')).toBeInTheDocument()

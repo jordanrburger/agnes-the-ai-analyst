@@ -73,8 +73,15 @@ export function InboxPane({
   const itemId = item?.id
   useEffect(() => setDenied(false), [itemId])
   const nativeHref = content.kind === 'native' ? content.href : null
-  const [detailsId, setDetailsId] = useState<string | null>(null)
-  useEffect(() => setDetailsId(null), [item?.id])
+  const [details, setDetails] = useState<{ itemId: string | undefined; artifactId: string } | null>(
+    null,
+  )
+  const detailsId = details && details.itemId === item?.id ? details.artifactId : null
+  const setDetailsId = useCallback(
+    (artifactId: string | null) =>
+      setDetails(artifactId === null ? null : { itemId: item?.id, artifactId }),
+    [item?.id],
+  )
   const framedSrc = detailsId
     ? detailsSrc(detailsId)
     : content.kind === 'framed'

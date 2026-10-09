@@ -135,6 +135,31 @@ describe('MentionPanel', () => {
     })
   })
 
+  it('finds the thread of a reply mention and replies to it', async () => {
+    const calls = stubApi({
+      'GET /api/artifacts/art_7/comments': () => json({ data: [THREAD], counts: {}, scope: 'all' }),
+      [`POST ${THREAD_PATH}/replies`]: () => json({ id: 'rp_9', body: 'ok' }, 201),
+    })
+    render(
+      <Providers>
+        <MentionPanel
+          api={currentApi()}
+          item={notification()}
+          artifactId="art_7"
+          threadId={null}
+          replyId="rp_1"
+          openUrl={null}
+          now={NOW}
+          onMarkRead={vi.fn()}
+        />
+      </Providers>,
+    )
+    expect(await screen.findByText('On it.')).toBeInTheDocument()
+    await userEvent.type(screen.getByRole('textbox', { name: 'Reply' }), 'Thanks')
+    await userEvent.click(screen.getByRole('button', { name: 'Reply' }))
+    await waitFor(() => expect(calls.some((c) => c.method === 'POST')).toBe(true))
+  })
+
   it.each([
     [403, "You can't reply to this thread."],
     [500, "Your reply couldn't be sent. Try again."],

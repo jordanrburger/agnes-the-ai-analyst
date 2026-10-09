@@ -32,7 +32,6 @@ export function scheduleHeadline(title: string, body: string | null | undefined)
   return `${title} failed`
 }
 
-/** The reason after `Run failed:` in the body, or the whole body when it has no prefix. */
 function failureReason(body: string | null | undefined): string {
   const text = (body ?? '').trim()
   const match = /^Run failed:\s*(.*)$/is.exec(text)
@@ -56,7 +55,8 @@ export function ScheduleAttentionPanel({
   })
   const row =
     scheduleId === null ? null : (schedules.data?.data.find((s) => s.id === scheduleId) ?? null)
-  const runId = row?.attention_run_ids[0] ?? null
+  const attentionRuns = row?.attention_run_ids ?? []
+  const runId = attentionRuns.length === 1 ? (attentionRuns[0] ?? null) : null
   const run = useQuery({
     queryKey: ['inbox-schedule-run', scheduleId, runId],
     queryFn: () => client.getRun(row?.agent_slug ?? '', runId ?? ''),

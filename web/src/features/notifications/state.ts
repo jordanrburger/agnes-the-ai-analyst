@@ -16,7 +16,6 @@ export interface CellState {
 
 export type RowStatus = 'handled' | 'blocked' | 'expiring' | null
 
-/** Only failures wear the "Run failed" mark; "asking you" and tool-call rows do not. */
 export function isScheduleFailure(item: Pick<NotificationItem, 'body'>): boolean {
   const event = (item.body ?? '').split(' · ')[0]?.trim().toLowerCase() ?? ''
   return !event.startsWith('asking') && !event.startsWith('tool call')

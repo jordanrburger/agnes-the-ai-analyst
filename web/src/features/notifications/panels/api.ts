@@ -14,6 +14,12 @@ export function artifactPanelApi(api: ApiClient) {
           params: { path: { artifact_id: artifactId, thread_id: threadId } },
         }),
       ),
+    threads: (artifactId: string): Promise<CommentThread[]> =>
+      unwrap(
+        api.GET('/api/artifacts/{artifact_id}/comments', {
+          params: { path: { artifact_id: artifactId } as never },
+        }),
+      ).then((out) => out.data),
     reply: (artifactId: string, threadId: string, body: string): Promise<CommentReply> =>
       unwrap(
         api.POST('/api/artifacts/{artifact_id}/comments/{thread_id}/replies', {

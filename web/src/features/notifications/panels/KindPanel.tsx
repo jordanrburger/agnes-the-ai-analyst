@@ -36,6 +36,7 @@ export function KindPanel({
         item={item}
         artifactId={panel.artifactId}
         threadId={panel.threadId}
+        replyId={panel.replyId}
         openUrl={panel.openUrl}
         now={now}
         onMarkRead={onMarkRead}

@@ -1,7 +1,13 @@
 import type { NotificationItem } from '../api'
 
 export type PanelSpec =
-  | { name: 'mention'; artifactId: string; threadId: string; openUrl: string | null }
+  | {
+      name: 'mention'
+      artifactId: string
+      threadId: string | null
+      replyId: string | null
+      openUrl: string | null
+    }
   | { name: 'share'; artifactId: string; openUrl: string | null }
   | { name: 'share_request'; requestId: string }
   | { name: 'schedule'; scheduleId: string | null }
@@ -17,6 +23,7 @@ export function requestsHref(requestId: string): string {
 }
 
 const THREAD_HASH = /^#rv-thread-([A-Za-z0-9_-]+)$/
+const REPLY_HASH = /^#rv-reply-([A-Za-z0-9_-]+)$/
 
 export function threadIdFromUrl(url: string | null | undefined): string | null {
   if (!url) return null
@@ -28,9 +35,18 @@ export function threadIdFromUrl(url: string | null | undefined): string | null {
   }
 }
 
+export function replyIdFromUrl(url: string | null | undefined): string | null {
+  if (!url) return null
+  try {
+    const match = REPLY_HASH.exec(new URL(url, 'http://agnes.invalid').hash)
+    return match?.[1] ?? null
+  } catch {
+    return null
+  }
+}
+
 export function panelFor(item: PanelItem): PanelSpec | null {
   const artifactId = item.target_id
-  // Older schedule notifications carry no target id; the panel still shows the headline and quote.
   if (item.kind === 'agent_schedule_attention') {
     return { name: 'schedule', scheduleId: artifactId || null }
   }
@@ -43,7 +59,9 @@ export function panelFor(item: PanelItem): PanelSpec | null {
   }
   if (item.kind === 'artifact_mention') {
     const threadId = threadIdFromUrl(item.url)
-    return threadId ? { name: 'mention', artifactId, threadId, openUrl: item.url ?? null } : null
+    const replyId = threadId ? null : replyIdFromUrl(item.url)
+    if (!threadId && !replyId) return null
+    return { name: 'mention', artifactId, threadId, replyId, openUrl: item.url ?? null }
   }
   if (item.kind === 'artifact_share') {
     return { name: 'share', artifactId, openUrl: item.url ?? null }
