@@ -22,9 +22,7 @@ def _build_extractor():
     ``ANTHROPIC_API_KEY`` / ``LLM_API_KEY`` from the environment. Raises
     ``ValueError`` with an actionable message when no LLM is configured.
 
-    Mirrors the resolution in ``services/corporate_memory/collector.py`` and
-    ``services/session_processors/verification.py``. Isolated as a module-level
-    seam so tests can substitute a fake extractor.
+    Isolated as a module-level seam so tests can substitute a fake extractor.
     """
     from connectors.llm import create_extractor_from_env_or_config
 

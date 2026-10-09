@@ -2810,6 +2810,37 @@ def _digest_entries(user) -> list:
     return sorted(out, key=lambda e: e["slug"])
 
 
+def _memory_items_domains_section(dom_entries, user) -> list:
+    from src.corporate_memory.delivery import audience_for, domain_bundle_from, domain_bundle_md5
+    from src.repositories import memory_items_repo
+
+    audience = audience_for(user)
+    repo = memory_domains_repo()
+    active = memory_items_repo().list_active_for_delivery()
+    out: list = []
+    for entry in dom_entries:
+        dom = repo.get(entry.id)
+        if not dom:
+            continue
+        body, items = domain_bundle_from(audience, dom, active)
+        out.append(
+            {
+                "id": dom["id"],
+                "slug": dom["slug"],
+                "name": dom["name"],
+                "icon": dom.get("icon"),
+                "color": dom.get("color"),
+                "description": dom.get("description"),
+                "requirement": entry.requirement,
+                "bundle_url": f"/api/memory/bundle?domain={dom['slug']}",
+                "md5": domain_bundle_md5(body),
+                "items_count": len(items),
+                "required_count": 0,
+            }
+        )
+    return out
+
+
 def _build_memory_domains_section(conn, user) -> list:
     """Build the ``memory_domains`` array per Section 5.1.
 
@@ -2837,6 +2868,10 @@ def _build_memory_domains_section(conn, user) -> list:
     dom_entries = resolver.stack(stack_subject, ResourceType.MEMORY_DOMAIN)
     if not dom_entries:
         return []
+    from src.corporate_memory.delivery import delivery_enabled
+
+    if delivery_enabled():
+        return _memory_items_domains_section(dom_entries, user)
     repo = memory_domains_repo()
     # #1573: same predicate the JSON bundle and per-domain markdown apply —
     # computed once per request, not per domain, since it doesn't vary by

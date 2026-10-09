@@ -265,6 +265,27 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="chat_durable_turns",
+        config_keys=("features", "chat_durable_turns"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Web chat records each turn and which server may run each conversation, so a "
+            "restart or a lost server ends a running answer as interrupted, with the part "
+            "that was already written, instead of leaving it spinning or running hidden. "
+            "Only one server runs a conversation at a time, and the stopped sandbox is "
+            "verified gone before the conversation takes new input. With this on, a "
+            "deploy ends running answers (the sandbox's process memory and any call in "
+            "flight are lost, nothing is replayed) instead of pausing them. Needs a "
+            "Postgres-backed instance; on DuckDB the switch does nothing. Off: today's "
+            "behaviour. Takes effect for conversations started after the save."
+        ),
+    ),
+    Switch(
         name="onboarding",
         config_keys=("features", "onboarding_enabled"),
         env_var="AGNES_ONBOARDING_ENABLED",
@@ -288,6 +309,24 @@ SWITCHES: tuple[Switch, ...] = (
             "where they were. Deliberately NOT covered: the chat's own greeting and "
             "the empty-Stack question that recommends data packages, which answer a "
             "user's question rather than narrating over it."
+        ),
+    ),
+    Switch(
+        name="chat_pdf_conversion",
+        config_keys=("features", "chat_pdf_conversion"),
+        env_var="",
+        kind="bool",
+        default=True,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Fallback for a chat upload the agent cannot read: a Word, PowerPoint, OpenDocument or "
+            "RTF file is rendered to a PDF by a background job, stored next to the original, and its "
+            "text reaches the agent in a following message. The original is never changed and a "
+            "document whose markup is over the size limit is refused, not converted. Requires a "
+            "Postgres-backed instance and LibreOffice in the image. Off: an unreadable upload gets "
+            "the plain note that the document could not be read."
         ),
     ),
     Switch(
@@ -515,9 +554,7 @@ SWITCHES: tuple[Switch, ...] = (
             "The rebuilt corporate memory. Session analysis records what users teach, "
             "correct or find missing as memory signals (GET /api/memory/signals). Adds one "
             "LLM call per lesson found, not per conversation. Needs `session_analysis` on. "
-            "Postgres-only. While on, the legacy corporate memory pipeline (the CLAUDE.local.md "
-            "collector, the transcript verification detector, next-action mining and memory "
-            "mining) does not run and its `corporate_memory` settings are hidden."
+            "Postgres-only. While on, the legacy `corporate_memory` settings are hidden."
         ),
     ),
     Switch(

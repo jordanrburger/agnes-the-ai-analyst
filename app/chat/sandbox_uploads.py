@@ -65,8 +65,9 @@ from collections import OrderedDict
 from collections.abc import Collection, Iterable, Mapping
 from concurrent.futures import Future, ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FuturesTimeout
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any, Self
 
 logger = logging.getLogger(__name__)
 
@@ -496,6 +497,8 @@ def file_part(entry: UploadEntry) -> dict[str, str]:
 
 TEXT_SIDECAR_EXTENSIONS = frozenset({".pdf", ".docx", ".pptx"})
 
+CONVERTIBLE_EXTENSIONS = frozenset({".docx", ".pptx", ".potx", ".odt", ".odp", ".rtf", ".doc", ".ppt"})
+
 _MIN_SIDECAR_BYTES = 1024
 
 EXTRACTION_TIMEOUT_S = 120
@@ -521,6 +524,7 @@ class TextSidecar:
     name: str
     text: str
     truncated: bool
+    converted_to: str | None = None
 
 
 @dataclass(frozen=True)
@@ -529,17 +533,28 @@ class SidecarPlan:
     deferred: list[UploadEntry]
     failed: list[UploadEntry]
     unreadable: list[UploadEntry]
+    converting: list[UploadEntry] = field(default_factory=list)
 
 
 def has_text_sidecar_extension(filename: str) -> bool:
     return Path(filename).suffix.lower() in TEXT_SIDECAR_EXTENSIONS
 
 
+def has_convertible_extension(filename: str) -> bool:
+    return Path(filename).suffix.lower() in CONVERTIBLE_EXTENSIONS
+
+
 def sidecar_name(entry: UploadEntry) -> str:
     return f"{entry.name}.txt"
 
 
-_extraction_capped: dict[tuple[str, int, int], bool] = {}
+class ExtractedText(str):
+    capped: bool
+
+    def __new__(cls, text: str, capped: bool = False) -> Self:
+        instance = super().__new__(cls, text)
+        instance.capped = capped
+        return instance
 
 
 def _extraction_key(path: Path) -> tuple[str, int, int]:
@@ -550,12 +565,11 @@ def _extraction_key(path: Path) -> tuple[str, int, int]:
         return (str(path), 0, 0)
 
 
-def _extract_capped_text(path: str, key: tuple[str, int, int]) -> str:
+def _extract_capped_text(path: str) -> ExtractedText:
     from src.ingest.text_extract import extract_text
 
     data = extract_text(path).full_text.strip().encode("utf-8")
-    _extraction_capped[key] = len(data) > MAX_TURN_UPLOAD_BYTES
-    return data[:MAX_TURN_UPLOAD_BYTES].decode("utf-8", "ignore")
+    return ExtractedText(data[:MAX_TURN_UPLOAD_BYTES].decode("utf-8", "ignore"), len(data) > MAX_TURN_UPLOAD_BYTES)
 
 
 def _extraction_future(path: Path) -> Future:
@@ -563,17 +577,12 @@ def _extraction_future(path: Path) -> Future:
     with _extractions_lock:
         future = _extractions.get(key)
         if future is None:
-            future = _extraction_pool.submit(_extract_capped_text, str(path), key)
+            future = _extraction_pool.submit(_extract_capped_text, str(path))
             _extractions[key] = future
             finished = [k for k, f in _extractions.items() if f.done()]
             for k in finished[: max(0, len(finished) - _FINISHED_EXTRACTIONS_KEPT)]:
                 del _extractions[k]
-                _extraction_capped.pop(k, None)
         return future
-
-
-def _was_extraction_capped(path: Path) -> bool:
-    return _extraction_capped.get(_extraction_key(path), False)
 
 
 def _document_text(path: Path) -> str | None:
@@ -593,19 +602,32 @@ def _document_text(path: Path) -> str | None:
         return ""
 
 
+def _fit_text(text: str, remaining: int, extraction_capped: bool) -> tuple[str, bool]:
+    encoded = text.encode("utf-8")
+    if len(encoded) <= remaining:
+        return text, extraction_capped
+    return encoded[:remaining].decode("utf-8", "ignore"), True
+
+
 def text_sidecars(
-    too_big: list[UploadEntry], budget_bytes: int, taken_names: Collection[str] = frozenset()
+    too_big: list[UploadEntry],
+    budget_bytes: int,
+    taken_names: Collection[str] = frozenset(),
+    conversions: Any = None,
 ) -> SidecarPlan:
     sidecars: list[TextSidecar] = []
     deferred: list[UploadEntry] = []
     failed: list[UploadEntry] = []
     unreadable: list[UploadEntry] = []
+    converting: list[UploadEntry] = []
     remaining = budget_bytes - _NOTE_ALLOWANCE_BYTES
     channel_has_room = MAX_TURN_UPLOAD_BYTES - _NOTE_ALLOWANCE_BYTES >= _MIN_SIDECAR_BYTES
     for entry in too_big:
+        directly_readable = has_text_sidecar_extension(entry.name)
+        convertible = conversions is not None and has_convertible_extension(entry.name)
         if (
             not channel_has_room
-            or not has_text_sidecar_extension(entry.name)
+            or not (directly_readable or convertible)
             or sidecar_name(entry) in taken_names
             or (entry.path.parent / sidecar_name(entry)).exists()
         ):
@@ -614,20 +636,50 @@ def text_sidecars(
         if remaining < _MIN_SIDECAR_BYTES or len(sidecars) >= _MAX_SIDECARS_PER_TURN:
             deferred.append(entry)
             continue
-        text = _document_text(entry.path)
-        if text is None:
-            deferred.append(entry)
-            continue
+        source = entry
+        converted_to = None
+        extraction_capped = False
+        if directly_readable:
+            text = _document_text(entry.path)
+            if text is None:
+                deferred.append(entry)
+                continue
+            extraction_capped = getattr(text, "capped", False)
+        else:
+            text = ""
+        if not text and convertible:
+            outcome = conversions.resolve(entry)
+            if outcome.kind == "pending":
+                converting.append(entry)
+                continue
+            if outcome.kind == "deferred":
+                deferred.append(entry)
+                continue
+            if outcome.kind == "ready" and outcome.derived is not None:
+                converted_to = outcome.derived.name
+                text = _document_text(outcome.derived.path)
+                if text is None:
+                    deferred.append(entry)
+                    continue
+                extraction_capped = getattr(text, "capped", False)
+            elif outcome.kind == "unsupported" and not directly_readable:
+                failed.append(entry)
+                continue
         if not text:
             unreadable.append(entry)
             continue
-        encoded = text.encode("utf-8")
-        truncated = len(encoded) > remaining or _was_extraction_capped(entry.path)
-        if truncated:
-            text = encoded[:remaining].decode("utf-8", "ignore")
-        sidecars.append(TextSidecar(source=entry, name=sidecar_name(entry), text=text, truncated=truncated))
+        text, truncated = _fit_text(text, remaining, extraction_capped)
+        name = f"{converted_to}.txt" if converted_to else sidecar_name(source)
+        if converted_to and (name in taken_names or any(existing.name == name for existing in sidecars)):
+            failed.append(entry)
+            continue
+        sidecars.append(
+            TextSidecar(source=source, name=name, text=text, truncated=truncated, converted_to=converted_to)
+        )
         remaining -= len(text.encode("utf-8"))
-    return SidecarPlan(sidecars=sidecars, deferred=deferred, failed=failed, unreadable=unreadable)
+    return SidecarPlan(
+        sidecars=sidecars, deferred=deferred, failed=failed, unreadable=unreadable, converting=converting
+    )
 
 
 def sidecar_part(sidecar: TextSidecar) -> dict[str, str]:
@@ -637,11 +689,19 @@ def sidecar_part(sidecar: TextSidecar) -> dict[str, str]:
 def sidecar_note(sidecars: list[TextSidecar]) -> str:
     lines = []
     for sidecar in sidecars:
-        line = (
-            f"{sidecar.source.name} is too large to attach to a running session, so its extracted text "
-            f"was delivered as uploads/{sidecar.name} instead. Images, charts and layout are not included; "
-            "say so if they matter to the answer."
-        )
+        if sidecar.converted_to:
+            line = (
+                f"{sidecar.source.name} could not be read directly, so it was converted to "
+                f"{sidecar.converted_to} and the extracted text of that PDF was delivered as "
+                f"uploads/{sidecar.name}. The original is unchanged. Images, charts and layout are not "
+                "included; say so if they matter to the answer."
+            )
+        else:
+            line = (
+                f"{sidecar.source.name} is too large to attach to a running session, so its extracted text "
+                f"was delivered as uploads/{sidecar.name} instead. Images, charts and layout are not included; "
+                "say so if they matter to the answer."
+            )
         if sidecar.truncated:
             line += " The text was cut at the size limit, so the end of the document is missing."
         lines.append(line)
@@ -654,6 +714,13 @@ def _listed_names(names: list[str]) -> str:
     if len(names) > len(shown):
         listed += f" and {len(names) - len(shown)} more"
     return listed
+
+
+def converting_note(names: list[str]) -> str:
+    return (
+        f"[Agnes: {_listed_names(names)} is being converted to PDF and its text will be available in a "
+        "following message. Do not claim to have read it yet; tell the user it is on its way.]"
+    )
 
 
 def unreadable_note(names: list[str]) -> str:

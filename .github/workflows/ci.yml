@@ -80,7 +80,7 @@ jobs:
           fetch-depth: 0
           filter: blob:none
 
-      - name: Decide between the full suite, the impacted lane and the markdown lane
+      - name: Decide between the full suite, the impacted lane, the stratified sample and the markdown lane
         id: scope
         env:
           EVENT: ${{ github.event_name }}
@@ -205,7 +205,7 @@ jobs:
           echo "runner: $(nproc) logical CPUs, $(free -g | awk '/^Mem/{print $2}') GB RAM"
           shard_list="$RUNNER_TEMP/shard-files.txt"
           only=()
-          if [ "$SCOPE" = impacted ]; then
+          if [ "$SCOPE" != full ]; then
             read -ra tests <<< "$TESTS"
             printf '%s\n' "${tests[@]}" > "$RUNNER_TEMP/impacted-files.txt"
             only=(--only "$RUNNER_TEMP/impacted-files.txt")
@@ -257,7 +257,7 @@ jobs:
           echo "runner: $(nproc) logical CPUs, $(free -g | awk '/^Mem/{print $2}') GB RAM"
           shard_list="$RUNNER_TEMP/shard-files.txt"
           only=()
-          if [ "$SCOPE" = impacted ]; then
+          if [ "$SCOPE" != full ]; then
             read -ra tests <<< "$TESTS"
             printf '%s\n' "${tests[@]}" > "$RUNNER_TEMP/impacted-files.txt"
             only=(--only "$RUNNER_TEMP/impacted-files.txt")
@@ -318,7 +318,8 @@ jobs:
     needs: decide
     if: >
       github.event_name == 'pull_request' &&
-      (needs.decide.outputs.scope == 'full' || needs.decide.outputs.scope == 'impacted')
+      (needs.decide.outputs.scope == 'full' || needs.decide.outputs.scope == 'impacted' ||
+       needs.decide.outputs.scope == 'sample')
     runs-on: ubuntu-latest
     continue-on-error: true
     permissions:
@@ -366,7 +367,7 @@ jobs:
             exit 0
           fi
           scope="${{ needs.decide.outputs.scope }}"
-          if [ "$scope" != full ] && [ "$scope" != impacted ]; then
+          if [ "$scope" != full ] && [ "$scope" != impacted ] && [ "$scope" != sample ]; then
             echo "::error::decide returned the unknown scope '$scope'"
             exit 1
           fi
@@ -399,7 +400,9 @@ jobs:
     # test suite by tests/test_exhaustiveness_gate.py so it rides the
     # already-required `test` check. Tighten that list, not this step.
     needs: decide
-    if: needs.decide.outputs.scope == 'full' || needs.decide.outputs.scope == 'impacted'
+    if: >
+      needs.decide.outputs.scope == 'full' || needs.decide.outputs.scope == 'impacted' ||
+      needs.decide.outputs.scope == 'sample'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -432,7 +435,9 @@ jobs:
     # wheel METADATA, every existing test passes (workspace overrides the
     # cap), and the break only surfaces on the next analyst's first install.
     needs: decide
-    if: needs.decide.outputs.scope == 'full' || needs.decide.outputs.scope == 'impacted'
+    if: >
+      needs.decide.outputs.scope == 'full' || needs.decide.outputs.scope == 'impacted' ||
+      needs.decide.outputs.scope == 'sample'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -509,7 +514,9 @@ jobs:
 
   docker-build:
     needs: decide
-    if: needs.decide.outputs.scope == 'full' || needs.decide.outputs.scope == 'impacted'
+    if: >
+      needs.decide.outputs.scope == 'full' || needs.decide.outputs.scope == 'impacted' ||
+      needs.decide.outputs.scope == 'sample'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

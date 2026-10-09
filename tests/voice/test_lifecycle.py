@@ -3,11 +3,13 @@ from __future__ import annotations
 import contextlib
 import json
 import threading
+import uuid
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 import sqlalchemy as sa
 
+from src.voice.lifecycle import chat_session_id_for
 from tests.db_pg.conftest import (  # noqa: F401
     _pg_engine_session,
     _pg_url,
@@ -129,7 +131,7 @@ def _connected_with_chunks(channel="browser", **kwargs) -> str:
 def _messages(cid):
     from src.repositories import chat_message_repo
 
-    return chat_message_repo().list_messages(f"voice-{cid}")
+    return chat_message_repo().list_messages(chat_session_id_for(cid))
 
 
 def _count(engine, sql, **params) -> int:
@@ -166,7 +168,8 @@ def test_concurrent_finalizers_one_winner_one_session_one_job(env):
     key = f"voice-call-post:{cid}"
     assert _count(env["engine"], "SELECT count(*) FROM jobs WHERE idempotency_key = :k", k=key) == 1
     row = voice_calls_repo().get(cid)
-    assert row["chat_session_id"] == f"voice-{cid}"
+    assert row["chat_session_id"] == chat_session_id_for(cid)
+    assert str(uuid.UUID(row["chat_session_id"])) == row["chat_session_id"]
     assert row["post_end_done_at"] is not None
     ended = [p for _, p in env["coordination"].published if p["state"] in ("ended", "failed")]
     assert len(ended) == 1
@@ -192,7 +195,7 @@ def test_call_without_chunks_gets_no_session(env):
 
     cid = _admit()["id"]
     assert finalize_call(cid, "ended", "hangup")
-    assert chat_session_repo().get_session(f"voice-{cid}") is None
+    assert chat_session_repo().get_session(chat_session_id_for(cid)) is None
 
 
 def test_sweeper_closes_expired_lease_and_retries_hangup(env, monkeypatch):
@@ -255,7 +258,7 @@ def test_post_job_writes_summary_and_one_ledger_row(env, monkeypatch):
     assert len(prompts) == 1
     assert "<voice_transcript>" in prompts[0]
     assert _count(env["engine"], "SELECT count(*) FROM llm_calls WHERE subject_id = :s", s=cid) == 1
-    summary = chat_message_repo().get_message_by_client_msg_id(f"voice-{cid}", f"{cid}:summary")
+    summary = chat_message_repo().get_message_by_client_msg_id(chat_session_id_for(cid), f"{cid}:summary")
     assert summary is not None and summary.role == "assistant"
     assert len(summary.content.splitlines()) == 5 and len(summary.content) <= 600
     assert len(_messages(cid)) == 1 + len(CHUNKS) + 1
@@ -311,3 +314,28 @@ def test_voice_settings_owner_only_and_number_unique(env):
     assert first.json()["usage"] == {"calls_this_month": 0, "minutes_this_month": 0, "active_calls": 0}
     taken = env["c"].put(url.format("agent-two"), json=body, headers=env["analyst"])
     assert taken.status_code == 409 and taken.json()["detail"]["error"] == "twilio_number_taken"
+
+
+def test_transcript_session_id_is_a_stable_engine_uuid():
+    first = chat_session_id_for("4297d68e14654c92b889361324876c65")
+    assert str(uuid.UUID(first)) == first
+    assert chat_session_id_for("4297d68e14654c92b889361324876c65") == first
+    assert chat_session_id_for("5297d68e14654c92b889361324876c65") != first
+
+
+def test_engine_handoff_carries_the_call_until_the_engine_answers(env):
+    from src.repositories import chat_message_repo
+    from src.voice.lifecycle import HANDOFF_LEAD, engine_handoff_context, finalize_call
+
+    cid = _connected_with_chunks()
+    assert finalize_call(cid, "ended", "hangup")
+    session_id = chat_session_id_for(cid)
+    context = engine_handoff_context(session_id)
+    assert context is not None
+    assert "Hello, is the report ready?" in context and "Yes, it went out this morning." in context
+    assert context.endswith(HANDOFF_LEAD)
+    chat_message_repo().append_message(session_id=session_id, role="user", content="What did we agree?")
+    assert engine_handoff_context(session_id) == context
+    chat_message_repo().append_message(session_id=session_id, role="assistant", content="The report went out.")
+    assert engine_handoff_context(session_id) is None
+    assert engine_handoff_context(str(uuid.uuid4())) is None

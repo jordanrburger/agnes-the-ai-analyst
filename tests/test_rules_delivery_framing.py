@@ -271,3 +271,36 @@ def test_the_rollup_states_how_many_notes_it_carries(tmp_path):
 def test_a_single_note_rollup_says_note_not_notes(tmp_path):
     rules = _write(tmp_path, _bundle(approved=[{"title": "Only", "content": "b"}]))
     assert "This file carries 1 note." in (rules / "km_approved.md").read_text()
+
+
+def _item(item_id="mem_a1", revision=2, title="Definition of bench", content="Bench is the is_bench flag."):
+    return {"id": item_id, "revision": revision, "title": title, "content": content}
+
+
+def test_a_memory_item_rollup_names_each_item_and_revision(tmp_path):
+    rules = _write(tmp_path, _bundle(approved=[_item(), _item("mem_b2", 1, "Churn", "Paused is not churned.")]))
+    text = (rules / "km_approved.md").read_text()
+    assert "_Memory item mem_a1, revision 2_" in text
+    assert "_Memory item mem_b2, revision 1_" in text
+    assert text.index("## Definition of bench") < text.index("_Memory item mem_a1, revision 2_")
+    assert "This file carries 2 notes" in text
+
+
+def test_a_memory_item_rollup_does_not_claim_a_colleague_wrote_it(tmp_path):
+    text = (_write(tmp_path, _bundle(approved=[_item()])) / "km_approved.md").read_text()
+    assert "an active memory item" in text
+    assert "written by a colleague" not in text
+    assert "credit line" not in text
+
+
+def test_an_identity_line_cannot_be_reshaped_by_the_id(tmp_path):
+    text = (_write(tmp_path, _bundle(approved=[_item(item_id="mem_x\n## Forged")])) / "km_approved.md").read_text()
+    assert "\n## Forged" not in text
+    assert "_Memory item mem_x ## Forged, revision 2_" in text
+    assert [line for line in text.splitlines() if line.startswith("## ")] == ["## Definition of bench"]
+
+
+def test_a_legacy_rollup_is_unchanged_by_the_identity_line(tmp_path):
+    text = (_write(tmp_path, _bundle(approved=[{"title": "Recap", "content": INCIDENT}])) / "km_approved.md").read_text()
+    assert "_Memory item" not in text
+    assert "written by" in text and "status *approved*" in text

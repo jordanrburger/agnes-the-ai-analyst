@@ -32,6 +32,7 @@ DUCKDB_ONLY_TABLES: set[str] = {
     # session-local — never need cross-backend portability; the state
     # machine migrator skips them deliberately.
     "cli_auth_codes",
+    "memory_mining_consent",
 }
 
 

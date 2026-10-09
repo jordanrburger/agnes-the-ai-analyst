@@ -188,6 +188,13 @@ class VoiceCallsPgRepository:
             row = conn.execute(sa.text("SELECT * FROM voice_calls WHERE id = :id"), {"id": call_id}).first()
         return _row(row)
 
+    def get_by_chat_session_id(self, session_id: str) -> dict[str, Any] | None:
+        with self._engine.connect() as conn:
+            row = conn.execute(
+                sa.text("SELECT * FROM voice_calls WHERE chat_session_id = :sid"), {"sid": session_id}
+            ).first()
+        return _row(row)
+
     def get_by_call_sid(self, sid: str) -> dict[str, Any] | None:
         with self._engine.connect() as conn:
             row = conn.execute(sa.text("SELECT * FROM voice_calls WHERE twilio_call_sid = :sid"), {"sid": sid}).first()
@@ -258,7 +265,9 @@ class VoiceCallsPgRepository:
             )
         return result.rowcount == 1
 
-    def to_terminal(self, call_id: str, *, state: str, reason: str, now: datetime) -> dict[str, Any] | None:
+    def to_terminal(
+        self, call_id: str, *, state: str, reason: str, now: datetime, chat_session_id: str
+    ) -> dict[str, Any] | None:
         if state not in _TERMINAL_STATES:
             raise ValueError(f"not a terminal state: {state}")
         with self._engine.begin() as conn:
@@ -274,13 +283,13 @@ class VoiceCallsPgRepository:
                               END,
                               chat_session_id = CASE
                                 WHEN EXISTS (SELECT 1 FROM voice_call_transcript_chunks c WHERE c.call_id = voice_calls.id)
-                                THEN 'voice-' || id
+                                THEN :session_id
                                 ELSE chat_session_id
                               END
                         WHERE id = :id AND {_ACTIVE}
                         RETURNING *"""
                 ),
-                {"id": call_id, "state": state, "reason": reason, "now": now},
+                {"id": call_id, "state": state, "reason": reason, "now": now, "session_id": chat_session_id},
             ).first()
         return _row(row)
 
