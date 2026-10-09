@@ -4,7 +4,7 @@ export type PanelSpec =
   | { name: 'mention'; artifactId: string; threadId: string; openUrl: string | null }
   | { name: 'share'; artifactId: string; openUrl: string | null }
   | { name: 'share_request'; requestId: string }
-  | { name: 'schedule'; scheduleId: string }
+  | { name: 'schedule'; scheduleId: string | null }
   | { name: 'sharing'; agentId: string; kind: 'agent_share_decision' | 'agent_share_changed' }
 
 type PanelItem = Pick<NotificationItem, 'kind' | 'url' | 'target_id'> &
@@ -30,11 +30,14 @@ export function threadIdFromUrl(url: string | null | undefined): string | null {
 
 export function panelFor(item: PanelItem): PanelSpec | null {
   const artifactId = item.target_id
+  // Older schedule notifications carry no target id; the panel still shows the headline and quote.
+  if (item.kind === 'agent_schedule_attention') {
+    return { name: 'schedule', scheduleId: artifactId || null }
+  }
   if (!artifactId) return null
   if (item.kind === 'admin_queue' && item.target_type === SHARE_REQUEST_QUEUE) {
     return { name: 'share_request', requestId: artifactId }
   }
-  if (item.kind === 'agent_schedule_attention') return { name: 'schedule', scheduleId: artifactId }
   if (item.kind === 'agent_share_decision' || item.kind === 'agent_share_changed') {
     return { name: 'sharing', agentId: artifactId, kind: item.kind }
   }

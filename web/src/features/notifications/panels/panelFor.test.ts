@@ -25,6 +25,17 @@ describe('panelFor kinds', () => {
     expect(panelFor({ ...base, target_type: 'store_submissions' })).toBeNull()
   })
 
+  it('routes schedule attention without a target id to the schedule panel', () => {
+    expect(
+      panelFor({
+        kind: 'agent_schedule_attention',
+        url: '/x',
+        target_id: null,
+        target_type: 'agent',
+      }),
+    ).toEqual({ name: 'schedule', scheduleId: null })
+  })
+
   it('opens native panels for scheduled attention and the owner sharing notices', () => {
     expect(panelFor({ kind: 'agent_schedule_attention', url: '/x', target_id: 's1' })).toEqual({
       name: 'schedule',

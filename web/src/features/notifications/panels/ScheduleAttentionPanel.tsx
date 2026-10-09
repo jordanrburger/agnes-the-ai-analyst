@@ -12,12 +12,14 @@ import { Quote } from './Quote'
 export interface ScheduleAttentionPanelProps {
   api: ApiClient
   item: NotificationItem
-  scheduleId: string
+  scheduleId: string | null
   onOpenPage: (item: NotificationItem, href: string) => void
   onMarkRead: (item: NotificationItem) => void
 }
 
 const WRAP_STYLE = { padding: '20px 24px' } as const
+
+export const SCHEDULES_ATTENTION_HREF = '/agents/schedules?show=attention'
 
 export function scheduleHref(scheduleId: string): string {
   return `/agents/schedules#schedule-${encodeURIComponent(scheduleId)}`
@@ -49,9 +51,11 @@ export function ScheduleAttentionPanel({
   const schedules = useQuery({
     queryKey: ['inbox-schedule', scheduleId],
     queryFn: client.list,
+    enabled: scheduleId !== null,
     retry: false,
   })
-  const row = schedules.data?.data.find((s) => s.id === scheduleId) ?? null
+  const row =
+    scheduleId === null ? null : (schedules.data?.data.find((s) => s.id === scheduleId) ?? null)
   const runId = row?.attention_run_ids[0] ?? null
   const run = useQuery({
     queryKey: ['inbox-schedule-run', scheduleId, runId],
@@ -61,7 +65,7 @@ export function ScheduleAttentionPanel({
   })
   const quote =
     bodyQuote || run.data?.error_message || run.data?.attention_reason || failureReason(item.body)
-  const gone = schedules.isSuccess && row === null
+  const gone = scheduleId !== null && schedules.isSuccess && row === null
   return (
     <div className="tw:flex tw:flex-col tw:gap-4" style={WRAP_STYLE}>
       <h2
@@ -85,7 +89,20 @@ export function ScheduleAttentionPanel({
       {gone && (
         <p className="tw:text-sm tw:text-muted-foreground">This schedule doesn’t exist any more.</p>
       )}
-      {!gone && !schedules.isError && (
+      {scheduleId === null && (
+        <div>
+          <PageLink
+            item={item}
+            href={SCHEDULES_ATTENTION_HREF}
+            primary={false}
+            onOpenPage={onOpenPage}
+            onMarkRead={onMarkRead}
+          >
+            Open schedules
+          </PageLink>
+        </div>
+      )}
+      {scheduleId !== null && !gone && !schedules.isError && (
         <div>
           <PageLink
             item={item}

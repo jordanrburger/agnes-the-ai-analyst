@@ -98,4 +98,22 @@ describe('ScheduleAttentionPanel', () => {
     expect(await screen.findByText('Connection timed out')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Open schedule' })).toBeInTheDocument()
   })
+
+  it('without a schedule id shows the quote and a link to the attention list', async () => {
+    stubApi({})
+    render(
+      <Providers>
+        <ScheduleAttentionPanel
+          api={currentApi()}
+          item={{ ...ITEM, body: 'Asking you something · Which quarter?', target_id: null }}
+          scheduleId={null}
+          onOpenPage={vi.fn()}
+          onMarkRead={vi.fn()}
+        />
+      </Providers>,
+    )
+    expect(screen.getByText('Which quarter?')).toBeInTheDocument()
+    const link = screen.getByRole('link', { name: 'Open schedules' })
+    expect(link).toHaveAttribute('href', '/agents/schedules?show=attention')
+  })
 })
