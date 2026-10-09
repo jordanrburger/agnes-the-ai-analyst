@@ -299,4 +299,5 @@
 0231_drop_legacy_memory_items
 0232_wallet_spender_identity
 0237_voice_phone_user_fk
-0238_wallet_scan_failure_detail
+0238_agent_switchboard
+0239_wallet_scan_failure_detail

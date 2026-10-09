@@ -2755,6 +2755,8 @@ studio:
 # agents:
 #   inbound_triggers:
 #     enabled: false
+#   agent_run_cancel_lock_timeout_ms: 5000
+#   agent_run_cancel_teardown_deadline_seconds: 20
 
 # ---------------------------------------------------------------------------
 # Agents pay x402 services from one company wallet within a Spending Mandate a
@@ -2810,5 +2812,6 @@ studio:
 #   user_daily_minutes: 60
 #   default_voice: Kore
 #   enrolment_from_number: ""
+#   switchboard_number: ""
 #   connect_timeout_s: 5
 #   drain_timeout_s: 120
