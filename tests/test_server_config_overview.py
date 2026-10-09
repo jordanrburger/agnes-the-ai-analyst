@@ -542,7 +542,12 @@ def test_a_failed_test_stops_needing_attention_once_its_area_changes(seeded_app,
 def test_a_test_result_goes_stale_only_when_its_own_connection_changes(seeded_app, quiet):
     from src.repositories import audit_repo
 
-    for connection in ("card-chat-section", "card-slack-secrets-section"):
+    for connection in (
+        "card-chat-section",
+        "card-slack-secrets-section",
+        "card-source-keboola",
+        "card-source-bigquery",
+    ):
         body = {"connection": connection, "ok": True, "text": "Working."}
         seeded_app["client"].post(TESTS_URL, json=body, headers=_auth(seeded_app))
     results = seeded_app["client"].get(TESTS_URL, headers=_auth(seeded_app)).json()["results"]
@@ -551,9 +556,17 @@ def test_a_test_result_goes_stale_only_when_its_own_connection_changes(seeded_ap
         user_id="admin1", action="chat.secrets.update", resource="chat", params={"changed": ["anthropic_api_key"]}
     )
     audit_repo().log(user_id="admin1", action="jira.secret.set", resource="jira", params={})
+    audit_repo().log(
+        user_id="admin1",
+        action="datasource.secret.set",
+        resource="datasource_secret:KEBOOLA_STORAGE_TOKEN",
+        params={},
+    )
     results = seeded_app["client"].get(TESTS_URL, headers=_auth(seeded_app)).json()["results"]
     assert results["card-chat-section"]["stale"] is True
     assert results["card-slack-secrets-section"]["stale"] is False
+    assert results["card-source-keboola"]["stale"] is True
+    assert results["card-source-bigquery"]["stale"] is False
 
 
 def test_only_a_usable_connection_counts_as_connected(seeded_app, monkeypatch):

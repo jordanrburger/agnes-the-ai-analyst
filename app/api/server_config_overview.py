@@ -725,22 +725,28 @@ def _row_items(row: dict[str, Any]) -> list[tuple[str, str]]:
 
 
 def _changes_since(results: Iterable[ConnectionTestResult]) -> list[tuple[datetime, str]]:
-    from src.repositories import audit_repo
+    from src.repositories import audit_repo, source_connections_repo
 
     times = [at for r in results if (at := _aware(r.at)) is not None]
     if not times:
         return []
-    rows, _ = audit_repo().query(action_in=HISTORY_ACTIONS, since=min(times), limit=_HISTORY_SCAN_CAP)
+    rows, _ = audit_repo().query(
+        action_in=[*HISTORY_ACTIONS, *_SOURCE_CONNECTION_ACTIONS], since=min(times), limit=_HISTORY_SCAN_CAP
+    )
+    source_types = {f"source_connection:{c['id']}": str(c.get("source_type")) for c in source_connections_repo().list()}
     changes: list[tuple[datetime, str]] = []
     for row in rows:
         at = _aware(row.get("timestamp"))
         if at is None:
             continue
         action = str(row.get("action"))
+        resource = str(row.get("resource") or "")
         if action == _CONFIG_UPDATE:
             changes.extend((at, f"{_CONFIG_UPDATE}:{i['path']}") for i in _diff_items(row))
+        elif action in _SOURCE_CONNECTION_ACTIONS:
+            changes.append((at, f"{action}|{source_types.get(resource, '')}"))
         else:
-            changes.append((at, action))
+            changes.append((at, f"{action}|{resource}"))
     return changes
 
 
@@ -749,7 +755,7 @@ def _changes_connection(connection: str, change: str) -> bool:
     path = change.removeprefix(f"{_CONFIG_UPDATE}:")
     if path != change:
         return any(path == p.rstrip(".") or path.startswith(p) for p in prefixes)
-    return change in actions
+    return any(change == spec or change.startswith(f"{spec}|") for spec in actions)
 
 
 def build_history_response(area: str | None = None, limit: int = 50) -> ServerConfigHistoryResponse:
@@ -803,11 +809,32 @@ _CONNECTION_PLACES: dict[str, tuple[str, str]] = {
     "card-artifacts-store-credentials-section": ("server", "File storage"),
     "card-otlp-export-section": ("server", "Monitoring"),
 }
+_SOURCE_CONNECTION_ACTIONS = (
+    "source_connection.create",
+    "source_connection.update",
+    "source_connection.delete",
+    "source_connection.secret.set",
+    "source_connection.secret.clear",
+)
 _CONNECTION_CHANGED_BY: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
     "setting-ai-api-key": (("ai.key.update",), ("ai.",)),
     "card-chat-section": (("chat.secrets.update",), ("chat.provider",)),
-    "card-source-keboola": (("datasource.secret.set", "datasource.secret.clear"), ("data_source.keboola.",)),
-    "card-source-bigquery": (("datasource.secret.set", "datasource.secret.clear"), ("data_source.bigquery.",)),
+    "card-source-keboola": (
+        (
+            "datasource.secret.set|datasource_secret:KEBOOLA_STORAGE_TOKEN",
+            "datasource.secret.clear|datasource_secret:KEBOOLA_STORAGE_TOKEN",
+            *(f"{a}|keboola" for a in _SOURCE_CONNECTION_ACTIONS),
+        ),
+        ("data_source.keboola.",),
+    ),
+    "card-source-bigquery": (
+        (
+            "datasource.secret.set|datasource_secret:BIGQUERY_SERVICE_ACCOUNT_JSON",
+            "datasource.secret.clear|datasource_secret:BIGQUERY_SERVICE_ACCOUNT_JSON",
+            *(f"{a}|bigquery" for a in _SOURCE_CONNECTION_ACTIONS),
+        ),
+        ("data_source.bigquery.",),
+    ),
     "card-slack-secrets-section": (("slack.secret.set", "slack.secret.clear"), ("slack.",)),
     "card-jira-secrets-section": (("jira.secret.set", "jira.secret.clear"), ("jira.",)),
     "card-support-secrets-section": (("support.secret.set", "support.secret.clear"), ("support.",)),
@@ -815,7 +842,7 @@ _CONNECTION_CHANGED_BY: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
         ("artifact.usage_telemetry.headers.set", "artifact.usage_telemetry.headers.clear"),
         ("artifacts.usage_telemetry.",),
     ),
-    "card-cfg-s-artifacts": ((), ("artifacts.code_review.",)),
+    "card-cfg-s-artifacts": (("ai.key.update",), ("artifacts.code_review.", "ai.")),
     "card-sso-section": (
         (
             "sso.config.set",

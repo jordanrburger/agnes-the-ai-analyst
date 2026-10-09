@@ -85,7 +85,7 @@ export interface SettingItem {
   lockedReason?: string | null
   effect: SettingEffect
   needsConfirmation?: boolean
-  onlyWhen?: { key: string; values: SettingValue[]; text: string }
+  onlyWhen?: { key: string; values: SettingValue[]; text: string; current?: SettingValue }
   secretSet?: boolean | null
   note?: string
   technical?: string

@@ -2863,4 +2863,4 @@ def only_when(key: str) -> _OnlyWhen | None:
 
 def _shown_together(key: str, switch: str) -> bool:
     here, there = FIELDS.get(key), FIELDS.get(switch)
-    return bool(here and there and here["area"] == there["area"] and not here.get("hidden") and not there.get("hidden"))
+    return bool(here and there and not here.get("hidden") and not there.get("hidden"))

@@ -137,6 +137,7 @@ export function toItems(data: SettingsResponse): SettingItem[] {
     item.onlyWhen = {
       key: rule.key,
       values,
+      current: switchItem.value,
       text:
         values.length === 1 && values[0] === true
           ? `“${switchItem.label}” is on`

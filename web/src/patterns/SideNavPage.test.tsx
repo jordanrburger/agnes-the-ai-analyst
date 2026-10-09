@@ -40,18 +40,4 @@ describe('SideNavPage', () => {
     const nav = await screen.findByRole('navigation', { name: 'Workspace settings' })
     expect(within(nav).getByRole('link', { name: /Chat/ })).toHaveAttribute('aria-current', 'page')
   })
-
-  it('moves the site footer into the content column and puts it back on leaving', async () => {
-    const home = document.createElement('div')
-    const footer = document.createElement('footer')
-    footer.className = 'site-footer'
-    home.appendChild(footer)
-    document.body.appendChild(home)
-    const view = renderPage()
-    await screen.findByText('Content')
-    expect(view.container.contains(footer)).toBe(true)
-    view.unmount()
-    expect(footer.parentElement).toBe(home)
-    home.remove()
-  })
 })

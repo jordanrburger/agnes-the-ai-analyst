@@ -69,7 +69,7 @@ def test_essentials_are_ordered_uniquely_and_carry_a_control():
             assert meta.get("control"), key
 
 
-def test_only_when_rules_name_a_real_switch_in_the_same_area():
+def test_only_when_rules_name_a_real_visible_switch():
     for key in FIELDS:
         rule = only_when(key)
         if rule is None:
@@ -77,7 +77,7 @@ def test_only_when_rules_name_a_real_switch_in_the_same_area():
         controller = FIELDS[rule["key"]]
         assert rule["key"] != key
         assert rule["values"], key
-        assert controller["area"] == FIELDS[key]["area"], key
+        assert not controller.get("hidden"), key
         assert only_when(rule["key"]) is None, f"{rule['key']} is itself folded"
 
 
@@ -123,10 +123,9 @@ def test_operator_settings_sit_in_the_operator_area():
     assert FIELDS["features.agent_run_cancel"]["area"] in operator_areas
 
 
-def test_only_when_folds_only_next_to_a_visible_switch():
-    assert FIELDS["voice.api_version"]["area"] != FIELDS["voice.enabled"]["area"]
-    assert only_when("voice.api_version") is None
-    assert only_when("voice.max_call_minutes") == {"key": "voice.enabled", "values": [True]}
+def test_only_when_folds_by_a_switch_in_another_area():
+    assert FIELDS["chat.pdf_conversion.timeout_s"]["area"] != FIELDS["features.chat_pdf_conversion"]["area"]
+    assert only_when("chat.pdf_conversion.timeout_s") == {"key": "features.chat_pdf_conversion", "values": [True]}
 
 
 def test_settings_cards_carry_a_link(seeded_app):

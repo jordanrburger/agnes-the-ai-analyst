@@ -253,7 +253,9 @@ function SettingsAreaBody<T>({
 
   const folded = (i: SettingItem) => {
     if (!i.onlyWhen) return false
-    const ruling = view(i.onlyWhen.key) ?? byKey.get(i.onlyWhen.key)?.defaultValue ?? null
+    const ruling = byKey.has(i.onlyWhen.key)
+      ? (view(i.onlyWhen.key) ?? byKey.get(i.onlyWhen.key)?.defaultValue ?? null)
+      : (i.onlyWhen.current ?? null)
     return !i.onlyWhen.values.some((v) => sameValue(v, ruling)) && !draft[i.key]
   }
 
