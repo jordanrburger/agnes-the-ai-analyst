@@ -11,7 +11,10 @@ from websockets.asyncio.client import ClientConnection, connect
 from websockets.exceptions import ConnectionClosed
 
 from src.voice.provider import (
+    END_CALL_DESCRIPTION,
+    END_CALL_TOOL,
     AudioOut,
+    FunctionCall,
     GoAway,
     InputTranscript,
     Interrupted,
@@ -20,6 +23,7 @@ from src.voice.provider import (
     ProviderEvent,
     ProviderSessionConfig,
     ResumptionHandle,
+    ToolCall,
     TurnComplete,
     Usage,
 )
@@ -61,6 +65,25 @@ def build_setup_message(cfg: ProviderSessionConfig) -> dict[str, Any]:
             "contextWindowCompression": {"slidingWindow": {}},
             "sessionResumption": resumption,
             "realtimeInputConfig": {"automaticActivityDetection": {}},
+            "tools": [
+                {
+                    "functionDeclarations": [
+                        {
+                            "name": END_CALL_TOOL,
+                            "description": END_CALL_DESCRIPTION,
+                            "parameters": {
+                                "type": "OBJECT",
+                                "properties": {
+                                    "reason": {
+                                        "type": "STRING",
+                                        "description": "Why the call ends, for example: the caller said goodbye.",
+                                    }
+                                },
+                            },
+                        }
+                    ]
+                }
+            ],
         }
     }
 
@@ -104,11 +127,29 @@ def _server_content_events(content: dict[str, Any]) -> list[ProviderEvent]:
     return events
 
 
+def _tool_call(tool_call: dict[str, Any]) -> ToolCall | None:
+    calls = tuple(
+        FunctionCall(
+            id=str(call.get("id") or ""),
+            name=str(call.get("name") or ""),
+            args=call.get("args") if isinstance(call.get("args"), dict) else {},
+        )
+        for call in tool_call.get("functionCalls") or []
+        if isinstance(call, dict)
+    )
+    return ToolCall(calls) if calls else None
+
+
 def parse_server_message(msg: dict[str, Any]) -> list[ProviderEvent]:
     events: list[ProviderEvent] = []
     content = msg.get("serverContent")
     if isinstance(content, dict):
         events.extend(_server_content_events(content))
+    tool_call = msg.get("toolCall")
+    if isinstance(tool_call, dict):
+        parsed = _tool_call(tool_call)
+        if parsed is not None:
+            events.append(parsed)
     go_away = msg.get("goAway")
     if isinstance(go_away, dict):
         events.append(GoAway(_parse_duration(go_away.get("timeLeft"))))
@@ -140,6 +181,10 @@ class GeminiLiveSession:
 
     async def send_text_turn(self, text: str) -> None:
         payload = {"clientContent": {"turns": [{"role": "user", "parts": [{"text": text}]}], "turnComplete": True}}
+        await self._ws.send(json.dumps(payload))
+
+    async def send_tool_response(self, call: FunctionCall, response: dict[str, Any]) -> None:
+        payload = {"toolResponse": {"functionResponses": [{"id": call.id, "name": call.name, "response": response}]}}
         await self._ws.send(json.dumps(payload))
 
     async def events(self) -> AsyncIterator[ProviderEvent]:

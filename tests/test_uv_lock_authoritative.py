@@ -38,11 +38,11 @@ class TestOneInstallPath:
         assert "uv export --frozen --no-emit-project" in s, (
             "--frozen: never rewrite the lock; --no-emit-project: the project goes on top"
         )
-        assert 'uv pip install $TARGET --no-cache -r "$REQ"' in s
-        assert "uv pip install $TARGET --no-cache --no-deps ." in s, (
+        assert 'uv_pip_install --no-cache -r "$REQ"' in s
+        assert "uv_pip_install --no-cache --no-deps ." in s, (
             "the project itself, with its deps already pinned-installed"
         )
-        assert 'TARGET="--system"' in s and 'TARGET="--python $INSTALL_PYTHON"' in s, (
+        assert 'uv pip install --system "$@"' in s and 'uv pip install --python "$INSTALL_PYTHON" "$@"' in s, (
             "system interpreter by default; INSTALL_PYTHON targets an explicit venv (the e2e jobs)"
         )
         assert os.access(SCRIPT, os.X_OK), "the Dockerfile and workflows exec it directly"

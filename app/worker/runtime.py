@@ -518,6 +518,15 @@ def _bump_parent_after_shard_job_exhausted(shard_run_id: str) -> None:
         )
 
 
+def _notify_folder_reindex_job(job_id: str, kind: str, *, result: dict | None, error: str | None) -> None:
+    try:
+        from app.services.folder_reindex_notify import notify_folder_reindex_job
+
+        notify_folder_reindex_job(job_id, kind, result=result, error=error)
+    except Exception:
+        logger.warning("worker: folder reindex notification failed for job %s (non-fatal)", job_id, exc_info=True)
+
+
 def _maybe_continue_facts_extraction(job: dict, result: dict | None) -> None:
     """When a ``sharepoint-facts-extraction`` job completes having stopped
     only on its own time budget with documents still pending, chain the
@@ -832,6 +841,7 @@ async def _run_one(
                 # stale-lease no-op) should close out its own run row — see
                 # `_finalize_extraction_run_for_job`'s docstring.
                 _finalize_extraction_run_for_job(job["id"], job["kind"], str(exc))
+                _notify_folder_reindex_job(job["id"], job["kind"], result=None, error=str(exc))
                 # An expiry reminder's webhook that finally failed is recorded
                 # on its notice (enqueueing is not delivering). Raise-free.
                 from app.worker.kinds_artifact_expiry import record_webhook_delivery_failed
@@ -872,6 +882,7 @@ async def _run_one(
                 # a duplicate facts-extraction continuation onto a job
                 # another slot already owns.
                 _maybe_continue_facts_extraction(job, handler_result)
+                _notify_folder_reindex_job(job["id"], job["kind"], result=handler_result, error=None)
         finally:
             if not handed_off:
                 obs_metrics.end_job_running(job["kind"], kind.lane)
@@ -1015,6 +1026,9 @@ async def _reap_loop(poll_interval_s: float) -> None:
                     _close_agent_run_for_job(job, "failed")
                     _finalize_extraction_run_for_job(
                         job["id"], job["kind"], job.get("error") or "lease expired after max attempts"
+                    )
+                    _notify_folder_reindex_job(
+                        job["id"], job["kind"], result=None, error=job.get("error") or "lease_expired"
                     )
         except Exception:
             logger.exception("worker: reap_exhausted sweep failed (non-fatal)")
@@ -1237,6 +1251,7 @@ async def _drain_in_flight(
                         await _notify_in_flight_agent_response(job_id, "failed")
                     if finalized:
                         _finalize_extraction_run_for_job(job_id, entry.kind_name, str(exc))
+                        _notify_folder_reindex_job(job_id, entry.kind_name, result=None, error=str(exc))
                 elif await _settle_typed_result(job_id, entry.kind_name, entry.lease_token, fut.result()):
                     pass
                 else:
@@ -1249,6 +1264,8 @@ async def _drain_in_flight(
                         await _notify_in_flight_agent_response(job_id, "completed")
                     if entry.kind_name == "sharepoint-facts-extraction" and mutated:
                         await _maybe_continue_facts_extraction_in_flight(job_id, handler_result)
+                    if mutated:
+                        _notify_folder_reindex_job(job_id, entry.kind_name, result=handler_result, error=None)
             except asyncio.CancelledError:
                 raise
             except Exception:

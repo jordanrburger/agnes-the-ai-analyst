@@ -50,6 +50,7 @@ renders a 401/403 the same way as any other error.
 from __future__ import annotations
 
 import json
+import os
 import shlex
 import sys
 import time
@@ -65,6 +66,9 @@ from typer.core import TyperGroup
 from cli.client import AgnesTransportError, api_delete, api_get, api_patch, api_post, api_put
 from cli.config import conversation_link
 from cli.error_render import agent_not_found_access_hint, render_error
+from cli.session_handoff import announce_session, session_files
+from cli.toolset_render import render_toolset
+from cli.v2_client import V2ClientError, api_get_stream
 
 agent_app = typer.Typer(help="Manage agents, scope, tokens, and one-shot asks")
 scope_app = typer.Typer(help="Manage an agent's resource scope grants")
@@ -261,19 +265,18 @@ def _print_agent(row: dict) -> None:
     typer.echo(f"is_default:        {row.get('is_default', False)}")
     typer.echo(f"created_at:        {row.get('created_at')}")
     _print_policy_disclosure(row)
-    _print_tools_unavailable(row)
+    _print_toolset_warning(row)
 
 
-def _print_tools_unavailable(row: dict, *, err: bool = False) -> None:
-    unavailable = row.get("tools_unavailable") or []
-    if not unavailable:
+def _print_toolset_warning(row: dict, *, err: bool = False) -> None:
+    from cli.tool_preflight_text import toolset_lines
+
+    lines = toolset_lines(row)
+    if not lines:
         return
-    from cli.tool_preflight_text import unavailable_tools_lines
-
-    head, *details = unavailable_tools_lines(unavailable)
     typer.echo("", err=err)
-    typer.echo(f"Warning: {head}", err=err)
-    for line in details:
+    typer.echo(f"Warning: {lines[0]}", err=err)
+    for line in lines[1:]:
         typer.echo(line, err=err)
 
 
@@ -668,6 +671,27 @@ def create_token(
     typer.echo(f"name:    {data['name']}")
     typer.echo(f"agent:   {slug}")
     typer.echo(f"expires: {data.get('expires_at') or 'never'}")
+
+
+@agent_app.command("tools")
+def agent_tools(
+    slug: str = typer.Argument(..., help="Agent slug"),
+    surface: str = typer.Option("interactive", "--surface", help="interactive or api"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Show which passthrough tools an agent has for you, and why any is missing.
+
+    Maps to `GET /api/v1/agents/{slug}/tools`. Reasons are fixed codes; a tool
+    you cannot be told about is counted, not named. `failed` means the check
+    could not run, which is not the same as having no tools.
+    """
+    if surface not in ("interactive", "api"):
+        typer.echo("--surface must be interactive or api", err=True)
+        raise typer.Exit(2)
+    resp = api_get(f"/api/v1/agents/{_segment(slug, 'agent reference')}/tools", params={"surface": surface})
+    if resp.status_code != 200:
+        _fail(resp)
+    render_toolset(resp.json(), as_json=as_json)
 
 
 @agent_app.command("usage")
@@ -1089,9 +1113,7 @@ def agent_run_outcome(
         payload["url"] = url
     if note:
         payload["note"] = note
-    resp = api_post(
-        f"/api/v1/agents/{_segment(slug, 'agent reference')}/runs/{_segment(run_id, 'run id')}/outcome", json=payload
-    )
+    resp = api_post(f"/api/v1/agents/{_segment(slug, 'agent reference')}/runs/{_segment(run_id, 'run id')}/outcome", json=payload)
     if resp.status_code != 200:
         _fail(resp)
     body = resp.json()
@@ -1106,15 +1128,72 @@ def agent_run_outcome(
     )
 
 
-def _render_ask_answer(body: dict, as_json: bool) -> None:
+_CANCEL_STATE_LINES = {
+    "stopped": "Stopped run {run_id}: it had not started, and nothing was sent to the agent.",
+    "requested": (
+        "Stop requested for run {run_id}. It was already running, so it counts as stopped only once the "
+        "stop is confirmed; check with `agnes agent run show`."
+    ),
+    "already_cancelled": "Run {run_id} was already stopped.",
+}
+
+
+def _payment_line(name: str, bucket: dict) -> str:
+    amount = f" (${bucket['amount_usd']})" if bucket.get("amount_usd") is not None else ""
+    return f"  {name}: {bucket.get('count', 0)}{amount}"
+
+
+@run_app.command("cancel")
+def agent_run_cancel(
+    run_id: str = typer.Argument(..., help="Run id (from `agnes agent runs`)"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Request a stop of an agent run.
+
+    Allowed for the person who started the run, the agent's owner for runs
+    under the owner's own permissions, and an Admin. A run that was already
+    running is reported stopped only once the stop is confirmed; until then
+    it stays requested, and further purchases by it are refused at once.
+
+    Maps to `POST /api/v1/agent-runs/{run_id}/cancel`.
+    """
+    resp = api_post(f"/api/v1/agent-runs/{_segment(run_id, 'run id')}/cancel")
+    if resp.status_code not in (200, 202):
+        _fail(resp)
+    body = resp.json()
     if as_json:
         typer.echo(json.dumps(body, indent=2))
         return
-    _print_tools_unavailable(body, err=True)
+    typer.echo(
+        _CANCEL_STATE_LINES.get(body.get("state", ""), "Run {run_id}: {state}").format(
+            run_id=run_id, state=body.get("state")
+        )
+    )
+    payments = body.get("payments") or {}
+    if any((payments.get(k) or {}).get("count") for k in ("paid", "remaining_exposure", "reserved")) or payments.get(
+        "refused"
+    ):
+        typer.echo("Purchases by this run:")
+        typer.echo(_payment_line("paid", payments.get("paid") or {}))
+        typer.echo(_payment_line("signed, not yet settled", payments.get("remaining_exposure") or {}))
+        typer.echo(_payment_line("reserved", payments.get("reserved") or {}))
+        typer.echo(f"  refused: {payments.get('refused', 0)}")
+
+
+def _render_ask_answer(body: dict, as_json: bool) -> None:
+    session_id = body.get("session_id")
+    if as_json:
+        files = session_files(session_id, api_get) if session_id else []
+        typer.echo(json.dumps({**body, "files": files} if files else body, indent=2))
+        return
+    _print_toolset_warning(body, err=True)
     typer.echo(body.get("answer") or "(no answer)")
+    announce_session(session_id, api_get)
 
 
 def _render_job_result(job: dict, as_json: bool) -> None:
+    result = job.get("result") if isinstance(job.get("result"), dict) else {}
+    session_id = job.get("session_id") or result.get("session_id")
     if job.get("status") == "failed":
         if as_json:
             typer.echo(json.dumps(job, indent=2))
@@ -1124,12 +1203,29 @@ def _render_job_result(job: dict, as_json: bool) -> None:
             typer.echo(f"Job failed: {err.get('code', 'error')}: {err.get('message', '')}", err=True)
         else:
             typer.echo(f"Job failed: {err}", err=True)
+        announce_session(session_id, api_get)
         raise typer.Exit(1)
     if as_json:
-        typer.echo(json.dumps(job, indent=2))
+        files = session_files(session_id, api_get) if session_id else []
+        typer.echo(json.dumps({**job, "files": files} if files else job, indent=2))
         return
-    result = job.get("result") or {}
+    _print_toolset_warning(result or {}, err=True)
     typer.echo(result.get("answer") or "(no answer)")
+    announce_session(session_id, api_get)
+
+
+def _announce_failed_ask(resp) -> None:
+    try:
+        body = resp.json()
+    except Exception:
+        return
+    if not isinstance(body, dict) or not body.get("session_id"):
+        return
+    announce_session(body["session_id"], api_get)
+    raw_answer = body.get("raw_answer")
+    if isinstance(raw_answer, str) and raw_answer:
+        typer.echo("raw answer (not validated):", err=True)
+        typer.echo(raw_answer, err=True)
 
 
 def _skip_maintenance_wait(_client) -> None:
@@ -1273,6 +1369,7 @@ def ask(
         job = _poll_job(job_id, remaining, budget_s=total_timeout)
         _render_job_result(job, as_json)
         return
+    _announce_failed_ask(resp)
     _fail(resp, agent_not_found_hint=True)
 
 
@@ -1304,6 +1401,134 @@ def agent_job(
         typer.echo(json.dumps(job, indent=2))
         return
     typer.echo(f"job {job_id}: {job.get('status')}. Wait for it with: agnes agent job {job_id} --wait")
+    announce_session(job.get("session_id"), api_get)
+
+
+def _files_session_id(ref: str, job: bool) -> str:
+    if not job:
+        return _segment(ref, "session id")
+    resp = api_get(f"/api/v1/jobs/{_segment(ref, 'job id')}")
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    holder = body.get("result") if isinstance(body.get("result"), dict) else body.get("error")
+    session_id = body.get("session_id") or (holder.get("session_id") if isinstance(holder, dict) else None)
+    if not session_id:
+        typer.echo(
+            f"Job {ref} has not started its session yet, so it has no files. "
+            f"Retry in a few seconds, or wait for it with: agnes agent job {ref} --wait",
+            err=True,
+        )
+        raise typer.Exit(1)
+    return str(session_id)
+
+
+def _fail_stream(exc: V2ClientError) -> None:
+    from cli.auth_errors import AuthError
+
+    if isinstance(exc, AuthError):
+        typer.echo(str(exc), err=True)
+    else:
+        typer.echo(render_error(exc.status_code, exc.body, web_path="/agents"), err=True)
+    raise typer.Exit(1)
+
+
+@agent_app.command("files")
+def agent_files(
+    ref: str = typer.Argument(..., help="Session id from `agnes agent ask` (or a job id with --job)"),
+    job: bool = typer.Option(False, "--job", help="Treat REF as a background job id"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """List the files an agent run produced (`GET /api/v1/sessions/{id}/files`).
+
+    A synchronous answer prints a session id; a background run prints a job id
+    (use `--job`). Files written by an agent this run delegated to are listed
+    too, marked with their own session id: fetch those with that id.
+    """
+    session_id = _files_session_id(ref, job)
+    resp = api_get(f"/api/v1/sessions/{session_id}/files")
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    files = body.get("files", [])
+    if as_json:
+        typer.echo(json.dumps(files, indent=2))
+        return
+    if not files:
+        typer.echo("No files produced yet.")
+        return
+    for entry in files:
+        owner = f"  (session {entry['session_id']})" if entry.get("session_id") else ""
+        typer.echo(f"{entry.get('size_bytes', 0):>10}  {entry.get('path')}{owner}")
+    typer.echo(f"Fetch one with: agnes agent file {ref}{' --job' if job else ''} <path>")
+    if any(entry.get("session_id") for entry in files):
+        typer.echo("A file marked with a session id is fetched with that id: agnes agent file <session> <path>")
+
+
+@agent_app.command("file")
+def agent_file(
+    ref: str = typer.Argument(..., help="Session id from `agnes agent ask` (or a job id with --job)"),
+    path: str = typer.Argument(..., help="File path from `agnes agent files`"),
+    out: Path | None = typer.Option(
+        None, "--out", help="Where to write the file (default: its name, here); `-` streams it to stdout"
+    ),
+    force: bool = typer.Option(False, "--force", help="Overwrite the destination file if it already exists"),
+    link: bool = typer.Option(False, "--link", help="Print a signed link a browser can open instead of downloading"),
+    job: bool = typer.Option(False, "--job", help="Treat REF as a background job id"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Download one file an agent run produced, or mint a shareable signed link.
+
+    `--link` prints a short-lived URL that opens in a browser with no token
+    (`POST /api/v1/sessions/{id}/files/link`). The download streams to disk and
+    refuses to replace an existing file unless `--force` is given. `--out -`
+    streams the bytes to stdout and prints the status line to stderr.
+    """
+    session_id = _files_session_id(ref, job)
+    if link:
+        resp = api_post(f"/api/v1/sessions/{session_id}/files/link", json={"path": path})
+        if resp.status_code != 200:
+            _fail(resp)
+        body = resp.json()
+        if as_json:
+            typer.echo(json.dumps(body, indent=2))
+        else:
+            typer.echo(body["url"])
+            typer.echo(f"expires: {body['expires_at']}", err=True)
+        return
+    download_path = f"/api/v1/sessions/{session_id}/files/download"
+    if out is not None and str(out) == "-":
+        try:
+            written = api_get_stream(download_path, sys.stdout.buffer, path=path)  # type: ignore[arg-type]
+            sys.stdout.buffer.flush()
+        except V2ClientError as exc:
+            _fail_stream(exc)
+            return
+        if as_json:
+            typer.echo(json.dumps({"path": "-", "size_bytes": written}, indent=2), err=True)
+        else:
+            typer.echo(f"Wrote {written} bytes to stdout", err=True)
+        return
+    name = Path(path).name or "download"
+    target = Path(out) if out is not None else Path(name)
+    if target.is_dir():
+        target = target / name
+    refusal = f"{target} already exists; pass --force to overwrite it."
+    if os.path.lexists(target) and not force:
+        typer.echo(refusal, err=True)
+        raise typer.Exit(1)
+    try:
+        written = api_get_stream(download_path, str(target), overwrite=force, path=path)
+    except FileExistsError:
+        typer.echo(refusal, err=True)
+        raise typer.Exit(1)
+    except V2ClientError as exc:
+        _fail_stream(exc)
+        return
+    if as_json:
+        typer.echo(json.dumps({"path": str(target), "size_bytes": written}, indent=2))
+    else:
+        typer.echo(f"Saved {written} bytes to {target}")
 
 
 # ---------------------------------------------------------------------------
@@ -1580,7 +1805,9 @@ def memory_edit(
     Needs an interactive (web) sign-in; the server refuses personal access tokens.
     """
     row = _resolve_agent(slug)
-    resp = api_patch(f"/api/v1/agents/{row['id']}/memories/{memory_id}", json={"action": "edit", "content": content})
+    resp = api_patch(
+        f"/api/v1/agents/{row['id']}/memories/{memory_id}", json={"action": "edit", "content": content}
+    )
     if resp.status_code != 200:
         _fail(resp)
     body = resp.json()
@@ -2249,6 +2476,9 @@ def _print_voice_settings(slug: str, body: dict) -> None:
     typer.echo(f"voice:          {body.get('voice_name') or '(default)'}")
     typer.echo(f"language:       {body.get('language_hint') or 'auto'}")
     typer.echo(f"phone number:   {body.get('twilio_number') or '(none)'}")
+    typer.echo(f"extension:      {body.get('extension') or '(none)'}")
+    typer.echo(f"switchboard:    {body.get('dial_string') or '(not set up)'}")
+    typer.echo(f"phone PIN:      {'required' if body.get('require_pin') else 'not required'}")
     typer.echo(
         f"this month:     {usage.get('calls_this_month', 0)} calls, "
         f"{usage.get('minutes_this_month', 0)} min, {usage.get('active_calls', 0)} active"
@@ -2270,9 +2500,15 @@ def agent_voice_settings(
     twilio_number: str | None = typer.Option(
         None, "--twilio-number", help="E.164 phone number that reaches the agent; an empty value removes it"
     ),
+    require_pin: bool | None = typer.Option(
+        None, "--require-pin/--no-require-pin", help="Ask phone callers for their personal phone PIN"
+    ),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Show or change whether people can call the agent, its voice, language and phone number.
+    """Show or change whether people can call the agent, its voice, language, phone number and PIN lock.
+
+    The output also shows the agent's permanent switchboard extension and the
+    dial string a phone contact uses.
 
     Without options it shows the current settings and this month's call usage.
     Owner or admin only.
@@ -2283,12 +2519,13 @@ def agent_voice_settings(
     if resp.status_code != 200:
         _fail(resp)
     body = resp.json()
-    if any(value is not None for value in (enabled, voice, language, twilio_number)):
+    if any(value is not None for value in (enabled, voice, language, twilio_number, require_pin)):
         payload = {
             "enabled": body.get("enabled", False) if enabled is None else enabled,
             "voice_name": body.get("voice_name") if voice is None else (voice or None),
             "language_hint": (body.get("language_hint") or "auto") if language is None else language,
             "twilio_number": body.get("twilio_number") if twilio_number is None else (twilio_number or None),
+            "require_pin": bool(body.get("require_pin")) if require_pin is None else require_pin,
         }
         resp = api_put(path, json=payload)
         if resp.status_code != 200:

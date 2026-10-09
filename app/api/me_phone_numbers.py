@@ -5,13 +5,20 @@ from typing import Any
 
 from fastapi import APIRouter, Depends
 from fastapi.responses import JSONResponse, Response
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.auth.dependencies import require_session_or_user_pat, require_session_token
 from src.audit_helpers import log_safe
-from src.repositories import agents_repo, chat_session_repo, user_phone_numbers_repo, voice_calls_repo
+from src.repositories import (
+    agents_repo,
+    chat_session_repo,
+    user_phone_numbers_repo,
+    user_phone_pins_repo,
+    voice_calls_repo,
+)
 from src.voice.config import VoiceNotConfigured
 from src.voice.enrolment import EnrolmentError, start_enrolment, verify_enrolment
+from src.voice.switchboard import PIN_PATTERN, hash_pin, pin_status
 
 router = APIRouter(prefix="/api/me", tags=["me-phone-numbers"])
 
@@ -77,6 +84,23 @@ class PhoneCallReported(BaseModel):
     session_deleted: bool
 
 
+class PhonePin(BaseModel):
+    """Whether the caller has a personal phone PIN and whether wrong attempts have locked it; never the PIN."""
+
+    is_set: bool
+    locked: bool
+    updated_at: datetime | None = None
+
+
+class PhonePinBody(BaseModel):
+    pin: str = Field(pattern=PIN_PATTERN)
+
+
+def _pin_response(row: dict | None) -> PhonePin:
+    status = pin_status(row)
+    return PhonePin(is_set=status.is_set, locked=status.locked, updated_at=status.updated_at)
+
+
 def _error(exc: EnrolmentError) -> JSONResponse:
     return JSONResponse(status_code=exc.status_code, content=exc.body())
 
@@ -99,7 +123,7 @@ def list_phone_numbers(user: dict = Depends(current_user)) -> PhoneNumbers:
     responses={409: {"description": "number_taken"}, 429: {"description": "enrolment_rate_limited"}},
 )
 def start_phone_number_enrolment(body: EnrolmentStartBody, user: dict = Depends(session_user)) -> Any:
-    """Start verifying a phone number: Agnes calls it and reads a six-digit code twice."""
+    """Start verifying a phone number: Agnes calls it and reads a six-digit code three times, slowly."""
     try:
         started = start_enrolment(user, body.number)
     except EnrolmentError as exc:
@@ -191,3 +215,23 @@ def report_phone_call(call_id: str, user: dict = Depends(current_user)) -> Any:
         params={"number": row.get("caller_number"), "agent_id": row["agent_id"], "session_deleted": deleted},
     )
     return PhoneCallReported(id=call_id, reported_at=row["reported_at"], session_deleted=deleted)
+
+
+@router.get("/phone-pin", response_model=PhonePin)
+def get_phone_pin(user: dict = Depends(current_user)) -> PhonePin:
+    """Whether the caller has a personal phone PIN, used when phoning a PIN-protected agent, and whether it is locked."""
+    return _pin_response(user_phone_pins_repo().get(user["id"]))
+
+
+@router.put("/phone-pin", response_model=PhonePin)
+def set_phone_pin(body: PhonePinBody, user: dict = Depends(session_user)) -> PhonePin:
+    """Set or change the caller's personal phone PIN (4 to 6 digits). Setting it also lifts a lock."""
+    return _pin_response(user_phone_pins_repo().set(user["id"], hash_pin(body.pin)))
+
+
+@router.delete("/phone-pin", status_code=204, response_class=Response, responses={404: {}})
+def delete_phone_pin(user: dict = Depends(session_user)) -> Response:
+    """Remove the caller's personal phone PIN. PIN-protected agents then refuse their phone calls."""
+    if not user_phone_pins_repo().delete(user["id"]):
+        return JSONResponse(status_code=404, content={"error": "phone_pin_not_set"})
+    return Response(status_code=204)

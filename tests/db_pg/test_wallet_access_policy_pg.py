@@ -38,7 +38,7 @@ def _access(agent="ag_x", funder="ua", *, everyone=False, groups=(), expires_in=
     cred, _ = repo.open_operation(
         adapter="apify",
         buying_agent_id=agent,
-        funding_user_id=funder,
+        manager_user_id=funder,
         idempotency_key=uuid.uuid4().hex,
         fingerprint="f",
         amount_atomic=1_000_000,
@@ -75,7 +75,7 @@ def _caller(user_id, agent_id=None, *, funding=None, human=False, admin=False):
     return WalletCaller(
         user_id=user_id,
         agent_id=agent_id,
-        funding_user_id=funding if funding is not None else user_id,
+        spender_user_id=funding if funding is not None else user_id,
         human=human,
         session_id=None,
         turn_id=None,
@@ -250,7 +250,7 @@ def test_status_and_expiry_refusals(env):
     pending, _ = wallet_access_repo().open_operation(
         adapter="apify",
         buying_agent_id="ag_x",
-        funding_user_id="ua",
+        manager_user_id="ua",
         idempotency_key="pending",
         fingerprint="f",
         amount_atomic=1_000_000,

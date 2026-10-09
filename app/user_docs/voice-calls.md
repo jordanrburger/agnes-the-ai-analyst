@@ -17,7 +17,11 @@ carry on in text from there.
 
 In a call the agent speaks with the same instructions it follows in chat, but
 it cannot look up data, run queries or use tools. Ask it to reason with you,
-not to fetch numbers.
+not to fetch numbers. When its instructions describe a person, for example a
+manager's working manual, the agent answers the way that person most likely
+would, as a sparring partner. It never claims to be them and never decides or
+approves anything on their behalf. When you say goodbye, the agent says
+goodbye too and hangs up.
 
 This feature is **experimental** and needs a Postgres-backed {{ brand }}
 instance. An admin turns it on and sets it up; an agent's owner then decides
@@ -43,16 +47,59 @@ work hands-free, for example from a car. Before your first phone call,
 register your number (below). A call from a number nobody has registered
 hears how to register and then ends.
 
-If you have the agents page open while you are on a phone call, it shows the
-call as it happens, and still does after a reload.
+If you have [Agents](/agents) or [Chat](/chat) open while you are on a phone
+call, the page shows the call as it happens, and still does after a reload.
+When the call ends, choose **Open transcript** there to go straight to it.
+
+## Calling through the switchboard
+
+Your admin may set up one switchboard number that reaches every agent taking
+calls. Every such agent has a four-digit **agent extension** that never
+changes. Dial the switchboard, wait until the line is answered, and type the
+extension on the keypad. If you type nothing, you are asked for the code once;
+if you still type nothing, the call ends.
+
+A code that does not lead to an agent you may call is answered "not found",
+whether the agent does not exist, does not take calls, or is not shared with
+you. After three wrong codes the call ends, and too many wrong codes in an
+hour from your number stop the switchboard answering you for a while.
+
+**Save it as a contact.** An agent's owner sees a dial string such as
+`+420 228 000 000,,1234` and an **Add to contacts** button in the agent's
+settings. The two commas make your phone wait a few seconds after the call is
+answered and then type the extension for you, so calling the agent is one tap.
+If your phone does not understand the commas, save the switchboard number and
+type the extension yourself after the call is answered.
+
+## Agents that ask for a PIN
+
+An agent's owner can require a personal **phone PIN** from everyone who phones
+that agent. Calling it, through the switchboard or its own number, you are
+asked to enter your PIN followed by **#** before the agent picks up. Browser
+calls never ask for it, because you are already signed in.
+
+Set your PIN on your [profile](/me/profile) under **Phone numbers**, in
+**Phone PIN**: four to six digits, then **Set PIN**. **Change PIN** replaces
+it and **Remove PIN** deletes it; {{ brand }} stores only a scrambled form of
+it, never the digits.
+
+- Without a PIN, a PIN-protected agent tells you to set one and hangs up.
+- Three wrong PINs in one call end the call.
+- Ten wrong PINs in a day lock your phone access to every PIN-protected agent.
+  Set a new PIN on your profile to unlock it.
+
+You can add the PIN to a saved contact after the extension, for example
+`+420 228 000 000,,1234,,4826#`. Anyone who can use your phone can then use
+it too, so only do this on a phone that is yours alone.
 
 ## Registering your phone number
 
 1. Open your [profile](/me/profile) and find **Phone numbers**.
 2. Enter your number in international format, starting with `+` and the
    country code, and choose **Verify by call**.
-3. {{ brand }} calls that number and reads a six-digit code twice. Type the
-   code into **Verification code** and choose **Confirm** within 10 minutes.
+3. {{ brand }} calls that number and, after a short pause, reads a six-digit
+   code slowly in English, digit by digit, three times. Type the code into
+   **Verification code** and choose **Confirm** within 10 minutes.
 
 A few rules keep this safe:
 
@@ -110,12 +157,14 @@ instructions typed into the agent: in the agent's settings, choose **From an
 artifact** under **Instructions from artifact**. The agent then follows the
 artifact's latest version in chat and in calls, and each call keeps the
 version it started with. The agent's settings list the artifact's Editors,
-because they are the people who can change how the agent behaves.
+because they are the people who can change how the agent behaves. The owner
+must be able to read the artifact; it does not need to be added to the
+agent's data, and the agent cannot browse it through its tools.
 
 To use such an agent, in a call or in chat, you need to be able to read that
 artifact yourself. If you cannot, you are told you do not have access to the
 agent's instructions, without the artifact being named. If the artifact is
-deleted or the agent can no longer read it, the agent stops taking calls and
+deleted or the agent's owner can no longer read it, the agent stops taking calls and
 new chats with it are refused with a message that its instructions are
 unavailable, until the owner fixes it.
 
@@ -127,12 +176,19 @@ it. The number has to be one your admin has set up with the telephone
 carrier, and one number reaches one agent. The same place shows how many
 calls the agent had this month and how many minutes they used.
 
+Once calls are turned on, the same place shows the agent's extension and,
+when your admin has set up a switchboard, the dial string with **Copy dial
+string** and **Add to contacts**. Share them with the people who should call
+the agent. **Ask phone callers for their personal PIN** makes every phone call
+to the agent ask for the caller's phone PIN.
+
 From the {{ brand }} CLI, the same settings are:
 
 ```bash
 agnes agent voice-settings <slug>                        # settings and this month's usage
 agnes agent voice-settings <slug> --enabled --language cs --twilio-number +15555550100
 agnes agent voice-settings <slug> --disabled
+agnes agent voice-settings <slug> --require-pin          # ask phone callers for their PIN
 agnes agent instruction-artifact <slug>                  # where the instructions come from
 agnes agent instruction-artifact <slug> --set <artifact-id>
 agnes agent instruction-artifact <slug> --clear          # back to the typed instructions

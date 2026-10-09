@@ -899,11 +899,10 @@ def _mint_mcp_access_token(session_id: str, *, native_sandbox: bool = False) -> 
     # agent-session path, and so does an all-'all' agent whose session user is
     # not its owner (Slack channel binding: the turn must carry the OWNER-
     # derived AgentPrincipal, not the mentioner's own authority).
-    agent_scoped = False
-    if agent is not None:
-        from src.agent_scope_intersection import agent_is_passthrough
+    from app.auth.run_identity import KAI_ENGINE, NATIVE_FOUNDATION, run_shape
 
-        agent_scoped = not agent_is_passthrough(agent) or str(user["id"]) != str(agent.get("owner_user_id"))
+    shape = run_shape(agent, user["id"], NATIVE_FOUNDATION if native_sandbox else KAI_ENGINE)
+    agent_scoped = shape.agent_session
     kind = "agent" if agent_scoped else "owner"
     if native_sandbox:
         kind = f"native-{kind}"
@@ -924,7 +923,7 @@ def _mint_mcp_access_token(session_id: str, *, native_sandbox: bool = False) -> 
         subject = f"agent-session:{session_id}"
     else:
         extra_claims = {"scope": "mcp-oauth", "chat_session_id": session_id}
-        if native_sandbox:
+        if shape.admin_gate_closed:
             extra_claims = {"scope": "chat", "chat_session_id": session_id, ADMIN_GATE_CLOSED_CLAIM: True}
         token = create_access_token(
             user_id=user["id"],
@@ -1330,6 +1329,7 @@ def _agent_workspace_members(session: Any) -> dict[str, bytes]:
     surface = session.surface
     try:
         from app.chat import agent_profile
+        from app.chat.toolset_snapshot import snapshot_for_session
         from src.repositories import agents_repo
 
         agent = agents_repo().get_by_id(agent_id)
@@ -1342,6 +1342,7 @@ def _agent_workspace_members(session: Any) -> dict[str, bytes]:
             surface=surface,
             advertise_memory_write=False,
             user_email=getattr(session, "user_email", None),
+            toolset=snapshot_for_session(session, agent),
         )
         if profile is not None:
             members[_WORKSPACE_PROMPT_ARCNAME] = profile.claude_md.encode("utf-8")
@@ -1648,7 +1649,10 @@ def _user_memory_members(session: Any, agent: dict[str, Any]) -> dict[str, bytes
     try:
         from app.chat.user_memory_rules import render_user_memory_rules
 
-        text = render_user_memory_rules(_active_notes_in_budget(agent["id"], getattr(session, "started_at", None)))
+        text = render_user_memory_rules(
+            _active_notes_in_budget(agent["id"], getattr(session, "started_at", None)),
+            write_mode=agent.get("memory_write_mode") or "propose",
+        )
     except Exception:
         logger.exception("kai workspace: user memory rule file failed")
         return {}

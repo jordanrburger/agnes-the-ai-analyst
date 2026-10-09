@@ -25,7 +25,8 @@ class AccessView(BaseModel):
     balance_observed_at: datetime | None
     sharing: AccessSharing
     buying_agent_id: str
-    funding_user_id: str
+    funding_user_id: str = Field(description="Payer of the access's current generation.")
+    manager_user_id: str = Field(description="Owner who manages the access: sharing and renewal.")
     purchase_id: str | None
     purchase_state: str | None
     tools: list[str]
@@ -84,6 +85,8 @@ class AccessGenerationView(BaseModel):
     generation: int
     status: Literal["pending", "active", "superseded", "failed"]
     outcome: GenerationOutcome
+    payer_user_id: str
+    spent_by_user_id: str
     failure_reason: str | None
     paid: bool
     amount_usd: str
@@ -108,6 +111,8 @@ class FinanceAccessView(AccessView):
     buying_agent_name: str | None
     funding_user_email: str | None
     funding_user_name: str | None
+    manager_user_email: str | None
+    manager_user_name: str | None
     group_names: dict[str, str]
 
 

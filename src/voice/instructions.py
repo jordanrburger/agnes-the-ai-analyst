@@ -21,7 +21,7 @@ UNAVAILABLE_MESSAGES = {
 
 _WARNINGS = {
     "instructions_unavailable": (
-        "The instruction artifact was deleted or this agent can no longer read it. "
+        "The instruction artifact was deleted or the agent's owner can no longer read it. "
         "Calls and chats with this agent are refused until the binding is fixed."
     ),
     "instructions_too_long": (
@@ -40,9 +40,10 @@ class ResolvedInstructions:
 
 
 class InstructionsUnavailable(Exception):
-    def __init__(self, code: str = "instructions_unavailable") -> None:
+    def __init__(self, code: str = "instructions_unavailable", *, owner_denied: bool = False) -> None:
         super().__init__(code)
         self.code = code
+        self.owner_denied = owner_denied
 
     @property
     def message(self) -> str:
@@ -88,36 +89,25 @@ def _with_admin_flag(user: dict) -> dict:
     return {**user, "is_admin": bool(is_user_admin(user["id"]))}
 
 
-def _agent_reader(agent_row: dict) -> Any:
-    from src.agent_scope_intersection import agent_is_passthrough, resolve_agent_authority
+def _owner(agent_row: dict) -> dict | None:
     from src.repositories import users_repo
 
     owner = users_repo().get_by_id(agent_row["owner_user_id"]) if agent_row.get("owner_user_id") else None
     if owner is None:
         return None
-    if agent_is_passthrough(agent_row):
-        return _with_admin_flag(dict(owner))
-    from app.auth.session_principal import AgentPrincipal
-
-    return AgentPrincipal(
-        session_id="",
-        agent_id=str(agent_row["id"]),
-        owner_user_id=str(owner["id"]),
-        owner_email=str(owner.get("email") or ""),
-        intersection=resolve_agent_authority(str(agent_row["id"])),
-    )
+    return _with_admin_flag(dict(owner))
 
 
-def agent_read_level_for(agent_row: dict, artifact: dict) -> str | None:
+def owner_read_level_for(agent_row: dict, artifact: dict) -> str | None:
     from app.artifacts.access import effective_level
 
-    reader = _agent_reader(agent_row)
-    if reader is None:
+    owner = _owner(agent_row)
+    if owner is None:
         return None
-    return effective_level(reader, artifact)
+    return effective_level(owner, artifact)
 
 
-def _read_as_agent(agent_row: dict, artifact: dict | None) -> ResolvedInstructions:
+def _read_as_owner(agent_row: dict, artifact: dict | None) -> ResolvedInstructions:
     from app.artifacts.access import artifacts_enabled, at_least
     from src.artifacts.agent_access import read_content
     from src.artifacts.errors import ArtifactError
@@ -125,9 +115,9 @@ def _read_as_agent(agent_row: dict, artifact: dict | None) -> ResolvedInstructio
 
     if artifact is None or artifact.get("status") == "trashed" or not artifacts_enabled():
         raise InstructionsUnavailable("instructions_unavailable")
-    level = agent_read_level_for(agent_row, artifact)
+    level = owner_read_level_for(agent_row, artifact)
     if not at_least(level, "read"):
-        raise InstructionsUnavailable("instructions_unavailable")
+        raise InstructionsUnavailable("instructions_unavailable", owner_denied=True)
     try:
         page = read_content(service(), artifact, level or "none", version=None, limit=MAX_INSTRUCTION_CHARS + 1)
     except ArtifactError as exc:
@@ -143,7 +133,7 @@ def _read_as_agent(agent_row: dict, artifact: dict | None) -> ResolvedInstructio
 
 
 def check_bindable(agent_row: dict, artifact: dict) -> ResolvedInstructions:
-    return _read_as_agent(agent_row, artifact)
+    return _read_as_owner(agent_row, artifact)
 
 
 def resolve_agent_instructions(agent_row: dict) -> ResolvedInstructions:
@@ -160,7 +150,7 @@ def resolve_agent_instructions(agent_row: dict) -> ResolvedInstructions:
     except Exception as exc:
         logger.exception("instruction artifact %s could not be loaded", artifact_id)
         raise InstructionsUnavailable("instructions_unavailable") from exc
-    return _read_as_agent(agent_row, artifact)
+    return _read_as_owner(agent_row, artifact)
 
 
 def assert_caller_may_use(user: dict, agent_row: dict) -> None:
@@ -230,7 +220,7 @@ def instruction_artifact_status(agent_row: dict, viewer: dict) -> dict[str, Any]
         status["title"] = artifact.get("title")
         status["editors"] = instruction_editors(artifact)
     try:
-        _read_as_agent(agent_row, artifact)
+        _read_as_owner(agent_row, artifact)
     except InstructionsUnavailable as exc:
         status["warning"] = _WARNINGS.get(exc.code, _WARNINGS["instructions_unavailable"])
     return status

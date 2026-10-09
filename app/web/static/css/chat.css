@@ -453,6 +453,27 @@ body.chat-page-body main { margin: 0; padding: 0; }
   color: var(--ds-text-secondary);
 }
 .cloud-chat-subject[hidden] { display: none; }
+.cloud-chat-tools-note {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-6);
+  font-size: var(--text-sm);
+  color: var(--ds-accent-warn-ink);
+  background: var(--ds-accent-warn-bg);
+  border-bottom: 1px solid var(--ds-accent-warn-line);
+}
+.cloud-chat-tools-note[hidden] { display: none; }
+.cloud-chat-tools-note-body { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.cloud-chat-tools-note-dismiss {
+  flex: 0 0 auto;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-size: var(--text-base);
+  cursor: pointer;
+}
 .cloud-chat-subject-label { flex: 0 0 auto; }
 .cloud-chat-subject-link {
   min-width: 0;
@@ -7109,3 +7130,4 @@ span.cloud-chat-cite-ref.is-dead {
   background: var(--ds-surface);
 }
 .msg-image-link { overflow-wrap: anywhere; }
+.chat-page-body .vc-bar { top: 16px; bottom: auto; }
