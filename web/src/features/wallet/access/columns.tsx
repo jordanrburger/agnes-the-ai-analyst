@@ -12,6 +12,8 @@ import {
   buyingAgent,
   callsFailed,
   fundingPerson,
+  managerDiffersFromPayer,
+  managingPerson,
   sharingText,
   type AccessStatus,
 } from './model'
@@ -110,6 +112,16 @@ export const ACCESS_COLUMNS: Column<FinanceAccess>[] = [
     id: 'funder',
     header: 'Paid from the allowance of',
     cell: (a) => <PersonName person={fundingPerson(a)} detail />,
+  },
+  {
+    id: 'manager',
+    header: 'Managed by',
+    cell: (a) =>
+      managerDiffersFromPayer(a) ? (
+        <PersonName person={managingPerson(a)} detail />
+      ) : (
+        <span className={MUTED}>Same as the payer</span>
+      ),
   },
   { id: 'status', header: 'Status', cell: (a) => <Status a={a} /> },
   {
