@@ -1,6 +1,9 @@
 from __future__ import annotations
 
 import json
+import os
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -263,4 +266,57 @@ def test_feature_answer_by_path(repo: Path) -> None:
         "cli: agnes widget",
         "  not covered (proxy: no test file names it)",
         f"  {fc.ADVICE_UNCOVERED}",
+        "page: /admin/widgets/{widget_id}",
+        "  not covered (proxy: no test file names it)",
+        f"  {fc.ADVICE_UNCOVERED}",
     ]
+
+
+TRACE_PROJECT = {
+    "pytest.ini": "[pytest]\n",
+    "app/__init__.py": "",
+    "app/widget.py": "def double(x):\n    return 2 * x\n",
+    "test_widget.py": "from app.widget import double\n\n\ndef test_double():\n    assert double(2) == 4\n",
+}
+
+
+@pytest.mark.parametrize(
+    ("conftest", "trace_path", "error"),
+    [
+        pytest.param("", "out/trace.json", None, id="writes-trace"),
+        pytest.param("", "blocker/trace.json", "writing", id="unwritable-trace-path"),
+        pytest.param(
+            "import sys\nfor tool in (3, 4):\n    sys.monitoring.use_tool_id(tool, 'other')\n",
+            "out/trace.json",
+            "sys.monitoring tool ids are all taken",
+            id="tool-ids-taken",
+        ),
+    ],
+)
+def test_feature_trace_never_changes_the_test_outcome(
+    tmp_path: Path, conftest: str, trace_path: str, error: str | None
+) -> None:
+    for name, text in {**TRACE_PROJECT, "conftest.py": conftest}.items():
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_text(text)
+    (tmp_path / "blocker").write_text("")
+    env = {k: v for k, v in os.environ.items() if k not in {"PYTHONPATH", "GITHUB_ACTIONS", "PYTEST_ADDOPTS"}}
+    env.update(AGNES_FEATURE_TRACE=str(tmp_path / trace_path), PYTHONPATH=str(Path(__file__).resolve().parents[1]))
+
+    result = subprocess.run(
+        [sys.executable, "-m", "pytest", "-p", "scripts.dev.feature_trace", "-n", "1", "-p", "no:cacheprovider", "-q"],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert (result.returncode, "1 passed" in result.stdout) == (0, True), result.stdout + result.stderr
+    trace = tmp_path / trace_path
+    if error is None:
+        assert json.loads(trace.read_text())["functions"] == ["app/widget.py::double"]
+        assert "agnes-feature-trace" not in result.stderr
+    else:
+        assert not trace.exists()
+        assert "agnes-feature-trace:" in result.stderr and error in result.stderr
