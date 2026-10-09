@@ -55,10 +55,9 @@ could wait for.
 | `devin-analysing` | WAIT 15 min | `Devin Review` is `pending` ("Analyzing your changes") | Wait. Seen: 1–8 min. After 15 min: escalate. |
 | `devin-errored` | ESCALATE | `Devin Review` is neither pending nor success | Tell the human you work for. |
 | `devin-settling` | WAIT 2 min | `Devin Review` turned success less than 120 s ago | Devin posts a findings review just before it flips the status; give it the same 120 s the bridge does. |
-| `devin-findings-open` | ACT | an unresolved thread opened by Devin whose last comment is Devin's | Fix the finding and push, or reply why no change is needed. **Never resolve a Devin thread yourself.** |
-| `devin-reply-unseen` | WAIT 15 min | an unresolved Devin thread ends with a reply newer than Devin's last `success` on the head | Wait for Devin to answer or resolve it. No answer in 15 min: Devin is not responding, ask a teammate on the PR to read the reply and resolve the thread if they agree. |
-| `devin-reply-unanswered` | ESCALATE | an unresolved Devin thread ends with a reply, and Devin's `success` on the head is newer than that reply | Devin saw the reply and the code and left the thread open; it will not act again on this head. Ask a teammate on the PR to read the reply and resolve the thread if they agree. |
-| `devin-thread-self-resolved` | ESCALATE | a Devin thread resolved by the PR author (or by an unknown account) | A thread you resolved yourself is not a review. Ask a teammate to read it and confirm; do not arm auto-merge until they have. |
+| `devin-findings-open` | ACT | an unresolved thread opened by Devin whose last comment is Devin's | Fix the finding and push, or reply in the thread why no change is needed and then resolve it yourself. |
+| `devin-reply-unresolved` | ACT | an unresolved Devin thread ends with a reply | Devin does not answer a rebuttal. Where the reply is your reason why no change is needed, resolve the thread yourself; the step names each thread id. Where a teammate asked something, answer it first. |
+| `devin-thread-resolved-silently` | ACT | a Devin thread resolved by the PR author (or an unknown account) whose last comment is still Devin's finding | Reply in the thread why no change is needed, or which commit fixed it, so a reader sees why it was closed. |
 | `devin-security-verdict` | ESCALATE | Devin's latest verdict says `Devin Review: N security issue`, and no current approval came after it | The bridge never approves on a security verdict, and resolving threads does not clear it. Ask a teammate to review the fix and approve. |
 | `devin-verdict-unthreaded` | ESCALATE | Devin's latest verdict lists issues, no Devin thread comes from a review at that commit, and no current approval came after it | The findings are not where the thread rules can see them. Read the review, fix and push, or ask a teammate to review and approve. |
 | `ci-pending` | WAIT 60 min | required `test` or `docker-build` not finished | Wait. `test` takes 6–29 min; shards time out at 45. The 60 min count from each pending required check's own start (from the push before it starts), so a re-run gets its own hour and a stalled check is not hidden by one that started later. After that: escalate (a run parked in `queued` or `action_required` needs a maintainer). |
@@ -92,16 +91,14 @@ count.
 re-push of the same patch). No review follows, and `/devin review` changes
 nothing. It is done, not skipped.
 
-**Who resolved a thread matters.** This is where "never resolve a Devin
-thread yourself" comes from; it is not in `CLAUDE.md` or `REVIEW.md` yet. Until
-PR #3624 lands, the bridge counts any resolved thread, which is exactly why an
-author resolving a disputed finding gets an approval nobody gave. Do not use
-that gap: a rebuttal goes to a teammate. A Devin finding counts as addressed when
-Devin resolved it (after a fix) or a teammate resolved it (after reading the
-reply). A thread the PR author resolved is the author approving their own
-PR (issue #3619, Devin approval bridge lets the PR author self-approve by
-resolving Devin's threads; the bridge stops counting such threads with PR
-#3624, Count a Devin thread only when Devin or a non-author resolved it).
+**Disagreeing with a finding.** Devin never answers a rebuttal, so a thread
+you dispute stays open until someone resolves it. The rule in this repo: reply
+in the thread why no change is needed, then resolve it yourself; the approval
+bridge counts the thread as addressed. Waiting for a teammate to resolve it
+would hold the PR for nothing. What is not fine is resolving a finding with no
+reply at all: nobody reading the PR can then see why it was closed (the gap
+behind issue #3619, Devin approval bridge lets the PR author self-approve by
+resolving Devin's threads). `devin-thread-resolved-silently` catches that.
 Read it with:
 
 ```bash

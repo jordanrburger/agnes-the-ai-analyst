@@ -28,7 +28,6 @@ DEVIN_SETTLE = timedelta(seconds=120)
 DEVIN_START_TIMEOUT = timedelta(minutes=10)
 DEVIN_RETRY_TIMEOUT = timedelta(minutes=10)
 DEVIN_ANALYSIS_TIMEOUT = timedelta(minutes=15)
-DEVIN_REPLY_TIMEOUT = timedelta(minutes=15)
 CI_TIMEOUT = timedelta(minutes=60)
 APPROVAL_TIMEOUT = timedelta(minutes=30)
 BRIDGE_STALE_AFTER = timedelta(minutes=30)
@@ -59,9 +58,8 @@ class State(StrEnum):
     DEVIN_ERRORED = "devin-errored"
     DEVIN_SETTLING = "devin-settling"
     DEVIN_FINDINGS_OPEN = "devin-findings-open"
-    DEVIN_REPLY_UNSEEN = "devin-reply-unseen"
-    DEVIN_REPLY_UNANSWERED = "devin-reply-unanswered"
-    DEVIN_THREAD_SELF_RESOLVED = "devin-thread-self-resolved"
+    DEVIN_REPLY_UNRESOLVED = "devin-reply-unresolved"
+    DEVIN_THREAD_RESOLVED_SILENTLY = "devin-thread-resolved-silently"
     DEVIN_SECURITY_VERDICT = "devin-security-verdict"
     DEVIN_VERDICT_UNTHREADED = "devin-verdict-unthreaded"
     CI_PENDING = "ci-pending"
@@ -99,6 +97,7 @@ class Thread:
     last_by: str
     review_commit: str | None = None
     last_at: datetime | None = None
+    id: str = ""
 
 
 @dataclass(frozen=True)
@@ -154,17 +153,14 @@ class Signals:
         return tuple(t for t in self.threads if t.opened_by in DEVIN_LOGINS and not t.resolved)
 
     @property
-    def replies_after_devin(self) -> tuple[Thread, ...]:
-        return tuple(t for t in self.open_devin_threads if t.last_at is None or t.last_at > self.devin_done_at)
-
-    @property
-    def oldest_unanswered_reply_at(self) -> datetime:
-        return min((t.last_at for t in self.replies_after_devin if t.last_at), default=self.pushed_at)
-
-    @property
-    def self_resolved_devin_threads(self) -> tuple[Thread, ...]:
+    def silently_resolved_devin_threads(self) -> tuple[Thread, ...]:
         return tuple(
-            t for t in self.threads if t.opened_by in DEVIN_LOGINS and t.resolved and t.resolver in (None, self.author)
+            t
+            for t in self.threads
+            if t.opened_by in DEVIN_LOGINS
+            and t.resolved
+            and t.resolver in (None, self.author)
+            and t.last_by in DEVIN_LOGINS
         )
 
     @property
@@ -380,33 +376,23 @@ RULES: tuple[Rule, ...] = (
         Verdict.ACT,
         lambda s, now: any(t.last_by in DEVIN_LOGINS for t in s.open_devin_threads),
         "{open} open Devin thread(s). Fix each finding and push (Devin resolves a thread it agrees is fixed), "
-        "or reply why no change is needed. Never resolve a Devin thread yourself.",
+        "or reply in the thread why no change is needed and then resolve it yourself.",
     ),
     Rule(
-        State.DEVIN_REPLY_UNSEEN,
-        Verdict.WAIT,
-        lambda s, now: bool(s.replies_after_devin),
-        "{unseen} open Devin thread(s) end with a reply newer than Devin's last analysis of {head}. Wait for Devin "
-        "to answer or resolve them.",
-        deadline=lambda s: s.oldest_unanswered_reply_at + DEVIN_REPLY_TIMEOUT,
-        escalation="{unseen} open Devin thread(s) end with your reply, and Devin has not answered in 15 minutes. "
-        "Ask a teammate on the PR: 'Please read my reply on Devin's finding and resolve the thread if you agree.'",
-    ),
-    Rule(
-        State.DEVIN_REPLY_UNANSWERED,
-        Verdict.ESCALATE,
+        State.DEVIN_REPLY_UNRESOLVED,
+        Verdict.ACT,
         lambda s, now: bool(s.open_devin_threads),
-        "{open} open Devin thread(s) end with your reply, and Devin finished analysing {head} after it without "
-        "resolving them: it will not act again on this head. Ask a teammate on the PR: 'Please read my reply on "
-        "Devin's finding and resolve the thread if you agree.' The approval bridge does not approve while a Devin "
-        "thread is open.",
+        "{open} open Devin thread(s) end with a reply. Devin does not answer a rebuttal. Where the reply is your "
+        "reason why no change is needed, resolve the thread yourself: gh api graphql -f query='mutation"
+        '{{resolveReviewThread(input:{{threadId:"<id>"}}){{thread{{isResolved}}}}}}\' for each of {open_ids}. Where a teammate '
+        "asked something, answer it first. The approval bridge does not approve while a Devin thread is open.",
     ),
     Rule(
-        State.DEVIN_THREAD_SELF_RESOLVED,
-        Verdict.ESCALATE,
-        lambda s, now: bool(s.self_resolved_devin_threads),
-        "{self_resolved} Devin thread(s) were resolved by the PR author, which is not a review. Ask a teammate "
-        "on the PR to read them and confirm; do not arm auto-merge until they have.",
+        State.DEVIN_THREAD_RESOLVED_SILENTLY,
+        Verdict.ACT,
+        lambda s, now: bool(s.silently_resolved_devin_threads),
+        "{silently_resolved} Devin thread(s) were resolved by you with no reply after Devin's finding. Reply in "
+        "each why no change is needed, or which commit fixed it, so a reader sees why it was closed.",
     ),
     Rule(
         State.DEVIN_SECURITY_VERDICT,
@@ -514,8 +500,8 @@ def _context(s: Signals, now: datetime) -> dict[str, object]:
         "pending": ", ".join(s.required_pending),
         "ejection": s.ejection,
         "open": len(s.open_devin_threads),
-        "unseen": len(s.replies_after_devin),
-        "self_resolved": len(s.self_resolved_devin_threads),
+        "open_ids": ", ".join(t.id or "?" for t in s.open_devin_threads),
+        "silently_resolved": len(s.silently_resolved_devin_threads),
         "devin_state": status.state if status else "",
         "devin_description": status.description if status else "",
         "age": f"{int((now - s.pushed_at).total_seconds() // 60)} min",
@@ -547,6 +533,7 @@ query($owner: String!, $name: String!, $number: Int!) {
       reviewThreads(first: 100) {
         pageInfo { hasNextPage }
         nodes {
+          id
           isResolved
           resolvedBy { login }
           first: comments(first: 1) { nodes { author { login } pullRequestReview { commit { oid } } } }
@@ -654,6 +641,7 @@ def parse_signals(
     ]
     threads = tuple(
         Thread(
+            id=t.get("id") or "",
             resolved=t["isResolved"],
             resolver=_login(t.get("resolvedBy")),
             opened_by=_login(t["first"]["nodes"][0]["author"]) or "",

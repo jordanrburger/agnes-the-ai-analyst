@@ -84,14 +84,19 @@ def _decide(signals: Signals, minutes: float = 30):
     return classify(signals, now=_at(minutes))
 
 
-def test_pr_3526_rebased_head_with_author_resolved_threads_escalates_to_a_teammate():
+def test_pr_3526_author_resolved_threads_with_a_reply_count():
     signals = _ready(
         devin_status=DevinStatus("SUCCESS", "Completed analysis in 2s", _at(0.1)),
         threads=tuple(_devin_thread(AUTHOR, last_by=AUTHOR) for _ in range(4)),
     )
+    assert _decide(signals).state == State.AUTO_MERGE_OFF
+
+
+def test_a_thread_the_author_resolved_without_a_reply_asks_for_the_reason():
+    signals = _ready(threads=(_devin_thread(AUTHOR), _devin_thread(AUTHOR, last_by=AUTHOR)))
     decision = _decide(signals)
-    assert (decision.state, decision.verdict) == (State.DEVIN_THREAD_SELF_RESOLVED, Verdict.ESCALATE)
-    assert "teammate" in decision.step
+    assert (decision.state, decision.verdict) == (State.DEVIN_THREAD_RESOLVED_SILENTLY, Verdict.ACT)
+    assert decision.step.startswith("1 Devin thread(s)")
 
 
 def test_pr_3526_a_two_second_analysis_is_done_not_something_to_wait_for():
@@ -132,13 +137,18 @@ def test_pr_3643_red_ci_on_own_head_is_act_even_when_approved_and_armed():
     assert "test-shard (4)" in decision.step
 
 
-def test_issue_3619_a_rebuttal_devin_never_answers_goes_to_a_teammate():
+def test_issue_3619_a_rebuttal_devin_never_answers_is_resolved_by_its_author():
     signals = _ready(
         review_decision="REVIEW_REQUIRED",
-        threads=(_devin_thread(resolved=False, last_by=AUTHOR), _devin_thread(DEVIN_BOT)),
+        threads=(
+            dataclasses.replace(_devin_thread(resolved=False, last_by=AUTHOR), id="PRRT_a"),
+            _devin_thread(DEVIN_BOT),
+        ),
     )
     decision = _decide(signals)
-    assert (decision.state, decision.verdict) == (State.DEVIN_REPLY_UNANSWERED, Verdict.ESCALATE)
+    assert (decision.state, decision.verdict) == (State.DEVIN_REPLY_UNRESOLVED, Verdict.ACT)
+    assert "PRRT_a" in decision.step
+    assert 'threadId:"<id>"' in decision.step
 
 
 def test_a_thread_resolved_by_a_teammate_counts():
@@ -146,9 +156,9 @@ def test_a_thread_resolved_by_a_teammate_counts():
     assert _decide(signals).state == State.AUTO_MERGE_OFF
 
 
-def test_a_thread_resolved_by_an_unknown_account_does_not_count():
+def test_a_thread_resolved_by_an_unknown_account_without_a_reply_asks_for_the_reason():
     signals = _ready(threads=(_devin_thread(None),))
-    assert _decide(signals).state == State.DEVIN_THREAD_SELF_RESOLVED
+    assert _decide(signals).state == State.DEVIN_THREAD_RESOLVED_SILENTLY
 
 
 def test_a_devin_success_from_before_the_last_push_does_not_count():
@@ -159,29 +169,6 @@ def test_a_devin_success_from_before_the_last_push_does_not_count():
 
 
 STATE_CASES = [
-    (
-        {
-            "threads": (
-                _devin_thread(resolved=False, last_by=AUTHOR, last_minutes=5),
-                _devin_thread(resolved=False, last_by=AUTHOR, last_minutes=14),
-            )
-        },
-        21,
-        State.DEVIN_REPLY_UNSEEN,
-        Verdict.ESCALATE,
-    ),
-    (
-        {"threads": (_devin_thread(resolved=False, last_by=AUTHOR, last_minutes=5),)},
-        19,
-        State.DEVIN_REPLY_UNSEEN,
-        Verdict.WAIT,
-    ),
-    (
-        {"threads": (_devin_thread(resolved=False, last_by=AUTHOR, last_minutes=5),)},
-        21,
-        State.DEVIN_REPLY_UNSEEN,
-        Verdict.ESCALATE,
-    ),
     ({"base_ref": "feature-parent", "parent_pr": 7, "auto_merge_since": _at(21)}, 30, State.STACKED_ARMED, Verdict.ACT),
     ({"base_ref": "integration"}, 30, State.BASE_WITHOUT_PARENT, Verdict.ESCALATE),
     ({"base_ref": "feature-parent", "parent_pr": 7, "checks": ()}, 90, State.STACKED, Verdict.WAIT),
@@ -281,8 +268,13 @@ STATE_CASES = [
     ({"auto_merge_since": _at(21), "queued_since": _at(22)}, 83, State.IN_QUEUE, Verdict.ESCALATE),
     ({"auto_merge_since": _at(21)}, 30, State.AWAITING_QUEUE, Verdict.WAIT),
     ({"auto_merge_since": _at(21)}, 37, State.AWAITING_QUEUE, Verdict.ESCALATE),
-    ({"threads": (_devin_thread(resolved=False, last_by=AUTHOR),)}, 30, State.DEVIN_REPLY_UNANSWERED, Verdict.ESCALATE),
-    ({"threads": (_devin_thread(AUTHOR),)}, 30, State.DEVIN_THREAD_SELF_RESOLVED, Verdict.ESCALATE),
+    (
+        {"threads": (_devin_thread(resolved=False, last_by=AUTHOR, last_minutes=29),)},
+        30,
+        State.DEVIN_REPLY_UNRESOLVED,
+        Verdict.ACT,
+    ),
+    ({"threads": (_devin_thread(AUTHOR),)}, 30, State.DEVIN_THREAD_RESOLVED_SILENTLY, Verdict.ACT),
 ]
 
 
