@@ -15,6 +15,7 @@ from src.voice.provider import (
     AudioOut,
     FunctionCall,
     GoAway,
+    InputTranscript,
     Interrupted,
     OutputTranscript,
     ResumptionHandle,
@@ -391,6 +392,63 @@ def test_agent_hangs_up_after_its_goodbye_has_played(env, fake_provider, monkeyp
     assert [c["text"] for c in _chunks(t["call_id"])] == ["Thanks for calling, goodbye."]
     ended = [f for f in frames_out if f["state"] == "ended"]
     assert [(f["end_reason"], f["chat_session_id"]) for f in ended] == [("agent_hangup", f"voice-{t['call_id']}")]
+
+
+def test_agent_that_speaks_the_hangup_tool_name_still_hangs_up(env, fake_provider):
+    fake_provider.script = [
+        AudioOut(b"\x04\x00" * 240),
+        OutputTranscript("Nemáš zač. Ahoj! end_"),
+        OutputTranscript("call"),
+        TurnComplete(),
+        _hold,
+    ]
+    t = _ticket(env)
+    with _socket(env, t) as ws:
+        _until(ws, _is_audio)
+        ws.send_json({"type": "ack", "mark": 0})
+        _until_closed(ws)
+    call = _call(t["call_id"])
+    assert (call["state"], call["end_reason"]) == ("ended", "agent_hangup")
+    assert [c["text"] for c in _chunks(t["call_id"])] == ["Nemáš zač. Ahoj!"]
+
+
+def test_spoken_end_call_with_a_space_hangs_up_despite_a_late_caller_transcript(env, fake_provider):
+    fake_provider.script = [
+        AudioOut(b"\x04\x00" * 240),
+        OutputTranscript("Thanks, goodbye, end call."),
+        InputTranscript("sure, I will send you the numbers for the pilot"),
+        TurnComplete(),
+        _hold,
+    ]
+    t = _ticket(env)
+    with _socket(env, t) as ws:
+        _until(ws, _is_audio)
+        ws.send_json({"type": "ack", "mark": 0})
+        _until_closed(ws)
+    call = _call(t["call_id"])
+    assert (call["state"], call["end_reason"]) == ("ended", "agent_hangup")
+    assert [c["text"] for c in _chunks(t["call_id"]) if c["speaker"] == "agent"] == ["Thanks, goodbye"]
+
+
+def test_agent_mentioning_end_call_mid_answer_keeps_the_call(env, fake_provider):
+    fake_provider.script = [
+        AudioOut(b"\x04\x00" * 240),
+        OutputTranscript("You can end call recording or keep the end_call option for later, what do you prefer?"),
+        TurnComplete(),
+        _hold,
+    ]
+    t = _ticket(env)
+    with _socket(env, t) as ws:
+        _until(ws, _is_audio)
+        ws.send_json({"type": "ack", "mark": 0})
+        time.sleep(0.5)
+        ws.send_json({"type": "hangup"})
+        _until_closed(ws)
+    call = _call(t["call_id"])
+    assert call["end_reason"] == "hangup"
+    assert [c["text"] for c in _chunks(t["call_id"])] == [
+        "You can end call recording or keep the end_call option for later, what do you prefer?"
+    ]
 
 
 def test_failed_post_end_withholds_the_transcript_link_until_the_sweeper_writes_it(env, fake_provider, monkeypatch):
