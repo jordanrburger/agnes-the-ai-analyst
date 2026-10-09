@@ -273,6 +273,11 @@ def run_digest_pass() -> Dict[str, Any]:
     pass_start = time.monotonic()
     generations_this_pass = 0
 
+    def pass_budget_left() -> float | None:
+        if not timeout_seconds:
+            return None
+        return timeout_seconds - (time.monotonic() - pass_start)
+
     for d in needs_generation:
         slug = d.get("slug") or d["id"]
         try:
@@ -282,7 +287,7 @@ def run_digest_pass() -> Dict[str, Any]:
                 summary["stale"].append({"slug": slug, "reason": reason})
                 continue
 
-            remaining = timeout_seconds - (time.monotonic() - pass_start) if timeout_seconds else None
+            remaining = pass_budget_left()
             if remaining is not None and remaining <= 0:
                 reason = "deferred: pass deadline exceeded"
                 repo.mark_stale(d["id"], reason=reason)
@@ -291,6 +296,12 @@ def run_digest_pass() -> Dict[str, Any]:
 
             fp = fingerprints[d["id"]]
             prompt = _build_prompt(d)
+            remaining = pass_budget_left()
+            if remaining is not None and remaining <= 0:
+                reason = "deferred: pass deadline exceeded"
+                repo.mark_stale(d["id"], reason=reason)
+                summary["stale"].append({"slug": slug, "reason": reason})
+                continue
             generations_this_pass += 1
             from src.observability.llm_context import llm_context
 
