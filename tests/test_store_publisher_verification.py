@@ -722,8 +722,9 @@ def test_a_verdict_tells_the_author_with_an_inbox_envelope(fresh_db, monkeypatch
     assert r.status_code == 200, r.text
     [(user, payload)] = calls
     assert user == uid
-    assert payload["title"] == "Changes were requested on “Note 1”"
+    assert payload["title"] == "Note 1"
+    assert payload["body"] == "Changes requested"
     assert payload["url"] == "/marketplace/flea/e-note"
     assert payload["event_key"].startswith("store_verification:e-note:changes_requested:")
     assert payload["target_type"] == "store_entity" and payload["target_id"] == "e-note"
-    assert "private reviewer remark" not in payload["title"]
+    assert "private reviewer remark" not in payload["title"] + payload["body"]

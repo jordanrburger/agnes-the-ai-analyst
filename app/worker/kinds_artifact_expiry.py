@@ -189,7 +189,21 @@ def _send_people(recipients: list[dict], headline: str, link: str) -> list[str]:
     return [name for name, bad in (("email", email_failed), ("chat", chat_failed)) if bad]
 
 
-def _publish_people(recipients: list[dict], artifact_id: str, notice_id: str, headline: str) -> None:
+def _inbox_row(title: str, phase: str, expires_at: Any, now: datetime) -> tuple[str, str]:
+    from src.notification_wording import row_body, short_date, thing_name
+
+    deadline = _utc(expires_at)
+    if deadline.time() == datetime.min.time():
+        deadline = deadline - timedelta(days=1)
+    if phase == "expired":
+        event = "Expired"
+    else:
+        days = (deadline.date() - now.date()).days
+        event = "Expires today" if days <= 0 else "Expires tomorrow" if days == 1 else f"Expires in {days} days"
+    return thing_name(title, "Untitled"), row_body(event, short_date(deadline))
+
+
+def _publish_people(recipients: list[dict], artifact_id: str, notice_id: str, title: str, body: str) -> None:
     from app.notifications import publish_notification, resolve_target_notifications
 
     resolve_target_notifications(
@@ -205,7 +219,8 @@ def _publish_people(recipients: list[dict], artifact_id: str, notice_id: str, he
                 user["id"],
                 {
                     "kind": "artifact_expiry",
-                    "title": headline,
+                    "title": title,
+                    "body": body,
                     "url": f"/artifacts/{artifact_id}#lifecycle",
                     "event_key": f"artifact_expiry:{notice_id}",
                     "target_type": "artifact",
@@ -347,7 +362,8 @@ def deliver_one(repo: Any, svc: Any, notice: dict, *, now: datetime) -> str:
         recipients = repo.expiry_reminder_recipients(
             artifact["id"], include_editors=bool(artifact.get("expiry_remind_editors"))
         )
-        _publish_people(recipients, artifact["id"], notice["id"], headline)
+        row_title, row_text = _inbox_row(title, notice["phase"], artifact["expires_at"], now)
+        _publish_people(recipients, artifact["id"], notice["id"], row_title, row_text)
         failed.extend(_send_people(recipients, headline, link))
     except Exception:
         logger.warning("artifacts-expiry-reminders: people delivery failed for %s", artifact["id"], exc_info=True)
@@ -415,4 +431,11 @@ def run_expiry_reminders(payload: dict) -> dict:
     svc = service()
     now = datetime.now(UTC)
     claimed = scan(svc.repo, svc, now=now)
-    return {"status": "ok", "claimed": claimed, **deliver_pending(svc.repo, svc, now=now)}
+    from src.artifacts.access_requests import reconcile_open_notices
+
+    return {
+        "status": "ok",
+        "claimed": claimed,
+        **deliver_pending(svc.repo, svc, now=now),
+        "access_notices_closed": reconcile_open_notices(),
+    }

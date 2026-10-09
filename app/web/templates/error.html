@@ -12,6 +12,8 @@
    one home: it is the only tone that tints its mark. #}
 {% block body_attrs %}class="error-page{% if tone == 'broken' %} error-page--broken{% endif %}"{% endblock %}
 
+{% block head_extra %}<meta name="agnes-page-error" content="{{ code }}">{% endblock %}
+
 {% block content %}
 {# ds.button (Go home / Back) is auto-imported by base_ds. #}
 {# Two distinct-detail cases turn a machine 403 into a door (the pattern
