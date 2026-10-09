@@ -466,8 +466,6 @@
   var connErr = false;
   var VIEWER = JSON.parse(document.getElementById('ag-viewer').textContent || '{}');
   var IS_ADMIN = !!VIEWER.is_admin;
-  /* Web chat on this instance / granted to one of this person's groups. Absent
-     keys read as "can chat" so a stale template never hides the action. */
   var CHAT_ENABLED = VIEWER.chat_enabled !== false;
   var CAN_CHAT = VIEWER.can_chat !== false;
   var query = { knowledge: '', capabilities: '' };  // picker search text
@@ -879,13 +877,6 @@
       (ownerName ? 'Owned by ' + esc(ownerName) : 'Shared with you') + '</span>';
   }
 
-  /* ── Recipient side ──
-     A row the caller does not own (`mine === false`) reached them through a
-     group grant. These helpers read only `card.ownership` (owner_name,
-     owner_active, via_groups, via_everyone) and degrade when a field is
-     absent: no via_* at all simply means no "via" part. */
-  /* Someone else's agent that the caller cannot manage. An admin who may edit a
-     system agent granted to their group still gets the builder and its menu. */
   function isRecipient(a) { return !!a && a.mine === false && !mayEdit(a); }
   function ownerLabel(a) {
     var o = cardOf(a).ownership || {};
@@ -896,8 +887,6 @@
     var n = ((cardOf(a).ownership || {}).owner_name || '').trim();
     return n ? n.split(/\s+/)[0] : 'the owner';
   }
-  /* "Sales Ops" · "Sales Ops and Finance" · "Sales Ops +2". Null when the
-     caller has it through no named group. */
   function viaGroupsText(a) {
     var names = (((cardOf(a).ownership || {}).via_groups) || []).map(function (g) { return g && g.name; }).filter(Boolean);
     if (!names.length) return null;
@@ -906,7 +895,6 @@
     return names[0] + ' +' + (names.length - 1);
   }
   function viaEveryone(a) { return !!(cardOf(a).ownership || {}).via_everyone; }
-  /* The card's "via …" clause. A named group wins over Everyone. */
   function viaCardText(a) {
     var g = viaGroupsText(a);
     if (g) return 'via ' + g;
@@ -921,13 +909,7 @@
     if (!items.length) items.push('<span class="ag-card-metaitem">Shared with you</span>');
     return items.join('<span class="ag-card-metadot" aria-hidden="true">·</span>');
   }
-  /* Can the caller start a chat with this agent from here? Chat has to be on
-     for the instance and granted to one of their groups, and there has to be
-     an address to chat with. */
   function canChatWith(a) { return !!(a && a.slug && CHAT_ENABLED && CAN_CHAT); }
-  /* A voice call needs the person's chat grant but not web chat itself: voice
-     tickets check only the grant, so an instance with web chat switched off
-     can still take calls. */
   function callButtonHtml(a, key) {
     if (!(a && a.slug && CAN_CHAT && a.voice_enabled && typeof AgnesVoiceCall !== 'undefined' && AgnesVoiceCall.available())) return '';
     var label = esc('Call ' + agentName(a));
@@ -1097,9 +1079,6 @@
        is for, and an owner who wanted to change a prompt had to find the small
        footer button. Chatting keeps a footer action on every card, so nothing
        became unreachable — /chat's own agent picker is the other route to it. */
-    /* Agents a colleague built and shared in (`mine === false`) get their own
-       band — ready AND draft — and never land in the caller's own Ready or
-       Drafts: those are the caller's work, and these are not theirs to finish. */
     var own = agents.filter(function (a) { return !isRecipient(a); });
     var sharedIn = agents.filter(isRecipient).sort(function (x, y) {
       return String(agentName(x)).localeCompare(String(agentName(y)), undefined, { sensitivity: 'base' });
@@ -1119,8 +1098,6 @@
     var readyHtml = group('Ready', 'Click one to open its builder — Chat starts a conversation.', ready, newCard());
     var sharedHtml = group('Shared with you',
       'Built by colleagues. You can chat with them and see how they\u2019re set up; only the owner can change them.', sharedIn);
-    /* The caller owns nothing: the New agent card still has to be somewhere,
-       so it gets a band of its own after Shared with you. */
     var soloNew = !readyHtml && !drafts.length
       ? '<section class="ag-group"><div class="ag-group-h"><h2>Your agents</h2><p>Agents you build show up here.</p></div>' +
         '<div class="ag-grid">' + newCard() + '</div></section>'
@@ -1207,7 +1184,6 @@
     if (isRecipient(a) && isPaused(a)) {
       alt = '<span class="ag-paused-label">Paused</span>';
     } else if (isRecipient(a)) {
-      // Not theirs to edit: the one action is Chat, and only when they can chat.
       if (canChatWith(a)) alt = '<a class="cc-btn ag-chat" href="/chat?agent=' + encodeURIComponent(a.slug) + '">' + FACT_ICONS.chat + 'Chat</a>';
       if (a.status !== 'draft') alt = callButtonHtml(a, a.id) + alt;
     } else if (a.status === 'draft') {
@@ -1217,8 +1193,6 @@
       if (canChatWith(a)) alt = '<a class="cc-btn ag-chat" href="/chat?agent=' + encodeURIComponent(a.slug) + '">' + FACT_ICONS.chat + 'Chat</a>';
       alt = callButtonHtml(a, a.mine ? a.slug : a.id) + alt;
     }
-    // A shared card carries no footprint counts: they describe the owner's
-    // configuration, which a recipient cannot act on.
     var facts = isRecipient(a) ? '' : agentCounts(a);
     var name = agentName(a);
     // A draft is unfinished, and the card says so as a whole: a sunken surface
@@ -1271,7 +1245,6 @@
     // — the meta line under the name already says why.
     var card = cardOf(a);
     if (isRecipient(a)) {
-      // No row menu: nothing in it is theirs to do. (A draft's chip rides its own row.)
       return '';
     }
     // Read off `cardOf(a).ownership.kind` — the server's own precedence — never
@@ -1454,15 +1427,9 @@
     if (currentId !== id) resetBuilderPanes();
     currentId = id;
     if (!(opts && opts.fromHistory)) pushBuilderUrl(id);
-    /* An agent someone else built opens as a read-only About page. It never
-       reaches the builder below: no form, no builder conversation (so no
-       `restoreConversation` and no agent-builder session request), no
-       schedules/autonomy loads — all of those are owner-only routes. */
     var opened = agents.filter(function (x) { return x.id === id; })[0];
     if (isRecipient(opened)) {
       isNewAgent = false;
-      // Nothing from a previously open own agent may carry over: a stale
-      // baseline would trigger "Leave without saving?" on a page with no form.
       baseline = null;
       AgentAutonomy.close();
       AgentSpending.close();
@@ -3045,7 +3012,6 @@
   var preview = BuilderPreview({
     label: 'agents',
     resolveLabel: 'Saving configuration…',
-    // A recipient previews someone else's saved agent: no "your work is saved" copy.
     readOnly: function () { var a = current(); return isRecipient(a); },
     /* Nothing picks a preview session up again, so a reload or a navigation
        archives it like Restart does. Not the builder conversation below: its
@@ -3805,11 +3771,6 @@
     if (a && host) { host.innerHTML = headActionsHtml(a); wireBuilderMenu(); }
   }
 
-  /* ── About page (agents someone else built) ──
-     Read-only, in the caller's terms: who built it, why they have it, what it
-     answers with. Nothing here writes — every mutating route behind the
-     builder is owner-scoped. Preview is the one interactive part, and it runs
-     the saved configuration (`resolveSlug` above takes the non-owner path). */
   var aboutPreview = false;
   var aboutReach = { id: null, state: 'idle', data: null };
   var AREA_ORDER = ['data', 'skills', 'connections', 'memory'];
@@ -3824,7 +3785,8 @@
       .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
       .then(function (d) {
         if (aboutReach.id !== id) return;
-        aboutReach = { id: id, state: 'ok', data: (d && !d.areas && d.data) ? d.data : d };
+        var body = (d && !d.areas && d.data) ? d.data : d;
+        aboutReach = body && body.unavailable ? { id: id, state: 'error', data: null } : { id: id, state: 'ok', data: body };
         refreshReach();
       })
       .catch(function (err) {
@@ -3834,7 +3796,6 @@
         refreshReach();
       });
   }
-  // In place: a re-render of the whole page would drop a Preview in progress.
   function refreshReach() {
     var host = document.getElementById('ag-abt-reach');
     var a = current();
@@ -3914,10 +3875,6 @@
       (body ? '<div class="ag-abt-callout-b">' + body + '</div>' : '') + '</div>';
   }
 
-  /* Up to two callouts. The reason Chat and Preview are disabled (chat off on
-     the instance, or none of the caller's groups has chat) always shows when
-     it applies; the agent's own state (owner deactivated, still a draft)
-     shows in addition, above it. */
   function aboutStateCallout(a) {
     var first = ownerFirstName(a);
     var o = cardOf(a).ownership || {};
@@ -3965,7 +3922,6 @@
     builderTab = 'preview';
     var parts = paneParts(a);
     mounted = parts.mount;
-    // The tab strip stays in the DOM (hidden): renderConvPane keys off it.
     return '<div class="ag-pane ag-abt-pv"><div class="ag-tabs" hidden></div>' + parts.above + parts.composer + '</div>';
   }
 
@@ -3985,7 +3941,6 @@
     builderView.innerHTML = '<div class="ag-abt-wrap">' +
       BuilderShell.head({
         backLabel: 'All agents',
-        // The state chip sits beside the name, not at the far end of the row.
         titleHtml: '<div class="ag-abt-titlerow"><h2 id="ag-build-title">' + esc(a.name || 'Untitled') + '</h2>' + statusPill(a) + '</div>',
         actionsId: 'ag-build-actions',
         actions: aboutActionsHtml(a),
@@ -4016,6 +3971,11 @@
     var a = current();
     if (!isRecipient(a)) return;
     aboutPreview = !aboutPreview;
+    if (!aboutPreview) {
+      preview.restart();
+      pv = preview.state;
+      previewConfigKey = null; pendingConfigKey = null;
+    }
     renderAbout(a);
     if (aboutPreview) {
       var box = builderView.querySelector('[data-ag-comp="preview"]');
@@ -6093,9 +6053,6 @@
      knows whether any templates are installed by the time someone clicks it —
      the click handler also awaits this itself, so a click that lands before
      it resolves still sees the real answer instead of "none installed". */
-  // (Started after the agents list lands, below — someone who only has shared
-  // agents never needs the builder's marketplace/connection data up front; the
-  // New agent click awaits it itself.)
 
   /* Boot: hydrate the working copy from the registry, then render. A failed
      load renders the empty list rather than a blank page, and says so. */

@@ -379,3 +379,15 @@ def test_paused_agent_pill_card_and_about_chat():
     about = _out("aboutActionsHtml(a)", dead)
     assert "href=" not in about and about.count("disabled") == 2
     assert "Dana Novak (deactivated)" in _out("sharedMetaHtml(a)", dead)
+
+
+def test_reach_marks_a_failed_resolution_unavailable(monkeypatch):
+    from app.services import agent_recipient_reach as reach
+
+    def boom(*args, **kwargs):
+        raise RuntimeError("preview down")
+
+    monkeypatch.setattr(reach.preview_svc, "build_share_preview", boom)
+    monkeypatch.setattr("src.repositories.users_repo", lambda: type("U", (), {"get_info_by_ids": lambda self, ids: {}})())
+    out = reach.build_recipient_reach({"id": "a1", "owner_user_id": "u1"}, caller_id="u2", caller_is_admin=False)
+    assert out["unavailable"] is True and out["areas"] == []

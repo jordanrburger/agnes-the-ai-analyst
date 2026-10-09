@@ -20,7 +20,6 @@ def _display_name(user: dict | None) -> str:
 
 
 def _inbox_name(user: dict | None, fallback: str) -> str:
-    """Name for an Inbox row; never an email address."""
     return _one_line((user or {}).get("name") or "") or fallback
 
 
@@ -164,23 +163,6 @@ def notify_agent_shared_with_you(
     notified: set[str] | None = None,
     from_request: bool = False,
 ) -> None:
-    """Tell the active members of a NAMED group that an agent now reaches them.
-
-    Called wherever an AGENT grant for a group becomes effective. Skips
-    Everyone (a broadcast to every account is noise), the owner, the actor,
-    and anyone who could already use the agent through another grant (another
-    group, or an Everyone grant). Idempotent through the per-person
-    ``event_key``, so approving twice never notifies twice. Best-effort:
-    never raises into the caller.
-
-    One call may write several grants at once (a share PUT naming two groups).
-    ``prior_group_ids`` is then the agent's grant groups BEFORE that call, so
-    a group written in the same call does not count as "already had access";
-    ``notified`` collects who was told during the call so a member of two new
-    groups hears about it once. Left None, every existing grant counts.
-
-    ``from_request`` says the grant is the approval of the owner's own share
-    request; otherwise an admin added the group and the body names that admin."""
     try:
         from app.notifications import publish_notification
         from src.grant_scopes import audience_id, carrier_group_id
@@ -213,7 +195,7 @@ def notify_agent_shared_with_you(
             if audience_id(grant, carrier) == "everyone" and (
                 prior_group_ids is None or str(grant["group_id"]) in {str(g) for g in prior_group_ids}
             ):
-                return  # everyone could already use it: nobody gains access
+                return
             if str(grant["group_id"]) != str(group_id):
                 other_groups.add(str(grant["group_id"]))
         if prior_group_ids is not None:

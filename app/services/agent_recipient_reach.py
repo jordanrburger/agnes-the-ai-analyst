@@ -1,19 +1,3 @@
-"""What a shared agent can reach, phrased for the person using it.
-
-``GET /api/v1/agents/{id}/reach`` is the recipient-side sibling of the admin
-share preview: the preview answers "what would this group get" for an
-approver, this answers "what does this agent do with MY question" for a
-caller. It reuses the preview's resolution (owner access intersected with the
-agent's scope, sign-in modes, ``owner_only`` omission) and only projects it
-for one caller.
-
-Withholding rule (same principle as ``src/agent_tool_preflight.py``): an item
-is named only when the caller could see it themselves (their own grants, or
-admin). Anything else is counted in ``hidden_count`` and never named, so the
-page cannot be used to learn what exists on the instance. Display data only:
-nothing here changes who can run the agent.
-"""
-
 from __future__ import annotations
 
 import logging
@@ -23,7 +7,6 @@ from app.services import agent_share_preview as preview_svc
 
 logger = logging.getLogger(__name__)
 
-# preview item type -> the grant resource type that decides whether the caller sees it.
 _GRANT_TYPE = {
     "data_package": "data_package",
     "collection": "collection",
@@ -42,7 +25,6 @@ _NOUN = {
 
 
 def hidden_label(types: list[str]) -> str | None:
-    """ "1 collection you can’t see", or "N items you can’t see" when mixed."""
     if not types:
         return None
     kinds = set(types)
@@ -54,13 +36,6 @@ def hidden_label(types: list[str]) -> str | None:
 
 
 def _readable_memory_domains(caller_id: str, domain_ids: list[str]) -> frozenset[str]:
-    """Domains whose notes the caller can actually read.
-
-    A domain grant is additive: it reveals notes restricted to a group, it
-    does not hide the rest. So a domain is the caller's when they hold a
-    grant on it, or when at least one non-personal note in it is open to
-    them by audience (everyone, or one of their groups).
-    """
     from src.repositories import (
         knowledge_repo,
         memory_domains_repo,
@@ -84,7 +59,6 @@ def _readable_memory_domains(caller_id: str, domain_ids: list[str]) -> frozenset
 
 
 def _visibility(items: list[dict[str, Any]], caller_id: str, sees_all: bool):
-    """A predicate ``(item) -> bool``: may the caller see this item themselves."""
     if sees_all:
         return lambda item: True
 
@@ -96,9 +70,6 @@ def _visibility(items: list[dict[str, Any]], caller_id: str, sees_all: bool):
             continue
         try:
             if item_type == "table":
-                # What the caller can actually query: analyst access to a
-                # table runs through data packages, so a stale raw table
-                # grant must not make a table nameable.
                 from src.rbac import get_accessible_tables
 
                 tables = get_accessible_tables({"id": caller_id})
@@ -131,7 +102,6 @@ def _visibility(items: list[dict[str, Any]], caller_id: str, sees_all: bool):
 
 
 def build_recipient_reach(agent: dict[str, Any], *, caller_id: str, caller_is_admin: bool) -> dict[str, Any]:
-    """The reach projection of ``agent`` for ``caller_id``."""
     from src.repositories import users_repo
 
     agent_id = str(agent["id"])
@@ -155,6 +125,7 @@ def build_recipient_reach(agent: dict[str, Any], *, caller_id: str, caller_is_ad
         built = preview_svc.build_share_preview(agent, "", "", True, show_all=True)
     except Exception:
         logger.warning("agent reach: resolution failed for %s", agent_id, exc_info=True)
+        out["unavailable"] = True
         return out
 
     items = list(built.get("items") or [])
@@ -168,7 +139,6 @@ def build_recipient_reach(agent: dict[str, Any], *, caller_id: str, caller_is_ad
         hidden = [i["type"] for i in mine if not visible(i)]
         open_ended = area in open_areas
         if area in unresolved:
-            # Could not be worked out: say nothing about it rather than guess.
             logger.warning("agent reach: area %s unresolved for %s", area, agent_id)
             out["areas"].append(
                 {"area": area, "open_ended": open_ended, "items": [], "hidden_count": 0, "hidden_label": None}
@@ -192,8 +162,6 @@ def build_recipient_reach(agent: dict[str, Any], *, caller_id: str, caller_is_ad
         out["acts_as_owner"] = [
             {"name": i["name"]} for i in items if i["type"] == "connection" and i.get("acts_as_owner") and visible(i)
         ]
-        # Counted, never named: connections that run with the owner's login
-        # but sit outside what the caller can see.
         out["acts_as_owner_hidden"] = sum(
             1 for i in items if i["type"] == "connection" and i.get("acts_as_owner") and not visible(i)
         )

@@ -6199,15 +6199,10 @@ function _paintSharedAgentLine(host, agent) {
   return true;
 }
 
-/** Whether a shared agent is open-ended (reaches anything its owner can), by
- *  agent id, read once from `/api/v1/agents/{id}/reach`. Absent until loaded. */
-const _agentOpenEnded = new Map();
-const _agentOpenEndedPending = new Set();
-/** Agent ids whose reach endpoint listed nothing at all (narrowed, empty). */
-const _agentNothingAttached = new Set();
+const _agentReach = new Map();
+const _agentReachPending = new Set();
+let _agentReachGen = 0;
 
-/** A shared agent whose owner's account is deactivated is paused: sessions are
- *  refused, so the composer is disabled and the paused line says why. */
 function _agentPaused(agent) {
   return !!agent && agent.mine === false && _agentOwnership(agent).owner_active === false;
 }
@@ -6223,10 +6218,18 @@ function _paintPausedComposer(agent) {
   if (send) send.disabled = paused;
 }
 
-/** The one trust line under a SHARED agent's description. Whose access the
- *  answer uses is the question a reader has; it depends on whether the owner
- *  narrowed the agent, which only the reach endpoint knows. Hidden until that
- *  is known so it never states the wrong one. */
+function _summarizeReach(d) {
+  const data = d && !d.areas && d.data ? d.data : d;
+  if (!data || data.unavailable) return null;
+  const areas = (data.areas || []).filter(Boolean);
+  const dataArea = areas.find((a) => a.area === "data");
+  return {
+    dataOpen: !!(dataArea && dataArea.open_ended),
+    otherOpen: areas.some((a) => a.area !== "data" && a.open_ended),
+    nothing: !areas.some((a) => a.open_ended || (a.items || []).length || a.hidden_count || a.hidden_label),
+  };
+}
+
 function _paintTrustLine(host, agent) {
   if (!host) return;
   const shared = !!agent && agent.mine === false;
@@ -6237,35 +6240,37 @@ function _paintTrustLine(host, agent) {
     host.hidden = false;
     return;
   }
-  const known = _agentOpenEnded.has(agent.id);
-  if (!known) {
+  const reach = _agentReach.get(agent.id);
+  if ((!reach || reach.gen !== _agentReachGen) && !_agentReachPending.has(agent.id)) {
+    _agentReachPending.add(agent.id);
+    const gen = _agentReachGen;
+    fetch(`/api/v1/agents/${encodeURIComponent(agent.id)}/reach`, { credentials: "same-origin", cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
+      .then((d) => {
+        const summary = _summarizeReach(d);
+        if (summary) _agentReach.set(agent.id, { ...summary, gen });
+      })
+      .catch(() => {})
+      .finally(() => {
+        _agentReachPending.delete(agent.id);
+        const cur = _selectedAgent();
+        const got = _agentReach.get(agent.id);
+        if (cur && cur.id === agent.id && got && got.gen === gen) _paintTrustLine(host, cur);
+      });
+  }
+  if (!reach) {
     host.hidden = true;
-    if (!_agentOpenEndedPending.has(agent.id)) {
-      _agentOpenEndedPending.add(agent.id);
-      fetch(`/api/v1/agents/${encodeURIComponent(agent.id)}/reach`, { credentials: "same-origin", cache: "no-store" })
-        .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
-        .then((d) => {
-          const data = d && !d.areas && d.data ? d.data : d;
-          const areas = (data.areas || []).filter(Boolean);
-          _agentOpenEnded.set(agent.id, areas.some((a) => a.open_ended));
-          const hasAny = areas.some((a) => a.open_ended || (a.items || []).length || a.hidden_count || a.hidden_label);
-          if (hasAny) _agentNothingAttached.delete(agent.id);
-          else _agentNothingAttached.add(agent.id);
-        })
-        .catch(() => {})
-        .finally(() => {
-          _agentOpenEndedPending.delete(agent.id);
-          const cur = _selectedAgent();
-          if (cur && cur.id === agent.id && _agentOpenEnded.has(agent.id)) _paintTrustLine(host, cur);
-        });
-    }
     return;
   }
-  host.textContent = _agentOpenEnded.get(agent.id)
-    ? `Answers with everything ${owner} can reach, including data you can't open yourself.`
-    : _agentNothingAttached.has(agent.id)
-      ? `Answers with ${owner}'s access. Nothing is attached yet, so it can't read data.`
-      : `Answers with ${owner}'s access, limited to what they attached.`;
+  if (reach.dataOpen) {
+    host.textContent = `Answers with everything ${owner} can reach, including data you can't open yourself.`;
+  } else if (reach.nothing) {
+    host.textContent = `Answers with ${owner}'s access. Nothing is attached yet, so it can't read data.`;
+  } else if (reach.otherOpen) {
+    host.textContent = `Answers with ${owner}'s access. Data is limited to what they attached; its other areas are open-ended.`;
+  } else {
+    host.textContent = `Answers with ${owner}'s access, limited to what they attached.`;
+  }
   host.hidden = false;
 }
 
@@ -6479,6 +6484,7 @@ async function _refreshAgents() {
     const usable = (res.data || []).filter(
       a => a.slug && (a.status === "ready" || a.is_default)
     );
+    _agentReachGen += 1;
     _runnableAgents = usable;
     _knownAgents = (res.data || []).filter(a => a.slug);
     _agentsCache = usable.filter(a => a.mine);

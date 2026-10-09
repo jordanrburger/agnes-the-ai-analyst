@@ -667,9 +667,6 @@ def set_shares(
 
     grants_repo = resource_grants_repo()
     existing = current_share_group_ids(resource_type, resource_id)
-    # Grant groups before this call writes anything, as stored (the Everyone
-    # sentinel is the carrier group there): the recipient notice must not
-    # count a group written below as "already had access".
     prior_grant_groups = {carrier_group_id() if g == EVERYONE_TARGET_ID else g for g in existing}
     notified_users: set[str] = set()
     allowed = shareable_group_ids(actor_id, is_admin=is_admin) | set(also_manage)

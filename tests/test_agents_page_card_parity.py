@@ -91,6 +91,7 @@ def rendered() -> dict:
             extract_function(template_src, "cardOf"),
             extract_function(template_src, "mayEdit"),
             extract_function(template_src, "isRecipient"),
+            extract_function(template_src, "isPaused"),
             extract_function(template_src, "ownerLabel"),
             extract_function(template_src, "viaGroupsText"),
             extract_function(template_src, "viaEveryone"),

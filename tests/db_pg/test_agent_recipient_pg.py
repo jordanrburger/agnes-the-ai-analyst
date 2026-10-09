@@ -39,7 +39,6 @@ def _world():
     from src.repositories import use_pg
 
     if not use_pg():
-        # DuckDB has no scope column: an Everyone grant reaches the carrier group's members.
         for uid in ("dana", "tomas", "olga", "sam"):
             members().add_member(uid, carrier_group_id(), source="system_seed")
     tok = {uid: create_access_token(uid, f"{uid}@test.com") for uid in ("dana", "tomas", "olga", "sam")}
@@ -66,11 +65,6 @@ def _grant_everyone(agent_id="ag1"):
     from src.grant_scopes import EVERYONE, carrier_group_id
 
     return _grant(carrier_group_id(), agent_id, scope=EVERYONE)
-
-
-# ---------------------------------------------------------------------------
-# card.ownership
-# ---------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize("backend", BACKENDS)
@@ -123,11 +117,6 @@ def test_deactivated_owner_reads_as_inactive_without_changing_access(tmp_path, m
     assert got.json()["card"]["ownership"]["owner_active"] is False
 
 
-# ---------------------------------------------------------------------------
-# /reach
-# ---------------------------------------------------------------------------
-
-
 def _reach_world(w):
     from src.repositories import agents_repo, data_packages_repo, resource_grants_repo, table_registry_repo
 
@@ -140,9 +129,7 @@ def _reach_world(w):
     )
     for pkg in (pipeline, payroll):
         data_packages_repo().add_table(pkg, "t_a", added_by="dana")
-    # Tomas's groups see the pipeline package only.
     resource_grants_repo().create(w["sales"], "data_package", pipeline, assigned_by="admin1")
-    # Only Dana (the owner) reaches payroll, through a group Tomas is not in.
     from src.repositories import user_group_members_repo, user_groups_repo
 
     execs = user_groups_repo().create(name="Execs", created_by="admin1")
@@ -180,7 +167,6 @@ def test_reach_names_only_what_the_caller_can_see(tmp_path, monkeypatch, pg_engi
     }
     assert "Payroll" not in json.dumps(body)
 
-    # The owner and an admin see every name.
     for token in (w["tok"]["dana"], admin_token):
         full = client.get("/api/v1/agents/ag1/reach", headers=_auth(token)).json()
         names = sorted(i["name"] for i in full["areas"][0]["items"])
@@ -261,11 +247,6 @@ def test_reach_degrades_instead_of_failing(tmp_path, monkeypatch, pg_engine, bac
     assert r.json()["areas"] == []
 
 
-# ---------------------------------------------------------------------------
-# agent_shared_with_you
-# ---------------------------------------------------------------------------
-
-
 @pytest.fixture
 def sent(monkeypatch):
     calls: list[tuple[str, dict]] = []
@@ -286,7 +267,7 @@ def test_instant_share_notifies_group_members_but_not_owner_or_actor(tmp_path, m
     record_agent_share_added("ag1", w["sales"], actor_id="sam", via="admin")
 
     recipients = sorted(u for u, p in sent if p["kind"] == "agent_shared_with_you")
-    assert recipients == ["tomas"]  # dana owns it, sam is the actor
+    assert recipients == ["tomas"]
     payload = next(p for u, p in sent if p["kind"] == "agent_shared_with_you")
     assert payload == {
         "kind": "agent_shared_with_you",
@@ -324,7 +305,7 @@ def test_people_who_already_had_access_or_everyone_grants_are_not_notified(
     _client(backend, tmp_path, monkeypatch, pg_engine)
     w = _world()
     _agent("ag1")
-    _grant(w["fin"])  # Tomas already reaches it through Finance
+    _grant(w["fin"])
     _grant(w["sales"])
     notify_agent_shared_with_you("ag1", w["sales"], actor_id="admin1")
     assert sorted(u for u, _ in sent) == ["sam"]
@@ -341,9 +322,7 @@ def test_people_who_already_had_access_or_everyone_grants_are_not_notified(
 
 
 @pytest.mark.parametrize("backend", BACKENDS)
-def test_no_notice_for_a_deleted_agent_or_deactivated_owner(
-    tmp_path, monkeypatch, pg_engine, backend, sent
-):
+def test_no_notice_for_a_deleted_agent_or_deactivated_owner(tmp_path, monkeypatch, pg_engine, backend, sent):
     from app.services.agent_share_notify import notify_agent_shared_with_you
     from src.repositories import users_repo
 
@@ -409,7 +388,7 @@ def test_approving_a_share_request_notifies_once(tmp_path, monkeypatch, pg_engin
     _agent("ag1")
     r = client.put("/api/sharing/agent/ag1", json={"group_ids": [w["sales"]]}, headers=_auth(w["tok"]["dana"]))
     assert r.status_code == 202, r.text
-    assert [p for _, p in sent if p["kind"] == "agent_shared_with_you"] == []  # nothing before approval
+    assert [p for _, p in sent if p["kind"] == "agent_shared_with_you"] == []
     request_id = client.get("/api/admin/share-requests?status=pending", headers=_auth(admin_token)).json()["data"][0][
         "id"
     ]
@@ -419,7 +398,6 @@ def test_approving_a_share_request_notifies_once(tmp_path, monkeypatch, pg_engin
     assert ok.status_code == 200, ok.text
     shared = [(u, p) for u, p in sent if p["kind"] == "agent_shared_with_you"]
     assert sorted(u for u, _ in shared) == ["sam", "tomas"]
-    # The requester is the owner: the owner gets the decision notice, not this one.
     assert all(u != "dana" for u, _ in shared)
     assert {p["body"] for _, p in shared} == {"Shared with you via Sales Ops · Dana Novak"}
 
@@ -443,22 +421,17 @@ def test_one_put_sharing_with_two_groups_notifies_a_member_of_both_once(
     client, admin_token = _client(backend, tmp_path, monkeypatch, pg_engine)
     w = _world()
     _agent("ag1")
-    r = client.put(
-        "/api/sharing/agent/ag1", json={"group_ids": [w["sales"], w["fin"]]}, headers=_auth(admin_token)
-    )
+    r = client.put("/api/sharing/agent/ag1", json={"group_ids": [w["sales"], w["fin"]]}, headers=_auth(admin_token))
     assert r.status_code == 200, r.text
     shared = [(u, p) for u, p in sent if p["kind"] == "agent_shared_with_you"]
     by_user: dict[str, int] = {}
     for u, _ in shared:
         by_user[u] = by_user.get(u, 0) + 1
-    # Tomas is in both groups, Sam only in Sales Ops: one notice each.
     assert by_user == {"tomas": 1, "sam": 1}
 
 
 @pytest.mark.parametrize("backend", BACKENDS)
-def test_reach_names_a_table_through_a_package_but_not_on_a_stale_raw_grant(
-    tmp_path, monkeypatch, pg_engine, backend
-):
+def test_reach_names_a_table_through_a_package_but_not_on_a_stale_raw_grant(tmp_path, monkeypatch, pg_engine, backend):
     from src.repositories import agents_repo, data_packages_repo, resource_grants_repo, table_registry_repo
 
     client, _ = _client(backend, tmp_path, monkeypatch, pg_engine)
@@ -470,7 +443,6 @@ def test_reach_names_a_table_through_a_package_but_not_on_a_stale_raw_grant(
     )
     data_packages_repo().add_table(pkg, "t_pkg", added_by="dana")
     resource_grants_repo().create(w["sales"], "data_package", pkg, assigned_by="admin1")
-    # A raw table grant with no package behind it grants no analyst visibility.
     resource_grants_repo().create(w["sales"], "table", "t_stale", assigned_by="admin1")
     _agent("ag1")
     _grant(w["sales"])
@@ -548,7 +520,9 @@ def test_recipients_keep_the_sign_in_modes_of_connections_they_can_see(tmp_path,
         lambda uid, ids: frozenset(i for i in ids if i == "src_visible"),
     )
     detail = client.get("/api/v1/agents/ag1", headers=_auth(w["tok"]["tomas"])).json()
-    listed = next(r for r in client.get("/api/v1/agents", headers=_auth(w["tok"]["tomas"])).json()["data"] if r["id"] == "ag1")
+    listed = next(
+        r for r in client.get("/api/v1/agents", headers=_auth(w["tok"]["tomas"])).json()["data"] if r["id"] == "ag1"
+    )
     for body in (detail, listed):
         assert body["sign_in_modes"] == {"src_visible": "owner"}
         assert "src_hidden" not in json.dumps(body)
@@ -563,7 +537,7 @@ def test_my_effective_access_names_what_the_caller_can_see(tmp_path, monkeypatch
     w = _world()
     _agent("ag1")
     _grant(w["sales"])
-    _agent("ag2", name="Secret agent")  # no grant reaches Tomas
+    _agent("ag2", name="Secret agent")
     got = client.get("/api/me/effective-access", headers=_auth(w["tok"]["tomas"])).json()
     agents = [i for i in got["items"] if i["resource_type"] == "agent"]
     assert [(i["resource_id"], i["name"], i["unresolved"]) for i in agents] == [("ag1", "Pipeline digest", False)]
@@ -582,19 +556,19 @@ def test_reach_names_a_memory_domain_only_when_the_caller_can_read_something_in_
     knowledge = knowledge_repo()
 
     def domain(slug, name):
-        return domains.create(
-            name=name, slug=slug, description=None, icon=None, color=None, created_by="dana"
-        )
+        return domains.create(name=name, slug=slug, description=None, icon=None, color=None, created_by="dana")
 
-    open_d, closed_d, granted_d = domain("open", "Open notes"), domain("closed", "Board notes"), domain("grant", "Granted")
+    open_d, closed_d, granted_d = (
+        domain("open", "Open notes"),
+        domain("closed", "Board notes"),
+        domain("grant", "Granted"),
+    )
     for item_id, d in (("k_open", open_d), ("k_closed", closed_d), ("k_grant", granted_d)):
         knowledge.create(id=item_id, title=item_id, content="c", category="note", domain=None, status="approved")
         domains.add_item(d, item_id, added_by="dana")
-    # The closed domain's only note is restricted to a group Tomas is not in.
     knowledge.update("k_closed", audience="group:Execs")
     knowledge.update("k_grant", audience="group:Execs")
     resource_grants_repo().create(w["sales"], "memory_domain", granted_d, assigned_by="admin1")
-    # Dana (the owner) reaches the other two through a group Tomas is not in.
     from src.repositories import user_group_members_repo, user_groups_repo
 
     execs = user_groups_repo().create(name="Execs", created_by="admin1")
@@ -603,7 +577,9 @@ def test_reach_names_a_memory_domain_only_when_the_caller_can_read_something_in_
         resource_grants_repo().create(execs["id"], "memory_domain", d, assigned_by="admin1")
     _agent("ag1")
     _grant(w["sales"])
-    agents_repo().set_scope("ag1", [("memory_domain", open_d), ("memory_domain", closed_d), ("memory_domain", granted_d)])
+    agents_repo().set_scope(
+        "ag1", [("memory_domain", open_d), ("memory_domain", closed_d), ("memory_domain", granted_d)]
+    )
 
     body = client.get("/api/v1/agents/ag1/reach", headers=_auth(w["tok"]["tomas"])).json()
     area = next(a for a in body["areas"] if a["area"] == "memory")

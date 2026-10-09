@@ -382,17 +382,18 @@ class TestRealApiRows:
         assert secondary["Partner deal-desk"] == "Maximilian van den Berg-Oppenheimer"
 
 
-def _trust(agent, open_ended=None, own_known=True, empty=False) -> dict:
+def _trust(agent, open_ended=None, own_known=True, empty=False, other_open=False) -> dict:
     src = _src()
-    known = "" if open_ended is None else "_agentOpenEnded.set('s1', %s);" % json.dumps(open_ended)
-    if empty:
-        known += "_agentNothingAttached.add('s1');"
+    known = ""
+    if open_ended is not None:
+        reach = {"dataOpen": open_ended, "otherOpen": other_open, "nothing": empty, "gen": 0}
+        known = "_agentReach.set('s1', %s);" % json.dumps(reach)
     script = "\n".join(
         [
             _FAKE_DOM,
             "const _selectedAgent = () => null;",
             "const fetch = () => new Promise(() => {});",
-            "const _agentOpenEnded = new Map(), _agentOpenEndedPending = new Set(), _agentNothingAttached = new Set();",
+            "const _agentReach = new Map(), _agentReachPending = new Set(); let _agentReachGen = 0;",
             known,
             _slice(src, "function _agentOwnership(a) {"),
             _slice(src, "function _sharedOwnerName(a) {"),
@@ -413,6 +414,11 @@ class TestTrustLine:
     def test_narrowed_agent_with_nothing_attached_says_so(self):
         got = _trust(_shared("s1", "Pipeline digest"), open_ended=False, empty=True)
         assert got["text"] == "Answers with Dana Novak's access. Nothing is attached yet, so it can't read data."
+
+    def test_open_skills_with_selected_data_do_not_claim_all_data(self):
+        got = _trust(_shared("s1", "Pipeline digest"), open_ended=False, other_open=True)
+        assert "everything" not in got["text"]
+        assert "Data is limited to what they attached" in got["text"]
 
     def test_open_ended_agent_says_so(self):
         got = _trust(_shared("s1", "Pipeline digest"), open_ended=True)
