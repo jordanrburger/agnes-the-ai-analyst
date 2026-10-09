@@ -78,3 +78,17 @@ export const InSectionCard: Story = {
     </SectionCard>
   ),
 }
+
+export const Wrapping: Story = {
+  args: {
+    wrap: true,
+    items: [
+      {
+        id: 'a',
+        summary:
+          'Amounts are in the deal currency. Join to fx_rate on close_date before summing across regions, or totals mix currencies.',
+      },
+      { id: 'b', summary: 'Stage Closed Lost includes duplicates merged by sales ops.' },
+    ],
+  },
+}

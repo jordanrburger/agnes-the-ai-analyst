@@ -1,5 +1,9 @@
-import { useState, type ReactNode } from 'react'
+import { Badge, Tooltip, TooltipProvider } from '@keboola/design'
+import { useState, type ComponentProps, type ReactNode } from 'react'
+import { FactStrip, type StripFact } from './FactStrip'
+import { KindTile, type KindTileProps } from './KindTile'
 import { hueFor, monogram } from './LogoOrMonogram'
+import { OverflowMenu, type OverflowMenuItem } from './OverflowMenu'
 import { usePaneHost } from './PaneHost'
 
 export interface PageHeaderMedia {
@@ -17,6 +21,39 @@ export interface PageHeaderProps {
   actions?: ReactNode // the page's primary action(s), right-aligned
   media?: PageHeaderMedia
   badges?: ReactNode
+  kind?: KindTileProps['kind']
+  facts?: PageHeaderFact[]
+  status?: PageHeaderStatus
+  primaryAction?: ReactNode
+  secondaryAction?: ReactNode
+  menu?: OverflowMenuItem[]
+  menuLabel?: string
+}
+
+export interface PageHeaderStatus {
+  label: string
+  color?: ComponentProps<typeof Badge>['color']
+  hint?: ReactNode
+}
+
+export type PageHeaderFact = StripFact
+
+function StatusBadge({ label, color = 'gray-inverse', hint }: PageHeaderStatus) {
+  const badge = (
+    <Badge variant="pill" color={color}>
+      {label}
+    </Badge>
+  )
+  if (!hint) return badge
+  return (
+    <TooltipProvider>
+      <Tooltip tooltip={hint} placement="bottom">
+        <span tabIndex={0} className="page-header__status">
+          {badge}
+        </span>
+      </Tooltip>
+    </TooltipProvider>
+  )
 }
 
 function HeaderMedia({ name, src, seed, shape = 'cover' }: PageHeaderMedia) {
@@ -54,26 +91,50 @@ export function PageHeader({
   actions,
   media,
   badges,
+  kind,
+  facts,
+  status,
+  primaryAction,
+  secondaryAction,
+  menu,
+  menuLabel,
 }: PageHeaderProps) {
   const host = usePaneHost()
+  const slotted = secondaryAction || primaryAction || (menu && menu.length > 0)
+  const actionNodes =
+    actions || slotted ? (
+      <>
+        {actions}
+        {secondaryAction}
+        {primaryAction}
+        {menu && <OverflowMenu label={menuLabel ?? `More actions for ${title}`} items={menu} />}
+      </>
+    ) : null
   if (host)
-    return actions ? (
+    return actionNodes ? (
       <div
         className="page-header__actions"
         data-pane-actions
         style={{ justifyContent: 'flex-end' }}
       >
-        {actions}
+        {actionNodes}
       </div>
+    ) : null
+  const allBadges =
+    badges || status ? (
+      <>
+        {status && <StatusBadge {...status} />}
+        {badges}
+      </>
     ) : null
   const heading = <h1 className="page-header__title">{title}</h1>
   const text = (
     <>
       {eyebrow && <div className="page-header__eyebrow">{eyebrow}</div>}
-      {badges ? (
+      {allBadges ? (
         <div className="page-header__title-row">
           {heading}
-          <span className="page-header__badges">{badges}</span>
+          <span className="page-header__badges">{allBadges}</span>
         </div>
       ) : (
         heading
@@ -81,9 +142,39 @@ export function PageHeader({
       {subtitle && <p className="page-header__subtitle">{subtitle}</p>}
     </>
   )
+  if (kind && !media) {
+    return (
+      <section className="page-header page-header--plain page-header--entity">
+        {back && (
+          <a className="page-header__back" href={back.href}>
+            <span aria-hidden="true">←</span> {back.label}
+          </a>
+        )}
+        <div className="page-header__card">
+          <div className="page-header__head">
+            <KindTile kind={kind} size={40} />
+            <div className="page-header__text">
+              {eyebrow && <div className="page-header__eyebrow">{eyebrow}</div>}
+              {allBadges ? (
+                <div className="page-header__title-row">
+                  {heading}
+                  <span className="page-header__badges">{allBadges}</span>
+                </div>
+              ) : (
+                heading
+              )}
+            </div>
+            {subtitle && <p className="page-header__subtitle">{subtitle}</p>}
+            {actionNodes && <div className="page-header__actions">{actionNodes}</div>}
+          </div>
+        </div>
+        {facts && facts.length > 0 && <FactStrip facts={facts} label="At a glance" />}
+      </section>
+    )
+  }
   return (
     <section
-      className={`page-header page-header--plain${actions ? ' page-header--with-actions' : ''}`}
+      className={`page-header page-header--plain${actionNodes ? ' page-header--with-actions' : ''}`}
     >
       <div className="page-header__main">
         {back && (
@@ -99,8 +190,13 @@ export function PageHeader({
         ) : (
           text
         )}
+        {facts && facts.length > 0 && (
+          <div className="page-header__facts">
+            <FactStrip facts={facts} label="At a glance" />
+          </div>
+        )}
       </div>
-      {actions && <div className="page-header__actions">{actions}</div>}
+      {actionNodes && <div className="page-header__actions">{actionNodes}</div>}
     </section>
   )
 }
