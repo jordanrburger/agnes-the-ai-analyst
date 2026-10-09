@@ -4586,6 +4586,55 @@ def test_a_document_whose_text_cannot_be_read_is_still_reported_undeliverable(tm
     asyncio.run(_run())
 
 
+def test_an_unavailable_conversion_is_looked_at_again_once_its_retry_is_due(tmp_path, monkeypatch):
+    from app.chat import pdf_conversion, sandbox_uploads
+
+    monkeypatch.setattr(sandbox_uploads, "MAX_TURN_UPLOAD_BYTES", 64 * 1024)
+    state = {"retry_due": False, "resolved": 0}
+
+    class _Conversions:
+        def __init__(self, owner_email, chat_id):
+            pass
+
+        def retry_due(self, entry):
+            return state["retry_due"]
+
+        def resolve(self, entry):
+            state["resolved"] += 1
+            return pdf_conversion.PENDING if state["retry_due"] else pdf_conversion.BLOCKED
+
+    monkeypatch.setattr(pdf_conversion, "UploadConversions", _Conversions)
+
+    async def _run():
+        engine = FakeEngine()
+        engine.turns = [{"pre": [{"type": "finish"}]} for _ in range(3)]
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
+        session_dir, uploads = _session_dir_with_uploads(tmp_path, monkeypatch)
+        chat_id = str(uuid.uuid4())
+        sandbox_uploads.record_archive_uploads(chat_id, [])
+        (uploads / "old.rtf").write_bytes(b"x" * (128 * 1024))
+
+        handle = await provider.spawn(
+            workdir=session_dir,
+            env={"AGNES_SESSION_ID": chat_id, "AGNES_USER_EMAIL": "u@x"},
+            argv=[],
+        )
+        for question in ("first", "second", "third"):
+            if question == "third":
+                state["retry_due"] = True
+            await _send(handle, {"type": "user_msg", "text": question})
+            await _drain_until_done(handle)
+        await handle.kill()
+
+        first, second, third = (request["body"] for request in engine.chat_requests)
+        assert "old.rtf" in _text_part(first) and "Do not claim to have read it" in _text_part(first)
+        assert "old.rtf" not in _text_part(second)
+        assert "being converted to PDF" in _text_part(third)
+        assert state["resolved"] == 2
+
+    asyncio.run(_run())
+
+
 @pytest.mark.parametrize("tool_name", ["mcp__other__wallet_paid_fetch", "wallet_paid_fetch", "mcp__host__paid_fetch"])
 def test_mandate_allow_is_the_exact_host_tool_name(tool_name):
     async def _run():
@@ -5168,9 +5217,7 @@ def test_kai_compactions_are_counted_from_the_compacting_transitions():
 def test_kai_compactions_are_a_lower_bound_when_the_stream_ends_without_a_finish():
     async def _run():
         engine = FakeEngine()
-        engine.turns = [
-            {"pre": [{"type": "start"}, {"type": "text-delta", "id": "t1", "delta": _COMPACTING}]}
-        ]
+        engine.turns = [{"pre": [{"type": "start"}, {"type": "text-delta", "id": "t1", "delta": _COMPACTING}]}]
         end = _the_run_end(await _turn_frames(engine))
         assert end["compactions"] == 1
         assert end["facts"]["compactions_complete"] is False

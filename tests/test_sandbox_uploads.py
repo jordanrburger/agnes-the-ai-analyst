@@ -589,7 +589,7 @@ def test_a_stalled_extraction_does_not_stop_finished_ones_being_evicted(uploads,
     sandbox_uploads._extractions[("stalled", 0, 0)] = stalled
     release = threading.Event()
     monkeypatch.setattr(
-        sandbox_uploads._extraction_pool, "submit", lambda fn, path, key: _finished_future(path), raising=False
+        sandbox_uploads._extraction_pool, "submit", lambda fn, path: _finished_future(path), raising=False
     )
     for i in range(30):
         sandbox_uploads._extraction_future(uploads / f"doc{i}.pdf")
@@ -794,3 +794,26 @@ def test_a_zip_bomb_document_is_refused_not_extracted(uploads, monkeypatch, fres
     assert plan.unreadable == []
     note = refused_note(["bomb.docx"])
     assert "password" not in note and "text layer" not in note
+
+
+def test_a_capped_extraction_stays_flagged_when_its_cache_entry_is_evicted_meanwhile(
+    uploads, monkeypatch, fresh_extractions
+):
+    from app.chat import sandbox_uploads
+    from app.chat.sandbox_uploads import sidecar_note, text_sidecars
+
+    monkeypatch.setattr(sandbox_uploads, "_child_extract", lambda path: b"x" * (MAX_TURN_UPLOAD_BYTES + 1))
+    real_document_text = sandbox_uploads._document_text
+
+    def document_text_then_evict(path):
+        text = real_document_text(path)
+        sandbox_uploads._extractions.clear()
+        return text
+
+    monkeypatch.setattr(sandbox_uploads, "_document_text", document_text_then_evict)
+    entry = _entry(uploads, "cim.pdf", 5000)
+
+    (sidecar,) = text_sidecars([entry], _room(2 * MAX_TURN_UPLOAD_BYTES)).sidecars
+
+    assert sidecar.truncated is True
+    assert "cut at the size limit" in sidecar_note([sidecar])

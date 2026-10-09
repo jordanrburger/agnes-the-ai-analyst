@@ -262,6 +262,30 @@ _FIRST_SENTENCE = re.compile(
 )
 
 
+_UPLOAD_REFERENCE = re.compile(r"(?<![\w/])uploads/([A-Za-z0-9][A-Za-z0-9._\-]{0,199})")
+_WORD_CHARACTER = re.compile(r"\w")
+_COMPOSED_ATTACHMENT_LINE = re.compile(
+    r"\[Attached (?:image|file): (uploads/[^\]\n]{1,200}?) — "
+    r"(?:open it with the Read tool|read it from your working directory) before answering\.\]"
+)
+
+
+def attachment_only_title(user_message: str) -> Optional[str]:
+    user_message = _COMPOSED_ATTACHMENT_LINE.sub(r"\1", user_message or "")
+    references = _UPLOAD_REFERENCE.findall(user_message)
+    if not references:
+        return None
+    if _WORD_CHARACTER.search(_UPLOAD_REFERENCE.sub("", user_message)):
+        return None
+    names = list(dict.fromkeys(references))
+    title = ", ".join(names[:3])
+    if len(names) > 3:
+        title += f" +{len(names) - 3}"
+    if len(title) > _TITLE_MAX_CHARS:
+        title = title[: _TITLE_MAX_CHARS - 1].rstrip() + "…"
+    return title
+
+
 def fallback_title(user_message: str) -> Optional[str]:
     """Deterministic title cut from the user's own first message.
 

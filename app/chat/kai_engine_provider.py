@@ -118,7 +118,7 @@ import httpx
 # what a turn may carry, what the tarball carries, what fits neither — and
 # `workdir` owns where a caller's uploads live, so the writer, the docker
 # provider's symlink and this provider cannot drift onto three directories.
-from app.chat import runner, sandbox_uploads
+from app.chat import pdf_conversion, runner, sandbox_uploads
 
 # The shared queue+EOF StreamReader shim and the str→bytes write coercion —
 # the same cross-provider imports docker_provider.py already makes, so all
@@ -1418,6 +1418,10 @@ class KaiEngineHandle:
             )
         unreported: list = []
         if archived is not None:
+            conversions = pdf_conversion.UploadConversions(self._user_email, self._chat_id)
+            for entry in too_big:
+                if entry.name in self._reported_undeliverable and conversions.retry_due(entry):
+                    del self._reported_undeliverable[entry.name]
             unreported = [e for e in too_big if self._reported_undeliverable.get(e.name) != e.stamp]
             if unreported:
                 logger.warning(
@@ -1427,7 +1431,12 @@ class KaiEngineHandle:
                     ", ".join(e.name for e in unreported),
                 )
                 remaining = sandbox_uploads.turn_upload_budget(text) - sum(e.size for e in ship)
-                plan = sandbox_uploads.text_sidecars(unreported, remaining, visible_names)
+                plan = sandbox_uploads.text_sidecars(
+                    unreported,
+                    remaining,
+                    visible_names,
+                    conversions,
+                )
                 notes = []
                 if plan.sidecars:
                     parts.extend(sandbox_uploads.sidecar_part(s) for s in plan.sidecars)
@@ -1438,6 +1447,8 @@ class KaiEngineHandle:
                     notes.append(sandbox_uploads.unreadable_note([e.name for e in plan.unreadable]))
                 if plan.refused:
                     notes.append(sandbox_uploads.refused_note([e.name for e in plan.refused]))
+                if plan.converting:
+                    notes.append(sandbox_uploads.converting_note([e.name for e in plan.converting]))
                 if plan.deferred:
                     notes.append(sandbox_uploads.deferred_note([e.name for e in plan.deferred]))
                 if notes:
