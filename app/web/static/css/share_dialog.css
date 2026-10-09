@@ -144,7 +144,7 @@
 .share-dialog__empty span { font-size: 13px; line-height: 1.45; color: var(--ds-text-secondary); max-width: 380px; }
 
 .share-dialog__note {
-  margin: 14px 0 4px; padding: 12px 14px; border-radius: 10px; background: var(--ds-surface-sunken);
+  margin: 0 0 16px; padding: 12px 14px; border-radius: 10px; background: var(--ds-surface-sunken);
   font-size: 13px; line-height: 1.45; color: var(--ds-text-secondary);
 }
 .share-dialog__note[hidden] { display: none; }
@@ -162,7 +162,7 @@
   display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 14px 24px 20px;
 }
 .share-dialog__foot [data-share-close] { margin-left: auto; }
-.share-dialog__summary { flex: 1 1 200px; min-width: 0; font-size: 13px; line-height: 18px; color: var(--ds-text-secondary); }
+.share-dialog__summary { flex: 1 1 200px; min-width: 0; font-size: 12px; line-height: 18px; color: var(--ds-text-secondary); }
 
 @media (max-width: 520px) {
   .share-dialog__acts { grid-column: 2 / -1; grid-row: 2; }

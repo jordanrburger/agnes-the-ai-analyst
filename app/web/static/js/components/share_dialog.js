@@ -79,6 +79,7 @@
       '  </div>' +
       '  <div class="share-dialog__loading">Loading groups…</div>' +
       '  <div class="share-dialog__body" hidden>' +
+      '    <div class="share-dialog__note" hidden></div>' +
       '    <div class="share-dialog__add">' +
       '      <label class="share-dialog__label" for="share-dialog-search">Add a group</label>' +
       '      <div class="share-dialog__search">' + SEARCH_SVG +
@@ -93,7 +94,6 @@
       '      <span class="share-dialog__count"></span>' +
       '    </div>' +
       '    <ul class="share-dialog__rows"></ul>' +
-      '    <div class="share-dialog__note" hidden></div>' +
       '  </div>' +
       '  <div class="share-dialog__err" role="alert" hidden></div>' +
       '  <div class="share-dialog__foot">' +
@@ -731,9 +731,8 @@
 
   function agentNoteLines(opts) {
     var lines = [];
-    lines.push("People in these groups can chat with this agent and read how it's set up. They can't change it.");
-    lines.push('It answers with your data access, limited to what you attached.'
-      + (opts.approvalRequired ? ' Approval also covers changes you make to this agent later.' : ''));
+    lines.push("Members can chat with it and see how it's set up, but not change it. It answers with your access, limited to what you attached."
+      + (opts.approvalRequired ? ' Approval also covers later changes.' : ''));
     if (opts.draft) lines.push({ warn: true, text: 'This agent is still a draft. People you share it with will see it as a draft.' });
     return lines;
   }

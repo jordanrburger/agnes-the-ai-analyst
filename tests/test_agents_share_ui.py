@@ -436,9 +436,8 @@ def test_dialog_does_not_clear_declines_on_open():
 def test_dialog_agent_copy():
     for line in (
         "Added by an admin · only an admin can remove it",
-        "People in these groups can chat with this agent and read how it's set up. They can't change it.",
-        "It answers with your data access, limited to what you attached.",
-        " Approval also covers changes you make to this agent later.",
+        "Members can chat with it and see how it's set up, but not change it. It answers with your access, limited to what you attached.",
+        " Approval also covers later changes.",
         "This agent is still a draft. People you share it with will see it as a draft.",
         "You can share with groups you're in. Need another team? Ask an admin.",
         "Will be withdrawn",

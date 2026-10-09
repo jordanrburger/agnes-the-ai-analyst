@@ -298,6 +298,23 @@ export function ShareDialog({ api, request, onClose, onSaved, onDeclinesSeen }: 
               </p>
             ) : (
               <div className="tw:flex tw:flex-col">
+                {lines.length > 0 && (
+                  <div
+                    className="tw:flex tw:flex-col tw:gap-1.5 tw:rounded-lg tw:py-3 tw:text-sm"
+                    style={{
+                      background: C.sunken,
+                      color: C.textSecondary,
+                      marginBottom: 16,
+                      paddingInline: 14,
+                    }}
+                  >
+                    {lines.map((l) => (
+                      <span key={l.text} style={l.warn ? { color: C.warnInk } : undefined}>
+                        {l.text}
+                      </span>
+                    ))}
+                  </div>
+                )}
                 <label
                   htmlFor="share-dialog-search"
                   className="tw:mb-1.5 tw:block tw:text-xs tw:font-semibold"
@@ -395,24 +412,6 @@ export function ShareDialog({ api, request, onClose, onSaved, onDeclinesSeen }: 
                     />
                   ))}
                 </ul>
-
-                {lines.length > 0 && (
-                  <div
-                    className="tw:flex tw:flex-col tw:gap-1.5 tw:rounded-lg tw:py-3 tw:text-sm"
-                    style={{
-                      background: C.sunken,
-                      color: C.textSecondary,
-                      marginTop: 14,
-                      paddingInline: 14,
-                    }}
-                  >
-                    {lines.map((l) => (
-                      <span key={l.text} style={l.warn ? { color: C.warnInk } : undefined}>
-                        {l.text}
-                      </span>
-                    ))}
-                  </div>
-                )}
               </div>
             )}
             {error && (
@@ -431,7 +430,7 @@ export function ShareDialog({ api, request, onClose, onSaved, onDeclinesSeen }: 
           <Modal.Footer className="tw:flex-wrap">
             <span
               aria-live="polite"
-              className="tw:mr-auto tw:min-w-0 tw:text-sm"
+              className="tw:mr-auto tw:min-w-0 tw:text-xs"
               style={{ color: C.textSecondary, flex: '1 1 200px' }}
             >
               {summary?.text ?? ''}

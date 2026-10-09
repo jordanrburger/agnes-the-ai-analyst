@@ -364,16 +364,13 @@ export function addGroup(m: Model, id: string): Model {
 
 export function noteLines(opts: OpenRequest): { text: string; warn?: boolean }[] {
   if (opts.resourceType !== 'agent') return opts.note ? [{ text: opts.note }] : []
+  // One short paragraph, read before choosing groups: what members get and
+  // whose access the agent answers with.
   const lines: { text: string; warn?: boolean }[] = [
     {
-      text: "People in these groups can chat with this agent and read how it's set up. They can't change it.",
-    },
-    {
       text:
-        'It answers with your data access, limited to what you attached.' +
-        (opts.approvalRequired
-          ? ' Approval also covers changes you make to this agent later.'
-          : ''),
+        "Members can chat with it and see how it's set up, but not change it. It answers with your access, limited to what you attached." +
+        (opts.approvalRequired ? ' Approval also covers later changes.' : ''),
     },
   ]
   if (opts.draft)
