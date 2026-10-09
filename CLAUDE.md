@@ -79,16 +79,14 @@ Full step-by-step (local dev, Docker, TLS) lives in [`docs/QUICKSTART.md`](docs/
 └── tests/                  # Test suite
 ```
 
-**Finding code: the C4 code map.** [`docs/c4/`](docs/c4/) is a C4 model in
-which every source file under `src/`, `app/`, `cli/`, `connectors/`,
-`services/` and `web/` belongs to exactly one element.
-[`docs/c4/CODEMAP.md`](docs/c4/CODEMAP.md) lists every container and component
-with its code and relationships, and `python3 scripts/c4.py where <path>` names
-the component that owns a file, what it must keep true and what depends on it —
-start there before reading code. A change that adds a file no glob owns, a
-component, a relationship, a process, a datastore or an outside system updates
-the model in the same PR and runs `python3 scripts/c4.py generate`; CI fails a
-file without an owner. Rules: [`docs/c4/README.md`](docs/c4/README.md).
+**Architecture map: the C4 model.** [`docs/c4/`](docs/c4/) is a C4 model of
+Agnes: containers, their components and the relationships between them.
+[`docs/c4/MODEL.md`](docs/c4/MODEL.md) lists every container and component with
+what it does, what it uses and what uses it, and `python3 scripts/c4.py show
+<id>` prints one element — read it before changing a component. A change that
+adds a component, a relationship, a process, a datastore or an outside system
+updates the model in the same PR and runs `python3 scripts/c4.py generate`.
+Rules: [`docs/c4/README.md`](docs/c4/README.md).
 
 **Where instances run.** This repo builds the image and the reusable
 Terraform module; it does not deploy anything. The Keboola-operated instances

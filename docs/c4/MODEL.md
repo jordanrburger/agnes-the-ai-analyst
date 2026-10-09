@@ -1,7 +1,8 @@
-# Agnes code map
+# Agnes model
 
 Generated from the C4 model in this folder by `python3 scripts/c4.py generate` — do not edit by hand.
-Find the element that owns a file with `python3 scripts/c4.py where <path>`, and what a
+Every person, software system, container and component with what it does and its
+relationships. Describe one element with `python3 scripts/c4.py show <id>`, and see what a
 change does to the model with `python3 scripts/c4.py diff`. The model, its rules and the
 commands are described in [README.md](README.md).
 
@@ -65,7 +66,6 @@ Source-available, self-hosted AI harness: governed data access, agent profiles w
 
 TLS termination, security headers and the reverse proxy; the only listener the network reaches. In a role split it routes /api/chat/*, /api/notifications/ws and /api/slack/* to the gateway and everything else to the api; forward_auth to /check-access guards parquet downloads.
 
-- Code: `Caddyfile` `deploy/caddy/**`
 - Uses:
   - → `api` role: api — REST, web, MCP, artifacts host and /apps/<slug> [HTTP]
   - → `gateway` role: gateway — /api/chat/*, /api/notifications/ws, /api/slack/* [HTTP]
@@ -101,7 +101,6 @@ React app running in the browser for every path web/spa-routes.json marks spa: t
 
 Browser entry that reads the bootstrap JSON from the server-rendered shell, builds the file-route tree and one openapi-fetch client typed from the OpenAPI snapshot. web/spa-routes.json is the single source of truth for which paths are React, and the bootstrap JSON is the only server-to-client channel.
 
-- Code: `web/src/main.tsx` `web/src/bootstrap.ts` `web/src/router.ts` `web/src/routePattern.ts` `web/src/routeTree.gen.ts` `web/src/routes/__root.tsx` `web/src/api/**` `web/src/components/**` `web/src/styles.css` `web/src/theme/**` `web/src/build-plugins/**` `web/spa-routes.json` `web/mirrors.json` `web/vite.config.ts` `web/package.json` `web/pnpm-lock.yaml` `web/pnpm-workspace.yaml` `web/tsconfig.json` `web/eslint.config.js` `web/.prettierrc` `web/.prettierignore` `web/.gitignore`
 - Uses:
   - → `apiWeb` Web pages — Bootstrap JSON (user, CSRF token, routes) and the hashed bundle [HTML + JSON]
   - → `caddy` Caddy — Same-origin JSON REST with the session cookie and X-CSRF-Token [HTTPS]
@@ -112,7 +111,6 @@ Browser entry that reads the bootstrap JSON from the server-rendered shell, buil
 
 Shared page building blocks (index, detail and form pages, dialogs, facet filters, state views, section tabs). Pages compose these instead of bespoke layouts, and styling uses --ds-* tokens only.
 
-- Code: `web/src/patterns/**`
 - Used by:
   - ← `spaWallet` Wallet pages — Page patterns [in-process]
   - ← `spaAdminData` Admin pages for data, sources, agents and tokens — Page patterns [in-process]
@@ -129,7 +127,6 @@ Shared page building blocks (index, detail and form pages, dialogs, facet filter
 
 The /wallet route family (overview, purchases, allowances, mandates, merchants, notices, access, reconciliation, settings) with typed clients for the /api/v1/wallet and /api/v1/wallet/finance endpoints its pages use, and the wallet UI kit.
 
-- Code: `web/src/features/wallet/api/**` `web/src/features/wallet/shell/**` `web/src/features/wallet/ui/**` `web/src/features/wallet/testing/**` `web/src/features/wallet/assist/**` `web/src/features/wallet/format.ts` `web/src/features/wallet/access/**` `web/src/features/wallet/allowances/**` `web/src/features/wallet/detail/**` `web/src/features/wallet/mandates/**` `web/src/features/wallet/merchants/**` `web/src/features/wallet/notices/**` `web/src/features/wallet/overview/**` `web/src/features/wallet/purchase-detail/**` `web/src/features/wallet/purchases/**` `web/src/features/wallet/reconciliation/**` `web/src/features/wallet/settings/**` `web/src/routes/wallet/**`
 - Uses:
   - → `apiWalletApi` Agent wallet API — /api/v1/wallet and /api/v1/wallet/finance [HTTPS]
   - → `spaPatterns` Page patterns — Page patterns [in-process]
@@ -140,7 +137,6 @@ The /wallet route family (overview, purchases, allowances, mandates, merchants, 
 
 React pages for sync, data packages, datasource credentials, semantic sources, MCP sources and tool grants, database state, agents, live chat sessions and tokens. Admin gating is server-side; the page only renders.
 
-- Code: `web/src/features/admin-*/**` `web/src/features/data-package*/**` `web/src/features/datasource-credentials/**` `web/src/features/semantic-sources/**` `web/src/features/sync/**` `web/src/features/mcp-sources/**` `web/src/features/mcp-tool-grants/**` `web/src/features/tokens/**` `web/src/routes/admin/agents.tsx` `web/src/routes/admin/chat.tsx` `web/src/routes/admin/database.tsx` `web/src/routes/admin/data-packages/**` `web/src/routes/admin/datasource-credentials.tsx` `web/src/routes/admin/semantic-sources.tsx` `web/src/routes/admin/sync.tsx` `web/src/routes/admin/mcp-sources.tsx` `web/src/routes/admin/mcp-tools/**` `web/src/routes/admin/tokens.tsx`
 - Uses:
   - → `apiInstanceAdmin` Instance admin and operations — Registry, database state and jobs [HTTPS]
   - → `apiManifest` Distribution and sync API — Sync status and trigger [HTTPS]
@@ -159,7 +155,6 @@ React pages for sync, data packages, datasource credentials, semantic sources, M
 
 React pages for store moderation, submissions and lint, studio domains and authoring suggestions, marketplaces, contributed skills and knowledge digests.
 
-- Code: `web/src/features/store-lint/**` `web/src/features/store-moderation/**` `web/src/features/store-submission*/**` `web/src/features/studio*/**` `web/src/features/marketplaces/**` `web/src/features/contribute-skill/**` `web/src/features/knowledge-digests/**` `web/src/routes/admin/store/**` `web/src/routes/admin/studio/**` `web/src/routes/admin/marketplaces.tsx` `web/src/routes/admin/contribute-skill.tsx` `web/src/routes/admin/knowledge-digests.tsx`
 - Uses:
   - → `apiMarketplaceApi` Marketplace and Store API — Store moderation, marketplaces and contributed skills [HTTPS]
   - → `apiKnowledgeApi` Corporate memory and knowledge API — Studio domains, authoring suggestions and digests [HTTPS]
@@ -172,7 +167,6 @@ React pages for store moderation, submissions and lint, studio domains and autho
 
 Catalog table, package and recipe detail, semantic-layer objects, MCP connection detail and personal connections, MCP connect, advanced setup, in-app documentation, marketplace guides and the hosted data-apps index.
 
-- Code: `web/src/features/catalog-*/**` `web/src/features/semantic-object-detail/**` `web/src/features/connection-detail/**` `web/src/features/my-connections/**` `web/src/features/mcp-connect/**` `web/src/features/setup-advanced/**` `web/src/features/documentation/**` `web/src/features/marketplace-guide/**` `web/src/features/store-examples/**` `web/src/features/data-app*/**` `web/src/routes/catalog/**` `web/src/routes/semantic-layer/**` `web/src/routes/connections/**` `web/src/routes/me/connections.tsx` `web/src/routes/mcp-connect.tsx` `web/src/routes/setup-advanced.tsx` `web/src/routes/documentation/**` `web/src/routes/marketplace/**` `web/src/routes/store/**` `web/src/routes/apps/**`
 - Uses:
   - → `apiCatalog` Catalog and table metadata API — Catalog tables and samples [HTTPS]
   - → `apiStackApi` Stack and library API — Data packages, subscriptions and recipes [HTTPS]
@@ -190,7 +184,6 @@ Catalog table, package and recipe detail, semantic-layer objects, MCP connection
 
 Artifacts list, filters, preview and access requests, design- and content-system pages, and the deck-preview island the Jinja chat page mounts. An island entry must also be a Vite rollup input.
 
-- Code: `web/src/features/artifact*/**` `web/src/islands/**` `web/src/routes/artifacts*.tsx` `web/src/routes/artifacts/**`
 - Uses:
   - → `apiArtifacts` Artifacts API — Artifacts, design systems and content systems [HTTPS]
   - → `gwChatApi` Chat API — Deck island reads a session's deck file [HTTPS]
@@ -203,7 +196,6 @@ Artifacts list, filters, preview and access requests, design- and content-system
 
 The caller's agent memories and memory mining, issue reports (reused by /admin/issues), the notification inbox and agent schedules and runs.
 
-- Code: `web/src/features/user-memory/**` `web/src/features/memory-mining/**` `web/src/features/notifications/**` `web/src/features/issues/**` `web/src/features/agent-schedules/**` `web/src/routes/me/issues.tsx` `web/src/routes/me/memories.tsx` `web/src/routes/me/memory-mining.tsx` `web/src/routes/notifications.tsx` `web/src/routes/agents/**` `web/src/routes/admin/issues.tsx`
 - Uses:
   - → `apiAgentsApi` Agent profiles API — Agent memories and schedules [HTTPS]
   - → `apiKnowledgeApi` Corporate memory and knowledge API — Memory mining [HTTPS]
@@ -241,9 +233,8 @@ REST routers, server-rendered pages and the MCP servers. Every router is mounted
 
 *Component · Python, FastAPI*
 
-create_app() and the lifespan build the one FastAPI application every role runs. Every router and middleware is mounted whatever AGNES_ROLE says; the role only gates background work (the worker loop, ChatManager, rebuild on boot). startup_guards refuses a multi-process topology without Postgres, Redis and explicit shared secrets. Also owns the package initializers of src, app/api, connectors and services.
+create_app() and the lifespan build the one FastAPI application every role runs. Every router and middleware is mounted whatever AGNES_ROLE says; the role only gates background work (the worker loop, ChatManager, rebuild on boot). startup_guards refuses a multi-process topology without Postgres, Redis and explicit shared secrets.
 
-- Code: `app/__init__.py` `app/main.py` `app/roles.py` `app/startup_guards.py` `app/process_restart_watch.py` `app/plugins.py` `app/version.py` `app/legacy_cli.py` `app/serialization.py` `app/file_response.py` `app/utils.py` `app/cursor.py` `src/process_restart.py` `src/__init__.py` `app/api/__init__.py` `connectors/__init__.py` `services/__init__.py`
 - Uses:
   - → `apiMiddleware` HTTP middleware — Registers the middleware stack [in-process]
   - → `apiWeb` Web pages — Mounts static files, the SPA shell and every REST router [in-process]
@@ -266,7 +257,6 @@ create_app() and the lifespan build the one FastAPI application every role runs.
 
 instance.yaml (the static file plus the admin-writable overlay, re-read when its fingerprint changes), the switch registry, branding and the Fernet system_secrets vault. A new setting or secret is read from here on every call, never from a new environment variable. config/ ships the loader, the annotated example, the workspace prompt templates and the UI-vocabulary schema.
 
-- Code: `app/instance_config.py` `app/switches.py` `app/config_env_refs.py` `app/branding.py` `app/brand_assets/*.json` `app/support_config.py` `app/connections_seed.py` `app/connection_identity.py` `app/secrets.py` `app/secrets_vault.py` `app/datasource_secrets.py` `config/__init__.py` `config/loader.py` `config/instance.yaml.example` `config/.env.template` `config/claude_md_template.txt` `config/agnes_workspace_template.txt` `config/schemas/**` `config/leak-matrix.example.yaml`
 - Uses:
   - → `stateDisk` Instance data disk — Reads instance.yaml and its overlay; writes the .env overlay [File]
   - → `appState` App state — Fernet-encrypted system_secrets rows; first-boot seed of source_connections [SQL]
@@ -295,7 +285,6 @@ instance.yaml (the static file plus the admin-writable overlay, re-read when its
 
 The middleware wrapping every route on every role: request id, audit timing and fallback, security headers, the Origin and Sec-Fetch-Site CSRF gate, view-as read-only refusal, admin-gate-closed tokens, the artifacts body cap, gzip, and the data-app subdomain rewrite to /apps/<slug>. Streaming paths stay outside response buffering.
 
-- Code: `app/middleware/*.py` `app/data_apps_subdomain.py`
 - Uses:
   - → `apiAccess` Access gates — Refuses every non-read under view-as [in-process]
   - → `apiPatResolver` Caller resolution — Verifies the admin-gate-closed claim [in-process]
@@ -312,7 +301,6 @@ The middleware wrapping every route on every role: request id, audit timing and 
 
 The /metrics Prometheus exposition (HTTP, job queue, coordination and readiness collectors labelled by role and replica), JSON logging with request-to-job correlation, and the dev-only query panels. A collector never raises into a scrape.
 
-- Code: `app/observability/*.py` `app/logging_config.py` `app/job_correlation.py` `app/debug/**`
 - Uses:
   - → `apiLlmObservability` LLM observability and cost — OTLP export setup per entry point [in-process]
   - → `appState` App state — Queued-job gauge [SQL]
@@ -327,7 +315,6 @@ The /metrics Prometheus exposition (HTTP, job queue, coordination and readiness 
 
 Allowlists for every credential-bearing egress (DuckDB extensions, token names, ATTACH hosts through is_attach_host_allowed, LLM base URLs, git hosts, config references), the DNS-pinned SSRF-safe HTTP client, URL and href policies, and secret redaction. A new outbound destination is added here, never bypassed.
 
-- Code: `src/net/**` `src/url_safety.py` `src/redaction.py` `src/secret_masking.py` `src/orchestrator_security.py`
 - Uses:
   - → `apiConfig` Runtime configuration, switches and secrets — Falls back to the datasource-credentials vault for a remote-attach token [in-process]
 - Used by:
@@ -350,7 +337,6 @@ Allowlists for every credential-bearing egress (DuckDB extensions, token names, 
 
 log_safe (a never-raising audit write), the closed action CATALOG every audit string must appear in, the declared audit posture of every mutating, read and WebSocket route, request-scoped audit context and retention pruning. New audit writes go through log_safe.
 
-- Code: `src/audit_*.py`
 - Uses:
   - → `apiRepositories` App-state repositories — audit_log rows [in-process]
   - → `apiSessionTelemetry` Session telemetry and search — Retention purges session transcripts [in-process]
@@ -367,7 +353,6 @@ log_safe (a never-raising audit write), the closed action CATALOG every audit st
 
 Google OIDC, Microsoft Entra (single tenant enforced), runtime SSO presets (Entra, Okta, generic OIDC), email magic link, password, Keboola OAuth with multi-project provisioning, the MCP OAuth 2.1 authorization server and outbound connect state. One provisioning path and one login audit row for every provider, behind per-IP rate limits keyed on the trusted client IP.
 
-- Code: `app/auth/__init__.py` `app/auth/providers/*.py` `app/auth/router.py` `app/auth/_common.py` `app/auth/email_templates.py` `app/auth/login_audit.py` `app/auth/provisioning.py` `app/auth/provider_registry.py` `app/auth/sso_presets.py` `app/auth/public_url.py` `app/auth/rate_limit.py` `app/auth/client_ip.py` `app/auth/keboola_provisioning.py` `app/keboola_identity.py` `app/auth/oauth_connect_state.py` `app/auth/source_connect_state.py` `app/auth/mcp_oauth.py`
 - Uses:
   - → `googleWorkspace` Google Workspace — OIDC sign-in; per-user data OAuth [OIDC]
   - → `entra` Microsoft Entra ID — Single-tenant OIDC [OIDC]
@@ -390,7 +375,6 @@ Google OIDC, Microsoft Entra (single tenant enforced), runtime SSO presets (Entr
 
 Mirrors identity-provider groups into user_group_members one source at a time: Google through the Admin SDK Directory with keyless domain-wide delegation, at sign-in and on a per-request staleness check at most every 15 minutes per user; Okta through its Management API on that staleness check; Entra through Graph transitiveMemberOf, only in the built-in Microsoft sign-in callback and only when auth.microsoft.group_sync_enabled is set. A source error never clears memberships, and a source never touches groups it did not create.
 
-- Code: `app/auth/group_sync.py` `app/auth/microsoft_group_sync.py` `app/auth/group_resync.py` `app/auth/group_sources/*.py`
 - Uses:
   - → `googleWorkspace` Google Workspace — Directory groups.list [HTTPS]
   - → `entra` Microsoft Entra ID — transitiveMemberOf [Microsoft Graph]
@@ -407,7 +391,6 @@ Mirrors identity-provider groups into user_group_members one source at a time: G
 
 Turns the caller's credential into an identity: cookie or bearer JWT or PAT by hash lookup, expiry and revocation with a first-use-from-new-IP audit, plus the scheduler secret and X-StorageApi-Token. The result is a user or a restricted SessionPrincipal, AgentPrincipal or DataAppViewerPrincipal, whose authority is rebuilt live on every request and never takes the Admin short-circuit.
 
-- Code: `app/auth/dependencies.py` `app/auth/pat_resolver.py` `app/auth/jwt.py` `app/auth/token_hash.py` `app/auth/session_principal.py` `app/auth/session_binding.py` `app/auth/data_app_viewer.py` `app/auth/keboola_header.py` `app/auth/scheduler_token.py` `app/auth/system_users.py`
 - Uses:
   - → `apiAgentAuthority` Agent authority and runs — Builds the AgentPrincipal intersection per request [in-process]
   - → `apiGrants` Grant resolution — Owner and viewer intersection for data-app viewers [in-process]
@@ -430,7 +413,6 @@ Turns the caller's credential into an identity: cookie or bearer JWT or PAT by h
 
 require_admin, require_resource_access and can_access over user_groups and resource_grants with the ResourceType registry, plus admin elevation pause, read-only view-as, the human-witnessed and deny-principal guards and the auth_context classifier every page model takes. Admin short-circuits only for unrestricted humans; chat visibility needs an explicit grant.
 
-- Code: `app/auth/access.py` `app/auth/admin_gate.py` `app/auth/elevation.py` `app/auth/view_as.py` `app/auth/human_witnessed.py` `app/auth_context.py` `app/resource_types.py` `app/chat/session_principal_guard.py`
 - Uses:
   - → `apiPatResolver` Caller resolution — Resolves the caller [in-process]
   - → `apiGroupSync` Identity-provider group sync — Self-heals a denial with a group resync [in-process]
@@ -453,7 +435,6 @@ require_admin, require_resource_access and can_access over user_groups and resou
 
 Table-grain checks (can_access_table, get_accessible_tables): restricted principals go through can_access_session; an Admin with an all-surface credential sees every table; everyone else sees only tables in a data package in their stack, plus their collections and owned data apps, and a PAT surface other than all fails closed to stack. Also the closed sets of grant scopes and sources, co-session grant intersection without the Admin short-circuit, SharePoint audience classes, and the service-account and identity naming rules.
 
-- Code: `src/rbac.py` `src/grant_*.py` `src/audience_classes.py` `src/service_accounts.py` `src/user_identity.py` `src/entra_identity.py`
 - Uses:
   - → `apiAccess` Access gates — Admin, principal-session, collection and data-app-owner checks [in-process]
   - → `apiLibraryModels` Library read models — Stack-gates every non-admin table check through the caller's data packages [in-process]
@@ -473,7 +454,6 @@ Table-grain checks (can_access_table, get_accessible_tables): restricted princip
 
 Groups, members and resource grants admin, /api/users, personal access tokens, service accounts, external SSO configuration, the Okta group source and the share-request queue. Membership rows carry a source so sign-in group sync cannot clobber admin-added members; SSO and Okta secrets are write-only.
 
-- Code: `app/api/access.py` `app/api/users.py` `app/api/tokens.py` `app/api/admin_service_accounts.py` `app/api/admin_sso.py` `app/api/admin_group_sources.py` `app/api/share_requests_admin.py` `app/api/_display_name.py`
 - Uses:
   - → `apiAccess` Access gates — Admin and resource gates [in-process]
   - → `apiConfig` Runtime configuration, switches and secrets — SSO client secret and Okta key [in-process]
@@ -497,7 +477,6 @@ Groups, members and resource grants admin, /api/users, personal access tokens, s
 
 The _REGISTRY plus one *_repo() function per repository, resolving on every call the DuckDB or Postgres class for the active backend. A Postgres-only key on DuckDB raises RequiresPostgresBackend, answered as a typed 501. Callers reach repositories through these functions; the remaining direct instantiations are frozen by tests/test_backend_split_guard.py, and no new one may be added.
 
-- Code: `src/repositories/__init__.py` `src/repository_errors.py` `src/db_state_machine.py` `src/db_transient.py`
 - Uses:
   - → `apiRepositories` App-state repositories — Constructs the class registered for the active backend [in-process]
   - → `apiAppStateSchema` App-state schema models — Postgres repositories get the SQLAlchemy engine [in-process]
@@ -509,7 +488,6 @@ The _REGISTRY plus one *_repo() function per repository, resolving on every call
 
 Every app-state repository, one module per table family: identity and grants, the data catalog and connections, the semantic layer, knowledge and memory, marketplace and store, MCP sources, artifacts, audit and usage, jobs and notifications, chat and agents, collections and the fact graph. New ones are Postgres-only (<name>_pg.py); a method change on a frozen DuckDB and Postgres pair changes both files.
 
-- Code: `src/repositories/**`
 - Uses:
   - → `appState` App state — Reads and writes app-state rows [SQL]
   - → `apiConfig` Runtime configuration, switches and secrets — Encrypts vault, SSO, source-credential and OAuth-token columns [in-process]
@@ -526,7 +504,6 @@ Every app-state repository, one module per table family: identity and grants, th
 
 The pooled SQLAlchemy engine with statement timeouts, the Alembic head check and startup upgrade, cross-process advisory leases (rebuild, seed, knowledge, export) and one model module per table cluster on Base.metadata. A new app-state table is a model here plus an Alembic revision, never a src/db.py ladder step.
 
-- Code: `src/db_pg.py` `src/models/**`
 - Uses:
   - → `appState` App state — Pooled connections, bounded statements, advisory locks [SQL]
   - → `migrate` Schema migrator — Checks and upgrades the schema at startup [Alembic]
@@ -540,7 +517,6 @@ The pooled SQLAlchemy engine with statement timeouts, the Alembic head check and
 
 Every DuckDB session: the frozen system.duckdb ladder, the read-only analytics reader (per-request ATTACH of extract.duckdb files on legacy, one long-lived DuckLake reader otherwise), the DuckLake writer singleton and the startup install of community extensions. The legacy read path re-attaches registered remote catalogs with LOAD only and never installs a community extension; the DuckLake reader installs ducklake and postgres when it opens.
 
-- Code: `src/db.py` `src/duckdb_conn.py` `src/analytics_backend.py` `src/ducklake_session.py` `src/remote_extension_prewarm.py`
 - Uses:
   - → `analytics` Analytics plane — Read-only analytics session; DuckLake reader and writer [DuckDB / DuckLake]
   - → `extracts` Extracts tree — Attaches each extract.duckdb read-only on the legacy read path [DuckDB]
@@ -571,7 +547,6 @@ Every DuckDB session: the frozen system.duckdb ladder, the read-only analytics r
 
 POST /api/query (SELECT and WITH only, per-view RBAC, access-policy substitution, remote-engine dispatch) and the admin-only hybrid query. Its guard helpers are imported by remote query, the SQL gate, artifacts live data and the worker, so a change here changes every SQL entry point; the hybrid route skips grants and policies and stays behind require_admin_all_surface.
 
-- Code: `app/api/query.py` `app/api/query_hybrid.py` `app/api/access_policy_http.py`
 - Uses:
   - → `apiSqlGate` SQL gate — Per-view verdict for every referenced relation [in-process]
   - → `apiPolicies` Table access policies — Substitutes the table's policy [in-process]
@@ -598,7 +573,6 @@ POST /api/query (SELECT and WITH only, per-view RBAC, access-policy substitution
 
 Parses submitted SQL with DuckDB's own parser, resolves every relation against a catalog snapshot and refuses file paths, internal extract tables, ungranted catalogs and functions outside the allowlist, failing closed with 503 when it cannot verify. Also quote_ident (the one identifier quoting), identifier validation, per-dialect lexical masking, statement deadlines and length limits; nothing builds SQL by formatting a quoted name itself.
 
-- Code: `src/sql_gate/**` `src/query_deadline.py` `src/query_error_hints.py` `src/sql_length.py` `src/sql_ident.py` `src/sql_safe.py` `src/sql_masking.py` `src/identifier_validation.py` `src/duckdb_sql_lexer.py` `src/googlesql_lexer.py` `src/registry_view_name.py`
 - Uses:
   - → `apiDuckdbSessions` DuckDB and DuckLake sessions — Catalog snapshot of local relations [in-process]
   - → `apiGrants` Grant resolution — Shared refusal message for a table outside the stack [in-process]
@@ -612,7 +586,6 @@ Parses submitted SQL with DuckDB's own parser, resolves every relation against a
 
 Detects which registered remote rows a statement names per engine (BigQuery and Databricks are registered) and refuses a statement straddling two (remote_cross_engine_unsupported) without executing anything; also the engine behind the hybrid query, which validates BigQuery sub-queries, pre-checks COUNT, fetches Arrow and joins in DuckDB.
 
-- Code: `src/remote_engines.py` `src/remote_query.py`
 - Uses:
   - → `apiSqlGate` SQL gate — Gates hybrid SQL; dialect masking [in-process]
   - → `apiSourceAccess` BigQuery enforcement modes — Refuses passthrough BigQuery references [in-process]
@@ -630,7 +603,6 @@ Detects which registered remote rows a statement names per engine (BigQuery and 
 
 Binds a table's one admin-authored SQL policy to the caller's $user_email, $user_id and $user_groups; every server-side read substitutes it for the table, filtering rows and masking columns, transpiled per engine dialect. Includes the save-time validator, the no-SQL builder and the agnes_hmac function.
 
-- Code: `src/access_policy*.py`
 - Uses:
   - → `apiAccess` Access gates — Resolves the caller principal and grants [in-process]
   - → `wkAnonymize` Anonymization — agnes_hmac keyed by the instance anonymization key [in-process]
@@ -650,7 +622,6 @@ Binds a table's one admin-authored SQL policy to the caller's $user_email, $user
 
 Per connection and table BigQuery enforcement: service reads with the connection identity; passthrough reads as the asking person under their own delegated Google token, with no materialized or shared copy, no source mixing and no view-as. Dry-runs statements to collect referenced tables and refreshes delegated tokens single-flight.
 
-- Code: `src/source_access/**`
 - Uses:
   - → `bigquery` Google BigQuery — Dry-runs statements to collect referenced tables [BigQuery jobs API]
   - → `googleWorkspace` Google Workspace — Refreshes each person's delegated token [OAuth 2.0]
@@ -673,7 +644,6 @@ Per connection and table BigQuery enforcement: service reads with the connection
 
 /api/catalog profiles, /api/v2 catalog, schema, sample and scan (the snapshot path, Arrow IPC), metrics and column-metadata CRUD, a read-only glossary (written only by the semantic projection), and the scheduled BigQuery metadata refresh. where_validator.py is the single predicate perimeter before BigQuery; the v2 quota is per process, so caps multiply per replica.
 
-- Code: `app/api/catalog.py` `app/api/metadata.py` `app/api/metrics.py` `app/api/glossary.py` `app/api/v2_catalog.py` `app/api/v2_schema.py` `app/api/v2_sample.py` `app/api/v2_scan.py` `app/api/v2_arrow.py` `app/api/v2_cache.py` `app/api/v2_quota.py` `app/api/where_validator.py` `app/api/_metadata_models.py` `app/api/bq_metadata_refresh.py` `app/api/cache_warmup.py`
 - Uses:
   - → `apiQuery` Query API — Reuses the query guards and quota for sample and scan [in-process]
   - → `wkBigQuery` BigQuery connector — Labelled snapshot scans and metadata refresh [in-process]
@@ -704,7 +674,6 @@ Per connection and table BigQuery enforcement: service reads with the connection
 
 GET /api/sync/manifest (the caller's tables with sync_state md5 and optional 15-minute signed URLs), parquet download and the /check-access target of Caddy's forward_auth, sync trigger and settings, attachment download and the agnes push upload. The trigger only queues data-refresh; sync.py also holds the _run_sync body the worker executes.
 
-- Code: `app/api/sync.py` `app/api/data.py` `app/api/settings.py` `app/api/upload.py` `app/api/attachments.py`
 - Uses:
   - → `wkRuntime` Job runtime — Queues data-refresh [job queue]
   - → `apiLibraryModels` Library read models — Which packages are in the caller's stack [in-process]
@@ -735,7 +704,6 @@ GET /api/sync/manifest (the caller's tables with sync_state md5 and optional 15-
 
 Named multi-project source connections (Keboola, Databricks, Snowflake, SharePoint, MCP) with catalog browse before registering, per-user source OAuth, Keboola project import, the connector manifest, and the Jira webhook, which verifies HMAC-SHA256 before anything else. Also serves Agnes's own telemetry tables through the query plumbing with RBAC applied per request.
 
-- Code: `app/api/admin_source_connections.py` `app/api/admin_source_discovery.py` `app/api/source_credentials.py` `app/api/keboola_login_projects.py` `app/api/jira_webhooks.py` `src/connectors_manifest.py` `connectors/internal/**`
 - Uses:
   - → `apiConfig` Runtime configuration, switches and secrets — Vault-encrypted connection and user credentials [in-process]
   - → `apiJiraConnector` Jira connector — Ingests a verified Jira webhook [in-process]
@@ -757,7 +725,6 @@ Named multi-project source connections (Keboola, Databricks, Snowflake, SharePoi
 
 Webhook-driven Jira ingestion: fetches the full issue, stores raw JSON and attachments, rewrites only the affected monthly parquet under file locks and queues a deduplicated jira-refresh. Also the SLA poll and consistency check run by admin endpoints. The systemd/ and bin/ files are legacy bare-VM artifacts nothing installs.
 
-- Code: `connectors/jira/**`
 - Uses:
   - → `jira` Atlassian Jira — Issue, comments, attachments, SLA fields and organizations [REST]
   - → `extracts` Extracts tree — Monthly issue parquet and extract.duckdb [File]
@@ -778,7 +745,6 @@ Webhook-driven Jira ingestion: fetches the full issue, stores raw JSON and attac
 
 Admin CRUD over semantic models and sources (Apache Ossie documents) with public export and search, the scheduled semantic-sources refresh, Keboola semantic sync, coverage and mutes, answer feedback, and the auto-draft sweep that spawns headless sessions. Documents are validated before save; the sweep is Postgres-only and a no-op without a local ChatManager.
 
-- Code: `app/api/semantic_models.py` `app/api/semantic_sources_refresh.py` `app/api/semantic_feedback.py` `app/api/semantic_layer_coverage.py` `app/api/keboola_semantic_layer_refresh.py` `app/services/semantic_model_overview.py`
 - Uses:
   - → `apiSemanticEngine` Semantic layer engine — Fetches, validates, stores and projects documents [in-process]
   - → `gwChatManager` ChatManager — Auto-draft sweep runs headless sessions [in-process]
@@ -797,7 +763,6 @@ Admin CRUD over semantic models and sources (Apache Ossie documents) with public
 
 Fetches Ossie documents (upload, git, or a connection adapter for the Keboola Metastore, Snowflake semantic views and Databricks metric views), validates them against the pinned schema, stores them whole in semantic_models and projects metric_definitions, glossary_terms and column_metadata with a prune scoped to each source. Adapters only return documents and the importer validates and persists them; the Keboola Metastore login sync is a second writer that validates and stores its composed documents itself before projecting them.
 
-- Code: `src/semantic/__init__.py` `src/semantic/adapters/**` `src/semantic/schema/**` `src/semantic/transports.py` `src/semantic/importer.py` `src/semantic/projection.py` `src/semantic/dialect.py` `src/semantic/document_validation.py` `src/semantic/legacy_migration.py` `src/semantic/refresh_guard.py` `src/semantic/keboola_sources.py` `src/metric_yaml.py` `src/semantic_context.py` `src/semantic_validation.py` `src/semantic_coverage.py` `src/semantic_autodraft.py` `src/semantic/coverage.py` `src/semantic/orphans.py` `src/semantic/ownership.py` `src/semantic/scan_scope.py` `src/semantic/cache_render.py` `src/data_semantics_scaffold.py` `connectors/keboola/semantic_layer.py` `connectors/keboola/semantic_ossie.py` `connectors/keboola/metastore_client.py` `connectors/databricks/semantic_ossie.py` `connectors/snowflake/semantic_ossie.py` `scripts/ontology/**`
 - Uses:
   - → `gitHosts` Git hosts — Clones registered semantic-model repositories [git]
   - → `keboola` Keboola — Metastore semantic models, metrics and glossary [HTTPS]
@@ -816,7 +781,6 @@ Fetches Ossie documents (upload, git, or a connection adapter for the Keboola Me
 
 Corporate memory: knowledge items, voting, governance and contradictions, memory domains, opt-in and PII-scanned memory mining, knowledge digests, unified /api/knowledge/search and the authoring suggestions queue. Renders approved items into .claude/rules/km_*.md for both the laptop pull and the chat sandbox. Search resolves the caller's grants fail-closed before it fans out.
 
-- Code: `app/api/memory.py` `app/api/memory_*.py` `app/api/knowledge_*.py` `app/api/authoring_suggestions.py` `src/memory_rules.py` `src/memory_note_flags.py` `src/knowledge_directive_scan.py` `src/next_actions.py`
 - Uses:
   - → `apiKnowledgeSearch` Knowledge search — Fans one query over collections, knowledge and tables [in-process]
   - → `wkMemoryCapture` Corporate memory capture — Collector, governance and contradiction detection [in-process]
@@ -839,7 +803,6 @@ Corporate memory: knowledge items, voting, governance and contradictions, memory
 
 Collections (upload, ingest, folder reindex), the SharePoint connect wizard and extraction observability, the Graph change-notification receiver, and the fact graph and ontology builder. On a process without the worker role derived-table purge and rebuild are queued, so the api plane does not write analytics.
 
-- Code: `app/api/collections.py` `app/api/collection_folder_reindex.py` `app/api/graph.py` `app/api/admin_graph.py` `app/api/ontology.py` `app/api/admin_sharepoint.py` `app/api/admin_extraction.py` `app/api/sharepoint_webhooks.py` `src/facts/**` `src/collection_sources.py`
 - Uses:
   - → `apiCollectionsIngest` Collections ingestion — Ingests uploads when the process holds the worker role [in-process]
   - → `gwFileIntake` File intake and previews — Upload type allowlists [in-process]
@@ -870,7 +833,6 @@ Collections (upload, ingest, folder reindex), the SharePoint connect wizard and 
 
 ingest_file routes one file: tabular files become parquet published atomically under extracts/collection_<id>/ with an extract.duckdb, a registry row and a rebuild; prose becomes structure-aware chunks; bundles become child files; app/corpus_ingest.py creates a single-file collection from an upload. Blobs are stored content-addressed by sha256; a per-collection lease on the coordination backend serializes tabular ingests, which proceed unserialized when coordination is down.
 
-- Code: `src/ingest/__init__.py` `src/ingest/runner.py` `src/ingest/bundle.py` `src/ingest/chunking.py` `src/ingest/tabular.py` `src/ingest/spreadsheet.py` `src/ingest/collection_lock.py` `src/ingest/member_identity.py` `src/file_storage.py` `app/corpus_ingest.py`
 - Uses:
   - → `wkConvert` Document conversion — Text extraction [in-process]
   - → `wkOrchestrator` SyncOrchestrator — Rebuilds the collection's source after a tabular ingest [in-process]
@@ -890,7 +852,6 @@ ingest_file routes one file: tabular files become parquet published atomically u
 
 Hybrid retrieval over the caller's granted Collection chunks (lexical overlap plus optional local embeddings), unified fan-out across chunks, knowledge items, table cards, metrics and glossary, and DuckDB full-text index maintenance. RBAC is the caller's job; an empty grant set returns nothing, never everything.
 
-- Code: `src/ingest/retrieval.py` `src/ingest/embeddings.py` `src/search/__init__.py` `src/search/unified.py` `src/fts.py`
 - Uses:
   - → `apiRepositories` App-state repositories — Candidate chunks, knowledge items, metrics and glossary [in-process]
   - → `appState` App state — BM25 indexes on the DuckDB backend [DuckDB]
@@ -907,7 +868,6 @@ Hybrid retrieval over the caller's granted Collection chunks (lexical overlap pl
 
 /api/v1/agents CRUD, scope grants and agent-PAT issuance, admin actions on others' agents, instructions, per-agent credentials, execution profile, unattended tool approvals, outbound webhooks, schedules, signed inbound triggers, voice settings and the remember tool. Management is owner-scoped and never accepts an agent PAT or a sandbox principal: creating, deleting and rescoping an agent and minting its PAT need an interactive session, while reads and some edits also accept the owner's user PAT. A memory write binds to the calling session, never the path id.
 
-- Code: `app/api/agents_admin.py` `app/api/admin_agents.py` `app/api/agents_builder_shared.py` `app/api/agent_instructions.py` `app/api/agent_credentials.py` `app/api/agent_execution_profile.py` `app/api/agent_tool_approvals.py` `app/api/agent_webhooks.py` `app/api/agent_schedules.py` `app/api/agent_triggers.py` `app/api/agent_voice.py` `app/api/agent_memory.py` `app/chat/user_memory.py`
 - Uses:
   - → `apiAgentAuthority` Agent authority and runs — Owner grants intersected with the declared scope; trigger verification [in-process]
   - → `apiConfig` Runtime configuration, switches and secrets — Agent credentials and encrypted trigger secrets [in-process]
@@ -927,7 +887,6 @@ Hybrid retrieval over the caller's granted Collection chunks (lexical overlap pl
 
 One LLM turn per request for the agent, skill, data-package, MCP-source and semantic-model builders on a shared core: conversation in, config patch out. Model output is untrusted and passes each builder's own sanitizer before anything is applied; only the agent builder writes, through update_agent, and the others return the patch to the page.
 
-- Code: `app/api/builder_core.py` `app/api/agent_builder.py` `app/api/entity_builder.py` `app/api/package_builder.py` `app/api/mcp_builder.py` `app/api/semantic_model_builder.py`
 - Uses:
   - → `wkLlmClient` LLM extraction client — Builder turn on the configured provider [in-process]
   - → `apiAgentsApi` Agent profiles API — Applies an agent patch through the agent validators [in-process]
@@ -940,7 +899,6 @@ One LLM turn per request for the agent, skill, data-package, MCP-source and sema
 
 Ticket-gated /api/broker/*: the model proxy with per-agent model pin, monthly and per-run budget and usage metering; in-process replay of agnes API, MCP and data-app calls under the ticket's real identity; git smart HTTP with the agent's credential; and an OTLP relay. Plus /api/kai/* for the kai-agent engine. Credentials are injected server-side and never enter the sandbox; replay adds no privilege.
 
-- Code: `app/api/broker*.py` `app/api/kai.py`
 - Uses:
   - → `apiAgentAuthority` Agent authority and runs — Binds the restricted principal to every brokered request [in-process]
   - → `gwTurnHandoff` Turn handoff and model credentials — Reads the turn record; keyless upstream credentials [in-process]
@@ -967,7 +925,6 @@ Ticket-gated /api/broker/*: the model proxy with per-agent model pin, monthly an
 
 An agent's effective authority per resource type from its agent_scope rows, each narrowed to its granter's current access unless an admin third party granted it, with data packages expanded live; the agent run vocabulary; the inbound trigger core (signature schemes with replay windows, filters and a sandboxed prompt template); and the agent credential vocabulary. Fail-closed, and only through the repository factory.
 
-- Code: `src/agent_scope_intersection.py` `src/agent_tool_preflight.py` `src/agent_runs.py` `src/agent_triggers.py` `src/agent_credentials.py`
 - Uses:
   - → `apiMcpSources` MCP sources — MCP passthrough and tool policy for agent sessions [in-process]
   - → `apiWalletAccess` Paid access adapters — Classifies wallet-access MCP sources [in-process]
@@ -985,7 +942,6 @@ An agent's effective authority per resource type from its agent_scope rows, each
 
 Agnes's MCP servers, SSE with a PAT at /api/mcp and Streamable HTTP with OAuth 2.1 at /api/mcp/http, sharing one foundation-tool registry, plus the per-table constrained SELECT. Foundation tools call back into REST over loopback with the caller's own Authorization header, so every RBAC decision is the REST one; the tool set is defined once and parity-tested.
 
-- Code: `app/api/mcp_http.py` `app/api/mcp_streamable.py` `app/api/mcp/foundation_tools.py` `app/api/mcp_per_table.py` `src/mcp_tooling.py`
 - Uses:
   - → `apiAppFactory` App factory and process roles — Foundation tools call the REST API over loopback with the caller's bearer [HTTP]
   - → `apiAuthProviders` Sign-in providers — OAuth 2.1 access tokens [in-process]
@@ -1003,7 +959,6 @@ Agnes's MCP servers, SSE with a PAT at /api/mcp and Streamable HTTP with OAuth 2
 
 Registration, introspection and grants of upstream MCP servers, member access, per-user secrets and outbound OAuth connect, the policy engine (grant, mutating, PII-redaction and rate-limit gates), passthrough forwarding and passthrough tools on both MCP servers; also the curated catalog of known servers and per-source reachability. A source URL is held to the MCP source URL policy (link-local, metadata, reserved and cleartext-public addresses refused, private ones allowed) at save time and, unless switched off, before each forward; mutating tools need an allow_mutating grant.
 
-- Code: `app/api/admin_mcp.py` `app/api/admin_mcp_member_access.py` `app/api/mcp_user_secrets.py` `app/api/mcp_oauth_connect.py` `app/api/mcp_passthrough.py` `app/api/mcp_policy.py` `app/api/mcp/__init__.py` `app/api/mcp/tools_generator.py` `src/mcp_catalog.py` `src/mcp_catalog_data.json` `src/mcp_source_*.py` `src/mcp_tool_shape.py` `src/keboola_chat_tools.py` `app/services/mcp_member_access.py`
 - Uses:
   - → `apiMcpConnector` Universal MCP connector — Introspects and calls upstream tools [in-process]
   - → `apiMcp` MCP server — Registers passthrough tools [in-process]
@@ -1022,7 +977,6 @@ Registration, introspection and grants of upstream MCP servers, member access, p
 
 Agnes as an MCP client to registered upstream servers over pooled stdio subprocesses, streamable HTTP or SSE, with an outbound OAuth client. Materialize-mode tools write extract.duckdb and parquet; live tools are passed through. Upstream output-schema validation stays off the event loop.
 
-- Code: `connectors/mcp/**`
 - Uses:
   - → `externalMcpServers` Upstream MCP servers — Lists and calls tools [MCP over stdio, HTTP or SSE]
   - → `externalMcpServers` Upstream MCP servers — Authorization-server discovery, token exchange and refresh [OAuth 2.1]
@@ -1042,7 +996,6 @@ Agnes as an MCP client to registered upstream servers over pooled stdio subproce
 
 Main-origin /api/artifacts: publish and versions, sharing, comments, decisions, watches, access requests, administration (usage, transfer, GC trigger, store credentials, usage telemetry), design systems and content systems, and the Reader, Commenter and Editor role model. Postgres-only. Data settings change only through ArtifactsService.set_data_settings, and a version's author is the publishing account.
 
-- Code: `app/api/artifacts.py` `app/api/artifacts_models.py` `app/api/artifact_*.py` `app/api/artifacts_access_requests.py` `app/api/artifacts_admin.py` `app/api/artifacts_gc.py` `app/api/artifacts_store_credentials_admin.py` `app/api/artifacts_usage_telemetry_admin.py` `app/api/design_systems.py` `app/api/content_system*.py` `app/artifacts/access.py` `app/artifacts/links_view.py` `app/artifacts/reach_summary.py`
 - Uses:
   - → `apiArtifactsService` Artifacts service — Publishes, versions, comments, decisions, watches and settings [in-process]
   - → `wkArtifactsJobs` Artifacts maintenance jobs — Queues an admin-triggered GC [job queue]
@@ -1068,7 +1021,6 @@ Main-origin /api/artifacts: publish and versions, sharing, comments, decisions, 
 
 The artifacts.host side, reached only through ArtifactsHostMiddleware: renders /p/{share_id} under a sandboxed CSP with reader comments, live data and refresh, diffs, exports and design-system assets, plus reader authorization, chrome pages and the reader runtime. Author content may reach no network but its own reader host, and reader authorization never reads the main-origin cookie.
 
-- Code: `app/api/artifacts_reader.py` `app/artifacts/__init__.py` `app/artifacts/data_cors.py` `app/artifacts/headers.py` `app/artifacts/host_middleware.py` `app/artifacts/know_how.py` `app/artifacts/pages.py` `app/artifacts/reader_auth.py` `app/web/static/artifacts/**`
 - Uses:
   - → `apiArtifactsService` Artifacts service — Audience, secrets and the design kit [in-process]
   - → `apiArtifactsLiveData` Artifacts live data — Serves live data and queues a refresh [in-process]
@@ -1083,7 +1035,6 @@ The artifacts.host side, reached only through ArtifactsHostMiddleware: renders /
 
 ArtifactsService, the single place artifact state changes (publish and build, versions, diff, Markdown export, comment anchors, decisions, links, reader-host secrets, read access for Ask Agnes) for the REST API, the reader host, the CLI and the MCP tools; plus design-system bundle validation. A rule enforced in a router instead of here drifts across those four surfaces.
 
-- Code: `src/artifacts/**`
 - Uses:
   - → `apiArtifactsBlobStore` Artifacts blob store — Writes and streams version blobs; presigns raw downloads [in-process]
   - → `apiContentSystems` Content systems — Resolves and pins a version's content system [in-process]
@@ -1110,7 +1061,6 @@ ArtifactsService, the single place artifact state changes (publish and build, ve
 
 Direct-grant diffs, the audience rule that keeps a service-account-backed artifact inside that account's groups, viewer-mode author approval, access requests, mentions and reader watch channels. A grantee notification re-reads the grant first, so a revoke is never announced.
 
-- Code: `src/artifacts/grants.py` `src/artifacts/audience.py` `src/artifacts/viewer_authors.py` `src/artifacts/access_requests.py` `src/artifacts/access_request_notify.py` `src/artifacts/share_notify.py` `src/artifacts/mentions.py` `src/artifacts/watches.py`
 - Uses:
   - → `apiNotify` Notifications and operator mirrors — Grantee, access-request and mention notifications [in-process]
   - → `wkDeliveries` Outbound deliveries — Watch digests and relays [job queue]
@@ -1129,7 +1079,6 @@ Direct-grant diffs, the audience rule that keeps a service-account-backed artifa
 
 Runs an artifact version's queries.json through the same catalog query path as POST /api/query: shared mode as the artifact's service account into one fenced stored snapshot, viewer mode as the reader into a per-reader cache re-checked on every serve. An authorization failure drops the previous rows.
 
-- Code: `src/artifacts/live_data.py` `src/artifacts/queries.py` `src/artifacts/query_runner.py`
 - Uses:
   - → `apiQuery` Query API — run_catalog_query with RBAC, policies and engine caps [in-process]
   - → `apiRemoteEngines` Remote engines — Validates remote references in a manifest [in-process]
@@ -1153,7 +1102,6 @@ Runs an artifact version's queries.json through the same catalog query path as P
 
 Resolves the mandatory artifacts object store on every call (S3-compatible through the object store seam, native GCS with application default credentials, or local disk) and rebuilds the client when settings change. Never a silent no-op; only S3 can presign.
 
-- Code: `src/artifacts/store*.py`
 - Uses:
   - → `wkMirror` Object store and distribution mirror — ObjectStore interface and S3 client [in-process]
   - → `apiConfig` Runtime configuration, switches and secrets — Backend settings and vault-held credentials [in-process]
@@ -1171,7 +1119,6 @@ Resolves the mandatory artifacts object store on every call (S3-compatible throu
 
 Versioned writing systems (purpose, method, sections, voice and style rules) shipped as starters or published as Store entities, resolved by ref to a validated, digest-checked payload and rendered into briefs and style checks.
 
-- Code: `src/content_systems/**`
 - Uses:
   - → `apiArtifactsService` Artifacts service — Parses drafts with the artifact builder's Markdown parser [in-process]
   - → `appState` App state — Store entities a ref resolves to [SQL]
@@ -1190,7 +1137,6 @@ Versioned writing systems (purpose, method, sections, voice and style rules) shi
 
 /api/stack subscribe and unsubscribe, /api/my-stack, data-package CRUD, recipes, /api/library, owner sharing of Library items and cover-image uploads. Library rows come only from app/library_model.py, so surfaces cannot disagree.
 
-- Code: `app/api/stack.py` `app/api/stack_views.py` `app/api/my_stack.py` `app/api/data_packages.py` `app/api/library.py` `app/api/recipes.py` `app/api/uploads.py` `app/api/sharing.py`
 - Uses:
   - → `apiLibraryModels` Library read models — Library rows and stack membership [in-process]
   - → `apiArtifactsSharing` Artifacts sharing — Sharing a Library item also grants artifact access [in-process]
@@ -1213,7 +1159,6 @@ Versioned writing systems (purpose, method, sections, voice and style rules) shi
 
 One server-side derivation per surface: build_library_model, the stack resolver, Library sharing and grants, package overviews, per-user MCP connections, agent cards and ingredients. Web pages, REST and the CLI call the same model, so a row's access state never differs between surfaces.
 
-- Code: `app/library_model.py` `app/agents_model.py` `app/services/__init__.py` `app/services/stack_resolver.py` `app/services/library_grants.py` `app/services/library_sharing.py` `app/services/artefact_access.py` `app/services/package_overview.py` `app/services/data_packages_overview.py` `app/services/semantic_object_detail.py` `app/services/chat_reach.py` `app/services/agent_ingredients.py` `app/services/per_user_connections.py` `app/services/admin_agents_inventory.py` `app/services/agent_activity.py`
 - Uses:
   - → `apiAccess` Access gates — Classifies the caller and checks grants [in-process]
   - → `apiGrants` Grant resolution — Table RBAC [in-process]
@@ -1230,7 +1175,6 @@ One server-side derivation per surface: build_library_model, the stack resolver,
 
 Marketplace browse over curated git marketplaces and community Store uploads, admin marketplace registration with Sync now, Store ZIP upload with guardrails, lint admin and contributed skills. Uploads are checked before promotion.
 
-- Code: `app/api/marketplace.py` `app/api/marketplaces.py` `app/api/store.py` `app/api/store_lint_admin.py` `app/api/v2_marketplace.py` `app/api/admin_contributed_skills.py`
 - Uses:
   - → `apiStore` Store guardrails — Upload guardrails and the background review [in-process]
   - → `apiMarketplaceServer` Aggregated marketplace server — Packages the served per-user marketplace [in-process]
@@ -1255,7 +1199,6 @@ Marketplace browse over curated git marketplaces and community Store uploads, ad
 
 Serves each caller's RBAC-filtered union of registered marketplaces as /marketplace.zip and as a bare git repository at /marketplace.git (smart HTTP, PAT as the password), and resolves the served set: granted curated plugins the caller subscribed to or must carry (feature-gated built-ins only while their switch is on), plus the caller's own Store installs; an agent caller is narrowed to its scope. Content is never served unfiltered.
 
-- Code: `app/marketplace_server/*.py` `src/marketplace_filter.py` `src/marketplace_item_index.py` `src/plugin_components.py` `src/system_plugin_reconcile.py`
 - Uses:
   - → `apiPatResolver` Caller resolution — PAT from HTTP Basic [in-process]
   - → `apiAgentAuthority` Agent authority and runs — Narrows an agent caller to its scope [in-process]
@@ -1275,7 +1218,6 @@ Serves each caller's RBAC-filtered union of registered marketplaces as /marketpl
 
 The bundled agnes-builtin marketplace (agnes-analyst, agnes-operator, artifact-publisher, agent-wallet, data-app-builder) seeded onto the data volume at boot. Three plugins start as required grants an admin may relax.
 
-- Code: `src/_builtin_marketplace/**`
 - Used by:
   - ← `wkMarketplaceSync` Marketplace sync — Copies the bundled marketplace onto the data volume at boot [in-process]
 
@@ -1285,7 +1227,6 @@ The bundled agnes-builtin marketplace (agnes-analyst, agnes-operator, artifact-p
 
 Store naming, categories, version and purge rules, cover image variants and the upload guardrail pipeline: inline manifest, static scan, quality and content checks, then a background LLM security review whose verdict lands in store_submissions, plus an advisory LLM craft review whose findings land in store_lint_findings. A static match blocks the upload inline, but a clean static scan is no proof of safety; the LLM verdict decides.
 
-- Code: `src/store_guardrails/**` `src/store_*.py` `src/images/variants.py` `src/category_icons.py`
 - Uses:
   - → `apiContentSystems` Content systems — Validates content-system payloads [in-process]
   - → `coordination` Coordination backend — Review-in-flight marker [Redis]
@@ -1302,7 +1243,6 @@ Store naming, categories, version and purge rules, cover image variants and the 
 
 Analyst-workspace bootstrap: clones, validates and zips the Initial Workspace Template (falling back to the bundled seed) and renders CLAUDE.md, setup and install prompts and their admin overrides. Admin-authored templates render only in a SandboxedEnvironment.
 
-- Code: `src/initial_workspace.py` `src/claude_md.py` `src/welcome_template.py` `src/prompt_render.py` `src/chat_icons.py` `src/_bundled_seed/**`
 - Uses:
   - → `apiMarketplaceServer` Aggregated marketplace server — Lists the caller's skills into CLAUDE.md [in-process]
   - → `apiCatalog` Catalog and table metadata API — Metrics rendered into CLAUDE.md [in-process]
@@ -1322,7 +1262,6 @@ Analyst-workspace bootstrap: clones, validates and zips the Initial Workspace Te
 
 The hosted data apps control plane (deploy, readiness, app-owned tables, idle reaping), git smart HTTP for app repositories, and the /apps/<slug> ingress that checks RBAC on every request, wakes a sleeping app and bridges HTTP and WebSocket to its container; plus the container spec, which gives an app no route out except its egress proxy. Only apps-runner touches Docker.
 
-- Code: `app/api/data_apps*.py` `src/data_apps/__init__.py` `src/data_apps/spec.py` `src/data_apps/identity.py` `src/data_apps/git_repos.py` `src/data_apps/deploy_check.py` `src/data_apps/runner_client.py` `src/data_apps/description.py` `src/data_apps/external_url.py` `src/data_apps/packages.py` `src/data_apps/keboola_adapter.py` `src/data_apps/linked_projection.py`
 - Uses:
   - → `appsRunner` apps-runner — Up, stop, resume, status and logs [HTTP]
   - → `dataApp` Hosted data app — Proxies /apps/<slug> and bridges WebSockets [HTTP / WebSocket]
@@ -1344,7 +1283,6 @@ The hosted data apps control plane (deploy, readiness, app-owned tables, idle re
 
 App-owned tables: validates names and column types, writes parquet parts and the extract.duckdb view through atomic publish under a file lock, then rebuilds that source's views from the request process. The only data-apps module that writes parquet.
 
-- Code: `src/data_apps/tables*.py`
 - Uses:
   - → `wkExtractContract` Extract contract and remote-attach gate — Atomic publish [in-process]
   - → `wkOrchestrator` SyncOrchestrator — Rebuilds the source after a write [in-process]
@@ -1361,7 +1299,6 @@ App-owned tables: validates names and column types, writes parquet parts and the
 
 The /api/admin core (server-config overlay, table registry and access-policy authoring, discovery and test-connection, Store moderation, scheduler-triggered run-* maintenance, generic /api/jobs, admin scripts, backend state, restart and upgrade-freeze markers), /api/health and the /healthz and /readyz probes, plus the read models behind the admin dashboard, usage statistics, the deployment doctor and the support bundle. Without the worker role, analytics writes are queued; admin scripts run in a subprocess that is not a sandbox.
 
-- Code: `app/api/admin.py` `app/api/admin_registry_models.py` `app/api/admin_bigquery_test.py` `app/api/admin_keboola_test.py` `app/api/admin_dashboard.py` `app/api/admin_doctor.py` `app/api/admin_analytics.py` `app/api/admin_processes.py` `app/api/admin_upgrade_freeze.py` `app/api/config_surface.py` `app/api/db_state.py` `app/api/setup_advanced.py` `app/api/jobs.py` `app/api/scripts.py` `app/api/health.py` `app/api/health_probes.py` `app/services/admin_dashboard.py` `app/services/usage_stats.py` `app/services/activity_summary.py` `app/services/instance_doctor.py` `app/services/support_bundle.py` `app/setup_advanced.md`
 - Uses:
   - → `wkRuntime` Job runtime — Queues analytics-rebuild, knowledge-packaging and other registered kinds [job queue]
   - → `wkBigQuery` BigQuery connector — Discovery and test-connection [in-process]
@@ -1399,7 +1336,6 @@ The /api/admin core (server-config overlay, table registry and access-policy aut
 
 Write-only PUT and DELETE plus presence-only GET for datasource credentials, the Slack bot, Jira and voice secrets and the kai-agent engine's E2B key: the paved path for a new secret. A value is never returned and never written to the audit record.
 
-- Code: `app/api/admin_datasource_secrets.py` `app/api/admin_slack_secrets.py` `app/api/admin_jira_secrets.py` `app/api/admin_voice_secrets.py` `app/api/admin_kai_e2b_key.py` `app/kai_e2b_key.py`
 - Uses:
   - → `apiConfig` Runtime configuration, switches and secrets — Fernet-encrypted system_secrets [in-process]
   - → `appState` App state — Vault rows and audit [SQL]
@@ -1413,7 +1349,6 @@ Write-only PUT and DELETE plus presence-only GET for datasource credentials, the
 
 /api/me* (onboarding and its milestones, stats, phone enrolment), the notification inbox, the Telegram link, browser loopback CLI login, the CLI wheel and install script, the Cowork bundle and setup tokens, headless MCP connect, /llms.txt, the workspace CLAUDE.md, welcome and managed prompts, the initial workspace template, the connector manifest, news (sanitized admin HTML), documentation and what's new. A template clone URL is SSRF-validated before git runs.
 
-- Code: `app/api/me.py` `app/api/me_*.py` `app/api/notifications_inbox.py` `app/api/telegram.py` `app/api/ui_previews.py` `app/api/cli_auth.py` `app/api/cli_artifacts.py` `app/api/cowork_bundle.py` `app/api/mcp_connect.py` `app/api/llms_txt.py` `app/api/claude_md.py` `app/api/welcome.py` `app/api/prompts.py` `app/api/initial_workspace.py` `app/api/connectors.py` `app/api/news.py` `app/api/documentation.py` `app/api/whats_new.py` `src/sanitize_news.py` `app/services/journey.py`
 - Uses:
   - → `apiWorkspaceTemplates` Workspace templates and prompts — Initial workspace template and CLAUDE.md rendering [in-process]
   - → `apiNotify` Notifications and operator mirrors — Notification inbox [in-process]
@@ -1437,7 +1372,6 @@ Write-only PUT and DELETE plus presence-only GET for datasource credentials, the
 
 Activity timeline and facets, telemetry export, ask (text to SQL) and prune, usage summaries, adoption, session browsing, conversation facet analysis and corpus export, chat administration (readiness, LLM key, session debug and tail), OTLP ingest from analysts' Claude Code and web-chat timing. The activity timeline never includes chat message bodies.
 
-- Code: `app/api/activity.py` `app/api/observability.py` `app/api/admin_usage.py` `app/api/admin_usage_summary.py` `app/api/admin_adoption.py` `app/api/admin_reports.py` `app/api/admin_telemetry_ingest.py` `app/api/otlp.py` `app/api/admin_otlp_headers.py` `app/api/web_telemetry.py` `app/api/admin_sessions.py` `app/api/admin_user_sessions.py` `app/api/admin_session_analysis.py` `app/api/conversations_export.py` `app/api/admin_chat.py`
 - Uses:
   - → `apiSessionTelemetry` Session telemetry and search — OTLP ingest and session search [in-process]
   - → `wkLlmClient` LLM extraction client — Telemetry ask and facet-model resolution [in-process]
@@ -1462,7 +1396,6 @@ Activity timeline and facets, telemetry export, ask (text to SQL) and prune, usa
 
 Ingests Claude Code and Codex OTLP logs and traces from analyst machines into client_sessions and backs the admin sessions browser: listing, bounded transcript search, purge of transcripts and derived rows, the conversation-export record builder and validation of telemetry text-to-SQL.
 
-- Code: `src/session_telemetry/**` `src/session_listing.py` `src/session_search.py` `src/session_purge.py` `src/conversation_export.py` `src/usage_ask.py` `src/usage_events.py`
 - Uses:
   - → `apiSessionPipeline` Session pipeline — Usage projection and telemetry merge [in-process]
   - → `wkSessionAnalysis` Session facet analysis — Queues client-session-projection [job queue]
@@ -1480,7 +1413,6 @@ Ingests Claude Code and Codex OTLP logs and traces from analyst machines into cl
 
 A per-processor runner over Claude Code and Codex session transcripts in /data/user_sessions that keeps one state row per processor and file, so a failing processor never blocks another: verification (corporate-memory fact detection behind a trust-boundary prompt), usage and facets. The scheduler triggers it; session upload runs it too.
 
-- Code: `services/session_pipeline/**` `services/session_processors/**` `services/verification_detector/**` `app/services/memory_curator_profile.py`
 - Uses:
   - → `wkLlmClient` LLM extraction client — Verification and facet extraction [in-process]
   - → `wkSessionAnalysis` Session facet analysis — Facet decisions shared with the chat driver [in-process]
@@ -1500,7 +1432,6 @@ A per-processor runner over Claude Code and Codex session transcripts in /data/u
 
 One record per model call fanned out to a structured log line, the Postgres llm_calls ledger and an opt-in OTLP span export, plus the scrubber for relayed sandbox OTLP. Prompt and completion text leave the instance only under the recorded content-export policy. llm_pricing is the price table for chat, broker and ledger costs; voice calls and graph-ingest runs still price tokens with their own tables.
 
-- Code: `src/observability/**` `src/llm_pricing.py` `src/chat_cost.py`
 - Uses:
   - → `wkAnonymize` Anonymization — Anonymizes exported content [in-process]
   - → `otlpCollector` OTLP collector — Trace export [HTTPS]
@@ -1519,7 +1450,6 @@ One record per model call fanned out to a structured log line, the Postgres llm_
 
 Report-a-problem REST with attachments, mirrored to an external tracker, the inbound /api/support/changes receiver and the support secret endpoints. Postgres-only; the receiver checks the push secret before it resolves any repository and answers 200 only once the batch is durably applied.
 
-- Code: `app/api/issues.py` `app/api/support.py` `app/api/admin_support_secrets.py`
 - Uses:
   - → `apiNotify` Notifications and operator mirrors — Mirrors reports and comments to the tracker [in-process]
   - → `apiConfig` Runtime configuration, switches and secrets — Support intake and push secrets [in-process]
@@ -1539,7 +1469,6 @@ Report-a-problem REST with attachments, mirrored to an external tracker, the inb
 
 publish_notification stores an inbox row and publishes on notify:{user}, which the gateway's notifications WebSocket relays; the same component posts sync failures and issue reports to operator webhooks and mirrors reports to the external support tracker. Best-effort: a failed delivery never breaks the action that caused it.
 
-- Code: `app/notifications.py` `app/services/admin_queue_notify.py` `app/services/agent_attention_notify.py` `app/services/issue_reply_notify.py` `app/services/issue_notifier.py` `app/services/issue_file_links.py` `app/services/sync_notifier.py` `app/services/support_sender.py`
 - Uses:
   - → `coordination` Coordination backend — Publishes notify:{user} [Redis]
   - → `webhookReceivers` Webhook receivers — Sync-failure and issue-report posts to operator webhooks [HTTPS]
@@ -1569,7 +1498,6 @@ publish_notification stores an inbox row and publishes on notify:{user}, which t
 
 /api/v1/wallet: x402 purchases, allowances and mandates, the finance overview, reports and export, purchased access and its tool calls, and notice settings; /api/admin/wallet: the wallet key, RPC URL and service catalog. Postgres-only; every spend is checked against mandate limits and reservations before signing.
 
-- Code: `app/api/wallet_*.py` `app/api/admin_wallet_secrets.py`
 - Uses:
   - → `apiWalletPayments` Agent wallet payments — Purchases, mandates and reconciliation [in-process]
   - → `apiWalletAccess` Paid access adapters — Purchased access and its tool calls [in-process]
@@ -1587,7 +1515,6 @@ publish_notification stores an inbox row and publishes on notify:{user}, which t
 
 x402 purchases by agents inside owner mandates and per-purchase caps: fetches merchant payment requirements, checks purchase intent against the authorized task with an LLM, signs USDC authorizations with the vault operating key, reconciles on chain and notifies owners. Every refusal is a typed reason.
 
-- Code: `src/wallet/__init__.py` `src/wallet/attention.py` `src/wallet/catalog.py` `src/wallet/chain.py` `src/wallet/control_audit.py` `src/wallet/cursor.py` `src/wallet/discovery.py` `src/wallet/funding.py` `src/wallet/intent.py` `src/wallet/limits.py` `src/wallet/mandates.py` `src/wallet/merchants.py` `src/wallet/networks.py` `src/wallet/notice_recovery.py` `src/wallet/notices.py` `src/wallet/purchase_semantics.py` `src/wallet/reconcile.py` `src/wallet/refusals.py` `src/wallet/service.py` `src/wallet/settings.py` `src/wallet/signer.py` `src/wallet/storable.py` `src/wallet/units.py` `src/wallet/x402.py`
 - Uses:
   - → `x402Network` x402 merchants and discovery — Paid requests, merchant manifests and the discovery catalog [HTTPS]
   - → `evmChain` EVM chain (Base) — Reads USDC state on Base [JSON-RPC over HTTPS]
@@ -1608,7 +1535,6 @@ x402 purchases by agents inside owner mandates and per-purchase caps: fetches me
 
 Buys and provisions prepaid access credentials through access adapters and executes paid MCP tool calls with them over a public-only, origin-pinned transport that scrubs the credential from logs and results. The access policy re-validates the caller on every call.
 
-- Code: `src/wallet/access*.py`
 - Uses:
   - → `apiWalletPayments` Agent wallet payments — Purchases through the wallet service [in-process]
   - → `x402Network` x402 merchants and discovery — Prepaid-token purchase and balance checks [HTTPS]
@@ -1625,7 +1551,6 @@ Buys and provisions prepaid access credentials through access adapters and execu
 
 Phone and browser voice sessions with an agent: bridges resampled audio to the Gemini Live API, admits a call against instance, per-agent and per-minute limits and holds a per-call lease on its voice_calls row, verifies Twilio signatures, stores calls and transcripts and reads the Gemini and Twilio secrets from the vault on every call.
 
-- Code: `src/voice/**`
 - Uses:
   - → `geminiLive` Gemini Live API — Bidirectional audio and text [WebSocket]
   - → `twilio` Twilio — Enrolment calls and hang-ups [HTTPS]
@@ -1647,7 +1572,6 @@ Phone and browser voice sessions with an agent: bridges resampled audio to the G
 
 Every server-rendered page (base_ds and base_page templates with page-model helpers), the SPA shell that serves the React pages listed in web/spa-routes.json and keeps the Jinja twin at /_legacy<path>, and the bundled user documentation and what's new. A page resolves its caller before it renders; new pages never extend the legacy base.html, which only the password-flow notice page still uses.
 
-- Code: `app/web/*.py` `app/web/templates/**` `app/documentation.py` `app/whats_new.py` `app/markdown_render.py` `app/user_docs/**`
 - Uses:
   - → `apiPatResolver` Caller resolution — Resolves the cookie session [in-process]
   - → `apiAccess` Access gates — Page gating [in-process]
@@ -1667,7 +1591,6 @@ Every server-rendered page (base_ds and base_page templates with page-model help
 
 chat.js and its satellites render the chat page, history, onboarding, citations, session transcripts and voice calls in the browser. One chat WebSocket per open conversation resumes with ?last_seq, so the gateway replays exactly the missing frames. Markdown is rendered only through AgnesMarkdown.render.
 
-- Code: `app/web/static/js/chat*.js` `app/web/static/js/voice_*.js` `app/web/static/js/session_transcript*.js` `app/web/static/js/suggested_questions.js` `app/web/static/js/grounded_selection.js` `app/web/static/css/chat*.css` `app/web/static/css/suggested_questions.css`
 - Uses:
   - → `gwChatApi` Chat API — Chat WebSocket with last_seq; chat REST; per-user status stream [WebSocket, HTTPS]
   - → `gwVoice` Voice call endpoints — Voice call WebSocket [WebSocket]
@@ -1684,7 +1607,6 @@ chat.js and its satellites render the chat page, history, onboarding, citations,
 
 Static assets served from /static with no CDN: design-system tokens and components, page scripts (rail, admin console, artifacts pages, library, tour), the one markdown sanitizer (components/markdown_safe.js), MCP source icons and vendored libraries. New styles take colours from --ds-* tokens; some older stylesheets still hard-code hex values and legacy variables.
 
-- Code: `app/web/static/**`
 - Uses:
   - → `apiInstanceAdmin` Instance admin and operations — Page scripts call the JSON API with the session cookie [HTTPS]
 - Used by:
@@ -1714,7 +1636,6 @@ Live chat and agent sessions: one sandbox per conversation, the turn pump, strea
 
 The /api/chat REST and WebSocket routes (sessions, streaming and join, uploads, session files, citations, co-presence) and the Slack HTTP events endpoint. Routes that drive a live session (create, prepare, stream, join, kill, co-presence leave) answer 503 chat_disabled without a local ChatManager; history reads, uploads, citations, session files and the Slack endpoints work from the repository alone.
 
-- Code: `app/api/chat.py` `app/api/chat_*.py` `app/api/slack.py`
 - Uses:
   - → `gwChatManager` ChatManager — Starts sessions, sends turns, streams frames [in-process]
   - → `gwSlackBot` Slack bot — Hands signature-verified Slack events, commands and interactivity over [in-process]
@@ -1743,7 +1664,6 @@ The /api/chat REST and WebSocket routes (sessions, streaming and join, uploads, 
 
 The agent API: POST /api/v1/agents/{slug}/responses (with the durable-runs switch on every call becomes an agent_run job through the agent_job_protocol outbox and a synchronous call waits for it; otherwise it runs on the local ChatManager or is queued as an agent_response job), multi-turn sessions streamed as AG-UI SSE, run reads and attention, and depth-1 delegation that spawns the delegate under the original caller's identity. A coordination lease serializes turns per session.
 
-- Code: `app/api/agent_runtime.py` `app/api/agent_sessions.py` `app/api/agent_sse.py` `app/api/agent_delegation.py`
 - Uses:
   - → `gwChatManager` ChatManager — create_session, turns, cancel and handle_delegation [in-process]
   - → `coordination` Coordination backend — Per-session turn lease [Redis]
@@ -1764,7 +1684,6 @@ The agent API: POST /api/v1/agents/{slug}/responses (with the durable-runs switc
 
 Owns every live chat and agent session on its replica: create, spawn through a sandbox provider, turn pump, seq-stamped broadcast, idle reap, takeover of a foreign session, delegation and auto-title. Built only in a gateway-role process; a session's live state exists only on the replica holding its chat:{id} lease.
 
-- Code: `app/chat/__init__.py` `app/chat/manager.py` `app/chat/persistence.py` `app/chat/types.py` `app/chat/config.py` `app/chat/audit.py` `app/chat/auto_title.py` `app/chat/session_status.py` `app/chat/session_export.py` `app/chat/message_parts.py` `app/chat/readiness.py` `app/chat/harness.py` `app/chat/grant_seed.py` `app/chat/conversation_link.py` `app/chat/agent_display.py` `app/chat/thumbnail_gate.py` `app/chat/session_identity.py` `app/chat/copresence_summary.py`
 - Uses:
   - → `gwRouting` Routing lease — Claims, renews and releases chat:{id} [in-process]
   - → `gwReplay` Replay and inbound streams — Stamps a seq on every outbound frame [in-process]
@@ -1799,7 +1718,6 @@ Owns every live chat and agent session on its replica: create, spawn through a s
 
 chat:{id} names the one gateway replica holding a session's live sandbox. Claimed on spawn and renewed on the idle-reaper heartbeat; an unreachable backend counts as a lost claim.
 
-- Code: `app/chat/routing.py`
 - Uses:
   - → `coordination` Coordination backend — Acquires, renews, reads and releases the chat:{id} lease [Redis]
 - Used by:
@@ -1812,7 +1730,6 @@ chat:{id} names the one gateway replica holding a session's live sandbox. Claime
 
 Every outbound frame gets a monotonic seq in a bounded chat-out:{id} stream, so a reconnect with ?last_seq receives the missed frames, or a full_refresh signal once they have aged out of the 1000-frame stream. A command that lands on a non-owning replica is forwarded through chat-in:{id}.
 
-- Code: `app/chat/replay.py` `app/chat/inbound.py` `app/chat/frame_seq.py`
 - Uses:
   - → `coordination` Coordination backend — chat-out:{id} and chat-in:{id} streams [Redis]
 - Used by:
@@ -1825,7 +1742,6 @@ Every outbound frame gets a monotonic seq in a bounded chat-out:{id} stream, so 
 
 /api/notifications/ws: each socket subscribes to the notify:{user} channel. The route closes on a process without the gateway role.
 
-- Code: `app/api/notifications_ws.py`
 - Uses:
   - → `coordination` Coordination backend — Subscribes to notify:{user} [Redis]
 
@@ -1837,7 +1753,6 @@ Every outbound frame gets a monotonic seq in a bounded chat-out:{id} stream, so 
 
 The SandboxProvider protocol with two engines: docker, which makes every container call through apps-runner and never touches the Docker socket, and kai-agent, the default chat provider, whose SSE stream is translated into runner frames. Staging the transcript, CLI wheel and uploads is provider-agnostic.
 
-- Code: `app/chat/provider.py` `app/chat/docker_provider.py` `app/chat/kai_engine_provider.py` `app/chat/kai_engine_files.py` `app/chat/sandbox_runner_client.py` `app/chat/sandbox_staging.py` `app/chat/sandbox_uploads.py`
 - Uses:
   - → `appsRunner` apps-runner — up, pause, resume, rm and stdin; NDJSON frame stream; file read and write [HTTP + bearer]
   - → `kaiAgent` kai-agent engine — Turns, stop, approval and sandbox file reads [HTTP + SSE, engine JWT]
@@ -1854,7 +1769,6 @@ The SandboxProvider protocol with two engines: docker, which makes every contain
 
 Seeds each user's workspace from the initial workspace template and builds per-session directories with the RBAC-filtered CLAUDE.md, marketplace plugins, corporate-memory rules, the user's memory notes, the skills catalog and agent profiles. Everything is resolved for the session's content identity, never a wider one.
 
-- Code: `app/chat/workdir.py` `app/chat/workspace_prompt.py` `app/chat/marketplace_payload.py` `app/chat/memory_rules.py` `app/chat/user_memory_rules.py` `app/chat/skills_catalog.py` `app/chat/profiles.py` `app/chat/profile_context.py` `app/chat/agent_profile.py`
 - Uses:
   - → `stateDisk` Instance data disk — Per-user workspace and session directories [File]
   - → `apiWorkspaceTemplates` Workspace templates and prompts — Renders the workspace CLAUDE.md; reads the initial workspace template [in-process]
@@ -1870,7 +1784,6 @@ Seeds each user's workspace from the initial workspace template and builds per-s
 
 Upload type allowlists for chat and collections, connector attachment catalogues, OOXML structural previews, per-slide deck images rendered with LibreOffice and cached by content hash, and image thumbnails.
 
-- Code: `src/corpus_allowlist.py` `src/attachment_sources.py` `src/chat_upload_types.py` `src/office_preview.py` `src/deck_preview.py` `src/images/__init__.py` `src/images/thumbnail.py`
 - Uses:
   - → `wkConvert` Document conversion — Converts a deck to PDF with LibreOffice [in-process]
   - → `apiJiraConnector` Jira connector — Jira attachment catalogue [in-process]
@@ -1887,7 +1800,6 @@ Upload type allowlists for chat and collections, connector attachment catalogues
 
 Runs agents called as an API: one-shot and durable agent jobs with the agent_job_protocol outbox, a start deadline and one terminal seam for cancel and close; headless and SSE sinks over ChatManager; json_schema structured output (prompt steering plus post-validation); unattended tool approvals; owner execution profiles bounded by operator ceilings. Untrusted JSON Schemas are evaluated only in a resource-limited child process.
 
-- Code: `app/chat/agent_jobs.py` `app/chat/agent_job_turns.py` `app/chat/agent_outcome.py` `app/chat/agent_run_*.py` `app/chat/agent_start_deadline.py` `app/chat/agent_usage.py` `app/chat/headless.py` `app/chat/streaming_sink.py` `app/chat/structured_output.py` `app/chat/tool_approvals.py` `app/agent_execution_policy.py` `app/agent_run_access.py` `src/schema_evaluation.py` `src/_schema_eval_worker.py`
 - Uses:
   - → `appState` App state — agent_runs, the agent_job_protocol outbox and execution profiles [SQL]
   - → `wkProductJobs` Agent, support, voice and wallet jobs — Queues agent_run jobs [job queue]
@@ -1912,7 +1824,6 @@ Runs agents called as an API: one-shot and durable agent jobs with the agent_job
 
 Checks what an answer claims against the tool calls in the chat: resolves document claims to RBAC-safe links, derives artifact sources, and serves suggested starters, memory follow-ups and the data overview. A declared source no tool call touched is still shown, marked unverified; the verdict is advisory and recomputed on read, never stored.
 
-- Code: `app/chat/sources.py` `app/chat/artifact_sources.py` `app/chat/document_links.py` `app/chat/suggestions.py` `app/chat/next_actions_memory.py` `app/chat/data_overview.py` `app/chat/data_overview_source.py`
 - Uses:
   - → `apiAccess` Access gates — Checks RBAC before linking a document [in-process]
   - → `apiGrants` Grant resolution — Accessible tables for the data overview [in-process]
@@ -1928,7 +1839,6 @@ Checks what an answer claims against the tool calls in the chat: resolves docume
 
 The artifact-companion profile (read-only, bound to one artifact version) and the artifact-discuss profile (unbound, or bound to an artifact and following its head): grounds a reader's text, element and region selections against the stored version, stages selection images and renders approval previews for artifact writes. A reader can discuss only what they can open.
 
-- Code: `app/chat/artifact_companion.py` `app/chat/artifact_chat.py` `app/chat/artifact_attachments.py` `app/chat/artifact_selection*.py` `app/chat/approval_preview.py`
 - Uses:
   - → `apiArtifactsService` Artifacts service — Reads the published version to ground a selection [in-process]
   - → `apiArtifacts` Artifacts API — Previews comment and publish payloads [in-process]
@@ -1945,7 +1855,6 @@ The artifact-companion profile (read-only, bound to one artifact version) and th
 
 At turn end copies the files the agent wrote under /work/outputs in its sandbox to the object store and registers them in agent_artifacts, scoped to the session and turn. Best-effort: a no-op without an object store.
 
-- Code: `app/chat/artifact_harvest.py`
 - Uses:
   - → `gwProvider` Sandbox providers — Reads output files from the sandbox [in-process]
   - → `objectStore` Object store — Uploads harvested files [S3]
@@ -1960,7 +1869,6 @@ At turn end copies the files the agent wrote under /work/outputs in its sandbox 
 
 Seams the secret broker and auto-title rely on: keyless upstream credentials (Anthropic workload-identity token exchange, Google access tokens for Vertex), the per-turn record ChatManager publishes so a broker on any replica can attribute a call to the turn, and the usage and timing counters the broker writes and ChatManager drains once per turn. No credential from here may reach the sandbox.
 
-- Code: `app/auth/wif.py` `app/auth/vertex_gcp.py` `app/chat/turn_usage.py` `app/chat/turn_context.py`
 - Uses:
   - → `anthropic` Anthropic API — Workload-identity token exchange [HTTPS]
   - → `vertex` Google Vertex AI — Google access tokens [HTTPS]
@@ -1977,7 +1885,6 @@ Seams the secret broker and auto-title rely on: keyless upstream credentials (An
 
 The Slack surface, running inside the gateway process: signature-verified HTTP events, slash commands and interactivity, or one Socket Mode connection held under the slack-socket-mode lease. Binds Slack users to Agnes users with a six-digit code and streams turns into threaded replies. services/teams_bot holds a Bot Framework verifier no runtime code imports.
 
-- Code: `services/slack_bot/**` `services/teams_bot/**`
 - Uses:
   - → `gwChatManager` ChatManager — Runs a direct message or mention as a chat turn [in-process]
   - → `slack` Slack — Threaded replies, ephemeral messages and reactions [HTTPS]
@@ -1994,7 +1901,6 @@ The Slack surface, running inside the gateway process: signature-verified HTTP e
 
 The browser voice WebSocket (/api/v1/agents/{slug}/voice, ticket-authenticated) and Twilio phone-call webhooks and media stream. Twilio signatures are validated on every webhook and stream; sockets close on a process without the gateway role.
 
-- Code: `app/api/voice_*.py`
 - Uses:
   - → `apiVoice` Voice calls — Bridges the call to a voice session [in-process]
   - → `coordination` Coordination backend — Voice tickets and call leases [Redis]
@@ -2026,7 +1932,6 @@ Durable jobs with lease and heartbeat: the data path (connectors, orchestrator, 
 
 Durable jobs: lane slots claim with claim_next (FOR UPDATE SKIP LOCKED, a fresh lease_token per claim), heartbeat at a third of the lease, reap expired leases and drain on shutdown; a stale slot's late write is rejected by its lease_token. Lanes are heavy, light, agent and extraction, chosen with AGNES_WORKER_LANES; a process that runs extraction also starts an implicit interactive lane for sharepoint-folder-reindex. register_all_kinds holds the handlers for about 50 job kinds; agent_response and agent_run register only where a live ChatManager exists.
 
-- Code: `app/worker/__init__.py` `app/worker/runtime.py` `app/worker/registry.py` `app/worker/wakeup.py` `app/worker/kinds.py`
 - Uses:
   - → `appState` App state — claim_next, heartbeat, complete and fail on jobs; LISTEN agnes_jobs wakeup [SQL]
   - → `apiManifest` Distribution and sync API — data-refresh runs the _run_sync body [in-process]
@@ -2068,7 +1973,6 @@ Durable jobs: lane slots claim with claim_next (FOR UPDATE SKIP LOCKED, a fresh 
 
 Handlers for agent_run (a durable agent run on the agent lane, registered only on a process with a live ChatManager) and agent-job-sweep (registered on every worker); support-sync retries of the support mirror; voice-call-post and voice-call-sweep summaries; wallet-reconcile and wallet-catalog-sync.
 
-- Code: `app/worker/kinds_agent_run.py` `app/worker/kinds_support_sync.py` `app/worker/kinds_voice.py` `app/worker/kinds_wallet_*.py`
 - Uses:
   - → `gwChatManager` ChatManager — Runs the agent turn on the live ChatManager [in-process]
   - → `apiNotify` Notifications and operator mirrors — Retries undelivered support reports and comments [in-process]
@@ -2092,7 +1996,6 @@ Handlers for agent_run (a durable agent run on the agent lane, registered only o
 
 One SSRF-hardened, HMAC-signed webhook transport (resolve and pin before every send) for agent and artifact webhooks, plus the agent-job-deliveries outbox with exponential backoff, artifact watch digests and relays to Slack, Telegram and webhook channels, mention delivery and expiry reminders. A user-supplied URL leaves the instance only through this transport.
 
-- Code: `app/chat/webhook_delivery.py` `app/artifacts/watch_delivery.py` `app/worker/kinds_artifact_expiry.py` `app/worker/kinds_artifact_mentions.py` `app/worker/kinds_agent_job_deliveries.py`
 - Uses:
   - → `webhookReceivers` Webhook receivers — HMAC-signed POST to an owner-registered URL, IP pinned after a public-address check [HTTPS]
   - → `slack` Slack — Artifact watch digests [HTTPS]
@@ -2118,7 +2021,6 @@ One SSRF-hardened, HMAC-signed webhook transport (resolve and pin before every s
 
 Pulls registered Keboola Storage tables into extracts/keboola: DuckDB extension ATTACH first, Storage API exports with signed-URL slice downloads as the fallback, skipping tables unchanged upstream and merging incremental and partitioned tables. Every output is published atomically; the Storage API clients refuse an endpoint that differs from an operator-configured Keboola endpoint pin, and with no pin any stack URL is accepted.
 
-- Code: `connectors/keboola/**`
 - Uses:
   - → `keboola` Keboola — Attaches the project and copies tables to parquet [DuckDB Keboola extension]
   - → `keboola` Keboola — Export jobs, table metadata and change detection; signed-URL slice downloads [Storage API, HTTPS]
@@ -2138,7 +2040,6 @@ Pulls registered Keboola Storage tables into extracts/keboola: DuckDB extension 
 
 The single entry point for BigQuery: config and credentials (key file, ADC through the metadata server, per-user delegated OAuth), DuckDB BigQuery sessions, dry-run cost estimates, job labels and metadata. The extractor writes remote views for remote rows and materializes registered SQL to data/*.parquet under the per-materialize byte budget; the api role loads the same package for remote queries, so a change here changes query-time behaviour too.
 
-- Code: `connectors/bigquery/**`
 - Uses:
   - → `bigquery` Google BigQuery — Attaches datasets and creates remote views [DuckDB BigQuery extension]
   - → `bigquery` Google BigQuery — Dry-run estimates and labelled Storage Read and jobs API reads [google-cloud-bigquery]
@@ -2161,7 +2062,6 @@ The single entry point for BigQuery: config and credentials (key file, ADC throu
 
 A Statement Execution API client with no SDK: materializes registered SQL to parquet, runs per-query remote execution under byte_limit, binds policy parameters, probes connectivity and can ATTACH Unity Catalog (experimental). A capped remote result is refused, never returned short; the client enforces an operator-configured Databricks endpoint pin and discovery checks the ATTACH host allowlist, and with neither configured any host is accepted.
 
-- Code: `connectors/databricks/**`
 - Uses:
   - → `databricks` Databricks — Runs registered SQL and fetches Arrow results [Statement Execution API]
   - → `databricks` Databricks — Optional Unity Catalog ATTACH for local joins [DuckDB uc_catalog]
@@ -2183,7 +2083,6 @@ A Statement Execution API client with no SDK: materializes registered SQL to par
 
 Connects through DuckDB's snowflake community extension to ATTACH accounts for remote rows, materialize registered SQL to parquet, browse the catalog and read remote columns. A host outside the ATTACH host allowlist is refused before the secret is created; with no allowlist configured any host passes.
 
-- Code: `connectors/snowflake/**`
 - Uses:
   - → `snowflake` Snowflake — Attaches the account and runs materialized SQL [DuckDB Snowflake extension]
   - → `extracts` Extracts tree — data/*.parquet and extract.duckdb views [File]
@@ -2203,7 +2102,6 @@ Connects through DuckDB's snowflake community extension to ATTACH accounts for r
 
 Scans /data/extracts, validates every source and table identifier, ATTACHes each extract.duckdb and either rebuilds server.duckdb and swaps it atomically (legacy) or copy-ingests into DuckLake, always under rebuild_mutex() (an in-process lock plus a Postgres advisory lease). Also holds the sync_state key resolver and the sync_schedule evaluator.
 
-- Code: `src/orchestrator.py` `src/scheduler.py` `src/sync_state_key.py`
 - Uses:
   - → `extracts` Extracts tree — Scans and attaches every extract.duckdb read-only; hashes parquet parts [DuckDB]
   - → `analytics` Analytics plane — Rebuilds master views, or copy-ingests into DuckLake [DuckDB / DuckLake]
@@ -2235,7 +2133,6 @@ Scans /data/extracts, validates every source and table identifier, ATTACHes each
 
 Helpers every writer of the extract.duckdb contract uses: atomic parquet publish (temp file plus os.replace, so no reader sees a partial file), per-type validation of source_connections config, table-to-connection resolution, the gate deciding which sources may replay _remote_attach, and cleanup of orphaned _remote_attach rows.
 
-- Code: `src/parquet_publish.py` `src/connection_resolver.py` `src/connection_specs.py` `src/remote_attach_gate.py` `src/remote_attach_cleanup.py`
 - Uses:
   - → `extracts` Extracts tree — Publishes parquet atomically; removes orphaned _remote_attach rows [File]
   - → `apiEgressSafety` Egress allowlists and outbound safety — Pins and normalizes connection endpoints [in-process]
@@ -2255,7 +2152,6 @@ Helpers every writer of the extract.duckdb contract uses: atomic parquet publish
 
 Per-table and per-column statistics, alerts and sample rows over the extracts tree, profiled one table per fresh subprocess during data-refresh so a large table cannot exhaust the process; the generic JSON-over-stdin subprocess runner it shares with JSON Schema evaluation; and the prompt and parse core of agnes admin autodoc-tables.
 
-- Code: `src/profiler.py` `src/_profiler_worker.py` `src/table_autodoc.py` `src/_subprocess_runner.py`
 - Uses:
   - → `extracts` Extracts tree — read_parquet over data/*.parquet [DuckDB]
   - → `appState` App state — Reads the metric-to-table map [SQL]
@@ -2271,7 +2167,6 @@ Per-table and per-column statistics, alerts and sample rows over the extracts tr
 
 The vendor-neutral ObjectStore protocol with one S3-compatible implementation, and the _mirrored.json marker index the manifest trusts before it issues a signed URL. Resolves to none, meaning app-served downloads, when signed URLs are off or no bucket is configured; it never fails a manifest build.
 
-- Code: `src/object_store.py` `src/distribution.py`
 - Uses:
   - → `objectStore` Object store — Uploads changed parquet, reads and presigns objects, maintains _mirrored.json [S3]
   - → `extracts` Extracts tree — Reads the parquet the manifest already serves [File]
@@ -2289,7 +2184,6 @@ The vendor-neutral ObjectStore protocol with one S3-compatible implementation, a
 
 The SharePoint document pipeline: per-drive Graph delta crawl with persisted delta links, shard planning, conversion and anonymization of each file in a memory-capped child process, ingest into corpus tables, change-notification subscriptions and completeness checks. Also mirrors item permissions into source-scoped groups and collection grants. A document that cannot be anonymized is never ingested raw, and under-sharing is surfaced, never granted silently.
 
-- Code: `connectors/sharepoint/**`
 - Uses:
   - → `sharepoint` Microsoft SharePoint — Delta crawl, item download, permissions and change subscriptions [Microsoft Graph]
   - → `entra` Microsoft Entra ID — App-only token with certificate credentials [HTTPS]
@@ -2311,7 +2205,6 @@ The SharePoint document pipeline: per-drive Graph delta crawl with persisted del
 
 The one document-to-markdown converter behind every ingest path: Docling or markitdown for Office, LibreOffice resave for legacy formats, pypdfium2 with heading and table reconstruction for PDF, LLM OCR for scans without a text layer, vision transcription for images. It reports a deterministic error class rather than emitting wrong structure.
 
-- Code: `src/ingest/convert.py` `src/ingest/pdf_structure.py` `src/ingest/scan_ocr.py` `src/ingest/vision.py` `src/ingest/text_extract.py` `src/ingest/confluence.py`
 - Uses:
   - → `anthropic` Anthropic API — Scan OCR and image transcription [HTTPS]
   - → `vertex` Google Vertex AI — Scan OCR and image transcription on Vertex [HTTPS]
@@ -2329,7 +2222,6 @@ The one document-to-markdown converter behind every ingest path: Docling or mark
 
 Deterministic regex tier plus an optional LLM entity-recognition tier that replace entities with per-instance HMAC pseudonyms and unified aliases. The key is an operator-set environment variable when present (named by extraction.anonymization.hmac_key_env and checked against an allowlist), otherwise the vault row anonymization/hmac_key, provisioned once with an audit row; with a self-hosted detector configured, documents never fall back to a cloud model.
 
-- Code: `src/anonymization*.py`
 - Uses:
   - → `anthropic` Anthropic API — LLM entity detection [HTTPS]
   - → `vertex` Google Vertex AI — LLM entity detection on Vertex [HTTPS]
@@ -2352,7 +2244,6 @@ Deterministic regex tier plus an optional LLM entity-recognition tier that repla
 
 The LLM stage after a crawl: each document is read once with one system prompt plus the instance ontology, over synchronous calls or Anthropic Message Batches. Results go through the same facts ingest core as the HTTP route, so audience validation and the orphan sweep cannot differ.
 
-- Code: `connectors/sharepoint/facts_extraction.py` `connectors/sharepoint/facts_prompt.py`
 - Uses:
   - → `anthropic` Anthropic API — Per-document extraction; Message Batches for bulk passes [HTTPS]
   - → `vertex` Google Vertex AI — Synchronous extraction with per-connection region pinning [HTTPS]
@@ -2371,7 +2262,6 @@ The LLM stage after a crawl: each document is read once with one system prompt p
 
 A provider-agnostic structured-extraction client built from the instance ai block: Anthropic json_schema, Claude on Vertex, or any OpenAI-compatible endpoint with a json_schema to json_object to prompt-JSON fallback, plus deadlines and tracing. The api, worker and gateway all use it, so an interface change ripples across every role.
 
-- Code: `connectors/llm/**`
 - Uses:
   - → `anthropic` Anthropic API — Structured extraction [HTTPS]
   - → `vertex` Google Vertex AI — Claude on Vertex with application default credentials [HTTPS]
@@ -2404,7 +2294,6 @@ A provider-agnostic structured-extraction client built from the instance ai bloc
 
 Corporate memory capture and review: the signal pass over analysed conversations stores memory_signals; proposal review applies improvement proposals to memory_items within the user's curated domains, automatically under the auto approval policy; corporate-memory-import copies legacy knowledge_items into memory_items; and the legacy corporate-memory job (a no-op when corporate_memory_v2 is on) sends every user's CLAUDE.local.md plus the catalog to one LLM call that must preserve item ids.
 
-- Code: `src/corporate_memory/**` `src/memory_detection_logging.py` `services/corporate_memory/**` `app/worker/kinds_corporate_memory.py`
 - Uses:
   - → `wkLlmClient` LLM extraction client — Catalog refresh, signal extraction, tagging and contradiction detection [in-process]
   - → `wkSessionAnalysis` Session facet analysis — Conversation records and knowledge-signal references [in-process]
@@ -2424,7 +2313,6 @@ Corporate memory capture and review: the signal pass over analysed conversations
 
 Conversation facet extraction (deterministic facets, one structured LLM call with the transcript fenced as untrusted, reconciliation where recorded fact overrides the model) and the Postgres-only jobs around it: session-facets, session-topics fit and assign, conversation-export, client-session projection and next-action mining. The export advances its watermark only after a 2xx.
 
-- Code: `src/session_analysis/**` `app/worker/kinds_session_facets.py` `app/worker/kinds_session_topics.py` `app/worker/kinds_conversation_export.py` `app/worker/kinds_client_session_projection.py` `app/worker/kinds_next_action_mining.py`
 - Uses:
   - → `wkLlmClient` LLM extraction client — Facet extraction [in-process]
   - → `webhookReceivers` Webhook receivers — Conversation export as NDJSON batches to an allowlisted endpoint [HTTPS]
@@ -2445,7 +2333,6 @@ Conversation facet extraction (deterministic facets, one structured LLM call wit
 
 Legacy session-collector job that copies home-directory transcripts into /data/user_sessions; a no-op wherever AGNES_SKIP_LEGACY_COLLECTOR=1, which every compose service sets.
 
-- Code: `services/session_collector/**`
 - Uses:
   - → `stateDisk` Instance data disk — Copies home-directory transcripts into /data/user_sessions [File]
 - Used by:
@@ -2458,7 +2345,6 @@ Legacy session-collector job that copies home-directory transcripts into /data/u
 
 Builds one DuckDB file per Collection (chunks and embeddings) for the manifest and local search, and regenerates admin-defined digests only when their source fingerprints change.
 
-- Code: `src/knowledge_packaging.py` `src/knowledge_digests.py`
 - Uses:
   - → `wkLlmClient` LLM extraction client — Digest regeneration [in-process]
   - → `stateDisk` Instance data disk — Packaged knowledge files under DATA_DIR/knowledge [File]
@@ -2474,7 +2360,6 @@ Builds one DuckDB file per Collection (chunks and embeddings) for the manifest a
 
 Clones or fast-forwards each registered marketplace into DATA_DIR/marketplaces/<slug>, seeds the bundled and contributed marketplaces, parses marketplace-metadata.json and mirrors its external assets. Repository tokens travel only in the git subprocess environment, never argv.
 
-- Code: `src/marketplace.py` `src/marketplace_asset_*.py` `src/marketplace_metadata*.py` `src/marketplace_urls.py` `src/marketplace_listing.py` `src/skill_contribution.py`
 - Uses:
   - → `marketplaceRepos` Marketplace git repositories — Shallow clone or fetch and reset [git]
   - → `marketplaceRepos` Marketplace git repositories — Mirrors cover images and docs named in marketplace-metadata.json [HTTPS]
@@ -2493,7 +2378,6 @@ Clones or fast-forwards each registered marketplace into DATA_DIR/marketplaces/<
 
 Artifacts background work: draining the two-phase blob-deletion outbox, expiring reserved uploads and reconciling the bucket under one instance-wide lease; LLM summaries and the code review that viewer-mode live data waits on; usage telemetry export. GC never decides a key is safe to delete, and a head version without a passing review never hands reader rows to author JavaScript.
 
-- Code: `src/artifacts/gc.py` `src/artifacts/summaries.py` `src/artifacts/code_review*.py` `src/artifacts/usage_telemetry.py`
 - Uses:
   - → `apiArtifactsBlobStore` Artifacts blob store — Deletes and lists artifact objects [in-process]
   - → `apiArtifactsService` Artifacts service — Reads version content and records review state [in-process]
@@ -2515,7 +2399,6 @@ Artifacts background work: draining the two-phase blob-deletion outbox, expiring
 
 No database of its own: calls /api/admin/run-* and other REST endpoints on offset cadences with a bearer token over the compose network, reads its rows from the instance.yaml overlay and keeps only its last-run timestamps on the data disk.
 
-- Code: `services/scheduler/**`
 - Uses:
   - → `api` role: api — Calls run-* and other endpoints on offset cadences [HTTP + bearer]
   - → `apiInstanceAdmin` Instance admin and operations — run-* maintenance endpoints [HTTP + bearer]
@@ -2527,7 +2410,6 @@ No database of its own: calls /api/admin/run-* and other REST endpoints on offse
 
 One-shot containers that run alembic upgrade head and the DuckDB-to-Postgres copy before the app and scheduler start.
 
-- Code: `migrations/**`
 - Uses:
   - → `appState` App state — alembic upgrade head; DuckDB-to-Postgres copy [SQL]
 - Used by:
@@ -2539,7 +2421,6 @@ One-shot containers that run alembic upgrade head and the DuckDB-to-Postgres cop
 
 The only process holding the Docker socket: creates, wakes, sleeps and removes chat sandboxes and data-app containers under an image allowlist with fixed mounts, and serves the E2B-compatible sandbox gateway for kai-agent. No RBAC of its own: it trusts the shared X-Runner-Token on /apps and /sandboxes and the X-API-KEY gateway key on /e2b.
 
-- Code: `services/apps_runner/**`
 - Uses:
   - → `sandbox` Chat sandbox — Creates and destroys the container [Docker socket]
   - → `dataApp` Hosted data app — Creates, wakes and sleeps the container [Docker socket]
@@ -2558,7 +2439,6 @@ The only process holding the Docker socket: creates, wakes, sleeps and removes c
 
 Fail-closed CONNECT allowlist for docker-provider chat sandboxes in allowlist egress mode; refuses private and loopback ranges, and the sandbox reaches Agnes itself directly.
 
-- Code: `services/egress_proxy/**`
 - Used by:
   - ← `sandbox` Chat sandbox — Outbound connections when the docker provider runs in allowlist egress mode [CONNECT]
 
@@ -2577,7 +2457,6 @@ A second instance of the egress-proxy image on the data-apps network: any public
 
 Long-poll bot under one telegram-poll lease: verification codes, /status and notification dispatch. It relays no chat.
 
-- Code: `services/telegram_bot/**`
 - Uses:
   - → `telegram` Telegram — Long poll; sends messages [HTTPS]
   - → `coordination` Coordination backend — telegram-poll leader lease; publishes notify:{user} [Redis]
@@ -2590,7 +2469,6 @@ Long-poll bot under one telegram-poll lease: verification codes, /status and not
 
 One per chat or agent session with the caller's stack materialized (skills, data, CLAUDE.md, memory), holding no model credential: model calls go through the broker. Under the docker provider it runs the in-sandbox runner and relay on an internal network: no egress in docker_egress_mode none (the default), egress only through the egress proxy in allowlist mode, unrestricted in open mode. Under the default kai-agent provider the engine drives it on a non-internal network or as an E2B microVM, with direct internet egress.
 
-- Code: `app/chat/runner.py` `app/chat/relay.py` `app/initial_workspace_default/**`
 - Uses:
   - → `api` role: api — Agnes API and MCP calls; model calls through the broker [HTTP]
   - → `egressProxy` egress-proxy — Outbound connections when the docker provider runs in allowlist egress mode [CONNECT]
@@ -2605,7 +2483,6 @@ One per chat or agent session with the caller's stack materialized (skills, data
 
 External turn engine deployed next to Agnes and the default chat provider: its own agent loop and conversation store, calling back into Agnes with scoped tickets. services/kai_engine_stub is a development stand-in.
 
-- Code: `services/kai_engine_stub/**`
 - Uses:
   - → `api` role: api — Scoped tickets, MCP proxy and workspace tarball [HTTP]
   - → `appsRunner` apps-runner — E2B-compatible sandbox gateway when sandboxes run locally [HTTP]
@@ -2634,7 +2511,6 @@ Analyst-authored Flask, Dash or static app next to the data, reached only throug
 
 Leases, pub/sub, streams, TTL keys and counters behind one contract with Redis and in-process implementations; Redis is what makes a role split and multi-replica chat possible. Job leases are not here: they live in the jobs table.
 
-- Code: `app/coordination/**`
 - Used by:
   - ← `api` role: api — Rate limits, caches, leases, notifications [Redis]
   - ← `gateway` role: gateway — Routing leases, replay streams, notification pub/sub [Redis]
@@ -2889,7 +2765,6 @@ pull, query, snapshot, push, stack, agent, chat, admin and the stdio MCP server.
 
 The Typer entry point that registers every command group, resolves the active profile (~/.config/agnes for the default one, ~/.config/agnes/profiles/<name> for a named one; AGNES_CONFIG_DIR overrides the root) and owns the shared HTTP clients (cli/client.py and the Arrow client cli/v2_client.py). Through them the PAT goes only as Authorization: Bearer, a 502/503/504 maintenance answer is waited out only on idempotent methods, and a redirect is a hard stop; a few call sites (group refresh, telemetry probe, MCP chat upload, setup-token exchange, version probes, signed-URL fetch) open their own httpx client.
 
-- Code: `cli/__init__.py` `cli/main.py` `cli/client.py` `cli/v2_client.py` `cli/api_paths.py` `cli/config.py` `cli/profile.py` `cli/auth_errors.py` `cli/error_render.py` `cli/deprecation.py` `cli/server_moved.py` `cli/maintenance.py` `cli/commands/__init__.py` `cli/commands/config.py` `cli/commands/profile.py` `cli/lib/__init__.py` `cli/lib/server_features.py`
 - Uses:
   - → `caddy` Caddy — Every server call: JSON REST with a bearer PAT [HTTPS]
   - → `cliSharedContracts` CLI and server shared contracts — Matches the 401 detail literals [in-process]
@@ -2900,7 +2775,6 @@ The Typer entry point that registers every command group, resolves the active pr
 
 Browser loopback sign-in with a state-bound callback on 127.0.0.1, PAT listing and revocation, and identity commands. The loopback verifies its own state, so a forged callback cannot inject a foreign code.
 
-- Code: `cli/commands/auth.py` `cli/commands/tokens.py` `cli/lib/loopback.py` `cli/token_status.py`
 - Uses:
   - → `apiOnboarding` Onboarding and self-service API — Loopback login: /cli/auth/start and /cli/auth/exchange; /api/me [HTTPS]
   - → `apiIdentityApi` Users, groups and tokens API — Personal access tokens under /auth/tokens [HTTPS]
@@ -2912,7 +2786,6 @@ Browser loopback sign-in with a state-bound callback on 127.0.0.1, PAT listing a
 
 Vocabulary the CLI and the server both import so neither side drifts: the supported AI clients and their capabilities, the launcher word, the 401 detail literals the CLI matches, and transcript-part size caps.
 
-- Code: `src/clients.py` `src/launcher_word.py` `src/auth_error_literals.py` `src/transcript_parts.py`
 - Used by:
   - ← `apiPatResolver` Caller resolution — Raises the 401 literals the CLI matches [in-process]
   - ← `apiWeb` Web pages — Client capability table [in-process]
@@ -2930,7 +2803,6 @@ Vocabulary the CLI and the server both import so neither side drifts: the suppor
 
 agnes pull: reads the RBAC-filtered manifest, downloads only parquet whose md5 changed (signed URL first, the app route as fallback), rebuilds local DuckDB views and syncs the server-managed km_* and ka_* rule files. A dry run writes nothing, and the km_* namespace belongs to the server.
 
-- Code: `cli/commands/pull.py` `cli/lib/pull.py` `cli/lib/pull_sync.py` `cli/commands/watch.py`
 - Uses:
   - → `apiManifest` Distribution and sync API — GET /api/sync/manifest and /api/data/{table}; pull confirmation [HTTPS]
   - → `apiKnowledgeApi` Corporate memory and knowledge API — Memory bundle, knowledge digests and knowledge packages [HTTPS]
@@ -2949,7 +2821,6 @@ agnes pull: reads the RBAC-filtered manifest, downloads only parquet whose md5 c
 
 agnes query, catalog, schema, describe, sample, explore, search and snapshot. scope=auto runs read-only on the local DuckDB and falls back to the server with a [scope] note; snapshots materialize filtered remote subsets locally; local runs stay read-only and are spooled as audit events for push. Also searches pulled knowledge packages with the server's retrieval code.
 
-- Code: `cli/commands/query.py` `cli/commands/snapshot.py` `cli/lib/snapshot.py` `cli/snapshot_meta.py` `cli/lib/query_scope.py` `cli/query_hints.py` `cli/commands/catalog.py` `cli/commands/schema.py` `cli/commands/describe.py` `cli/commands/sample.py` `cli/commands/explore.py` `cli/commands/search.py` `cli/commands/disk_info.py` `cli/lib/audit_spool.py` `src/search/local.py`
 - Uses:
   - → `apiQuery` Query API — Server-side execution: POST /api/query [HTTPS]
   - → `apiCatalog` Catalog and table metadata API — /api/v2/scan for snapshots; schema, sample, catalog, profiles and metrics [HTTPS]
@@ -2966,7 +2837,6 @@ agnes query, catalog, schema, describe, sample, explore, search and snapshot. sc
 
 Commands over semantic models, the glossary, collections, the fact graph, in-app documentation, connector attachments and the user's own data-source credentials, plus the bundled CLI skills. Thin REST clients; collection file and job paths and documentation slugs are percent-encoded, other ids are interpolated as typed.
 
-- Code: `cli/commands/semantic_model.py` `cli/commands/glossary.py` `cli/commands/collections.py` `cli/commands/graph.py` `cli/commands/docs.py` `cli/commands/attachment.py` `cli/commands/skills.py` `cli/commands/connectors.py` `cli/commands/sources.py` `cli/skills/**`
 - Uses:
   - → `apiSemanticApi` Semantic layer API — Semantic models and feedback [HTTPS]
   - → `apiCatalog` Catalog and table metadata API — Glossary [HTTPS]
@@ -2983,7 +2853,6 @@ Commands over semantic models, the glossary, collections, the fact graph, in-app
 
 agnes init, onboard, update, update-workspace and self-upgrade plus the client hook entry points: bootstrap an analyst workspace and re-converge it on every SessionStart (CLI upgrade, workspace template, hooks, status line, slash commands, marketplace, pull) under a single-instance lock. Every step is best-effort and every hook ends with '; true'; the update and push hooks run detached, the SessionStart status-line hook runs synchronously to report the previous run's problems, and third-party hooks are left untouched.
 
-- Code: `cli/commands/init.py` `cli/commands/onboard.py` `cli/commands/onboarded.py` `cli/commands/update.py` `cli/commands/update_workspace.py` `cli/commands/hook.py` `cli/commands/statusline.py` `cli/commands/self_upgrade.py` `cli/commands/_win_deferred_update.py` `cli/lib/hooks.py` `cli/lib/commands.py` `cli/lib/initial_workspace.py` `cli/lib/workspace_manifest.py` `cli/lib/workspace_resolve.py` `cli/lib/override.py` `cli/lib/shortcut.py` `cli/update_check.py` `cli/upgrade_status.py` `cli/win_app_control.py` `cli/templates/**`
 - Uses:
   - → `apiOnboarding` Onboarding and self-service API — Server-rendered CLAUDE.md, the initial workspace template, connector params, the CLI wheel [HTTPS]
   - → `claudeCode` Claude Code workspace — Workspace hooks, status line, slash commands and the CLAUDE.md profile block [File]
@@ -3001,7 +2870,6 @@ agnes init, onboard, update, update-workspace and self-upgrade plus the client h
 
 Uploads new or grown Claude Code and Codex session transcripts (JWT-shaped tokens redacted), CLAUDE.local.md and spooled local audit events. Honours the private-session list and the workspace content-export policy, where false makes push a no-op for content.
 
-- Code: `cli/commands/push.py` `cli/commands/mark_private.py` `cli/lib/content_export.py` `cli/lib/session_paths.py` `cli/lib/session_retract.py` `cli/lib/session_health.py` `cli/lib/transcript_redact.py` `cli/lib/upload_log.py` `cli/lib/push_lock.py` `cli/lib/private_list.py`
 - Uses:
   - → `claudeCode` Claude Code workspace — Reads session transcripts and CLAUDE.local.md [File]
   - → `codex` Codex workspace — Reads Codex rollout files [File]
@@ -3016,7 +2884,6 @@ Uploads new or grown Claude Code and Codex session transcripts (JWT-shaped token
 
 agnes global and agnes telemetry plus the client adapters for Claude Code and Codex: user-scope rails, hooks, MCP entries, plugins and OTLP export settings per client. On anything unexpected it warns and leaves the user's file untouched; Claude-owned JSON is written only through the claude CLI.
 
-- Code: `cli/commands/global_scope.py` `cli/lib/user_scope.py` `cli/clients/**` `cli/commands/telemetry.py` `cli/lib/telemetry_setup.py` `cli/lib/telemetry_token.py`
 - Uses:
   - → `claudeCode` Claude Code workspace — User-scope rails, hook, MCP entry and OTLP environment [File + claude CLI]
   - → `codex` Codex workspace — config.toml with the MCP entry and OTLP exporter; hooks plugin [File + codex CLI]
@@ -3032,7 +2899,6 @@ agnes global and agnes telemetry plus the client adapters for Claude Code and Co
 
 The stdio MCP server: foundation tools (catalog, query, describe, collections, issues, data apps) plus RBAC-filtered passthrough tools registered at start. Runs per session inside the chat sandbox and, through agnes global, in Claude Code; its read-only tool set is mirrored in the sandbox runner, so a tool's readOnly annotation must not change silently.
 
-- Code: `cli/mcp/**` `cli/commands/mcp.py`
 - Uses:
   - → `apiCatalog` Catalog and table metadata API — Catalog, schema and sample tools [HTTPS]
   - → `apiQuery` Query API — Query tool [HTTPS]
@@ -3056,7 +2922,6 @@ The stdio MCP server: foundation tools (catalog, query, describe, collections, i
 
 agnes stack, library, marketplace, my-stack, store and refresh-marketplace: browse and subscribe the user's stack and keep a per-profile git clone of the RBAC-filtered marketplace registered in Claude Code. The PAT reaches git only through an environment-fed credential helper, never argv; the helper is scoped to the configured marketplace host and unscoped only when no host is configured.
 
-- Code: `cli/commands/stack.py` `cli/commands/library.py` `cli/commands/marketplace.py` `cli/commands/my_stack.py` `cli/commands/store.py` `cli/commands/refresh_marketplace.py` `cli/lib/marketplace.py` `cli/lib/automode.py`
 - Uses:
   - → `apiStackApi` Stack and library API — /api/stack, /api/library and /api/my-stack [HTTPS]
   - → `apiMarketplaceApi` Marketplace and Store API — /api/marketplace and /api/store [HTTPS]
@@ -3072,7 +2937,6 @@ agnes stack, library, marketplace, my-stack, store and refresh-marketplace: brow
 
 agnes agent (profiles, execution profile, triggers, memories, runs, schedules), agnes chat (interactive and --jsonl) and agnes wallet. Calls the /api/v1 agent and session API plus /api/chat for chat sessions, uploads and skills; no privileged back channel.
 
-- Code: `cli/commands/agent.py` `cli/commands/agent_profile.py` `cli/commands/agent_trigger.py` `cli/commands/chat.py` `cli/commands/chat_jsonl.py` `cli/commands/wallet.py` `cli/tool_preflight_text.py`
 - Uses:
   - → `apiAgentsApi` Agent profiles API — Agent profiles, triggers, memories and schedules [HTTPS]
   - → `gwAgentSessions` Agent sessions API — Responses and multi-turn sessions streamed as AG-UI SSE [HTTPS]
@@ -3086,7 +2950,6 @@ agnes agent (profiles, execution profile, triggers, memories, runs, schedules), 
 
 agnes artifact (versions, access requests, decisions, watches), design-system, content-system and agnes app for hosted data apps. REST clients only; authorization stays on the server.
 
-- Code: `cli/commands/artifact*.py` `cli/commands/design_system.py` `cli/commands/content_system.py` `cli/commands/data_apps.py`
 - Uses:
   - → `apiArtifacts` Artifacts API — Artifacts, design systems and content systems [HTTPS]
   - → `apiStackApi` Stack and library API — Sharing [HTTPS]
@@ -3101,7 +2964,6 @@ agnes artifact (versions, access requests, decisions, watches), design-system, c
 
 agnes admin for the registry, metadata, grants and groups, source connections, data packages, metrics, the semantic layer, SharePoint, Jira, support and voice secrets, SSO, service accounts, server config, MCP sources, jobs, processes, doctor and first-run setup. A few break-glass commands run on the server host straight against app state, through the repository factory.
 
-- Code: `cli/commands/admin.py` `cli/commands/admin_connection.py` `cli/commands/admin_data_package.py` `cli/commands/admin_metrics.py` `cli/commands/admin_semantic.py` `cli/commands/admin_sharepoint.py` `cli/commands/admin_jira.py` `cli/commands/admin_group_source.py` `cli/commands/admin_sso.py` `cli/commands/admin_service_account.py` `cli/commands/admin_config.py` `cli/commands/admin_autodoc.py` `cli/commands/db.py` `cli/commands/admin_jobs.py` `cli/commands/admin_process.py` `cli/commands/admin_doctor.py` `cli/commands/admin_mcp.py` `cli/commands/admin_support.py` `cli/commands/admin_voice.py` `cli/commands/setup.py` `cli/commands/admin_kai.py`
 - Uses:
   - → `apiInstanceAdmin` Instance admin and operations — /api/admin registry, config, jobs, processes and doctor [HTTPS]
   - → `apiIdentityApi` Users, groups and tokens API — Groups, grants, users, SSO and service accounts [HTTPS]
@@ -3126,7 +2988,6 @@ agnes admin for the registry, metadata, grants and groups, source connections, d
 
 agnes admin for activity, analytics, artifacts, telemetry ask, conversations, knowledge digests and packaging, the fact graph, issues, marketplaces, memory domains and corporate memory, news, sessions, contributed skills, store moderation, usage and wallet. REST clients only.
 
-- Code: `cli/commands/admin_activity.py` `cli/commands/admin_analytics.py` `cli/commands/admin_artifacts.py` `cli/commands/admin_ask.py` `cli/commands/admin_conversations.py` `cli/commands/admin_digest.py` `cli/commands/admin_graph.py` `cli/commands/admin_issue.py` `cli/commands/admin_knowledge_packaging.py` `cli/commands/admin_marketplace.py` `cli/commands/admin_memory_domain.py` `cli/commands/admin_news.py` `cli/commands/admin_sessions.py` `cli/commands/admin_skills.py` `cli/commands/admin_store.py` `cli/commands/admin_ui_preview.py` `cli/commands/admin_usage.py` `cli/commands/admin_wallet.py` `cli/commands/memory_admin.py`
 - Uses:
   - → `apiUsage` Usage and sessions admin API — Activity, telemetry, sessions and usage [HTTPS]
   - → `apiKnowledgeApi` Corporate memory and knowledge API — Memory, memory domains and digests [HTTPS]
@@ -3144,7 +3005,6 @@ agnes admin for activity, analytics, artifacts, telemetry ask, conversations, kn
 
 agnes status, diagnose, doctor, issue, notifications and changelog: workspace health (initialized, data fresh, hooks active, sessions reaching the server), a redacted support bundle, and filing or following issue reports. status and diagnose share one definition of a locally present table.
 
-- Code: `cli/commands/diagnose.py` `cli/commands/doctor.py` `cli/commands/issue.py` `cli/commands/status.py` `cli/commands/notifications.py` `cli/commands/changelog.py` `cli/issue_render.py` `cli/issue_status_filter.py` `cli/lib/local_tables.py` `cli/lib/jira_partition_check.py`
 - Uses:
   - → `apiInstanceAdmin` Instance admin and operations — Health and doctor [HTTPS]
   - → `apiIssues` Issue reports and support mirror — Issue reports [HTTPS]

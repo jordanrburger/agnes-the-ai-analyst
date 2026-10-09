@@ -12,7 +12,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
 WORKSPACE = "docs/c4/workspace.dsl"
-CODEMAP_NAME = "CODEMAP.md"
+MODEL_NAME = "MODEL.md"
 DIAGRAMS_NAME = "DIAGRAMS.md"
 GENERATE_HINT = "python3 scripts/c4.py generate"
 DEFAULT_BASE = "origin/main"
@@ -39,7 +39,6 @@ STAR_NEIGHBOUR_KINDS = {
 TOKEN = re.compile(r'"((?:[^"\\]|\\.)*)"|(->)|([{}=])|([^\s"{}=]+)')
 EXPRESSION = re.compile(r"element\.(tag|group)==(.+)")
 IDENTIFIER = re.compile(r"[A-Za-z][A-Za-z0-9_-]*")
-GLOB_FORBIDDEN = frozenset("[]{}")
 EDGE_LABEL_LIMIT = 80
 MERMAID_CLASSES = {
     "person": "fill:#08427b,stroke:#052e56,color:#ffffff",
@@ -75,10 +74,6 @@ class Element:
     location: str
     tags: list[str] = field(default_factory=list)
     properties: dict[str, str] = field(default_factory=dict)
-
-    @property
-    def code(self) -> list[str]:
-        return self.properties.get("code", "").split()
 
     @property
     def all_tags(self) -> set[str]:
@@ -425,96 +420,6 @@ def run_git(repo: Path, *args: str) -> str:
     return result.stdout
 
 
-def glob_problem(glob: str) -> str | None:
-    if not glob or glob.startswith("/") or glob.endswith("/"):
-        return "must be a repository-relative path"
-    if ".." in glob.split("/"):
-        return "must not contain '..'"
-    if GLOB_FORBIDDEN & set(glob):
-        return "character classes and braces are not supported; list the paths instead"
-    return None
-
-
-def glob_regex(glob: str) -> re.Pattern[str]:
-    parts: list[str] = []
-    index = 0
-    while index < len(glob):
-        if glob.startswith("**/", index):
-            parts.append("(?:[^/]+/)*")
-            index += 3
-        elif glob.startswith("**", index):
-            parts.append(".*")
-            index += 2
-        elif glob[index] == "*":
-            parts.append("[^/]*")
-            index += 1
-        elif glob[index] == "?":
-            parts.append("[^/]")
-            index += 1
-        else:
-            parts.append(re.escape(glob[index]))
-            index += 1
-    return re.compile("".join(parts) + r"\Z")
-
-
-def literal_head(glob: str) -> str:
-    head = re.split(r"[*?]", glob, maxsplit=1)[0]
-    return head.split("/", 1)[0] if "/" in head else ""
-
-
-def specificity(glob: str) -> int:
-    head = re.split(r"[*?]", glob, maxsplit=1)[0]
-    return len(glob) + 1 if head == glob else len(head)
-
-
-@dataclass
-class CodeIndex:
-    buckets: dict[str, list[tuple[str, str, re.Pattern[str]]]]
-
-    @classmethod
-    def build(cls, workspace: Workspace) -> CodeIndex:
-        buckets: dict[str, list[tuple[str, str, re.Pattern[str]]]] = {}
-        for element in workspace.elements.values():
-            for glob in element.code:
-                if glob_problem(glob) is None:
-                    buckets.setdefault(literal_head(glob), []).append((element.id, glob, glob_regex(glob)))
-        return cls(buckets)
-
-    def winning(self, path: str) -> list[tuple[str, str]]:
-        head = path.split("/", 1)[0] if "/" in path else ""
-        candidates = [*self.buckets.get(head, []), *self.buckets.get("", [])]
-        found = [(owner, glob) for owner, glob, regex in candidates if regex.match(path)]
-        if not found:
-            return []
-        best = max(specificity(glob) for _, glob in found)
-        return [(owner, glob) for owner, glob in found if specificity(glob) == best]
-
-    def owners(self, path: str) -> list[str]:
-        seen: list[str] = []
-        for owner, _ in self.winning(path):
-            if owner not in seen:
-                seen.append(owner)
-        return seen
-
-
-def repository_files(repo: Path) -> list[str]:
-    listing = run_git(repo, "ls-files", "--cached", "--others", "--exclude-standard", "-z")
-    return sorted(
-        path for path in set(listing.split("\0")) if path and ((repo / path).is_symlink() or (repo / path).is_file())
-    )
-
-
-def covered_files(workspace: Workspace, files: list[str]) -> list[str]:
-    roots = workspace.properties.get("codeRoots", "").split()
-    excludes = [glob_regex(glob) for glob in workspace.properties.get("codeExclude", "").split()]
-    return [
-        path
-        for path in files
-        if any(path == root or path.startswith(root.rstrip("/") + "/") for root in roots)
-        and not any(regex.match(path) for regex in excludes)
-    ]
-
-
 def lint(workspace: Workspace) -> list[str]:
     problems: list[str] = []
     elements = workspace.elements
@@ -545,24 +450,6 @@ def lint(workspace: Workspace) -> list[str]:
         keys.setdefault(view.key, view.location)
         for entry in [*view.includes, *view.excludes]:
             problems.extend(view_entry_problems(entry, view.location, elements, tags, groups))
-    if not workspace.properties.get("codeRoots", "").split():
-        problems.append('workspace: properties must declare "codeRoots"')
-    containers_with_components = {e.parent for e in elements.values() if e.kind == "component"}
-    for element in elements.values():
-        if element.kind == "container" and element.code and element.id in containers_with_components:
-            problems.append(f"{element.location}: container '{element.id}' has components, so its code belongs to them")
-        if element.kind == "component" and not element.code:
-            problems.append(f"{element.location}: component '{element.id}' has no \"code\" property")
-        if element.kind in ("person", "softwareSystem") and element.code:
-            problems.append(f"{element.location}: a {element.kind} cannot own code")
-        for glob in element.code:
-            problem = glob_problem(glob)
-            if problem:
-                problems.append(f"{element.location}: glob '{glob}' {problem}")
-    for glob in workspace.properties.get("codeExclude", "").split():
-        problem = glob_problem(glob)
-        if problem:
-            problems.append(f"workspace: codeExclude glob '{glob}' {problem}")
     return problems
 
 
@@ -585,42 +472,15 @@ def view_entry_problems(
     return []
 
 
-def coverage(workspace: Workspace, repo: Path) -> list[str]:
-    files = repository_files(repo)
-    index = CodeIndex.build(workspace)
-    problems: list[str] = []
-    covered = set(covered_files(workspace, files))
-    alive: set[tuple[str, str]] = set()
-    for path in files:
-        winners = index.winning(path)
-        alive.update(winners)
-        owners = list(dict.fromkeys(owner for owner, _ in winners))
-        if len(owners) > 1:
-            globs = ", ".join(f"'{glob}' ({owner})" for owner, glob in winners)
-            problems.append(f"{path}: equally specific globs of several elements match it: {globs} — make one narrower")
-        elif not owners and path in covered:
-            problems.append(
-                f'{path}: no element owns this file — add a glob to the "code" of the component it belongs to'
-            )
-    for element in workspace.elements.values():
-        for glob in element.code:
-            if glob_problem(glob) is None and (element.id, glob) not in alive:
-                problems.append(
-                    f"{element.location}: glob '{glob}' of '{element.id}' owns no file "
-                    "(it matches nothing, or a more specific glob wins every file it matches)"
-                )
-    return problems
-
-
 def generated_paths(workspace_path: str) -> tuple[str, str]:
     folder = posixpath.dirname(workspace_path)
-    return posixpath.join(folder, CODEMAP_NAME), posixpath.join(folder, DIAGRAMS_NAME)
+    return posixpath.join(folder, MODEL_NAME), posixpath.join(folder, DIAGRAMS_NAME)
 
 
 def freshness(workspace: Workspace, repo: Path, workspace_path: str) -> list[str]:
     problems: list[str] = []
-    codemap, diagrams = generated_paths(workspace_path)
-    for path, text in ((codemap, render_codemap(workspace)), (diagrams, render_diagrams(workspace))):
+    model, diagrams = generated_paths(workspace_path)
+    for path, text in ((model, render_model(workspace)), (diagrams, render_diagrams(workspace))):
         target = repo / path
         if not target.is_file() or target.read_text(encoding="utf-8") != text:
             problems.append(f"{path}: out of date — run {GENERATE_HINT}")
@@ -635,7 +495,7 @@ def check(repo: Path, workspace_path: str) -> list[str]:
     problems = lint(workspace)
     if problems:
         return problems
-    return [*coverage(workspace, repo), *freshness(workspace, repo, workspace_path)]
+    return freshness(workspace, repo, workspace_path)
 
 
 def element_label(workspace: Workspace, element_id: str) -> str:
@@ -663,8 +523,6 @@ def describe(workspace: Workspace, element: Element) -> list[str]:
         lines.append(f"  group: {element.group}")
     if element.description:
         lines.append(f"  {element.description}")
-    if element.code:
-        lines.append(f"  code: {' '.join(element.code)}")
     outgoing = workspace.outgoing(element.id)
     incoming = workspace.incoming(element.id)
     if outgoing:
@@ -673,82 +531,6 @@ def describe(workspace: Workspace, element: Element) -> list[str]:
     if incoming:
         lines.append("  used by:")
         lines.extend(f"    <- {element_label(workspace, r.source)}: {relationship_text(r)}" for r in incoming)
-    return lines
-
-
-def where(repo: Path, workspace: Workspace, queries: list[str]) -> list[str]:
-    files = repository_files(repo)
-    covered = set(covered_files(workspace, files))
-    index = CodeIndex.build(workspace)
-    output: list[str] = []
-    root = repo.resolve()
-    for query in queries:
-        if output:
-            output.append("")
-        if query in workspace.elements:
-            output.extend(describe(workspace, workspace.elements[query]))
-            continue
-        candidate = Path(query)
-        normalized = Path(os.path.normpath(candidate if candidate.is_absolute() else root / candidate))
-        try:
-            path = normalized.relative_to(root).as_posix()
-        except ValueError:
-            output.append(f"{query}: outside the repository")
-            continue
-        if (repo / path).is_dir():
-            output.extend(where_directory(workspace, index, files, covered, path))
-        else:
-            output.extend(where_file(workspace, index, files, covered, path))
-    return output
-
-
-def where_directory(
-    workspace: Workspace, index: CodeIndex, files: list[str], covered: set[str], directory: str
-) -> list[str]:
-    prefix = "" if directory == "." else directory + "/"
-    counts: dict[str, int] = {}
-    unmapped = 0
-    for path in files:
-        if not path.startswith(prefix):
-            continue
-        owners = index.owners(path)
-        for owner in owners:
-            counts[owner] = counts.get(owner, 0) + 1
-        if not owners and path in covered:
-            unmapped += 1
-    lines = [f"{directory}/"]
-    for owner in sorted(counts, key=lambda o: list(workspace.elements).index(o)):
-        element = workspace.elements[owner]
-        lines.append(f"  {owner} — {element.name}: {counts[owner]} file(s)")
-    if unmapped:
-        lines.append(f"  {unmapped} file(s) owned by no element — run {sys.argv[0]} check")
-    if not counts and not unmapped:
-        lines.append("  no element owns a file here")
-    return lines
-
-
-def where_file(workspace: Workspace, index: CodeIndex, files: list[str], covered: set[str], path: str) -> list[str]:
-    owners = index.owners(path)
-    if owners:
-        lines = [path]
-        for owner in owners:
-            lines.extend(f"  {line}" for line in describe(workspace, workspace.elements[owner]))
-        return lines
-    folder = posixpath.dirname(path)
-    neighbours: list[str] = []
-    for other in files:
-        if posixpath.dirname(other) == folder:
-            for owner in index.owners(other):
-                if owner not in neighbours:
-                    neighbours.append(owner)
-    if path in covered or not (Path(path).exists() or path in files):
-        reason = "no element owns this file"
-    else:
-        reason = "outside the coverage roots and owned by no element"
-    lines = [f"{path}: {reason}"]
-    if neighbours:
-        lines.append(f"  files next to it belong to: {', '.join(neighbours)}")
-        lines.append('  add a glob to the "code" property of the component it belongs to')
     return lines
 
 
@@ -784,10 +566,6 @@ def element_changes(before: Element, after: Element) -> list[str]:
     removed_tags = [tag for tag in before.tags if tag not in after.tags]
     if added_tags or removed_tags:
         changes.append("tags: " + " ".join([*(f"+{t}" for t in added_tags), *(f"−{t}" for t in removed_tags)]))
-    added_code = [glob for glob in after.code if glob not in before.code]
-    removed_code = [glob for glob in before.code if glob not in after.code]
-    if added_code or removed_code:
-        changes.append("code: " + " ".join([*(f"+`{g}`" for g in added_code), *(f"−`{g}`" for g in removed_code)]))
     return changes
 
 
@@ -795,9 +573,8 @@ def element_line(workspace: Workspace, element: Element) -> str:
     place = ""
     if element.parent:
         place = f" in `{element.parent}`" + (f" › {element.group}" if element.group else "")
-    code = f" (code: {' '.join(f'`{g}`' for g in element.code)})" if element.code else ""
     description = f" — {element.description}" if element.description else ""
-    return f"- `{element.id}` {KIND_LABEL[element.kind].lower()} **{element.name}**{place}{description}{code}"
+    return f"- `{element.id}` {KIND_LABEL[element.kind].lower()} **{element.name}**{place}{description}"
 
 
 def relationship_line(relationship: Relationship) -> str:
@@ -868,7 +645,7 @@ def groups_of(elements: list[Element]) -> list[tuple[str | None, list[Element]]]
     return [(group, [e for e in elements if e.group == group]) for group in order]
 
 
-def codemap_relationships(workspace: Workspace, element: Element) -> list[str]:
+def model_relationships(workspace: Workspace, element: Element) -> list[str]:
     lines: list[str] = []
     outgoing = workspace.outgoing(element.id)
     incoming = workspace.incoming(element.id)
@@ -881,27 +658,26 @@ def codemap_relationships(workspace: Workspace, element: Element) -> list[str]:
     return lines
 
 
-def codemap_entry(workspace: Workspace, element: Element, heading: str) -> list[str]:
+def model_entry(workspace: Workspace, element: Element, heading: str) -> list[str]:
     technology = f" · {element.technology}" if element.technology else ""
     lines = [f"{heading} {element.name} — `{element.id}`", "", f"*{KIND_LABEL[element.kind]}{technology}*", ""]
     if element.description:
         lines += [element.description, ""]
     details: list[str] = []
-    if element.code:
-        details.append("- Code: " + " ".join(f"`{glob}`" for glob in element.code))
-    details += codemap_relationships(workspace, element)
+    details += model_relationships(workspace, element)
     if details:
         lines += [*details, ""]
     return lines
 
 
-def render_codemap(workspace: Workspace) -> str:
+def render_model(workspace: Workspace) -> str:
     title = workspace.name or "Workspace"
     lines = [
-        f"# {title} code map",
+        f"# {title} model",
         "",
         f"Generated from the C4 model in this folder by `{GENERATE_HINT}` — do not edit by hand.",
-        "Find the element that owns a file with `python3 scripts/c4.py where <path>`, and what a",
+        "Every person, software system, container and component with what it does and its",
+        "relationships. Describe one element with `python3 scripts/c4.py show <id>`, and see what a",
         "change does to the model with `python3 scripts/c4.py diff`. The model, its rules and the",
         "commands are described in [README.md](README.md).",
         "",
@@ -915,15 +691,15 @@ def render_codemap(workspace: Workspace) -> str:
         lines += [f"## {system.name} — `{system.id}`", ""]
         if system.description:
             lines += [system.description, ""]
-        lines += codemap_relationships(workspace, system)
+        lines += model_relationships(workspace, system)
         if workspace.outgoing(system.id) or workspace.incoming(system.id):
             lines.append("")
         for container in workspace.children(system.id, "container"):
-            lines += codemap_entry(workspace, container, "###")
+            lines += model_entry(workspace, container, "###")
             for group, members in groups_of(workspace.children(container.id, "component")):
                 lines += [f"#### {group or 'Components'}", ""]
                 for component in members:
-                    lines += codemap_entry(workspace, component, "#####")
+                    lines += model_entry(workspace, component, "#####")
     externals = external_systems(workspace)
     if externals:
         lines += ["## External systems", ""]
@@ -1072,7 +848,7 @@ def evaluate(workspace: Workspace, view: View) -> list[str]:
     return [element_id for element_id in workspace.elements if element_id in selected]
 
 
-def code_map_slices(workspace: Workspace) -> list[tuple[Element, str | None, list[Element]]]:
+def component_slices(workspace: Workspace) -> list[tuple[Element, str | None, list[Element]]]:
     slices: list[tuple[Element, str | None, list[Element]]] = []
     for system in internal_systems(workspace):
         for container in workspace.children(system.id, "container"):
@@ -1087,7 +863,7 @@ def code_map_slices(workspace: Workspace) -> list[tuple[Element, str | None, lis
     return slices
 
 
-def code_map_diagram(workspace: Workspace, core: list[Element]) -> str:
+def component_diagram(workspace: Workspace, core: list[Element]) -> str:
     core_ids = {e.id for e in core}
     edges = [r for r in workspace.relationships if r.source in core_ids or r.target in core_ids]
     nodes = core_ids | {r.source for r in edges} | {r.target for r in edges}
@@ -1102,9 +878,9 @@ def render_diagrams(workspace: Workspace) -> str:
         "",
         f"Generated from the C4 model in this folder by `{GENERATE_HINT}` — do not edit by hand.",
         "GitHub renders the Mermaid blocks below, so a pull request that changes the model shows",
-        "the change here. The figures are the views declared in `views/views.dsl`; the code map",
-        "has one diagram per container, or per group of a grouped container, with every element",
-        "its components have a relationship with.",
+        "the change here. The figures are the views declared in `views/views.dsl`; below them is",
+        "one component diagram per container, or per group of a grouped container, with every",
+        "element its components have a relationship with.",
         "",
         "## Figures",
         "",
@@ -1117,12 +893,12 @@ def render_diagrams(workspace: Workspace) -> str:
         if view.description:
             lines += [view.description, ""]
         lines += ["```mermaid", mermaid(workspace, nodes, edges, view.direction), "```", ""]
-    lines += ["## Code map", ""]
-    for container, group, members in code_map_slices(workspace):
+    lines += ["## Components", ""]
+    for container, group, members in component_slices(workspace):
         heading = container.name + (f" › {group}" if group else "")
         lines += [f"### {heading}", ""]
         lines += [f"Components of `{container.id}`" + (f" in the group {group}" if group else "") + ".", ""]
-        lines += ["```mermaid", code_map_diagram(workspace, members), "```", ""]
+        lines += ["```mermaid", component_diagram(workspace, members), "```", ""]
     return "\n".join(lines).rstrip("\n") + "\n"
 
 
@@ -1141,11 +917,10 @@ def command_check(repo: Path, workspace_path: str) -> int:
             print(f"  {problem}")
         return 1
     workspace = load_workspace(workspace_path, file_reader(repo))
-    files = covered_files(workspace, repository_files(repo))
     components = sum(1 for e in workspace.elements.values() if e.kind == "component")
     print(
         f"c4: clean — {len(workspace.elements)} elements ({components} components), "
-        f"{len(workspace.relationships)} relationships, {len(files)} source files each owned by one element"
+        f"{len(workspace.relationships)} relationships"
     )
     return 0
 
@@ -1158,17 +933,21 @@ def command_generate(repo: Path, workspace_path: str) -> int:
         for problem in problems:
             print(f"  {problem}")
         return 1
-    codemap, diagrams = generated_paths(workspace_path)
-    write(repo, codemap, render_codemap(workspace))
+    model, diagrams = generated_paths(workspace_path)
+    write(repo, model, render_model(workspace))
     write(repo, diagrams, render_diagrams(workspace))
-    print(f"c4: wrote {codemap} and {diagrams}")
+    print(f"c4: wrote {model} and {diagrams}")
     return 0
 
 
-def command_where(repo: Path, workspace_path: str, queries: list[str]) -> int:
+def command_show(repo: Path, workspace_path: str, identifiers: list[str]) -> int:
     workspace = load_workspace(workspace_path, file_reader(repo))
-    print("\n".join(where(repo, workspace, queries)))
-    return 0
+    unknown = [identifier for identifier in identifiers if identifier not in workspace.elements]
+    blocks = [describe(workspace, workspace.elements[i]) for i in identifiers if i in workspace.elements]
+    print("\n\n".join("\n".join(block) for block in blocks))
+    for identifier in unknown:
+        print(f"c4: no element '{identifier}' — search docs/c4/MODEL.md", file=sys.stderr)
+    return 1 if unknown else 0
 
 
 def require_commit(repo: Path, ref: str) -> None:
@@ -1197,10 +976,7 @@ def command_diff(repo: Path, workspace_path: str, base: str, head: str | None) -
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="scripts/c4.py",
-        description=(
-            "Check, query and render the C4 model in docs/c4/. The model maps every source file to the "
-            "component that owns it; see docs/c4/README.md."
-        ),
+        description=("Check, query and render the C4 model in docs/c4/; see docs/c4/README.md."),
     )
     parser.add_argument("--repo", type=Path, default=REPO, help="repository root (default: this checkout)")
     parser.add_argument(
@@ -1209,18 +985,18 @@ def main(argv: list[str] | None = None) -> int:
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser(
         "check",
-        help="lint the model, check that every source file has exactly one owner, and that CODEMAP/DIAGRAMS are fresh",
+        help="lint the model and check that MODEL.md and DIAGRAMS.md are fresh",
     )
-    where_parser = commands.add_parser(
-        "where", help="show the element that owns a file or directory, or describe an element id"
+    show_parser = commands.add_parser(
+        "show", help="describe elements by id: what they do, what they use, what uses them"
     )
-    where_parser.add_argument("queries", nargs="+", metavar="PATH_OR_ID")
+    show_parser.add_argument("identifiers", nargs="+", metavar="ID")
     diff_parser = commands.add_parser("diff", help="print the architecture delta against a base ref as Markdown")
     diff_parser.add_argument(
         "--base", default=DEFAULT_BASE, help=f"base ref; its merge-base with the head is used (default: {DEFAULT_BASE})"
     )
     diff_parser.add_argument("--head", default=None, help="head ref (default: the working tree)")
-    commands.add_parser("generate", help="write CODEMAP.md and DIAGRAMS.md next to the workspace")
+    commands.add_parser("generate", help="write MODEL.md and DIAGRAMS.md next to the workspace")
     arguments = parser.parse_args(argv)
     repo = arguments.repo.resolve()
     try:
@@ -1228,8 +1004,8 @@ def main(argv: list[str] | None = None) -> int:
             return command_check(repo, arguments.workspace)
         if arguments.command == "generate":
             return command_generate(repo, arguments.workspace)
-        if arguments.command == "where":
-            return command_where(repo, arguments.workspace, arguments.queries)
+        if arguments.command == "show":
+            return command_show(repo, arguments.workspace, arguments.identifiers)
         return command_diff(repo, arguments.workspace, arguments.base, arguments.head)
     except DslError as error:
         print(f"c4: {error}", file=sys.stderr)

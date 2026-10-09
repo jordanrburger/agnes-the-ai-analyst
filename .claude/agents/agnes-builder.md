@@ -80,13 +80,13 @@ PR descriptions and CHANGELOG stay English.
     next door, check it against `CLAUDE.md` and the paved-path table in
     `REVIEW.md` → *Paved paths*; a neighbour that breaks a rule is the thing
     to migrate, not the pattern to copy.
-13. **The C4 model follows the code.** `python3 scripts/c4.py where <file>`
-    names the component a file belongs to; read its entry before you change
-    it. A file no glob owns, a new capability, a new call into another
-    component, datastore or outside system, a new process or a new outside
-    system updates `docs/c4/` in the same change (rules: `docs/c4/README.md`);
-    then `python3 scripts/c4.py generate` and commit the DSL with
-    `CODEMAP.md` and `DIAGRAMS.md`. CI fails a file no element owns.
+13. **The C4 model follows the code.** Read the component you change in
+    `docs/c4/MODEL.md` (or `python3 scripts/c4.py show <id>`) first. A new
+    capability, a new call into another component, datastore or outside
+    system, a new process or a new outside system updates `docs/c4/` in the
+    same change (rules: `docs/c4/README.md`); then
+    `python3 scripts/c4.py generate` and commit the DSL with `MODEL.md` and
+    `DIAGRAMS.md`.
 
 ## Routing — load the matching playbook
 

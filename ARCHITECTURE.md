@@ -79,14 +79,11 @@ The DSL matters more than the pictures: it is what a reviewer diffs, a validator
 checks, and a model reads. It also matches the format of the Keboola platform's
 own C4 model, so the two are queryable the same way.
 
-The model is also the **map of the source**: every file under `src/`, `app/`,
-`cli/`, `connectors/`, `services/` and `web/` belongs to exactly one element
-through the globs in its `code` property, and CI fails when a file has no owner.
-[`docs/c4/CODEMAP.md`](docs/c4/CODEMAP.md) lists every container and component
-with its code and relationships, [`docs/c4/DIAGRAMS.md`](docs/c4/DIAGRAMS.md)
-draws them in Mermaid, and [`scripts/c4.py`](scripts/c4.py) answers `where` a
-file belongs and what a branch changes in the model (`diff`). See
-[`docs/c4/README.md`](docs/c4/README.md).
+[`docs/c4/MODEL.md`](docs/c4/MODEL.md) lists every container and component of
+the model with what it does and its relationships,
+[`docs/c4/DIAGRAMS.md`](docs/c4/DIAGRAMS.md) draws them in Mermaid, and
+[`scripts/c4.py`](scripts/c4.py) shows an element (`show`) and what a branch
+changes in the model (`diff`). See [`docs/c4/README.md`](docs/c4/README.md).
 
 The three layered figures at the top are different — hand-laid-out by
 [`scripts/dev/gen_architecture_diagrams.py`](scripts/dev/gen_architecture_diagrams.py),

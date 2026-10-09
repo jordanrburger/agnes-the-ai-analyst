@@ -1,8 +1,5 @@
 caddy = container "Caddy" "TLS termination, security headers and the reverse proxy; the only listener the network reaches. In a role split it routes /api/chat/*, /api/notifications/ws and /api/slack/* to the gateway and everything else to the api; forward_auth to /check-access guards parquet downloads." "Caddy" {
     tags "Infrastructure"
-    properties {
-        "code" "Caddyfile deploy/caddy/**"
-    }
 }
 
 spa = container "Web SPA" "React app running in the browser for every path web/spa-routes.json marks spa: true, plus widget islands mounted in Jinja pages; built into the image and served by the api's SPA shell." "React, TypeScript, Vite" {
@@ -23,30 +20,18 @@ worker = container "role: worker" "Durable jobs with lease and heartbeat: the da
 
 scheduler = container "Scheduler" "No database of its own: calls /api/admin/run-* and other REST endpoints on offset cadences with a bearer token over the compose network, reads its rows from the instance.yaml overlay and keeps only its last-run timestamps on the data disk." "Python" {
     tags "Infrastructure"
-    properties {
-        "code" "services/scheduler/**"
-    }
 }
 
 migrate = container "Schema migrator" "One-shot containers that run alembic upgrade head and the DuckDB-to-Postgres copy before the app and scheduler start." "Alembic" {
     tags "Infrastructure"
-    properties {
-        "code" "migrations/**"
-    }
 }
 
 appsRunner = container "apps-runner" "The only process holding the Docker socket: creates, wakes, sleeps and removes chat sandboxes and data-app containers under an image allowlist with fixed mounts, and serves the E2B-compatible sandbox gateway for kai-agent. No RBAC of its own: it trusts the shared X-Runner-Token on /apps and /sandboxes and the X-API-KEY gateway key on /e2b." "Python" {
     tags "Infrastructure"
-    properties {
-        "code" "services/apps_runner/**"
-    }
 }
 
 egressProxy = container "egress-proxy" "Fail-closed CONNECT allowlist for docker-provider chat sandboxes in allowlist egress mode; refuses private and loopback ranges, and the sandbox reaches Agnes itself directly." "Python" {
     tags "Infrastructure"
-    properties {
-        "code" "services/egress_proxy/**"
-    }
 }
 
 dataAppsEgressProxy = container "dataapps-egress-proxy" "A second instance of the egress-proxy image on the data-apps network: any public host, private ranges and metadata endpoints refused, fail-closed when down." "Python" {
@@ -55,23 +40,14 @@ dataAppsEgressProxy = container "dataapps-egress-proxy" "A second instance of th
 
 telegramBot = container "Telegram bot" "Long-poll bot under one telegram-poll lease: verification codes, /status and notification dispatch. It relays no chat." "Python" {
     tags "Infrastructure"
-    properties {
-        "code" "services/telegram_bot/**"
-    }
 }
 
 sandbox = container "Chat sandbox" "One per chat or agent session with the caller's stack materialized (skills, data, CLAUDE.md, memory), holding no model credential: model calls go through the broker. Under the docker provider it runs the in-sandbox runner and relay on an internal network: no egress in docker_egress_mode none (the default), egress only through the egress proxy in allowlist mode, unrestricted in open mode. Under the default kai-agent provider the engine drives it on a non-internal network or as an E2B microVM, with direct internet egress." "Docker" {
     tags "Ephemeral"
-    properties {
-        "code" "app/chat/runner.py app/chat/relay.py app/initial_workspace_default/**"
-    }
 }
 
 kaiAgent = container "kai-agent engine" "External turn engine deployed next to Agnes and the default chat provider: its own agent loop and conversation store, calling back into Agnes with scoped tickets. services/kai_engine_stub is a development stand-in." "Node.js, external image" {
     tags "Infrastructure"
-    properties {
-        "code" "services/kai_engine_stub/**"
-    }
 }
 
 dataApp = container "Hosted data app" "Analyst-authored Flask, Dash or static app next to the data, reached only through the api's RBAC-checked /apps/<slug> proxy; wakes on request and sleeps when idle. Its only route out is its egress proxy." "Docker" {
@@ -80,9 +56,6 @@ dataApp = container "Hosted data app" "Analyst-authored Flask, Dash or static ap
 
 coordination = container "Coordination backend" "Leases, pub/sub, streams, TTL keys and counters behind one contract with Redis and in-process implementations; Redis is what makes a role split and multi-replica chat possible. Job leases are not here: they live in the jobs table." "Redis | in-process" {
     tags "Infrastructure"
-    properties {
-        "code" "app/coordination/**"
-    }
 }
 
 appState = container "App state" "Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, agents, tokens, artifacts and audit_log. Postgres is required for any role split; the DuckDB backend is frozen." "PostgreSQL | DuckDB" {

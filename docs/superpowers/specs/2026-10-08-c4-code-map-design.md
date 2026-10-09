@@ -2,6 +2,14 @@
 
 Status: approved 2026-10-08 · Owner: Ondřej Hlaváček
 
+> **Revision 2026-10-09.** At the owner's request the per-file code map was
+> removed: elements carry no `code` property, `scripts/c4.py` has no coverage
+> check and no `where` (replaced by `show <id>`), `CODEMAP.md` became
+> `MODEL.md`, and `tests/test_c4_model.py` is no longer a repo-wide gate — it
+> runs when `docs/c4/` or `scripts/c4.py` changes. Everything below about code
+> ownership, coverage roots, globs and `where` is superseded; the model,
+> relationships, views, `diff`, the generated files and the review rules stand.
+
 ## Goal
 
 Turn the C4 model in `docs/c4/` into a map of the source that coding agents

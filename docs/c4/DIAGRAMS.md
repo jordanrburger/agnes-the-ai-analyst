@@ -2,9 +2,9 @@
 
 Generated from the C4 model in this folder by `python3 scripts/c4.py generate` — do not edit by hand.
 GitHub renders the Mermaid blocks below, so a pull request that changes the model shows
-the change here. The figures are the views declared in `views/views.dsl`; the code map
-has one diagram per container, or per group of a grouped container, with every element
-its components have a relationship with.
+the change here. The figures are the views declared in `views/views.dsl`; below them is
+one component diagram per container, or per group of a grouped container, with every
+element its components have a relationship with.
 
 ## Figures
 
@@ -509,7 +509,7 @@ flowchart TB
   class e_appsRunner,e_egressProxy,e_kaiAgent,e_coordination infra
 ```
 
-## Code map
+## Components
 
 ### Web SPA › Runtime
 

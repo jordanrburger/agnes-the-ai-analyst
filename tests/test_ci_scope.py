@@ -307,8 +307,9 @@ def test_code_change_on_a_pull_request_runs_only_the_impacted_tests(repo: Path, 
 
 
 def test_a_change_to_the_c4_model_runs_its_test_instead_of_the_full_suite(repo: Path, impacted_base: str) -> None:
+    base = _commit(repo, {"tests/test_c4_model.py": 'MODEL = "docs/c4/workspace.dsl"\n'}, "c4 test")
     head = _commit(repo, {"docs/c4/l2/containers.dsl": 'x = container "X"\n'}, "model")
-    result = _plan(repo, impacted_base, head)
+    result = _plan(repo, base, head)
     assert result.scope == IMPACTED
     assert "tests/test_c4_model.py" in result.tests
     assert "tests/test_unrelated.py" not in result.tests

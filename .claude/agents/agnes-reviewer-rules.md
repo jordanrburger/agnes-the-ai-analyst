@@ -283,10 +283,9 @@ A purely internal identifier is not a domain term; don't flag it.
 Run `python3 scripts/c4.py check` and `python3 scripts/c4.py diff --base <base>`.
 Put the `diff` output, verbatim, at the top of this section: it is the
 architecture delta of the PR, and the consolidator carries it into the review.
-`check` is the CI guard for code ownership (every file under the coverage roots
-owned by exactly one element, no dead globs, `CODEMAP.md` and `DIAGRAMS.md`
-fresh); if it fails, report Missing with its output. Then judge what CI cannot
-see — `python3 scripts/c4.py where <file>` names the element that owns a file:
+If `check` fails, report Missing with its output. Then judge whether the model
+still matches the code — `docs/c4/MODEL.md` lists every component with what it
+does, and `python3 scripts/c4.py show <id>` prints one:
 
 - **Missing:** the diff adds a process, sidecar, compose service or datastore
   (a `docker-compose*.yml` service, a `services/<name>/` package with its own
@@ -300,13 +299,11 @@ see — `python3 scripts/c4.py where <file>` names the element that owns a file:
 - **Missing (advisory):** the diff makes a component call a component,
   datastore or outside system — a new import of another component's module, a
   new table family, a new HTTP client, a new job kind it queues — and the
-  resulting model has no relationship from that source to that target
-  (`python3 scripts/c4.py where <source id>` lists them), whichever files the
-  diff changed. Name the source and target ids.
-- **Missing:** a new capability with its own entry point (a connector, a
-  router family, a job family) was absorbed by a broad glob of an unrelated
-  component instead of getting a component of its own.
-- **Warning:** an element whose code the diff changes keeps a description or
+  resulting model has no relationship from that source to that target,
+  whichever files the diff changed. Name the source and target ids.
+- **Missing (advisory):** a new capability with its own entry point (a
+  connector, a router family, a job family) has no component.
+- **Warning:** a component whose code the diff changes keeps a description or
   relationship label that the change made untrue.
 - **Done:** the delta matches the change, or the diff touches nothing
   architectural — say which.

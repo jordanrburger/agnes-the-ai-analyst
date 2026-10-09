@@ -143,11 +143,10 @@ code is not precedent
 
 ## 5. The C4 model names every process, datastore and outside system
 
-**Rule.** `docs/c4/` is the map of Agnes's source: every file under `src/`,
-`app/`, `cli/`, `connectors/`, `services/` and `web/` belongs to one element,
-and the model names every process, datastore and outside system Agnes runs or
-talks to. CI fails a file no element owns (`tests/test_c4_model.py`); this rule
-covers what CI cannot see. Rules: [`docs/c4/README.md`](docs/c4/README.md).
+**Rule.** `docs/c4/` is the architecture model of Agnes: it names every
+process, datastore and outside system Agnes runs or talks to. CI keeps the model
+itself sound (`tests/test_c4_model.py`); whether it still matches the code is
+this rule. Rules: [`docs/c4/README.md`](docs/c4/README.md).
 
 **Flag:**
 
@@ -161,7 +160,7 @@ covers what CI cannot see. Rules: [`docs/c4/README.md`](docs/c4/README.md).
 
 **Do not flag:**
 
-- a new file that a directory glob of the model already owns;
+- a new file inside a capability the model already has a component for;
 - a missing relationship between existing elements — the review team reports
   those, as advisory;
-- `docs/c4/CODEMAP.md` and `docs/c4/DIAGRAMS.md`, which are generated.
+- `docs/c4/MODEL.md` and `docs/c4/DIAGRAMS.md`, which are generated.
