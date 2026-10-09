@@ -2259,6 +2259,22 @@ class TestAdminBundleDownload:
             assert any("SKILL.md" in n for n in zf.namelist())
             assert any("run.sh" in n for n in zf.namelist())
 
+    def test_download_bundle_with_diacritics_and_cjk_in_submission_name(self, web_client):
+        user_id, _ = _create_user(web_client, "u@x.com")
+        _entity_id, sub_id = _seed_quarantined_entity(
+            user_id,
+            "u@x.com",
+            skill_name="Zpráva čtvrtletí 報告書",
+        )
+
+        _, admin_cookies = _create_admin(web_client)
+        r = web_client.get(
+            f"/api/admin/store/submissions/{sub_id}/bundle.zip",
+            cookies=admin_cookies,
+        )
+        assert r.status_code == 200
+        assert "attachment" in r.headers["content-disposition"]
+
     def test_download_410_after_purge(self, web_client):
         from src.repositories.store_submissions import StoreSubmissionsRepository
 

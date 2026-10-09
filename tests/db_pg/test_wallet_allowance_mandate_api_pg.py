@@ -101,9 +101,9 @@ def _purchase(env, mandate_id: str, amount: int, state: str, reserved_at: dateti
     with env["engine"].begin() as conn:
         conn.execute(
             sa.text(
-                "INSERT INTO wallet_purchases (id, wallet_id, mandate_id, funding_user_id, agent_id,"
+                "INSERT INTO wallet_purchases (id, wallet_id, mandate_id, funding_user_id, spent_by_user_id, agent_id,"
                 " idempotency_key, method, url, request_sha256, amount_atomic, state, reserved_at)"
-                " VALUES (:i, :w, :md, 'owner1', :a, :i, 'GET', 'https://m.example/x', 'sha', :amt, :st, :r)"
+                " VALUES (:i, :w, :md, 'owner1', 'owner1', :a, :i, 'GET', 'https://m.example/x', 'sha', :amt, :st, :r)"
             ),
             {
                 "i": pid,

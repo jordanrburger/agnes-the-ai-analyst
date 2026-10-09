@@ -310,6 +310,16 @@ def test_the_title_call_is_recorded_against_the_session_it_titles(monkeypatch):
         ("", None),
         ("   \n  ", None),
         ("***", None),
+        (
+            "[Attached file: uploads/deck-1.pptx — read it from your working directory before answering.]",
+            None,
+        ),
+        (
+            "[Attached image: uploads/a.png — open it with the Read tool before answering.]\n"
+            "Summarize the revenue chart\n"
+            "[Attached file: uploads/b.xlsx — read it from your working directory before answering.]",
+            "Summarize the revenue chart",
+        ),
     ],
 )
 def test_fallback_title(raw, expected):

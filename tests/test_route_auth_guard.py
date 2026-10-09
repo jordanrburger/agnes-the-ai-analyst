@@ -48,6 +48,16 @@ _EXEMPT: dict[str, str] = {
         "distinguishable from a made-up one on the proxy itself. Rate-limited. "
         "See app/api/data_apps_proxy.py::tls_check"
     ),
+    "/api/v1/files/shared/{token}": (
+        "signed share link for an agent-produced file — a browser or desktop "
+        "client opens it with no Authorization header, so the link is the "
+        "credential. The handler verifies the HS256 server-key token (typ "
+        "`agent_file_link`, short exp from `agent_runtime.file_link_ttl_s`) and "
+        "re-checks against live state that the minting user is active and still "
+        "owns the session and that the path still resolves, answering every "
+        "failure with the same 404. Read-only (GET, no mutation), so no CSRF "
+        "token applies. See app/api/agent_runtime.py::download_shared_agent_file"
+    ),
     "/api/support/changes": (
         "inbound receiver for the configured external support tracker — the "
         "caller is a machine, not a person, so there is no session or PAT to "
@@ -83,6 +93,14 @@ _EXEMPT: dict[str, str] = {
     "/api/voice/twilio/status": (
         "Twilio status callback — same X-Twilio-Signature HMAC and AccountSid check as "
         "/api/voice/twilio/incoming, verified in the handler body"
+    ),
+    "/api/voice/twilio/extension": (
+        "Twilio Gather callback on the switchboard — same X-Twilio-Signature HMAC (over the action URL "
+        "including its query) and AccountSid check as /api/voice/twilio/incoming, verified in the handler body"
+    ),
+    "/api/voice/twilio/pin": (
+        "Twilio Gather callback for a PIN-protected agent — same X-Twilio-Signature HMAC and AccountSid "
+        "check as /api/voice/twilio/incoming, verified in the handler body"
     ),
     "/api/auth/exchange-setup-token": (
         "the one deliberately unauthenticated bootstrap endpoint — exchanges a "

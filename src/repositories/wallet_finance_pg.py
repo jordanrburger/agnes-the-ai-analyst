@@ -277,8 +277,10 @@ class FinanceSnapshot:
     halted_reason: str | None
     ledger_unknown_reason: Literal["no_journal_entries"] | None
     scan_failure: str | None
+    scan_failure_detail: str | None
     scan_failed_at: datetime | None
     wallet_created_at: datetime
+    generations_cursor_block: int | None = None
 
 
 @dataclass(frozen=True)
@@ -699,12 +701,20 @@ class WalletFinancePgRepository:
             wallet = conn.execute(
                 sa.text(
                     "SELECT scan_checked_at, scan_cursor_block, scan_cursor_hash, scan_cursor_time,"
-                    " scan_halted_reason, scan_failure, scan_failed_at, created_at FROM wallets WHERE id = :w"
+                    " scan_halted_reason, scan_failure, scan_failure_detail, scan_failed_at, created_at"
+                    " FROM wallets WHERE id = :w"
                 ),
                 {"w": wallet_id},
             ).first()
             if wallet is None:
                 return None
+            generations_cursor = conn.execute(
+                sa.text(
+                    f"SELECT MAX(scan_cursor_block) FROM wallets WHERE id IN {_generations()}"
+                    " AND scan_cursor_hash IS NOT NULL"
+                ),
+                {"w": wallet_id},
+            ).scalar()
             deposit = conn.execute(
                 sa.text(
                     "SELECT j.amount_atomic, j.occurred_at, j.recorded_at, j.time_basis, ce.tx_hash, ce.block_number"
@@ -732,8 +742,10 @@ class WalletFinancePgRepository:
             halted_reason=wallet.scan_halted_reason,
             ledger_unknown_reason="no_journal_entries" if ledger_balance is None else None,
             scan_failure=wallet.scan_failure,
+            scan_failure_detail=wallet.scan_failure_detail,
             scan_failed_at=wallet.scan_failed_at,
             wallet_created_at=wallet.created_at,
+            generations_cursor_block=None if generations_cursor is None else int(generations_cursor),
         )
 
     def period_cash(self, wallet_id: str, since: datetime, until: datetime) -> PeriodCash:

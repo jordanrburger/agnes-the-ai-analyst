@@ -1446,7 +1446,10 @@ def data_app_set_data_identity(
                               leave an ALREADY broadly-shared app with data
                               packages declared — raises a
                               ``broad_share_needs_confirmation`` error
-                              otherwise (issue #2554).
+                              otherwise (issue #2554). The error's
+                              ``rls_package_ids`` lists the declared
+                              packages that carry access policies; name them
+                              when you ask the user.
 
     Returns the updated app dict plus
     ``{"redeploy": {"triggered": bool, "ok"?: bool, "detail"?: str}}``. Mirrors
@@ -1483,7 +1486,10 @@ def data_app_set_data_package_ids(slug: str, package_ids: list[str], confirm_bro
                               broadly-shared, ``owner``-identity app with
                               packages declared — raises a
                               ``broad_share_needs_confirmation`` error
-                              otherwise (issue #2554).
+                              otherwise (issue #2554). The error's
+                              ``rls_package_ids`` lists the declared
+                              packages that carry access policies; name them
+                              when you ask the user.
 
     Returns the updated app dict. Mirrors ``PATCH /api/data-apps/{slug}``
     and ``agnes app set-data-packages``. Postgres-backed instances only (A3
