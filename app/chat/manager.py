@@ -1956,13 +1956,6 @@ class ChatManager:
         taken off the session first, so a ``done`` following an
         ``assistant_message`` closes nothing twice) and never raises.
 
-        ``turn_id`` names the turn being closed when the caller already
-        popped it off ``live.turns_undone`` (or otherwise moved
-        ``live.turn_id`` on) before calling this — the "done" handler, which
-        needs ``_executing_turn_id(live)`` captured BEFORE its own pop.
-        Defaults to ``_executing_turn_id(live)``, correct for every other
-        caller.
-
         ``reason`` names why a turn is being ended from OUTSIDE its own
         frame stream — the session parked, the sandbox died for good,
         another gateway took over. Those callers synthesize a ``done``
@@ -7193,11 +7186,18 @@ class ChatManager:
             # The runner never got it, so it owes no `done` for it either.
             if queued_turn_id is not None and queued_turn_id in live.turns_undone:
                 live.turns_undone.remove(queued_turn_id)
+            was_still_deferred = new_turn_id is not None and new_turn_id in live.deferred_turn_opens
             if new_turn_id is not None:
                 live.deferred_turn_opens.pop(new_turn_id, None)
-            if opened_own_turn:
+            revealed_while_waiting = (
+                not opened_own_turn
+                and not was_still_deferred
+                and new_turn_id is not None
+                and live.turn_id == new_turn_id
+            )
+            if opened_own_turn or revealed_while_waiting:
                 live.turn_error_kind = "delivery_failed"
-                self._close_turn(live, {"type": "done"})
+                self._close_turn(live, {"type": "done"}, turn_id=new_turn_id)
             raise
         live.turn_buffer.clear()
         live.live_activity = None

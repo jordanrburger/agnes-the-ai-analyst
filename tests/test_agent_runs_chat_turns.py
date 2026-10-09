@@ -1012,6 +1012,67 @@ class TestTwoParticipantsSendingAtOnce:
         assert second_opened["prompt"] == second_written
         assert [c["id"] for c in runs_repo.closed] == [first_run_id]
 
+    def test_a_queued_deliverys_drain_failure_closes_the_run_the_done_handler_already_opened(self, manager, runs_repo):
+        async def _run():
+            session = await manager.create_session(user_email="u@x", surface=Surface.WEB, agent_id="ag_1")
+            live = _attach_live(manager, session.id, "u@x")
+
+            await manager._deliver_local_user_message(live, "alice asks")
+            first_run = live.turn_run
+            assert first_run is not None
+
+            real_handle = live.handle
+            drain_called = asyncio.Event()
+            release_drain = asyncio.Event()
+
+            class _FailingStdin:
+                def write(_self, b: bytes) -> None:
+                    real_handle._stdin_buf.append(b)
+
+                async def drain(_self) -> None:
+                    drain_called.set()
+                    await release_drain.wait()
+                    raise ConnectionResetError("boom")
+
+            class _FailingHandle:
+                def __getattr__(self, name):
+                    return getattr(real_handle, name)
+
+                @property
+                def stdin(self):
+                    return _FailingStdin()
+
+            live.handle = _FailingHandle()
+
+            bob = asyncio.create_task(manager._deliver_local_user_message(live, "bob asks"))
+            await drain_called.wait()
+
+            pump_task = asyncio.create_task(manager._pump_subprocess_to_ws(live))
+            real_handle.emit({"type": "done"})
+            await _wait_until(lambda: live.turn_run is not None and live.turn_run.run_id != first_run.run_id)
+            second_run_id = live.turn_run.run_id
+
+            release_drain.set()
+            with pytest.raises(ConnectionResetError):
+                await bob
+
+            pump_task.cancel()
+            try:
+                await pump_task
+            except asyncio.CancelledError:
+                pass
+            return first_run.run_id, second_run_id
+
+        first_run_id, second_run_id = asyncio.run(_run())
+
+        assert second_run_id != first_run_id
+        closed_ids = {c["id"]: c for c in runs_repo.closed}
+        assert second_run_id in closed_ids, (
+            "bob's run, opened by the done handler while his delivery was stuck in drain(), "
+            "must not be left running forever once that delivery fails"
+        )
+        assert closed_ids[second_run_id]["status"] == "failed"
+
 
 class TestATornDownSessionEndsItsRunGently:
     def test_killing_a_session_mid_turn_does_not_file_a_failure(self, manager, runs_repo):

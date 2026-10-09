@@ -1436,7 +1436,10 @@ class KaiEngineHandle:
         once per turn — the scan is over the whole directory, not over this
         message's attachments.
 
-        Every list on the returned plan is applied by the caller, not here.
+        Both entry lists are RETURNED rather than recorded here: the engine
+        has not seen them yet, and a turn that dies on the POST delivered no
+        file and said nothing — so it must leave both pending for the next
+        one, or a refusal costs the user a file AND the explanation.
 
         Never raises: an unreadable uploads directory costs the turn its
         attachments, never the turn.
