@@ -24,11 +24,13 @@ import keyword
 import logging
 import re
 import sys
+from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional
 
 from mcp.types import ToolAnnotations
 
 from cli.v2_client import V2ClientError, api_get_json, api_post_json
+from src.mcp_tool_shape import passthrough_schema_problem
 
 logger = logging.getLogger(__name__)
 
@@ -124,6 +126,67 @@ def _make_rest_passthrough_callable(
     return fn
 
 
+@dataclass(frozen=True)
+class PassthroughRegistration:
+    registered: Dict[str, str] = field(default_factory=dict)
+    rejected: Dict[str, str] = field(default_factory=dict)
+
+
+def client_tool_name(tool: Dict[str, Any]) -> str:
+    return f"{tool.get('source_name', 'src')}.{tool['exposed_name']}"
+
+
+def register_passthrough_rows(mcp_instance, tools: List[Dict[str, Any]]) -> PassthroughRegistration:
+    registered: Dict[str, str] = {}
+    rejected: Dict[str, str] = {}
+    for tool in tools:
+        tool_id = tool.get("tool_id")
+        exposed_name = tool.get("exposed_name")
+        if not tool_id or not exposed_name:
+            continue
+        client_exposed = client_tool_name(tool)
+        if client_exposed in registered:
+            rejected[tool_id] = "name_collision"
+            continue
+        raw_schema = tool.get("input_schema")
+        if passthrough_schema_problem(raw_schema):
+            rejected[tool_id] = "schema_invalid"
+            print(f"[agnes mcp] skipped passthrough tool {client_exposed}: invalid input schema", file=sys.stderr)
+            continue
+        input_schema = raw_schema if isinstance(raw_schema, dict) else None
+        description = tool.get("description") or (
+            f"Passthrough to {tool.get('source_name', tool_id)}.{exposed_name}"
+        )
+        try:
+            fn = _make_rest_passthrough_callable(tool_id, input_schema)
+            mcp_instance.add_tool(
+                fn,
+                name=client_exposed,
+                description=description,
+                annotations=passthrough_annotations(tool.get("mutating", True)),
+            )
+            registered_tool = mcp_instance._tool_manager.get_tool(client_exposed)
+            if registered_tool is None:
+                raise RuntimeError("the tool is not in the registry after add_tool")
+        except Exception as exc:
+            logger.warning("could not register passthrough tool %s: %s", client_exposed, exc)
+            print(
+                f"[agnes mcp] skipped passthrough tool {client_exposed}: {exc}",
+                file=sys.stderr,
+            )
+            rejected[tool_id] = "registration_failed"
+            continue
+
+        if input_schema:
+            try:
+                registered_tool.parameters = input_schema
+            except Exception:
+                pass
+
+        registered[client_exposed] = tool_id
+    return PassthroughRegistration(registered=registered, rejected=rejected)
+
+
 def register_passthrough_tools(mcp_instance) -> List[str]:
     """Best-effort registration of passthrough tools on the stdio MCP server.
 
@@ -134,8 +197,6 @@ def register_passthrough_tools(mcp_instance) -> List[str]:
     try:
         tools = api_get_json("/api/mcp/passthrough/tools")
     except V2ClientError as exc:
-        # 404 = server doesn't have the passthrough router yet (pre-Phase 2
-        # image), 401/403 = no/invalid PAT — both fine, fall through.
         logger.info("passthrough list unavailable: %s", exc)
         print(f"[agnes mcp] passthrough tools unavailable: {exc}", file=sys.stderr)
         return []
@@ -147,52 +208,9 @@ def register_passthrough_tools(mcp_instance) -> List[str]:
     if not isinstance(tools, list):
         return []
 
-    registered: List[str] = []
-    for tool in tools:
-        tool_id = tool.get("tool_id")
-        exposed_name = tool.get("exposed_name")
-        if not tool_id or not exposed_name:
-            continue
-        input_schema = tool.get("input_schema") if isinstance(tool.get("input_schema"), dict) else None
-        description = tool.get("description") or (
-            f"Passthrough to {tool.get('source_name', tool_id)}.{exposed_name}"
-        )
-        # Namespace the exposed_name with source so two upstream servers
-        # exposing identically-named tools (e.g. both have "search") don't
-        # collide. mcp_http.py uses raw exposed_name; the cowork stdio
-        # surface is a fresh process so we can be stricter here.
-        client_exposed = f"{tool.get('source_name', 'src')}.{exposed_name}"
-        try:
-            fn = _make_rest_passthrough_callable(tool_id, input_schema)
-            mcp_instance.add_tool(
-                fn,
-                name=client_exposed,
-                description=description,
-                # Same readOnlyHint the server transports derive from the
-                # row's `mutating` flag (issue #2161) — a client that
-                # auto-approves reads needs it here too, and a server that
-                # predates the `mutating` field in this listing yields a
-                # tool that asks, never one that runs unasked.
-                annotations=passthrough_annotations(tool.get("mutating", True)),
-            )
-        except Exception as exc:
-            logger.warning("could not register passthrough tool %s: %s", client_exposed, exc)
-            print(
-                f"[agnes mcp] skipped passthrough tool {client_exposed}: {exc}",
-                file=sys.stderr,
-            )
-            continue
-
-        if input_schema:
-            registered_tool = mcp_instance._tool_manager.get_tool(client_exposed)
-            if registered_tool is not None:
-                try:
-                    registered_tool.parameters = input_schema
-                except Exception:
-                    pass
-
-        registered.append(client_exposed)
-
+    registered = list(
+        register_passthrough_rows(mcp_instance, [t for t in tools if isinstance(t, dict)]).registered
+    )
     if registered:
         print(
             f"[agnes mcp] registered {len(registered)} passthrough tools: "

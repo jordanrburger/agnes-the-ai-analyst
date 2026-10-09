@@ -93,3 +93,9 @@ def input_schema_problem(schema: Any) -> Optional[str]:
     if missing:
         return f"input_schema `required` names {', '.join(map(repr, missing))}, which is not in `properties`"
     return None
+
+
+def passthrough_schema_problem(schema: Any) -> Optional[str]:
+    if schema is None:
+        return None
+    return input_schema_problem(schema)
