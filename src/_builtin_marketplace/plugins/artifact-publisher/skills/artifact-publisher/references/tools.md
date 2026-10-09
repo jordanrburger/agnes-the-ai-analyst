@@ -49,6 +49,8 @@ array of queries; CLI: a `queries.json` file). Update only: `base_version`
 | `artifact_password` | `agnes artifact password ID [--clear]` | `PUT` / `DELETE /api/artifacts/{id}/password` | owner |
 | `artifact_rotate_link` | `agnes artifact rotate-link ID` | `POST /api/artifacts/{id}/rotate-link` | owner |
 | `artifact_trash` | `agnes artifact trash ID` | `DELETE /api/artifacts/{id}` | owner, Editors |
+| `artifact_set_cover` | `agnes artifact cover set ID FILE` | `PUT /api/artifacts/{id}/cover` | Editors |
+| `artifact_clear_cover` | `agnes artifact cover clear ID` | `DELETE /api/artifacts/{id}/cover` | Editors |
 | `artifact_restore` | `agnes artifact restore ID` | `POST /api/artifacts/{id}/restore` | owner, admin |
 | `artifact_purge(confirm=True)` | `agnes artifact purge ID --yes` | `DELETE /api/artifacts/{id}/purge` | owner |
 
@@ -64,7 +66,7 @@ change the role. `level`: `reader`/`read` (default), `commenter`/`contribute`,
 | Field | CLI flag | Values | Meaning |
 |---|---|---|---|
 | `title` | `--title` | text | Rename the artifact. |
-| `status` | `--status` | `draft` \| `final` | `final` freezes versions, comments and head changes; `draft` reopens. |
+| `status` | `--status` | `draft` \| `final` | `final` freezes versions and head changes, comments stay open; `draft` reopens. |
 | `visibility` | `--visibility` | `instance` \| `public` | Owner only. |
 | `instance_audience` | `--audience` | `shared` (default) \| `everyone` | For `instance` visibility: only shared groups and people, or every signed-in user. |
 | `comments_open` | `--comments-open` / `--comments-limited` | bool, default on | Off: only Commenters and Editors may comment. |

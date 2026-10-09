@@ -50,6 +50,7 @@ renders a 401/403 the same way as any other error.
 from __future__ import annotations
 
 import json
+import os
 import shlex
 import sys
 import time
@@ -63,7 +64,11 @@ import typer
 from typer.core import TyperGroup
 
 from cli.client import AgnesTransportError, api_delete, api_get, api_patch, api_post, api_put
-from cli.error_render import render_error
+from cli.config import conversation_link
+from cli.error_render import agent_not_found_access_hint, render_error
+from cli.session_handoff import announce_session, session_files
+from cli.toolset_render import render_toolset
+from cli.v2_client import V2ClientError, api_get_stream
 
 agent_app = typer.Typer(help="Manage agents, scope, tokens, and one-shot asks")
 scope_app = typer.Typer(help="Manage an agent's resource scope grants")
@@ -122,7 +127,7 @@ _POLL_INTERVAL_S = 2.0
 _TERMINAL_JOB_STATUSES = ("completed", "failed")
 
 
-def _fail(resp) -> None:
+def _fail(resp, *, agent_not_found_hint: bool = False) -> None:
     """Render an HTTP error response and exit non-zero.
 
     Uses the shared ``cli.error_render`` formatter so ``{"detail": {"code":
@@ -135,6 +140,9 @@ def _fail(resp) -> None:
     except Exception:
         body = resp.text
     typer.echo(render_error(resp.status_code, body, web_path="/agents"), err=True)
+    hint = agent_not_found_access_hint(resp.status_code, body) if agent_not_found_hint else None
+    if hint is not None:
+        typer.echo(hint, err=True)
     raise typer.Exit(1)
 
 
@@ -187,12 +195,6 @@ def _segment(value: str, what: str) -> str:
         typer.echo(f"Invalid {what}: {value!r}. It must be a single name or id, not a path.", err=True)
         raise typer.Exit(2)
     return quote(value, safe="")
-
-
-def _is_shared_with_me(ref: str) -> bool:
-    rows = _list_accessible_agents() or []
-    matches = [r for r in rows if ref.strip() in (r.get("id"), r.get("slug"), r.get("owner_slug"))]
-    return bool(matches) and not any(r.get("mine") for r in matches)
 
 
 def _resolve_runtime_ref(ref: str) -> str:
@@ -263,6 +265,19 @@ def _print_agent(row: dict) -> None:
     typer.echo(f"is_default:        {row.get('is_default', False)}")
     typer.echo(f"created_at:        {row.get('created_at')}")
     _print_policy_disclosure(row)
+    _print_toolset_warning(row)
+
+
+def _print_toolset_warning(row: dict, *, err: bool = False) -> None:
+    from cli.tool_preflight_text import toolset_lines
+
+    lines = toolset_lines(row)
+    if not lines:
+        return
+    typer.echo("", err=err)
+    typer.echo(f"Warning: {lines[0]}", err=err)
+    for line in lines[1:]:
+        typer.echo(line, err=err)
 
 
 def _print_policy_disclosure(row: dict) -> None:
@@ -353,6 +368,8 @@ def create_agent(
     New agents default all four scope modes (plugins/connections/tables/
     memory) to `selected` server-side — use `agnes agent scope set` to grant
     specific resources.
+
+    Needs an interactive (web) sign-in; the server refuses personal access tokens.
     """
     payload: dict = {"name": name}
     fields = {
@@ -473,7 +490,10 @@ def delete_agent(
 ):
     """Delete an agent (and revoke every PAT minted for it). The
     default agent cannot be deleted — the server rejects that with
-    `default_agent_undeletable`."""
+    `default_agent_undeletable`.
+
+    Needs an interactive (web) sign-in; the server refuses personal access tokens.
+    """
     row = _resolve_agent(slug)
     if not yes:
         confirm = typer.confirm(f"Delete agent '{slug}' ({row['id']})?")
@@ -552,6 +572,8 @@ def scope_set(
     Every item passed here is a `(item_type, item_id)` pair PUT in a single
     call — the server replaces the full grant set, it does not merge. At
     least one of the repeatable options is required.
+
+    Needs an interactive (web) sign-in; the server refuses personal access tokens.
     """
     items: list[dict] = []
     items += [{"item_type": "plugin", "item_id": v} for v in plugin]
@@ -625,6 +647,8 @@ def create_token(
     `selected` — the server 403s with `agent_not_selected_mode` for an
     `all`-mode agent (including the default agent). Run `agnes agent scope
     set` first.
+
+    Needs an interactive (web) sign-in; the server refuses personal access tokens.
     """
     row = _resolve_agent(slug)
     payload = {"name": name, "expires_in_days": None if expires_days == 0 else expires_days}
@@ -647,6 +671,27 @@ def create_token(
     typer.echo(f"name:    {data['name']}")
     typer.echo(f"agent:   {slug}")
     typer.echo(f"expires: {data.get('expires_at') or 'never'}")
+
+
+@agent_app.command("tools")
+def agent_tools(
+    slug: str = typer.Argument(..., help="Agent slug"),
+    surface: str = typer.Option("interactive", "--surface", help="interactive or api"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Show which passthrough tools an agent has for you, and why any is missing.
+
+    Maps to `GET /api/v1/agents/{slug}/tools`. Reasons are fixed codes; a tool
+    you cannot be told about is counted, not named. `failed` means the check
+    could not run, which is not the same as having no tools.
+    """
+    if surface not in ("interactive", "api"):
+        typer.echo("--surface must be interactive or api", err=True)
+        raise typer.Exit(2)
+    resp = api_get(f"/api/v1/agents/{_segment(slug, 'agent reference')}/tools", params={"surface": surface})
+    if resp.status_code != 200:
+        _fail(resp)
+    render_toolset(resp.json(), as_json=as_json)
 
 
 @agent_app.command("usage")
@@ -705,6 +750,25 @@ def _fmt_duration(ms) -> str:
     return f"{seconds:.0f}s" if seconds < 60 else f"{int(seconds // 60)}m {int(seconds % 60):02d}s"
 
 
+def _fmt_end_reason(body: dict) -> str:
+    detail = body.get("end_detail") or {}
+    parts = []
+    if detail.get("stop_reason"):
+        parts.append(f"stop {detail['stop_reason']}")
+    if detail.get("num_turns") is not None:
+        parts.append(f"{detail['num_turns']} turns")
+    return f"{body['end_reason']} ({', '.join(parts)})" if parts else str(body["end_reason"])
+
+
+def _fmt_compactions(body: dict) -> str:
+    count = body.get("compactions")
+    if count is None:
+        return "unknown"
+    if (body.get("end_detail") or {}).get("compactions_complete") is False and body.get("end_reason"):
+        return f"at least {count}"
+    return str(count)
+
+
 def _print_run_row(row: dict) -> None:
     """One run as a single scannable line, attention first.
 
@@ -725,12 +789,17 @@ def _print_run_row(row: dict) -> None:
         f"{_fmt_duration(row.get('duration_ms')):>8} {_fmt_cost(row.get('cost_usd')):>10}  "
         f"{_run_row_text(row)}"
     )
+    link = conversation_link(row.get("url"), row.get("session_id"))
+    if link:
+        typer.echo(f"  {link}")
 
 
 def _run_row_text(row: dict) -> str:
     """The row's text column. A `needs_attention` run has an answer AND a
     reason it was flagged; the reason (which names the denied tool) leads,
     since it is why the `~` row is worth looking at."""
+    if row.get("content_withheld"):
+        return "(started by someone else — content withheld)"
     summary = row.get("summary") or ""
     reason = row.get("attention_reason") or ""
     if row.get("status") == "needs_attention" and reason:
@@ -787,9 +856,6 @@ def agent_runs(
     if not rows:
         if attention:
             typer.echo("Nothing is waiting on you.")
-        elif _is_shared_with_me(slug):
-            typer.echo("No runs of yours yet. On an agent shared with you, only the runs you started are listed.")
-            typer.echo(f"Try: agnes agent ask {slug} '<prompt>'")
         else:
             typer.echo("No runs yet.")
             typer.echo(f"Try: agnes agent ask {slug} '<prompt>'   |   agnes agent schedule list {slug}")
@@ -837,11 +903,18 @@ def agent_run_show(
     slug: str = typer.Argument(..., help="Agent slug or id"),
     run_id: str = typer.Argument(..., help="Run id (from `agnes agent runs`)"),
     as_json: bool = typer.Option(False, "--json"),
+    transcript: bool = typer.Option(
+        False, "--transcript", help="Show what the run said and did: messages, tool results and purchases"
+    ),
 ):
     """Show one run in full, including the prompt it was given.
 
-    Maps to `GET /api/v1/agents/{slug}/runs/{run_id}`.
+    Maps to `GET /api/v1/agents/{slug}/runs/{run_id}`; with `--transcript`,
+    to `GET /api/v1/agents/{slug}/runs/{run_id}/transcript` only.
     """
+    if transcript:
+        _show_run_transcript(slug, run_id, as_json)
+        return
     resp = api_get(f"/api/v1/agents/{_resolve_runtime_ref(slug)}/runs/{_segment(run_id, 'run id')}")
     if resp.status_code != 200:
         _fail(resp)
@@ -860,13 +933,21 @@ def agent_run_show(
     typer.echo(f"started:     {body.get('started_at')}")
     typer.echo(f"finished:    {body.get('finished_at') or '(still running)'}")
     typer.echo(f"took:        {_fmt_duration(body.get('duration_ms'))}")
-    typer.echo(f"cost:        {_fmt_cost(body.get('cost_usd'))}")
-    usage = body.get("usage") or {}
-    typer.echo(
-        "tokens:      in "
-        f"{usage.get('input') or 0}, out {usage.get('output') or 0}, "
-        f"cache read {usage.get('cache_read') or 0}, cache write {usage.get('cache_creation') or 0}"
-    )
+    if body.get("end_reason"):
+        typer.echo(f"ended:       {_fmt_end_reason(body)}")
+    typer.echo(f"compactions: {_fmt_compactions(body)}")
+    if body.get("content_withheld"):
+        typer.echo("cost:        withheld")
+        typer.echo("tokens:      withheld")
+        typer.echo("content:     withheld — someone else started this run")
+    else:
+        typer.echo(f"cost:        {_fmt_cost(body.get('cost_usd'))}")
+        usage = body.get("usage") or {}
+        typer.echo(
+            "tokens:      in "
+            f"{usage.get('input') or 0}, out {usage.get('output') or 0}, "
+            f"cache read {usage.get('cache_read') or 0}, cache write {usage.get('cache_creation') or 0}"
+        )
     if body.get("session_id"):
         typer.echo(f"session:     {body.get('session_id')}")
     if body.get("attention_reason"):
@@ -883,6 +964,124 @@ def agent_run_show(
         typer.echo("")
         typer.echo("prompt:")
         typer.echo(f"  {body.get('prompt')}")
+
+
+_TRANSCRIPT_FORBIDDEN_MESSAGE = (
+    "Only the agent owner (for runs under the owner's own permissions), the person who started the run, "
+    "or an Admin can read its transcript."
+)
+_TRANSCRIPT_PAGE_SIZE = 200
+
+
+def _fetch_run_transcript(slug: str, run_id: str) -> dict:
+    url = f"/api/v1/agents/{_resolve_runtime_ref(slug)}/runs/{_segment(run_id, 'run id')}/transcript"
+    pages: list[dict] = []
+    cursor: str | None = None
+    while True:
+        params: dict[str, str | int] = {"limit": _TRANSCRIPT_PAGE_SIZE}
+        if cursor:
+            params["cursor"] = cursor
+        resp = api_get(url, params=params)
+        if resp.status_code == 403 and _error_code(resp) == "run_transcript_forbidden":
+            typer.echo(f"Error: {_TRANSCRIPT_FORBIDDEN_MESSAGE}", err=True)
+            raise typer.Exit(1)
+        if resp.status_code != 200:
+            _fail(resp)
+        page = resp.json()
+        pages.append(page)
+        cursor = page.get("next_cursor")
+        if not cursor:
+            break
+    merged = {k: v for k, v in pages[0].items() if k != "next_cursor"}
+    merged["messages"] = [m for page in pages for m in page.get("messages") or []]
+    merged["messages_truncated"] = any(page.get("messages_truncated") for page in pages)
+    return merged
+
+
+def _error_code(resp) -> str | None:
+    try:
+        detail = resp.json().get("detail")
+    except Exception:
+        return None
+    return detail.get("code") if isinstance(detail, dict) else None
+
+
+def _truncation_note(part: dict, flag: str, chars: str) -> str:
+    return f"… truncated ({part.get(chars)} chars)" if part.get(flag) else ""
+
+
+def _render_tool_part(part: dict) -> list[str]:
+    from cli.commands.chat import _tool_label
+
+    tool = str(part.get("tool") or "tool")
+    args = part.get("args")
+    if "result" not in part:
+        outcome = "no result"
+    else:
+        outcome = "error" if part.get("is_error") else "ok"
+    lines = [f"tool: {_tool_label(tool, args if isinstance(args, dict) else {})} ({tool}) [{outcome}]"]
+    lines.append("  args: " + (args if isinstance(args, str) else json.dumps(args, ensure_ascii=False)))
+    note = _truncation_note(part, "args_truncated", "args_original_chars")
+    if note:
+        lines.append(f"  {note}")
+    if "result" in part:
+        result = part.get("result")
+        lines.append("  result: " + (result if isinstance(result, str) else json.dumps(result, ensure_ascii=False)))
+        note = _truncation_note(part, "result_truncated", "original_chars")
+        if note:
+            lines.append(f"  {note}")
+    return lines
+
+
+def _render_run_transcript(body: dict) -> None:
+    typer.echo(f"run:      {body.get('run_id')}")
+    typer.echo(f"status:   {body.get('status')}{'' if body.get('complete') else ' (still running)'}")
+    if body.get("session_id"):
+        typer.echo(f"session:  {body.get('session_id')}")
+    if body.get("scope") != "turn" or body.get("history") != "exact":
+        typer.echo(f"scope: {body.get('scope')}, history: {body.get('history')}")
+    for message in body.get("messages") or []:
+        who = "You" if message.get("role") == "user" else "Agent"
+        typer.echo("")
+        typer.echo(f"## {who} · {message.get('created_at') or ''}")
+        for part in message.get("parts") or []:
+            if part.get("type") == "tool":
+                for line in _render_tool_part(part):
+                    typer.echo(line)
+            else:
+                typer.echo(part.get("text") or "")
+                note = _truncation_note(part, "truncated", "original_chars")
+                if note:
+                    typer.echo(note)
+        if message.get("parts_omitted"):
+            typer.echo(f"… {message['parts_omitted']} more parts not shown")
+    if body.get("messages_truncated"):
+        typer.echo("")
+        typer.echo("… some messages were shortened to fit a page")
+    purchases = body.get("purchases") or []
+    if purchases:
+        typer.echo("")
+        typer.echo("purchases:")
+        for p in purchases:
+            typer.echo(
+                f"  {p.get('id')}  {p.get('state')}  ${p.get('amount_usd')}  {p.get('merchant_origin') or '-'}  "
+                f"{p.get('reserved_at') or '-'}  {p.get('resolved_at') or '-'}  {p.get('refusal') or ''}".rstrip()
+            )
+        if body.get("purchases_truncated"):
+            typer.echo("  … more purchases not shown")
+    if body.get("unattributed_purchases"):
+        typer.echo(f"unattributed purchases: {body.get('unattributed_purchases')}")
+
+
+def _show_run_transcript(slug: str, run_id: str, as_json: bool) -> None:
+    body = _fetch_run_transcript(slug, run_id)
+    if as_json:
+        typer.echo(json.dumps(body, indent=2))
+        return
+    from cli.query_hints import scope_line
+
+    typer.echo(scope_line("server — run history is server-side only"), err=True)
+    _render_run_transcript(body)
 
 
 @run_app.command("outcome")
@@ -914,9 +1113,7 @@ def agent_run_outcome(
         payload["url"] = url
     if note:
         payload["note"] = note
-    resp = api_post(
-        f"/api/v1/agents/{_segment(slug, 'agent reference')}/runs/{_segment(run_id, 'run id')}/outcome", json=payload
-    )
+    resp = api_post(f"/api/v1/agents/{_segment(slug, 'agent reference')}/runs/{_segment(run_id, 'run id')}/outcome", json=payload)
     if resp.status_code != 200:
         _fail(resp)
     body = resp.json()
@@ -931,14 +1128,72 @@ def agent_run_outcome(
     )
 
 
-def _render_ask_answer(body: dict, as_json: bool) -> None:
+_CANCEL_STATE_LINES = {
+    "stopped": "Stopped run {run_id}: it had not started, and nothing was sent to the agent.",
+    "requested": (
+        "Stop requested for run {run_id}. It was already running, so it counts as stopped only once the "
+        "stop is confirmed; check with `agnes agent run show`."
+    ),
+    "already_cancelled": "Run {run_id} was already stopped.",
+}
+
+
+def _payment_line(name: str, bucket: dict) -> str:
+    amount = f" (${bucket['amount_usd']})" if bucket.get("amount_usd") is not None else ""
+    return f"  {name}: {bucket.get('count', 0)}{amount}"
+
+
+@run_app.command("cancel")
+def agent_run_cancel(
+    run_id: str = typer.Argument(..., help="Run id (from `agnes agent runs`)"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Request a stop of an agent run.
+
+    Allowed for the person who started the run, the agent's owner for runs
+    under the owner's own permissions, and an Admin. A run that was already
+    running is reported stopped only once the stop is confirmed; until then
+    it stays requested, and further purchases by it are refused at once.
+
+    Maps to `POST /api/v1/agent-runs/{run_id}/cancel`.
+    """
+    resp = api_post(f"/api/v1/agent-runs/{_segment(run_id, 'run id')}/cancel")
+    if resp.status_code not in (200, 202):
+        _fail(resp)
+    body = resp.json()
     if as_json:
         typer.echo(json.dumps(body, indent=2))
         return
+    typer.echo(
+        _CANCEL_STATE_LINES.get(body.get("state", ""), "Run {run_id}: {state}").format(
+            run_id=run_id, state=body.get("state")
+        )
+    )
+    payments = body.get("payments") or {}
+    if any((payments.get(k) or {}).get("count") for k in ("paid", "remaining_exposure", "reserved")) or payments.get(
+        "refused"
+    ):
+        typer.echo("Purchases by this run:")
+        typer.echo(_payment_line("paid", payments.get("paid") or {}))
+        typer.echo(_payment_line("signed, not yet settled", payments.get("remaining_exposure") or {}))
+        typer.echo(_payment_line("reserved", payments.get("reserved") or {}))
+        typer.echo(f"  refused: {payments.get('refused', 0)}")
+
+
+def _render_ask_answer(body: dict, as_json: bool) -> None:
+    session_id = body.get("session_id")
+    if as_json:
+        files = session_files(session_id, api_get) if session_id else []
+        typer.echo(json.dumps({**body, "files": files} if files else body, indent=2))
+        return
+    _print_toolset_warning(body, err=True)
     typer.echo(body.get("answer") or "(no answer)")
+    announce_session(session_id, api_get)
 
 
 def _render_job_result(job: dict, as_json: bool) -> None:
+    result = job.get("result") if isinstance(job.get("result"), dict) else {}
+    session_id = job.get("session_id") or result.get("session_id")
     if job.get("status") == "failed":
         if as_json:
             typer.echo(json.dumps(job, indent=2))
@@ -948,19 +1203,36 @@ def _render_job_result(job: dict, as_json: bool) -> None:
             typer.echo(f"Job failed: {err.get('code', 'error')}: {err.get('message', '')}", err=True)
         else:
             typer.echo(f"Job failed: {err}", err=True)
+        announce_session(session_id, api_get)
         raise typer.Exit(1)
     if as_json:
-        typer.echo(json.dumps(job, indent=2))
+        files = session_files(session_id, api_get) if session_id else []
+        typer.echo(json.dumps({**job, "files": files} if files else job, indent=2))
         return
-    result = job.get("result") or {}
+    _print_toolset_warning(result or {}, err=True)
     typer.echo(result.get("answer") or "(no answer)")
+    announce_session(session_id, api_get)
+
+
+def _announce_failed_ask(resp) -> None:
+    try:
+        body = resp.json()
+    except Exception:
+        return
+    if not isinstance(body, dict) or not body.get("session_id"):
+        return
+    announce_session(body["session_id"], api_get)
+    raw_answer = body.get("raw_answer")
+    if isinstance(raw_answer, str) and raw_answer:
+        typer.echo("raw answer (not validated):", err=True)
+        typer.echo(raw_answer, err=True)
 
 
 def _skip_maintenance_wait(_client) -> None:
     return None
 
 
-def _poll_job(job_id: str, timeout_s: float) -> dict:
+def _poll_job(job_id: str, timeout_s: float, *, budget_s: int | None = None) -> dict:
     """Poll `GET /api/v1/jobs/{job_id}` until it reaches a terminal status or
     `timeout_s` elapses.
 
@@ -1012,8 +1284,11 @@ def _poll_job(job_id: str, timeout_s: float) -> dict:
                 raise typer.Exit(130)
     if last_error:
         typer.echo(f"The last status check failed: {last_error}", err=True)
+    waited = (
+        f"Timed out after {timeout_s:.0f}s" if budget_s is None else f"Wait budget exhausted (--timeout={budget_s}s)"
+    )
     typer.echo(
-        f"Timed out after {timeout_s:.0f}s waiting for job {job_id} "
+        f"{waited} waiting for job {job_id} "
         f"(status={job.get('status')}). The run keeps going server-side — "
         f"it is not cancelled by this timeout. Check it later with: agnes agent job {job_id} --wait",
         err=True,
@@ -1091,10 +1366,11 @@ def ask(
                 typer.echo(f"Started. Check it with: agnes agent job {job_id} --wait")
             return
         remaining = max(1, total_timeout - int(time.monotonic() - start))
-        job = _poll_job(job_id, remaining)
+        job = _poll_job(job_id, remaining, budget_s=total_timeout)
         _render_job_result(job, as_json)
         return
-    _fail(resp)
+    _announce_failed_ask(resp)
+    _fail(resp, agent_not_found_hint=True)
 
 
 @agent_app.command("job")
@@ -1125,6 +1401,134 @@ def agent_job(
         typer.echo(json.dumps(job, indent=2))
         return
     typer.echo(f"job {job_id}: {job.get('status')}. Wait for it with: agnes agent job {job_id} --wait")
+    announce_session(job.get("session_id"), api_get)
+
+
+def _files_session_id(ref: str, job: bool) -> str:
+    if not job:
+        return _segment(ref, "session id")
+    resp = api_get(f"/api/v1/jobs/{_segment(ref, 'job id')}")
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    holder = body.get("result") if isinstance(body.get("result"), dict) else body.get("error")
+    session_id = body.get("session_id") or (holder.get("session_id") if isinstance(holder, dict) else None)
+    if not session_id:
+        typer.echo(
+            f"Job {ref} has not started its session yet, so it has no files. "
+            f"Retry in a few seconds, or wait for it with: agnes agent job {ref} --wait",
+            err=True,
+        )
+        raise typer.Exit(1)
+    return str(session_id)
+
+
+def _fail_stream(exc: V2ClientError) -> None:
+    from cli.auth_errors import AuthError
+
+    if isinstance(exc, AuthError):
+        typer.echo(str(exc), err=True)
+    else:
+        typer.echo(render_error(exc.status_code, exc.body, web_path="/agents"), err=True)
+    raise typer.Exit(1)
+
+
+@agent_app.command("files")
+def agent_files(
+    ref: str = typer.Argument(..., help="Session id from `agnes agent ask` (or a job id with --job)"),
+    job: bool = typer.Option(False, "--job", help="Treat REF as a background job id"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """List the files an agent run produced (`GET /api/v1/sessions/{id}/files`).
+
+    A synchronous answer prints a session id; a background run prints a job id
+    (use `--job`). Files written by an agent this run delegated to are listed
+    too, marked with their own session id: fetch those with that id.
+    """
+    session_id = _files_session_id(ref, job)
+    resp = api_get(f"/api/v1/sessions/{session_id}/files")
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    files = body.get("files", [])
+    if as_json:
+        typer.echo(json.dumps(files, indent=2))
+        return
+    if not files:
+        typer.echo("No files produced yet.")
+        return
+    for entry in files:
+        owner = f"  (session {entry['session_id']})" if entry.get("session_id") else ""
+        typer.echo(f"{entry.get('size_bytes', 0):>10}  {entry.get('path')}{owner}")
+    typer.echo(f"Fetch one with: agnes agent file {ref}{' --job' if job else ''} <path>")
+    if any(entry.get("session_id") for entry in files):
+        typer.echo("A file marked with a session id is fetched with that id: agnes agent file <session> <path>")
+
+
+@agent_app.command("file")
+def agent_file(
+    ref: str = typer.Argument(..., help="Session id from `agnes agent ask` (or a job id with --job)"),
+    path: str = typer.Argument(..., help="File path from `agnes agent files`"),
+    out: Path | None = typer.Option(
+        None, "--out", help="Where to write the file (default: its name, here); `-` streams it to stdout"
+    ),
+    force: bool = typer.Option(False, "--force", help="Overwrite the destination file if it already exists"),
+    link: bool = typer.Option(False, "--link", help="Print a signed link a browser can open instead of downloading"),
+    job: bool = typer.Option(False, "--job", help="Treat REF as a background job id"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Download one file an agent run produced, or mint a shareable signed link.
+
+    `--link` prints a short-lived URL that opens in a browser with no token
+    (`POST /api/v1/sessions/{id}/files/link`). The download streams to disk and
+    refuses to replace an existing file unless `--force` is given. `--out -`
+    streams the bytes to stdout and prints the status line to stderr.
+    """
+    session_id = _files_session_id(ref, job)
+    if link:
+        resp = api_post(f"/api/v1/sessions/{session_id}/files/link", json={"path": path})
+        if resp.status_code != 200:
+            _fail(resp)
+        body = resp.json()
+        if as_json:
+            typer.echo(json.dumps(body, indent=2))
+        else:
+            typer.echo(body["url"])
+            typer.echo(f"expires: {body['expires_at']}", err=True)
+        return
+    download_path = f"/api/v1/sessions/{session_id}/files/download"
+    if out is not None and str(out) == "-":
+        try:
+            written = api_get_stream(download_path, sys.stdout.buffer, path=path)  # type: ignore[arg-type]
+            sys.stdout.buffer.flush()
+        except V2ClientError as exc:
+            _fail_stream(exc)
+            return
+        if as_json:
+            typer.echo(json.dumps({"path": "-", "size_bytes": written}, indent=2), err=True)
+        else:
+            typer.echo(f"Wrote {written} bytes to stdout", err=True)
+        return
+    name = Path(path).name or "download"
+    target = Path(out) if out is not None else Path(name)
+    if target.is_dir():
+        target = target / name
+    refusal = f"{target} already exists; pass --force to overwrite it."
+    if os.path.lexists(target) and not force:
+        typer.echo(refusal, err=True)
+        raise typer.Exit(1)
+    try:
+        written = api_get_stream(download_path, str(target), overwrite=force, path=path)
+    except FileExistsError:
+        typer.echo(refusal, err=True)
+        raise typer.Exit(1)
+    except V2ClientError as exc:
+        _fail_stream(exc)
+        return
+    if as_json:
+        typer.echo(json.dumps({"path": str(target), "size_bytes": written}, indent=2))
+    else:
+        typer.echo(f"Saved {written} bytes to {target}")
 
 
 # ---------------------------------------------------------------------------
@@ -1147,7 +1551,10 @@ def webhooks_list(
     as_json: bool = typer.Option(False, "--json"),
 ):
     """List an agent's outbound webhook registrations. Never includes the
-    signing secret — that is shown once, at `webhooks add` time only."""
+    signing secret — that is shown once, at `webhooks add` time only.
+
+    Needs an interactive (web) sign-in; the server refuses personal access tokens.
+    """
     resp = api_get(f"/api/v1/agents/{slug}/webhooks")
     if resp.status_code != 200:
         _fail(resp)
@@ -1183,6 +1590,8 @@ def webhooks_add(
     result afterward via `GET /api/v1/jobs/{id}`. The HMAC signing secret
     is printed exactly ONCE below and cannot be retrieved again; store it
     to verify the `x-agnes-signature` header on each delivery.
+
+    Needs an interactive (web) sign-in; the server refuses personal access tokens.
     """
     payload: dict = {"url": url}
     if event:
@@ -1210,7 +1619,10 @@ def webhooks_delete(
     webhook_id: str = typer.Argument(..., help="Webhook id (from `agnes agent webhooks list`)"),
     yes: bool = typer.Option(False, "--yes", "-y", help="Skip confirmation"),
 ):
-    """Delete one of an agent's outbound webhook registrations."""
+    """Delete one of an agent's outbound webhook registrations.
+
+    Needs an interactive (web) sign-in; the server refuses personal access tokens.
+    """
     if not yes:
         confirm = typer.confirm(f"Delete webhook '{webhook_id}' from agent '{slug}'?")
         if not confirm:
@@ -1298,6 +1710,8 @@ def memory_approve(
 
     A no-op (still `200`) if the memory isn't currently `pending` — mirrors
     the server's `agent_memories_repo().approve` semantics.
+
+    Needs an interactive (web) sign-in; the server refuses personal access tokens.
     """
     row = _resolve_agent(slug)
     payload: dict[str, str] = {"action": "approve"}
@@ -1322,6 +1736,8 @@ def memory_revert(
     """Return an approved (active) memory to a pending proposal.
 
     A note it replaced when it was approved becomes active again.
+
+    Needs an interactive (web) sign-in; the server refuses personal access tokens.
     """
     row = _resolve_agent(slug)
     resp = api_patch(f"/api/v1/agents/{row['id']}/memories/{memory_id}", json={"action": "revert"})
@@ -1341,7 +1757,10 @@ def memory_archive(
     as_json: bool = typer.Option(False, "--json"),
 ):
     """Archive a memory (pending or active), removing it from what
-    materializes into future runs."""
+    materializes into future runs.
+
+    Needs an interactive (web) sign-in; the server refuses personal access tokens.
+    """
     row = _resolve_agent(slug)
     resp = api_patch(f"/api/v1/agents/{row['id']}/memories/{memory_id}", json={"action": "archive"})
     if resp.status_code != 200:
@@ -1359,7 +1778,10 @@ def memory_add(
     content: str = typer.Argument(..., help="The note text"),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Add a note to the agent's notebook. It is active at once."""
+    """Add a note to the agent's notebook. It is active at once.
+
+    Needs an interactive (web) sign-in; the server refuses personal access tokens.
+    """
     row = _resolve_agent(slug)
     resp = api_post(f"/api/v1/agents/{row['id']}/memories", json={"content": content})
     if resp.status_code != 201:
@@ -1378,9 +1800,14 @@ def memory_edit(
     content: str = typer.Argument(..., help="The new text"),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Change the text of an active memory."""
+    """Change the text of an active memory.
+
+    Needs an interactive (web) sign-in; the server refuses personal access tokens.
+    """
     row = _resolve_agent(slug)
-    resp = api_patch(f"/api/v1/agents/{row['id']}/memories/{memory_id}", json={"action": "edit", "content": content})
+    resp = api_patch(
+        f"/api/v1/agents/{row['id']}/memories/{memory_id}", json={"action": "edit", "content": content}
+    )
     if resp.status_code != 200:
         _fail(resp)
     body = resp.json()
@@ -1396,7 +1823,10 @@ def memory_restore(
     memory_id: str = typer.Argument(..., help="Memory id (from `agnes agent memory list --status archived`)"),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Bring a removed memory back into use."""
+    """Bring a removed memory back into use.
+
+    Needs an interactive (web) sign-in; the server refuses personal access tokens.
+    """
     row = _resolve_agent(slug)
     resp = api_patch(f"/api/v1/agents/{row['id']}/memories/{memory_id}", json={"action": "restore"})
     if resp.status_code != 200:
@@ -1414,7 +1844,10 @@ def memory_delete(
     memory_id: str = typer.Argument(..., help="Memory id (from `agnes agent memory list`)"),
     yes: bool = typer.Option(False, "--yes", "-y", help="Skip confirmation"),
 ):
-    """Permanently delete one of an agent's memories."""
+    """Permanently delete one of an agent's memories.
+
+    Needs an interactive (web) sign-in; the server refuses personal access tokens.
+    """
     row = _resolve_agent(slug)
     if not yes:
         confirm = typer.confirm(f"Delete memory '{memory_id}' from agent '{slug}'?")
@@ -1505,6 +1938,8 @@ def credential_set(
 
     MCP source: the agent's passthrough calls to that source forward this
     credential. Git host: used by the git broker, limited to --allow-repo.
+
+    Needs an interactive (web) sign-in; the server refuses personal access tokens.
     """
     kind, ref = _credential_target(mcp_source, git_host)
     repos = list(allow_repo or [])
@@ -1536,7 +1971,10 @@ def credential_remove(
     git_host: Optional[str] = typer.Option(None, "--git-host", help="Git host alias (github.com)"),
     yes: bool = typer.Option(False, "--yes", "-y", help="Skip confirmation"),
 ):
-    """Remove one of the agent's credentials; its calls fall back to yours."""
+    """Remove one of the agent's credentials; its calls fall back to yours.
+
+    Needs an interactive (web) sign-in; the server refuses personal access tokens.
+    """
     kind, ref = _credential_target(mcp_source, git_host)
     row = _resolve_agent(slug)
     if not yes and not typer.confirm(f"Remove agent '{slug}' credential for {kind} {ref}?"):
@@ -1739,7 +2177,10 @@ def schedule_add(
     disabled: bool = typer.Option(False, "--disabled", help="Create the schedule disabled"),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Add a scheduled run for an agent."""
+    """Add a scheduled run for an agent.
+
+    Needs an interactive (web) sign-in; the server refuses personal access tokens.
+    """
     if (prompt is None) == (skill is None):
         typer.echo(
             "Provide exactly one of --prompt or --skill (--skill only templates a starting prompt; "
@@ -1777,7 +2218,10 @@ def schedule_edit(
 
     A changed cadence counts from now: the next run is the new cadence's next
     tick, never an immediate catch-up. Maps to
-    `PATCH /api/v1/agents/{slug}/schedules/{id}`."""
+    `PATCH /api/v1/agents/{slug}/schedules/{id}`.
+
+    Needs an interactive (web) sign-in; the server refuses personal access tokens.
+    """
     payload = {k: v for k, v in (("name", new_name), ("schedule", schedule), ("prompt", prompt)) if v is not None}
     if not payload:
         typer.echo("Nothing to change — pass --name, --schedule and/or --prompt.", err=True)
@@ -1808,7 +2252,10 @@ def schedule_run(
     The next scheduled run is not moved, and a failure here does not count
     towards what needs you: you are watching this one. Works on a paused
     schedule and on a draft agent. Maps to
-    `POST /api/v1/agents/{slug}/schedules/{id}/runs`."""
+    `POST /api/v1/agents/{slug}/schedules/{id}/runs`.
+
+    Needs an interactive (web) sign-in; the server refuses personal access tokens.
+    """
     row = _resolve_schedule(slug, name)
     resp = api_post(f"/api/v1/agents/{slug}/schedules/{row['id']}/runs", json={})
     if resp.status_code == 409:
@@ -1834,7 +2281,10 @@ def schedule_remove(
     name: str = typer.Argument(..., help="Schedule name"),
     yes: bool = typer.Option(False, "--yes", "-y", help="Skip confirmation"),
 ):
-    """Remove a scheduled run."""
+    """Remove a scheduled run.
+
+    Needs an interactive (web) sign-in; the server refuses personal access tokens.
+    """
     row = _resolve_schedule(slug, name)
     if not yes:
         confirm = typer.confirm(f"Delete schedule '{name}' from agent '{slug}'?")
@@ -1859,7 +2309,10 @@ def schedule_enable(
     slug: str = typer.Argument(..., help="Agent slug"),
     name: str = typer.Argument(..., help="Schedule name"),
 ):
-    """Enable a scheduled run."""
+    """Enable a scheduled run.
+
+    Needs an interactive (web) sign-in; the server refuses personal access tokens.
+    """
     _set_schedule_enabled(slug, name, True)
 
 
@@ -1868,7 +2321,10 @@ def schedule_disable(
     slug: str = typer.Argument(..., help="Agent slug"),
     name: str = typer.Argument(..., help="Schedule name"),
 ):
-    """Disable a scheduled run."""
+    """Disable a scheduled run.
+
+    Needs an interactive (web) sign-in; the server refuses personal access tokens.
+    """
     _set_schedule_enabled(slug, name, False)
 
 
@@ -1955,7 +2411,10 @@ def approvals_set(
     keys: Optional[list[str]] = typer.Argument(None, help="Grant keys; none clears every approval"),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Replace the agent's unattended approvals with exactly KEYS."""
+    """Replace the agent's unattended approvals with exactly KEYS.
+
+    Needs an interactive (web) sign-in; the server refuses personal access tokens.
+    """
     row = _resolve_agent(slug)
     body = _put_approvals(row["id"], list(keys or []))
     if as_json:
@@ -1970,7 +2429,10 @@ def approvals_add(
     keys: list[str] = typer.Argument(..., help="Grant keys to approve (see `approvals list --available`)"),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Approve more tools for unattended runs."""
+    """Approve more tools for unattended runs.
+
+    Needs an interactive (web) sign-in; the server refuses personal access tokens.
+    """
     row = _resolve_agent(slug)
     current = list(_get_approvals(row["id"]).get("approvals") or [])
     body = _put_approvals(row["id"], current + [k for k in keys if k not in current])
@@ -1986,7 +2448,10 @@ def approvals_remove(
     keys: list[str] = typer.Argument(..., help="Grant keys to withdraw"),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Withdraw unattended approvals."""
+    """Withdraw unattended approvals.
+
+    Needs an interactive (web) sign-in; the server refuses personal access tokens.
+    """
     row = _resolve_agent(slug)
     current = list(_get_approvals(row["id"]).get("approvals") or [])
     missing = [k for k in keys if k not in current]
@@ -2001,3 +2466,126 @@ def approvals_remove(
         typer.echo(json.dumps(body, indent=2))
         return
     _print_approvals(body, show_available=False)
+
+
+def _print_voice_settings(slug: str, body: dict) -> None:
+    usage = body.get("usage") or {}
+    limits = body.get("limits") or {}
+    typer.echo(f"agent:          {slug}")
+    typer.echo(f"calls:          {'on' if body.get('enabled') else 'off'}")
+    typer.echo(f"voice:          {body.get('voice_name') or '(default)'}")
+    typer.echo(f"language:       {body.get('language_hint') or 'auto'}")
+    typer.echo(f"phone number:   {body.get('twilio_number') or '(none)'}")
+    typer.echo(f"extension:      {body.get('extension') or '(none)'}")
+    typer.echo(f"switchboard:    {body.get('dial_string') or '(not set up)'}")
+    typer.echo(f"phone PIN:      {'required' if body.get('require_pin') else 'not required'}")
+    typer.echo(
+        f"this month:     {usage.get('calls_this_month', 0)} calls, "
+        f"{usage.get('minutes_this_month', 0)} min, {usage.get('active_calls', 0)} active"
+    )
+    typer.echo(
+        f"limits:         {limits.get('max_concurrent_calls')} concurrent, "
+        f"{limits.get('monthly_minutes')} min/month, {limits.get('max_call_minutes')} min/call"
+    )
+
+
+@agent_app.command("voice-settings")
+def agent_voice_settings(
+    slug: str = typer.Argument(..., help="Agent slug"),
+    enabled: bool | None = typer.Option(None, "--enabled/--disabled", help="Turn calls to the agent on or off"),
+    voice: str | None = typer.Option(None, "--voice", help="Voice name; an empty value restores the default voice"),
+    language: str | None = typer.Option(
+        None, "--language", click_type=click.Choice(["auto", "cs", "en"]), help="Language the agent expects"
+    ),
+    twilio_number: str | None = typer.Option(
+        None, "--twilio-number", help="E.164 phone number that reaches the agent; an empty value removes it"
+    ),
+    require_pin: bool | None = typer.Option(
+        None, "--require-pin/--no-require-pin", help="Ask phone callers for their personal phone PIN"
+    ),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Show or change whether people can call the agent, its voice, language, phone number and PIN lock.
+
+    The output also shows the agent's permanent switchboard extension and the
+    dial string a phone contact uses.
+
+    Without options it shows the current settings and this month's call usage.
+    Owner or admin only.
+    """
+    row = _resolve_agent(slug)
+    path = f"/api/v1/agents/{row['id']}/voice-settings"
+    resp = api_get(path)
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if any(value is not None for value in (enabled, voice, language, twilio_number, require_pin)):
+        payload = {
+            "enabled": body.get("enabled", False) if enabled is None else enabled,
+            "voice_name": body.get("voice_name") if voice is None else (voice or None),
+            "language_hint": (body.get("language_hint") or "auto") if language is None else language,
+            "twilio_number": body.get("twilio_number") if twilio_number is None else (twilio_number or None),
+            "require_pin": bool(body.get("require_pin")) if require_pin is None else require_pin,
+        }
+        resp = api_put(path, json=payload)
+        if resp.status_code != 200:
+            _fail(resp)
+        body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2))
+        return
+    _print_voice_settings(slug, body)
+
+
+def _print_instruction_artifact(slug: str, body: dict) -> None:
+    typer.echo(f"agent:        {slug}")
+    typer.echo(f"instructions: {body.get('source_mode')}")
+    if body.get("artifact_id"):
+        typer.echo(f"artifact:     {body.get('title') or ''} ({body['artifact_id']})")
+    editors = body.get("editors") or []
+    if editors:
+        typer.echo("editors:")
+        for editor in editors:
+            typer.echo(f"  {editor.get('kind')}: {editor.get('name')}")
+    if body.get("warning"):
+        typer.echo(f"warning:      {body['warning']}")
+
+
+@agent_app.command("instruction-artifact")
+def agent_instruction_artifact(
+    slug: str = typer.Argument(..., help="Agent slug"),
+    set_artifact: str | None = typer.Option(
+        None, "--set", help="Artifact id whose current version becomes the agent's instructions"
+    ),
+    clear: bool = typer.Option(False, "--clear", help="Go back to the agent's stored prompt"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Show, set or clear the artifact an agent takes its instructions from.
+
+    Owner or admin only.
+    """
+    if set_artifact is not None and clear:
+        typer.echo("Use either --set or --clear, not both.", err=True)
+        raise typer.Exit(2)
+    row = _resolve_agent(slug)
+    path = f"/api/v1/agents/{row['id']}/instruction-artifact"
+    if set_artifact is not None:
+        resp = api_put(path, json={"artifact_id": set_artifact})
+        if resp.status_code != 200:
+            _fail(resp)
+    elif clear:
+        resp = api_delete(path)
+        if resp.status_code != 204:
+            _fail(resp)
+        resp = api_get(path)
+        if resp.status_code != 200:
+            _fail(resp)
+    else:
+        resp = api_get(path)
+        if resp.status_code != 200:
+            _fail(resp)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2))
+        return
+    _print_instruction_artifact(slug, body)

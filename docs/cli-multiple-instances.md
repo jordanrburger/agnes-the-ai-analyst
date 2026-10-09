@@ -61,7 +61,8 @@ every other command fails with the list of existing profiles.
 | Rollback wheels, `install.lock` | `~/.config/agnes/` (shared by all profiles: there is one binary) | same |
 
 `AGNES_CONFIG_DIR` keeps its meaning: it moves the whole tree, profiles
-included.
+included. Set but empty, it means the default `~/.config/agnes/`, never the
+current directory.
 
 ## A workspace belongs to one profile
 
@@ -133,6 +134,20 @@ curl -fsSL https://agnes.acme.example.com/cli/install.sh | AGNES_PROFILE=acme ba
 The script checks the name before downloading anything and writes the server
 into that profile's `config.yaml`. Without `AGNES_PROFILE` it behaves exactly as
 before.
+
+An existing `config.yaml` is read as YAML before anything is written:
+
+| Existing `server` | What the installer does |
+|---|---|
+| none | adds this server, keeps every other key |
+| the same server | leaves the file as it is |
+| another server | leaves the file as it is and prints the `AGNES_PROFILE=<name>` command for a second profile |
+| unreadable, malformed, duplicated or not a string, or a file with `---`, `...` or `%` document markers | leaves the file as it is, prints the same hint, exits non-zero |
+
+Scheme and host are compared case-insensitively and a trailing slash is
+ignored; the path is compared case-sensitively, and an explicit port (even
+`:443`) makes it a different server. The CLI program itself is still
+reinstalled from this server, so it can change version.
 
 ## Removing a profile
 

@@ -756,6 +756,19 @@ def get_public_url() -> str:
     return _pinned_public_origin()
 
 
+def absolute_http_origin(raw: str | None) -> str:
+    from urllib.parse import urlsplit
+
+    value = (raw or "").strip().rstrip("/")
+    try:
+        parts = urlsplit(value)
+    except ValueError:
+        return ""
+    if parts.scheme in ("http", "https") and parts.netloc:
+        return value
+    return ""
+
+
 def _pinned_public_origin() -> str:
     """``AGNES_BASE_URL`` / ``SERVER_URL`` when it is an absolute http(s) URL, else ``""``.
 
@@ -765,18 +778,9 @@ def _pinned_public_origin() -> str:
     scheme could hand them a transport the host does not serve. Unset is what
     they already handle, loudly where it matters (``HandoffUnavailable``).
     """
-    from urllib.parse import urlsplit
-
     from app.auth.public_url import pinned_public_base_url
 
-    pinned = (pinned_public_base_url() or "").strip().rstrip("/")
-    try:
-        parts = urlsplit(pinned)
-    except ValueError:
-        return ""
-    if parts.scheme in ("http", "https") and parts.netloc:
-        return pinned
-    return ""
+    return absolute_http_origin(pinned_public_base_url())
 
 
 def get_gws_oauth_credentials() -> dict:
@@ -1198,9 +1202,8 @@ def get_contribute_skill_enabled() -> bool:
     nav entry are exposed.
 
     **Off by default** since the admin cleanup — the Library's skill builder is
-    the supported path. Both POST handlers read this gate too, not just the GET:
-    a stale external button must get a redirect home rather than silently
-    publish into the contributed marketplace.
+    the supported path. While it is off the page redirects home, so a stale
+    external button cannot open a publish form.
 
     Resolution: env var > ``features.contribute_skill_enabled`` YAML > False.
     """
@@ -3863,10 +3866,29 @@ def get_session_analysis_config() -> dict | None:
     }
 
 
+APPROVAL_POLICIES = ("review", "auto")
+MEMORY_MIN_DISTINCT_USERS_BOUNDS = (2, 1, 50)
+
+
 def get_memory_config() -> dict | None:
     if not feature_enabled("corporate_memory_v2", "enabled", default=False):
         return None
-    return {"enabled": True}
+    policy = get_value("corporate_memory_v2", "approval_policy", default="review")
+    default, lo, hi = MEMORY_MIN_DISTINCT_USERS_BOUNDS
+    return {
+        "enabled": True,
+        "approval_policy": policy if policy in APPROVAL_POLICIES else "review",
+        "min_distinct_users": _clamped_int(
+            get_value("corporate_memory_v2", "min_distinct_users", default=default),
+            default=default,
+            lo=lo,
+            hi=hi,
+        ),
+    }
+
+
+def legacy_corporate_memory_enabled() -> bool:
+    return get_memory_config() is None
 
 
 #: (default, lo, hi) per clustering knob. Mirrors SESSION_ANALYSIS_BOUNDS

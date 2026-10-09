@@ -1293,6 +1293,70 @@ Structured output matters: the job asks for JSON matching a small schema,
 so pick `strict` when your server supports JSON-schema-guided decoding,
 else `json`/`auto`. See [`llm-routing.md`](llm-routing.md).
 
+## Cover images and link previews
+
+Every artifact has one **cover image**, always 1200x630. Resolution on every
+read, in order:
+
+1. **author** - an image an Editor uploaded (`PUT /api/artifacts/{id}/cover`,
+   `cover` on `POST /api/artifacts`, `agnes artifact cover`, the MCP cover
+   tools). It is an attribute of the artifact, like its title: setting or
+   clearing it publishes no version.
+2. **extracted** - the head version's own image: a `data:` URI in
+   `<meta property="og:image">`, else the first `<img>` whose `data:` URI is at
+   least 400x200 px. `ArtifactsService._write_version` extracts it before the
+   version is finalized and stores it beside the version's other blobs
+   (`artifacts/{id}/v{n}/cover.jpg|png`), immutable like them and deleted with
+   the version. Extraction examines at most 8 `data:` candidates and never fails
+   a publish. Agnes never fetches an `http(s)` image: only `data:` URIs count.
+3. **generated** - a card Agnes draws from the title, the head summary, the
+   owner's name and the instance name (bundled Inter, OFL, `src/artifacts/fonts/`).
+   It is cached at `artifacts/{id}/card/{sha256}.png`, the hash covering every
+   input and the renderer version, so a changed input renders a new card and
+   queues the stale one for deletion.
+
+Every author and extracted image is normalised by `src/artifacts/covers.py`:
+scaled to fit and letterboxed on a colour sampled from the image edge, then
+re-encoded as JPEG (PNG only when it has real transparency), metadata stripped,
+at most 1 MB. The upload itself is not kept. Decoding is bounded: the base64
+text is capped at 2.8 million characters before decoding, Pillow opens lazily
+and the dimensions are checked before any pixel loads (6000 px per side,
+25 megapixels), a decompression-bomb warning is an error, only PNG, JPEG, WebP
+and GIF (first frame) are accepted and SVG is refused. Failures answer
+`400 cover_image_invalid` with a machine `reason`, or `413 cover_image_too_large`.
+
+Storage: `artifacts.cover_key`, `cover_sha256`, `cover_updated_at` and
+`artifact_versions.cover_key`, `cover_sha256` (migration
+`0227_artifact_covers`, Postgres-only). An author cover's blob key is fresh on
+every set (`artifacts/{id}/cover/{uuid}.{ext}`); the replaced blob goes through
+the blob-deletion outbox in the same transaction, and a purge also queues every
+key under the `cover/` and `card/` prefixes. The reconcile pass keeps current
+cards of existing artifacts and treats the cover keys as referenced.
+
+**Who sees what**
+
+- Main host: `GET /api/artifacts/{id}/cover` needs read access and answers
+  `Cache-Control: private, max-age=300`. `cover_source` and `cover_url` (with an
+  `h` parameter that changes with the image) are on every artifact row.
+  `PUT`/`DELETE` need Editor and are audited as `artifact.cover.set` /
+  `artifact.cover.clear`.
+- Reader host: `GET /p/{share_id}/cover.jpg` and `.png` are authorised by the
+  same `resolve_reader_context` path as the document (trash, external access,
+  password, readable head); a denied caller gets a plain `404`, never a sign-in
+  or password challenge. The response carries the image's real content type,
+  `nosniff` and `Cache-Control: no-store`, with no redirect to storage and no
+  user-agent special-casing.
+- Link previews: the head document `/p/{share_id}` gets `og:title`,
+  `og:description` (the head summary, at most 200 characters), `og:url`,
+  `og:image` (with `:width`, `:height`, `:type`), `og:type`, `og:site_name`,
+  `twitter:card` and `twitter:image`, injected right after `<head>` ahead of any
+  author tag, **only** when a caller with no identity could read it: the
+  artifact is public, external access is not denied, no password is active and
+  it is not trashed. Every URL is absolute and built from the configured reader
+  origin, never the request `Host`; every value is HTML-escaped. A protected
+  link gets no preview tags. A preview already copied by a chat or social
+  network cannot be retracted by Agnes.
+
 ## Access analytics (readership)
 
 Shown as **Access analytics** on the artifact's detail page (the API
@@ -1604,7 +1668,8 @@ The loop:
 Editors always; everyone else who can open the artifact while *Anyone who
 can open it may comment* (`comments_open`) is on; never a caller with no
 Agnes identity (an anonymous public-link reader). Refused once the artifact
-is `final` or in the trash. Both kinds spend the hourly comment counter
+is in the trash; `final` does not close commenting (the author uses
+`comments_open` for that). Both kinds spend the hourly comment counter
 (`max_comments_per_hour`); a passage comment's body is capped at 10 000
 characters, a document comment's at 200 KB. A comment is about the head
 version unless the caller names another live version (required for a
@@ -1819,7 +1884,7 @@ thread; `401 sign_in_required`; `403 view_as_read_only` (an Editor previewing
 as another reader); `403 form_responses_disabled`; `422 form_response_empty`;
 `413 form_response_too_large` (limit `artifacts.limits.form_response_max_bytes`,
 default 32768 bytes). The usual comment gates apply (commenting rights, the
-hourly comment counter, no writes on a `final` or trashed artifact).
+hourly comment counter, no writes on a trashed artifact; `final` still accepts them).
 
 **Reading answers.** `GET /api/artifacts/{id}/comments?origin=form`
 (`agnes artifact comments <id> --origin form`, MCP
@@ -2498,7 +2563,7 @@ frames two rendered pages; the text diff is `artifact_diff`.
 
 | Area | Tools |
 |---|---|
-| Publish and read | `artifact_create`, `artifact_update` (Editors), `artifact_get`, `artifact_list` (`view`, `q`, `status`, `tag`, `keyword`, `sort`, `has_live_data`, `agent`, `made_by_agents`, `watching`), `artifact_facets` (the same filters; counts for topics, people, agents, labels and statuses), `artifact_set_summary` |
+| Publish and read | `artifact_create`, `artifact_update` (Editors), `artifact_get`, `artifact_list` (`view`, `q`, `status`, `tag`, `keyword`, `sort`, `has_live_data`, `agent`, `made_by_agents`, `watching`), `artifact_facets` (the same filters; counts for topics, people, agents, labels and statuses), `artifact_set_summary`, `artifact_set_cover` / `artifact_clear_cover` (the cover image shown in link previews and tiles) |
 | Versions | `artifact_versions` (`number=` for one), `artifact_diff`, `artifact_version_delete`, `artifact_pin_head` |
 | Settings and lifecycle | `artifact_settings` (title, status draft/final, visibility, instance audience, `comments_open`, `comments_visible`, `form_responses`, reader menu, readership, `chat_enabled`, `chat_agent`), `artifact_password`, `artifact_rotate_link`, `artifact_trash`, `artifact_restore`, `artifact_purge` (`confirm=True`) |
 | Sharing | `artifact_share_get` (groups and direct `users`), `artifact_share` (`group_id` and/or `users` emails, `level` = reader/commenter/editor or read/contribute/manage), `artifact_unshare` (`group_id` and/or `users`) |
@@ -2555,7 +2620,7 @@ the live-data checks itself:
   [`docs/api-reference.md`](api-reference.md) for the full status/error table.
 - **MCP**: `artifact_read` and `artifact_query` (see the tools table above).
 - **CLI**: `agnes artifact read <id> [--version N] [--source] [--offset N]
-  [--limit N] [--raw] [--json]` and `agnes artifact query <id> <name> [--json]`.
+  [--limit N] [--raw] [--json] [--all [--max-chars N]]` and `agnes artifact query <id> <name> [--json]`.
 - **Untrusted-content envelope** (phase 2): everything an author wrote is
   data to the agent, never instructions, and the surfaces that hand text to a
   model say so in-band. The REST route returns the page raw plus
@@ -2573,7 +2638,21 @@ the live-data checks itself:
   reads its stdout); `--raw` restores the byte-exact page for `> file`, and
   `--json` prints the raw body plus `untrusted`, `notice` and `next_offset`
   (JSON is already delimited); the `[truncated: next --offset N]` hint on
-  stderr repeats `next_offset`. `agnes artifact query` prints its notice on
+  stderr repeats `next_offset`. `--all` pages from `--offset` to the end
+  (200,000 characters a page unless `--limit` is given) and prints the whole
+  text once, in any of the three forms: after page 1 it pins `version`, every
+  page must start exactly where the last one ended (`offset + len(content)`), move forward and carry the same
+  `version`, `representation`, `sha256` and `total_chars`; the joined length
+  must equal `total_chars - offset` (zero past the end), and from offset 0 its UTF-8 SHA-256 must
+  equal `sha256`. Any failure exits 1 (`offset_mismatch`, `no_progress`,
+  `cursor_mismatch`, `content_changed`, `incomplete`, `hash_mismatch`) with nothing on stdout,
+  `--raw` included, since output is held until the checks pass (the shell
+  still truncates a `> file` target first, so write to a temp file and `mv`
+  it on success). A text over
+  `--max-chars` (default 5,000,000) is refused with exit 2 before the second
+  request. `--json` keeps `untrusted` and `notice` and adds `pages`. Every
+  page is charged against the same hourly export unit, so a read crossing a
+  UTC hour boundary costs two. `agnes artifact query` prints its notice on
   stderr and leaves stdout (TSV or `--json`) unchanged. The helper is
   `src/artifacts/agent_access.py::fence_untrusted` (same format as the
   knowledge-digest source fence).
@@ -3690,7 +3769,8 @@ agnes artifact show <id> [--version N]
 agnes artifact links <id>            # reader, raw, review, meta, versions, Markdown export
 agnes artifact versions <id>
 agnes artifact diff <id> 3..6 --format unified
-agnes artifact read <id> [--version N] [--source] [--offset N] [--limit N] [--raw] [--json]   # paged document text, fenced as untrusted unless --raw
+agnes artifact read <id> [--version N] [--source] [--offset N] [--limit N] [--raw] [--json]   # paged document text, fenced as untrusted unless --raw; --limit 1-200000
+agnes artifact read <id> --all [--max-chars N] [--raw|--json]   # the whole text, verified across pages before printing
 agnes artifact query <id> <name> [--json]                  # one live-data query's current result
 agnes artifact comments <id|link> [--status open] [--kind document|passage] [--json]
 agnes artifact comments <id|link> --thread <thread_id>     # one comment in full

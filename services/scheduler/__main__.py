@@ -621,6 +621,18 @@ def _wallet_reconcile_schedule() -> "str | None":
     return "every 1m"
 
 
+def _admin_queue_notifications_schedule() -> "str | None":
+    try:
+        from src.repositories import use_pg
+
+        if not use_pg():
+            return None
+    except Exception:
+        logger.exception("scheduler: could not tell the app-state backend; no admin-queue-notifications row")
+        return None
+    return "every 5m"
+
+
 def _agent_job_deliveries_schedule() -> "str | None":
     try:
         from src.repositories import use_pg
@@ -629,6 +641,18 @@ def _agent_job_deliveries_schedule() -> "str | None":
             return None
     except Exception:
         logger.exception("scheduler: could not tell the app-state backend; no agent-job-deliveries row")
+        return None
+    return "every 1m"
+
+
+def _voice_call_sweep_schedule() -> "str | None":
+    try:
+        from src.repositories import use_pg
+
+        if not use_pg():
+            return None
+    except Exception:
+        logger.exception("scheduler: could not tell the app-state backend; no voice-call-sweep row")
         return None
     return "every 1m"
 
@@ -643,7 +667,9 @@ def _wallet_catalog_sync_schedule() -> "str | None":
     except Exception:
         logger.exception("scheduler: could not read the wallet switch; no wallet-catalog-sync row")
         return None
-    return "every 1h"
+    from src.wallet import catalog
+
+    return f"every {int(catalog.CATALOG_SYNC_INTERVAL.total_seconds() // 3600)}h"
 
 
 def _artifacts_usage_telemetry_schedules() -> "tuple[str, str] | None":
@@ -957,6 +983,10 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
         "kind": "wallet-reconcile",
         "idempotency_key": "wallet-reconcile",
     },
+    "admin-queue-notifications": {
+        "kind": "admin-queue-notifications",
+        "idempotency_key": "admin-queue-notifications",
+    },
     "wallet-catalog-sync": {
         "kind": "wallet-catalog-sync",
         "idempotency_key": "wallet-catalog-sync",
@@ -964,6 +994,14 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
     "agent-job-deliveries": {
         "kind": "agent-job-deliveries",
         "idempotency_key": "agent-job-deliveries",
+    },
+    "agent-job-sweep": {
+        "kind": "agent-job-sweep",
+        "idempotency_key": "agent-job-sweep",
+    },
+    "voice-call-sweep": {
+        "kind": "voice-call-sweep",
+        "idempotency_key": "voice-call-sweep",
     },
     # Workspace usage telemetry (spec 2026-09-26 §2). Postgres only — the
     # outbox is a Postgres-only table; both handlers no-op while
@@ -1511,6 +1549,19 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
             )
         )
 
+    admin_queue_sched = _admin_queue_notifications_schedule()
+    if admin_queue_sched is not None:
+        jobs.append(
+            (
+                "admin-queue-notifications",
+                admin_queue_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["admin-queue-notifications"],
+            )
+        )
+
     deliveries_sched = _agent_job_deliveries_schedule()
     if deliveries_sched is not None:
         jobs.append(
@@ -1521,6 +1572,31 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
                 "POST",
                 _ENQUEUE_TIMEOUT_SEC,
                 _ENQUEUE_BODIES["agent-job-deliveries"],
+            )
+        )
+
+    if deliveries_sched is not None:
+        jobs.append(
+            (
+                "agent-job-sweep",
+                deliveries_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["agent-job-sweep"],
+            )
+        )
+
+    voice_sweep_sched = _voice_call_sweep_schedule()
+    if voice_sweep_sched is not None:
+        jobs.append(
+            (
+                "voice-call-sweep",
+                voice_sweep_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["voice-call-sweep"],
             )
         )
 

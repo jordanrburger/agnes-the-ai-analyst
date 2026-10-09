@@ -1,8 +1,5 @@
 import { useMemo } from 'react'
-import type { ComponentProps } from 'react'
-import type { Markdown } from '@keboola/design'
-
-type Components = NonNullable<ComponentProps<typeof Markdown>['components']>
+import type { Components } from './IssueMarkdown'
 
 export const REMOVED_NOTE = 'Removed by support'
 

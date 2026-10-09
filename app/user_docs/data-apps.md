@@ -81,7 +81,10 @@ app is a per-person report ("your team's numbers"). Stay in **Owner** when
 the app deliberately shows everyone the same view, such as a comparison of
 all teams side by side, because Viewer would quietly show some people fewer
 rows than the chart is meant to compare. {{ brand }} only tells you about the
-rules; it never switches the mode for you.
+rules; it never switches the mode for you. When you confirm, {{ brand }}
+records the confirmation, with the packages it named, in the audit log. An app
+that runs outside {{ brand }} has no mode you can switch, so for it the
+confirmation only names the packages.
 
 Where BigQuery reads as each person (see
 [Connecting your Google account for BigQuery](/documentation/connect-bigquery-account)), a
@@ -162,4 +165,4 @@ the deploy, the command fails and the app shows the state **error**; read
 `agnes app share` sets the **complete** list of groups each time, so name
 every group that should keep access. A hosted app's code lives in a git
 repository {{ brand }} keeps for it; `agnes app git-credential <slug>` gives
-you a way to clone and push to it from your own machine.
+you a way to clone and push to it from your own machine. Inside the {{ brand }} chat sandbox git goes through a relay, so no credential is ever handed to the conversation.

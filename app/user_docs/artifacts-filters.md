@@ -106,7 +106,8 @@ looks now. A preview loads once its card comes near the screen. It is read
 only: live data and the reader menu load only when you open the artifact
 itself. Select a card to see its details, as with a row. Each card has a checkbox
 in the corner of its preview, shown on hover and on every card once you have
-ticked one, for the same actions on several artifacts as in the list. A card shows a plain
+ticked one, for the same actions on several artifacts as in the list. When an artifact has an uploaded or extracted
+[cover image](/documentation/artifacts), the card shows it instead of the live preview. A card shows a plain
 placeholder when there is nothing to preview, for example in the trash.
 
 Display then sets the order under **Ordering**: last edited, created or title,
@@ -174,8 +175,8 @@ comment, a Reader can comment too, and the dialog says so. Each change says
 what it did, in the dialog and in a message, and both offer **Undo**. A group
 an admin added that you are not in shows as such; you can remove it, after
 confirming, but not change it. **Who can comment** (everyone who can open it,
-or only Commenters and Editors) is in the same dialog. A final artifact takes
-no new comments, so that choice is locked until you reopen it as a draft. If
+or only Commenters and Editors) is in the same dialog. Setting it to only Commenters and Editors is how you stop
+comments on a final artifact. If
 you cannot share it, **Access** says how you got access and who can change it.
 
 **Activity** shows the latest open comments, with the passage each one is

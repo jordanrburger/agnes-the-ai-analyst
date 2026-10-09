@@ -48,7 +48,7 @@ import os
 
 # Initialise structured logging BEFORE any module that emits logs at import
 # time. setup_logging is idempotent and safe to call once at process start.
-from app.logging_config import setup_logging
+from app.logging_config import redact_secret_path, setup_logging
 
 setup_logging("app")
 
@@ -636,6 +636,7 @@ from app.api.data import router as data_router
 from app.api.query import router as query_router
 from app.api.users import router as users_router
 from app.api.memory_signals import router as memory_signals_router
+from app.api.memory_review import router as memory_review_router
 from app.api.memory import router as memory_router
 from app.api.upload import router as upload_router
 from app.api.web_telemetry import router as web_telemetry_router
@@ -656,6 +657,7 @@ from app.api.jira_webhooks import router as jira_webhooks_router
 from app.api.metrics import router as metrics_router
 from app.api.glossary import router as glossary_router
 from app.api.documentation import router as documentation_router
+from app.api.setup_advanced import router as setup_advanced_router
 from app.api.semantic_models import router as semantic_models_router
 from app.api.metadata import router as metadata_router
 from app.api.query_hybrid import router as query_hybrid_router
@@ -666,6 +668,7 @@ from app.api.artifact_decisions import router as artifact_decisions_router
 from app.api.artifact_watches import router as artifact_watches_router
 from app.api.artifacts_admin import router as artifacts_admin_router
 from app.api.artifacts_gc import router as artifacts_gc_router
+from app.api.admin_kai_e2b_key import router as admin_kai_e2b_key_router
 from app.api.admin_otlp_headers import router as admin_otlp_headers_router
 from app.api.artifacts_usage_telemetry_admin import router as artifacts_usage_telemetry_admin_router
 from app.api.artifacts_store_credentials_admin import router as artifacts_store_credentials_admin_router
@@ -678,6 +681,10 @@ from app.api.cli_auth import router as cli_auth_router
 from app.api.tokens import router as tokens_router, admin_router as tokens_admin_router
 from app.api.admin_service_accounts import router as admin_service_accounts_router
 from app.api.agents_admin import router as agents_admin_router
+from app.api.agent_instructions import router as agent_instructions_router
+from app.api.agent_voice import router as agent_voice_router
+from app.api.voice_browser import router as voice_browser_router, ws_router as voice_browser_ws_router
+from app.api.voice_twilio import router as voice_twilio_router, ws_router as voice_twilio_ws_router
 from app.api.admin_agents import router as admin_agents_router
 from app.api.agent_runtime import router as agent_runtime_router  # noqa: E402
 from app.api.agent_sessions import router as agent_sessions_router  # noqa: E402
@@ -719,6 +726,9 @@ from app.api.wallet_notice_settings import router as wallet_notice_settings_rout
 from app.api.wallet_purchases import router as wallet_purchases_router
 from app.api.wallet_reports import router as wallet_reports_router
 from app.api.admin_support_secrets import router as admin_support_secrets_router
+from app.api.admin_voice_secrets import router as admin_voice_secrets_router
+from app.api.me_phone_numbers import router as me_phone_numbers_router
+from app.api.me_preferences import router as me_preferences_router
 from app.api.admin_sso import router as admin_sso_router
 from app.api.admin_group_sources import router as admin_group_sources_router
 from app.api.admin_source_connections import router as source_connections_admin_router
@@ -748,6 +758,7 @@ from app.api.memory_mining import (
 )
 from app.api.uploads import router as admin_uploads_router
 from app.api.collections import router as collections_router  # Slice 2: file corpus upload
+from app.api.collection_folder_reindex import router as collection_folder_reindex_router
 
 # `app.api.agents` is gone — /api/agents was retired into /api/v1/agents
 # (Task C1.2) and the module deleted on main, so only the builder routers
@@ -2312,6 +2323,11 @@ async def lifespan(app):
     from app.chat.manager import set_current_chat_manager
 
     set_current_chat_manager(app.state.chat_manager)
+    if app.state.chat_manager is not None:
+        from app.chat.agent_job_turns import register_agent_job_outcome_processor
+        from app.chat.agent_jobs import process_envelope
+
+        register_agent_job_outcome_processor(process_envelope)
     # --- end CHAT-INIT -------------------------------------------------------
 
     # --- SLACK-INIT: resolve bot user id once (mention loop-guard / strip) ---
@@ -2473,6 +2489,14 @@ async def lifespan(app):
                 await _chat_mgr.shutdown(budget_s=drain_budget_s())
             except Exception:
                 logger.exception("chat session drain failed during shutdown (non-fatal)")
+        try:
+            from app.api.health_probes import drain_budget_s
+            from src.voice.config import voice_config
+            from src.voice.session import voice_registry
+
+            await voice_registry().drain(min(float(voice_config().drain_timeout_s), drain_budget_s()))
+        except Exception:
+            logger.exception("voice call drain failed during shutdown (non-fatal)")
         if _worker_task is not None:
             _worker_task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
@@ -3332,6 +3356,7 @@ def create_app() -> FastAPI:
     app.include_router(query_router)
     app.include_router(users_router)
     app.include_router(memory_signals_router)
+    app.include_router(memory_review_router)
     app.include_router(memory_router)
     app.include_router(upload_router)
     app.include_router(web_telemetry_router)
@@ -3353,6 +3378,7 @@ def create_app() -> FastAPI:
     app.include_router(metrics_router)
     app.include_router(glossary_router)
     app.include_router(documentation_router)
+    app.include_router(setup_advanced_router)
     app.include_router(semantic_models_router)
     app.include_router(metadata_router)
     app.include_router(query_hybrid_router)
@@ -3364,6 +3390,12 @@ def create_app() -> FastAPI:
     app.include_router(tokens_admin_router)
     app.include_router(admin_service_accounts_router)
     app.include_router(agents_admin_router)
+    app.include_router(agent_instructions_router)
+    app.include_router(agent_voice_router)
+    app.include_router(voice_browser_router)
+    app.include_router(voice_browser_ws_router)
+    app.include_router(voice_twilio_router)
+    app.include_router(voice_twilio_ws_router)
     app.include_router(admin_agents_router)
     app.include_router(agent_runtime_router)
     app.include_router(agent_sessions_router)
@@ -3397,6 +3429,9 @@ def create_app() -> FastAPI:
     app.include_router(wallet_access_router)
     app.include_router(wallet_finance_access_router)
     app.include_router(admin_support_secrets_router)
+    app.include_router(admin_voice_secrets_router)
+    app.include_router(me_phone_numbers_router)
+    app.include_router(me_preferences_router)
     app.include_router(admin_jira_secrets_router)
     app.include_router(admin_sso_router)
     app.include_router(admin_group_sources_router)
@@ -3425,6 +3460,7 @@ def create_app() -> FastAPI:
     app.include_router(memory_mining_admin_router)
     app.include_router(admin_uploads_router)
     app.include_router(collections_router)
+    app.include_router(collection_folder_reindex_router)
     app.include_router(agent_builder_router)
     app.include_router(entity_builder_router)
     app.include_router(package_builder_router)
@@ -3542,6 +3578,7 @@ def create_app() -> FastAPI:
     app.include_router(artifacts_usage_telemetry_admin_router)
     app.include_router(artifacts_store_credentials_admin_router)
     app.include_router(admin_otlp_headers_router)
+    app.include_router(admin_kai_e2b_key_router)
     # Inbound receiver for the external support tracker. Sits beside
     # `issues_router` because it writes the same two tables; gated by the
     # push secret in its own handler, never by a session or PAT.
@@ -3693,6 +3730,13 @@ def create_app() -> FastAPI:
         "/marketplace/cowork/",
         "/admin/chat/",
     )
+    _PAGES_UNDER_API_PREFIXES = frozenset({"/cli/auth/start"})
+
+    def _is_api_path(request) -> bool:
+        path = request.url.path
+        if request.method == "GET" and path in _PAGES_UNDER_API_PREFIXES:
+            return False
+        return path.startswith(_API_PATH_PREFIXES)
 
     # Reader-facing copy for every status the error page can render, keyed by
     # code: (headline, explanation, tone).
@@ -3778,7 +3822,7 @@ def create_app() -> FastAPI:
         substring check below covers that case.
         Devin ANALYSIS_0003 on PR #136 review.
         """
-        if request.url.path.startswith(_API_PATH_PREFIXES):
+        if _is_api_path(request):
             return False
         accept = request.headers.get("accept", "")
         return "text/html" in accept
@@ -4103,7 +4147,7 @@ def create_app() -> FastAPI:
           and non-HTML clients → JSON ``{"detail": "..."}`` per the existing
           contract.
         """
-        path_is_api = request.url.path.startswith(_API_PATH_PREFIXES) or (
+        path_is_api = _is_api_path(request) or (
             request.url.path == "/admin/chat" and _asks_for_json(request)
         )
 
@@ -4166,9 +4210,9 @@ def create_app() -> FastAPI:
         import os as _os
         import traceback as _tb
 
-        logger.exception("Unhandled exception on %s %s", request.method, request.url.path)
+        logger.exception("Unhandled exception on %s %s", request.method, redact_secret_path(request.url.path))
 
-        path_is_api = request.url.path.startswith(_API_PATH_PREFIXES)
+        path_is_api = _is_api_path(request)
         debug_on = _os.environ.get("DEBUG", "").lower() in ("1", "true", "yes")
         tb_str = _tb.format_exc() if debug_on else None
 
@@ -4220,6 +4264,7 @@ _PUBLIC_API_PATHS = frozenset(
         # agents.inbound_triggers.enabled (404 when off), never a session/PAT
         # (see app/api/agent_triggers.py). It can never answer 403.
         "/api/v1/triggers/{trigger_id}/fire",
+        "/api/issue-file-links/{issue_id}/{upload_id}/{expires}/{signature}",
     }
 )
 

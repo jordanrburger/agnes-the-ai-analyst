@@ -53,6 +53,7 @@ Deploying, configuring, and running an Agnes instance.
 - [`branding.md`](branding.md) — rebranding an instance with a brand file (`AGNES_BRAND_FILE` / `instance.brand_file`): colours, shell, logos, the contrast warnings
 - [`../SECURITY.md`](../SECURITY.md) — threat model, trust boundaries, known limitations, operator security checklist
 - [`RBAC.md`](RBAC.md) — access control: groups, members, resource grants
+- [`facts-fragmentation-audit.md`](facts-fragmentation-audit.md) — read-only report on duplicate nodes in the fact graph: surplus nodes per type, which clusters span disjoint collections, and what today's ingest rules already catch
 - [`table-access-policies.md`](table-access-policies.md) — per-table SQL policies: row filtering + column masking by caller identity
 - [`source-permissions.md`](source-permissions.md) — BigQuery passthrough: reads under each person's own Google credential, refusals and their next steps
 - [`user-documentation.md`](user-documentation.md) — the end-user guide shipped in every instance (`app/user_docs/`, served at `/documentation`): page format, the per-instance rules, and how to keep it true
@@ -63,7 +64,8 @@ Deploying, configuring, and running an Agnes instance.
 - [`auth-google-oauth.md`](auth-google-oauth.md) — Google OAuth setup + operator gotchas, incl. Internal vs. External audience
 - [`auth-google-oauth-customer-setup.md`](auth-google-oauth-customer-setup.md) — Google sign-in registered by the customer in their own Cloud project: what to exchange with their Google admin
 - [`auth-microsoft-oauth.md`](auth-microsoft-oauth.md) — Microsoft Entra ID OAuth setup, single-tenant enforcement + trust model
-- [`auth-sso-entra.md`](auth-sso-entra.md) — external SSO sign-in (runtime-configured Entra ID OIDC): setup checklist, trust model, identity capture
+- [`auth-sso-entra.md`](auth-sso-entra.md) — external SSO sign-in (runtime-configured OIDC; the `entra` preset): setup checklist, trust model, identity capture
+- [`auth-sso-okta.md`](auth-sso-okta.md) — external SSO sign-in through Okta (the `okta` preset, and `generic` for any other OIDC issuer): Okta-side setup, issuer pinning, `sub` as the identity, how it combines with Google sign-in and the Okta group source
 - [`auth-groups.md`](auth-groups.md) — Google Workspace group sync
 - [`auth-group-sources.md`](auth-group-sources.md) — Okta group source: service app setup, identity matching, outcomes
 - [`admin/query-modes.md`](admin/query-modes.md) — table registration query modes, and `server_only` for queryable-but-never-distributed tables
@@ -80,6 +82,7 @@ Deploying, configuring, and running an Agnes instance.
 - [`observability.md`](observability.md) — structured logs, metrics, and what each carries
 - [`session-telemetry-managed-machines.md`](session-telemetry-managed-machines.md) — pointing Claude Code and Codex on managed machines at the server's OTLP endpoint: token kinds, `managed-settings.json` and Codex machine-wide config, attribution and identity assignment
 - [`session-analysis.md`](session-analysis.md) — on-instance conversation facet extraction: corpora, config, incremental caching, reconciliation rules, cost
+- [`corporate-memory-v2.md`](corporate-memory-v2.md) — rebuilt corporate memory (M2a): the item store, the review queue, and the `memory_domain_curation` grant
 - [`gcp-logging.md`](gcp-logging.md) — shipping container logs to Google Cloud Logging (fluentd driver + Ops Agent)
 - [`datadog-logging.md`](datadog-logging.md) — shipping container logs to Datadog instead (json-file driver + host agent)
 - [`load-testing.md`](load-testing.md) — measuring a live instance under concurrent load: throwaway identities, a journey driven over the web-chat WebSocket, and the server-side capture the dashboards cannot see

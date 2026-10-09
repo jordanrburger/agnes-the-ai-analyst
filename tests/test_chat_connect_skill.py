@@ -108,7 +108,7 @@ def test_it_covers_more_than_claude_and_has_a_path_for_unknown_tools(body):
 
 def test_the_endpoint_and_transport_match_what_the_page_generates(body):
     """The skill and /mcp-connect must not drift into two different answers."""
-    page = Path("app/web/templates/mcp_connect.html").read_text(encoding="utf-8")
+    page = Path("app/api/mcp_connect.py").read_text(encoding="utf-8")
     assert "/api/mcp/sse" in page and "/api/mcp/sse" in body
     assert "--transport sse" in page and "--transport sse" in body
     assert "~/.cursor/mcp.json" in page and "~/.cursor/mcp.json" in body

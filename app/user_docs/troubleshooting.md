@@ -140,6 +140,16 @@ and check again. From then on the CLI upgrades itself.
   the server side. Tell an admin which table is affected and when you expected
   it to update.
 
+## A file I just added to SharePoint is not in {{ brand }} yet
+
+Files from SharePoint arrive with a background sync, which can lag behind or
+get stuck. You can bring one folder up to date yourself: open its collection
+in the [Library](/library), search for the folder's path, check **Files up to
+date as of**, and click **Reindex folder**. The steps are in
+[Bringing a SharePoint folder up to date](/documentation/finding-data#bringing-a-sharepoint-folder-up-to-date).
+If the date stays old for every folder, tell an admin: the background sync
+itself has stopped.
+
 ## The CLI says the server is upgrading
 
 {{ brand }} is restarting, usually for an upgrade, and is back within a minute
@@ -179,7 +189,20 @@ own reporting form instead, and it collects the same details.
 
 To follow up, open [My reports](/me/issues). It shows each report's status,
 any replies and the full comment thread, where you can add more details and attach up to five
-files to a comment (browse, drop them, or paste a screenshot).
+files to a comment: browse for them, drop them anywhere on the comment box
+(the text you are writing included), or paste a screenshot.
+A comment can be formatted: select some text and a toolbar offers bold,
+italic, code, links, headings, lists, quotes and code blocks; Cmd/Ctrl+B and I
+work too, as does Markdown you type (`**bold**`, `- ` for a list). The box shows
+the formatting as you write, and Cmd/Ctrl+Enter sends the comment. A comment
+holds up to 8,000 characters; the counter under the box shows how many are
+used, and a longer comment cannot be sent.
+While a report is open and the page is in front, it checks for new replies
+every 10 seconds, so you need not reload, and a comment you are still writing
+stays put. Each file can be up to 50 MB. A file over 3.5 MB reaches support as a
+download link instead of an attachment: the link works for 30 days and needs
+no sign-in, so anyone who has it can download the file in that time. An
+instance with no public https address set takes files up to 3.5 MB only.
 When support replies, you also get a [notification](/notifications) that
 opens the report.
 Once support closes a report for good, it takes no more comments: report a

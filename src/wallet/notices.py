@@ -129,6 +129,17 @@ def render(kind: str, payload: dict[str, Any]) -> tuple[str, str]:
             "Unexplained Agent Wallet outflow",
             f"{_usd(payload, 'amount_atomic')} USD left the Agent Wallet without a matching Wallet Purchase.",
         )
+    if kind == "wallet.balance_shortfall":
+        return (
+            "Balance Shortfall",
+            (
+                f"{_usd(payload, 'shortfall_atomic')} USDC below the amount Agnes can account for."
+                f" Ledger {_usd(payload, 'ledger_atomic')} USDC, signed Wallet Purchases"
+                f" {_usd(payload, 'signed_atomic')} USDC, observed chain balance"
+                f" {_usd(payload, 'chain_balance_atomic')} USDC at block {payload.get('block_number', '?')}."
+                " This is a lower bound, not a proven loss: review the unexplained outflows and the key holders."
+            ),
+        )
     if kind == "wallet.low_balance":
         return (
             "Agent Wallet balance is low",
@@ -209,6 +220,7 @@ def render_notice(kind: str, payload: dict[str, Any] | None) -> tuple[str, str]:
 def _grant_holders() -> dict[str, dict[str, Any]]:
     from src.db import SYSTEM_ADMIN_GROUP
     from src.repositories import resource_grants_repo, user_group_members_repo, user_groups_repo
+    from src.service_accounts import is_system_identity
 
     group_ids = {
         g["group_id"]
@@ -221,7 +233,7 @@ def _grant_holders() -> dict[str, dict[str, Any]]:
     holders: dict[str, dict[str, Any]] = {}
     for group_id in group_ids:
         for member in user_group_members_repo().list_members_for_group(group_id):
-            if member.get("active") is False:
+            if member.get("active") is False or is_system_identity(member):
                 continue
             holders[member["id"]] = {"id": member["id"], "email": member.get("email")}
     return holders
@@ -279,7 +291,9 @@ def _send(repo: Any, notice: dict[str, Any], holders: dict[str, dict[str, Any]])
                 try:
                     repo.record_notice_delivery(notice["id"], user["id"])
                 except Exception:
-                    logger.exception("wallet notice %s skip for user %s could not be recorded", notice["id"], user["id"])
+                    logger.exception(
+                        "wallet notice %s skip for user %s could not be recorded", notice["id"], user["id"]
+                    )
                     complete = False
             continue
         if user["id"] not in delivered:

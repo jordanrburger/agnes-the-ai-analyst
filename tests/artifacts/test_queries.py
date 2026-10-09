@@ -277,3 +277,84 @@ def test_the_error_body_carries_the_findings_for_the_author():
         _validate([_q(name="Bad")])
     assert exc.value.as_dict()["findings"] == body
     assert exc.value.as_dict()["error"] == "invalid_queries"
+
+
+def test_live_data_introspection_is_refused():
+    findings = _findings([_q(sql="SELECT current_setting('temp_directory')")])
+    assert "Catalog/metadata" in findings[0]["error"]
+
+
+def test_revalidating_an_unchanged_manifest_reuses_the_sql_verdicts(monkeypatch):
+    import src.artifacts.queries as queries_module
+
+    calls: list[str] = []
+    real_sql_error = queries_module._sql_error
+    monkeypatch.setattr(queries_module, "_sql_error", lambda sql: calls.append(sql) or real_sql_error(sql))
+    manifest = [_q(name="first", sql="SELECT 11 AS n FROM orders"), _q(name="second", sql="SELECT 12 AS n FROM orders")]
+
+    _validate(manifest)
+    _validate(manifest)
+    assert len(calls) == 2
+
+    moved = [*CATALOG, {"id": "orders_remote", "query_mode": "remote"}]
+    assert _findings([_q(sql="SELECT 13 AS n FROM orders_remote")], catalog=moved)
+    assert _validate([_q(sql="SELECT 13 AS n FROM orders_remote")], remote_allowed=True, catalog=moved).names == [
+        "revenue"
+    ]
+
+
+def test_a_refusal_is_recomputed_so_a_transient_parser_fallback_does_not_stick(monkeypatch):
+    import src.artifacts.queries as queries_module
+
+    verdicts = iter(["transient refusal", None])
+    monkeypatch.setattr(queries_module, "_sql_error", lambda sql: next(verdicts))
+    manifest = [_q(sql="SELECT 21 AS n FROM orders")]
+
+    assert _findings(manifest)
+    assert _validate(manifest).names == ["revenue"]
+
+
+def test_the_remote_verdict_is_reused_until_the_catalog_moves(monkeypatch):
+    import src.artifacts.queries as queries_module
+
+    calls: list[str] = []
+    real_remote_reference = queries_module._remote_reference
+    monkeypatch.setattr(
+        queries_module,
+        "_remote_reference",
+        lambda sql, rows: calls.append(sql) or real_remote_reference(sql, rows),
+    )
+    manifest = [_q(sql="SELECT 31 AS n FROM orders")]
+
+    _validate(manifest)
+    _validate(manifest)
+    assert len(calls) == 1
+
+    moved = [{"id": "orders", "query_mode": "remote"}]
+    assert _findings(manifest, catalog=moved)
+    assert len(calls) == 2
+
+
+def test_concurrent_cold_validations_compute_each_verdict_once(monkeypatch):
+    import threading
+    import time
+
+    import src.artifacts.queries as queries_module
+
+    calls: list[str] = []
+    real_sql_error = queries_module._sql_error
+
+    def slow_sql_error(sql):
+        calls.append(sql)
+        time.sleep(0.05)
+        return real_sql_error(sql)
+
+    monkeypatch.setattr(queries_module, "_sql_error", slow_sql_error)
+    manifest = [_q(name=f"q{i}", sql=f"SELECT {40 + i} AS n FROM orders") for i in range(3)]
+    threads = [threading.Thread(target=_validate, args=(manifest,)) for _ in range(8)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+
+    assert sorted(calls) == sorted(q["sql"] for q in manifest)

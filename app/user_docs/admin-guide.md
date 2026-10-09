@@ -49,7 +49,7 @@ The flow offers:
 | BigQuery | Live queries, no copy |
 | Snowflake | Live or materialized, via a SQL warehouse |
 | Databricks | Live queries and materialized results, Unity Catalog |
-| SharePoint | Documents become Library collections, scoped per folder. A change notification from the drive starts a crawl only when the change can touch a scoped folder, and crawls started this way are spaced at least `extraction.webhook_min_interval_s` seconds apart (default 300, `0` for no spacing), set in [Server config](/admin/server-config). A crawl that lists a folder from scratch (the first crawl, a resync) also removes the documents whose files were deleted in SharePoint |
+| SharePoint | Documents become Library collections, scoped per folder. A change notification from the drive starts a crawl only when the change can touch a scoped folder, and crawls started this way are spaced at least `extraction.webhook_min_interval_s` seconds apart (default 300, `0` for no spacing), set in [Server config](/admin/server-config). A crawl that lists a folder from scratch (the first crawl, a resync) also removes the documents whose files were deleted in SharePoint. Every reader of a collection can also reindex one of its folders from the Library; that runs apart from the background sync and never interferes with it, so a stuck sync still needs an admin |
 | Jira | Real-time updates via webhooks. Site, account, project and refreshed fields in [Server config](/admin/server-config), API token and webhook secret in its Jira secrets card |
 | CSV and other files | No connector; people upload files through the [Library](/library) |
 
@@ -121,11 +121,12 @@ groups, grants and the **Simulate a person** check.
 
 ## 5. Get your people in
 
-If sign-in through your identity provider (Google or Microsoft) is set up,
-an account is created the first time each person signs in. To add someone
+If sign-in through your identity provider (Google, Microsoft or Okta) is set
+up, an account is created the first time each person signs in. To add someone
 yourself, open [People](/admin/users) and choose **+ Invite person**. You
 enter their email, optionally send an invitation link, and pick their
-groups in the same step.
+groups in the same step. When there are more than a handful of groups, a
+search box above the list narrows it by group name or description.
 
 Every account joins the **Everyone** group automatically. Everything else
 reaches a person only through the groups they belong to.
@@ -192,17 +193,43 @@ available to the API as `POST /api/admin/metrics/import` with
   OAuth needs the instance's public URL first: set `public_url` under
   **Server** in [Server config](/admin/server-config).
   A server added by URL that signs people in through OAuth is registered
-  without a connection check, because it answers only to a signed-in account:
-  after registering, register its OAuth client on its source page, connect
-  your own account there, and use **Discover tools** to list and save the
-  tools to expose. Each saved tool then has its own **Grants** page for
-  choosing the groups that can call it.
+  without a connection check, because it answers only to a signed-in account.
+  Pick the groups that may use it before saving: **Register and sign in**
+  (or **Save and sign in** when editing) registers its OAuth client and takes
+  you to the service's sign-in page. When you come back, Agnes lists its
+  tools and gives them to those groups; tools that change data stay off until
+  you allow them per tool on the source page. If the client cannot be
+  registered automatically, you land on the source page to enter it by hand.
   To let groups use a server without choosing its tools first, give it
   **Member Access** with `agnes admin mcp source member-access set <source>
   --group <group id>`: people in those groups see it under My connections
   and can sign in straight away, and the first person to connect makes its
   tools available to everyone in the groups. Tools that change data are
   included only with `--allow-writes`.
+  Each source shows its **Last check** on [MCP sources](/admin/mcp-sources),
+  on its own page and in `agnes admin mcp source list` / `show`: whether the
+  latest real call to it got through, how long ago that was, and the last
+  error (connect, handshake, call or response, with its class, HTTP status
+  and a short message with credentials removed). It is a record of the last
+  call, not a live health check, so the age is always shown; **Test
+  connection** (`agnes admin mcp source test`) makes a fresh one, and says
+  "not checked" when the URL policy, a disabled source or a missing sign-in
+  stopped it before it dialed. A failure on one person's own sign-in or on an
+  agent's own credential does not count against the source. Changing the
+  URL, the credential or the OAuth client starts the record afresh. The same
+  page names who created the source: the admin who added it or enabled chat
+  tools, or the agent that bought it and the person whose wallet paid. When a
+  call fails, the agent is told that the connection to that source in Agnes
+  failed, not the service behind it. The last check needs Postgres; on an
+  instance still on the older storage it reads **Unavailable**.
+  From the command line, `agnes admin mcp source add <name>` takes a name of
+  letters, digits and underscores that does not start with a digit, at most
+  64 characters (`crm_internal`, not `crm-internal`). To register one tool
+  by hand, `agnes admin mcp tool register` takes the tool's argument schema
+  with `--input-schema`, as JSON or `@file.json`; without it the tool is
+  offered with no arguments. The schema must be a JSON object whose
+  `properties` describe each argument and whose `required` lists only names
+  from `properties`; argument names may not start with `__`.
 - [Prompts](/admin/prompts): the managed prompts, and the template
   repository every chat and analyst workspace starts from.
 
@@ -230,6 +257,19 @@ the worker, the API or the gateway briefly takes the whole site offline.
 The card needs the Postgres app-state backend. The same actions are
 available as `agnes admin process restart` and `agnes admin process
 restarts`.
+
+When the Cloud chat provider is `kai-agent` and its engine secret is set,
+**Chat sandboxes — E2B API key** appears in the same page. Paste the E2B key
+there to store it in the secrets vault; it is never shown again. The key takes
+effect after the operator runs `sudo /opt/agnes/scripts/ops/agnes-kai-e2b-key-sync.sh apply` on the server
+or at the next server boot. The apply restarts only the Kai engine and
+interrupts any turns running at that moment. The **E2B domain** field in the
+same panel picks which of the two E2B endpoints the key's team lives on,
+`e2b.dev` or `e2b-juliett.dev` (EU); "Not set here" keeps the deployment's
+setting. It takes effect the same way. The same settings are available as
+`agnes admin kai e2b-key status|set|clear` and `agnes admin kai e2b-domain
+set`. Storing the key or the domain requires the Postgres app-state backend; on a
+DuckDB-backed instance the save is refused with a message saying so.
 
 To send the instance's traces (model calls, agent turns) to your own
 OpenTelemetry collector, enter its address under **Trace export (OTLP)**
@@ -344,7 +384,9 @@ or unassigned.
   transcript lacks, such as subagent model calls; for Codex the uploaded
   transcript replaces the telemetry rows. When telemetry came through a
   proxy that hides request ids, the transcript's model calls replace the
-  ones telemetry recorded for the same session.
+  ones telemetry recorded for the same session. Opening such a session shows
+  the uploaded transcript, and its token totals include the calls only
+  telemetry recorded; downloading it returns the uploaded file.
 - When the telemetry and the transcript of one session belong to two
   different verified accounts (a shared machine), they stay two rows. A
   transcript whose name is not its session's own, such as a resumed session

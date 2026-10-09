@@ -9,6 +9,7 @@ import logging
 import secrets
 import time
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, Literal
 
@@ -22,13 +23,13 @@ from app.api.chat_uploads import attach_uploads_to_new_chat, uploads_for_new_cha
 from app.auth.access import require_chat_access
 from app.auth.dependencies import _get_db, refuse_driving_another_session
 from app.chat import inbound
-from app.chat.agent_job_turns import JOB_SESSION_BUSY_MESSAGE, JobSessionBusy, TakeoverDeferred
 from app.chat.agent_display import (
     AgentDisplay,
     hidden_session_agent_ids,
     resolve_agent_display,
     unattended_session_ids,
 )
+from app.chat.agent_job_turns import JOB_SESSION_BUSY_MESSAGE, JobSessionBusy, TakeoverDeferred
 from app.chat.artifact_companion import CompanionRefused
 from app.chat.artifact_sources import (
     ARTIFACTS_WINDOW,
@@ -38,6 +39,7 @@ from app.chat.artifact_sources import (
     derivation_guard,
 )
 from app.chat.audit import write_audit
+from app.chat.conversation_link import conversation_url
 from app.chat.document_links import attach_document_urls
 from app.chat.frame_seq import stamp_frame
 from app.chat.manager import (
@@ -102,6 +104,7 @@ from src.session_purge import PurgeReport, purge_chat_sessions
 from src.source_access import session_audience
 from src.source_access.refusals import SourceAccessRefusal
 from src.source_access.session_origin import mark_driven_by_foreign_principal, origin_for_request
+from src.voice.instructions import InstructionAccessDenied, InstructionsUnavailable
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/chat", tags=["chat"])
@@ -163,6 +166,13 @@ def user_may_start_chat(app: Any, user: Any) -> bool:
     from app.auth.access import has_resource_access
 
     return has_resource_access(user, ResourceType.CHAT, "chat")
+
+
+def _hide_restricted_principal(user: object) -> None:
+    from app.auth.session_principal import PRINCIPAL_TYPES
+
+    if isinstance(user, PRINCIPAL_TYPES):
+        raise HTTPException(404)
 
 
 def _reject_restricted_principal(user: object, what: str) -> None:
@@ -418,6 +428,23 @@ def _artifact_chat_binding_for_create(body: CreateSessionBody, user: dict):
         raise refused.http() from refused
 
 
+def _run_start_toolset(session: Any, user: dict) -> dict[str, Any] | None:
+    from app.chat.toolset_snapshot import snapshot_for_chat
+    from src.agent_tool_preflight import failed_snapshot
+    from src.repositories import agents_repo
+
+    if not session.agent_id:
+        return None
+    try:
+        agent = agents_repo().get_by_id(session.agent_id)
+    except Exception:
+        logger.warning("tool snapshot: could not read agent %s", session.agent_id, exc_info=True)
+        return failed_snapshot()
+    if not agent:
+        return None
+    return snapshot_for_chat(session.id, agent, user["id"], session.surface)
+
+
 @router.post("/sessions", status_code=201)
 async def create_session(
     body: CreateSessionBody,
@@ -488,6 +515,10 @@ async def create_session(
         )
     except ConcurrencyCapHit as exc:
         raise _concurrency_cap_http(exc) from exc
+    except InstructionAccessDenied as exc:
+        raise HTTPException(status_code=403, detail={"kind": exc.code, "hint": str(exc)}) from exc
+    except InstructionsUnavailable as exc:
+        raise HTTPException(status_code=503, detail={"kind": exc.code, "hint": exc.message}) from exc
     attached = attach_uploads_to_new_chat(user["email"], carried, s.id) if carried else []
     ticket = _issue_ticket(s.id, user["email"])
     audit_params: dict[str, Any] = {"surface": body.surface}
@@ -518,7 +549,9 @@ async def create_session(
     from app.chat.artifact_chat import is_artifact_profile
 
     artifact_chat = {"bound": bound is not None} if is_artifact_profile(body.profile) else None
+    toolset = None if bound is not None else await asyncio.to_thread(_run_start_toolset, s, user)
     return {
+        **(toolset or {}),
         "id": s.id,
         "surface": s.surface.value,
         "title": s.title,
@@ -762,6 +795,7 @@ def _session_row(
         # show the same "Discussing" line it opened with. None otherwise.
         "subject": subject_of(s) if subject_of is not None else None,
         "memory_off": bool(getattr(s, "memory_off", False) or False),
+        "url": conversation_url(s.id),
     }
     bound = _companion_bound_version(s)
     if bound is not None:
@@ -1096,57 +1130,83 @@ def _companion_copy_stale_after_seconds() -> int:
         return 1800
 
 
-def _companion_turn_in_flight(mgr: Any, repo: ChatRepository, chat_id: str) -> bool:
-    """Whether ``chat_id`` has an answer being written RIGHT NOW, decided
-    across gateways.
+TurnState = Literal["running", "possibly_running", "uncertain", "idle"]
 
-    ``ChatManager.is_turn_in_flight`` knows only the sessions this gateway
-    hosts, so on a role-split deployment a turn owned by another gateway
-    looked idle here. The owning gateway publishes every turn flip to the
-    coordination KV (``publish_session_status``); that snapshot answers for
-    a session hosted anywhere. With no snapshot at all (never published,
-    expired, the backend down) the persisted transcript decides: its last
-    row a user turn with no answer after it is a turn in flight — unless it
-    is older than ``chat.companion_copy_stale_after_seconds``, after which
-    it is taken as abandoned (a runner that died writes an interrupted
-    assistant row; one that never started leaves nothing). Synchronous.
-    """
-    if mgr is not None and mgr.is_turn_in_flight(chat_id):
-        return True
-    stale_after = _companion_copy_stale_after_seconds()
-    status = read_session_status(chat_id)
-    if isinstance(status, dict) and status.get("state"):
-        busy = status.get("state") in _BUSY_SESSION_STATES
-        # A gateway killed mid-turn never publishes its idle transition and
-        # the snapshot outlives it by days, so a BUSY snapshot older than the
-        # window is not trusted — the persisted transcript decides instead.
-        # An idle snapshot is always authoritative; a snapshot without a
-        # parseable time is taken at its word.
-        if not busy or not _older_than(status.get("at"), stale_after):
-            return busy
-    tail = repo.list_recent_messages(chat_id, limit=1)
-    if not tail or tail[0].role != "user":
-        return False
-    at = tail[0].created_at
-    if at is None:
-        return False
-    if at.tzinfo is None:
-        at = at.replace(tzinfo=UTC)
-    return (datetime.now(UTC) - at).total_seconds() <= stale_after
+_TURN_STATUS_TAIL = 50
 
 
-def _older_than(stamp: Any, seconds: int) -> bool:
-    """Whether an ISO-8601 ``stamp`` lies more than ``seconds`` in the past;
-    ``False`` for a missing or unparseable stamp."""
+@dataclass(frozen=True)
+class TurnStatus:
+    state: TurnState
+    last_assistant_message_id: str | None
+
+    @property
+    def in_flight(self) -> bool:
+        return self.state in ("running", "possibly_running")
+
+
+class TurnStatusResponse(BaseModel):
+    """Best-effort answer to "is an answer still being written for this
+    conversation": `running` (the owning gateway or a fresh busy snapshot says
+    so), `possibly_running` (an unanswered question inside the staleness
+    window), `uncertain` (the evidence expired without a completion proof) or
+    `idle`. `last_assistant_message_id` is the newest persisted answer, for
+    reconciling a rendered transcript."""
+
+    state: TurnState
+    last_assistant_message_id: str | None = None
+
+
+def _aware(stamp: datetime) -> datetime:
+    return stamp if stamp.tzinfo is not None else stamp.replace(tzinfo=UTC)
+
+
+def _parse_stamp(stamp: Any) -> datetime | None:
     if not isinstance(stamp, str):
-        return False
+        return None
     try:
-        at = datetime.fromisoformat(stamp)
+        return _aware(datetime.fromisoformat(stamp))
     except ValueError:
-        return False
-    if at.tzinfo is None:
-        at = at.replace(tzinfo=UTC)
-    return (datetime.now(UTC) - at).total_seconds() > seconds
+        return None
+
+
+def _resolve_turn_state(mgr: Any, chat_id: str, tail: list[Any]) -> TurnState:
+    if mgr is not None and mgr.is_turn_in_flight(chat_id):
+        return "running"
+    stale_after = _companion_copy_stale_after_seconds()
+    now = datetime.now(UTC)
+    latest = tail[0] if tail else None
+    latest_at = _aware(latest.created_at) if latest is not None and latest.created_at is not None else None
+    snapshot = read_session_status(chat_id)
+    snapshot_state = snapshot.get("state") if isinstance(snapshot, dict) else None
+    snapshot_at = _parse_stamp(snapshot.get("at")) if isinstance(snapshot, dict) else None
+    if snapshot_state and snapshot_at is not None:
+        if snapshot_state in _BUSY_SESSION_STATES:
+            if (now - snapshot_at).total_seconds() <= stale_after:
+                return "running"
+            answered_since = (
+                latest is not None and latest.role == "assistant" and latest_at is not None and latest_at > snapshot_at
+            )
+            return "idle" if answered_since else "uncertain"
+        contradicted = (
+            latest is not None and latest.role == "user" and latest_at is not None and latest_at > snapshot_at
+        )
+        if not contradicted:
+            return "idle"
+        return "possibly_running" if (now - latest_at).total_seconds() <= stale_after else "uncertain"
+    if latest is None or latest.role != "user" or latest_at is None:
+        return "idle"
+    return "possibly_running" if (now - latest_at).total_seconds() <= stale_after else "idle"
+
+
+def turn_status(mgr: Any, repo: ChatRepository, chat_id: str) -> TurnStatus:
+    tail = repo.list_recent_messages(chat_id, limit=_TURN_STATUS_TAIL)
+    last_assistant = next((m.id for m in tail if m.role == "assistant"), None)
+    return TurnStatus(_resolve_turn_state(mgr, chat_id, tail), last_assistant)
+
+
+def _companion_turn_in_flight(mgr: Any, repo: ChatRepository, chat_id: str) -> bool:
+    return turn_status(mgr, repo, chat_id).in_flight
 
 
 class OpenInFullChatResponse(BaseModel):
@@ -2139,6 +2199,25 @@ async def set_session_archived(
     return {"id": chat_id, "archived": body.archived}
 
 
+def fence_runs_before_teardown(session_ids: list[str], *, user_id: str | None = None) -> None:
+    from src.repositories import agent_runs_repo
+
+    try:
+        agent_runs_repo().fence_sessions(session_ids, user_id=user_id)
+    except RequiresPostgresBackend:
+        return
+    except Exception:
+        logger.exception("purge: could not stop the runs of %s / user %s before teardown", session_ids, user_id)
+        raise HTTPException(
+            status_code=503,
+            detail={"code": "run_fence_unavailable", "message": "the running agents could not be stopped; retry"},
+        ) from None
+
+
+async def tear_down_for_purge(request: Request, chat_id: str) -> tuple[bool, str]:
+    return await _kill_quietly(request, chat_id, reason=PERMANENT_DELETE_KILL_REASON, confirm=True)
+
+
 @router.delete("/sessions/{chat_id}/permanent", status_code=204)
 async def delete_session_permanently(
     chat_id: str,
@@ -2179,6 +2258,7 @@ async def delete_session_permanently(
         # `require_archived=` on the delete below, which decides the
         # condition inside the statement.
         raise HTTPException(409, detail=dict(_NOT_ARCHIVED_DETAIL))
+    await asyncio.to_thread(fence_runs_before_teardown, [chat_id])
     # A teardown that FAILED must not be followed by deleting the row
     # (Devin Review on #2529, round 10): the session row is the only handle
     # an operator has on a sandbox that is still running, so deleting it
@@ -2367,23 +2447,39 @@ async def reissue_ticket(
         raise HTTPException(404)
     ticket = _issue_ticket(chat_id, user["email"])
     log_safe(user_id=user["id"], action="chat.session.ticket", resource=f"session:{chat_id}")
-    # #1973: whether an answer is being written RIGHT NOW. A browser that
-    # reloaded mid-answer reloads history that ends on its own question (the
-    # reply is persisted only when the turn ends) and then waits on a socket
-    # whose attach can take seconds — for that window the page looked idle,
-    # which is what invited the second reload that produced duplicate
-    # questions and stuck sessions. Read straight off the manager, and
-    # deliberately not fatal: a replica with no ChatManager (api role) still
-    # mints tickets, it just reports False and the client behaves as before.
     mgr = getattr(request.app.state, "chat_manager", None)
-    turn_in_flight = bool(mgr is not None and mgr.is_turn_in_flight(chat_id))
+    status = await asyncio.to_thread(turn_status, mgr, repo, chat_id)
     ws_path = "join" if is_participant else "stream"
     return {
         "id": chat_id,
         "ws_ticket": ticket,
         "ws_url": f"/api/chat/sessions/{chat_id}/{ws_path}?ticket={ticket}",
-        "turn_in_flight": turn_in_flight,
+        "turn_in_flight": status.state == "running",
+        "turn_status": TurnStatusResponse(
+            state=status.state, last_assistant_message_id=status.last_assistant_message_id
+        ).model_dump(),
     }
+
+
+@router.get("/sessions/{chat_id}/status", response_model=TurnStatusResponse)
+async def get_turn_status(
+    chat_id: str,
+    request: Request,
+    user: dict = Depends(require_chat_access),
+) -> TurnStatusResponse:
+    """Best-effort "is an answer still running" for one conversation, polled
+    by a page that has no live socket (a reload mid-answer). Read-only; the
+    owner or a live co-drive participant only, anyone else a uniform 404."""
+    _hide_restricted_principal(user)
+    repo = _get_repo(request)
+    s = repo.get_session(chat_id)
+    if s is None or (s.user_email != user["email"] and not _is_live_participant(repo, s, user)):
+        raise HTTPException(404)
+    if session_audience.hidden_under_view_as(s, user):
+        raise HTTPException(404)
+    mgr = getattr(request.app.state, "chat_manager", None)
+    status = await asyncio.to_thread(turn_status, mgr, repo, chat_id)
+    return TurnStatusResponse(state=status.state, last_assistant_message_id=status.last_assistant_message_id)
 
 
 @router.post("/status/ticket", status_code=201)
@@ -2580,7 +2676,7 @@ def _own_client_msg_id(m: Any, user: dict) -> str | None:
 
 def _files_by_turn(chat_id: str) -> dict[str, list[dict]]:
     from app.api.chat_session_files import _OUTPUTS_PREFIX, _harvested_rows
-    from app.chat.artifact_harvest import sanitize_filename
+    from app.chat.artifact_harvest import is_helper_script_name, sanitize_filename
 
     by_turn: dict[str, list[dict]] = {}
     for row in _harvested_rows(chat_id):
@@ -2595,6 +2691,10 @@ def _files_by_turn(chat_id: str) -> dict[str, list[dict]]:
                 "size_bytes": int(row.get("size_bytes") or 0),
             }
         )
+    for turn_id, items in by_turn.items():
+        deliverables = [item for item in items if not is_helper_script_name(item["name"])]
+        if deliverables:
+            by_turn[turn_id] = deliverables
     return by_turn
 
 
@@ -2799,7 +2899,7 @@ async def list_messages(
     if not paged:
         # The historical bare array keeps the repository's own default
         # slice — it is the web reload's payload, deliberately bounded.
-        files_by_turn = await asyncio.to_thread(_files_by_turn, chat_id)
+        files_by_turn = await asyncio.to_thread(_files_by_turn, chat_id) if s.user_email == user["email"] else {}
         seed_tool_calls: list[Any] = []
         seed_tool_results: list[Any] = []
         if after_id:

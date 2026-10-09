@@ -101,7 +101,7 @@ def _service(repo, merchant, account, *, chain=None, intent=None, signer=None, e
 def _spender():
     from src.wallet.service import Spender
 
-    return Spender(agent_id="a1", session_id="s1", funding_user_id="u1")
+    return Spender(agent_id="a1", session_id="s1", spender_user_id="u1")
 
 
 def _request(url=None, *, key=None, max_usd="1", headers=None, body=None, method="GET"):
@@ -260,6 +260,53 @@ def test_rpc_on_another_chain_refuses_before_signing_and_releases(repo, world, a
     assert [tuple(r) for r in rows] == [("released", "chain_unavailable")]
 
 
+@pytest.mark.parametrize("failing", ["chain_id", "token_domain"])
+def test_unreachable_rpc_releases_as_chain_unavailable_and_replays_that_name(repo, world, account, failing):
+    from src.wallet.chain import ChainUnavailable
+
+    if failing == "chain_id":
+        chain = FakeChain(unavailable=True)
+    else:
+        chain = FakeChain(domain_error=ChainUnavailable("token domain undecodable"))
+    merchant = FakeMerchant()
+    signer = CountingSigner(account)
+    req = _request()
+    with pytest.raises(ChainUnavailable):
+        _purchase(_service(repo, merchant, account, signer=signer, chain=chain), req)
+    with repo._engine.connect() as conn:
+        rows = conn.execute(sa.text("SELECT state, refusal FROM wallet_purchases")).all()
+    assert [tuple(r) for r in rows] == [("released", "chain_unavailable")]
+    with pytest.raises(WalletRefused) as exc:
+        _purchase(_service(repo, merchant, account, signer=signer), req)
+    assert exc.value.code is Refusal.purchase_released
+    assert "(chain_unavailable)" in exc.value.detail
+    assert "signing_unavailable" not in exc.value.detail
+    assert signer.calls == 0
+    assert merchant.paid == []
+
+
+def test_signer_mismatch_releases_as_signing_unavailable(repo, world, account):
+    from src.wallet.signer import SignerMismatch
+
+    class MismatchedSigner(CountingSigner):
+        def sign_authorization(self, auth, token_name, token_version, network):
+            self.calls += 1
+            raise SignerMismatch("authorization is not from the operating address")
+
+    merchant = FakeMerchant()
+    req = _request()
+    with pytest.raises(SignerMismatch):
+        _purchase(_service(repo, merchant, account, signer=MismatchedSigner(account)), req)
+    with repo._engine.connect() as conn:
+        rows = conn.execute(sa.text("SELECT state, refusal FROM wallet_purchases")).all()
+    assert [tuple(r) for r in rows] == [("released", "signing_unavailable")]
+    with pytest.raises(WalletRefused) as exc:
+        _purchase(_service(repo, merchant, account), req)
+    assert exc.value.code is Refusal.purchase_released
+    assert "(signing_unavailable)" in exc.value.detail
+    assert merchant.paid == []
+
+
 def test_default_chain_is_the_wallets_network(repo, world, account, monkeypatch):
     base = _base_world(repo, account)
     asked: list[str] = []
@@ -352,6 +399,66 @@ def test_quote_needs_mandate_and_switch(repo, world, account):
         Refusal.no_active_mandate
     )
     assert merchant.requests == []
+
+
+@pytest.mark.parametrize("max_usd", ["0", "", "0.00"])
+def test_quote_without_a_caller_maximum_returns_the_price(repo, world, account, max_usd):
+    from src.wallet.service import PurchaseQuote
+
+    merchant = FakeMerchant()
+    quote = _purchase(_service(repo, merchant, account), _quote(_request(max_usd=max_usd)))
+    assert isinstance(quote, PurchaseQuote)
+    assert quote.amount_usd == "0.25"
+    assert _count(repo, "wallet_purchases") == 0
+
+
+@pytest.mark.parametrize("max_usd", ["0", "", "-1"])
+def test_paid_call_still_needs_a_positive_maximum(repo, world, account, max_usd):
+    from src.wallet.service import InvalidPurchaseRequest
+
+    merchant = FakeMerchant()
+    with pytest.raises(InvalidPurchaseRequest):
+        _purchase(_service(repo, merchant, account), _request(max_usd=max_usd))
+    assert merchant.requests == []
+
+
+def test_quote_with_a_negative_maximum_is_invalid(repo, world, account):
+    from src.wallet.service import InvalidPurchaseRequest
+
+    with pytest.raises(InvalidPurchaseRequest):
+        _purchase(_service(repo, FakeMerchant(), account), _quote(_request(max_usd="-1")))
+
+
+def test_quote_refuses_over_the_mandate_per_purchase_cap_like_a_purchase(repo, world, account):
+    with repo._engine.begin() as conn:
+        conn.execute(sa.text("UPDATE spending_mandates SET per_purchase_cap_atomic = 100000"))
+    merchant = FakeMerchant()
+    service = _service(repo, merchant, account)
+    assert _refusal(lambda: _purchase(service, _quote(_request()))) == Refusal.over_purchase_cap
+    assert _refusal(lambda: _purchase(service, _request())) == Refusal.over_purchase_cap
+    assert merchant.paid == []
+
+
+def test_quote_refuses_over_the_merchant_published_maximum_like_a_purchase(repo, world, account):
+    merchant = FakeMerchant(
+        manifest={"service": "Data Co", "payment": {"payTo": MERCHANT_PAY_TO, "max_per_call_usd": "0.1"}}
+    )
+    service = _service(repo, merchant, account)
+    assert _refusal(lambda: _purchase(service, _quote(_request()))) == Refusal.over_purchase_cap
+    assert _refusal(lambda: _purchase(service, _request())) == Refusal.over_purchase_cap
+    assert merchant.paid == []
+
+
+def test_quote_refuses_over_the_instance_ceiling_like_a_purchase(repo, world, account, monkeypatch):
+    from src.wallet import service as service_mod
+    from src.wallet.limits import ReservationSettings
+
+    monkeypatch.setattr(service_mod, "_reservation_settings", lambda: ReservationSettings(600, 100_000, 60))
+    merchant = FakeMerchant()
+    service = _service(repo, merchant, account)
+    assert _refusal(lambda: _purchase(service, _quote(_request()))) == Refusal.over_instance_ceiling
+    assert _refusal(lambda: _purchase(service, _request())) == Refusal.over_instance_ceiling
+    assert merchant.paid == []
 
 
 @pytest.mark.parametrize(
@@ -1008,7 +1115,7 @@ class HaltOnFirstPaidTransport(httpx.AsyncBaseTransport):
         return await self._inner.handle_async_request(request)
 
 
-@pytest.mark.parametrize("halt", ["frozen", "user_frozen", "switch_off"])
+@pytest.mark.parametrize("halt", ["frozen", "user_frozen", "switch_off", "revoked", "merchant_blocked"])
 def test_halt_during_the_first_send_stops_the_remaining_attempts(repo, world, account, halt):
     from src.wallet.service import WalletService
 
@@ -1020,6 +1127,11 @@ def test_halt_during_the_first_send_stops_the_remaining_attempts(repo, world, ac
             repo.set_wallet_status(world["wallet"]["id"], "frozen")
         elif halt == "user_frozen":
             repo.upsert_allowance("u1", 10 * USD, 100 * USD, True, "admin")
+        elif halt == "revoked":
+            repo.revoke_mandate(world["mandate"]["id"], "u1")
+        elif halt == "merchant_blocked":
+            for row in repo.list_merchants():
+                repo.update_merchant(row["id"], "blocked", "scam", None, None)
         else:
             switch["on"] = False
 
@@ -1047,6 +1159,8 @@ def test_halt_during_the_first_send_stops_the_remaining_attempts(repo, world, ac
             "frozen": Refusal.wallet_frozen,
             "user_frozen": Refusal.user_frozen,
             "switch_off": Refusal.wallet_disabled,
+            "revoked": Refusal.no_active_mandate,
+            "merchant_blocked": Refusal.merchant_blocked,
         }[halt]
     )
     assert _row(repo, outcome.purchase_id)["send_attempts"] == 1
@@ -1115,3 +1229,457 @@ def test_retry_after_mandate_changed_uses_the_new_task(repo, world, account):
     service = _service(repo, merchant, account, intent=RecordingIntent())
     _purchase(service, _request())
     assert seen_tasks == ["the edited task"]
+
+
+@pytest.fixture
+def fresh_coordination():
+    from app.coordination import reset_coordination_for_tests
+
+    reset_coordination_for_tests()
+    yield
+    reset_coordination_for_tests()
+
+
+def _manifest(max_usd):
+    return {"service": "Data Co", "payment": {"payTo": MERCHANT_PAY_TO, "max_per_call_usd": max_usd}}
+
+
+def _age_manifest(repo, seconds):
+    with repo._engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE merchants SET manifest_fetched_at = now() - make_interval(secs => :s)"), {"s": seconds}
+        )
+
+
+def _published_max(repo):
+    with repo._engine.connect() as conn:
+        return conn.execute(sa.text("SELECT published_max_atomic FROM merchants")).scalar_one()
+
+
+def _refetch_seconds(monkeypatch, value):
+    import src.wallet.service as service_module
+
+    real = service_module.get_value
+
+    def fake(*keys, default=None):
+        if keys == ("wallet", "manifest_refetch_seconds"):
+            return value
+        return real(*keys, default=default)
+
+    monkeypatch.setattr(service_module, "get_value", fake)
+
+
+def test_price_over_a_stale_published_max_refetches_and_pays(repo, world, account, fresh_coordination):
+    merchant = FakeMerchant(manifest=_manifest("0.1"))
+    service = _service(repo, merchant, account)
+    assert _refusal(lambda: _purchase(service, _request())) == Refusal.over_purchase_cap
+    assert merchant.manifest_fetches == 1
+    merchant.manifest = _manifest("1")
+    _age_manifest(repo, 120)
+    outcome = _purchase(service, _request())
+    assert outcome.paid is True
+    assert merchant.manifest_fetches == 2
+    assert _published_max(repo) == 1 * USD
+
+
+def test_quote_over_a_stale_published_max_refetches_the_manifest(repo, world, account, fresh_coordination):
+    merchant = FakeMerchant(manifest=_manifest("0.1"))
+    service = _service(repo, merchant, account)
+    assert _refusal(lambda: _purchase(service, _quote(_request()))) == Refusal.over_purchase_cap
+    assert merchant.manifest_fetches == 1
+    merchant.manifest = _manifest("1")
+    _age_manifest(repo, 120)
+    _purchase(service, _quote(_request()))
+    assert merchant.manifest_fetches == 2
+    assert _published_max(repo) == 1 * USD
+
+
+def test_price_still_over_the_fresh_published_max_is_refused(repo, world, account, fresh_coordination):
+    merchant = FakeMerchant(manifest=_manifest("0.1"))
+    service = _service(repo, merchant, account)
+    assert _refusal(lambda: _purchase(service, _request())) == Refusal.over_purchase_cap
+    merchant.manifest = _manifest("0.2")
+    _age_manifest(repo, 120)
+    assert _refusal(lambda: _purchase(service, _request())) == Refusal.over_purchase_cap
+    assert merchant.manifest_fetches == 2
+    assert _published_max(repo) == 200_000
+
+
+def test_no_refetch_within_the_interval_of_the_last_read(repo, world, account, fresh_coordination):
+    merchant = FakeMerchant(manifest=_manifest("0.1"))
+    service = _service(repo, merchant, account)
+    assert _refusal(lambda: _purchase(service, _request())) == Refusal.over_purchase_cap
+    merchant.manifest = _manifest("1")
+    _age_manifest(repo, 30)
+    assert _refusal(lambda: _purchase(service, _request())) == Refusal.over_purchase_cap
+    assert merchant.manifest_fetches == 1
+
+
+def test_refetch_interval_is_read_from_instance_config(repo, world, account, fresh_coordination, monkeypatch):
+    _refetch_seconds(monkeypatch, 3600)
+    merchant = FakeMerchant(manifest=_manifest("0.1"))
+    service = _service(repo, merchant, account)
+    assert _refusal(lambda: _purchase(service, _request())) == Refusal.over_purchase_cap
+    merchant.manifest = _manifest("1")
+    _age_manifest(repo, 120)
+    assert _refusal(lambda: _purchase(service, _request())) == Refusal.over_purchase_cap
+    assert merchant.manifest_fetches == 1
+    _age_manifest(repo, 7200)
+    assert _purchase(service, _request()).paid is True
+    assert merchant.manifest_fetches == 2
+
+
+def test_refetch_off_when_interval_is_zero(repo, world, account, fresh_coordination, monkeypatch):
+    _refetch_seconds(monkeypatch, 0)
+    merchant = FakeMerchant(manifest=_manifest("0.1"))
+    service = _service(repo, merchant, account)
+    assert _refusal(lambda: _purchase(service, _request())) == Refusal.over_purchase_cap
+    merchant.manifest = _manifest("1")
+    _age_manifest(repo, 3600)
+    assert _refusal(lambda: _purchase(service, _request())) == Refusal.over_purchase_cap
+    assert merchant.manifest_fetches == 1
+
+
+def test_failed_refetch_refuses_and_is_rate_limited(repo, world, account, fresh_coordination):
+    merchant = FakeMerchant(manifest=_manifest("0.1"))
+    service = _service(repo, merchant, account)
+    assert _refusal(lambda: _purchase(service, _request())) == Refusal.over_purchase_cap
+    merchant.manifest = None
+    _age_manifest(repo, 120)
+    assert _refusal(lambda: _purchase(service, _request())) == Refusal.over_purchase_cap
+    assert merchant.manifest_fetches == 2
+    assert _published_max(repo) == 100_000
+    merchant.manifest = _manifest("1")
+    assert _refusal(lambda: _purchase(service, _request())) == Refusal.over_purchase_cap
+    assert merchant.manifest_fetches == 2
+
+
+def test_price_within_the_published_max_never_refetches(repo, world, account, fresh_coordination):
+    merchant = FakeMerchant(manifest=_manifest("1"))
+    service = _service(repo, merchant, account)
+    _purchase(service, _request())
+    _age_manifest(repo, 3600)
+    _purchase(service, _request())
+    assert merchant.manifest_fetches == 1
+
+
+def _merchant_row(repo):
+    with repo._engine.connect() as conn:
+        return dict(conn.execute(sa.text("SELECT * FROM merchants")).one()._mapping)
+
+
+def test_refetched_manifest_without_a_maximum_keeps_the_stored_one(repo, world, account, fresh_coordination):
+    merchant = FakeMerchant(manifest=_manifest("0.1"))
+    service = _service(repo, merchant, account)
+    assert _refusal(lambda: _purchase(service, _request())) == Refusal.over_purchase_cap
+    merchant.manifest = {"service": "Data Co", "payment": {"payTo": MERCHANT_PAY_TO}}
+    _age_manifest(repo, 120)
+    before = _merchant_row(repo)
+    assert _refusal(lambda: _purchase(service, _request())) == Refusal.over_purchase_cap
+    assert merchant.manifest_fetches == 2
+    after = _merchant_row(repo)
+    assert after["published_max_atomic"] == 100_000
+    assert after["manifest"] == before["manifest"]
+    assert after["manifest_fetched_at"] == before["manifest_fetched_at"]
+
+
+def test_refetched_manifest_naming_another_payee_is_refused_and_not_stored(repo, world, account, fresh_coordination):
+    merchant = FakeMerchant(manifest=_manifest("0.1"))
+    service = _service(repo, merchant, account)
+    assert _refusal(lambda: _purchase(service, _request())) == Refusal.over_purchase_cap
+    merchant.manifest = {"service": "Other", "payment": {"payTo": "0x" + "33" * 20, "max_per_call_usd": "1"}}
+    _age_manifest(repo, 120)
+    before = _merchant_row(repo)
+    assert _refusal(lambda: _purchase(service, _request())) == Refusal.payee_mismatch
+    assert merchant.manifest_fetches == 2
+    after = _merchant_row(repo)
+    assert after["published_max_atomic"] == 100_000
+    assert after["display_name"] == before["display_name"]
+    assert after["manifest"] == before["manifest"]
+    assert after["manifest_fetched_at"] == before["manifest_fetched_at"]
+    assert _count(repo, "wallet_purchases") == 0
+
+
+def test_lost_refetch_claim_rereads_the_merchant_row(repo, world, account, fresh_coordination):
+    from app.coordination import coordination
+
+    merchant = FakeMerchant(manifest=_manifest("0.1"))
+    service = _service(repo, merchant, account)
+    assert _refusal(lambda: _purchase(service, _request())) == Refusal.over_purchase_cap
+    row = _merchant_row(repo)
+    coordination().incr(f"wallet:manifest_refetch:{row['id']}", ttl_s=60)
+    with repo._engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "UPDATE merchants SET published_max_atomic = :m,"
+                " manifest_fetched_at = now() - make_interval(secs => 120)"
+            ),
+            {"m": 1 * USD},
+        )
+    assert _purchase(service, _request()).paid is True
+    assert merchant.manifest_fetches == 1
+
+
+def test_coordination_outage_skips_the_refetch_and_refuses(repo, world, account, fresh_coordination, monkeypatch):
+    import src.wallet.service as service_module
+    from app.coordination import CoordinationUnavailable
+
+    class Down:
+        def incr(self, *args, **kwargs):
+            raise CoordinationUnavailable("down")
+
+    merchant = FakeMerchant(manifest=_manifest("0.1"))
+    service = _service(repo, merchant, account)
+    assert _refusal(lambda: _purchase(service, _request())) == Refusal.over_purchase_cap
+    monkeypatch.setattr(service_module, "coordination", lambda: Down())
+    merchant.manifest = _manifest("1")
+    _age_manifest(repo, 120)
+    assert _refusal(lambda: _purchase(service, _request())) == Refusal.over_purchase_cap
+    assert merchant.manifest_fetches == 1
+
+
+@pytest.mark.parametrize("quote", [False, True])
+def test_refetched_manifest_without_a_maximum_naming_another_payee_is_refused(
+    repo, world, account, fresh_coordination, quote
+):
+    merchant = FakeMerchant(manifest=_manifest("0.1"))
+    service = _service(repo, merchant, account)
+    assert _refusal(lambda: _purchase(service, _request())) == Refusal.over_purchase_cap
+    merchant.manifest = {"service": "Other", "payment": {"payTo": "0x" + "33" * 20}}
+    _age_manifest(repo, 120)
+    before = _merchant_row(repo)
+    req = _quote(_request()) if quote else _request()
+    assert _refusal(lambda: _purchase(service, req)) == Refusal.payee_mismatch
+    assert merchant.manifest_fetches == 2
+    after = _merchant_row(repo)
+    assert after["published_max_atomic"] == 100_000
+    assert after["manifest"] == before["manifest"]
+    assert _count(repo, "wallet_purchases") == 0
+
+
+def test_purchase_after_a_refused_refetch_stays_refused(repo, world, account, fresh_coordination):
+    merchant = FakeMerchant(manifest=_manifest("0.1"))
+    service = _service(repo, merchant, account)
+    assert _refusal(lambda: _purchase(service, _request())) == Refusal.over_purchase_cap
+    merchant.manifest = {"service": "Other", "payment": {"payTo": "0x" + "33" * 20, "max_per_call_usd": "1"}}
+    _age_manifest(repo, 120)
+    assert _refusal(lambda: _purchase(service, _request())) == Refusal.payee_mismatch
+    assert _refusal(lambda: _purchase(service, _request())) == Refusal.over_purchase_cap
+    assert merchant.manifest_fetches == 2
+    assert _count(repo, "wallet_purchases") == 0
+    assert merchant.paid == []
+
+
+def _teammate_spender():
+    from src.wallet.service import Spender
+
+    return Spender(agent_id="a1", session_id=None, spender_user_id="u2")
+
+
+def _teammate_mandate(repo, world):
+    repo.upsert_allowance("u2", 10 * USD, 100 * USD, False, "admin")
+    return repo.create_mandate(
+        wallet_id=world["wallet"]["id"],
+        funding_user_id="u2",
+        agent_id="a1",
+        session_id=None,
+        task="research for the team",
+        amount_atomic=5 * USD,
+        period="none",
+        per_purchase_cap_atomic=None,
+        expires_at=datetime.now(UTC) + timedelta(days=1),
+    )
+
+
+def test_teammate_with_own_mandate_buys_on_a_shared_agent_against_their_own_budget(repo, world, account):
+    teammate_mandate = _teammate_mandate(repo, world)
+    service = _service(repo, FakeMerchant(), account)
+
+    outcome = asyncio.run(service.purchase(_teammate_spender(), _request()))
+
+    assert outcome.paid is True
+    row = _row(repo, outcome.purchase_id)
+    assert row["funding_user_id"] == "u2"
+    assert row["mandate_id"] == teammate_mandate["id"]
+    assert row["mandate_id"] != world["mandate"]["id"]
+    with repo._engine.connect() as conn:
+        owner_rows = conn.execute(
+            sa.text("SELECT count(*) FROM wallet_purchases WHERE funding_user_id = 'u1' OR mandate_id = :m"),
+            {"m": world["mandate"]["id"]},
+        ).scalar_one()
+        teammate_total = conn.execute(
+            sa.text("SELECT COALESCE(sum(amount_atomic), 0) FROM wallet_purchases WHERE funding_user_id = 'u2'")
+        ).scalar_one()
+    assert owner_rows == 0
+    assert teammate_total == 250_000
+
+
+def test_teammate_without_a_mandate_is_refused_with_the_generic_detail(repo, world, account):
+    service = _service(repo, FakeMerchant(), account)
+
+    with pytest.raises(WalletRefused) as exc:
+        asyncio.run(service.purchase(_teammate_spender(), _request()))
+
+    assert exc.value.code == Refusal.no_active_mandate
+    assert exc.value.detail == "No budget for your runs. Create your own in Spending or ask the agent owner to share."
+    assert _count(repo, "wallet_purchases") == 0
+
+
+class AfterSign:
+    def __init__(self, inner, action):
+        self._inner = inner
+        self._action = action
+
+    def __getattr__(self, name):
+        return getattr(self._inner, name)
+
+    def mark_signed(self, *args, **kwargs):
+        signed = self._inner.mark_signed(*args, **kwargs)
+        if signed:
+            self._action()
+        return signed
+
+
+def _cancellable_run(repo):
+    from app.chat.types import Surface
+    from src.repositories.agent_runs_pg import AgentRunsPgRepository
+    from src.repositories.chat_sessions_pg import ChatSessionPgRepository
+
+    ChatSessionPgRepository(repo._engine).create_session(
+        user_email="u1@example.com", surface=Surface.API, session_id="s1"
+    )
+    AgentRunsPgRepository(repo._engine).open_run(
+        id="run_s1",
+        agent_id="a1",
+        owner_user_id="u1",
+        trigger_kind="api",
+        prompt="p",
+        status="running",
+        session_id="s1",
+    )
+
+    def cancel():
+        with repo._engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    "UPDATE agent_runs SET cancel_requested_at = now(), cancel_requested_by = 'u1' WHERE id = 'run_s1'"
+                )
+            )
+
+    return cancel
+
+
+def _ceiling(monkeypatch, *values):
+    from src.wallet import settings as wallet_settings
+
+    queue = list(values)
+
+    def fake(*keys, default=None):
+        if keys == ("wallet", "authorization_validity_seconds"):
+            return queue.pop(0) if len(queue) > 1 else queue[0]
+        return default
+
+    monkeypatch.setattr(wallet_settings, "get_value", fake)
+
+
+def _window_seconds(row):
+    return round((row["valid_before"] - row["signed_at"]).total_seconds())
+
+
+def test_window_follows_the_merchant_up_to_the_900_second_default(repo, world, account):
+    long = _purchase(_service(repo, FakeMerchant(max_timeout_s=2000), account), _request())
+    short = _purchase(_service(repo, FakeMerchant(max_timeout_s=300), account), _request())
+    assert abs(_window_seconds(_row(repo, long.purchase_id)) - 900) <= 1
+    assert abs(_window_seconds(_row(repo, short.purchase_id)) - 300) <= 1
+
+
+def test_ceiling_is_read_for_every_signature(repo, world, account, monkeypatch):
+    _ceiling(monkeypatch, 300, 120)
+    merchant = FakeMerchant(max_timeout_s=2000)
+    first = _purchase(_service(repo, merchant, account), _request())
+    second = _purchase(_service(repo, merchant, account), _request())
+    assert abs(_window_seconds(_row(repo, first.purchase_id)) - 300) <= 1
+    assert abs(_window_seconds(_row(repo, second.purchase_id)) - 120) <= 1
+
+
+@pytest.mark.parametrize("value", [0, -1, "abc", True])
+def test_invalid_ceiling_refuses_and_releases_without_signing(repo, world, account, monkeypatch, value):
+    _ceiling(monkeypatch, value)
+    merchant = FakeMerchant()
+    signer = CountingSigner(account)
+    req = _request()
+    service = _service(repo, merchant, account, signer=signer)
+
+    assert _refusal(lambda: _purchase(service, req)) is Refusal.authorization_ceiling_invalid
+
+    assert signer.calls == 0
+    assert merchant.paid == []
+    with repo._engine.connect() as conn:
+        row = conn.execute(sa.text("SELECT state, refusal FROM wallet_purchases")).one()
+    assert tuple(row) == ("released", Refusal.authorization_ceiling_invalid.value)
+    assert _refusal(lambda: _purchase(service, req)) is Refusal.purchase_released
+
+
+@pytest.mark.parametrize("stop", ["run_cancelled", "revoked"])
+def test_authority_lost_between_signing_and_the_first_send_sends_nothing(repo, world, account, stop):
+    if stop == "run_cancelled":
+        action = _cancellable_run(repo)
+        expected = Refusal.run_cancelled
+    else:
+
+        def action():
+            repo.revoke_mandate(world["mandate"]["id"], "u1")
+
+        expected = Refusal.no_active_mandate
+    merchant = FakeMerchant()
+
+    outcome = _purchase(_service(AfterSign(repo, action), merchant, account), _request())
+
+    assert merchant.paid == []
+    assert outcome.paid is True
+    assert outcome.state == "signed"
+    assert outcome.status is None
+    assert outcome.refusal is expected
+    row = _row(repo, outcome.purchase_id)
+    assert (row["state"], row["refusal"], row["send_attempts"]) == ("signed", None, 0)
+    assert repo.usage_for(mandate_id=world["mandate"]["id"]).outstanding == 250_000
+
+
+@pytest.mark.parametrize("stop", ["revoked", "expired", "merchant_blocked", "origin_sibling_blocked", "run_cancelled"])
+def test_replay_after_authority_is_lost_sends_nothing_and_stays_signed(repo, world, account, stop):
+    cancel = _cancellable_run(repo) if stop == "run_cancelled" else None
+    merchant = FakeMerchant(paid_script=["timeout", "timeout", "timeout", "ok"])
+    req, first, signer = _unsent_signed(repo, account, merchant)
+    seen = len(merchant.requests)
+    if stop == "revoked":
+        repo.revoke_mandate(world["mandate"]["id"], "u1")
+    elif stop == "expired":
+        with repo._engine.begin() as conn:
+            conn.execute(sa.text("UPDATE spending_mandates SET expires_at = now() - interval '1 second'"))
+    elif stop == "merchant_blocked":
+        repo.update_merchant(_row(repo, first.purchase_id)["merchant_id"], "blocked", "scam", None, None)
+    elif stop == "origin_sibling_blocked":
+        sibling, _ = repo.upsert_merchant(MERCHANT_ORIGIN, "0x" + "77" * 20, "base-sepolia", "a1")
+        repo.update_merchant(sibling["id"], "blocked", "scam", None, None)
+    else:
+        assert cancel is not None
+        cancel()
+
+    again = _purchase(_service(repo, merchant, account, signer=signer), req)
+
+    assert len(merchant.requests) == seen
+    assert again.purchase_id == first.purchase_id
+    assert again.state == "signed"
+    assert (
+        again.refusal
+        is {
+            "revoked": Refusal.no_active_mandate,
+            "expired": Refusal.no_active_mandate,
+            "merchant_blocked": Refusal.merchant_blocked,
+            "origin_sibling_blocked": Refusal.merchant_blocked,
+            "run_cancelled": Refusal.run_cancelled,
+        }[stop]
+    )
+    assert signer.calls == 1
+    row = _row(repo, first.purchase_id)
+    assert (row["state"], row["refusal"], row["send_attempts"]) == ("signed", None, 3)

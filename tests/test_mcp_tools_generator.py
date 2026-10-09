@@ -1,54 +1,86 @@
-"""Server-side passthrough callable synthesis (app/api/mcp/tools_generator.py).
+"""Server-side passthrough tool shaping (app/api/mcp/tools_generator.py).
 
-Regression guard: a tool with an EMPTY input schema must register a
-parameterless callable, NOT a ``**kwargs`` wrapper. FastMCP renders
-``**kwargs`` as a required ``kwargs`` field, so empty (the only valid) calls
-to a no-arg tool would 422.
+Regression guard: a tool with an EMPTY input schema is advertised with an
+empty object schema, NOT a ``kwargs`` property. A client that rendered
+``kwargs`` as a required field would 422 the only valid (empty) call.
 """
 
 from __future__ import annotations
+
+import asyncio
 
 import pytest
 
 pytest.importorskip("mcp", reason="mcp SDK not installed")
 
-from app.api.mcp.tools_generator import _make_passthrough_callable
-from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
+
+from app.api.mcp import tools_generator as tg
+
+ROW = {
+    "tool_id": "src1.noarg_tool",
+    "source_id": "src1",
+    "original_name": "noarg_tool",
+    "exposed_name": "noarg_tool",
+    "description": "",
+    "mutating": False,
+}
 
 
-def _register(input_schema):
-    source = {"id": "src1", "name": "fake", "transport": "stdio", "command": "/bin/true"}
-    fn = _make_passthrough_callable(source, "noarg_tool", input_schema)
-    mcp = MCPServer("Test", instructions="t")
-    mcp.add_tool(fn, name="noarg_tool")
-    tools = mcp._tool_manager.list_tools()
-    return next(t for t in tools if t.name == "noarg_tool")
+def _tool(input_schema):
+    return tg.passthrough_mcp_tool({**ROW, "input_schema": input_schema}, "fake")
 
 
-def test_empty_schema_registers_no_kwargs_param():
-    tool = _register({"type": "object", "properties": {}})
-    props = (tool.parameters or {}).get("properties") or {}
-    required = (tool.parameters or {}).get("required") or []
-    assert "kwargs" not in props, f"unexpected kwargs param: {tool.parameters}"
-    assert "kwargs" not in required
+def test_empty_schema_advertises_no_kwargs_param():
+    tool = _tool({"type": "object", "properties": {}})
+    assert "kwargs" not in (tool.input_schema.get("properties") or {})
+    assert "kwargs" not in (tool.input_schema.get("required") or [])
 
 
-def test_none_schema_registers_no_kwargs_param():
-    tool = _register(None)
-    props = (tool.parameters or {}).get("properties") or {}
-    assert "kwargs" not in props
+def test_none_schema_advertises_an_empty_object_schema():
+    assert _tool(None).input_schema == {"type": "object", "properties": {}}
 
 
-def test_unsafe_prop_names_still_use_kwargs():
-    tool = _register({"type": "object", "properties": {"weird-key": {"type": "string"}}})
-    props = (tool.parameters or {}).get("properties") or {}
-    assert "kwargs" in props
+def test_the_stored_schema_is_advertised_verbatim():
+    schema = {"type": "object", "properties": {"q": {"type": "string", "enum": ["a", "b"]}}, "required": ["q"]}
+    assert _tool(schema).input_schema == schema
+
+
+def test_description_defaults_to_the_source_and_upstream_name():
+    assert _tool(None).description == "Passthrough to fake.noarg_tool"
+
+
+def test_read_only_row_is_annotated_read_only_and_a_mutating_one_destructive():
+    read_only = tg.passthrough_mcp_tool({**ROW, "input_schema": None, "mutating": False})
+    mutating = tg.passthrough_mcp_tool({**ROW, "input_schema": None, "mutating": True})
+    assert read_only.annotations.read_only_hint is True
+    assert mutating.annotations.read_only_hint is False
+    assert mutating.annotations.destructive_hint is True
+
+
+def test_arguments_keep_only_schema_properties_and_drop_none():
+    schema = {"type": "object", "properties": {"q": {"type": "string"}, "n": {"type": "integer"}}}
+    assert tg.passthrough_arguments(schema, {"q": "Alice", "n": None, "stray": 1}) == {"q": "Alice"}
+
+
+def test_a_missing_required_argument_is_refused_naming_only_the_field():
+    schema = {"type": "object", "properties": {"q": {"type": "string"}}, "required": ["q"]}
+    with pytest.raises(ToolError) as excinfo:
+        tg.passthrough_arguments(schema, {"other": "secret-value"})
+    assert "q" in str(excinfo.value)
+    assert "secret-value" not in str(excinfo.value)
+
+
+def test_a_schema_with_a_non_identifier_property_passes_arguments_through():
+    schema = {"type": "object", "properties": {"weird-key": {"type": "string"}}}
+    assert tg.passthrough_arguments(schema, {"weird-key": "v", "x": None}) == {"weird-key": "v", "x": None}
+
+
+def test_an_empty_schema_drops_every_argument():
+    assert tg.passthrough_arguments({"type": "object", "properties": {}}, {"a": 1}) == {}
 
 
 def _capture_call_tool_async(monkeypatch):
-    """Patch call_tool_async, returning a dict that captures the kwargs of the
-    last call and yields a benign ToolCallResult."""
-    import app.api.mcp.tools_generator as tg
     from connectors.mcp.client import ToolCallResult
 
     captured: dict = {}
@@ -63,76 +95,57 @@ def _capture_call_tool_async(monkeypatch):
     return captured
 
 
-def test_passthrough_threads_caller_id_schema_path(monkeypatch):
-    """A synthesized (schema'd) closure forwards the caller id from caller_id_fn
-    into call_tool_async — so a per_user source resolves the caller's own token."""
-    import asyncio
-
+def test_forward_threads_the_caller_id(monkeypatch):
     captured = _capture_call_tool_async(monkeypatch)
-    source = {"id": "src1", "name": "fake", "transport": "stdio", "command": "/bin/true"}
-    fn = _make_passthrough_callable(
-        source,
-        "lookup",
-        {"type": "object", "properties": {"q": {"type": "string"}}},
-        caller_id_fn=lambda: "analyst1",
+    out = asyncio.run(
+        tg._forward_with_gates(
+            source={"id": "src1", "name": "fake"},
+            original_name="lookup",
+            arguments={"q": "Alice"},
+            caller="analyst1",
+            tool_id=None,
+        )
     )
-    asyncio.run(fn(q="Alice"))
+    assert out == "ok"
     assert captured["caller_user_id"] == "analyst1"
     assert captured["arguments"] == {"q": "Alice"}
 
 
-def test_passthrough_threads_caller_id_kwargs_path(monkeypatch):
-    """The **kwargs fallback closure (unsafe prop names) also forwards caller id."""
-    import asyncio
-
+def test_forward_without_a_caller_sends_none(monkeypatch):
     captured = _capture_call_tool_async(monkeypatch)
-    source = {"id": "src1", "name": "fake", "transport": "stdio", "command": "/bin/true"}
-    fn = _make_passthrough_callable(
-        source,
-        "lookup",
-        {"type": "object", "properties": {"weird-key": {"type": "string"}}},
-        caller_id_fn=lambda: "analyst1",
+    asyncio.run(
+        tg._forward_with_gates(
+            source={"id": "src1", "name": "fake"}, original_name="lookup", arguments={}, caller=None, tool_id=None
+        )
     )
-    asyncio.run(fn(**{"weird-key": "v"}))
-    assert captured["caller_user_id"] == "analyst1"
-
-
-def test_passthrough_no_caller_id_fn_forwards_none(monkeypatch):
-    """Without a caller_id_fn (e.g. no per-request caller), caller_user_id is
-    None — the caller-less materialize signal, unchanged behavior."""
-    import asyncio
-
-    captured = _capture_call_tool_async(monkeypatch)
-    source = {"id": "src1", "name": "fake", "transport": "stdio", "command": "/bin/true"}
-    fn = _make_passthrough_callable(source, "lookup", None)
-    asyncio.run(fn())
     assert captured["caller_user_id"] is None
     assert captured["caller_agent_id"] is None
 
 
-def test_passthrough_threads_caller_agent_id_both_paths(monkeypatch):
-    """Agent credential vault (§A): the transport's agent resolver reaches
-    call_tool_async on both the synthesized and the **kwargs closure, so an
-    agent holding its own credential for the source forwards under it."""
-    import asyncio
-
+def test_forward_threads_the_caller_agent_id(monkeypatch):
     captured = _capture_call_tool_async(monkeypatch)
-    source = {"id": "src1", "name": "fake", "transport": "stdio", "command": "/bin/true"}
-    fn = _make_passthrough_callable(
-        source,
-        "lookup",
-        {"type": "object", "properties": {"q": {"type": "string"}}},
-        caller_id_fn=lambda: "owner1",
-        caller_agent_fn=lambda: "ag_1",
+    asyncio.run(
+        tg._forward_with_gates(
+            source={"id": "src1", "name": "fake"},
+            original_name="lookup",
+            arguments={},
+            caller="owner1",
+            tool_id=None,
+            caller_agent_id="ag_1",
+        )
     )
-    asyncio.run(fn(q="x"))
     assert captured["caller_agent_id"] == "ag_1"
-    fn2 = _make_passthrough_callable(
-        source,
-        "lookup",
-        {"type": "object", "properties": {"weird-key": {"type": "string"}}},
-        caller_id_fn=lambda: "owner1",
-        caller_agent_fn=lambda: "ag_2",
-    )
-    asyncio.run(fn2(**{"weird-key": "v"}))
-    assert captured["caller_agent_id"] == "ag_2"
+
+
+def test_a_short_credential_masked_in_the_error_document_keeps_it_valid_json():
+    import json
+
+    from connectors.mcp.client import ToolCallResult, _scrubbed_error_document
+
+    payload = {"reason": "bad filter", "token": "abcd"}
+    outcome = ToolCallResult(text=json.dumps(payload), data=payload, is_error=True)
+
+    document = json.loads(_scrubbed_error_document(outcome, ["abcd"]))
+
+    assert document["reason"] == "bad filter"
+    assert "abcd" not in document["token"]

@@ -209,6 +209,10 @@ _Avoid_: Extraction run, run
 One slice of a Crawl that covers one drive or folder, run in parallel with its siblings; a single remainder Shard covers everything the others do not.
 _Avoid_: Split, child run, parallel crawl
 
+**Folder Reindex**:
+An update of one folder of a Collection fed by a Scope, asked for by any reader of the Collection and run apart from the Connection's Crawl: new and changed Documents in the folder and its subfolders are indexed, and Documents whose files are gone are removed. Not a re-ingest, which processes one Document again from the content Agnes already stores.
+_Avoid_: Resync, refresh, re-crawl, folder sync
+
 ## Store
 
 **Store**:
@@ -236,6 +240,10 @@ _Avoid_: Publication, page, report (as the name of the thing); artifact (for an 
 **Access request**:
 A signed-in person's request to an Artifact's owner for Reader access, sent from a link they cannot open. The owner approves it as Reader or declines it; it is never a way to ask for a higher role.
 _Avoid_: Permission request, share request, invite (the owner's side of sharing)
+
+**Cover image**:
+The picture that stands for an Artifact in link previews on other services and in Library tiles. It is an author cover an Editor uploaded, else one extracted from the head version's own document, else a card Agnes generates from the title and summary, and it is shown at 1200 by 630 pixels. Only a public link without a password shows a preview.
+_Avoid_: Thumbnail (that is the live preview of the page, not an image), preview image (alone), banner
 
 **Artifact Object Store**:
 Where an instance keeps the files of every Artifact: an S3-compatible bucket, a Google Cloud Storage bucket or a directory on the server's disk. Its access keys, when it needs any, are its object store credentials: an admin sets them and Agnes never shows them again.
@@ -289,6 +297,10 @@ _Avoid_: Beta, experiment, feature flag (a UI preview is one page, and the ratin
 A named person in an artifact comment or reply, stored as data so they can be notified; only someone who can read that thread can be mentioned.
 _Avoid_: Tag, ping
 
+**Instruction Artifact**:
+An Artifact an agent follows as its instructions, in chat and in Voice Calls, always at its latest version; a call keeps the version it started with. Its Editors can therefore change how the agent behaves, and a person may use the agent only if they can read the Artifact themselves. When the agent can no longer read it, the agent refuses to work rather than fall back to older instructions.
+_Avoid_: Prompt artifact, bound document, system prompt (as the name of the Artifact)
+
 ## Memory
 
 What Agnes keeps between conversations, in two separate stores. Corporate Memory is the organization's shared knowledge, reviewed before any agent is given it. A Memory Notebook holds what one agent keeps for the person it works for. Nothing crosses between them on its own: a Memory Note never becomes organizational knowledge without going through Corporate Memory's review, and organizational knowledge is never stored as a note. Where the two disagree on a definition, metric or business rule, the organization's knowledge wins; a note only shapes how answers are presented and what a person focuses on.
@@ -298,8 +310,20 @@ The organization's shared knowledge about how to read its data — rules, caveat
 _Avoid_: Knowledge base (alone), shared memory, memory (alone)
 
 **Memory Signal**:
-A sign, found by session analysis in a conversation, that knowledge about the organization was taught, corrected, discovered after a long search, or found missing — stored with a verbatim quote as evidence. Input to Corporate Memory, never delivered to agents on its own.
+A sign, found by session analysis in a conversation, that a person taught or corrected knowledge about the organization, that what is written down about its data is wrong, out of date or silent, or that knowledge the conversation needed is missing — stored with a verbatim quote as evidence wherever one exists. Input to Corporate Memory, never delivered to agents on its own.
 _Avoid_: Signal (alone), lesson, insight
+
+**Memory Item**:
+One approved statement of organizational knowledge — a definition, a source of truth, a business rule — with an audience, domains, and immutable revisions that each trace back to the proposal that produced them.
+_Avoid_: Knowledge item (the legacy store), memory (alone), fact
+
+**Improvement Proposal**:
+A proposed change to what shapes agent behavior, with its evidence and how many distinct users support it, waiting for a reviewer or an explicit policy. For memory it creates, updates or retires an item, or resolves a conflict between items. Nothing changes an item except an applied proposal or a reviewer retiring it.
+_Avoid_: Suggestion, candidate, pending item
+
+**Memory Curator**:
+Someone who may decide improvement proposals and retire items for a memory domain without being an admin, through a `memory_domain_curation` grant on that domain.
+_Avoid_: Moderator, knowledge admin
 
 **Memory Notebook**:
 An agent's private set of Memory Notes, kept between conversations and used only by that agent; its owner can inspect and curate it. The owner decides whether the agent may write to it: not at all, by proposing notes for approval, or directly.
@@ -356,8 +380,16 @@ The amount, task, expiry and optional per-purchase cap a user gives an agent or 
 _Avoid_: Grant, approval, budget (alone)
 
 **Funding User**:
-The human whose session a Wallet Purchase runs in; their Spending Mandate and Spending Allowance pay.
+The human whose Spending Mandate and Spending Allowance pay for a Wallet Purchase. It is the person whose session the purchase runs in, or the agent owner when the person runs the agent as an Allowed Spender. On a Purchased Access the API reports the Funding User of its current generation.
 _Avoid_: Payer (that is the wallet address on chain)
+
+**Allowed Spender**:
+A person, or a group of people, the agent owner lets spend from the owner's standing Spending Mandate for that agent. The Allowed Spender's own Spending Mandate is used first; the owner's applies only when they have no active one. The Wallet Purchase and any Purchased Access it buys belong to the spender, the Funding User stays the owner, and the spender sees their own purchases and no balance.
+_Avoid_: Delegate, sub-user, beneficiary
+
+**Access Manager**:
+The person who owns a Purchased Access and decides its sharing and renewal (`manager_user_id`). Notices about the access go to them; it is not necessarily the Funding User, and when the access was bought as an Allowed Spender it is the spender.
+_Avoid_: Owner (alone)
 
 **Wallet Purchase**:
 One paid request, from reservation to settlement.
@@ -391,6 +423,10 @@ _Avoid_: Registry, directory
 The on-chain transfer that completes a Wallet Purchase, proven by its receipt.
 _Avoid_: Confirmation
 
+**Payment Window**:
+How long a Merchant can collect a payment the Agent Wallet signed: the Merchant's own timeout, up to the instance's ceiling, fixed when the payment is signed. Cancelling or revoking does not shorten it for a payment the Merchant already holds.
+_Avoid_: Validity, expiry, timeout (that is how long the wallet waits for the Merchant's answer)
+
 **Payment State**:
 Where a Wallet Purchase's money stands: reserved, signed, settled or released. Released returns the reservation and is not a refund.
 _Avoid_: Status (alone), payment result
@@ -412,12 +448,16 @@ The chain time of the last block Wallet Reconciliation has read. Wallet Reconcil
 _Avoid_: Last scanned, synced until
 
 **Scan Failure**:
-Why the latest Wallet Reconciliation run could not finish, as a stable code (the provider refused the query range, the provider is too limited to keep up, the provider is unavailable, no provider is configured, or an internal error), never the provider's own message. It stays set until a run finishes and keeps the time of the first failure in a row.
+Why the latest Wallet Reconciliation run could not finish, as a stable code (the provider refused the query range, the provider is too limited to keep up, the provider is unavailable, the provider is limiting Agnes's requests, no provider is configured, or an internal error), with a sanitized **Scan Failure Detail** beside it: the provider's HTTP status, RPC code and a short message with URLs, keys and tokens removed, never the raw answer. It stays set until a run finishes and keeps the time of the first failure in a row.
 _Avoid_: RPC error, sync error
 
 **Unreconciled Difference**:
 The chain balance minus the ledger balance, given only while Wallet Reconciliation is current; pending purchases and deposits not read yet make it non-zero without any money being lost.
 _Avoid_: Unexplained difference, discrepancy
+
+**Balance Shortfall**:
+The amount by which the Agent Wallet holds less USDC on chain than Agnes can account for: the ledger balance minus every signed Wallet Purchase, minus the chain balance, when positive. Read at one recent block, independent of whether Wallet Reconciliation is current. A lower bound that detects a deficit, never an attribution or proof of theft.
+_Avoid_: Missing funds, theft alarm, Unreconciled Difference
 
 **Wallet Notice**:
 A recorded alert about the Agent Wallet that a person acknowledges and resolves; it stays until someone resolves it.
@@ -487,6 +527,22 @@ _Avoid_: Alert, message, inbox item
 A person's own list of Notifications, newest first, with what they have not read yet. Only that person sees it, an agent acting for them cannot, and it keeps Notifications for a limited time; the page where the work lives stays the record.
 _Avoid_: Activity feed, notification center, notification backlog
 
+**Needs you**:
+The part of the Notification inbox holding Notifications whose work still waits on their recipient: an access request to decide, a scheduled agent that failed or asks something, an expiring artifact, live data held for review, an admin queue. A Notification stays there until it is a Handled notification, whether or not it was read, and the bell's number counts these.
+_Avoid_: To-do, action items, tasks, inbox (for this part alone)
+
+**Update**:
+A Notification that asks nothing of its recipient, such as a mention, a share or a Handled notification. Updates sit below Needs you, grouped by day, and an unread one shows as a dot on the bell, never as its number.
+_Avoid_: FYI, activity, feed item
+
+**Handled notification**:
+A Notification whose work is already done, by its recipient or by someone else, such as an access request another admin decided. It stays in the Notification inbox for the record but no longer counts as unread. Handling comes from the work being done, never from reading the Notification.
+_Avoid_: Resolved notification, dismissed notification, closed notification
+
+**Admin queue notification**:
+The one Notification each admin keeps for an admin queue with work waiting, such as store submissions to review; an admin queue is one of the decisions waiting on the admin overview. It carries the queue's current count, becomes unread again when the queue grows rather than when it shrinks, and is a Handled notification once the queue is empty.
+_Avoid_: Admin alert, digest, admin task
+
 ## Access
 
 Who may reach what in Agnes, and where the groups that decide it come from.
@@ -498,6 +554,14 @@ _Avoid_: Sync mode
 **Group Source**:
 A configured connection to a directory that Agnes reads group memberships from, such as Google Workspace or Okta. It only reads; it never changes the directory.
 _Avoid_: Group sync provider, directory connector, source
+
+**External SSO Sign-in**:
+The one optional sign-in door an admin configures at runtime for an identity provider the customer owns, next to the sign-in methods the instance was deployed with. It is a single configuration with one identity provider at a time.
+_Avoid_: External login, customer SSO, OIDC provider
+
+**Sign-in Preset**:
+The named kind of identity provider behind the External SSO Sign-in — Microsoft Entra ID, Okta, or any other OpenID Connect provider — which decides how the provider is located and which token claims identify a person. Changing the preset re-points the door; it does not add a second one.
+_Avoid_: Provider type, SSO mode, IdP flavour
 
 **Sign-in Mode**:
 How one of a shared agent's connections signs in when someone other than its owner chats with the agent, for a connection where each person signs in with their own login: each person with their own sign-in (the default), with the owner's sign-in, or only for the owner. A connection with one login for everyone, and a token stored for the agent itself, have no Sign-in Mode.
@@ -519,6 +583,14 @@ _Avoid_: personal source, user-scoped connection
 An admin's standing rule on one MCP Source: these groups get every tool it offers, including tools found later when one of them connects their account. Write tools are included only when the admin allows them. Members of those groups can connect to the source before any of its tools are known.
 _Avoid_: Auto-grant, enablement, source policy
 
+**Last Check**:
+What the most recent real call to an MCP Source observed: whether it got through, when, and the last error, kept after a later success. It is a record of the last call, never a continuous health signal, so it is always shown with its age. A failure of one person's or one agent's own credential does not count against the source.
+_Avoid_: health, uptime, connected status
+
+**Effective Toolset**:
+The passthrough tools one agent has for one person right now, each shown as available, limited or unavailable with a fixed reason code. It is computed the way a run would start for that person but starts no run, so it is a read, not a promise: a tool can change between the check and the call. A check that could not run says so and is never an empty list.
+_Avoid_: tool list, tool access, permissions
+
 **MCP Catalog**:
 The curated list of well-known MCP servers an admin can connect from, each with its endpoint and sign-in method already filled in. It lists servers; connecting one creates an MCP Source.
 _Avoid_: Marketplace, directory, registry, store
@@ -530,6 +602,46 @@ The conversations a person has with Agnes on the web, in Slack or Telegram, and 
 **Chat Sandbox**:
 The isolated container an agent works in during one chat: its shell, its files and its tools. A sandbox the chat is not using is paused and kept so the next message resumes it; a paused one still holds its memory, so after a while it is stopped, which releases the memory and keeps its files, and the next message starts it again. The number kept on one host is limited, and the one paused longest is removed first.
 _Avoid_: VM, workspace (the workspace is the template a sandbox starts from), container (as the user-facing name)
+
+**End Reason**:
+Why an agent run ended, as one word from a closed list (`completed`, `background_wait`, `context_exhausted`, `max_turns`, `budget_exhausted`, `error`, `cancelled`, `unknown`, and a few more). It is worked out when the run is read, from what the server and the engine reported. `completed` means the engine's turn finished normally and says nothing about whether the task succeeded; `unknown` means the engine gave no clear sign of how it ended.
+_Avoid_: Stop reason (that is the engine's own field, one input to the end reason), exit code, result
+
+**Compaction**:
+The engine shortening a long conversation to stay inside the model's context window. A run records how many it went through; the count is unknown only for a run recorded before this existed or on an instance without Postgres app-state, which is different from zero.
+_Avoid_: Summarization, truncation, context reset
+
+**Paused Turn**:
+A chat turn the engine stopped partway because it was using an unusually large amount of AI in one go. It is a safety stop, not a limit anyone sets, and it says nothing about a budget. The next message, usually "continue", resumes it; background tasks it had started are stopped and do not resume.
+_Avoid_: Spend limit, budget exhausted, cancelled turn
+
+**Run Transcript**:
+The record of what one agent run said and did: its messages in order, each tool call with the result it got, and the purchases it made. Only the person the run ran as, the agent's owner when the run ran as the owner, and admins may read it; credential-like header values in it are hidden.
+_Avoid_: Run log, run history (that is the list of runs), conversation export (that is a whole chat)
+
+## Voice
+
+Spoken conversations with an agent, from the browser or by phone.
+
+**Voice Call**:
+One spoken conversation between one person and one agent, started from the browser or by dialling the agent's phone number. It belongs to the caller alone: only they see it while it runs, and afterwards its transcript and summary become one of their chats. The agent speaks with its usual instructions but has no data tools.
+_Avoid_: Phone session, voice chat, meeting, call (alone, in an area where it could mean an API or tool call)
+
+**Phone Enrolment**:
+How a person proves a phone number is theirs: Agnes calls the number and reads a short code that the person types back. Only a number that passed Phone Enrolment can reach an agent, and a call from it runs as that person.
+_Avoid_: Pairing, phone login, PIN (that is the Phone PIN, a separate thing the person chooses)
+
+**Switchboard**:
+The one phone number that reaches every agent taking calls: the caller dials it and types the agent's Agent Extension. A call routed through it is then handled exactly as if the caller had dialled the agent's own number.
+_Avoid_: IVR, phone menu, reception, hotline
+
+**Agent Extension**:
+The four-digit code that picks an agent on the Switchboard. An agent gets it the first time calls are turned on for it and keeps it for good; it is never given to another agent, even after the agent is deleted.
+_Avoid_: Agent code, PIN, phone number (that is the agent's own number)
+
+**Phone PIN**:
+A personal 4 to 6 digit code a person sets on their profile and types, followed by #, when they phone an agent whose owner requires it. Only phone calls ask for it; too many wrong attempts lock phone access to such agents until the person sets a new one.
+_Avoid_: Passcode, password, verification code (that is Phone Enrolment's code)
 
 ## Agent Triggers
 
@@ -570,3 +682,7 @@ Work the server queues and runs later, outside a web request: data syncs, schedu
 **Worker lane**:
 A named group of job kinds that a worker process runs with its own fixed number of slots, so one kind of work cannot hold up another: `heavy` (data syncs), `light` (scheduled maintenance), `agent` (background agent responses), `extraction` (document extraction). A worker runs the lanes its deployment selects.
 _Avoid_: Queue (there is one job queue; lanes divide the workers that drain it), pool, channel
+
+**Start Deadline**:
+How long a queued agent run may wait to start, counted from when it was accepted. A run still waiting past it is not started at all and is recorded as failed (`start_deadline_passed`); waiting on a run that has already started does not count. An admin sets it per instance, and it can be turned off.
+_Avoid_: TTL, queue timeout, expiry (nothing that already ran is stopped)

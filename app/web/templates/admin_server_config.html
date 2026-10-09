@@ -140,6 +140,7 @@
     cursor: pointer;
     transition: background .12s, color .12s, border-color .12s;
   }
+  .cfg-sidenav a[hidden] { display: none; }
   .cfg-sidenav a:hover {
     background: var(--background, #f5f7fa);
     color: var(--text-primary, #1a253c);
@@ -223,7 +224,7 @@
     background: var(--border-light, #f9fafb);
     border-bottom: 1px solid var(--border, #e5e7eb);
     display: flex; align-items: center; justify-content: space-between;
-    gap: 12px;
+    flex-wrap: wrap; gap: 12px;
   }
   .cfg-section.is-danger header { background: var(--ds-accent-danger-bg); }
   .cfg-section h3 {
@@ -376,6 +377,8 @@
   .crm-result { font-size: 13px; line-height: 1.5; margin-top: 4px; }
   .crm-result.is-ok { color: var(--ds-accent-success-ink); }
   .crm-result.is-error { color: var(--ds-accent-danger-ink); }
+  .kai-e2b-ok { color: var(--ds-accent-success-ink); }
+  .kai-e2b-error { color: var(--ds-accent-danger-ink); }
   .crm-note { font-size: 12px; color: var(--ds-text-muted); margin-top: 2px; }
 </style>
 {% endblock %}
@@ -465,6 +468,50 @@
       <button type="button" class="btn btn-primary" id="chat-save-btn">Save keys</button>
       <button type="button" class="btn btn-secondary" id="chat-test-btn">Test keys</button>
       <span class="chat-test-result" hidden style="margin-left: 8px; font-size: 13px;"></span>
+    </div>
+  </section>
+
+  <section class="cfg-section" id="kai-e2b-section" hidden>
+    <header>
+      <div>
+        <h3>Chat sandboxes &mdash; E2B API key</h3>
+        <div class="section-help">
+          Stored in the Agnes secrets vault and never returned by any
+          endpoint. The Kai engine reads it when the server boots. After
+          saving or clearing, the operator applies it with
+          <code>sudo /opt/agnes/scripts/ops/agnes-kai-e2b-key-sync.sh apply</code> on the server, which
+          restarts only the Kai engine.
+        </div>
+      </div>
+    </header>
+    <div class="section-body">
+      <div id="kai-e2b-status" class="cfg-loading">Loading…</div>
+      <div class="iw-form-field">
+        <label for="kai-e2b-key">E2B API key</label>
+        <input type="password" id="kai-e2b-key" autocomplete="off" placeholder="e2b_…">
+      </div>
+      <div id="kai-e2b-domain-status" class="cfg-loading">Loading…</div>
+      <div class="iw-form-field">
+        <label for="kai-e2b-domain">E2B domain</label>
+        <select id="kai-e2b-domain">
+          <option value="">Not set here</option>
+          <option value="e2b.dev">e2b.dev</option>
+          <option value="e2b-juliett.dev">e2b-juliett.dev (EU)</option>
+        </select>
+        <div class="section-help">
+          The key must belong to a team on this domain (EU teams:
+          <code>e2b-juliett.dev</code>); a mismatch answers 401 on the first
+          sandbox turn. "Not set here" leaves the deployment's
+          <code>E2B_DOMAIN</code> in place, else E2B's default
+          <code>e2b.dev</code>. It takes effect after
+          <code>sudo /opt/agnes/scripts/ops/agnes-kai-e2b-key-sync.sh apply</code> or the next boot.
+        </div>
+      </div>
+    </div>
+    <div class="section-actions">
+      <button type="button" class="btn btn-secondary" id="kai-e2b-save-btn">Save key</button>
+      <button type="button" class="btn btn-secondary" id="kai-e2b-clear-btn">Clear key</button>
+      <button type="button" class="btn btn-secondary" id="kai-e2b-domain-save-btn">Save domain</button>
     </div>
   </section>
 
@@ -562,6 +609,43 @@
     </div>
     <div class="section-actions">
       <button type="button" class="btn btn-primary" id="support-secrets-save-btn">Save secrets</button>
+    </div>
+  </section>
+
+  <section class="cfg-section" id="voice-secrets-section">
+    <header>
+      <div>
+        <h3>Voice-call secrets</h3>
+        <div class="section-help">
+          The Gemini API key that voice calls run on, and the Twilio account SID
+          and auth token that phone calls need. Stored encrypted in the server
+          vault and never returned by any endpoint; also settable with
+          <code>agnes admin voice-secret set</code>. Read on every call, so a
+          save takes effect at once. Storing a secret requires
+          <code>AGNES_VAULT_KEY</code> on the server.
+        </div>
+      </div>
+    </header>
+    <div class="section-body">
+      <div id="voice-secrets-status" class="cfg-loading">Loading…</div>
+      <div class="iw-form-field">
+        <label for="voice-gemini-api-key">Gemini API key</label>
+        <input type="password" id="voice-gemini-api-key" data-secret="gemini_api_key"
+               placeholder="(leave blank to keep existing)" autocomplete="off">
+      </div>
+      <div class="iw-form-field">
+        <label for="voice-twilio-account-sid">Twilio account SID</label>
+        <input type="password" id="voice-twilio-account-sid" data-secret="twilio_account_sid"
+               placeholder="(leave blank to keep existing)" autocomplete="off">
+      </div>
+      <div class="iw-form-field">
+        <label for="voice-twilio-auth-token">Twilio auth token</label>
+        <input type="password" id="voice-twilio-auth-token" data-secret="twilio_auth_token"
+               placeholder="(leave blank to keep existing)" autocomplete="off">
+      </div>
+    </div>
+    <div class="section-actions">
+      <button type="button" class="btn btn-primary" id="voice-secrets-save-btn">Save secrets</button>
     </div>
   </section>
 
@@ -735,17 +819,18 @@
       <div>
         <h3>External SSO sign-in</h3>
         <div class="section-help">
-          Optional external identity login via a customer-owned Microsoft
-          Entra ID tenant (OIDC). Configured here at runtime — changes apply
+          Optional external identity login through an OpenID Connect provider
+          the customer owns: a Microsoft Entra ID tenant, an Okta org, or any
+          other OIDC issuer. Configured here at runtime — changes apply
           on the next login attempt, no restart. The client secret is stored
           encrypted in the server vault (requires <code>AGNES_VAULT_KEY</code>)
           and is never shown back. The email-domain allowlist is
           <strong>required</strong> and deliberately not inherited from
           <code>auth.allowed_domain</code>: list only domains the external
-          tenant is entitled to assert identities for. Requires the Postgres
-          app-state backend.
-          <details class="cfg-help">
-            <summary>Setup checklist</summary>
+          identity provider is entitled to assert identities for. Requires the
+          Postgres app-state backend.
+          <details class="cfg-help" data-sso-preset="entra">
+            <summary>Setup checklist — Microsoft Entra ID</summary>
             <ol>
               <li>Ask the customer's Entra admin to register a <em>Web</em> app with
                 redirect URI <code>{{ sso_callback_url }}</code> (one per hostname
@@ -767,22 +852,83 @@
                 <code>sso</code> to it too — otherwise no button appears.</li>
             </ol>
           </details>
+          <details class="cfg-help" data-sso-preset="okta" hidden>
+            <summary>Setup checklist — Okta</summary>
+            <ol>
+              <li>Ask the customer's Okta admin to create an app integration of type
+                <em>OIDC - OpenID Connect</em>, <em>Web Application</em>, with the
+                sign-in redirect URI <code>{{ sso_callback_url }}</code> (one per
+                hostname users sign in from), and to assign the app to the people or
+                groups who should reach this instance — Okta refuses everyone else
+                before the sign-in reaches Agnes.</li>
+              <li>Get back the issuer URL (<code>https://&lt;org&gt;.okta.com</code>,
+                or the custom authorization server's issuer such as
+                <code>https://&lt;org&gt;.okta.com/oauth2/default</code>, or the
+                custom domain), the client ID, the client secret and the email domains
+                of the people who will sign in. The sign-in reads the
+                <code>sub</code>, <code>iss</code>, <code>aud</code>,
+                <code>email</code>, <code>email_verified</code> (must be true) and
+                <code>name</code> claims of the ID token; the default
+                <code>openid email profile</code> scopes provide them. The issuer must
+                be a public host, and its discovery document must keep the
+                authorization, token and keys endpoints on that host over https.</li>
+              <li>Save the config here with <em>Enabled</em> off, store the secret,
+                then run <em>Test config</em> (it fetches the discovery document and
+                checks its issuer equals the one entered) and <em>Test sign-in</em>.</li>
+              <li>Enable. If <code>auth.providers</code> pins a list, add
+                <code>sso</code> to it too — otherwise no button appears.</li>
+            </ol>
+          </details>
+          <details class="cfg-help" data-sso-preset="generic" hidden>
+            <summary>Setup checklist — other OpenID Connect provider</summary>
+            <ol>
+              <li>Register a confidential web client (authorization code flow with a
+                client secret) with redirect URI <code>{{ sso_callback_url }}</code>
+                and scopes <code>openid email profile</code>; restrict it to the
+                people who should reach this instance where the provider allows.</li>
+              <li>Get back the issuer URL (the <code>iss</code> value the provider
+                publishes in its discovery document), the client ID, the client
+                secret and the email domains of the people who will sign in. The
+                ID token must carry <code>sub</code>, <code>iss</code>,
+                <code>aud</code>, <code>email</code>, <code>email_verified: true</code>
+                and <code>name</code>. The issuer must be a public host (or one the
+                operator lists in <code>security.ssrf_allowed_hosts</code>), and its
+                discovery document must keep the authorization, token and keys
+                endpoints on that host over https.</li>
+              <li>Save the config here with <em>Enabled</em> off, store the secret,
+                then run <em>Test config</em> and <em>Test sign-in</em>.</li>
+              <li>Enable. If <code>auth.providers</code> pins a list, add
+                <code>sso</code> to it too — otherwise no button appears.</li>
+            </ol>
+          </details>
         </div>
       </div>
     </header>
     <div class="section-body">
       <div id="sso-status" class="cfg-loading">Loading…</div>
       <div class="iw-form-field">
+        <label for="sso-preset">Identity provider</label>
+        <select id="sso-preset">
+          <option value="entra">Microsoft Entra ID</option>
+          <option value="okta">Okta</option>
+          <option value="generic">Other OpenID Connect provider</option>
+        </select>
+      </div>
+      <div class="iw-form-field" data-sso-preset="entra">
         <label for="sso-tenant-id">Directory (tenant) ID</label>
         <input type="text" id="sso-tenant-id" placeholder="GUID or verified domain (e.g. fabrikam.onmicrosoft.com)" autocomplete="off">
+      </div>
+      <div class="iw-form-field" data-sso-preset="okta generic" hidden>
+        <label for="sso-issuer">Issuer URL</label>
+        <input type="text" id="sso-issuer" placeholder="https://example.okta.com or https://example.okta.com/oauth2/default" autocomplete="off">
       </div>
       <div class="iw-form-field">
         <label for="sso-client-id">Application (client) ID</label>
         <input type="text" id="sso-client-id" autocomplete="off">
       </div>
       <div class="iw-form-field">
-        <label for="sso-display-name">Button label</label>
-        <input type="text" id="sso-display-name" placeholder='Shown on the login page as "Sign in with …"' autocomplete="off">
+        <label for="sso-display-name">Provider name</label>
+        <input type="text" id="sso-display-name" placeholder='The name only, e.g. Okta — shown on the login page as “Sign in with <name>”' autocomplete="off">
       </div>
       <div class="iw-form-field">
         <label for="sso-domains">Allowed email domains (comma-separated)</label>
@@ -794,6 +940,10 @@
       </div>
       <div class="iw-form-field">
         <label><input type="checkbox" id="sso-enabled"> Enabled — offer the button on the login page</label>
+      </div>
+      <div class="iw-form-field">
+        <label>What the identity provider's admin registers</label>
+        <div id="sso-registration" class="section-help">Loading…</div>
       </div>
     </div>
     <div class="section-actions">
@@ -1095,11 +1245,15 @@ const SECTION_META = {
   },
   corporate_memory_v2: {
     title: "Corporate memory (rebuilt)",
-    help: "The rebuilt corporate memory. When on, session analysis records what users teach, correct or find missing as memory signals, listed at GET /api/memory/signals. Costs one LLM call per lesson found, not per conversation. Needs session_analysis on. Postgres-only. Read on every call, so a save needs no restart. Turning it on runs session analysis over existing history once more (facet prompt version 2), which is how signals are captured from past conversations; turning it off again triggers no new analysis.",
+    help: "The rebuilt corporate memory. When on, session analysis records what users teach, correct or find missing as memory signals, listed at GET /api/memory/signals. Costs one LLM call per lesson found, not per conversation. Needs session_analysis on. Postgres-only. Read on every call, so a save needs no restart. Turning it on runs session analysis over existing history once more (facet prompt version 2), which is how signals are captured from past conversations; turning it off again triggers no new analysis. approval_policy: review (default) or auto; auto applies nothing until memory checks ship.",
   },
   graph: {
     title: "Node graph",
     help: "Typed nodes and edges extracted from Collections documents, each claim carrying its evidencing document and a verbatim quote. Postgres-only; visibility derives from collection grants. visibility_mode: any_evidence (default) shows a subject when any readable claim evidences it, all_evidence requires every claim to be readable.",
+  },
+  voice: {
+    title: "Voice calls",
+    help: "Experimental. Users call an agent from its card on /agents or by dialling the agent's phone number; a speech-to-speech model answers with the agent's instructions. OFF by default. Needs the Gemini API key (and the Twilio credentials for phone calls) in the voice-call secrets card. Postgres-only.",
   },
   wallet: {
     title: "Agent Wallet",
@@ -1153,13 +1307,21 @@ const SECTION_META = {
     title: "Hosted apps",
     help: "deploy_wait_seconds: how long a hosted-app deploy waits for the new container's health check before answering (0-120; 0 = do not wait). Serving in time answers running, still starting answers 202 deploying, and a container that stays down answers 502. Read fresh on every deploy, so a save applies without a restart. The hosted-apps switches stay locked in the feature-flags table.",
   },
+  agents: {
+    title: "Agent runs",
+    help: "run_start_deadline_seconds: how long a queued agent run may wait to start, counted from when it was accepted (default 900; 0 = no deadline). A fresh run still queued after that is not started: no prompt is sent, its job fails with start_deadline_passed and the run closes failed. Waiting on a turn that is already running is not affected. Read on every run, so a save applies without a restart.",
+  },
   knowledge: {
     title: "Knowledge artifacts",
     help: "packaging.max_chunks: the largest collection, in chunks, that is packaged into a downloadable knowledge.duckdb artifact for agnes pull (about 3.5 kB per chunk; default 300000, near 1 GB). A bigger collection is skipped, its artifact withdrawn and the reason recorded in the packaging state. Read on every packaging pass, so a save applies without a restart.",
   },
   query: {
     title: "Queries",
-    help: "max_sql_bytes: the largest SQL text, in bytes, that /api/query, /api/query/hybrid, /api/v2/scan and an access-policy body accept. Longer text is refused with 413 sql_too_long before it is parsed. Default 1048576 (1 MiB). Read on every request, so a save applies without a restart.",
+    help: "max_sql_bytes: the largest SQL text, in bytes, that /api/query, /api/query/hybrid, /api/v2/scan and an access-policy body accept. Longer text is refused with 413 sql_too_long before it is parsed. Default 1048576 (1 MiB). Read on every request, so a save applies without a restart. max_inspected_sql_bytes: the largest SQL text, in bytes, that is checked against access rules by parsing it; longer statements are refused with 413 sql_too_long_to_inspect. Default 262144 (256 KiB). Read on every request.",
+  },
+  agent_runtime: {
+    title: "Agent runtime",
+    help: "file_link_ttl_s: how many seconds a signed link to an agent-produced file stays valid (60-86400, default 600). Read on every link mint, so a save applies to the next link without a restart.",
   },
   retention: {
     title: "Retention",
@@ -1397,7 +1559,7 @@ function renderArrayField(section, pathSegments, label, value, spec, depth) {
   const indent = (depth || 0) * 24;
   const itemKind = spec.item_kind || "string";
   const items = Array.isArray(value) ? value
-    : (value === undefined && Array.isArray(spec.default) ? spec.default : []);
+    : (value == null && Array.isArray(spec.default) ? spec.default : []);
   const dataPath = encodePath(pathSegments);
   const dottedKey = (pathSegments || []).join(".");
   const arrow = depth > 0 ? "↳ " : "";
@@ -1760,7 +1922,7 @@ function renderSection(section, payload, knownForSection) {
 
 const SECTION_GROUPS = [
   { label: "General",      sections: ["instance", "data_source", "email", "theme", "features", "query"] },
-  { label: "Integrations", sections: ["telegram", "ai", "corporate_memory", "materialize", "guardrails", "marketplace", "connectors", "library", "access_policies", "graph", "wallet", "session_analysis", "corporate_memory_v2", "sharepoint", "acl_sync", "extraction", "mcp", "studio", "retention", "observability", "data_apps", "knowledge"], bespoke: [
+  { label: "Integrations", sections: ["telegram", "ai", "corporate_memory", "materialize", "guardrails", "marketplace", "connectors", "library", "access_policies", "graph", "wallet", "session_analysis", "corporate_memory_v2", "sharepoint", "acl_sync", "extraction", "mcp", "studio", "retention", "observability", "data_apps", "agent_runtime", "knowledge"], bespoke: [
     { id: "otlp-export-section", title: "Trace export — headers, test & policy" },
   ]},
   // `sections: ["chat"]` alongside `bespoke` — the two aren't mutually
@@ -1768,9 +1930,11 @@ const SECTION_GROUPS = [
   // access" is a real registry section (SECTION_META above) that belongs in
   // the same group as "Cloud chat", just not the same card: it toggles the
   // feature, the bespoke card holds the provider keys the feature needs.
-  { label: "Services",     sections: ["chat", "support", "jira", "artifacts", "group_sources"], bespoke: [
+  { label: "Services",     sections: ["chat", "agents", "voice", "support", "jira", "artifacts", "group_sources"], bespoke: [
     { id: "chat-section",          title: "Cloud chat" },
+    { id: "kai-e2b-section",        title: "Chat sandbox E2B key" },
     { id: "slack-secrets-section", title: "Slack bot secrets" },
+    { id: "voice-secrets-section", title: "Voice-call secrets" },
     { id: "support-secrets-section", title: "Support mirror secrets" },
     { id: "jira-secrets-section", title: "Jira secrets" },
     { id: "artifacts-usage-telemetry-section", title: "Usage telemetry — auth headers & status" },
@@ -1809,7 +1973,8 @@ function buildSidenav(sections) {
       present.delete(s);
     });
     bespoke.forEach(b => {
-      html.push(`<a href="#${b.id}" data-bespoke-section="${b.id}">${b.title}</a>`);
+      const hiddenAttr = document.getElementById(b.id)?.hidden ? " hidden" : "";
+      html.push(`<a href="#${b.id}" data-bespoke-section="${b.id}"${hiddenAttr}>${b.title}</a>`);
     });
   });
 
@@ -2754,6 +2919,7 @@ async function chatReadinessLoad() {
     const r = await fetch(CHAT_API + "/readiness", { credentials: "include" });
     if (!r.ok) throw new Error("HTTP " + r.status);
     const s = await r.json();
+    kaiE2bVisibilityApply(s);
     // Friendly labels for the readiness keys the server reports. The rows are
     // driven by the payload (not a fixed list) so provider-specific entries —
     // e.g. the docker provider's APPS_RUNNER_TOKEN / chat.docker_image — show
@@ -3113,6 +3279,97 @@ async function supportSecretsSave(btn) {
 
 document.getElementById("support-secrets-save-btn").addEventListener("click", (e) => supportSecretsSave(e.currentTarget));
 supportSecretsLoad();
+
+const VOICE_SECRETS_API = "/api/admin/voice-secrets";
+const VOICE_SECRET_INPUTS = ["voice-gemini-api-key", "voice-twilio-account-sid", "voice-twilio-auth-token"];
+
+async function voiceSecretsLoad() {
+  const el = document.getElementById("voice-secrets-status");
+  if (!el) return;
+  try {
+    const r = await fetch(VOICE_SECRETS_API, { credentials: "include" });
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    const s = await r.json();
+    el.className = "";
+    el.innerHTML =
+      '<ul style="list-style: none; padding: 0; margin: 0;">' +
+      (s.secrets || []).map((row) => {
+        const badge = row.has_value
+          ? '<span style="color: var(--ds-accent-success-ink);">✓ vault</span>'
+          : '<span style="color: var(--ds-text-muted);">unset</span>';
+        const clear = row.has_value
+          ? ` <button type="button" class="btn btn-secondary btn-sm" data-voice-clear="${escHtml(row.name)}" style="margin-left: 6px;">Clear</button>`
+          : "";
+        return `<li style="padding: 2px 0;"><code>${escHtml(row.name)}</code>: ${badge}${clear}</li>`;
+      }).join("") +
+      '</ul>';
+    el.querySelectorAll("[data-voice-clear]").forEach((btn) =>
+      btn.addEventListener("click", (e) => voiceSecretClear(e.currentTarget))
+    );
+  } catch (e) {
+    el.className = "";
+    el.innerHTML = '<span style="color: var(--ds-accent-danger-ink);">Failed to load voice-call secrets: ' + escHtml(e.message) + '</span>';
+  }
+}
+
+async function voiceSecretClear(btn) {
+  const name = btn.dataset.voiceClear;
+  btn.disabled = true;
+  try {
+    const r = await fetch(VOICE_SECRETS_API + "/" + encodeURIComponent(name), {
+      method: "DELETE",
+      credentials: "include",
+    });
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    showBanner("Cleared " + name + ".", "success");
+  } catch (e) {
+    showBanner("Failed to clear " + name + ": " + e.message, "error");
+  } finally {
+    voiceSecretsLoad();
+  }
+}
+
+async function voiceSecretsSave(btn) {
+  const entered = VOICE_SECRET_INPUTS
+    .map((id) => document.getElementById(id))
+    .filter((inp) => inp && inp.value.trim())
+    .map((inp) => ({ inp, name: inp.dataset.secret, value: inp.value.trim() }));
+  if (entered.length === 0) {
+    showBanner("No secret entered.", "error");
+    return;
+  }
+  btn.disabled = true;
+  const saved = [];
+  try {
+    for (const { inp, name, value } of entered) {
+      const r = await fetch(VOICE_SECRETS_API + "/" + encodeURIComponent(name), {
+        method: "PUT",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ value }),
+      });
+      if (r.status === 409) {
+        showBanner("AGNES_VAULT_KEY is not configured on the server, so voice-call secrets cannot be stored.", "error");
+        return;
+      }
+      if (!r.ok) {
+        const body = await r.json().catch(() => ({}));
+        throw new Error(window.apiDetailText(body.detail) || "HTTP " + r.status);
+      }
+      inp.value = "";
+      saved.push(name);
+    }
+    showBanner("Saved " + saved.join(", ") + ".", "success");
+  } catch (e) {
+    showBanner("Failed to save voice-call secrets: " + e.message, "error");
+  } finally {
+    btn.disabled = false;
+    voiceSecretsLoad();
+  }
+}
+
+document.getElementById("voice-secrets-save-btn").addEventListener("click", (e) => voiceSecretsSave(e.currentTarget));
+voiceSecretsLoad();
 
 const JIRA_SECRETS_API = "/api/admin/jira-secrets";
 const JIRA_SECRET_INPUTS = ["jira-api-token", "jira-webhook-secret"];
@@ -3849,6 +4106,143 @@ document.getElementById("otlp-headers-clear-btn").addEventListener("click", (e) 
 document.getElementById("otlp-test-btn").addEventListener("click", (e) => otlpTest(e.currentTarget));
 otlpStatusLoad();
 
+const KAI_E2B_API = "/api/admin/kai/e2b-key";
+const KAI_E2B_DOMAIN_API = "/api/admin/kai/e2b-domain";
+
+async function kaiE2bStatusLoad() {
+  const el = document.getElementById("kai-e2b-status");
+  const domainEl = document.getElementById("kai-e2b-domain-status");
+  if (!el) return;
+  try {
+    const r = await fetch(KAI_E2B_API, { credentials: "include" });
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    const s = await r.json();
+    el.className = "";
+    el.innerHTML = s.has_value
+      ? '<span class="kai-e2b-ok">✓ Set</span>'
+      : '<span class="kai-e2b-error">Not set — new chats cannot start an E2B sandbox</span>';
+    if (domainEl) {
+      domainEl.className = "";
+      domainEl.textContent =
+        "Domain: " + (s.domain ? s.domain : "Not set here (the deployment's E2B_DOMAIN applies, else e2b.dev)");
+    }
+    const inp = document.getElementById("kai-e2b-domain");
+    if (inp) inp.value = s.domain || "";
+  } catch (e) {
+    el.className = "";
+    el.innerHTML = '<span class="kai-e2b-error">Failed to load E2B key status: ' + escHtml(e.message) + "</span>";
+    if (domainEl) {
+      domainEl.className = "";
+      domainEl.textContent = "";
+    }
+  }
+}
+
+function kaiE2bVisibilityApply(readiness) {
+  const section = document.getElementById("kai-e2b-section");
+  if (!section) return;
+  const jwt = (readiness.secrets || {}).kai_host_jwt_secret;
+  const show = readiness.provider === "kai-agent" && !!jwt && jwt.set === true;
+  const wasHidden = section.hidden;
+  section.hidden = !show;
+  const link = document.querySelector('a[data-bespoke-section="kai-e2b-section"]');
+  if (link) link.hidden = !show;
+  if (show && wasHidden) kaiE2bStatusLoad();
+}
+
+async function kaiE2bSave(btn) {
+  const inp = document.getElementById("kai-e2b-key");
+  const value = inp && inp.value.trim();
+  if (!value) {
+    showBanner("No E2B key entered.", "error");
+    return;
+  }
+  btn.disabled = true;
+  try {
+    const r = await fetch(KAI_E2B_API, {
+      method: "PUT",
+      credentials: "include",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ value }),
+    });
+    if (r.status === 409) {
+      showBanner("AGNES_VAULT_KEY is not configured on the server — cannot store the E2B key.", "error");
+      return;
+    }
+    if (r.status === 422) {
+      const body = await r.json().catch(() => ({}));
+      showBanner(typeof body.detail === "string" ? body.detail : "That is not a valid E2B key.", "error");
+      return;
+    }
+    if (r.status === 501) {
+      const body = await r.json().catch(() => ({}));
+      showBanner(typeof body.detail === "string" ? body.detail : "Storing the E2B key requires the Postgres app-state backend.", "error");
+      return;
+    }
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    inp.value = "";
+    showBanner("E2B key stored. It takes effect after the operator runs sudo /opt/agnes/scripts/ops/agnes-kai-e2b-key-sync.sh apply on the server, or at the next boot.", "success");
+  } catch (e) {
+    showBanner("Failed to save the E2B key: " + e.message, "error");
+  } finally {
+    btn.disabled = false;
+    kaiE2bStatusLoad();
+  }
+}
+
+async function kaiE2bClear(btn) {
+  btn.disabled = true;
+  try {
+    const r = await fetch(KAI_E2B_API, { method: "DELETE", credentials: "include" });
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    showBanner("E2B key cleared.", "success");
+  } catch (e) {
+    showBanner("Failed to clear the E2B key: " + e.message, "error");
+  } finally {
+    btn.disabled = false;
+    kaiE2bStatusLoad();
+  }
+}
+
+async function kaiE2bDomainSave(btn) {
+  const inp = document.getElementById("kai-e2b-domain");
+  const domain = inp ? inp.value : "";
+  btn.disabled = true;
+  try {
+    const r = await fetch(KAI_E2B_DOMAIN_API, {
+      method: "PUT",
+      credentials: "include",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ domain }),
+    });
+    if (r.status === 422) {
+      const body = await r.json().catch(() => ({}));
+      showBanner(typeof body.detail === "string" ? body.detail : "That is not a valid E2B domain.", "error");
+      return;
+    }
+    if (r.status === 501) {
+      const body = await r.json().catch(() => ({}));
+      showBanner(typeof body.detail === "string" ? body.detail : "Setting the E2B domain requires the Postgres app-state backend.", "error");
+      return;
+    }
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    showBanner(
+      (domain ? "E2B domain saved." : "E2B domain cleared.") +
+        " It takes effect after the operator runs sudo /opt/agnes/scripts/ops/agnes-kai-e2b-key-sync.sh apply on the server, or at the next boot.",
+      "success",
+    );
+  } catch (e) {
+    showBanner("Failed to save the E2B domain: " + e.message, "error");
+  } finally {
+    btn.disabled = false;
+    kaiE2bStatusLoad();
+  }
+}
+
+document.getElementById("kai-e2b-save-btn").addEventListener("click", (e) => kaiE2bSave(e.currentTarget));
+document.getElementById("kai-e2b-clear-btn").addEventListener("click", (e) => kaiE2bClear(e.currentTarget));
+document.getElementById("kai-e2b-domain-save-btn").addEventListener("click", (e) => kaiE2bDomainSave(e.currentTarget));
+
 // ════════════════════════════════════════════════════════════════════════
 // External SSO sign-in — runtime DB config (design 2026-08-28). Status +
 // form from GET /api/admin/sso/config; the client secret is write-only
@@ -3906,13 +4300,17 @@ async function ssoLoad() {
       ssoBadge(s.has_client_secret, "secret stored", "secret missing"),
       ssoBadge(s.vault_key_configured, "vault key OK", "AGNES_VAULT_KEY missing", "badge--danger"),
     ].join(" ");
+    ssoRegistrations = s.idp_registration || {};
     if (s.configured) {
+      document.getElementById("sso-preset").value = s.preset || "entra";
       document.getElementById("sso-tenant-id").value = s.tenant_id || "";
+      document.getElementById("sso-issuer").value = s.issuer || "";
       document.getElementById("sso-client-id").value = s.client_id || "";
       document.getElementById("sso-display-name").value = s.display_name || "";
       document.getElementById("sso-domains").value = (s.allowed_email_domains || []).join(", ");
       document.getElementById("sso-enabled").checked = !!s.enabled;
     }
+    ssoPresetChanged();
     /* Test sign-in starts a REAL sign-in against the stored config, so it has
        to be genuinely unreachable when there is no config to test. It is an
        <a>, not a <button>: `disabled` does nothing to an anchor, and the
@@ -3953,9 +4351,33 @@ async function ssoLoad() {
   }
 }
 
+let ssoRegistrations = {};
+
+function ssoPresetChanged() {
+  const preset = document.getElementById("sso-preset").value || "entra";
+  document.querySelectorAll("#sso-section [data-sso-preset]").forEach((n) => {
+    n.hidden = !n.getAttribute("data-sso-preset").split(" ").includes(preset);
+  });
+  const reg = ssoRegistrations[preset];
+  const out = document.getElementById("sso-registration");
+  if (!reg) {
+    out.textContent = "—";
+    return;
+  }
+  out.innerHTML = [
+    "<div><strong>" + escHtml(reg.label) + "</strong> — " + escHtml(reg.app_type) + "</div>",
+    "<div>Redirect URI: <code>" + escHtml(reg.redirect_uri) + "</code></div>",
+    "<div>Scopes: <code>" + escHtml(reg.scopes) + "</code></div>",
+    "<div>Claims read: <code>" + escHtml((reg.required_claims || []).join(", ")) + "</code></div>",
+    "<div>" + escHtml(reg.assignment) + "</div>",
+  ].join("");
+}
+
 function ssoConfigBody(enabled) {
   return {
-    tenant_id: document.getElementById("sso-tenant-id").value.trim(),
+    preset: document.getElementById("sso-preset").value || "entra",
+    tenant_id: document.getElementById("sso-tenant-id").value.trim() || null,
+    issuer: document.getElementById("sso-issuer").value.trim() || null,
     client_id: document.getElementById("sso-client-id").value.trim(),
     display_name: document.getElementById("sso-display-name").value.trim(),
     allowed_email_domains: document.getElementById("sso-domains").value
@@ -4044,7 +4466,7 @@ async function ssoTestConfig(btn) {
     }
     const s = await r.json();
     out.innerHTML = s.ok
-      ? '<span class="badge badge--success">reachable</span> issuer: <code>' + escHtml(s.issuer || "?") + "</code>"
+      ? '<span class="badge badge--success">reachable</span> ' + escHtml(s.preset || "entra") + " issuer: <code>" + escHtml(s.issuer || "?") + "</code>"
       : '<span class="badge badge--danger">failed</span> ' + escHtml(s.error || "unknown error");
   } catch (e) {
     out.innerHTML = '<span class="badge badge--danger">failed</span> ' + escHtml(e.message);
@@ -4071,6 +4493,7 @@ async function ssoDelete(btn, path, confirmText, doneText) {
   }
 }
 
+document.getElementById("sso-preset").addEventListener("change", ssoPresetChanged);
 document.getElementById("sso-save-btn").addEventListener("click", (e) => ssoSave(e.currentTarget));
 document.getElementById("sso-test-btn").addEventListener("click", (e) => ssoTestConfig(e.currentTarget));
 document.getElementById("sso-clear-secret-btn").addEventListener("click", (e) =>

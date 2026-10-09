@@ -508,7 +508,7 @@ def _wrap_admin_sql_for_jobs_api(billing_project: str, inner_sql: str) -> str:
             f"billing_project {billing_project!r} is not a valid GCP project_id "
             "(grammar: ^[a-z][a-z0-9-]{4,28}[a-z0-9]$)"
         )
-    return f"SELECT * FROM bigquery_query('{billing_project}', '{_escape_sql_string_literal(inner_sql)}')"
+    return f"SELECT * FROM bigquery_query('{_escape_sql_string_literal(billing_project)}', '{_escape_sql_string_literal(inner_sql)}')"
 
 
 def _create_meta_table(conn: duckdb.DuckDBPyConnection) -> None:
@@ -866,7 +866,7 @@ def _init_extract_locked(
                     # has BQ Data Viewer on ``fqn_project``.
                     view_sql = (
                         f"CREATE OR REPLACE VIEW {quote_ident(table_name)} AS "
-                        f"SELECT * FROM bigquery_query('{billing_project}', '{bq_inner_escaped}')"
+                        f"SELECT * FROM bigquery_query('{_escape_sql_string_literal(billing_project)}', '{bq_inner_escaped}')"
                     )
                     conn.execute(view_sql)
                 else:

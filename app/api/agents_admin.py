@@ -2,10 +2,7 @@
 
 Owner-scoped CRUD over agent profiles (v96, `docs/superpowers/specs/
 2026-07-21-agent-profiles-and-agent-api-design.md` §2), per-agent scope
-grants, and agent PAT issuance. Every route requires an interactive session —
-`require_session_token` already rejects every PAT flavor (plain PAT and
-agent PAT alike), matching the spec's "Management endpoints require
-interactive owner auth" rule.
+grants, and agent PAT issuance.
 
 Ownership (normative, per the spec's auth matrix):
   - non-owner, non-admin -> 404 on every `{id}` route (existence is not
@@ -40,7 +37,9 @@ from app.auth.jwt import create_access_token
 from app.auth_context import AuthContext, build_auth_context
 from app.chat.agent_display import initials as agent_initials
 from app.resource_types import ResourceType
+from app.services.agent_attention_notify import resolve_schedule_attention
 from app.services.journey import mark_journey
+from src.agent_tool_preflight import run_start_toolset, tools_unavailable_to_caller
 from src.memory_note_flags import note_flags
 from src.object_store import object_store
 from src.repositories import (
@@ -267,6 +266,46 @@ def _all_prompt_bindings() -> dict[str, str]:
     return {r["agent_id"]: r["git_path"] for r in rows}
 
 
+def _all_artifact_bindings() -> dict[str, str]:
+    from src.repositories import RequiresPostgresBackend, agent_prompt_bindings_repo
+
+    try:
+        return agent_prompt_bindings_repo().list_artifact_bound()
+    except RequiresPostgresBackend:
+        return {}
+
+
+def _voice_enabled_agent_ids() -> set[str]:
+    from src.repositories import RequiresPostgresBackend, agent_voice_settings_repo
+
+    try:
+        return agent_voice_settings_repo().enabled_agent_ids()
+    except RequiresPostgresBackend:
+        return set()
+    except Exception:
+        logger.warning("agents: could not read which agents take calls", exc_info=True)
+        return set()
+
+
+def _voice_enabled(agent_id: str) -> bool:
+    from src.repositories import RequiresPostgresBackend, agent_voice_settings_repo
+
+    try:
+        return bool(agent_voice_settings_repo().get(agent_id).get("enabled"))
+    except RequiresPostgresBackend:
+        return False
+    except Exception:
+        logger.warning("agents: could not read voice settings for %s", agent_id, exc_info=True)
+        return False
+
+
+def _instructions_artifact(row: dict[str, Any], uid: str) -> dict[str, Any]:
+    from src.voice.instructions import instruction_artifact_status
+
+    status = instruction_artifact_status(row, {"id": uid, "is_admin": is_user_admin(uid)})
+    return {key: status[key] for key in ("artifact_id", "title", "editors", "warning")}
+
+
 def _prompt_binding_git_path(agent_id: str) -> str | None:
     """Repo path this agent's prompt is bound to, or None when unbound.
 
@@ -342,11 +381,14 @@ def _serialize(
     *,
     scope_rows: list[dict[str, Any]] | None = None,
     prompt_bindings: dict[str, str] | None = None,
+    artifact_bindings: dict[str, str] | None = None,
     uid: str | None = None,
     owner_names: dict[str, dict[str, Any]] | None = None,
     auth: AuthContext | None = None,
     schedule_counts: dict[str, int] | None = None,
     sign_in_modes: dict[str, dict[str, str]] | None = None,
+    voice_enabled_ids: set[str] | None = None,
+    with_toolset: bool = True,
 ) -> dict[str, Any]:
     """Wire shape for one agent row.
 
@@ -382,6 +424,10 @@ def _serialize(
         if out.get(key) is not None:
             out[key] = str(out[key])
     out["instructions"] = out.get("system_prompt") or ""
+    if voice_enabled_ids is not None:
+        out["voice_enabled"] = str(out.get("id") or "") in voice_enabled_ids
+    else:
+        out["voice_enabled"] = _voice_enabled(str(out.get("id") or ""))
     modes_by_agent = sign_in_modes if sign_in_modes is not None else _sign_in_modes_by_agent([out["id"]])
     out["sign_in_modes"] = modes_by_agent.get(out["id"], {})
     # The card's "· N schedules". The list endpoint hands in one batched
@@ -437,9 +483,23 @@ def _serialize(
     policied = _policied_tables_disclosure(knowledge, owner_id_for_disclosure) if disclose else []
     out["policied_tables"] = policied
     out["policied_tables_in_scope"] = [t["table_id"] for t in policied]
+    out["instructions_artifact"] = None
+    if disclose and uid is not None:
+        if artifact_bindings is None:
+            from src.voice.instructions import bound_artifact_id
+
+            bound_artifact = bound_artifact_id(row)
+        else:
+            bound_artifact = artifact_bindings.get(agent_key)
+        if bound_artifact is not None:
+            out["instructions_artifact"] = _instructions_artifact(row, uid)
     if uid is not None:
         mine = row.get("owner_user_id") == uid
         out["mine"] = mine
+        if with_toolset:
+            out.update(run_start_toolset(row, uid) or {})
+        else:
+            out["tools_unavailable"] = [] if mine else tools_unavailable_to_caller(row, uid)
         # A row the caller does NOT own says whose it is, so the /agents page
         # can label a shared card ("Owned by …") instead of rendering it
         # indistinguishable from the caller's own — with a Delete button that
@@ -807,6 +867,8 @@ async def list_agents(
     # Same reason, one line down: ONE binding read for the whole listing
     # rather than one per row (2026-09-21 git-bound-agent-prompts design).
     bindings_by_agent = _all_prompt_bindings() if rows else {}
+    artifact_bindings_by_agent = _all_artifact_bindings() if rows else {}
+    voice_enabled_ids = _voice_enabled_agent_ids() if rows else set()
     # ONE schedule count for the whole page, same reason.
     schedules_by_agent = _schedule_counts(uid) if rows else {}
     # ONE owner-name read for every shared row (`_serialize` would otherwise
@@ -828,11 +890,14 @@ async def list_agents(
                 r,
                 scope_rows=scope_by_agent.get(r["id"], []),
                 prompt_bindings=bindings_by_agent,
+                artifact_bindings=artifact_bindings_by_agent,
                 uid=uid,
                 owner_names=owner_names,
                 auth=auth,
                 schedule_counts=schedules_by_agent,
                 sign_in_modes=modes_by_agent,
+                voice_enabled_ids=voice_enabled_ids,
+                with_toolset=False,
             )
             for r in rows
         ],
@@ -1184,6 +1249,8 @@ def _cascade_delete_agent_resources(agent_id: str) -> None:
     # Schedules die with the agent (agent-schedules design, v119) — without
     # this the rows sit orphaned forever, invisibly: the run-due sweep skips
     # soft-deleted agents, so nothing ever surfaces the leak.
+    for schedule in agent_schedules_repo().list_for_agent(agent_id):
+        resolve_schedule_attention(schedule.get("id"), "Agent deleted")
     agent_schedules_repo().delete_for_agent(agent_id)
 
     # Runs die with the agent too (agent-operations-surface wave 1). Wrapped

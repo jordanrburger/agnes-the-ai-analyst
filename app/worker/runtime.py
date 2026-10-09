@@ -131,7 +131,17 @@ from app.job_correlation import bind_request_id, unbind_request_id
 from app.observability import metrics as obs_metrics
 from app.worker import wakeup
 from app.worker.kinds import dispatch_job
-from app.worker.registry import AGENT_LANE, EXTRACTION_LANE, HEAVY_LANE, JOB_KINDS, LIGHT_LANE, JobKind
+from app.worker.registry import (
+    AGENT_LANE,
+    EXTRACTION_LANE,
+    HEAVY_LANE,
+    INTERACTIVE_LANE,
+    JOB_KINDS,
+    LIGHT_LANE,
+    Deferred,
+    HandedOff,
+    JobKind,
+)
 from src.db_transient import is_transient_db_error
 from src.wallet.access_network import install_log_containment
 
@@ -160,6 +170,7 @@ del _blas_env_var
 
 logger = logging.getLogger(__name__)
 
+_DURABLE_AGENT_KIND = "agent_run"
 _HEAVY_CONCURRENCY = 1
 _LIGHT_CONCURRENCY = 2
 _AGENT_CONCURRENCY = 4
@@ -207,6 +218,13 @@ _LANE_CONCURRENCY: dict[str, int] = {
     EXTRACTION_LANE: _EXTRACTION_CONCURRENCY,
     AGENT_LANE: _AGENT_CONCURRENCY,
 }
+
+_INTERACTIVE_CONCURRENCY = 2
+_IMPLICIT_LANES: dict[str, str] = {EXTRACTION_LANE: INTERACTIVE_LANE}
+
+
+def spawned_lanes(lanes: tuple[str, ...]) -> tuple[str, ...]:
+    return lanes + tuple(_IMPLICIT_LANES[lane] for lane in lanes if lane in _IMPLICIT_LANES)
 
 #: Floor on the heartbeat cadence so a misconfigured/very short
 #: ``lease_seconds`` (e.g. in a test) can't spin the heartbeat loop.
@@ -500,6 +518,15 @@ def _bump_parent_after_shard_job_exhausted(shard_run_id: str) -> None:
         )
 
 
+def _notify_folder_reindex_job(job_id: str, kind: str, *, result: dict | None, error: str | None) -> None:
+    try:
+        from app.services.folder_reindex_notify import notify_folder_reindex_job
+
+        notify_folder_reindex_job(job_id, kind, result=result, error=error)
+    except Exception:
+        logger.warning("worker: folder reindex notification failed for job %s (non-fatal)", job_id, exc_info=True)
+
+
 def _maybe_continue_facts_extraction(job: dict, result: dict | None) -> None:
     """When a ``sharepoint-facts-extraction`` job completes having stopped
     only on its own time budget with documents still pending, chain the
@@ -620,6 +647,47 @@ async def _heartbeat_loop(job_id: str, worker_id: str, lease_token: str, lease_s
             return
 
 
+async def _settle_typed_result(job_id: str, kind_name: str, lease_token: str, result: object) -> bool:
+    if isinstance(result, HandedOff):
+        return True
+    if isinstance(result, Deferred):
+        deferred = await to_thread_drain_on_cancel(_jobs_repo().defer, job_id, lease_token, result.run_after)
+        if not deferred:
+            logger.warning("worker: deferring job %s (kind=%s) found its claim gone", job_id, kind_name)
+        return True
+    return False
+
+
+def _legacy_agent_core(job: dict) -> bool:
+    from app.chat.agent_run_cancel import legacy_core_applies
+
+    return legacy_core_applies(job)
+
+
+def _finalize_legacy_agent_response(job: dict, lease_token: str, status: str, **kwargs) -> str:
+    from app.chat.agent_run_cancel import finalize_legacy
+    from app.chat.agent_run_close import notify_after_run_close
+    from src.repositories.agent_runs_pg import LEGACY_FINALIZED
+
+    decided = finalize_legacy(job, lease_token, status, **kwargs)
+    if decided["outcome"] == LEGACY_FINALIZED:
+        _notify_agent_response_webhooks(job, "completed" if status == "done" else "failed")
+        notify_after_run_close(job["id"], decided.get("run_status"))
+    return str(decided["outcome"])
+
+
+def _legacy_outcome_metric(outcome: str, status: str) -> str:
+    from src.repositories.agent_runs_pg import LEGACY_FINALIZED_CANCELLED
+
+    return "failed" if outcome == LEGACY_FINALIZED_CANCELLED else status
+
+
+async def _fail_durable_agent_run(job_id: str, worker_id: str, lease_token: str, error: str) -> None:
+    from app.chat.agent_jobs import fail_agent_run
+
+    await to_thread_drain_on_cancel(fail_agent_run, job_id, worker_id, lease_token, error)
+
+
 async def _run_one(
     job: dict,
     kind: JobKind,
@@ -699,6 +767,11 @@ async def _run_one(
             raise
         except Exception as exc:
             logger.exception("worker %s: job %s (kind=%s) failed", worker_id, job["id"], job["kind"])
+            if job["kind"] == _DURABLE_AGENT_KIND:
+                await _fail_durable_agent_run(job["id"], worker_id, lease_token, str(exc))
+                obs_metrics.record_job_duration(job["kind"], "failed", time.monotonic() - started_at)
+                obs_metrics.record_job_failure(job["kind"], type(exc).__name__)
+                return
             # TCRD-296 C.11: a job kind that opted in
             # (`kind.transient_retry_in_seconds` — extraction kinds do) gets
             # its OWN raised exception reclassified when it names a
@@ -722,6 +795,20 @@ async def _run_one(
                     type(exc).__name__,
                     retry_in_seconds,
                 )
+            if _legacy_agent_core(job):
+                await to_thread_drain_on_cancel(
+                    _finalize_legacy_agent_response,
+                    job,
+                    lease_token,
+                    "failed",
+                    error=str(exc),
+                    answer=getattr(exc, "answer", None),
+                    completion=getattr(exc, "completion", None),
+                    retry_in_seconds=retry_in_seconds,
+                )
+                obs_metrics.record_job_duration(job["kind"], "failed", time.monotonic() - started_at)
+                obs_metrics.record_job_failure(job["kind"], type(exc).__name__)
+                return
             # Persist the outcome before recording it in metrics — if `.fail()`
             # itself raises, this propagates without ever having reported an
             # outcome that was never actually persisted.
@@ -754,12 +841,28 @@ async def _run_one(
                 # stale-lease no-op) should close out its own run row — see
                 # `_finalize_extraction_run_for_job`'s docstring.
                 _finalize_extraction_run_for_job(job["id"], job["kind"], str(exc))
+                _notify_folder_reindex_job(job["id"], job["kind"], result=None, error=str(exc))
                 # An expiry reminder's webhook that finally failed is recorded
                 # on its notice (enqueueing is not delivering). Raise-free.
                 from app.worker.kinds_artifact_expiry import record_webhook_delivery_failed
 
                 record_webhook_delivery_failed(job)
         else:
+            if await _settle_typed_result(job["id"], job["kind"], lease_token, handler_result):
+                return
+            if _legacy_agent_core(job):
+                outcome = await to_thread_drain_on_cancel(
+                    _finalize_legacy_agent_response,
+                    job,
+                    lease_token,
+                    "done",
+                    result=handler_result,
+                    completion=getattr(handler_result, "completion", None),
+                )
+                obs_metrics.record_job_duration(
+                    job["kind"], _legacy_outcome_metric(outcome, "done"), time.monotonic() - started_at
+                )
+                return
             # Same ordering rationale as the failure branch above.
             # `handler_result` is the handler's return value — `None` for
             # every kind except `agent_response` (Task 9), which returns a
@@ -779,6 +882,7 @@ async def _run_one(
                 # a duplicate facts-extraction continuation onto a job
                 # another slot already owns.
                 _maybe_continue_facts_extraction(job, handler_result)
+                _notify_folder_reindex_job(job["id"], job["kind"], result=handler_result, error=None)
         finally:
             if not handed_off:
                 obs_metrics.end_job_running(job["kind"], kind.lane)
@@ -902,18 +1006,68 @@ async def _reap_loop(poll_interval_s: float) -> None:
     """
     while True:
         try:
-            reaped = await to_thread_drain_on_cancel(_jobs_repo().reap_exhausted)
+            in_txn = _reap_hook_enabled()
+            if in_txn:
+                from app.chat.agent_run_cancel import close_reaped_runs_hook
+
+                reaped = await to_thread_drain_on_cancel(_jobs_repo().reap_exhausted, on_reaped=close_reaped_runs_hook)
+            else:
+                reaped = await to_thread_drain_on_cancel(_jobs_repo().reap_exhausted)
             if reaped:
                 logger.info("worker: reaped %d stuck job(s) (lease expired at max attempts)", len(reaped))
                 for job in reaped:
+                    if job.get("kind") == _DURABLE_AGENT_KIND:
+                        await _reconcile_reaped_agent_run(job["id"])
+                        continue
+                    if in_txn and job.get("kind") == "agent_response" and not job.get("run_close_failed"):
+                        _after_reaped_agent_response(job)
+                        continue
                     _notify_agent_response_webhooks(job, "failed")
                     _close_agent_run_for_job(job, "failed")
                     _finalize_extraction_run_for_job(
                         job["id"], job["kind"], job.get("error") or "lease expired after max attempts"
                     )
+                    _notify_folder_reindex_job(
+                        job["id"], job["kind"], result=None, error=job.get("error") or "lease_expired"
+                    )
         except Exception:
             logger.exception("worker: reap_exhausted sweep failed (non-fatal)")
         await asyncio.sleep(poll_interval_s)
+
+
+def _reap_hook_enabled() -> bool:
+    try:
+        from src.repositories import use_pg
+
+        return bool(use_pg())
+    except Exception:
+        logger.warning("worker: could not tell the app-state backend for the reap hook", exc_info=True)
+        return False
+
+
+def _after_reaped_agent_response(job: dict) -> None:
+    if job.get("cancel_won"):
+        return
+    from app.chat.agent_run_close import notify_after_run_close
+
+    _notify_agent_response_webhooks(job, "failed")
+    notify_after_run_close(job["id"], job.get("run_status"))
+
+
+async def _reconcile_reaped_agent_run(job_id: str) -> None:
+    try:
+        from app.chat.agent_jobs import reconcile_job
+
+        await to_thread_drain_on_cancel(reconcile_job, job_id)
+    except Exception:
+        logger.warning("worker: reconciling reaped agent_run job %s failed (non-fatal)", job_id, exc_info=True)
+
+
+async def _in_flight_legacy_job(job_id: str) -> dict | None:
+    job_row = await to_thread_drain_on_cancel(_jobs_repo().get, job_id)
+    if job_row is None or not _legacy_agent_core(job_row):
+        return None
+    return job_row
 
 
 async def _notify_in_flight_agent_response(job_id: str, status: str) -> None:
@@ -1023,7 +1177,56 @@ async def _drain_in_flight(
             # (a failed `.fail()`/`.complete()` write must not still report
             # an outcome that never made it to the DB).
             try:
-                if exc is not None:
+                if exc is not None and entry.kind_name == _DURABLE_AGENT_KIND:
+                    logger.exception(
+                        "worker %s: job %s (kind=%s) failed (finished during shutdown drain)",
+                        worker_id,
+                        job_id,
+                        entry.kind_name,
+                        exc_info=exc,
+                    )
+                    await _fail_durable_agent_run(job_id, entry.worker_id, entry.lease_token, str(exc))
+                    obs_metrics.record_job_duration(entry.kind_name, "failed", duration)
+                    obs_metrics.record_job_failure(entry.kind_name, type(exc).__name__)
+                elif (
+                    entry.kind_name == "agent_response"
+                    and (job_row := await _in_flight_legacy_job(job_id)) is not None
+                    and (exc is not None or not isinstance(fut.result(), (HandedOff, Deferred)))
+                ):
+                    if exc is not None:
+                        logger.exception(
+                            "worker %s: job %s (kind=%s) failed (finished during shutdown drain)",
+                            worker_id,
+                            job_id,
+                            entry.kind_name,
+                            exc_info=exc,
+                        )
+                        await to_thread_drain_on_cancel(
+                            _finalize_legacy_agent_response,
+                            job_row,
+                            entry.lease_token,
+                            "failed",
+                            error=str(exc),
+                            answer=getattr(exc, "answer", None),
+                            completion=getattr(exc, "completion", None),
+                            retry_in_seconds=entry.retry_in_seconds,
+                        )
+                        obs_metrics.record_job_duration(entry.kind_name, "failed", duration)
+                        obs_metrics.record_job_failure(entry.kind_name, type(exc).__name__)
+                    else:
+                        handler_result = fut.result()
+                        outcome = await to_thread_drain_on_cancel(
+                            _finalize_legacy_agent_response,
+                            job_row,
+                            entry.lease_token,
+                            "done",
+                            result=handler_result,
+                            completion=getattr(handler_result, "completion", None),
+                        )
+                        obs_metrics.record_job_duration(
+                            entry.kind_name, _legacy_outcome_metric(outcome, "done"), duration
+                        )
+                elif exc is not None:
                     logger.exception(
                         "worker %s: job %s (kind=%s) failed (finished during shutdown drain)",
                         worker_id,
@@ -1048,6 +1251,9 @@ async def _drain_in_flight(
                         await _notify_in_flight_agent_response(job_id, "failed")
                     if finalized:
                         _finalize_extraction_run_for_job(job_id, entry.kind_name, str(exc))
+                        _notify_folder_reindex_job(job_id, entry.kind_name, result=None, error=str(exc))
+                elif await _settle_typed_result(job_id, entry.kind_name, entry.lease_token, fut.result()):
+                    pass
                 else:
                     handler_result = fut.result()
                     mutated = await to_thread_drain_on_cancel(
@@ -1058,6 +1264,8 @@ async def _drain_in_flight(
                         await _notify_in_flight_agent_response(job_id, "completed")
                     if entry.kind_name == "sharepoint-facts-extraction" and mutated:
                         await _maybe_continue_facts_extraction_in_flight(job_id, handler_result)
+                    if mutated:
+                        _notify_folder_reindex_job(job_id, entry.kind_name, result=handler_result, error=None)
             except asyncio.CancelledError:
                 raise
             except Exception:
@@ -1097,11 +1305,15 @@ async def worker_loop(*, worker_id: str, poll_interval_s: float = 5.0) -> None:
     anything if ``AGNES_WORKER_LANES`` names an unknown lane.
     """
     install_log_containment()
-    lanes = selected_lanes()
+    lanes = spawned_lanes(selected_lanes())
     # EXTRACTION_LANE resolved fresh, not the static _EXTRACTION_CONCURRENCY
     # placeholder — see _extraction_concurrency()'s docstring. HEAVY/LIGHT
     # are untouched (Stage 1 scope — see module docstring).
-    lane_concurrency = {**_LANE_CONCURRENCY, EXTRACTION_LANE: _extraction_concurrency()}
+    lane_concurrency = {
+        **_LANE_CONCURRENCY,
+        EXTRACTION_LANE: _extraction_concurrency(),
+        INTERACTIVE_LANE: _INTERACTIVE_CONCURRENCY,
+    }
     in_flight: dict[str, _InFlightJob] = {}
     worker_executor = ThreadPoolExecutor(
         max_workers=sum(lane_concurrency[lane] for lane in lanes), thread_name_prefix="agnes-worker"

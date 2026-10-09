@@ -60,9 +60,15 @@ from app.auth.access import (
 )
 from app.auth.dependencies import _get_db, get_current_user
 from app.auth.human_witnessed import deny_non_human
+from app.auth.session_principal import PRINCIPAL_TYPES
+from app.chat.session_principal_guard import refuse_principal_read
 from app.instance_config import (
     get_guardrails_enabled,
     get_guardrails_llm_provider_ready,
+    get_guardrails_min_body_chars,
+    get_guardrails_min_command_description_chars,
+    get_guardrails_min_description_chars,
+    get_guardrails_min_distinct_words,
     get_guardrails_review_model,
 )
 from app.services.journey import mark_journey
@@ -1123,7 +1129,7 @@ async def _stream_to_temp(
         tmp.flush()
     except HTTPException:
         raise
-    except Exception:
+    except BaseException:
         tmp.close()
         Path(tmp.name).unlink(missing_ok=True)
         raise
@@ -1717,6 +1723,24 @@ async def my_categories(
     return _categories_for_user(conn, user["id"])
 
 
+class GuardrailThresholds(BaseModel):
+    min_description_chars: int
+    min_command_description_chars: int
+    min_distinct_words: int
+    min_body_chars: int
+
+
+@router.get("/guardrails", response_model=GuardrailThresholds)
+async def guardrail_thresholds(user: dict = Depends(get_current_user)) -> GuardrailThresholds:
+    """The content guardrail's length and word-count floors a submission must clear."""
+    return GuardrailThresholds(
+        min_description_chars=get_guardrails_min_description_chars(),
+        min_command_description_chars=get_guardrails_min_command_description_chars(),
+        min_distinct_words=get_guardrails_min_distinct_words(),
+        min_body_chars=get_guardrails_min_body_chars(),
+    )
+
+
 class OwnerOption(BaseModel):
     user_id: str
     display_name: str
@@ -1908,6 +1932,8 @@ def _enforce_visibility(entity: dict, user: dict, conn) -> None:
     """
     if entity.get("visibility_status") == "approved":
         return
+    if isinstance(user, PRINCIPAL_TYPES):
+        raise HTTPException(status_code=404, detail="entity_not_found")
     if entity.get("owner_user_id") == user.get("id"):
         return
     if is_user_admin(user["id"], conn):
@@ -1948,6 +1974,12 @@ async def get_entity(
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
+    if isinstance(user, PRINCIPAL_TYPES):
+        entity = store_entities_repo().get(entity_id)
+        if not entity:
+            raise HTTPException(status_code=404, detail="entity_not_found")
+        _enforce_visibility(entity, user, conn)
+        refuse_principal_read(user)
     payload = entity_detail_payload(entity_id, user, conn)
     if payload is None:
         raise HTTPException(status_code=404, detail="entity_not_found")
@@ -1992,6 +2024,9 @@ async def get_entity_markdown(
     entity = store_entities_repo().get(entity_id)
     if not entity:
         raise HTTPException(status_code=404, detail="entity_not_found")
+    if isinstance(user, PRINCIPAL_TYPES):
+        _enforce_visibility(entity, user, conn)
+        refuse_principal_read(user)
     if entity["owner_user_id"] != user["id"] and not is_user_admin(user["id"], conn):
         raise HTTPException(status_code=404, detail="entity_not_found")
 

@@ -37,10 +37,17 @@ chooses the service, the amount, the purpose and who may use it. A quote
 {{ brand }} has not reviewed is refused: only reviewed services can be bought
 this way.
 
+When the agent owner has let you spend from their budget and you have none of
+your own, the purchase is paid from theirs. The access still belongs to you: you
+manage its sharing and renewal and get its expiry and low-balance notices, and
+the owner is recorded as the payer. A renewal is a new purchase decided afresh
+for you, so if the owner stops sharing, it is paid from your own budget or
+refused; the access you already have keeps working until it expires.
+
 ## Sharing
 
-The agent that bought the access, or the person whose budget paid for it,
-decides who may use it: `self`, one or more groups, or `everyone`.
+The agent that bought the access, or the person who manages it, decides who
+may use it: `self`, one or more groups, or `everyone`.
 
 - A share is capped by the reach of the person the agent serves. A group the
   person is not in cannot be shared with.
@@ -81,7 +88,7 @@ result somewhere public without reading it.
 ## Expiry and renewal
 
 An access expires at most 14 days after purchase, whatever is left on it, and
-{{ brand }} tells the person whose budget paid for it before it does. Renewal is a **new
+{{ brand }} tells the person who manages it before it does. Renewal is a **new
 purchase**: the agent buys again for the same access and keeps its sharing.
 Work started under the old token, such as an Actor run or its stored data, is
 not reachable through {{ brand }} after the new token takes over, so fetch what

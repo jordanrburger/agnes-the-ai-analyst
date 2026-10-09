@@ -154,7 +154,7 @@ class WalletConcurrency(RuleBasedStateMachine):
         from src.wallet.service import PurchaseRequest, Spender
 
         agent = self.key_agent.setdefault(key, AGENTS[len(self.key_agent) % 2])
-        spender = Spender(agent_id=agent, session_id=f"s-{agent}", funding_user_id="u1")
+        spender = Spender(agent_id=agent, session_id=f"s-{agent}", spender_user_id="u1")
         req = PurchaseRequest(
             url=f"{MERCHANT_ORIGIN}/data?k={key}",
             method="GET",

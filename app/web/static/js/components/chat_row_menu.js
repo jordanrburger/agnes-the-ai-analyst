@@ -110,6 +110,46 @@
       '<path d="M4 8h16M5 8v11a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8M4 8V5a1 1 0 0 1 1-1h14a1 1 0 0 1 1 1v3"/>' +
       '<path d="M12 17v-5m0 0-2 2m2-2 2 2"/>' +
       "</svg>",
+    files:
+      '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" ' +
+      'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+      '<path d="M9.5 1.75H4A1.5 1.5 0 0 0 2.5 3.25v9.5A1.5 1.5 0 0 0 4 14.25h8a1.5 1.5 0 0 0 1.5-1.5V5.75z"/>' +
+      '<path d="M9.5 1.75v4h4"/>' +
+      "</svg>",
+    copy:
+      '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" ' +
+      'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+      '<rect x="5.5" y="5.5" width="8" height="9" rx="1.5"/>' +
+      '<path d="M10.5 5.5v-2a1.5 1.5 0 0 0-1.5-1.5H4a1.5 1.5 0 0 0-1.5 1.5v7A1.5 1.5 0 0 0 4 12h1.5"/>' +
+      "</svg>",
+    preview:
+      '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" ' +
+      'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+      '<path d="M1.5 8s2.4-4 6.5-4 6.5 4 6.5 4-2.4 4-6.5 4-6.5-4-6.5-4z"/>' +
+      '<circle cx="8" cy="8" r="1.75"/>' +
+      "</svg>",
+    download:
+      '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" ' +
+      'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+      '<path d="M8 2v8.5"/><path d="M4.5 7.5 8 11l3.5-3.5"/><path d="M2.5 13.5h11"/>' +
+      "</svg>",
+    save:
+      '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" ' +
+      'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+      '<path d="M12.5 14V6.5L9.5 3.5H3.5v10.5z"/><path d="M5.5 3.5V7h5"/><path d="M5.5 14v-4h5v4"/>' +
+      "</svg>",
+    library:
+      '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" ' +
+      'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+      '<path d="M9.5 2.5h4v4"/><path d="M13.5 2.5 7.5 8.5"/>' +
+      '<path d="M12 9.5v3a1 1 0 0 1-1 1H3.5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h3"/>' +
+      "</svg>",
+    publish:
+      '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" ' +
+      'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+      '<path d="M8 1.5v8.5"/><path d="M4.5 5 8 1.5 11.5 5"/>' +
+      '<path d="M2.5 10.5v2a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1v-2"/>' +
+      "</svg>",
   };
 
   let menu = null; // the single reused panel
@@ -143,7 +183,7 @@
     return menu ? Array.from(menu.querySelectorAll(".chat-rowmenu__item")) : [];
   }
 
-  function open(trigger, actions) {
+  function open(trigger, actions, heading) {
     // Re-clicking the open trigger toggles it shut (menu-button convention).
     if (openTrigger === trigger) {
       close(true);
@@ -151,6 +191,30 @@
     }
     close(false);
     const el = ensureMenu();
+
+    el.removeAttribute("aria-labelledby");
+    if (heading && heading.title) {
+      const head = document.createElement("div");
+      head.className = "chat-rowmenu__head";
+      head.setAttribute("role", "presentation");
+      const t = document.createElement("div");
+      t.className = "chat-rowmenu__title";
+      t.id = "chat-rowmenu-title";
+      t.textContent = heading.title;
+      head.appendChild(t);
+      if (heading.subtitle) {
+        const s = document.createElement("div");
+        s.className = "chat-rowmenu__sub";
+        s.textContent = heading.subtitle;
+        head.appendChild(s);
+      }
+      el.appendChild(head);
+      el.setAttribute("aria-labelledby", t.id);
+      const sep = document.createElement("div");
+      sep.className = "chat-rowmenu__sep";
+      sep.setAttribute("role", "separator");
+      el.appendChild(sep);
+    }
 
     for (const action of actions) {
       const item = document.createElement("button");
@@ -169,6 +233,12 @@
       label.className = "chat-rowmenu__label";
       label.textContent = action.label;
       item.appendChild(label);
+      if (action.meta) {
+        const meta = document.createElement("span");
+        meta.className = "chat-rowmenu__meta";
+        meta.textContent = action.meta;
+        item.appendChild(meta);
+      }
 
       item.addEventListener("click", (e) => {
         e.preventDefault();
@@ -296,7 +366,7 @@
       // Re-stamped from the live row: a renamed conversation must not keep
       // announcing its old name to a screen reader.
       btn.setAttribute("aria-label", `More actions for ${label()}`);
-      open(btn, buildActions());
+      open(btn, buildActions(), typeof opts.heading === "function" ? opts.heading() : null);
     });
     return btn;
   }

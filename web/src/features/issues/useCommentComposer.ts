@@ -6,6 +6,7 @@ import {
   deleteCommentUpload,
   detailMessage,
   isInlineImage,
+  MAX_UPLOAD_BYTES,
   MAX_UPLOADS,
   refusalMessage,
   uploadCommentFile,
@@ -49,6 +50,7 @@ interface ComposerOptions {
   onChanged: () => unknown
   toast: (message: string, kind?: ToastKind) => void
   repliesClosed?: boolean
+  maxUploadBytes?: number
 }
 
 function makePreviewUrl(file: File): string | null {
@@ -75,6 +77,7 @@ export function useCommentComposer({
   onChanged,
   toast,
   repliesClosed = false,
+  maxUploadBytes = MAX_UPLOAD_BYTES,
 }: ComposerOptions): CommentComposer {
   const [draft, setDraft] = useState('')
   const [posting, setPosting] = useState(false)
@@ -185,7 +188,7 @@ export function useCommentComposer({
       const added: PendingFile[] = []
       for (const file of files) {
         const draftCount = draftsOf(issueId).length + added.length
-        const verdict = validatePick(file, draftCount)
+        const verdict = validatePick(file, draftCount, maxUploadBytes)
         if (!verdict.ok) {
           refusal = refusal ?? verdict.reason
           if (draftCount >= MAX_UPLOADS) break
@@ -206,7 +209,7 @@ export function useCommentComposer({
       if (added.length) commit([...entriesRef.current, ...added])
       if (refusal) toast(refusal, 'warning')
     },
-    [issueId, commit, toast],
+    [issueId, commit, toast, maxUploadBytes],
   )
 
   const onRemove = useCallback(

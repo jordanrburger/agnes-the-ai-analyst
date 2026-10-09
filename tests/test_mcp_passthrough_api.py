@@ -261,7 +261,9 @@ def test_invoke_502_when_upstream_call_blows_up(seeded_app):
             json={"arguments": {}},
         )
     assert r.status_code == 502
-    assert "upstream gone" in r.json()["detail"]
+    detail = r.json()["detail"]
+    assert detail.startswith('Connection to MCP source "test-upstream" failed: the call could not be made (Other).')
+    assert "upstream gone" not in detail
 
 
 def test_invoke_502_unwraps_exception_groups(seeded_app):
@@ -272,7 +274,9 @@ def test_invoke_502_unwraps_exception_groups(seeded_app):
     detail must surface the leaf, not the wrapper — chat agents read it."""
     _seed_two_tools_two_groups()
     client = seeded_app["client"]
-    leaf = RuntimeError("failed to list releases: 403 token lifetime policy — see https://example.com/fix")
+    from mcp.shared.exceptions import MCPError
+
+    leaf = MCPError(-32000, "failed to list releases: 403 token lifetime policy — see https://example.com/fix")
     grouped = ExceptionGroup(
         "unhandled errors in a TaskGroup",
         [ExceptionGroup("unhandled errors in a TaskGroup", [leaf])],
@@ -285,7 +289,10 @@ def test_invoke_502_unwraps_exception_groups(seeded_app):
         )
     assert r.status_code == 502
     detail = r.json()["detail"]
-    assert "403 token lifetime policy" in detail
+    assert (
+        "the source answered with an error (MCP error -32000: failed to list releases: 403 token lifetime policy"
+        in (detail)
+    )
     assert "TaskGroup" not in detail
 
 
@@ -656,14 +663,10 @@ def _list_names(caller_id, seed_analyst="analyst1"):
 
     from mcp.server.mcpserver import MCPServer
 
-    from app.api.mcp.tools_generator import (
-        install_grant_filtered_list_tools,
-        register_passthrough_tools,
-    )
+    from app.api.mcp.tools_generator import install_passthrough
 
     mcp = MCPServer("Test", instructions="t")
-    register_passthrough_tools(mcp)
-    filtered = install_grant_filtered_list_tools(mcp, caller_id_fn=lambda: caller_id)
+    filtered = install_passthrough(mcp, caller_id_fn=lambda: caller_id)
     tools = asyncio.run(filtered())
     return {t.name for t in tools}
 
@@ -727,19 +730,14 @@ def test_list_tools_fails_closed_when_grant_resolution_raises(seeded_app):
 
     from mcp.server.mcpserver import MCPServer
 
-    from app.api.mcp.tools_generator import (
-        install_grant_filtered_list_tools,
-        register_passthrough_tools,
-    )
+    from app.api.mcp.tools_generator import install_passthrough
 
     _seed_two_tools_two_groups()
     mcp = MCPServer("Test", instructions="t")
-    registered = register_passthrough_tools(mcp)
-    assert {"lookup", "private"} <= set(registered)  # universe is non-empty
-    # Even an admin caller: the grant lookup itself raises.
-    filtered = install_grant_filtered_list_tools(mcp, caller_id_fn=lambda: "admin1", passthrough_names=registered)
+    filtered = install_passthrough(mcp, caller_id_fn=lambda: "admin1")
+    assert {"lookup", "private"} <= {t.name for t in asyncio.run(filtered())}
     with patch(
-        "app.api.mcp.tools_generator._allowed_passthrough_names",
+        "app.api.mcp.tools_generator._visible_catalog_rows",
         side_effect=RuntimeError("DB unavailable"),
     ):
         names = {t.name for t in asyncio.run(filtered())}
@@ -914,14 +912,10 @@ def _list_tools(caller_id):
 
     from mcp.server.mcpserver import MCPServer
 
-    from app.api.mcp.tools_generator import (
-        install_grant_filtered_list_tools,
-        register_passthrough_tools,
-    )
+    from app.api.mcp.tools_generator import install_passthrough
 
     mcp = MCPServer("Test", instructions="t")
-    register_passthrough_tools(mcp)
-    filtered = install_grant_filtered_list_tools(mcp, caller_id_fn=lambda: caller_id)
+    filtered = install_passthrough(mcp, caller_id_fn=lambda: caller_id)
     return {t.name: t for t in asyncio.run(filtered())}
 
 
@@ -962,7 +956,7 @@ def _facts_listing(monkeypatch, flag: str) -> set[str]:
 
     from mcp.server.mcpserver import MCPServer
 
-    from app.api.mcp.tools_generator import install_grant_filtered_list_tools
+    from app.api.mcp.tools_generator import install_passthrough
 
     monkeypatch.setenv("AGNES_GRAPH_ENABLED", flag)
     mcp = MCPServer("Test", instructions="t")
@@ -975,7 +969,7 @@ def _facts_listing(monkeypatch, flag: str) -> set[str]:
     def catalog() -> dict:
         return {}
 
-    filtered = install_grant_filtered_list_tools(mcp, caller_id_fn=lambda: "admin1", passthrough_names=[])
+    filtered = install_passthrough(mcp, caller_id_fn=lambda: "admin1")
     return {t.name for t in asyncio.run(filtered())}
 
 
@@ -1034,7 +1028,7 @@ def _switch_listing(monkeypatch, tool_names, **env) -> set[str]:
 
     from mcp.server.mcpserver import MCPServer
 
-    from app.api.mcp.tools_generator import install_grant_filtered_list_tools
+    from app.api.mcp.tools_generator import install_passthrough
 
     for key, value in env.items():
         monkeypatch.setenv(key, value)
@@ -1050,7 +1044,7 @@ def _switch_listing(monkeypatch, tool_names, **env) -> set[str]:
     def catalog() -> dict:
         return {}
 
-    filtered = install_grant_filtered_list_tools(mcp, caller_id_fn=lambda: "admin1", passthrough_names=[])
+    filtered = install_passthrough(mcp, caller_id_fn=lambda: "admin1")
     return {t.name for t in asyncio.run(filtered())}
 
 
@@ -1192,7 +1186,7 @@ def _admin_listing(caller_id) -> set[str]:
 
     from mcp.server.mcpserver import MCPServer
 
-    from app.api.mcp.tools_generator import install_grant_filtered_list_tools
+    from app.api.mcp.tools_generator import install_passthrough
 
     mcp = MCPServer("Test", instructions="t")
 
@@ -1208,7 +1202,7 @@ def _admin_listing(caller_id) -> set[str]:
     def catalog() -> dict:
         return {}
 
-    filtered = install_grant_filtered_list_tools(mcp, caller_id_fn=lambda: caller_id, passthrough_names=[])
+    filtered = install_passthrough(mcp, caller_id_fn=lambda: caller_id)
     return {t.name for t in asyncio.run(filtered())}
 
 
@@ -1249,20 +1243,20 @@ def test_list_tools_hides_admin_tools_from_an_admin_who_paused_elevation(seeded_
         assert _admin_listing("admin1") == {"catalog"}
 
 
-def test_admin_tool_family_is_exactly_the_admin_prefixed_foundation_tools():
+def test_admin_tool_family_includes_prefix_and_admin_gated_tools():
     """The hide-set is derived from ``FOUNDATION_TOOL_NAMES``, not from the
     live listing — which is what keeps a passthrough tool an admin happens to
     expose as ``admin_something`` out of it."""
-    from app.api.mcp.foundation_tools import ADMIN_TOOL_NAMES, FOUNDATION_TOOL_NAMES
+    from app.api.mcp.foundation_tools import ADMIN_GATED_TOOL_NAMES, ADMIN_TOOL_NAMES, FOUNDATION_TOOL_NAMES
 
-    assert ADMIN_TOOL_NAMES == {n for n in FOUNDATION_TOOL_NAMES if n.startswith("admin_")}
-    assert ADMIN_TOOL_NAMES  # a prefix rule over an empty set would pass silently
+    assert ADMIN_TOOL_NAMES == {n for n in FOUNDATION_TOOL_NAMES if n.startswith("admin_")} | set(
+        ADMIN_GATED_TOOL_NAMES
+    )
 
 
-def test_every_admin_prefixed_tool_documents_its_admin_gate():
-    """The prefix is only worth filtering on while it keeps meaning
-    "admin-gated". A tool named ``admin_*`` that any caller may run would be
-    hidden from the callers it is for."""
+def test_every_admin_tool_documents_its_admin_gate():
+    """The hide-set only contains tools that callers without admin access
+    cannot use."""
     pytest.importorskip("mcp", reason="mcp package not installed")
     import asyncio
 
@@ -1328,3 +1322,25 @@ def test_get_source_404_for_source_the_caller_has_no_visible_tool_on(seeded_app)
     )
     assert r.status_code == 404
     assert r.json()["detail"] == "connection_not_found"
+
+
+def test_list_omits_tool_with_malformed_input_schema_and_keeps_others(seeded_app):
+    _seed_two_tools_two_groups()
+    conn = get_system_db()
+    ToolRegistryRepository(conn).upsert(
+        tool_id="test-upstream.broken",
+        source_id="src_test",
+        original_name="broken",
+        exposed_name="broken",
+        mode=PASSTHROUGH,
+        input_schema={"type": "object", "properties": {}, "required": 7},
+    )
+    conn.close()
+    r = seeded_app["client"].get(
+        "/api/mcp/passthrough/tools",
+        headers={"Authorization": f"Bearer {seeded_app['admin_token']}"},
+    )
+    assert r.status_code == 200, r.text
+    ids = {t["tool_id"] for t in r.json()}
+    assert "test-upstream.broken" not in ids
+    assert {"test-upstream.lookup", "test-upstream.private"} <= ids

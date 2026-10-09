@@ -357,6 +357,47 @@ def test_list_rows_carry_the_shared_sharing_badge(web_client, owner_headers, fak
     assert "js/components/share_dialog.js" in text
 
 
+def _stub_covers(monkeypatch):
+    import sys
+    import types
+
+    def cover_fields(row):
+        return {"cover_source": "author", "cover_url": f"/api/artifacts/{row['id']}/cover?h=abc"}
+
+    monkeypatch.setitem(sys.modules, "src.artifacts.covers", types.SimpleNamespace(cover_fields=cover_fields))
+
+
+def test_list_page_offers_a_list_tiles_toggle(web_client, owner_headers, fake_service, monkeypatch):
+    _stub_covers(monkeypatch)
+    _make_pub(fake_service, "Toggle doc")
+    text = web_client.get("/artifacts", headers=owner_headers).text
+    assert 'aria-label="Layout"' in text
+    assert 'data-art-layout-btn="list"' in text and 'data-art-layout-btn="tiles"' in text
+    assert 'aria-pressed="true"' in text
+    assert "agnes.artifacts.layout" in text
+
+
+def test_list_page_renders_a_cover_tile_per_row(web_client, owner_headers, fake_service, monkeypatch):
+    _stub_covers(monkeypatch)
+    pub = _make_pub(fake_service, "Tile doc")
+    text = web_client.get("/artifacts", headers=owner_headers).text
+    assert 'class="art-tiles"' in text
+    assert f'src="/api/artifacts/{pub["id"]}/cover?h=abc"' in text
+    assert 'alt="Tile doc"' in text
+    assert 'loading="lazy"' in text
+    assert 'decoding="async"' in text
+    assert 'width="1200" height="630"' in text
+    assert (
+        f'srcset="/api/artifacts/{pub["id"]}/cover?h=abc&amp;w=480 480w, /api/artifacts/{pub["id"]}/cover?h=abc 1200w"'
+        in text
+    )
+    assert 'sizes="(max-width: 640px) 100vw, 33vw"' in text
+    assert f'data-tile-artifact-id="{pub["id"]}"' in text
+    assert 'class="art-tile__title"' in text
+    assert 'data-cover-source="author"' in text
+    assert 'class="data-table-wrap art-rows-wrap"' in text
+
+
 def test_new_artifact_dialog_uses_design_system_components(web_client, owner_headers):
     """The three things the PO named: a raw file input, an unstyled mode
     toggle, and native selects."""
@@ -1039,11 +1080,18 @@ def test_comments_panel_for_a_reader_offers_the_write_box(web_client, viewer_hea
     assert "Only Editors publish new versions" in text
 
 
-def test_comments_write_box_absent_on_a_final_artifact(web_client, owner_headers, fake_service):
+def test_comments_write_box_present_on_a_final_artifact(web_client, owner_headers, fake_service):
     pub = _make_pub(fake_service, "Frozen")
     fake_service.repo.update_settings(pub["id"], status="final")
     text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
     assert 'id="pd-comments-list"' in text
+    assert 'id="pd-comments-send"' in text
+
+
+def test_comments_write_box_absent_on_a_trashed_artifact(web_client, owner_headers, fake_service):
+    pub = _make_pub(fake_service, "Binned")
+    fake_service.repo.update_settings(pub["id"], status="trashed")
+    text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
     assert 'id="pd-comments-send"' not in text
 
 
@@ -2097,6 +2145,7 @@ async function type(v) { input.value = v; input.fire("input"); timers.splice(0).
   console.log(JSON.stringify({
     searches,
     added: peopleTbody.children.filter((c) => c.dataset.peopleUser).map((c) => c.dataset.peopleEmail),
+    options: ids["pd-people-add-options"].children.map((c) => c.value),
     peopleErr: peopleErr.hidden ? null : peopleErr.textContent,
     accessErrShown: !accessErr.hidden,
   }));
@@ -2134,6 +2183,27 @@ def test_people_picker_reports_a_miss_under_the_person_field():
     assert result["added"] == []
     assert result["peopleErr"].startswith("No person matches")
     assert result["accessErrShown"] is False
+
+
+def test_people_picker_does_not_suggest_someone_already_on_the_list():
+    result = _run_people_picker(["zde", "pick", "click", "zde"])
+    assert result["added"] == ["zdenek@example.com"]
+    assert result["options"] == []
+
+
+def test_people_picker_drops_a_person_from_the_suggestions_once_added():
+    result = _run_people_picker(["zde", "pick", "click"])
+    assert result["added"] == ["zdenek@example.com"]
+    assert result["options"] == []
+
+
+def test_people_picker_says_an_already_listed_person_already_has_access():
+    result = _run_people_picker(["zde", "pick", "click", "Admin <zdenek@example.com>", "click"])
+    assert result["added"] == ["zdenek@example.com"]
+    assert result["peopleErr"] == "zdenek@example.com already has access to this artifact."
+
+    result = _run_people_picker(["zde", "pick", "click", "ZDENEK@example.com", "click"])
+    assert result["peopleErr"] == "zdenek@example.com already has access to this artifact."
 
 
 def test_reach_card_change_links_scroll_to_people_and_access(web_client, owner_headers, fake_service):

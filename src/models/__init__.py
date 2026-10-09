@@ -10,6 +10,7 @@ from ``src.db_pg`` and adds it to the ``__all__`` re-export below.
 from __future__ import annotations
 
 from src.models.access_policy_revisions import AccessPolicyRevision
+from src.models.admin_queue_notification_state import AdminQueueNotificationState
 from src.models.agent_credentials import AgentCredential
 from src.models.agent_execution_profiles import AgentExecutionProfile
 from src.models.agent_job_protocol import AgentJobBinding, AgentJobDelivery, AgentTurnOutcome
@@ -117,8 +118,11 @@ from src.models.mcp import (
     ToolGrant,
     ToolRegistry,
 )
+from src.models.improvement_proposals import ImprovementProposal, ImprovementProposalEvidence
 from src.models.mcp_source_member_access import MCPSourceMemberAccess
+from src.models.mcp_source_status import MCPSourceStatus
 from src.models.memory_detection_runs import MemoryDetectionRun
+from src.models.memory_items import MemoryItem, MemoryItemDomain, MemoryItemRevision
 from src.models.memory_signals import MemorySignal, MemorySignalCapture
 from src.models.misc import (
     NewsTemplate,
@@ -180,6 +184,18 @@ from src.models.telemetry import (
     UserObservabilityView,
 )
 from src.models.user_journey import UserJourneyState
+from src.models.user_preferences import UserPreference
+from src.models.voice import (
+    AgentInstructionArtifact,
+    AgentVoiceExtension,
+    AgentVoiceSettings,
+    PhoneEnrolmentChallenge,
+    UserPhoneNumber,
+    UserPhonePin,
+    VoiceCall,
+    VoiceCallTranscriptChunk,
+    VoiceDtmfFailure,
+)
 from src.models.vault import SystemSecret
 from src.models.wallet import (
     Merchant,
@@ -295,6 +311,8 @@ __all__ = [
     "SourceUserCredential",
     "GroupSyncState",
     "IdempotencyKey",
+    "ImprovementProposal",
+    "ImprovementProposalEvidence",
     "IngestRun",
     "InstanceTemplate",
     "IssueComment",
@@ -315,6 +333,7 @@ __all__ = [
     "MCPSecret",
     "MCPSource",
     "MCPSourceMemberAccess",
+    "MCPSourceStatus",
     "MCPSourceOAuthClient",
     "MCPUserOAuthToken",
     "MCPUserSecret",
@@ -323,11 +342,15 @@ __all__ = [
     "MemoryDetectionRun",
     "MemoryDomain",
     "MemoryDomainSuggestion",
+    "MemoryItem",
+    "MemoryItemDomain",
+    "MemoryItemRevision",
     "MemorySignal",
     "MemorySignalCapture",
     "MetricDefinition",
     "NewsTemplate",
     "Notification",
+    "AdminQueueNotificationState",
     "OAuthAccessToken",
     "OAuthAuthCode",
     "OAuthClient",
@@ -395,4 +418,14 @@ __all__ = [
     "VerificationEvidence",
     "ViewOwnership",
     "WebJourneySample",
+    "AgentInstructionArtifact",
+    "AgentVoiceSettings",
+    "PhoneEnrolmentChallenge",
+    "UserPhoneNumber",
+    "UserPreference",
+    "VoiceCall",
+    "VoiceCallTranscriptChunk",
+    "AgentVoiceExtension",
+    "UserPhonePin",
+    "VoiceDtmfFailure",
 ]

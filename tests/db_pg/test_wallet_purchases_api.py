@@ -184,6 +184,29 @@ def test_quote_returns_terms_without_paying_or_purchase_audit(env):
     assert params["amount_usd"] == "0.25" and params["merchant"] == MERCHANT_ORIGIN
 
 
+@pytest.mark.parametrize("cap", [{"max_amount_usd": "0"}, {"max_amount_usd": ""}, {}])
+def test_quote_needs_no_positive_maximum(env, cap):
+    session_id = _session()
+    _mandate("ag_buyer", session_id)
+    body = {k: v for k, v in _body(quote_only=True).items() if k != "max_amount_usd"}
+    body.update(cap)
+    r = env["client"].post("/api/v1/wallet/purchases", headers=_chat_headers(session_id), json=body)
+    assert r.status_code == 200, r.text
+    assert r.json()["quoted"] is True and r.json()["amount_usd"] == "0.25"
+
+
+@pytest.mark.parametrize("cap", [{"max_amount_usd": "0"}, {}])
+def test_paid_call_without_a_positive_maximum_is_invalid(env, cap):
+    session_id = _session()
+    _mandate("ag_buyer", session_id)
+    body = {k: v for k, v in _body().items() if k != "max_amount_usd"}
+    body.update(cap)
+    r = env["client"].post("/api/v1/wallet/purchases", headers=_chat_headers(session_id), json=body)
+    assert r.status_code == 422
+    assert r.json()["error"] == "invalid_request"
+    assert env["merchant"].paid == []
+
+
 def test_agent_principal_spends_its_own_mandate(env):
     session_id = _session("ag_narrow")
     _mandate("ag_narrow", session_id)
@@ -211,6 +234,7 @@ def test_refusal_is_402_with_code(env):
     r = env["client"].post("/api/v1/wallet/purchases", headers=_chat_headers(session_id), json=_body())
     assert r.status_code == 402
     assert r.json()["error"] == "no_active_mandate"
+    assert "No budget for your runs. Create your own in Spending or ask the agent owner to share." in str(r.json())
     _mandate("ag_buyer", session_id)
     r = env["client"].post(
         "/api/v1/wallet/purchases", headers=_chat_headers(session_id), json=_body(max_amount_usd="0.1")
@@ -299,6 +323,24 @@ def test_chain_unavailable_is_503_without_detail(env):
     assert r.json() == {"error": "chain_unavailable"}
 
 
+def test_same_key_after_chain_unavailable_is_402_purchase_released_naming_it(env):
+    session_id = _session()
+    _mandate("ag_buyer", session_id)
+    env["chain"].unavailable = True
+    body = _body()
+    first = env["client"].post("/api/v1/wallet/purchases", headers=_chat_headers(session_id), json=body)
+    assert first.status_code == 503
+    assert first.json() == {"error": "chain_unavailable"}
+    env["chain"].unavailable = False
+    again = env["client"].post("/api/v1/wallet/purchases", headers=_chat_headers(session_id), json=body)
+    assert again.status_code == 402
+    assert again.json() == {
+        "error": "purchase_released",
+        "detail": "this purchase was released before payment (chain_unavailable); retry with a new idempotency key",
+    }
+    assert env["merchant"].paid == []
+
+
 def test_undelivered_purchase_is_signed_but_not_delivered(env):
     session_id = _session()
     _mandate("ag_buyer", session_id)
@@ -344,7 +386,7 @@ def test_headless_run_can_purchase(env, monkeypatch, tmp_path):
         async def attach(self, chat_id, sink, is_primary=True):
             self.sink = sink
 
-        async def send_user_message(self, chat_id, prompt, sender_email=None):
+        async def send_user_message(self, chat_id, prompt, sender_email=None, turn_id=None):
             gate = runner.ApprovalGate(self.frames.append, hook)
             for name in PAID_TOOLS:
                 assert await gate.check({"tool_name": name, "tool_input": {}}, "t1", {}) == {}
@@ -404,6 +446,22 @@ def test_status_route_reports_mandate(env):
     r = env["client"].get("/api/v1/wallet/status", headers=_chat_headers(session_id))
     assert r.status_code == 200, r.text
     assert r.json()["remaining_usd"] == "2" and r.json()["task"] == "buy one dataset"
+    assert r.json()["authorization_ceiling_seconds"] == 900
+    assert r.json()["authorization_ceiling_error"] is None
+
+
+def test_status_reports_the_payment_window_without_a_mandate(env, monkeypatch):
+    from src.wallet import settings as wallet_settings
+
+    session_id = _session()
+    r = env["client"].get("/api/v1/wallet/status", headers=_chat_headers(session_id))
+    assert r.status_code == 200, r.text
+    assert r.json()["mandate_id"] is None
+    assert r.json()["authorization_ceiling_seconds"] == 900
+    monkeypatch.setattr(wallet_settings, "get_value", lambda *keys, default=None: "abc")
+    broken = env["client"].get("/api/v1/wallet/status", headers=_chat_headers(session_id)).json()
+    assert broken["authorization_ceiling_seconds"] is None
+    assert "wallet.authorization_validity_seconds" in broken["authorization_ceiling_error"]
 
 
 def _params(row: dict) -> dict:

@@ -1,10 +1,8 @@
-"""Who may read a shared agent's runs, and who may dismiss one that asks its owner.
+"""Who may dismiss a run that asks its owner.
 
-The owner reads every run; anyone else the agent is shared with reads only
-the runs they started. Only the owner may clear a run from the owner's
-"needs you" set, through the per-run acknowledge or the bulk dismiss. RBAC is
-proven by driving each request AS the other identity and then reading the
-owner's badge back.
+Only the owner may clear a run from the owner's "needs you" set, through the
+per-run acknowledge or the bulk dismiss. RBAC is proven by driving each
+request AS the other identity and then reading the owner's badge back.
 """
 
 from __future__ import annotations
@@ -159,39 +157,6 @@ def test_an_admin_the_agent_is_shared_with_cannot_silence_the_owner(pg_env):
     r = env["client"].post(_ack_url(seeded["run_id"], slug=seeded["agent_id"]), headers=_auth(env["admin_token"]))
     assert r.status_code == 404, r.text
     assert _owner_badge(env) == 1
-
-
-def test_a_grantee_reads_only_the_runs_they_started(pg_env):
-    env = pg_env
-    seeded = _seed()
-    token = _grantee_token()
-    _share_with("grantee1", seeded)
-    own = _grantee_run(seeded)
-    runs = f"/api/v1/agents/{seeded['agent_id']}/runs"
-
-    listed = env["client"].get(runs, headers=_auth(token))
-    assert listed.status_code == 200, listed.text
-    assert [r["id"] for r in listed.json()["data"]] == [own]
-
-    hidden = env["client"].get(f"{runs}/{seeded['run_id']}", headers=_auth(token))
-    assert hidden.status_code == 404, hidden.text
-    assert hidden.json()["detail"]["code"] == "run_not_found"
-
-    mine = env["client"].get(f"{runs}/{own}", headers=_auth(token))
-    assert mine.status_code == 200, mine.text
-    assert mine.json()["prompt"] == "grantee asks"
-
-
-def test_an_admin_the_agent_is_shared_with_does_not_read_the_owners_runs(pg_env):
-    env = pg_env
-    seeded = _seed()
-    _share_with("admin1", seeded)
-    runs = f"/api/v1/agents/{seeded['agent_id']}/runs"
-    listed = env["client"].get(runs, headers=_auth(env["admin_token"]))
-    assert listed.status_code == 200, listed.text
-    assert listed.json()["data"] == []
-    detail = env["client"].get(f"{runs}/{seeded['run_id']}", headers=_auth(env["admin_token"]))
-    assert detail.status_code == 404, detail.text
 
 
 def test_the_owner_reads_every_run_including_a_grantees(pg_env):

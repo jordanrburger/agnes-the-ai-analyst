@@ -81,6 +81,17 @@ def _agent(agent_id: str) -> dict[str, Any] | None:
     return agents_repo().get_by_id(agent_id)
 
 
+_OUTCOME_MESSAGES = {
+    "active": (
+        "Saved. The note is active and applies from the user's next conversation; "
+        "no approval is needed and the user can remove it from their notes page."
+    ),
+    "pending": (
+        "Proposed. The user sees it under your answer and decides; nothing is saved until they approve it."
+    ),
+}
+
+
 def _write(**kwargs: Any) -> dict[str, Any]:
     from app.api.agent_memory import current_memory_config, write_memory
 
@@ -174,7 +185,7 @@ def remember_from_chat(
         )
     except MemoryWriteRefused as exc:
         return {"ok": False, "code": exc.code}
-    return {"ok": True, **written, "agent_id": agent["id"]}
+    return {"ok": True, **written, "agent_id": agent["id"], "message": _OUTCOME_MESSAGES[written["status"]]}
 
 
 def _default_agent_of(user_id: str) -> dict[str, Any] | None:

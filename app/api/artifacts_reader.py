@@ -71,16 +71,17 @@ from app.artifacts.headers import (
 )
 from app.artifacts.host_middleware import INTERNAL_PREFIX
 from app.artifacts.reader_auth import (
-    AccessRequestable,
     HANDOFF_NONCE_COOKIE,
     HANDOFF_NONCE_TTL_SECONDS,
     HANDOFF_RETURN_COOKIE,
     VIEWER_COOKIE,
+    AccessRequestable,
     DataContext,
     HandoffRequired,
     HandoffUnavailable,
     OriginRefused,
     PasswordChallenge,
+    ReaderChallenge,
     ReaderContext,
     cookie_name,
     csrf_ok,
@@ -99,9 +100,8 @@ from app.artifacts.reader_auth import (
     view_as_read_only_error,
     view_as_refresh_refused,
 )
-from src.artifacts import usage_telemetry
+from src.artifacts import covers, usage_telemetry
 from src.artifacts.errors import ArtifactError, NotFound, StoreUnavailable
-from src.artifacts.store_probe import classify_error, is_store_failure
 from src.artifacts.secrets import (
     DEFAULT_COOKIE_TTL_SECONDS,
     handoff_key,
@@ -111,6 +111,7 @@ from src.artifacts.secrets import (
     password_active,
     verify_secret,
 )
+from src.artifacts.store_probe import classify_error, is_store_failure
 from src.audit_helpers import log_safe
 
 log = logging.getLogger(__name__)
@@ -779,6 +780,60 @@ def _ai_snippet(ctx: ReaderContext, number: int | None) -> bytes:
     return (pages.ai_head_snippet(str(ctx.artifact["share_id"]), number) + pages.favicon_link()).encode("utf-8")
 
 
+def _anonymous_may_read(artifact: dict) -> bool:
+    from app.instance_config import artifacts_config
+
+    return (
+        artifact.get("visibility") == "public"
+        and artifacts_config().get("external_access") != "deny"
+        and not password_active(artifact)
+        and artifact.get("status") != "trashed"
+        and artifact.get("head_version") is not None
+    )
+
+
+def _preview_snippet(ctx: ReaderContext) -> bytes:
+    from app.instance_config import get_instance_name
+
+    artifact = ctx.artifact
+    origin = _host_origin()
+    if not origin or not _anonymous_may_read(artifact):
+        return b""
+    row = _service().cover_row(artifact)
+    ext = covers.cover_extension(row)
+    base = f"{origin}/p/{artifact['share_id']}"
+    image = f"{base}/cover.{ext}?h={covers.cover_hash(row)}"
+    summary = " ".join(str(row.get("head_summary") or "").split())[: covers.CARD_SUMMARY_CHARS]
+    tags = [
+        ("og:title", str(artifact.get("title") or "")),
+        ("og:description", summary),
+        ("og:url", base),
+        ("og:image", image),
+        ("og:image:width", str(covers.COVER_WIDTH)),
+        ("og:image:height", str(covers.COVER_HEIGHT)),
+        ("og:image:type", covers.content_type_for_key(f"x.{ext}")),
+        ("og:type", "article"),
+        ("og:site_name", get_instance_name()),
+        ("twitter:card", "summary_large_image"),
+        ("twitter:image", image),
+    ]
+    lines = []
+    for name, value in tags:
+        if not value:
+            continue
+        attribute = "name" if name.startswith("twitter:") else "property"
+        lines.append(
+            "<meta "
+            + attribute
+            + '="'
+            + html_mod.escape(name, quote=True)
+            + '" content="'
+            + html_mod.escape(value, quote=True)
+            + '">\n'
+        )
+    return "".join(lines).encode("utf-8")
+
+
 def _document_response(
     iterator: Iterator[bytes],
     *,
@@ -1050,7 +1105,7 @@ If you were handed this link to review it:
      version that incorporated it) or dismissed.
 
 Commenting needs a signed-in reader (`Authorization: Bearer <personal
-access token>`), and is refused once the artifact is "final".
+access token>`), and is refused once commenting is closed or the artifact is in the trash.
 
 The owner's assistant is notified by a `comment` webhook, lists the open
 comments (GET /api/artifacts/<id>/comments?status=open on the main origin),
@@ -1069,7 +1124,7 @@ Before publishing a version (Editors): read /meta and /versions, send the
 `base_version` you worked from, always send `markdown_source` alongside HTML,
 always send a one-to-two sentence `summary` and a few `keywords` (they are
 what the artifacts list shows and searches), and stop if the artifact's
-status is "final".
+status is "final" (its versions are frozen).
 """
     response = PlainTextResponse(body)
     apply_chrome_headers(response)
@@ -1244,7 +1299,7 @@ def context(request: Request) -> Response:
             "who_may_comment": (
                 "Commenters and Editors always; everyone who can open the artifact while its "
                 "'anyone who can open it may comment' setting (comments_open) is on; never an "
-                "anonymous caller; refused once the artifact is final or trashed"
+                "anonymous caller; refused once the artifact is trashed"
             ),
             "visibility": (
                 "everyone who can open the artifact sees every thread while comments_visible is on; "
@@ -1324,7 +1379,7 @@ def context(request: Request) -> Response:
                     "publishing a version -- they are what the artifacts list shows and searches"
                 ),
                 "Editors: always send the `base_version` you worked from",
-                "stop once the artifact's status is 'final'",
+                "stop once the author closes commenting or says the review is over",
             ],
         },
     }
@@ -2091,8 +2146,25 @@ def head_document(request: Request, ctx: ReaderContext = _READ) -> Response:
         stream,
         request=request,
         tail=_tail(ctx, request, pub["head_version"], head=True),
-        head=_ai_snippet(ctx, pub["head_version"]),
+        head=_preview_snippet(ctx) + _ai_snippet(ctx, pub["head_version"]),
     )
+
+
+@router.get("/p/{share_id}/cover.{ext}", dependencies=[Depends(_require_host_scope)])
+def cover(request: Request, share_id: str, ext: str) -> Response:
+    """The cover image of a readable artifact, with its real content type.
+    Whoever may not read the document gets a plain 404, never a challenge."""
+    if ext not in ("jpg", "png"):
+        raise NotFound("no such cover")
+    try:
+        ctx = resolve_reader_context(request, share_id, need="read")
+    except ReaderChallenge as denied:
+        raise NotFound("no such cover") from denied
+    data, content_type = _service().cover_bytes(ctx.artifact)
+    response = Response(content=data, media_type=content_type)
+    apply_chrome_headers(response)
+    response.headers["cache-control"] = "no-store"
+    return response
 
 
 @router.get("/p/{share_id}/raw", dependencies=[Depends(_require_host_scope)])
@@ -2752,22 +2824,13 @@ async def create_form_response(request: Request, ctx: ReaderContext = _READ) -> 
 
 
 def _may_comment_now(ctx: ReaderContext) -> bool:
-    """Whether this reader may write a comment right now.
-
-    The service's own rule (``list_comments``' ``may_comment``: a signed-in
-    reader, :func:`app.artifacts.access.may_comment`, and an artifact that is
-    not Final or in the trash) plus the reader host's one addition: a view-as
-    reader session is read-only, so its comments would be refused anyway.
-    The review page's first paint and the ``/comments`` answer ``review.js``
-    reads both come from here, so they cannot disagree.
-    """
     from app.artifacts.access import may_comment
 
     return (
         ctx.actor is not None
         and not ctx.read_only
         and may_comment(ctx.level, ctx.artifact)
-        and ctx.artifact.get("status") not in ("final", "trashed")
+        and ctx.artifact.get("status") != "trashed"
     )
 
 
@@ -2921,7 +2984,7 @@ async def reply(thread_id: str, request: Request, ctx: ReaderContext = _READ) ->
 async def comment_status(thread_id: str, request: Request, ctx: ReaderContext = _READ) -> Response:
     """``{"status": "addressed"|"dismissed"|"open", "addressed_in_version"?,
     "note"?}``. NOT gated by ``_require_comment_gate``: deciding on a comment
-    stays available when commenting is closed or the artifact is ``final``
+    stays available when commenting is closed or the artifact is trashed
     — the service's rule (Editors; an author withdrawing their own open
     comment) is the authority here."""
     body = await _json_body(request)
