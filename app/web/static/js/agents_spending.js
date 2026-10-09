@@ -187,13 +187,13 @@
           return p.payer && p.spent_by && p.payer.id !== p.spent_by.id;
         }));
         if (found.length < 10 && res && res.next_cursor && !res.last_page && pages < 10) return next(res.next_cursor);
-        S.purchases = { rows: found.slice(0, 10) };
+        S.purchases = { rows: found.slice(0, 10), incomplete: found.length < 10 && !!(res && res.next_cursor && !res.last_page) };
         refresh();
       });
     }
     return next(null).catch(function () {
       if (g !== gen || !S) return;
-      S.purchases = { rows: found.slice(0, 10) };
+      S.purchases = { rows: found.slice(0, 10), incomplete: true };
       refresh();
     });
   }
@@ -262,7 +262,8 @@
     var pu = S.purchases;
     if (!pu) return '<p class="ag-row-desc">Loading your purchases…</p>';
     return '<div class="ag-row-name">Your purchases from this budget</div>' +
-      (pu.rows.length ? pu.rows.map(purchaseRowHtml).join('') : '<div class="ag-row-desc">Nothing bought yet.</div>');
+      (pu.rows.length ? pu.rows.map(purchaseRowHtml).join('') : (pu.incomplete ? '' : '<div class="ag-row-desc">Nothing bought yet.</div>')) +
+      (pu.incomplete ? '<div class="ag-row-desc ag-row-desc--warn" data-sp-incomplete>Some of your purchases could not be loaded. Reload to try again.</div>' : '');
   }
 
   function noBudgetHtml() {
