@@ -319,6 +319,8 @@ class Parser:
             entries = [value for _, value in tokens[1:]]
             if not entries:
                 raise DslError(f"{location}: '{keyword}' needs at least one element")
+            if keyword == "exclude" and "*" in entries:
+                raise DslError(f"{location}: 'exclude *' is not valid Structurizr; exclude identifiers or expressions")
             (view.includes if keyword == "include" else view.excludes).extend(entries)
         elif keyword == "autoLayout":
             view.direction = self.auto_layout(tokens, location)

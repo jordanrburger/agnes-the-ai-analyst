@@ -171,7 +171,7 @@ webhooks, conversation export, operator mirrors), `supportTracker`,
 | Caddy forwards chat WebSockets to the gateway | the routing rule sends `/api/chat/*`, `/api/notifications/ws` and `/api/slack/*` to the gateway |
 | `gateway -> sandbox` over stdio | the gateway posts stdin to apps-runner and reads frames from its stream endpoint; the kai provider talks HTTP + SSE to kai-agent |
 | `remote engines -> snowflake` | `src/remote_engines.py` registers BigQuery and Databricks; Snowflake runs through the DuckDB extension |
-| Worker is the only writer to the analytics plane and the extracts tree | api requests also rebuild (Jira webhook, data-app write-back, collections ingest) |
+| Worker is the only writer to the analytics plane and the extracts tree | api requests also rebuild (Jira webhook, data-app write-back, collections ingest, remote Keboola registration) |
 | Job leases in coordination | jobs table, `FOR UPDATE SKIP LOCKED`, `LISTEN agnes_jobs`; coordination only for specific per-job leases |
 | Google group sync nightly via Cloud Identity | Admin SDK Directory at sign-in and on a 15-minute staleness check |
 | Access gates write an audit row on refusal | `AuditFallbackMiddleware` records refusals on routes with a declared action |
