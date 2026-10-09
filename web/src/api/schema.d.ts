@@ -32540,6 +32540,11 @@ export interface components {
             /** Git Path */
             git_path: string;
         };
+        /** BindResult */
+        BindResult: {
+            /** Ok */
+            ok: boolean;
+        };
         /** Body_chat_upload_api_chat_uploads_post */
         Body_chat_upload_api_chat_uploads_post: {
             /** Chat Id */
@@ -89071,7 +89076,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["BindResult"];
                 };
             };
             /** @description Not authenticated */

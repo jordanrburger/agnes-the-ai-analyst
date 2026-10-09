@@ -36,6 +36,7 @@ import { Route as MarketplaceFormatGuideRouteImport } from './routes/marketplace
 import { Route as MeConnectionsRouteImport } from './routes/me/connections'
 import { Route as MeIssuesRouteImport } from './routes/me/issues'
 import { Route as MeMemoriesRouteImport } from './routes/me/memories'
+import { Route as SlackBindRouteImport } from './routes/slack/bind'
 import { Route as StoreExamplesRouteImport } from './routes/store/examples'
 import { Route as WalletIndexRouteImport } from './routes/wallet/index'
 import { Route as WalletAccessRouteImport } from './routes/wallet/access'
@@ -206,6 +207,11 @@ const MeIssuesRoute = MeIssuesRouteImport.update({
 const MeMemoriesRoute = MeMemoriesRouteImport.update({
   id: '/me/memories',
   path: '/me/memories',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const SlackBindRoute = SlackBindRouteImport.update({
+  id: '/slack/bind',
+  path: '/slack/bind',
   getParentRoute: () => rootRouteImport,
 } as any)
 const StoreExamplesRoute = StoreExamplesRouteImport.update({
@@ -418,6 +424,7 @@ export interface FileRoutesByFullPath {
   '/me/connections': typeof MeConnectionsRoute
   '/me/issues': typeof MeIssuesRoute
   '/me/memories': typeof MeMemoriesRoute
+  '/slack/bind': typeof SlackBindRoute
   '/store/examples': typeof StoreExamplesRoute
   '/wallet/access': typeof WalletAccessRoute
   '/wallet/notices': typeof WalletNoticesRoute
@@ -482,6 +489,7 @@ export interface FileRoutesByTo {
   '/me/connections': typeof MeConnectionsRoute
   '/me/issues': typeof MeIssuesRoute
   '/me/memories': typeof MeMemoriesRoute
+  '/slack/bind': typeof SlackBindRoute
   '/store/examples': typeof StoreExamplesRoute
   '/wallet/access': typeof WalletAccessRoute
   '/wallet/notices': typeof WalletNoticesRoute
@@ -547,6 +555,7 @@ export interface FileRoutesById {
   '/me/connections': typeof MeConnectionsRoute
   '/me/issues': typeof MeIssuesRoute
   '/me/memories': typeof MeMemoriesRoute
+  '/slack/bind': typeof SlackBindRoute
   '/store/examples': typeof StoreExamplesRoute
   '/wallet/access': typeof WalletAccessRoute
   '/wallet/notices': typeof WalletNoticesRoute
@@ -613,6 +622,7 @@ export interface FileRouteTypes {
     | '/me/connections'
     | '/me/issues'
     | '/me/memories'
+    | '/slack/bind'
     | '/store/examples'
     | '/wallet/access'
     | '/wallet/notices'
@@ -677,6 +687,7 @@ export interface FileRouteTypes {
     | '/me/connections'
     | '/me/issues'
     | '/me/memories'
+    | '/slack/bind'
     | '/store/examples'
     | '/wallet/access'
     | '/wallet/notices'
@@ -741,6 +752,7 @@ export interface FileRouteTypes {
     | '/me/connections'
     | '/me/issues'
     | '/me/memories'
+    | '/slack/bind'
     | '/store/examples'
     | '/wallet/access'
     | '/wallet/notices'
@@ -806,6 +818,7 @@ export interface RootRouteChildren {
   MeConnectionsRoute: typeof MeConnectionsRoute
   MeIssuesRoute: typeof MeIssuesRoute
   MeMemoriesRoute: typeof MeMemoriesRoute
+  SlackBindRoute: typeof SlackBindRoute
   StoreExamplesRoute: typeof StoreExamplesRoute
   WalletAccessRoute: typeof WalletAccessRoute
   WalletNoticesRoute: typeof WalletNoticesRoute
@@ -1034,6 +1047,13 @@ declare module '@tanstack/react-router' {
       path: '/me/memories'
       fullPath: '/me/memories'
       preLoaderRoute: typeof MeMemoriesRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/slack/bind': {
+      id: '/slack/bind'
+      path: '/slack/bind'
+      fullPath: '/slack/bind'
+      preLoaderRoute: typeof SlackBindRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/store/examples': {
@@ -1310,6 +1330,7 @@ const rootRouteChildren: RootRouteChildren = {
   MeConnectionsRoute: MeConnectionsRoute,
   MeIssuesRoute: MeIssuesRoute,
   MeMemoriesRoute: MeMemoriesRoute,
+  SlackBindRoute: SlackBindRoute,
   StoreExamplesRoute: StoreExamplesRoute,
   WalletAccessRoute: WalletAccessRoute,
   WalletNoticesRoute: WalletNoticesRoute,
