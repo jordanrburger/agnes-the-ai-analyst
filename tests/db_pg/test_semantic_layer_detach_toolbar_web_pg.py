@@ -1,18 +1,3 @@
-"""What the semantic-layer model page needs to draw its detach/re-attach
-toolbar, read from ``GET /api/semantic-models/{slug}/overview`` (issue #1707,
-findings A1/A2/A9).
-
-PG-only by necessity: ``sync_mode='detached'`` is an F3 (Postgres-only, A3
-ratchet) column — the DuckDB sibling has nothing to back it, so a row there
-always reads back as ``sync_mode='synced'``. Follows the ``state_backend``/``seeded_app_both`` +
-``if state_backend != "pg": pytest.skip(...)`` shape used by
-``tests/db_pg/test_semantic_health_mutes_pg.py`` and
-``tests/db_pg/test_semantic_models_detach_api_pg.py`` (the latter is also
-where ``semantic_model_repo().detach(...)`` — the way to put a model into
-the detached state without going through the confirm/CSRF-guarded HTTP
-endpoint — comes from).
-"""
-
 from __future__ import annotations
 
 from datetime import datetime, timezone

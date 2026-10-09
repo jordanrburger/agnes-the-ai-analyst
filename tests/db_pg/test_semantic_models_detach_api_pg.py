@@ -1,13 +1,3 @@
-"""``POST /api/admin/semantic-models/{id}/detach`` and ``.../reattach``
-(F3) — Postgres-backend behavior.
-
-Both routes are PG-only (A3 ratchet); the DuckDB clean-501 behavior is
-covered by ``tests/test_semantic_models_detach_api.py``. Uses
-``seeded_app_both`` (dual-backend endpoint harness), skipping the DuckDB
-param — matches ``tests/db_pg/test_semantic_autodraft_sweep_pg.py``'s
-pattern.
-"""
-
 from __future__ import annotations
 
 from datetime import datetime, timezone

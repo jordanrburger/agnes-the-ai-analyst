@@ -1,15 +1,3 @@
-"""Issue reports — REST endpoints, on Postgres.
-
-PG-side by necessity, not by preference: ``issue_reports``/``issue_comments``
-are Postgres-only tables (A3 PG-first ratchet — ``CLAUDE.md`` -> "Dual-backend
-discipline"), so Postgres is the only backend on which any of this can run at
-all. Pattern follows ``tests/db_pg/test_semantic_feedback_pg.py``'s
-``TestTheEndpointsOnPostgres`` shape: ``state_backend``/``seeded_app_both``
-parametrize both backends and every test skips on ``duckdb`` — the DuckDB
-side's contract (RBAC + typed 501) is pinned in
-``tests/test_issues_endpoint.py``.
-"""
-
 from __future__ import annotations
 
 import pytest
