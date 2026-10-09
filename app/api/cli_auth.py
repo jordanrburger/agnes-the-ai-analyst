@@ -10,8 +10,7 @@ Flow
 3. The authenticated user sees a confirmation page naming the machine/port
    requesting access and clicks **Authorize** (``POST /cli/auth/start``).
 4. The server mints a single-use code (sha256 stored in ``cli_auth_codes``,
-   bound to the user) and the page sends the browser to
-   ``http://127.0.0.1:<port>/callback?code=<code>&state=<state>``.
+   bound to the user).
 5. The CLI's loopback handler captures the code, verifies ``state``, and
    POSTs the code to ``/cli/auth/exchange`` over HTTPS. The server consumes
    the code and returns a real Personal Access Token.

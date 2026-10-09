@@ -1,14 +1,14 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from 'vitest'
 import { createApiClient } from '../../../api/client'
 import type { Bootstrap } from '../../../bootstrap'
 import { createAppRouter } from '../../../router'
 
 const STATE = 'abcdefghijklmnopqrstuvwx'
 const assign = vi.fn()
-let authorize: ReturnType<typeof vi.fn>
+let authorize: Mock<(req: Request) => Promise<Response>>
 
 function json(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {

@@ -54,6 +54,16 @@ class TestCliAuthStart:
         )
         assert r.status_code == 400
 
+    def test_confirm_error_stays_json_for_html_clients(self, seeded_app):
+        client = seeded_app["client"]
+        r = client.post(
+            "/cli/auth/start",
+            json={"port": 80, "state": "s" * 24},
+            headers={**_auth(seeded_app["admin_token"]), "Accept": "text/html"},
+        )
+        assert r.status_code == 400
+        assert r.json() == {"detail": "invalid loopback port"}
+
 
 def _confirm_and_get_code(client, token, *, port=54321, state="s" * 24) -> str:
     """Drive POST /cli/auth/start and pull the code out of the loopback URL."""
