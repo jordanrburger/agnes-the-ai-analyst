@@ -1525,7 +1525,7 @@ async def create_grant(
                 grant_id,
                 payload.resource_id,
             )
-            closed = True
+            closed = False
         if not closed:
             try:
                 record_agent_share_added(payload.resource_id, granted_group, actor_id=user["id"], via="access_page")

@@ -1333,6 +1333,8 @@ def test_access_page_grant_stands_when_the_request_cannot_be_closed(tmp_path, mo
         raise RuntimeError("db down")
 
     monkeypatch.setattr("app.api.share_requests_admin._stale_reason", _boom)
+    recorded = []
+    monkeypatch.setattr("app.api.access.record_agent_share_added", lambda *a, **k: recorded.append(a), raising=False)
     granted = client.post(
         "/api/admin/grants",
         json={"group_id": env["group_id"], "resource_type": "agent", "resource_id": agent_id},
@@ -1340,6 +1342,7 @@ def test_access_page_grant_stands_when_the_request_cannot_be_closed(tmp_path, mo
     )
     assert granted.status_code in (200, 201), granted.text
     assert [g for g in resource_grants_repo().list_all(resource_type="agent") if g["resource_id"] == agent_id]
+    assert recorded == [(agent_id, env["group_id"])]
 
 
 def _granted_with_request_still_pending(client, env, admin_token):
