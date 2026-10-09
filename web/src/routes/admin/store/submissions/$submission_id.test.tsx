@@ -105,20 +105,43 @@ function mount(overrides: Record<string, Handler> = {}, entry: string = PILOT) {
   )
 }
 
+async function openMenu() {
+  await userEvent.click(screen.getByRole('button', { name: 'More actions for weekly-report v3' }))
+}
+
 describe('StoreSubmissionDetailPage', () => {
-  it('renders the header and overview meta', async () => {
+  it('leads with the verdict and a facts band', async () => {
+    mount()
+    await screen.findByText('weekly-report v3')
+    expect(screen.getByText('Skill submission')).toBeInTheDocument()
+    expect(screen.getByText('Blocked by review')).toBeInTheDocument()
+    expect(screen.getByText(/The LLM security review blocked it: Looks risky/)).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /All submissions/ })).toBeInTheDocument()
+    const band = screen.getByLabelText('At a glance')
+    expect(band).toHaveTextContent('Submitterada@example.com')
+    expect(band).toHaveTextContent('Bundle size')
+    expect(band).toHaveTextContent('Reviewed byclaude-sonnet-5')
+  })
+
+  it('keeps hashes and ids in the reference aside', async () => {
     mount()
     await screen.findByText('weekly-report v3')
     expect(screen.getByText('abc123')).toBeInTheDocument()
-    expect(screen.getByText('claude-sonnet-5')).toBeInTheDocument()
+    expect(screen.getByText('deadbeefcafef00d1234')).toBeInTheDocument()
   })
 
-  it('shows Override & approve and hides delete for a blocked submission with dependents', async () => {
+  it('shows Override & approve and Retry review, and no delete, for a blocked submission with dependents', async () => {
     mount()
     await screen.findByText('weekly-report v3')
     expect(screen.getByRole('button', { name: 'Override & approve' })).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Delete this upload and its item' })).toBeNull()
-    expect(screen.queryByRole('button', { name: 'Delete submission record' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Retry review' })).toBeInTheDocument()
+    await openMenu()
+    expect(screen.getByRole('menuitem', { name: 'Rescan' })).toBeInTheDocument()
+    expect(screen.getByRole('menuitem', { name: 'Manage this item' })).toHaveAttribute(
+      'href',
+      '/admin/store/skills/e1',
+    )
+    expect(screen.queryByRole('menuitem', { name: /Delete/ })).toBeNull()
     expect(screen.getByText(/No delete here/)).toBeInTheDocument()
   })
 
@@ -130,8 +153,13 @@ describe('StoreSubmissionDetailPage', () => {
     await screen.findByText('weekly-report v3')
     expect(screen.queryByRole('button', { name: 'Override & approve' })).toBeNull()
     expect(screen.getByText(/Already approved/)).toBeInTheDocument()
+    expect(screen.getByText('Passed every check.')).toBeInTheDocument()
+    expect(screen.getByTitle('Re-run review checks against current rules')).toHaveTextContent(
+      'Rescan',
+    )
+    await openMenu()
     expect(
-      screen.getByRole('button', { name: 'Delete this upload and its item' }),
+      screen.getByRole('menuitem', { name: 'Delete this upload and its item' }),
     ).toBeInTheDocument()
   })
 
@@ -211,7 +239,8 @@ describe('StoreSubmissionDetailPage', () => {
   it('links Download bundle to the ZIP endpoint while the bundle is on disk', async () => {
     mount()
     await screen.findByText('weekly-report v3')
-    expect(screen.getByRole('link', { name: 'Download bundle' })).toHaveAttribute(
+    await openMenu()
+    expect(screen.getByRole('menuitem', { name: 'Download bundle' })).toHaveAttribute(
       'href',
       '/api/admin/store/submissions/sub1/bundle.zip',
     )
@@ -223,7 +252,8 @@ describe('StoreSubmissionDetailPage', () => {
         json({ ...DETAIL, sub: { ...SUB, bundle_purged_at: '2026-09-30T00:00:00Z' } }),
     })
     await screen.findByText('weekly-report v3')
-    expect(screen.queryByRole('link', { name: 'Download bundle' })).toBeNull()
+    await openMenu()
+    expect(screen.queryByRole('menuitem', { name: 'Download bundle' })).toBeNull()
   })
 
   it('describes an item-scope delete as removing the one unused upload', async () => {
@@ -232,7 +262,8 @@ describe('StoreSubmissionDetailPage', () => {
         json({ ...DETAIL, submission_delete_scope: 'item' }),
     })
     await screen.findByText('weekly-report v3')
-    await userEvent.click(screen.getByRole('button', { name: 'Delete this upload and its item' }))
+    await openMenu()
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Delete this upload and its item' }))
     expect(await screen.findByText('Delete "weekly-report" for everyone?')).toBeInTheDocument()
     expect(screen.getByText(/nobody has it installed/)).toBeInTheDocument()
     expect(screen.queryByText(/uninstalls/)).toBeNull()
@@ -246,7 +277,8 @@ describe('StoreSubmissionDetailPage', () => {
         json({ ...DETAIL, sub: { ...SUB, entity_id: null }, submission_delete_scope: 'record' }),
     })
     await screen.findByText('weekly-report v3')
-    await userEvent.click(screen.getByRole('button', { name: 'Delete submission record' }))
+    await openMenu()
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Delete submission record' }))
     expect(await screen.findByText('Delete this submission record?')).toBeInTheDocument()
     expect(screen.getByText(/only this queue row is removed/)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Delete record' })).toBeInTheDocument()

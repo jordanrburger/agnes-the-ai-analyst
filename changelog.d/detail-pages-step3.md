@@ -19,3 +19,9 @@
 ### Added
 - `GET /api/recipes/{slug}/detail` returns `owner` (a name, or an email when the
   person has no Agnes account) and `updated_at`.
+
+### Internal
+- The React MCP source, store submission and data app detail pages (not yet
+  served) follow the detail page contract, so every React detail page now uses
+  the header's status, action and menu slots; the guard test's allowlist is
+  empty.
