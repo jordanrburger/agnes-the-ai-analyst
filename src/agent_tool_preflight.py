@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 import logging
+from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import Any, Literal
+from typing import Any, Callable, Literal
 
 from pydantic import BaseModel
 
@@ -155,7 +156,7 @@ TOOLSET_TEXT: dict[str, tuple[str, str]] = {
         "Connect {source} from your Connections page.",
     ),
     "approval_required": (
-        "This tool changes data and will be refused on an API run unless it is approved in advance.",
+        "This tool needs approval and will be refused on an API run unless it is approved in advance.",
         "The agent's owner can approve it for the agent.",
     ),
     "approval_ambiguous": (
@@ -168,6 +169,14 @@ TOOLSET_TEXT: dict[str, tuple[str, str]] = {
     ),
     "schema_invalid": (
         "This tool's input description is not valid.",
+        "An admin can fix the tool's registration.",
+    ),
+    "schema_unsupported": (
+        "This tool's arguments cannot be passed through the sandbox's tool server.",
+        "An admin can change the tool's input description.",
+    ),
+    "registration_failed": (
+        "This agent's sandbox could not register the tool.",
         "An admin can fix the tool's registration.",
     ),
     "name_collision": (
@@ -284,39 +293,84 @@ def resolve_agent_toolset(
     except Exception:
         logger.warning("tool check: could not tell which engine agent %s runs on", agent.get("id"), exc_info=True)
         return _terminal("unknown", surface, "failed", "check_failed", shown_user)
-    if resolved_engine != "kai":
-        return _terminal(
-            "docker" if resolved_engine == "docker" else "unknown",
-            surface,
-            "not_supported",
-            "not_supported",
-            shown_user,
-        )
+    if resolved_engine not in ("kai", "docker"):
+        return _terminal("unknown", surface, "not_supported", "not_supported", shown_user)
     from app.auth.run_identity import AgentRunIdentityError
 
+    engine_name: Engine = "kai" if resolved_engine == "kai" else "docker"
     try:
-        out = _resolve_kai(agent, evaluated_user_id, surface, viewer, authority)
+        out = _resolve_engine(engine_name, agent, evaluated_user_id, surface, viewer, authority)
     except AgentRunIdentityError as exc:
-        return _terminal("kai", surface, "failed", exc.code, shown_user)
+        return _terminal(engine_name, surface, "failed", exc.code, shown_user)
     except Exception:
         logger.warning("tool check failed for agent %s", agent.get("id"), exc_info=True)
-        return _terminal("kai", surface, "failed", "check_failed", shown_user)
+        return _terminal(engine_name, surface, "failed", "check_failed", shown_user)
     out.evaluated_user_id = shown_user
     return out
 
 
-def _resolve_kai(agent: dict[str, Any], person_id: str, surface: Surface, viewer: str, authority: Any) -> ToolsetOut:
+@dataclass(frozen=True)
+class _Membership:
+    members: dict[str, dict[str, Any]]
+    skipped: dict[str, str]
+    asks_approval: Callable[[dict[str, Any], dict[str, Any] | None], bool]
+    approval_frame: Callable[[dict[str, Any], dict[str, Any] | None], str]
+    approval_engine: bool
+
+
+def _kai_membership(agent: dict[str, Any], authority: Any) -> _Membership:
     from app.api.mcp.tools_generator import http_members, passthrough_catalog, passthrough_mcp_tool
+
+    catalog = passthrough_catalog()
+    members = {row["tool_id"]: row for row in http_members(catalog, authority)}
+    return _Membership(
+        members=members,
+        skipped=dict(catalog.skipped),
+        asks_approval=lambda row, _source: not passthrough_mcp_tool(row).annotations.read_only_hint,
+        approval_frame=lambda row, _source: f"mcp__host__{row['exposed_name']}",
+        approval_engine=True,
+    )
+
+
+def _docker_membership(agent: dict[str, Any], authority: Any) -> _Membership:
+    from mcp.server.mcpserver import MCPServer
+
+    from app.api.mcp_passthrough import docker_listing
+    from cli.mcp._dynamic_passthrough import register_passthrough_rows
+
+    listing = docker_listing(authority)
+    server = MCPServer("agnes-toolset-probe")
+    if server._tool_manager.list_tools():
+        raise RuntimeError("the probe registry is not empty")
+    probe = register_passthrough_rows(server, [dto.model_dump(mode="json") for dto in listing.entries])
+    present = {tool.name for tool in server._tool_manager.list_tools()}
+    if set(probe.registered) != present:
+        raise RuntimeError("the probe registry disagrees with the registration result")
+    registered = set(probe.registered.values())
+    members = {dto.tool_id: dto.model_dump(mode="json") for dto in listing.entries if dto.tool_id in registered}
+    return _Membership(
+        members=members,
+        skipped={**listing.skipped, **probe.rejected},
+        asks_approval=lambda _row, _source: True,
+        approval_frame=lambda row, source: f"mcp__agnes__{(source or {}).get('name')}.{row['exposed_name']}",
+        approval_engine=False,
+    )
+
+
+def _resolve_engine(
+    engine: Engine, agent: dict[str, Any], person_id: str, surface: Surface, viewer: str, authority: Any
+) -> ToolsetOut:
     from app.api.mcp_policy import connection_scope_ids, passthrough_access_verdict, passthrough_forward_verdict
-    from app.auth.run_identity import KAI_ENGINE, diagnostic_authority, run_shape
+    from app.auth.run_identity import DOCKER_BROKER, KAI_ENGINE, diagnostic_authority, run_shape
     from src.repositories import mcp_sources_repo, tool_registry_repo
     from src.repositories.tool_registry import PASSTHROUGH
 
     agent_id = str(agent["id"])
     if authority is None:
-        authority = diagnostic_authority(agent, person_id, run_shape(agent, person_id, KAI_ENGINE))
-    catalog = passthrough_catalog()
-    members = {row["tool_id"]: row for row in http_members(catalog, authority)}
+        transport = KAI_ENGINE if engine == "kai" else DOCKER_BROKER
+        authority = diagnostic_authority(agent, person_id, run_shape(agent, person_id, transport))
+    membership = (_kai_membership if engine == "kai" else _docker_membership)(agent, authority)
+    members = membership.members
     sources = {source["id"]: source for source in mcp_sources_repo().list_all()}
     rows = tool_registry_repo().list_by_mode(PASSTHROUGH, enabled_only=False)
     scope = connection_scope_ids(authority)
@@ -333,8 +387,8 @@ def _resolve_kai(agent: dict[str, Any], person_id: str, surface: Surface, viewer
             agent_id,
             surface,
             member=member,
-            skipped=catalog.skipped.get(row["tool_id"]),
-            to_mcp_tool=passthrough_mcp_tool,
+            skipped=membership.skipped.get(row["tool_id"]),
+            membership=membership,
             access_verdict=passthrough_access_verdict,
             forward_verdict=passthrough_forward_verdict,
         )
@@ -367,7 +421,7 @@ def _resolve_kai(agent: dict[str, Any], person_id: str, surface: Surface, viewer
         unavailable=sum(1 for t in tools if t.status == "unavailable"),
     )
     return ToolsetOut(
-        engine="kai",
+        engine=engine,
         surface=surface,
         checked_at=_now(),
         check="ok",
@@ -414,7 +468,7 @@ def _row_status(
     *,
     member: bool,
     skipped: str | None,
-    to_mcp_tool: Any,
+    membership: _Membership,
     access_verdict: Any,
     forward_verdict: Any,
 ) -> tuple[Status, str | None, bool]:
@@ -423,16 +477,17 @@ def _row_status(
     refusal = access_verdict(row, authority) or forward_verdict(row, source, authority, agent_id)
     if refusal is not None:
         return "limited", refusal.code, False
-    if to_mcp_tool(row).annotations.read_only_hint:
+    if not membership.asks_approval(row, source):
         return "available", None, False
     if surface != "api":
         return "available", None, True
     from app.chat.tool_approvals import approved_grant_key_for_frame, tool_approval_keys_for_frame
 
-    frame = f"mcp__host__{row['exposed_name']}"
-    if approved_grant_key_for_frame(frame, agent_id, engine=True) is not None:
+    frame = membership.approval_frame(row, source)
+    engine = membership.approval_engine
+    if approved_grant_key_for_frame(frame, agent_id, engine=engine) is not None:
         return "available", None, False
-    if not tool_approval_keys_for_frame(frame, agent_id, engine=True):
+    if not tool_approval_keys_for_frame(frame, agent_id, engine=engine):
         return "limited", "approval_ambiguous", False
     return "limited", "approval_required", False
 

@@ -1,0 +1,9 @@
+{
+  "path": "/dashboard",
+  "gate": {
+    "maxDiffRatio": 0.001,
+    "masks": [],
+    "skip": "Alias for whatever the operator configured as home_route (AGNES_HOME_ROUTE > instance.home_route), so it redirects and the target varies with the instance's own config. The concrete home pages are gated under their own paths.",
+    "redirectOnly": true
+  }
+}

@@ -86,7 +86,9 @@ def env(monkeypatch, svc, jobs, groups):
     monkeypatch.setattr("src.repositories.artifacts_repo", lambda: svc.repo)
     monkeypatch.setenv("AGNES_ARTIFACTS_CODE_REVIEW_ENABLED", "1")
     notes: list[tuple[str, dict]] = []
-    monkeypatch.setattr("app.notifications.publish_notification", lambda user, payload, **_: notes.append((user, payload)))
+    monkeypatch.setattr(
+        "app.notifications.publish_notification", lambda user, payload, **_: notes.append((user, payload))
+    )
     return svc, jobs, notes
 
 
@@ -188,7 +190,9 @@ def test_model_reject_flags_with_traced_findings_and_tells_the_owner(env, monkey
     assert hold["error"] == "code_review_flagged"
     assert notes and notes[0][0] == "u1" and notes[0][1]["state"] == "flagged"
     note = notes[0][1]
-    assert note["title"].startswith("Live data held on “") and note["body"] == note["summary"]
+    assert note["title"] == "t"
+    assert note["body"] == "Live data held, security check flagged it · Version 1"
+    assert note["body"] != note["summary"]
     assert note["event_key"].startswith(f"code_review:{note['artifact_id']}:")
     assert note["target_type"] == "artifact" and note["target_id"] == note["artifact_id"]
 
@@ -535,7 +539,7 @@ def test_an_admin_revoke_tells_the_owner_and_closes_the_older_hold(env, monkeypa
     svc, _jobs, notes = env
     resolved: list[tuple] = []
     monkeypatch.setattr(
-        "app.notifications.resolve_notifications", lambda key, outcome=None: resolved.append((key, outcome))
+        "app.notifications.resolve_notifications", lambda key, outcome=None, *, by_user_id=None: resolved.append((key, outcome))
     )
     _model(monkeypatch, _FakeModel({"verdict": "reject", "findings": []}))
     pub = _viewer_artifact(svc, SAFE)

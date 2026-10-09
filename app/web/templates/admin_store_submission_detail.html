@@ -766,7 +766,7 @@
             method: 'DELETE', credentials: 'same-origin',
           });
           if (!r.ok) { await alertModal('Delete failed: ' + await r.text()); btn.disabled = false; return; }
-          window.location.href = '/admin/store/submissions';
+          if (window.AgnesNav) window.AgnesNav.go('/admin/store/submissions'); else window.location.href = '/admin/store/submissions';
         }
       } catch (e) {
         await alertModal('Action failed: ' + e);

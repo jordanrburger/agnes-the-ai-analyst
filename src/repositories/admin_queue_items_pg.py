@@ -1,0 +1,171 @@
+from __future__ import annotations
+
+from collections.abc import Sequence
+from dataclasses import dataclass
+from typing import Any
+
+import sqlalchemy as sa
+from sqlalchemy.engine import Engine
+
+
+def _actor(column: str) -> str:
+    return (
+        "(SELECT COALESCE(NULLIF(u.name, ''), u.email) FROM users u "
+        f"WHERE u.id = {column} OR u.email = {column} LIMIT 1)"
+    )
+
+
+def _actor_id(column: str) -> str:
+    return f"(SELECT u.id FROM users u WHERE u.id = {column} OR u.email = {column} LIMIT 1)"
+
+
+@dataclass(frozen=True)
+class _Queue:
+    source: str
+    item_id: str
+    since: str
+    waiting: str
+    display: str
+    state: str
+
+
+def _submission_statuses() -> list[str]:
+    from app.web.admin_signals import _SUBMISSION_REVIEW_STATUSES
+
+    return list(_SUBMISSION_REVIEW_STATUSES)
+
+
+_QUEUES: dict[str, _Queue] = {
+    "store_submissions": _Queue(
+        source="store_submissions s LEFT JOIN users su ON su.id = s.submitter_id",
+        item_id="s.id",
+        since="COALESCE(s.created_at, 'epoch'::timestamptz)",
+        waiting="s.status = ANY(CAST(:statuses AS text[]))",
+        display="s.name AS name, s.version AS version, s.type AS type, s.status AS status, "
+        "COALESCE(NULLIF(su.name, ''), s.submitter_email, su.email) AS submitter",
+        state=f"s.status AS state, {_actor('s.override_by')} AS actor, {_actor_id('s.override_by')} AS actor_id, s.reviewed_by_model AS model",
+    ),
+    "store_verification": _Queue(
+        source="store_entities e LEFT JOIN users eu ON eu.id = e.owner_user_id",
+        item_id="e.id",
+        since="COALESCE(e.updated_at, e.created_at, 'epoch'::timestamptz)",
+        waiting="e.verification_state = 'requested'",
+        display="e.name AS name, e.title AS title, e.type AS type, "
+        "COALESCE(NULLIF(eu.name, ''), eu.email, e.owner_username) AS owner",
+        state=f"e.verification_state AS state, {_actor('e.verified_by')} AS actor, {_actor_id('e.verified_by')} AS actor_id",
+    ),
+    "agent_share_requests": _Queue(
+        source="share_requests r "
+        "LEFT JOIN agents ag ON r.resource_type = 'agent' AND ag.id = r.resource_id "
+        "LEFT JOIN user_groups ug ON ug.id = r.requested_group_id "
+        "LEFT JOIN users ru ON ru.id = r.requested_by",
+        item_id="r.id",
+        since="COALESCE(r.created_at, 'epoch'::timestamptz)",
+        waiting="r.status = 'pending' AND r.resource_type = 'agent' "
+        "AND EXISTS (SELECT 1 FROM agents wa WHERE wa.id = r.resource_id AND wa.deleted_at IS NULL)",
+        display="COALESCE(ag.name, r.resource_id) AS resource_name, ug.name AS group_name, "
+        "COALESCE(NULLIF(ru.name, ''), ru.email, r.requested_by) AS requester",
+        state=f"r.status AS state, {_actor('r.decided_by')} AS actor, {_actor_id('r.decided_by')} AS actor_id",
+    ),
+    "memory_items": _Queue(
+        source="knowledge_items k",
+        item_id="k.id",
+        since="COALESCE(k.created_at, 'epoch'::timestamptz)",
+        waiting="k.status = 'pending'",
+        display="k.title AS title, k.category AS category, k.domain AS domain, "
+        f"COALESCE({_actor('k.source_user')}, k.source_user) AS source_person",
+        state="k.status AS state, ("
+        "SELECT COALESCE(NULLIF(u.name, ''), u.email) FROM audit_log a "
+        "JOIN users u ON u.id = a.user_id OR u.email = a.user_id "
+        "WHERE a.resource = k.id AND a.action IN ('corporate_memory.approve', 'corporate_memory.reject') "
+        "ORDER BY a.timestamp DESC LIMIT 1) AS actor, ("
+        "SELECT u.id FROM audit_log a "
+        "JOIN users u ON u.id = a.user_id OR u.email = a.user_id "
+        "WHERE a.resource = k.id AND a.action IN ('corporate_memory.approve', 'corporate_memory.reject') "
+        "ORDER BY a.timestamp DESC LIMIT 1) AS actor_id",
+    ),
+    "studio_suggestions": _Queue(
+        source="authoring_suggestions a",
+        item_id="a.id",
+        since="COALESCE(a.created_at, 'epoch'::timestamptz)",
+        waiting="a.status = 'pending'",
+        display="a.domain AS domain, a.payload ->> 'name' AS payload_name, "
+        f"COALESCE({_actor('a.created_by')}, a.created_by) AS created_by",
+        state=f"a.status AS state, {_actor('a.resolved_by')} AS actor, {_actor_id('a.resolved_by')} AS actor_id",
+    ),
+    "issue_reports": _Queue(
+        source="issue_reports i LEFT JOIN users iu ON iu.id = i.created_by",
+        item_id="i.id",
+        since="COALESCE(i.created_at, 'epoch'::timestamptz)",
+        waiting="i.status <> 'resolved'",
+        display="i.number AS number, i.title AS title, i.kind AS kind, "
+        "COALESCE(NULLIF(iu.name, ''), i.created_by_email, iu.email) AS reporter",
+        state=f"i.status AS state, {_actor('i.resolved_by')} AS actor, {_actor_id('i.resolved_by')} AS actor_id",
+    ),
+}
+
+QUEUE_KEYS: tuple[str, ...] = tuple(_QUEUES)
+
+
+class AdminQueueItemsPgRepository:
+    def __init__(self, engine: Engine) -> None:
+        self._engine = engine
+
+    @property
+    def engine(self) -> Engine:
+        return self._engine
+
+    @staticmethod
+    def _queue(queue_key: str) -> _Queue:
+        try:
+            return _QUEUES[queue_key]
+        except KeyError:
+            raise ValueError(f"unknown admin queue: {queue_key}") from None
+
+    @staticmethod
+    def _params(queue_key: str, params: dict[str, Any]) -> dict[str, Any]:
+        if queue_key == "store_submissions":
+            params["statuses"] = _submission_statuses()
+        return params
+
+    def waiting_ids(self, queue_key: str) -> set[str]:
+        q = self._queue(queue_key)
+        sql = f"SELECT {q.item_id} FROM {q.source} WHERE {q.waiting}"
+        with self._engine.connect() as conn:
+            rows = conn.execute(sa.text(sql), self._params(queue_key, {})).all()
+        return {str(r[0]) for r in rows}
+
+    def waiting_items(
+        self,
+        queue_key: str,
+        *,
+        exclude_ids: Sequence[str],
+        limit: int,
+        only_ids: Sequence[str] | None = None,
+    ) -> list[dict[str, Any]]:
+        q = self._queue(queue_key)
+        only = "" if only_ids is None else f"AND {q.item_id} = ANY(CAST(:only AS text[])) "
+        sql = (
+            f"SELECT {q.item_id} AS id, {q.since} AS since, {q.display} FROM {q.source} "
+            f"WHERE {q.waiting} AND NOT ({q.item_id} = ANY(CAST(:exclude AS text[]))) {only}"
+            f"ORDER BY {q.since} DESC, {q.item_id} LIMIT :limit"
+        )
+        extra: dict[str, Any] = {"exclude": list(exclude_ids), "limit": int(limit)}
+        if only_ids is not None:
+            extra["only"] = list(only_ids)
+        params = self._params(queue_key, extra)
+        with self._engine.connect() as conn:
+            return [dict(r) for r in conn.execute(sa.text(sql), params).mappings().all()]
+
+    def states(self, queue_key: str, item_ids: Sequence[str]) -> dict[str, dict[str, Any]]:
+        if not item_ids:
+            return {}
+        q = self._queue(queue_key)
+        sql = (
+            f"SELECT {q.item_id} AS id, ({q.waiting}) AS waiting, {q.state} FROM {q.source} "
+            f"WHERE {q.item_id} = ANY(CAST(:ids AS text[]))"
+        )
+        params = self._params(queue_key, {"ids": list(item_ids)})
+        with self._engine.connect() as conn:
+            rows = conn.execute(sa.text(sql), params).mappings().all()
+        return {str(r["id"]): dict(r) for r in rows}

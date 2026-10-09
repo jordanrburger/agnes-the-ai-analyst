@@ -1,5 +1,5 @@
 group "Runtime" {
-    spaShell = component "SPA runtime and typed API client" "Browser entry that reads the bootstrap JSON from the server-rendered shell, builds the file-route tree and one openapi-fetch client typed from the OpenAPI snapshot. web/spa-routes.json is the single source of truth for which paths are React, and the bootstrap JSON is the only server-to-client channel." "React, TanStack Router, openapi-fetch"
+    spaShell = component "SPA runtime and typed API client" "Browser entry that reads the bootstrap JSON from the server-rendered shell, builds the file-route tree and one openapi-fetch client typed from the OpenAPI snapshot. web/pages is the single source of truth for which paths are React, and the bootstrap JSON is the only server-to-client channel." "React, TanStack Router, openapi-fetch"
     spaPatterns = component "Page patterns" "Shared page building blocks (index, detail and form pages, dialogs, facet filters, state views, section tabs). Pages compose these instead of bespoke layouts, and styling uses --ds-* tokens only." "React"
 }
 

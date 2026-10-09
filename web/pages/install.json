@@ -1,0 +1,9 @@
+{
+  "path": "/install",
+  "gate": {
+    "maxDiffRatio": 0.001,
+    "masks": [],
+    "skip": "Alias for /setup; no page of its own. /setup is gated directly.",
+    "redirectOnly": true
+  }
+}

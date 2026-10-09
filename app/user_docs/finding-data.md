@@ -90,7 +90,7 @@ A collection fed by SharePoint is kept in sync in the background. When you have 
 1. Open the collection in the [Library](/library).
 2. Show only the folder: type the folder's path into the collection's search box, for example `Projects/Aurora`, and search.
 3. Next to the **Reindex folder** button you see **Files up to date as of** a date and time. Everything that was in that SharePoint folder at that moment is in {{ brand }}. Something added later may be missing.
-4. Click **Reindex folder**. The status shows **Queued**, then **Indexing…**. A small folder takes seconds. When it finishes, the page reloads with the new files and a new **Files up to date as of** time. You also get a notice in [Notifications](/notifications) saying how many files were indexed or removed, or why the reindex failed, so you can leave the page while a big folder runs. If someone else already started a reindex of the same folder, your click joins it: the page follows it, and the notice goes to the person who started it.
+4. Click **Reindex folder**. The status shows **Queued**, then **Indexing…**. A small folder takes seconds. When it finishes, the page reloads with the new files and a new **Files up to date as of** time. You also get a notice in your [Inbox](/inbox) saying how many files were indexed or removed, or why the reindex failed, so you can leave the page while a big folder runs. If someone else already started a reindex of the same folder, your click joins it: the page follows it, and the notice goes to the person who started it.
 
 What to know:
 

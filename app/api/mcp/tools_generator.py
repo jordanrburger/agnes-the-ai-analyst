@@ -37,7 +37,7 @@ from app.api.mcp_policy import (
     upstream_failure_text,
 )
 from connectors.mcp.client import call_tool_async, exc_summary
-from src.mcp_tool_shape import input_schema_problem
+from src.mcp_tool_shape import passthrough_schema_problem
 from src.repositories import mcp_sources_repo, tool_registry_repo
 from src.repositories.tool_registry import PASSTHROUGH
 
@@ -339,7 +339,7 @@ def passthrough_catalog(is_taken: Optional[Callable[[str], bool]] = None) -> Pas
             skipped[row["tool_id"]] = "source_disabled"
         elif row["source_id"] in purchased:
             skipped[row["tool_id"]] = "purchased_access"
-        elif row.get("input_schema") is not None and input_schema_problem(row["input_schema"]):
+        elif passthrough_schema_problem(row.get("input_schema")):
             skipped[row["tool_id"]] = "schema_invalid"
         elif is_reserved_tool_name(exposed) or (is_taken is not None and is_taken(exposed)):
             skipped[row["tool_id"]] = "name_reserved"

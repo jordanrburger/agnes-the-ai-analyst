@@ -18,7 +18,6 @@ What these pin, and why each earns its place:
 
 from __future__ import annotations
 
-import json
 import re
 from pathlib import Path
 
@@ -36,6 +35,7 @@ from app.web.admin_signals import (
     SignalSpec,
     signals_for_zone,
 )
+from app.web.page_registry import routes_document
 
 ROUTER_SRC = Path("app/web/router.py").read_text(encoding="utf-8")
 _ROUTE_RE = re.compile(r'@router\.get\("(/admin[^"]*)"')
@@ -66,13 +66,10 @@ def _handler_source(path: str, span: int = 40) -> str:
 
 
 def _spa_search_source(path: str) -> str:
-    """The React route file for ``path`` when ``web/spa-routes.json`` serves it
+    """The React route file for ``path`` when its ``web/pages`` fragment serves it
     from the SPA (``spa: true``) — there the filter is read by the route's
     ``validateSearch`` rather than by a FastAPI signature."""
-    import json
-
-    routes = json.loads(Path("web/spa-routes.json").read_text(encoding="utf-8"))
-    routes = routes.get("routes", routes) if isinstance(routes, dict) else routes
+    routes = routes_document()["routes"]
     if not any(r.get("path") == path and r.get("spa") for r in routes):
         return ""
     base = Path("web/src/routes") / path.lstrip("/")
@@ -87,7 +84,7 @@ def _known_admin_paths() -> set[str]:
     hrefs the sidebar already vouches for (its own guard proves those are
     real, so reusing them keeps this test from re-deriving the same set)."""
     paths = {m.split("{")[0].rstrip("/") for m in _ROUTE_RE.findall(ROUTER_SRC)}
-    spa_routes = json.loads((Path(__file__).resolve().parents[1] / "web" / "spa-routes.json").read_text())
+    spa_routes = routes_document()
     paths |= {
         r["path"].split("{")[0].rstrip("/")
         for r in spa_routes["routes"]

@@ -191,7 +191,7 @@ def test_when_chat_is_off_for_the_instance_the_notice_says_that_instead(seeded_a
     client.app.state.chat_config = ChatConfig(enabled=False)
     resp = client.get("/agents", headers=_auth(seeded_app_fresh["analyst_token"]))
     assert resp.status_code == 200
-    assert "Chat is not running on this instance" in resp.text
+    assert 'aria-label="Chat access"' in resp.text and "Nobody can talk to agents here until an admin turns it on." in resp.text
     assert "cannot chat with them yet" not in resp.text
 
 
@@ -206,7 +206,7 @@ def test_enabled_but_not_started_chat_reads_as_not_running_not_as_a_grant_proble
     client.app.state.chat_manager = None
     resp = client.get("/agents", headers=_auth(seeded_app_fresh["admin_token"]))
     assert resp.status_code == 200
-    assert "Chat is not running on this instance" in resp.text
+    assert 'aria-label="Chat access"' in resp.text and "Nobody can talk to agents here until an admin turns it on." in resp.text
     assert "cannot chat with them yet" not in resp.text
 
 
@@ -223,7 +223,7 @@ def test_on_an_api_replica_of_a_role_split_deployment_chat_is_not_declared_down(
     client.app.state.chat_manager = None
     resp = client.get("/agents", headers=_auth(seeded_app_fresh["admin_token"]))
     assert resp.status_code == 200
-    assert "Chat is not running on this instance" not in resp.text
+    assert 'aria-label="Chat access"' not in resp.text
 
 
 def test_a_role_split_replica_cannot_see_a_remote_gateway_outage(seeded_app_fresh, monkeypatch):
@@ -254,7 +254,7 @@ def test_a_role_split_replica_cannot_see_a_remote_gateway_outage(seeded_app_fres
     client.app.state.chat_manager = None
     resp = client.get("/agents", headers=_auth(seeded_app_fresh["admin_token"]))
     assert resp.status_code == 200
-    assert "Chat is not running on this instance" not in resp.text, (
+    assert 'aria-label="Chat access"' not in resp.text, (
         "changing this is a product decision about role-split deployments, not a bug fix — see the docstring"
     )
 
@@ -284,6 +284,7 @@ def test_card_call_button_is_icon_only_and_footer_cannot_overflow(seeded_app_fre
     client = seeded_app_fresh["client"]
     resp = client.get("/agents", headers=_auth(seeded_app_fresh["analyst_token"]))
     assert resp.status_code == 200, resp.text
-    assert "aria-label=\"Call ' + esc(agentName(a)) + '\"" in resp.text
+    assert "var label = esc('Call ' + agentName(a));" in resp.text
+    assert "aria-label=\"' + label + '\"" in resp.text
     assert "FACT_ICONS.phone" in resp.text
     assert ".ag-card-acts { display: flex; align-items: center; gap: 6px; min-width: 0; }" in resp.text

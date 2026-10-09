@@ -14,10 +14,12 @@ from typing import NamedTuple
 
 from scripts.ci.shard_files import restrict, weights_for
 from scripts.dev.impacted_tests import (
+    ALWAYS_RUN,
     MAX_SELECTED_TIME_SHARE,
     TOO_BROAD,
     is_test_path,
     recorded_time_share,
+    repo_wide_gates,
     select_for_paths,
 )
 
@@ -39,17 +41,6 @@ _SELF = "scripts/ci/ci_scope.py"
 # tree root (a path joined from parts, e.g. ROOT / "docs" / "README.md").
 _GENERIC_BASENAMES = frozenset({"README.md", "CLAUDE.md", "AGENTS.md", "SKILL.md", "CHANGELOG.md", "index.md"})
 
-ALWAYS_RUN = (
-    "tests/test_changelog_integrity.py",
-    "tests/test_document_links.py",
-    "tests/test_verify_syncmap.py",
-)
-REPO_WIDE_GATES = (
-    "tests/test_openapi_snapshot.py",
-    "tests/test_api_design_rules.py",
-    "tests/test_api_response_typing_ratchet.py",
-    "tests/test_exhaustiveness_gate.py",
-)
 IMPACTABLE_ROOTS = (
     "src/",
     "app/",
@@ -253,6 +244,11 @@ def support_consumers(repo_dir: Path, path: str, test_files: list[str]) -> set[s
     return named.union(*(_subtree(test_files, directory) for directory in directories))
 
 
+def _named_by_no_test(repo_dir: Path, path: str) -> bool:
+    selected, _ = select_for_paths(repo_dir, [path])
+    return not selected and selected is not TOO_BROAD
+
+
 def impacted_scope(repo_dir: Path, changed: list[str], code: list[str]) -> tuple[str, list[str], str]:
     outside = next((path for path in code if not path.startswith(IMPACTABLE_ROOTS)), None)
     if outside:
@@ -264,14 +260,10 @@ def impacted_scope(repo_dir: Path, changed: list[str], code: list[str]) -> tuple
             return FULL, [], f"impacted selector found no honest subset: {reason}"
         test_files = [path for path in tracked_test_files(repo_dir) if in_test_tree(path)]
         consumers = set().union(*(support_consumers(repo_dir, path, test_files) for path in support))
-        if not selected and not consumers and not all(path.startswith(WEB_ROOT) for path in code):
-            return FULL, [], f"impacted selector found no honest subset: {reason}"
         sources = [path for path in code if path.endswith(".py") and not is_test_path(path) and path not in support]
-        untested = next((path for path in sources if not select_for_paths(repo_dir, [path])[0]), None)
+        untested = [path for path in sources if _named_by_no_test(repo_dir, path)]
     except RuntimeError as error:
         return FULL, [], f"impacted selection failed: {error}"
-    if untested:
-        return FULL, [], f"no test file names {untested}, so its tests cannot be targeted"
     union = {*selected, *consumers}
     share = recorded_time_share(repo_dir, union)
     if share > MAX_SELECTED_TIME_SHARE:
@@ -283,10 +275,11 @@ def impacted_scope(repo_dir: Path, changed: list[str], code: list[str]) -> tuple
                 f"of the recorded runtime, over the {MAX_SELECTED_TIME_SHARE:.0%} cap"
             ),
         )
-    gates = [path for path in (*ALWAYS_RUN, *REPO_WIDE_GATES) if (repo_dir / path).is_file()]
+    if untested:
+        reason = f"{reason}; no test file names {', '.join(untested)}"
     if consumers:
         reason = f"{reason}; plus {len(consumers)} test files that load {', '.join(support)}"
-    return IMPACTED, sorted({*union, *gates}), f"impacted selector: {reason}"
+    return IMPACTED, sorted({*union, *repo_wide_gates(repo_dir)}), f"impacted selector: {reason}"
 
 
 def decide(repo_dir: Path, base_sha: str, head_sha: str, *, impacted: bool = False) -> tuple[str, list[str], str]:
