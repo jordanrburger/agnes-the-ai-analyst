@@ -27,7 +27,9 @@ function CatalogTableDetailRoute() {
   const client = tableDetailApi(api)
   const [previewOpen, setPreviewOpen] = useState(false)
   const canChat = bootstrap.user.can_chat === true
-  const [columnSearch, setColumnSearch] = useState('')
+  const [search, setSearch] = useState({ tableId: table_id, term: '' })
+  const columnSearch = search.tableId === table_id ? search.term : ''
+  const setColumnSearch = (term: string) => setSearch({ tableId: table_id, term })
   const brand = bootstrap.instance.brand_short || bootstrap.instance.brand || 'Agnes'
 
   const query = useQuery({
