@@ -67,7 +67,7 @@
   - Check the head first: `ls migrations/versions | sort | tail -3`. M3 adds `0244_memory_item_usage`, and slice 1 adds a `0243`/`0245` that will be renumbered.
   - Name the revision `<head+1>_memory_checks`.
   - After any `main` merge, `alembic heads` must print exactly one head.
-- **Tests.** `source .venv/bin/activate` first. Per task, run the named tests. Before the PR, run `--lane impacted`, then the hand-run gates in Task 14.
+- **Tests.** `source .venv/bin/activate` first. Per task, run the named tests. Before the PR, run `--lane impacted`, then the hand-run gates in Task 15.
 
 ## Review Focus
 
@@ -3253,7 +3253,286 @@ git commit -m "feat(memory): list memory checks, show their runs and re-queue a 
 
 ---
 
-### Task 13: Acceptance — the worked example, and no leak
+### Task 13: On-write check requests — M5's `request_memory_checks` hook
+
+M5a (branch `claude/corporate-memory-m5a-capture`, plan `docs/superpowers/plans/2026-10-09-corporate-memory-m5-capture-and-kai.md`, Task A4) defines this hook:
+
+```python
+request_memory_checks(proposal_ids: Sequence[str]) -> dict
+```
+
+It lives in `src/corporate_memory/checks.py`. In M5 its body always returns `{"status": "not_available", "milestone": "M4", "proposal_ids": [...]}`, and M5 says M4 fills it in. It has two callers:
+- the direct (explicit-capture) improvement job, with the proposals it created;
+- Kai-note evidence withdrawal (M5 Task B4), with the `retire` and `update` proposals it opened.
+
+This task gives it a body. The proposals it names are queued for checking ahead of the 10-minute batch. This is M4's share of spec §10 criterion 9 ("a proposal with a run check in the review queue within five minutes"). The rest of that criterion, running the attempts in parallel, is split out by name under *Out of scope*.
+
+**Files:**
+- Create or modify: `src/corporate_memory/checks.py`.
+  - If M5a has merged, replace the stub's body and keep its signature.
+  - If M4 merges first, create the module with this body. M5a's Task A4 Step 3 then becomes "already exists"; tell the M5 session.
+- Modify: `app/worker/kinds_memory_checks.py` (`enqueue_memory_checks`; a payload `{"proposal_ids": [...]}` limits a run to those proposals)
+- Modify: `src/repositories/improvement_proposals_pg.py` (`claim_for_evaluation` gains `proposal_ids`)
+- Modify: `src/corporate_memory/check_runner.py` (`run_checks` gains `proposal_ids`)
+- Modify: `tests/test_corporate_memory_improve_job.py`, if M5a has merged: its assertion `out["checks"] == {"status": "not_available", ...}` becomes the real result
+- Test: `tests/test_memory_check_request.py`, plus additions to `tests/db_pg/test_improvement_proposal_states_pg.py` and `tests/db_pg/test_memory_check_runner_pg.py`
+
+**Interfaces:**
+- Consumes: Task 3's `claim_for_evaluation` and `requeue_for_evaluation`; Task 10's `run_checks` and job kind; `jobs_repo().enqueue(kind, payload, *, priority, max_attempts, idempotency_key, ...)` (`src/repositories/jobs_pg.py:172`); `app.worker.registry.job_max_attempts`.
+- Produces `request_memory_checks(proposal_ids: Sequence[str]) -> dict`. It never raises, because both M5 callers put its result straight into a job result. It returns one of:
+  - `{"status": "queued", "proposal_ids": [eligible ids], "skipped": [ids], "job_id": str}`;
+  - `{"status": "none", "proposal_ids": [], "skipped": [ids]}` when no named proposal is a memory proposal that is `drafted`, `unverified` or `verified`;
+  - `{"status": "disabled", "reason": "corporate_memory_v2 disabled" | "requires the Postgres app-state backend" | "check budget is 0", "proposal_ids": [...]}`;
+  - `{"status": "error", "reason": "enqueue_failed", "proposal_ids": [...]}`. The proposals still get checked by the next 10-minute tick.
+- Produces `enqueue_memory_checks(proposal_ids: Sequence[str]) -> dict | None` in `app/worker/kinds_memory_checks.py`. It calls `jobs_repo().enqueue("corporate-memory-check", {"proposal_ids": sorted_ids}, priority=CHECK_REQUEST_PRIORITY, max_attempts=job_max_attempts(KIND), idempotency_key=f"corporate-memory-check:{sha256(','.join(sorted_ids))[:16]}")` and returns the row. Two calls for the same ids while the first job is still queued or running return the same job (`deduped`).
+- Produces `CHECK_REQUEST_PRIORITY = 10`. This is above the scheduled tick's default `0`, so a worker claims a requested run first.
+- Changes `claim_for_evaluation(*, limit: int, proposal_ids: Sequence[str] | None = None)`. With `proposal_ids`, it claims only those: memory proposals in `drafted`, `FOR UPDATE SKIP LOCKED`.
+- Changes `run_checks(*, executor, extractor, deadline, catalog, now=None, proposal_ids: Sequence[str] | None = None)`. With `proposal_ids`:
+  - it still runs the stale sweep;
+  - it resumes only running evaluations of those proposals;
+  - it claims only those proposals;
+  - it ignores `MAX_PROPOSALS_PER_TICK`.
+
+**What `request_memory_checks` does:**
+1. If `get_memory_config()` is `None`, return `disabled`. If `memory_checks_repo()` raises `RequiresPostgresBackend`, return `disabled`. If the config's `check_daily_budget_usd` is `0`, return `disabled`.
+2. Split the ids into **eligible** and **skipped**. Eligible means a memory proposal in `drafted`, or one in `unverified` or `verified` that `requeue_for_evaluation` moves back to `drafted`. An `unverified` proposal is re-queued only when its latest evaluation's reason is `budget_exhausted`, `error`, `stale` or `no_checks`, or when it has no evaluation at all. A proposal that was checked and found `no_lift` or `regression` is not re-run, because M5 calls this hook again on every new piece of evidence and the answer would not change. Everything else is skipped: `evaluating`, decided, `semantic_model`, unknown.
+3. If nothing is eligible, return `none`. Otherwise call `enqueue_memory_checks(eligible)` and return `queued` with the job id. If the enqueue raises, return `error`.
+
+The job then behaves like the tick, for those proposals only. `run_corporate_memory_checks(payload)` passes `payload.get("proposal_ids")` to `run_checks`. Any proposal the scheduled tick already claimed is skipped: `SKIP LOCKED` plus the `drafted` filter mean no proposal is ever evaluated twice at once. The budget, the overlay rules and the `unverified`-on-error rules are unchanged.
+
+- [ ] **Step 1: Write the failing tests**
+
+`tests/test_memory_check_request.py`:
+
+```python
+from __future__ import annotations
+
+import pytest
+
+from src.corporate_memory import checks
+
+
+@pytest.fixture
+def ready(monkeypatch):
+    monkeypatch.setattr(checks, "get_memory_config", lambda: {"enabled": True, "check_daily_budget_usd": 5.0})
+    monkeypatch.setattr(checks, "_require_postgres", lambda: None)
+
+
+def test_eligible_proposals_are_queued_in_one_prioritised_job(ready, monkeypatch):
+    monkeypatch.setattr(checks, "_eligible", lambda ids: (["prop_1", "prop_2"], ["prop_9"]))
+    queued = []
+    monkeypatch.setattr(checks, "_enqueue", lambda ids: queued.append(list(ids)) or {"id": "job_1"})
+    out = checks.request_memory_checks(["prop_2", "prop_1", "prop_9"])
+    assert out == {"status": "queued", "proposal_ids": ["prop_1", "prop_2"], "skipped": ["prop_9"], "job_id": "job_1"}
+    assert queued == [["prop_1", "prop_2"]]
+
+
+def test_nothing_eligible_queues_nothing(ready, monkeypatch):
+    monkeypatch.setattr(checks, "_eligible", lambda ids: ([], list(ids)))
+    monkeypatch.setattr(checks, "_enqueue", lambda ids: pytest.fail("must not enqueue"))
+    assert checks.request_memory_checks(["prop_9"])["status"] == "none"
+
+
+@pytest.mark.parametrize(
+    ("config", "reason"),
+    [(None, "corporate_memory_v2 disabled"), ({"enabled": True, "check_daily_budget_usd": 0.0}, "check budget is 0")],
+)
+def test_disabled_says_why(monkeypatch, config, reason):
+    monkeypatch.setattr(checks, "get_memory_config", lambda: config)
+    monkeypatch.setattr(checks, "_require_postgres", lambda: None)
+    out = checks.request_memory_checks(["prop_1"])
+    assert (out["status"], out["reason"]) == ("disabled", reason)
+
+
+def test_duckdb_is_disabled_not_an_error(monkeypatch):
+    from src.repository_errors import RequiresPostgresBackend
+
+    monkeypatch.setattr(checks, "get_memory_config", lambda: {"enabled": True, "check_daily_budget_usd": 5.0})
+
+    def no_pg():
+        raise RequiresPostgresBackend("memory checks")
+
+    monkeypatch.setattr(checks, "_require_postgres", no_pg)
+    assert checks.request_memory_checks(["prop_1"])["status"] == "disabled"
+
+
+def test_a_failed_enqueue_never_raises(ready, monkeypatch):
+    monkeypatch.setattr(checks, "_eligible", lambda ids: (list(ids), []))
+
+    def boom(ids):
+        raise RuntimeError("queue down")
+
+    monkeypatch.setattr(checks, "_enqueue", boom)
+    assert checks.request_memory_checks(["prop_1"]) == {
+        "status": "error", "reason": "enqueue_failed", "proposal_ids": ["prop_1"],
+    }
+
+
+def test_the_job_is_prioritised_and_deduplicated(monkeypatch):
+    from app.worker import kinds_memory_checks as mod
+
+    seen = []
+
+    class Jobs:
+        def enqueue(self, kind, payload, **kw):
+            seen.append((kind, payload, kw["priority"], kw["idempotency_key"]))
+            return {"id": "job_1", "deduped": len(seen) > 1}
+
+    monkeypatch.setattr(mod, "jobs_repo", lambda: Jobs())
+    mod.enqueue_memory_checks(["prop_2", "prop_1"])
+    mod.enqueue_memory_checks(["prop_1", "prop_2"])
+    assert seen[0][0] == "corporate-memory-check"
+    assert seen[0][1] == {"proposal_ids": ["prop_1", "prop_2"]}
+    assert seen[0][2] == mod.CHECK_REQUEST_PRIORITY > 0
+    assert seen[0][3] == seen[1][3]
+```
+
+Add to `tests/db_pg/test_improvement_proposal_states_pg.py`:
+
+```python
+def test_a_targeted_claim_takes_only_the_named_proposals(proposals):
+    older = _create(proposals, "Fiscal year starts in July.")
+    named = _create(proposals)
+    claimed = proposals.claim_for_evaluation(limit=5, proposal_ids=[named["id"]])
+    assert [p["id"] for p in claimed] == [named["id"]]
+    assert proposals.get(older["id"])["status"] == "drafted"
+```
+
+Add `_eligible` tests against real rows to `tests/db_pg/test_memory_check_runner_pg.py`:
+- a `drafted` proposal is eligible;
+- an `unverified` proposal whose latest evaluation's reason is `budget_exhausted` is re-queued and eligible;
+- an `unverified` proposal with reason `no_lift` is skipped;
+- `evaluating`, `applied` and `semantic_model` proposals are skipped.
+
+Also add `test_a_requested_run_evaluates_only_those_proposals`: two drafted proposals, then `run_checks(..., proposal_ids=[second])` with the recorded executor; only the second has an evaluation.
+
+If M5a is on `main`, also change its `tests/test_corporate_memory_improve_job.py` assertion: with memory off in that test's fakes, `out["checks"]["status"] == "disabled"`.
+
+- [ ] **Step 2: Run to verify they fail**
+
+Run: `.venv/bin/pytest tests/test_memory_check_request.py tests/db_pg/test_improvement_proposal_states_pg.py tests/db_pg/test_memory_check_runner_pg.py -q`
+Expected: FAIL.
+
+- [ ] **Step 3: Implement**
+
+`src/corporate_memory/checks.py`:
+
+```python
+from __future__ import annotations
+
+import logging
+from collections.abc import Sequence
+
+from app.instance_config import get_memory_config
+from src.repository_errors import RequiresPostgresBackend
+
+logger = logging.getLogger(__name__)
+
+REQUEUE_REASONS = frozenset({"budget_exhausted", "error", "stale", "no_checks"})
+
+
+def _require_postgres() -> None:
+    from src.repositories import memory_checks_repo
+
+    memory_checks_repo()
+
+
+def _eligible(proposal_ids: Sequence[str]) -> tuple[list[str], list[str]]:
+    from src.repositories import improvement_proposals_repo, memory_checks_repo
+
+    proposals, checks = improvement_proposals_repo(), memory_checks_repo()
+    eligible: list[str] = []
+    skipped: list[str] = []
+    for proposal_id in dict.fromkeys(proposal_ids):
+        proposal = proposals.get(proposal_id)
+        status = (proposal or {}).get("status")
+        if proposal is None or (proposal.get("target_kind") or "memory") != "memory":
+            skipped.append(proposal_id)
+        elif status == "drafted":
+            eligible.append(proposal_id)
+        elif status in ("unverified", "verified"):
+            latest = checks.latest_evaluation(proposal_id)
+            rerun = latest is None or latest.get("reason") in REQUEUE_REASONS
+            if rerun and proposals.requeue_for_evaluation(proposal_id):
+                eligible.append(proposal_id)
+            else:
+                skipped.append(proposal_id)
+        else:
+            skipped.append(proposal_id)
+    return sorted(eligible), skipped
+
+
+def _enqueue(proposal_ids: Sequence[str]) -> dict | None:
+    from app.worker.kinds_memory_checks import enqueue_memory_checks
+
+    return enqueue_memory_checks(proposal_ids)
+
+
+def request_memory_checks(proposal_ids: Sequence[str]) -> dict:
+    ids = list(proposal_ids)
+    config = get_memory_config()
+    if config is None:
+        return {"status": "disabled", "reason": "corporate_memory_v2 disabled", "proposal_ids": ids}
+    try:
+        _require_postgres()
+    except RequiresPostgresBackend:
+        return {"status": "disabled", "reason": "requires the Postgres app-state backend", "proposal_ids": ids}
+    if float(config.get("check_daily_budget_usd") or 0.0) <= 0:
+        return {"status": "disabled", "reason": "check budget is 0", "proposal_ids": ids}
+    try:
+        eligible, skipped = _eligible(ids)
+        if not eligible:
+            return {"status": "none", "proposal_ids": [], "skipped": skipped}
+        row = _enqueue(eligible)
+    except Exception:
+        logger.warning("memory checks: could not queue a requested run; the next tick picks it up", exc_info=True)
+        return {"status": "error", "reason": "enqueue_failed", "proposal_ids": ids}
+    return {"status": "queued", "proposal_ids": eligible, "skipped": skipped, "job_id": (row or {}).get("id")}
+```
+
+`verified` is in the eligible branch only so that a person's explicit re-queue route (Task 12) and this hook share one rule. In practice M5 never names a `verified` proposal, and `latest.reason == "verified"` is not in `REQUEUE_REASONS`, so a verified proposal is skipped.
+
+In `app/worker/kinds_memory_checks.py`:
+
+```python
+import hashlib
+
+from app.worker.registry import job_max_attempts
+from src.repositories import jobs_repo
+
+KIND = "corporate-memory-check"
+CHECK_REQUEST_PRIORITY = 10
+
+
+def enqueue_memory_checks(proposal_ids: Sequence[str]) -> dict | None:
+    ids = sorted(dict.fromkeys(proposal_ids))
+    digest = hashlib.sha256(",".join(ids).encode()).hexdigest()[:16]
+    return jobs_repo().enqueue(
+        KIND,
+        {"proposal_ids": ids},
+        priority=CHECK_REQUEST_PRIORITY,
+        max_attempts=job_max_attempts(KIND),
+        idempotency_key=f"{KIND}:{digest}",
+    )
+```
+
+Confirm that a higher `priority` is claimed first: `grep -n "priority" src/repositories/jobs_pg.py app/worker/runtime.py`. If the claim orders ascending, use `-10` and say so in the PR. In `run_corporate_memory_checks`, pass `proposal_ids=payload.get("proposal_ids")` to `run_checks`. Thread `proposal_ids` through `run_checks` and `claim_for_evaluation` as described in *Interfaces*.
+
+- [ ] **Step 4: Run to verify they pass**
+
+Run: `.venv/bin/pytest tests/test_memory_check_request.py tests/db_pg/test_improvement_proposal_states_pg.py tests/db_pg/test_memory_check_runner_pg.py tests/test_memory_check_job.py -q`. If M5a is on main, add `tests/test_corporate_memory_improve_job.py`.
+Expected: PASS.
+
+- [ ] **Step 5: Commit**
+
+```bash
+git add src/corporate_memory/checks.py app/worker/kinds_memory_checks.py src/repositories/improvement_proposals_pg.py src/corporate_memory/check_runner.py tests/
+git commit -m "feat(memory): M5's request_memory_checks queues a prioritised check run for new proposals"
+```
+
+---
+
+### Task 14: Acceptance — the worked example, and no leak
 
 **Files:**
 - Create: `tests/db_pg/test_memory_worked_example_pg.py` (spec §10 criterion 1)
@@ -3299,7 +3578,7 @@ git commit -m "test(memory): the bench example end to end, and no candidate reac
 
 ---
 
-### Task 14: Glossary, docs, C4, changelog and the PR gates
+### Task 15: Glossary, docs, C4, changelog and the PR gates
 
 **Files:**
 - Modify: `GLOSSARY.md` (`## Memory`)
@@ -3330,7 +3609,7 @@ Add a section "Memory checks" to `docs/corporate-memory-v2.md`. It covers:
 - the proposal lifecycle `drafted → evaluating → verified | unverified`;
 - the three settings and that `0` turns checks off;
 - that cost lands in `llm_calls` under `corporate_memory` / `memory_check_run` and `memory_check_draft`;
-- that the job runs every 10 minutes on processes that run chat;
+- that the job runs every 10 minutes on processes that run chat, and that `request_memory_checks` (used by M5's explicit capture and Kai-note withdrawal) queues a run for named proposals ahead of that batch, while a proposal checked and found `no_lift` or `regression` is not re-run on new evidence;
 - that the runner is `memory-check-runner@system.local`, with the access every person has and never Admin, so a question that needs a restricted table fails in both arms and leaves the proposal to a person;
 - that its runs never appear in session analysis, signals, usage or anyone's history;
 - that a check runner session's sandbox is closed after every attempt;
@@ -3351,7 +3630,7 @@ Run `python3 scripts/c4.py show <the corporate memory component id>`; find it wi
 
 ```markdown
 ### Added
-- **Memory checks for corporate memory proposals (rebuilt memory, behind `corporate_memory_v2.enabled`, Postgres-only).** Each proposed memory change gets one or two drafted questions with phrases the right answer must and must not contain. Every ten minutes the question is run as a normal agent turn several times without the change and several times with it applied, and the proposal is marked verified when the change clearly improves the answer and no related item's check gets worse. With `approval_policy: auto`, a verified create or update proposal that meets the policy is now applied without a person. Checks run as a new system identity with the access every person has, are kept out of session analysis, and close their sandbox after each run. Their cost is recorded under the `corporate_memory` workload and capped by the new `corporate_memory_v2.check_daily_budget_usd` (default 5 USD a day; a proposal the budget cannot cover stays unverified). New settings `check_runs_per_arm` and `check_margin`. Checks can be listed and re-run with `GET /api/memory/checks`, `POST /api/memory/proposals/{id}/evaluations` and `agnes admin memory checks`.
+- **Memory checks for corporate memory proposals (rebuilt memory, behind `corporate_memory_v2.enabled`, Postgres-only).** Each proposed memory change gets one or two drafted questions with phrases the right answer must and must not contain. Every ten minutes, or straight away for a proposal written by explicit capture, the question is run as a normal agent turn several times without the change and several times with it applied, and the proposal is marked verified when the change clearly improves the answer and no related item's check gets worse. With `approval_policy: auto`, a verified create or update proposal that meets the policy is now applied without a person. Checks run as a new system identity with the access every person has, are kept out of session analysis, and close their sandbox after each run. Their cost is recorded under the `corporate_memory` workload and capped by the new `corporate_memory_v2.check_daily_budget_usd` (default 5 USD a day; a proposal the budget cannot cover stays unverified). New settings `check_runs_per_arm` and `check_margin`. Checks can be listed and re-run with `GET /api/memory/checks`, `POST /api/memory/proposals/{id}/evaluations` and `agnes admin memory checks`.
 ```
 
 - [ ] **Step 5: Run every gate**
@@ -3384,7 +3663,16 @@ git commit -m "docs(memory): memory checks in the glossary, reference doc, C4 mo
   - `evaluate_proposal`'s attempt loop, which M6 generalises to "evaluate an item's checks against its current revision". A failing re-check then opens a `retire` or `update` proposal with the failing run as evidence.
 - **Checks for semantic proposals (§5.10).** Data probes stand in, in semantic slice 2. The semantic equivalent of the overlay, a check run with the candidate annotation applied, is an explicitly later release.
 - **The admin page.** The *Review* section's check results, run detail and *Loop health* cost are M6's React page. M4 ships the API those read.
-- **Faster explicit capture (M5, criterion 9).** "A proposal with a run check within five minutes" needs an on-write enqueue and parallel attempts. M4 runs on a 10-minute cadence with serial attempts, about 2 × k × (checks + regression checks) turns, so 12–24 turns per proposal. M5 should enqueue `corporate-memory-check` when it writes an explicit-capture proposal, and decide whether to raise the runner's concurrency cap.
+- **Parallel check attempts, the rest of criterion 9 — follow-up "M4 follow-up: parallel memory-check attempts for the five-minute capture target", to be filed under #3836.** Spec §10 criterion 9 wants an explicit capture to reach the review queue "with a run check" within five minutes. M4 owns two pieces of that:
+  - the on-write request: Task 13 implements M5's `request_memory_checks` hook, with a prioritised job;
+  - the check itself.
+
+  M4's attempts still run one after another. That is about 2 × k × (checks + regression checks) agent turns, so 12–24 turns, and several minutes even with the request at the front of the queue. Meeting five minutes reliably needs the follow-up to:
+  - run a requested proposal's attempts concurrently on the chat loop (`asyncio.gather` over `ChatTurnExecutor`), bounded by a new `corporate_memory_v2.check_parallel_attempts` key;
+  - lift or raise the chat per-user concurrency cap (`concurrency_cap`) for the check runner, which today would turn concurrent attempts into `concurrency_cap` errors;
+  - add a timing test with the recorded executor, plus the end-to-end criterion 9 test in M5 switched from `not_available` to a run check.
+
+  Until that lands, criterion 9's run check completes within one requested job, but not reliably within five minutes.
 - **Agent-scoped checks.** `memory_checks.agent_id` exists, matching the knowledge evaluation design, and is always `NULL`: checks run on the runner's default stack. Running a check as a specific agent profile (so its narrowing applies) can come with the general harness.
 - **The general knowledge-check harness.** `knowledge_checks` / `knowledge_check_runs` (the 2026-09-05 design) can absorb these tables later: same column names, `arm` and `role` added. That migration is not M4's.
 
