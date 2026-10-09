@@ -175,6 +175,8 @@ def _check_aggregate(node: exp.Expression, path: str, findings: list[Finding]) -
     argument = node.this
     if isinstance(node, exp.Count):
         if isinstance(argument, exp.Star):
+            if node.args.get("expressions") or set(node.args) - {"this", "expressions", "big_int"}:
+                findings.append(Finding(path, "aggregate_modifier", "COUNT(*) takes no other arguments"))
             return
         if isinstance(argument, exp.Distinct):
             expressions = argument.expressions

@@ -3,7 +3,16 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
-from src.repositories import RequiresPostgresBackend, metric_approvals_repo, metric_owners_repo, table_registry_repo
+import sqlglot
+from sqlglot import exp
+
+from src.repositories import (
+    RequiresPostgresBackend,
+    metric_approvals_repo,
+    metric_owners_repo,
+    profile_repo,
+    table_registry_repo,
+)
 from src.semantic.metric_compiler import CompileError, compile_metric_request
 from src.semantic.metric_contract import (
     ALLOWED_GRAINS,
@@ -109,7 +118,37 @@ def table_findings(metric: dict[str, Any], normalized: dict[str, Any], today: An
         return [Finding("table", "metric_table_unresolved", "the metric must reference exactly one registered table")]
     if normalized["table"] != table["id"]:
         return [Finding("table", "table_mismatch", f"contract table must be the metric's table '{table['id']}'")]
+    column_findings = column_existence_findings(normalized, table["id"])
+    if column_findings:
+        return column_findings
     return probe_contract(normalized, table["name"], today)
+
+
+def referenced_columns(contract: dict[str, Any]) -> list[tuple[str, str]]:
+    found: list[tuple[str, str]] = [("time_column", contract["time_column"])]
+    found.extend((f"dimensions[{i}]", name) for i, name in enumerate(contract["dimensions"]))
+    expressions = [("aggregate", contract["aggregate"])]
+    expressions.extend((f"required_predicates[{i}]", p) for i, p in enumerate(contract["required_predicates"]))
+    for path, text in expressions:
+        for column in sqlglot.parse_one(text, read="duckdb").find_all(exp.Column):
+            found.append((path, column.name))
+    return found
+
+
+def table_column_names(table_id: str) -> set[str]:
+    profile = profile_repo().get(table_id) or {}
+    return {str(c["name"]).lower() for c in profile.get("columns") or [] if c.get("name")}
+
+
+def column_existence_findings(contract: dict[str, Any], table_id: str) -> list[Finding]:
+    known = table_column_names(table_id)
+    if not known:
+        return [Finding("table", "columns_unknown", f"column metadata for table '{table_id}' is not available yet")]
+    return [
+        Finding(path, "unknown_column", f"column '{name}' does not exist on table '{table_id}'")
+        for path, name in referenced_columns(contract)
+        if name.lower() not in known
+    ]
 
 
 def eligibility_findings(

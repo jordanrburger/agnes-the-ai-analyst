@@ -917,7 +917,7 @@ revocation; a metric's state is `approved` when a non-revoked row's hash still
 equals the hash recomputed from the live row and that row's contract,
 `lapsed` when non-revoked rows exist but none match, and `none` otherwise.
 `metric_owners` holds the owner; a metric without one cannot be approved.
-`PUT /api/metrics/{id}/approval` accepts as `expected_definition_hash` either
+`PUT /api/metric-approvals/{id}` accepts as `expected_definition_hash` either
 the hash with the submitted contract or the metric-only hash from
 `approval-preview`, so an approver can edit the prefilled contract.
 

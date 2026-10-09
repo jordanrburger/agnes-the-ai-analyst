@@ -312,12 +312,12 @@ def metric_owner(
         typer.echo("Error: give an owner email, or --remove without one.", err=True)
         raise typer.Exit(2)
     if remove:
-        resp = api_delete(f"/api/admin/metrics/{metric_id}/owner")
+        resp = api_delete(f"/api/admin/metric-owners/{metric_id}")
         if resp.status_code != 204:
             _fail(resp)
         typer.echo(f"Removed the owner of {metric_id}.")
         return
-    resp = api_put(f"/api/admin/metrics/{metric_id}/owner", json={"owner": owner})
+    resp = api_put(f"/api/admin/metric-owners/{metric_id}", json={"owner": owner})
     if resp.status_code != 200:
         _fail(resp)
     data = resp.json()
@@ -330,7 +330,7 @@ def metric_approval_preview(
     as_json: bool = typer.Option(False, "--json", help="Print the full preview as JSON"),
 ):
     """Show the contract prefilled from the metric and the hash to approve against."""
-    resp = api_get(f"/api/metrics/{metric_id}/approval/preview")
+    resp = api_get(f"/api/metric-approvals/{metric_id}/preview")
     if resp.status_code != 200:
         _fail(resp)
     data = resp.json()
@@ -367,7 +367,7 @@ def metric_approve(
         typer.echo(f"Error: cannot read the contract file: {e}", err=True)
         raise typer.Exit(2)
     resp = api_put(
-        f"/api/metrics/{metric_id}/approval",
+        f"/api/metric-approvals/{metric_id}",
         json={"contract": contract_body, "max_age_s": max_age, "expected_definition_hash": expected_hash},
     )
     if resp.status_code != 200:
@@ -382,7 +382,7 @@ def metric_revoke(
     reason: str = typer.Option(..., "--reason", help="Why the approval is withdrawn"),
 ):
     """Revoke the approval of a metric (metric owner or admin)."""
-    resp = api_post(f"/api/metrics/{metric_id}/approval/revoke", json={"reason": reason})
+    resp = api_post(f"/api/metric-approvals/{metric_id}/revoke", json={"reason": reason})
     if resp.status_code != 200:
         _fail(resp)
     typer.echo(f"Revoked the approval of {metric_id}.")

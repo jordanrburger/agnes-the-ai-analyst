@@ -7,7 +7,7 @@ from pydantic import BaseModel, Field
 
 from app.api.metrics import _first_inaccessible_table
 from app.auth.access import is_admin_session, require_admin
-from app.auth.dependencies import _get_db, get_current_user
+from app.auth.dependencies import _get_db, get_current_user, require_person_credential
 from app.auth.session_principal import PRINCIPAL_TYPES
 from src.audit_helpers import client_kind_from_user, log_safe
 from src.rbac import get_accessible_tables, table_not_in_stack_message
@@ -139,7 +139,11 @@ def _resolve_owner(reference: str) -> dict[str, Any]:
     return row
 
 
-@router.put("/api/admin/metrics/{metric_id:path}/owner", response_model=OwnerAssignment)
+@router.put(
+    "/api/admin/metric-owners/{metric_id:path}",
+    response_model=OwnerAssignment,
+    dependencies=[Depends(require_person_credential)],
+)
 def assign_metric_owner(
     metric_id: str,
     body: OwnerBody,
@@ -170,7 +174,9 @@ def assign_metric_owner(
     }
 
 
-@router.delete("/api/admin/metrics/{metric_id:path}/owner", status_code=204)
+@router.delete(
+    "/api/admin/metric-owners/{metric_id:path}", status_code=204, dependencies=[Depends(require_person_credential)]
+)
 def remove_metric_owner(
     metric_id: str,
     user: dict = Depends(require_admin),
@@ -191,7 +197,7 @@ def remove_metric_owner(
     )
 
 
-@router.get("/api/metrics/{metric_id:path}/approval/preview", response_model=ApprovalPreview)
+@router.get("/api/metric-approvals/{metric_id:path}/preview", response_model=ApprovalPreview)
 def preview_metric_approval(
     metric_id: str,
     user: dict = Depends(get_current_user),
@@ -229,11 +235,11 @@ def preview_metric_approval(
     }
 
 
-@router.put("/api/metrics/{metric_id:path}/approval", response_model=ApprovalBlock)
+@router.put("/api/metric-approvals/{metric_id:path}", response_model=ApprovalBlock)
 def approve_metric(
     metric_id: str,
     body: ApprovalBody,
-    user: dict = Depends(get_current_user),
+    user: dict = Depends(require_person_credential),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
     """Approve a metric under an explicit contract (owner or admin).
@@ -294,11 +300,11 @@ def approve_metric(
     return evaluate_approval(metric, approvals.list_active(metric_id), owner)
 
 
-@router.post("/api/metrics/{metric_id:path}/approval/revoke", response_model=ApprovalBlock)
+@router.post("/api/metric-approvals/{metric_id:path}/revoke", response_model=ApprovalBlock)
 def revoke_metric_approval(
     metric_id: str,
     body: RevokeBody,
-    user: dict = Depends(get_current_user),
+    user: dict = Depends(require_person_credential),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
     """Revoke the metric's current approval (owner or admin)."""
