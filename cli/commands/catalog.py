@@ -209,6 +209,27 @@ def _echo_one_metric(metric_id: str, m: dict) -> None:
         for note in m["notes"]:
             typer.echo(f"  - {note}")
     _echo_constraints(m.get("validation"))
+    _echo_approval(m.get("approval"))
+
+
+def _echo_approval(approval) -> None:
+    if not isinstance(approval, dict):
+        return
+    state = approval.get("state", "none")
+    if state == "unavailable":
+        typer.echo("Approval:     unavailable on this instance")
+        return
+    line = f"Approval:     {state}"
+    if state in ("approved", "lapsed"):
+        line += f" by {approval.get('approved_by')} at {approval.get('approved_at')}, max age {approval.get('max_age_s')}s"
+        if approval.get("admin_override"):
+            line += " (admin override)"
+        if state == "lapsed":
+            line += " - the definition changed since; the number is not verified"
+    owner = approval.get("owner")
+    if owner:
+        line += f"; owner {owner.get('email') or owner.get('user_id')}"
+    typer.echo(line)
 
 
 def _echo_constraints(validation) -> None:
