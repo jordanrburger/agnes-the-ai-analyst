@@ -298,6 +298,7 @@ def _empty_combined_hint(collections: int, tables: int, metrics: int) -> str:
 
 @router.get("/search")
 async def knowledge_search(
+    request: Request,
     q: str = Query(..., min_length=1, description="Search query"),
     k: int = Query(10, ge=1, le=50),
     user: dict = Depends(get_current_user),
@@ -419,6 +420,11 @@ async def knowledge_search(
     # surface, grants notwithstanding — the same post-filter /library applies.
     plugins = _accessible_plugins(user)
 
+    from src.corporate_memory.delivery import audience_for, delivery_enabled
+    from src.corporate_memory.search import search_items
+
+    memory_hits = search_items(audience_for(user), q, k=k) if delivery_enabled() else None
+
     results = unified_search(
         q,
         corpus_ids=corpus_ids,
@@ -428,8 +434,16 @@ async def knowledge_search(
         metrics=metrics,
         plugins=plugins,
         chunk_hits=chunk_hits,
+        knowledge_hits=memory_hits,
         k=k,
     )
+    chat_session_id = getattr(request.state, "chat_session_id", None)
+    if memory_hits and chat_session_id:
+        from src.audit_helpers import identity_for_audit
+        from src.corporate_memory.usage import record_retrieved
+
+        caller_id, _email = identity_for_audit(user)
+        record_retrieved(chat_session_id, results, user_id=caller_id)
     # §5.9: every hit carries `open`, whether it opens natively (desktop) or
     # in the browser. A chunk hit's browser path needs its corpus's slug —
     # resolved ONCE per response (never per hit) over `corpus_ids`, which is
