@@ -290,6 +290,7 @@
   .ag-abt-callout { background: var(--ds-accent-warn-bg); color: var(--ds-accent-warn-ink); border: 1px solid var(--ds-accent-warn-line); border-radius: 10px; padding: 10px 14px; font-size: 13.5px; line-height: 1.45; }
   .ag-abt-callout-t { font-weight: 600; }
   .ag-abt-callout-b { margin-top: 2px; }
+  .ag-abt-callout[data-ag-abt-callout="deactivated"] { background: var(--ds-accent-info-bg); color: var(--ds-accent-info-ink); border-color: var(--ds-accent-info-line, var(--ds-accent-info-bg)); }
   ul.ag-abt-callout-b { margin: 6px 0 0; padding-left: 18px; }
   .ag-abt-details { border-top: 1px solid var(--ds-border); padding-top: 14px; }
   .ag-abt-details summary { cursor: pointer; font-size: 14px; font-weight: 600; color: var(--ds-text-primary); }
@@ -3875,8 +3876,8 @@
     var o = cardOf(a).ownership || {};
     var out = '';
     if (o.owner_active === false) {
-      out += aboutCallout(esc(possessive(first)) + ' account is deactivated, so this agent may stop answering.',
-        'Ask an admin who should look after it now.', 'deactivated');
+      out += aboutCallout(esc(possessive(first)) + ' account is deactivated, so this agent is paused until an admin reassigns or removes it.',
+        '', 'deactivated');
     } else if (cardOf(a).status !== 'ready') {
       out += aboutCallout(esc(first) + ' is still working on this agent. It may change or stop working.', '', 'draft');
     }

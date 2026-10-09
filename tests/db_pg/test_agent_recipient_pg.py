@@ -325,7 +325,7 @@ def test_people_who_already_had_access_or_everyone_grants_are_not_notified(
 
 
 @pytest.mark.parametrize("backend", BACKENDS)
-def test_no_notice_for_a_deleted_agent_and_a_deactivated_owner_is_named(
+def test_no_notice_for_a_deleted_agent_or_deactivated_owner(
     tmp_path, monkeypatch, pg_engine, backend, sent
 ):
     from app.services.agent_share_notify import notify_agent_shared_with_you
@@ -337,8 +337,7 @@ def test_no_notice_for_a_deleted_agent_and_a_deactivated_owner_is_named(
     _grant(w["sales"])
     users_repo().update("dana", active=False)
     notify_agent_shared_with_you("ag1", w["sales"], actor_id="admin1", from_request=True)
-    assert {p["body"] for _, p in sent} == {"Shared with you via Sales Ops · Dana Novak (deactivated)"}
-    sent.clear()
+    assert sent == []
     notify_agent_shared_with_you("nope", w["sales"], actor_id="admin1")
     assert sent == []
 

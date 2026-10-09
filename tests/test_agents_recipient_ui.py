@@ -185,8 +185,8 @@ def test_callouts_show_the_agent_state_and_always_the_chat_reason():
 
 def test_callout_copy():
     dead = _out("aboutStateCallout(a)", _row(ownership={"owner_active": False}))
-    assert "Dana’s account is deactivated, so this agent may stop answering." in dead
-    assert "Ask an admin who should look after it now." in dead
+    assert "Dana’s account is deactivated, so this agent is paused until an admin reassigns or removes it." in dead
+    assert "callout-b" not in dead
     off = _out("aboutStateCallout(a)", prelude="CHAT_ENABLED = false;")
     assert "Web chat is off on this instance" in off
     assert "Nobody can talk to agents here until an admin turns it on." in off

@@ -6213,6 +6213,11 @@ function _paintTrustLine(host, agent) {
   const shared = !!agent && agent.mine === false;
   if (!shared) { host.hidden = true; return; }
   const owner = _sharedOwnerName(agent) || "the owner";
+  if (_agentOwnership(agent).owner_active === false) {
+    host.textContent = `${owner}'s account is deactivated. This agent is paused until an admin reassigns or removes it.`;
+    host.hidden = false;
+    return;
+  }
   const known = _agentOpenEnded.has(agent.id);
   if (!known) {
     host.hidden = true;

@@ -415,3 +415,8 @@ class TestTrustLine:
     def test_hidden_until_the_scope_is_known_and_for_own_agents(self):
         assert _trust(_shared("s1", "Pipeline digest"))["hidden"] is True
         assert _trust(_own("a1", "Mine"), open_ended=False)["hidden"] is True
+
+    def test_deactivated_owner_says_paused(self):
+        agent = _shared("s1", "Pipeline digest", ownership={"owner_active": False})
+        got = _trust(agent)
+        assert got["hidden"] is False and "deactivated" in got["text"] and "paused" in got["text"]

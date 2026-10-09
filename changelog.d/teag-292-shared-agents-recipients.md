@@ -22,7 +22,7 @@
   an agent is shared with it (approved request, Access page grant or an
   admin's share). The row leads with the agent's name and says "Shared with
   you via Sales Ops · Dana Novak", or "· added by <admin>" when an admin
-  added the group directly, with "(deactivated)" after a deactivated owner.
+  added the group directly.
   Not sent for Everyone shares, removals or people who already had the agent.
 - **Chat says whose access a shared agent answers with.** Under someone
   else's agent the generic "reads only what you can already reach" line is
@@ -54,6 +54,11 @@
   but the person still has chat access.
 - A notification whose inbox entry already exists (same event) no longer pops
   up live a second time.
+
+- A shared agent whose owner is deactivated says so: the About page shows a
+  neutral note ("... is paused until an admin reassigns or removes it") and
+  chat shows the same instead of a trust line. Recipients are not notified
+  about agents whose owner is deactivated.
 
 ### Internal
 

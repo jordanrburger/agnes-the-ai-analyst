@@ -195,7 +195,7 @@ def notify_agent_shared_with_you(
         if not owner_id or agent.get("deleted_at") is not None:
             return
         owner = users_repo().get_by_id(owner_id)
-        if owner is None:
+        if owner is None or owner.get("active") is False:
             return
         group = user_groups_repo().get(group_id)
         if not group:
@@ -229,8 +229,6 @@ def notify_agent_shared_with_you(
         name = _one_line(agent.get("name") or "an agent")
         group_name = _one_line(group.get("name") or "your group")
         owner_label = _display_name(owner)
-        if owner.get("active") is False:
-            owner_label += " (deactivated)"
         if from_request or not actor_id or str(actor_id) == owner_id:
             who = owner_label
         else:
