@@ -2,7 +2,7 @@ caddy = container "Caddy" "TLS termination, security headers and the reverse pro
     tags "Infrastructure"
 }
 
-spa = container "Web SPA" "React app running in the browser for every path web/spa-routes.json marks spa: true, plus widget islands mounted in Jinja pages; built into the image and served by the api's SPA shell." "React, TypeScript, Vite" {
+spa = container "Web SPA" "React app running in the browser for every path web/pages marks spa: true, plus widget islands mounted in Jinja pages; built into the image and served by the api's SPA shell." "React, TypeScript, Vite" {
     !include ../l3/spa/components.dsl
 }
 

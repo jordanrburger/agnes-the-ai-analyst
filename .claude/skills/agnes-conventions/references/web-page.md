@@ -88,7 +88,7 @@ Use canonical classes (`.btn`, `.btn-primary`, `.search-input`, `.data-table`,
 
 ## SPA page (React, web/)
 
-Use this branch ONLY when the page's `web/spa-routes.json` entry exists (or you
+Use this branch ONLY when the page's `route` record (`web/pages/<page>.json`) exists (or you
 are adding one). Otherwise the Jinja recipe above applies unchanged.
 
 - The shell (`app/web/spa.py`) owns auth, flags, chrome, CSRF and the bootstrap
@@ -118,13 +118,13 @@ are adding one). Otherwise the Jinja recipe above applies unchanged.
 - A flipped page keeps its Jinja twin at `/_legacy<path>` until its template
   is deleted, and the structure, a11y and pixel gates diff the two — land a
   flip only with `frontend-gates` green. The flip also adds a
-  `web/mirrors.json` entry (both heads and every shared file);
+  `mirror` record in `web/pages/<page>.json` (both heads and every shared file);
   `tests/test_frontend_mirrors.py` fails without it, and a `PostToolUse` hook
   names the twin whenever you edit one of those files.
 - A brand-new page (no Jinja rendering ever) is React with
   `"spa": true, "legacy": false`: no twin, no mirror entry. A feature on a page
   still on Jinja stays in Jinja. Rules: `docs/frontend-spa.md` → *Building a
   new feature while the migration is running*.
-- Anchors: `app/web/spa.py`, `web/spa-routes.json`,
-  `web/src/routes/__root.tsx`, `web/src/patterns/`, `web/mirrors.json`,
+- Anchors: `app/web/spa.py`, `web/pages/`,
+  `web/src/routes/__root.tsx`, `web/src/patterns/`, the `mirror` and `staged` records in `web/pages/`,
   `docs/frontend-spa.md`.

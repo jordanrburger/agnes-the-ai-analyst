@@ -4,6 +4,9 @@ paths: ["web/src/**"]
 
 # Frontend patterns
 
+Answered frontend questions live in `.claude/rules/frontend-decisions.md`;
+read it before asking one.
+
 ## Find the archetype first
 
 Every SPA page is one of a closed set of archetypes in `web/src/patterns/`:
@@ -78,7 +81,7 @@ Inside `web/src/features/`, a page's parts are built from `@keboola/design`
 components (`Card`, `Button`, `field.SelectField`, `TextInput`, `Textarea`,
 `Table`) — never a native `<select>`, `<input>`, `<button>`, `<table>` or
 `<textarea>`, never a `.css` import, never a new `stylesheets` entry in
-`web/spa-routes.json`. ESLint and `web/src/design-system-baseline.test.ts`
+`web/pages/`. ESLint and `web/src/design-system-baseline.test.ts`
 enforce this; `web/design-system-baseline.json` holds the pages that predate
 the rule and only shrinks.
 

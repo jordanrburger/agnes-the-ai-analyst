@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
@@ -15,12 +16,14 @@ class FakeExtractor:
 
     def __init__(self, markdown="# Generated", model="fake-model", raises=None):
         self.calls: list[str] = []
+        self.timeouts: list[float | None] = []
         self._model = model
         self._markdown = markdown
         self._raises = raises
 
-    def extract_json(self, prompt, max_tokens, json_schema, schema_name):
+    def extract_json(self, prompt, max_tokens, json_schema, schema_name, timeout_s=None):
         self.calls.append(prompt)
+        self.timeouts.append(timeout_s)
         if self._raises is not None:
             raise self._raises
         return {"markdown": self._markdown}
@@ -350,3 +353,120 @@ def test_a_generation_says_which_digest_it_was_for(repo, corpus_fps):
     assert len(seen) == 1
     assert (seen[0].workload, seen[0].purpose) == ("knowledge", "digest")
     assert seen[0].subject_id == str(digest_id)
+
+
+def _create_digests(repo, count):
+    for i in range(count):
+        repo.create(
+            slug=f"d{i}",
+            title=f"D{i}",
+            instructions="i",
+            source_corpus_ids=["col_a"],
+            created_by="u",
+        )
+
+
+def test_llm_call_gets_the_remaining_pass_budget(repo, corpus_fps, monkeypatch):
+    from src.knowledge_digests import run_digest_pass
+
+    monkeypatch.setattr(
+        "app.instance_config.load_instance_config",
+        lambda: {"digests": {"llm": {"timeout_seconds": 100}}},
+    )
+    _create_digests(repo, 2)
+    fake = FakeExtractor()
+    with patch("src.knowledge_digests._make_extractor", lambda: fake):
+        run_digest_pass()
+
+    assert len(fake.timeouts) == 2
+    assert all(t is not None and 0 < t <= 100 for t in fake.timeouts)
+    assert fake.timeouts[1] <= fake.timeouts[0]
+
+
+def test_disabled_pass_deadline_passes_no_llm_timeout(repo, corpus_fps, monkeypatch):
+    from src.knowledge_digests import run_digest_pass
+
+    monkeypatch.setattr(
+        "app.instance_config.load_instance_config",
+        lambda: {"digests": {"llm": {"timeout_seconds": 0}}},
+    )
+    _create_digests(repo, 1)
+    fake = FakeExtractor()
+    with patch("src.knowledge_digests._make_extractor", lambda: fake):
+        run_digest_pass()
+
+    assert fake.timeouts == [None]
+
+
+def test_exhausted_pass_budget_defers_without_calling_llm(repo, corpus_fps, monkeypatch):
+    from src.knowledge_digests import run_digest_pass
+
+    monkeypatch.setattr(
+        "app.instance_config.load_instance_config",
+        lambda: {"digests": {"llm": {"timeout_seconds": 100}}},
+    )
+    ticks = iter([0.0, 100.0, 100.0, 100.0, 100.0])
+    monkeypatch.setattr(
+        "src.knowledge_digests.time",
+        SimpleNamespace(monotonic=lambda: next(ticks, 100.0)),
+    )
+    _create_digests(repo, 2)
+    fake = FakeExtractor()
+    with patch("src.knowledge_digests._make_extractor", lambda: fake):
+        result = run_digest_pass()
+
+    assert fake.calls == []
+    assert len(result["stale"]) == 2
+    assert all("pass deadline exceeded" in s["reason"] for s in result["stale"])
+
+
+def test_prompt_build_time_counts_against_the_pass_budget(repo, corpus_fps, monkeypatch):
+    from src import knowledge_digests
+    from src.knowledge_digests import run_digest_pass
+
+    monkeypatch.setattr(
+        "app.instance_config.load_instance_config",
+        lambda: {"digests": {"llm": {"timeout_seconds": 100}}},
+    )
+    clock = {"now": 0.0}
+    monkeypatch.setattr(knowledge_digests, "time", SimpleNamespace(monotonic=lambda: clock["now"]))
+    real_build_prompt = knowledge_digests._build_prompt
+
+    def slow_build_prompt(digest):
+        clock["now"] += 100.0
+        return real_build_prompt(digest)
+
+    monkeypatch.setattr(knowledge_digests, "_build_prompt", slow_build_prompt)
+    _create_digests(repo, 1)
+    fake = FakeExtractor()
+    with patch("src.knowledge_digests._make_extractor", lambda: fake):
+        result = run_digest_pass()
+
+    assert fake.calls == []
+    assert [s["reason"] for s in result["stale"]] == ["deferred: pass deadline exceeded"]
+
+
+def test_preflight_fingerprinting_counts_against_the_pass_budget(repo, corpus_fps, monkeypatch):
+    from src import knowledge_digests
+    from src.knowledge_digests import run_digest_pass
+
+    monkeypatch.setattr(
+        "app.instance_config.load_instance_config",
+        lambda: {"digests": {"llm": {"timeout_seconds": 100}}},
+    )
+    clock = {"now": 0.0}
+    monkeypatch.setattr(knowledge_digests, "time", SimpleNamespace(monotonic=lambda: clock["now"]))
+    real_fingerprint = knowledge_digests.digest_fingerprint
+
+    def slow_fingerprint(digest):
+        clock["now"] += 100.0
+        return real_fingerprint(digest)
+
+    monkeypatch.setattr(knowledge_digests, "digest_fingerprint", slow_fingerprint)
+    _create_digests(repo, 1)
+    fake = FakeExtractor()
+    with patch("src.knowledge_digests._make_extractor", lambda: fake):
+        result = run_digest_pass()
+
+    assert fake.calls == []
+    assert [s["reason"] for s in result["stale"]] == ["deferred: pass deadline exceeded"]
