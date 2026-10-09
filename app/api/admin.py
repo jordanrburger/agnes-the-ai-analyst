@@ -1902,8 +1902,6 @@ def _apply_support_env_overrides(sections: dict[str, Any]) -> None:
 
 
 def _apply_artifacts_env_locks(fields: dict[str, Any]) -> None:
-    """Mark ``artifacts.external_access`` as env-locked when
-    ``AGNES_ARTIFACTS_EXTERNAL_ACCESS`` pins it, showing the pinned value."""
     from app.instance_config import ARTIFACTS_EXTERNAL_ACCESS_ENV, artifacts_external_access_pin
 
     artifacts = fields.get("artifacts")

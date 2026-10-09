@@ -3268,8 +3268,6 @@ ARTIFACTS_EXTERNAL_ACCESS_ENV = "AGNES_ARTIFACTS_EXTERNAL_ACCESS"
 
 
 def artifacts_external_access_pin() -> str | None:
-    """The ``allow``/``deny`` value ``AGNES_ARTIFACTS_EXTERNAL_ACCESS`` pins,
-    or ``None`` when the variable is unset or holds anything else."""
     value = _artifacts_env("EXTERNAL_ACCESS")
     return value if value in ("allow", "deny") else None
 
