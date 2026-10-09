@@ -2,8 +2,8 @@
 
 ## Logging
 
-All processes (FastAPI app, scheduler, telegram_bot, corporate_memory,
-session_collector, verification_detector, CLI scripts) use
+All processes (FastAPI app, scheduler, telegram_bot, session_collector, CLI
+scripts) use
 `app.logging_config.setup_logging` to configure the root logger. Each entrypoint
 calls it once:
 

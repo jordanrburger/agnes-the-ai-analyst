@@ -1388,16 +1388,6 @@ The Studio is **hidden by default** since the admin cleanup (`studio.enabled` /
 - /api/admin/authoring-suggestions/{sid}/approve
 - /api/admin/authoring-suggestions/{sid}/reject
 
-### `/api/studio/memory-mining` — Corporate-memory mining (privacy-gated)
-
-Opt-in (per design spec §4.4): a user consents to having their session
-transcripts mined into shared corporate memory; an admin triggers a run that
-PII-scans candidates, tags provenance, and routes them through the
-authoring-suggestions queue (never an admin-direct write).
-
-- /api/studio/memory-mining/consent
-- /api/admin/memory-mining/run
-
 ### `/api/admin/metrics` — Metric definitions (admin)
 
 - /api/admin/metrics
@@ -5235,7 +5225,6 @@ delivery channels; an agent's live read path is `get_semantic_context`/
 - /api/admin/run-audit-prune
 - /api/admin/run-blocked-purge
 - /api/admin/run-bq-metadata-refresh
-- /api/admin/run-corporate-memory
 - /api/admin/run-jira-consistency-check
 - /api/admin/run-jira-sla-poll
 - /api/admin/run-knowledge-digests
@@ -7000,7 +6989,6 @@ the page is `/me/profile`.
 - /api/memory/admin/bulk-update
 - /api/memory/admin/contradictions
 - /api/memory/admin/contradictions/{contradiction_id}/resolve
-- /api/memory/admin/detection-dry-run
 - /api/memory/admin/detection-runs
 - /api/memory/admin/duplicate-candidates
 - /api/memory/admin/duplicate-candidates/resolve

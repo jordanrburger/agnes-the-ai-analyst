@@ -255,23 +255,6 @@ describe('StudioSuggestionsPage', () => {
     await screen.findByText(/Failed:/)
   })
 
-  it('runs memory mining, reports the result and resets to the pending tab', async () => {
-    mount()
-    await screen.findByText('mcp')
-    await userEvent.click(screen.getByRole('radio', { name: 'Approved' }))
-    await screen.findByText('corporate-memory')
-    handlers.set('POST /api/admin/memory-mining/run', () =>
-      json({ created: ['s3'], skipped_pii: 1, skipped_existing: 0, authors: 2 }),
-    )
-    await userEvent.click(screen.getByRole('button', { name: 'Run memory mining' }))
-    await screen.findByText('Mining run: 1 candidate(s), 1 skipped (PII)')
-    expect(toasts.at(-1)).toEqual({
-      msg: 'Mining run: 1 candidate(s), 1 skipped (PII)',
-      kind: 'success',
-    })
-    expect(screen.getByRole('radio', { name: 'Pending' })).toHaveAttribute('aria-checked', 'true')
-  })
-
   it('switches to the cards view with the same actions and remembers it', async () => {
     mount()
     await screen.findByText('mcp')
