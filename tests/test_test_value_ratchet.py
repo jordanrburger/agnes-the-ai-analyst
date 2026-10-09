@@ -16,6 +16,7 @@ ASSERTING_CALL = re.compile(r"^_*(assert|expect|check|verify|ensure|fail)")
 RAISING_HELPERS = frozenset({"raises", "warns", "deprecated_call"})
 TEXT_READERS = frozenset({"read_text", "read_bytes", "read"})
 SCANNERS = frozenset({"glob", "rglob", "iterdir", "walk", "listdir", "scandir"})
+SYNTAX_ANALYSERS = frozenset({"parse", "walk", "iter_child_nodes"})
 READ_TOKENS = ("read_text", "read_bytes", "getsource", ".read(")
 PRODUCT_PATH = re.compile(r"(^|/)(" + "|".join(PRODUCT_ROOTS) + r")/")
 CATEGORIES = ("no_assertion", "duplicate_body", "single_file_source_grep")
@@ -58,16 +59,26 @@ def _names_in(node: ast.AST) -> set[str]:
     return {sub.id for sub in ast.walk(node) if isinstance(sub, ast.Name)}
 
 
-def _local_values(node: ast.AST) -> dict[str, ast.expr]:
-    values: dict[str, ast.expr] = {}
+def _local_values(node: ast.AST) -> dict[str, list[ast.expr]]:
+    values: dict[str, list[ast.expr]] = defaultdict(list)
     for sub in ast.walk(node):
         if isinstance(sub, ast.Assign):
             for target in sub.targets:
                 if isinstance(target, ast.Name):
-                    values[target.id] = sub.value
+                    values[target.id].append(sub.value)
         elif isinstance(sub, (ast.AnnAssign, ast.NamedExpr)) and isinstance(sub.target, ast.Name) and sub.value:
-            values[sub.target.id] = sub.value
-    return values
+            values[sub.target.id].append(sub.value)
+    return dict(values)
+
+
+def _analyses_syntax(call: ast.Call) -> bool:
+    func = call.func
+    return (
+        isinstance(func, ast.Attribute)
+        and isinstance(func.value, ast.Name)
+        and func.value.id == "ast"
+        and func.attr in SYNTAX_ANALYSERS
+    )
 
 
 def _own_nodes(fn: ast.AST) -> tuple[list[ast.AST], dict[str, FunctionNode]]:
@@ -117,29 +128,30 @@ class _Module:
     def nodeid(self, cls: ast.ClassDef | None, fn: FunctionNode) -> str:
         return f"{self.rel}::{cls.name}::{fn.name}" if cls else f"{self.rel}::{fn.name}"
 
-    def _strings(self, expr: ast.AST, local: dict[str, ast.expr], depth: int = 0) -> list[str]:
+    def _strings(self, expr: ast.AST, local: dict[str, list[ast.expr]], depth: int = 0) -> list[str]:
         found: list[str] = []
         for sub in ast.walk(expr):
             if isinstance(sub, ast.Constant) and isinstance(sub.value, str):
                 found.append(sub.value)
             elif isinstance(sub, ast.Name) and depth < 3:
-                value = local.get(sub.id, self.constants.get(sub.id))
-                if value is not None:
+                module_value = self.constants.get(sub.id)
+                values = local.get(sub.id) or ([module_value] if module_value is not None else [])
+                for value in values:
                     found.extend(self._strings(value, local, depth + 1))
         return found
 
-    def _names_product_file(self, expr: ast.AST, local: dict[str, ast.expr]) -> bool:
+    def _names_product_file(self, expr: ast.AST, local: dict[str, list[ast.expr]]) -> bool:
         strings = self._strings(expr, local)
         joined = "/".join(part.strip("/") for part in strings)
         return bool(PRODUCT_PATH.search(joined)) and any(part.endswith(SOURCE_SUFFIXES) for part in strings)
 
-    def _scans_source(self, call: ast.Call, local: dict[str, ast.expr]) -> bool:
+    def _scans_source(self, call: ast.Call, local: dict[str, list[ast.expr]]) -> bool:
         strings = [part.strip("/") for part in self._strings(call, local)]
         return any(part.endswith(SOURCE_SUFFIXES) or part in PRODUCT_ROOTS for part in strings) or bool(
             PRODUCT_PATH.search("/".join(strings))
         )
 
-    def _reads_source(self, node: ast.AST, local: dict[str, ast.expr] | None = None) -> bool:
+    def _reads_source(self, node: ast.AST, local: dict[str, list[ast.expr]] | None = None) -> bool:
         local = _local_values(node) if local is None else local
         for sub in ast.walk(node):
             if not isinstance(sub, ast.Call):
@@ -223,7 +235,7 @@ class _Module:
                 names.add(sub.id)
             elif isinstance(sub, ast.Call):
                 name = _call_name(sub.func)
-                if name in SCANNERS and self._scans_source(sub, local):
+                if (name in SCANNERS and self._scans_source(sub, local)) or _analyses_syntax(sub):
                     return False
                 reads = reads or name in TEXT_READERS or name == "getsource"
             elif isinstance(sub, ast.Assign):

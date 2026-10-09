@@ -386,7 +386,6 @@
     "tests/test_preview_error_names_the_reason.py": 17,
     "tests/test_product_vocabulary.py": 1,
     "tests/test_profile_token_reveal.py": 7,
-    "tests/test_pull_self_describing_parts.py": 1,
     "tests/test_rail_journey_chrome.py": 15,
     "tests/test_rail_named_destinations.py": 3,
     "tests/test_rail_topbar_mode.py": 9,
