@@ -32,7 +32,7 @@ class MemorySignal(Base):
     )
     origin: Mapped[str] = mapped_column(String, nullable=False, server_default="session_analysis")
     turn_id: Mapped[str | None] = mapped_column(String, nullable=True)
-    tool_call_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    capture_id: Mapped[str | None] = mapped_column(String, nullable=True)
     confirmed_by_user: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
     consumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     consumed_by_proposal_id: Mapped[str | None] = mapped_column(String, nullable=True)
@@ -54,7 +54,7 @@ class MemorySignal(Base):
             "source",
             "thread_id",
             "turn_id",
-            "tool_call_id",
+            "capture_id",
             unique=True,
             postgresql_where=text("origin = 'explicit_capture'"),
         ),

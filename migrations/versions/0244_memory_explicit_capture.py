@@ -23,7 +23,7 @@ def upgrade() -> None:
         "memory_signals", sa.Column("origin", sa.String(), nullable=False, server_default="session_analysis")
     )
     op.add_column("memory_signals", sa.Column("turn_id", sa.String(), nullable=True))
-    op.add_column("memory_signals", sa.Column("tool_call_id", sa.String(), nullable=True))
+    op.add_column("memory_signals", sa.Column("capture_id", sa.String(), nullable=True))
     op.add_column("memory_signals", sa.Column("confirmed_by_user", sa.Boolean(), nullable=True))
     op.add_column("memory_signals", sa.Column("consumed_at", sa.DateTime(timezone=True), nullable=True))
     op.add_column("memory_signals", sa.Column("consumed_by_proposal_id", sa.String(), nullable=True))
@@ -40,7 +40,7 @@ def upgrade() -> None:
     op.create_index(
         "uq_memory_signals_capture",
         "memory_signals",
-        ["source", "thread_id", "turn_id", "tool_call_id"],
+        ["source", "thread_id", "turn_id", "capture_id"],
         unique=True,
         postgresql_where=sa.text("origin = 'explicit_capture'"),
     )
@@ -70,7 +70,7 @@ def downgrade() -> None:
         "consumed_by_proposal_id",
         "consumed_at",
         "confirmed_by_user",
-        "tool_call_id",
+        "capture_id",
         "turn_id",
         "origin",
     ):

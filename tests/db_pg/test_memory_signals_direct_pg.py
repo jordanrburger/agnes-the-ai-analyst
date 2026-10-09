@@ -41,34 +41,34 @@ def _analysed(ordinal=0, statement="Bench means the is_bench flag."):
     }
 
 
-def _insert_capture(engine, *, thread="s1", tool_call_id="n1"):
+def _insert_capture(engine, *, thread="s1", capture_id="n1"):
     with engine.begin() as conn:
         conn.execute(
             sa.text(
                 "INSERT INTO memory_signals (id, source, thread_id, signal_ordinal, prompt_version, user_id, "
-                "signal_kind, subject, statement, origin, turn_id, tool_call_id, confirmed_by_user) VALUES "
+                "signal_kind, subject, statement, origin, turn_id, capture_id, confirmed_by_user) VALUES "
                 "(:id, 'chat', :thread, 0, 0, 'u1', 'user_taught', 'fiscal year', 'Our fiscal year starts in July.', "
                 "'explicit_capture', 't1', :call, true)"
             ),
-            {"id": f"msig_{tool_call_id}", "thread": thread, "call": tool_call_id},
+            {"id": f"msig_{capture_id}", "thread": thread, "call": capture_id},
         )
 
 
 def test_two_captures_in_one_turn_are_two_rows(repo, pg_engine_with_schema):
-    _insert_capture(pg_engine_with_schema, tool_call_id="n1")
-    _insert_capture(pg_engine_with_schema, tool_call_id="n2")
+    _insert_capture(pg_engine_with_schema, capture_id="n1")
+    _insert_capture(pg_engine_with_schema, capture_id="n2")
     with pg_engine_with_schema.connect() as conn:
         assert conn.execute(sa.text("SELECT count(*) FROM memory_signals")).scalar() == 2
 
 
 def test_the_same_capture_cannot_be_stored_twice(repo, pg_engine_with_schema):
-    _insert_capture(pg_engine_with_schema, tool_call_id="n1")
+    _insert_capture(pg_engine_with_schema, capture_id="n1")
     with pytest.raises(sa.exc.IntegrityError):
         with pg_engine_with_schema.begin() as conn:
             conn.execute(
                 sa.text(
                     "INSERT INTO memory_signals (id, source, thread_id, signal_ordinal, prompt_version, "
-                    "signal_kind, subject, origin, turn_id, tool_call_id) VALUES "
+                    "signal_kind, subject, origin, turn_id, capture_id) VALUES "
                     "('msig_dup', 'chat', 's1', 0, 0, 'user_taught', 'x', 'explicit_capture', 't1', 'n1')"
                 )
             )
