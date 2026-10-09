@@ -1211,20 +1211,37 @@ describe('Review panel', () => {
     ).toBeInTheDocument()
   })
 
-  it('keeps the short version when the preview fails', async () => {
+  it('treats a failed preview as unverified: no Approve, Decline stays', async () => {
     preview = () => json({ detail: 'down' }, 500)
     mount()
     await listRows()
     const row = bodyRows().find((r) => r.textContent?.includes('Finance'))!
     await userEvent.click(within(row).getByRole('button', { name: /^Review/ }))
     const panel = await screen.findByRole('dialog')
-    expect(await within(panel).findByText('Knowledge: Ledger, Close checklist')).toBeInTheDocument()
-    // The pill and Who line still come from the list's row.
-    expect(panel.querySelector('.rd-by .sev')).toHaveAttribute('data-sev', 'review')
-    expect(within(panel).getByTestId('line-who')).toHaveTextContent(
-      '12 people besides Dana in Finance',
+    expect(await within(panel).findByTestId('review-unverified')).toHaveTextContent(
+      'Couldn’t check what this agent can reach.',
     )
-    expect(within(panel).getByRole('button', { name: 'Approve…' })).toBeEnabled()
+    expect(within(panel).queryByRole('button', { name: /^Approve/ })).toBeNull()
+    expect(within(panel).getByRole('button', { name: 'Decline…' })).toBeEnabled()
+  })
+
+  it('treats a preview the server could not verify as unverified', async () => {
+    preview = () =>
+      json({
+        ...(reviewPreview() as object),
+        severity: 'blocked',
+        severity_reasons: ['unverified'],
+        why: 'Couldn\'t check what this agent can reach. Try again.',
+      })
+    mount()
+    await listRows()
+    const row = bodyRows().find((r) => r.textContent?.includes('Finance'))!
+    await userEvent.click(within(row).getByRole('button', { name: /^Review/ }))
+    const panel = await screen.findByRole('dialog')
+    expect(await within(panel).findByTestId('review-unverified')).toBeInTheDocument()
+    expect(within(panel).queryByRole('button', { name: /^Approve/ })).toBeNull()
+    expect(within(panel).queryByTestId('review-new')).toBeNull()
+    expect(within(panel).getByRole('button', { name: 'Decline…' })).toBeEnabled()
   })
 
   it('never uses a gendered pronoun in what it says', async () => {

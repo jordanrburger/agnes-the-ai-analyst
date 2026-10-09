@@ -1515,9 +1515,18 @@ async def create_grant(
         raise HTTPException(status_code=500, detail="Grant created but lookup failed")
     if rt == ResourceType.AGENT:
         granted_group = fresh.get("group_id") or group_id
-        if not approve_pending_for_grant(
-            rt.value, payload.resource_id, granted_group, actor_id=user["id"], via="access_page"
-        ):
+        try:
+            closed = approve_pending_for_grant(
+                rt.value, payload.resource_id, granted_group, actor_id=user["id"], via="access_page"
+            )
+        except Exception:
+            logger.warning("access: could not close the share request for agent %s", payload.resource_id, exc_info=True)
+            try:
+                grants.delete(grant_id)
+            except Exception:
+                logger.error("access: could not roll back grant %s", grant_id, exc_info=True)
+            raise
+        if not closed:
             try:
                 record_agent_share_added(payload.resource_id, granted_group, actor_id=user["id"], via="access_page")
             except Exception:

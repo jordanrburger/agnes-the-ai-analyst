@@ -1322,7 +1322,7 @@ def test_access_page_grant_does_not_approve_a_stale_request(tmp_path, monkeypatc
     assert "approved" not in [h["status"] for h in history]
 
 
-def test_access_page_grant_surfaces_a_failure_to_close_the_request(tmp_path, monkeypatch, pg_engine):
+def test_access_page_grant_is_rolled_back_when_the_request_cannot_be_closed(tmp_path, monkeypatch, pg_engine):
     client, admin_token = _pg_client(tmp_path, monkeypatch, pg_engine)
     env = _make_owner_and_group()
     agent_id = _queue_request(client, env, env["group_id"])
@@ -1339,6 +1339,9 @@ def test_access_page_grant_surfaces_a_failure_to_close_the_request(tmp_path, mon
         )
     pending = client.get("/api/admin/share-requests?status=pending", headers=_auth(admin_token)).json()
     assert len(pending["data"]) == 1
+    from src.repositories import resource_grants_repo
+
+    assert not [g for g in resource_grants_repo().list_all(resource_type="agent") if g["resource_id"] == agent_id]
 
 
 def test_inventory_lists_every_pending_request_beyond_one_page(tmp_path, monkeypatch, pg_engine):

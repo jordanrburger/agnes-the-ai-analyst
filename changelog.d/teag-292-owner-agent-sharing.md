@@ -134,5 +134,5 @@
   reach" and offers no Approve. A selected connection the owner can no longer
   use isn't counted as new access. Granting an agent to a group on the Access
   page no longer approves a request that has gone stale (it is declined
-  instead), and a failure to close the matching request is reported instead of
+  instead), and a failure to close the matching request undoes the grant and is reported instead of
   swallowed.

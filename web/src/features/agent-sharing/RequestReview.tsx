@@ -3,7 +3,7 @@ import { Check, ChevronRight, History as HistoryIcon, UserX } from '@keboola/des
 import type { UseQueryResult } from '@tanstack/react-query'
 import { useState, type ReactNode } from 'react'
 import { KindTile, SidePanel, StateView } from '../../patterns'
-import { History, ShareLine, reachSummary } from '../admin-agents/AgentPanel'
+import { History, ShareLine } from '../admin-agents/AgentPanel'
 import { firstName, ownerLabel, type PendingActions } from '../admin-agents/PendingBlock'
 import type {
   AgentShareEvent,
@@ -212,7 +212,7 @@ export function RequestReview({
   const gone = item ? ownerIsGone(item.row) : false
   const data = preview.data
   const listData = fullPreview?.data ?? data
-  const unverified = !gone && data?.severity === 'blocked'
+  const unverified = !gone && (preview.isError || data?.severity === 'blocked')
   const severity: Severity | null = gone
     ? 'blocked'
     : (data?.severity ?? item?.request.severity ?? null)
@@ -267,12 +267,6 @@ export function RequestReview({
         {preview.isPending && !lowBox && !gone && (
           <div className="rd-wait">
             <StateView state="loading" message="Loading what it can use…" />
-          </div>
-        )}
-        {preview.isError && !gone && (
-          <div className="rd-note rd-note--pad">
-            <div>{reachSummary(item.row)}</div>
-            The details couldn’t be loaded, so this is the short version.
           </div>
         )}
         {data && !lowBox && !gone && !unverified && (

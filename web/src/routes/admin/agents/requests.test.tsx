@@ -260,6 +260,38 @@ describe('Agents → Requests tab', () => {
         return json(INVENTORY)
       },
       'GET /api/admin/agents/a3/sharing-history': () => json({ events: [] }),
+      'GET /api/admin/agents/a3/share-preview': () =>
+        json({
+          agent_id: 'a3',
+          group_id: 'g1',
+          group_name: 'Finance',
+          is_everyone: false,
+          items: [],
+          everything_areas: [],
+          truncated: {},
+          area_counts: {},
+          unresolved_areas: [],
+          other_access: [],
+          owner_only_connections: [],
+          flags: [],
+          severity: 'review',
+          severity_reasons: [],
+          why: null,
+          summary: {
+            who: { people: 12, group_name: 'Finance', is_everyone: false },
+            whose_login: { owner_connections: [], each_person: false, shared_connections: [], known: true },
+            can_change: [],
+            new_access: {
+              new_count: 0,
+              has_count: 0,
+              total_count: 0,
+              memory_count: 0,
+              unchecked_count: 0,
+              open_ended: false,
+              open_areas: [],
+            },
+          },
+        }),
       'PATCH /api/admin/share-requests/r1': async (req) => {
         body = await req.json()
         return json({ id: 'r1' })
