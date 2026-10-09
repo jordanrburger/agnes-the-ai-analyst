@@ -10,6 +10,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from src.voice.lifecycle import chat_session_id_for
 from tests.db_pg._schema_replay import migrate_to_head
 from tests.db_pg.conftest import (  # noqa: F401
     _pg_engine_session,
@@ -188,7 +189,9 @@ def phone_call_with_session(engine):
         twilio_call_sid="CA" + "1" * 32,
         caller_number="+420600000001",
     )
-    chat_session_repo().create_session(user_email="u1@example.com", surface=Surface.WEB, session_id=f"voice-{call_id}")
+    chat_session_repo().create_session(
+        user_email="u1@example.com", surface=Surface.WEB, session_id=chat_session_id_for(call_id)
+    )
     return call_id
 
 
@@ -197,5 +200,5 @@ def test_report_deletes_session_of_own_call_only(client, other_client, phone_cal
 
     assert other_client.post(f"/api/me/phone-calls/{phone_call_with_session}/report").status_code == 404
     assert client.post(f"/api/me/phone-calls/{phone_call_with_session}/report").status_code == 200
-    assert chat_session_repo().get_session(f"voice-{phone_call_with_session}") is None
+    assert chat_session_repo().get_session(chat_session_id_for(phone_call_with_session)) is None
     assert voice_calls_repo().get(phone_call_with_session)["reported_at"] is not None

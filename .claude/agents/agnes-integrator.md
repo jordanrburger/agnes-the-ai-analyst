@@ -32,10 +32,11 @@ commit per task), passed by the parent.
    -> STOP, leave the tree clean (abort the cherry-pick/merge), and report which
    two tasks collided and on which file — the decomposer should have coupled them.
    Do NOT force a resolution you are unsure about.
-5. **Verify.** After integration, run `.venv/bin/pytest tests/ connectors/ --lane impacted --tb=short -n auto -q`
-   once for the integrated diff. Report the result and the lane line it printed;
-   if the diff is too broad to target, report that stop instead of overriding it.
-   CI runs the full suite for such a diff, merge magnets included.
+5. **Verify.** After integration, run `.venv/bin/pytest tests/ connectors/ --lane smoke --tb=short -n 4 -q`
+   and `.venv/bin/pytest tests/ connectors/ --lane impacted --tb=short -n auto -q`
+   once for the integrated diff. Report the results and the lane lines they printed;
+   if the impacted lane is too broad to target, report that stop instead of overriding it.
+   CI runs a stratified sample for such a diff on the PR and the full suite in the merge queue.
 
 ## Output
 

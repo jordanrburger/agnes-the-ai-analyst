@@ -42,6 +42,8 @@ When a conversation starts, your agent receives the knowledge you have access to
 - **Other approved items**, according to how your admin has set up memory. On many instances, these are the items you've upvoted.
 - **Everything else it can search.** When a question calls for it, the agent searches your documents, the knowledge base, the definitions and the data catalog in one go. You can prompt it: *"Check our knowledge base for anything about how refunds are recorded."*
 
+On an instance where your admin has turned on the new corporate memory, delivery is simpler: every approved item meant for you reaches your agent, with no vote and no **Required** flag. An item is meant for you when it is shared with everyone or with one of your groups, and sits in a memory domain granted to you. The items most people have backed are given to the agent when the conversation starts; the rest it finds by searching the knowledge base. Votes and dismissals don't change what the new corporate memory delivers.
+
 A plain chat doesn't carry personal notes from one conversation to the next. If a rule should always apply, it belongs in shared knowledge or in the definitions, not in a chat you hope the agent remembers.
 
 If your instance has [agents](/documentation/agents) turned on, each agent you build can also keep its own private memory notebook. As the owner, you choose whether the agent may write to it and review what it has saved, from [Agents](/agents).

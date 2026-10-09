@@ -58,6 +58,7 @@ def _no_profile_lookup(monkeypatch):
     import app.chat.kai_engine_provider as kep
 
     monkeypatch.setattr(kep, "_default_profile_fingerprint", lambda session_id: "")
+    monkeypatch.setattr(kep, "_default_history_seed", lambda session_id: None)
 
 
 @pytest.fixture(autouse=True)
@@ -6231,6 +6232,35 @@ def test_close_ignores_a_ref_that_names_no_engine_chat(monkeypatch, sandbox_id):
         repo.get_session.assert_not_called()
 
     asyncio.run(_run())
+
+
+def test_a_history_seed_rides_turns_until_it_runs_out():
+    async def _run():
+        engine = FakeEngine()
+        finish = {"pre": [{"type": "start"}, {"type": "finish"}]}
+        engine.turns = [dict(finish), dict(finish), dict(finish)]
+        seeds = ["Call transcript", None]
+        looked_up: list[str] = []
+
+        def _seed(session_id: str) -> str | None:
+            looked_up.append(session_id)
+            return seeds.pop(0)
+
+        provider = KaiEngineProvider(
+            base_url="http://engine:3000", mint=_mint_factory([]), transport=engine, history_seed=_seed
+        )
+        chat_id = str(uuid.uuid4())
+        handle = await _spawn(provider, chat_id)
+        for text in ("first", "second", "third"):
+            await _send(handle, {"type": "user_msg", "text": text})
+            await _drain_until_done(handle)
+        await handle.kill()
+        return engine, looked_up, chat_id
+
+    engine, looked_up, chat_id = asyncio.run(_run())
+    texts = [_text_part(r["body"]) for r in engine.chat_requests]
+    assert texts == ["Call transcript\n\nfirst", "second", "third"]
+    assert looked_up == [chat_id, chat_id]
 
 
 def test_a_fresh_handle_never_yields_frames_of_a_message_the_previous_handle_started(monkeypatch):
