@@ -205,7 +205,7 @@ CATALOG: dict[str, AuditEvent] = {
         "session_analysis.reextract",
         "system",
         "An admin re-ran conversation-facet extraction for one conversation from the "
-        "session-analysis Audit view (TEAG-37). Cataloged like session_analysis.run: it "
+        "session-analysis Audit view. Cataloged like session_analysis.run: it "
         "spends money (one LLM call) and overwrites the conversation's stored verdict.",
     ),
     "session_analysis.run": AuditEvent(
@@ -1703,7 +1703,7 @@ CATALOG: dict[str, AuditEvent] = {
         "session_analysis.extraction_view",
         "read",
         "An admin opened the extraction-disclosure panel for one conversation "
-        "(TEAG-37) — a reconstructed, clipped transcript of another user's "
+        "— a reconstructed, clipped transcript of another user's "
         "conversation, alongside its stored facets.",
     ),
     "session_analysis.facets_browse": AuditEvent(
@@ -1962,7 +1962,7 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "A linked data app's declared data_package_ids (which data package(s) "
         "it's built on) were set by its owner or an Admin, via PATCH/CLI/MCP. "
-        "IDs only, never expanded package contents — see issue #2554.",
+        "IDs only, never expanded package contents.",
     ),
     "data_app.broad_share_confirmed": AuditEvent(
         "data_app.broad_share_confirmed",
@@ -1972,7 +1972,7 @@ CATALOG: dict[str, AuditEvent] = {
         "data_package_ids in 'owner' data identity, and/or an audience with no "
         "grant on a declared package. Params carry the group ids, the declared "
         "package ids, which of them carry access policies (rls_package_ids) "
-        "and the packages lacking a grant. See issue #2554.",
+        "and the packages lacking a grant.",
     ),
     "data_app.broad_share_risk_on_deploy": AuditEvent(
         "data_app.broad_share_risk_on_deploy",
@@ -1981,7 +1981,7 @@ CATALOG: dict[str, AuditEvent] = {
         "was ALREADY broadly shared while still in 'owner' data identity — "
         "the exact risky state the sharing endpoint's confirm_broad_share "
         "guard exists to catch, reached here with no interactive caller to "
-        "confirm. Visibility-only; the deploy is not blocked. See issue #2554.",
+        "confirm. Visibility-only; the deploy is not blocked.",
     ),
     "data_app.missing_package_grant_on_deploy": AuditEvent(
         "data_app.missing_package_grant_on_deploy",
@@ -1990,7 +1990,7 @@ CATALOG: dict[str, AuditEvent] = {
         "the app's existing sharing audience has no grant on — independent "
         "of data_identity (owner or viewer), a recipient with no grant on a "
         "declared package has no standing to reach it through this app. "
-        "Visibility-only; the deploy is not blocked. Devin Review on #2599.",
+        "Visibility-only; the deploy is not blocked.",
     ),
     # App-owned tables (data-apps write-back path, task C) —
     # src/data_apps/tables_service.py.
@@ -2063,7 +2063,7 @@ CATALOG: dict[str, AuditEvent] = {
         "sharepoint_connection.facts_reset_no_claims",
         "mutation",
         "An admin reset a SharePoint connection's facts ledger entries that carry no claims, "
-        "so the next pass re-extracts them (TCRD-296 gap #62).",
+        "so the next pass re-extracts them.",
     ),
     # -- Cooperative stop (owner-frustration fix, 2026-09-01) -----------------
     "extraction.stop_requested": AuditEvent(

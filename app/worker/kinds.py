@@ -2106,6 +2106,12 @@ def _run_next_action_mining(payload: dict) -> dict:
     return run_next_action_mining(payload)
 
 
+def _run_corporate_memory_improve(payload: dict) -> dict:
+    from app.worker.kinds_corporate_memory import run_corporate_memory_improve
+
+    return run_corporate_memory_improve(payload)
+
+
 def _run_session_topics_assign(payload: dict) -> dict:
     """``session-topics-assign`` — embed pending facet text, assign it to the
     nearest centroid of the active clustering run, and decide whether a
@@ -2897,6 +2903,15 @@ def register_all_kinds() -> None:
             # a DuckDB-backed instance, so registering unconditionally is safe.
             name="next-action-mining",
             handler=_run_next_action_mining,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=300,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="corporate-memory-improve",
+            handler=_run_corporate_memory_improve,
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=300,

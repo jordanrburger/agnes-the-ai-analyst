@@ -237,7 +237,9 @@ class MemoryItemsPgRepository:
             )
             return [{**r._mapping, "domain_ids": list(r.domain_ids or [])} for r in rows]
 
-    def list_items(self, *, status: str | None = None, domain_id: str | None = None, limit: int = 50) -> list[dict]:
+    def list_items(
+        self, *, status: str | None = None, domain_id: str | None = None, limit: int | None = 50
+    ) -> list[dict]:
         stmt = self._select_current().order_by(self._items.c.updated_at.desc(), self._items.c.id).limit(limit)
         if status is not None:
             stmt = stmt.where(self._items.c.status == status)

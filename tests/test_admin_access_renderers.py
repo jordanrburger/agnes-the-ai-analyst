@@ -89,14 +89,31 @@ _EXPORTS = (
     "VIEWER_USER_ID",
     "GOOGLE_GROUP_PREFIX",
     "INVITE_DOMAINS",
+    "loadPendingShares",
+    "waitingForGroup",
+    "waitingForAgent",
+    "waitingTag",
+    "waitingChip",
+    "agoWords",
+    "askedLine",
+    "requestHref",
+    "reviewLink",
 )
+
+
+OVERVIEW_STUB = {
+    "grants": [],
+    "resources": [
+        {"type_key": "agent", "blocks": [{"items": [{"resource_id": "a1"}, {"resource_id": "a2"}]}]},
+    ],
+}
 
 
 def _declarations() -> str:
     js = access_js()
     start = js.index('"use strict";') + len('"use strict";')
     end = js.index(_SLICE_END)
-    return js[start:end]
+    return js[start:end].replace("let overview = null;", "let overview = OVERVIEW_STUB;", 1)
 
 
 def _harness(body: str, boot=None) -> str:
@@ -117,6 +134,8 @@ const document = {{
 }};
 const window = {{ location: {{ search: "", hash: "" }}, AgnesTime: null, AgnesKindGlyph: null }};
 const sessionStorage = {{ getItem: () => null, setItem: () => {{}} }};
+const OVERVIEW_STUB = {json.dumps(OVERVIEW_STUB)};
+let fetch = async () => ({{ ok: false, status: 501, json: async () => ({{}}) }});
 const api = (function () {{
 {_declarations()}
   return {{ {", ".join(_EXPORTS)} }};
@@ -798,3 +817,163 @@ console.log(JSON.stringify(truncatedTotal));
         out = subprocess.run([node, "-e", script], capture_output=True, text=True)
         assert out.returncode == 0, out.stderr
         assert json.loads(out.stdout) == 400
+
+
+class TestAWaitingShareIsSaidButNotCounted:
+    PENDING = [
+        {"id": "r1", "resource_id": "a1", "resource_name": "Close checker", "requested_group_id": "g-sales"},
+        {"id": "r2", "resource_id": "a2", "resource_name": "Risk summary", "requested_group_id": "g-sales"},
+        {"id": "r3", "resource_id": "a1", "resource_name": "Close checker", "requested_group_id": "g-fin"},
+    ]
+
+    def _loaded(self, body: str, response: str) -> str:
+        return f"fetch = {response};\n(async () => {{ await api.loadPendingShares(); {body} console.log(JSON.stringify(OUT)); }})();"
+
+    def _run_async(self, body: str, response: str):
+        node = shutil.which("node")
+        if not node:
+            pytest.skip("node not available")
+        script = _harness(self._loaded(body, response)).rsplit("console.log(JSON.stringify(OUT));", 1)[0]
+        out = subprocess.run([node, "-e", script], capture_output=True, text=True)
+        assert out.returncode == 0, out.stderr
+        return json.loads(out.stdout)
+
+    def test_requests_are_counted_per_group_and_per_agent(self):
+        ok = "async () => ({ ok: true, json: async () => ({ data: " + json.dumps(self.PENDING) + " }) })"
+        got = self._run_async(
+            "OUT = { sales: api.waitingForGroup('g-sales').length, fin: api.waitingForGroup('g-fin').length,"
+            " none: api.waitingForGroup('g-x').length, a1: api.waitingForAgent('a1').length };",
+            ok,
+        )
+        assert got == {"sales": 2, "fin": 1, "none": 0, "a1": 2}
+
+    @pytest.mark.parametrize(
+        "response",
+        [
+            "async () => ({ ok: false, status: 501, json: async () => ({}) })",
+            "async () => { throw new Error('offline'); }",
+            "async () => ({ ok: true, json: async () => ({ unexpected: true }) })",
+        ],
+        ids=["not-implemented", "network-error", "unexpected-body"],
+    )
+    def test_a_failed_read_shows_no_hint_and_does_not_throw(self, response):
+        got = self._run_async("OUT = api.waitingForGroup('g-sales').length;", response)
+        assert got == 0
+
+    def test_a_group_with_only_a_waiting_share_survives_the_kind_filter(self):
+        src = access_js()
+        start = src.index("const kindHit = (g)")
+        assert "waitingForGroup(g.id)" in src[start : src.index(";", src.index("rowPassesFacets", start + 200)) + 1]
+
+    def test_every_page_of_the_queue_is_read(self):
+        pages = (
+            "(() => { const all = Array.from({ length: 5 }, (_, i) => ({ id: 'r' + i, resource_id: 'a1',"
+            " requested_group_id: 'g-sales' })); return async (url) => { const skip = Number(new URL(url, 'http://x')"
+            ".searchParams.get('skip')); return { ok: true, json: async () => ({ data: all.slice(skip, skip + 2),"
+            " total: 5 }) }; }; })()"
+        )
+        got = self._run_async("OUT = api.waitingForGroup('g-sales').length;", pages)
+        assert got == 5
+
+    def test_a_request_leaving_the_queue_between_pages_is_not_lost(self):
+        pages = (
+            "(() => { let queue = Array.from({ length: 5 }, (_, i) => ({ id: 'r' + i, resource_id: 'a1',"
+            " requested_group_id: 'g-sales' })); let calls = 0; return async (url) => { const skip = Number(new URL(url,"
+            " 'http://x').searchParams.get('skip')); const page = queue.slice(skip, skip + 2); calls++;"
+            " if (calls === 1) queue = queue.filter((r) => r.id !== 'r0'); return { ok: true, json: async () =>"
+            " ({ data: page, total: queue.length }) }; }; })()"
+        )
+        got = self._run_async("OUT = api.waitingForGroup('g-sales').map((r) => r.id).sort();", pages)
+        assert got == ["r1", "r2", "r3", "r4"]
+
+    def test_a_failed_reread_keeps_the_complete_first_read(self):
+        pages = (
+            "(() => { const all = Array.from({ length: 5 }, (_, i) => ({ id: 'r' + i, resource_id: 'a1',"
+            " requested_group_id: 'g-sales' })); let calls = 0; return async (url) => { calls++;"
+            " if (calls > 3) return { ok: false, status: 503, json: async () => ({}) };"
+            " const skip = Number(new URL(url, 'http://x').searchParams.get('skip'));"
+            " return { ok: true, json: async () => ({ data: all.slice(skip, skip + 2), total: 5 }) }; }; })()"
+        )
+        got = self._run_async("OUT = api.waitingForGroup('g-sales').length;", pages)
+        assert got == 5
+
+    def test_a_group_found_only_by_a_waiting_share_says_so(self):
+        src = access_js()
+        assert '"matched a waiting share"' in src
+        assert "!holdsMatch(g) && waitingMatch(g)" in src
+
+    def test_group_search_also_matches_a_waiting_share(self):
+        src = access_js()
+        start = src.index("const groups = (q ?")
+        assert "waitingMatch(g)" in src[start : src.index(";", start)]
+        assert "waitingForGroup(g.id).some" in src[src.index("const waitingMatch") : start]
+
+    def test_a_request_for_a_deleted_agent_is_not_waiting(self):
+        pending = [{"id": "r9", "resource_id": "gone", "requested_group_id": "g-sales"}, *self.PENDING]
+        ok = "async () => ({ ok: true, json: async () => ({ data: " + json.dumps(pending) + ", total: 4 }) })"
+        got = self._run_async("OUT = api.waitingForGroup('g-sales').map((r) => r.id);", ok)
+        assert got == ["r1", "r2"]
+
+    def test_a_failed_refresh_drops_the_previous_list(self):
+        ok = "async () => ({ ok: true, json: async () => ({ data: " + json.dumps(self.PENDING) + ", total: 3 }) })"
+        got = self._run_async(
+            "const before = api.waitingForGroup('g-sales').length;"
+            " fetch = async () => ({ ok: false, status: 503, json: async () => ({}) });"
+            " await api.loadPendingShares();"
+            " OUT = { before, after: api.waitingForGroup('g-sales').length };",
+            ok,
+        )
+        assert got == {"before": 2, "after": 0}
+
+    def test_the_tag_says_how_many_and_nothing_when_none(self):
+        got = _run("OUT = { none: api.waitingTag(0), one: api.waitingTag(1), two: api.waitingTag(2) };")
+        assert got["none"] == ""
+        assert ">1 share waiting<" in got["one"]
+        assert ">2 shares waiting<" in got["two"]
+
+    def test_the_group_chip_is_a_button_that_says_n_waiting(self):
+        ok = "async () => ({ ok: true, json: async () => ({ data: " + json.dumps(self.PENDING) + " }) })"
+        got = self._run_async(
+            "await api.loadPendingShares(); OUT = { two: api.waitingChip('g-sales'), none: api.waitingChip('g-x') };",
+            ok,
+        )
+        assert got["none"] == ""
+        assert got["two"].lstrip().startswith("<button")
+        assert 'data-wait-jump="g-sales"' in got["two"]
+        assert ">2 waiting<" in got["two"]
+
+    def test_the_waiting_block_ignores_the_page_facets(self):
+        src = access_js()
+        start = src.index("const waitingRows = waitingForGroup(selectedGroup)")
+        end = src.index("const waitingBlock", start)
+        block = src[start:end]
+        assert "facetOn" not in block and "facetHas" not in block and "hits(" not in block
+
+    def test_the_asked_line_names_the_person_and_says_how_long_ago(self):
+        got = _run(
+            "const ago = (m) => new Date(Date.now() - m * 60000).toISOString();"
+            "OUT = { a: api.agoWords(ago(25)), b: api.agoWords(ago(60 * 5)), c: api.agoWords(ago(60 * 24 * 3)),"
+            " line: api.askedLine({ requested_by_name: 'Dana Novak', requested_by_email: 'dana@example.com',"
+            " created_at: ago(25) }),"
+            " fallback: api.askedLine({ requested_by_email: 'dana@example.com' }) };"
+        )
+        assert got["a"] == "25 min ago"
+        assert got["b"] == "5 hours ago"
+        assert got["c"] == "3 days ago"
+        assert got["line"].startswith("Asked by Dana Novak · <span title=")
+        assert "25 min ago" in got["line"]
+        assert got["fallback"] == "Asked by dana@example.com"
+
+    def test_review_opens_that_request_not_the_whole_list(self):
+        got = _run("OUT = api.requestHref({ id: 'r 1' });")
+        assert got == "/admin/agents/requests#request-r%201"
+
+    def test_each_review_link_says_which_share_it_reviews(self):
+        got = _run(
+            "OUT = api.reviewLink({ id: 'r1', resource_id: 'a1', resource_name: 'Close checker',"
+            " requested_group_id: 'g1', requested_group_name: 'Finance' });"
+        )
+        assert 'aria-label="Review sharing Close checker with Finance"' in got
+        assert 'data-review-request="r1"' in got
+        assert 'data-review-agent="a1"' in got
+        assert 'href="/admin/agents/requests#request-r1"' in got

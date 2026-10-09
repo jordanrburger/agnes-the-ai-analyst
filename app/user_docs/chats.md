@@ -98,6 +98,22 @@ landed: in a conversation opened from the artifact, {{ brand }} answers
 with it; in any other chat you find it in the tool's result in the
 conversation.
 
+Every other artifact action reads the same way: sharing or unsharing,
+moving to the trash or deleting permanently, changing settings or the link
+password, choosing which version readers see, sending updates to another
+service, decisions, access requests, watches and design systems. The card
+names the action and the document in one sentence — "{{ brand }} wants to
+**share** *Q3 review* with dana@example.com as Editor" — and lists each
+setting the action changes in plain words, naming people, decisions and
+addresses where you are allowed to see them. It warns you first when the
+action cannot be undone, opens the document to more people (anyone with the
+link, or everyone signed in), or sends information to an address outside
+{{ brand }}, and it tells you when the action will fail even if you allow
+it, so you can deny it and ask again. A link password is never shown; the
+card says one is set. The raw call stays behind **Technical details**.
+The same card appears in the preview conversation when you build an
+[agent](/documentation/agents).
+
 If your connection drops while you send, the message is marked **Not sent**
 with a **Resend** button, so nothing you typed is lost. A message
 {{ brand }} refuses before it is sent — an attached artifact you cannot

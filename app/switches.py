@@ -217,7 +217,7 @@ SWITCHES: tuple[Switch, ...] = (
         editable=True,
         description=(
             'The "Report a problem" rail/user-menu entry, its dialog, /me/issues '
-            "and /admin/issues. Off by default (TCRD-396): the feature shipped ahead "
+            "and /admin/issues. Off by default: the feature shipped ahead "
             "of an agreed support channel and reached every instance, including ones "
             "that already had one, with no way to withhold it. Hides UI only: "
             "/api/issues/* keeps serving, so a report already filed stays visible to "
@@ -744,7 +744,7 @@ SWITCHES: tuple[Switch, ...] = (
         editable=True,
         description=(
             "Accept the MCP bearer token as a ?token= query param on SSE GET, for clients "
-            "that cannot set headers. OFF by default since the #1656 audit follow-up (was "
+            "that cannot set headers. OFF by default since an audit follow-up (was "
             "grandfathered on) — the token lands in every request log when used (CWE-598), "
             "plus browser history and proxy access logs. Turn this on only for a documented "
             "client that genuinely cannot send the Authorization header; every connection "
@@ -908,8 +908,8 @@ SWITCHES: tuple[Switch, ...] = (
             "Enforce the DNS-free half of the MCP source url policy (scheme + "
             "literal-IP checks) every time Agnes dials an http/sse MCP source with a "
             "credential — tool calls, scheduled materialize, admin introspection and "
-            "an analyst's own connection test — not only when a source is configured "
-            "(#1216). On by default. A source whose url the policy refuses (a "
+            "an analyst's own connection test — not only when a source is configured. "
+            "On by default. A source whose url the policy refuses (a "
             "link-local, reserved or unspecified literal IP, cleartext http to a "
             "public literal IP, a non-http(s) scheme) fails at call time before any "
             "credential is resolved; private, loopback and hostname urls are not "
@@ -1011,7 +1011,7 @@ SWITCHES: tuple[Switch, ...] = (
         editable=True,
         description=(
             "Cost guardrail (bytes) for `agnes pull`'s auto-snapshot of an "
-            "access-policied `server_only` table (#2536, follow-up to #1979): the "
+            "access-policied `server_only` table: the "
             "first time an analyst has no local copy, `pull` fetches their own "
             "filtered slice via the same mechanism `agnes snapshot create` uses, "
             "gated by this estimate check (mirrors "
