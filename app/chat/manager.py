@@ -1336,6 +1336,21 @@ def _delegation_link(delegated_from: str | None, private: bool) -> dict:
     return link
 
 
+def _release_late_claim(future: asyncio.Future) -> None:
+    if future.cancelled() or future.exception() is not None:
+        return
+    claim = future.result()
+    if claim is None:
+        return
+    released = asyncio.get_running_loop().run_in_executor(None, claim.release)
+    released.add_done_callback(_log_late_release)
+
+
+def _log_late_release(future: asyncio.Future) -> None:
+    if not future.cancelled() and future.exception() is not None:
+        logger.warning("releasing a late cancel claim failed", exc_info=future.exception())
+
+
 class ChatManager:
     def __init__(
         self,
@@ -1535,6 +1550,7 @@ class ChatManager:
         self._harvest_gates: dict[str, _HarvestGate] = {}
         self._agent_job_turns = agent_job_turns.BoundTurns()
         self._cancel_evidence_tasks: set[asyncio.Task] = set()
+        self._run_dispatch: dict[tuple[str, str], tuple[str, str | None]] = {}
 
     @staticmethod
     def _daily_token_keys(user_email: str) -> tuple[str, str]:
@@ -2098,6 +2114,7 @@ class ChatManager:
         run_id = live.run_for_turn.pop(turn_id, None)
         if run_id is None or not answered_turn or not completion_verified(completion):
             return
+        self._run_dispatch.pop((live.chat_id, turn_id), None)
         task = asyncio.create_task(asyncio.to_thread(agent_run_cancel.confirm_cancel, run_id))
         self._cancel_evidence_tasks.add(task)
         task.add_done_callback(self._cancel_evidence_tasks.discard)
@@ -2146,6 +2163,15 @@ class ChatManager:
             return None
         return verified if isinstance(verified, bool) else None
 
+    async def _terminate_within_deadline(self, sandbox_id: str | None) -> bool | None:
+        try:
+            return await asyncio.wait_for(
+                self._terminate_sandbox_verified(sandbox_id), timeout=agent_run_cancel.teardown_deadline_seconds()
+            )
+        except TimeoutError:
+            logger.warning("cancel teardown: terminating sandbox %s exceeded its deadline", sandbox_id)
+            return None
+
     async def _cancelled_run_for_session(self, chat_id: str) -> str | None:
         try:
             return await asyncio.to_thread(agent_run_cancel.cancelled_run_for_session, chat_id)
@@ -2171,6 +2197,7 @@ class ChatManager:
             live.state = SessionState.DEAD
             if self._live.get(chat_id) is live:
                 self._live.pop(chat_id, None)
+                self._drop_run_dispatch(chat_id)
             if live.turn_in_flight:
                 self._close_turn(live, {"type": "done"}, reason="runner_gone")
                 live.turn_in_flight = False
@@ -2183,11 +2210,53 @@ class ChatManager:
         logger.info("session %s: not resumed, its agent run %s was cancelled", chat_id, run_id)
         return run_id
 
-    async def cancel_teardown(self, chat_id: str, op_id: str = "", *, turn_id: str | None = None) -> bool:
-        async with self._get_session_lock(chat_id):
-            return await self._cancel_teardown_locked(chat_id, op_id, turn_id=turn_id)
+    def _drop_run_dispatch(self, chat_id: str) -> None:
+        for key in [k for k in self._run_dispatch if k[0] == chat_id]:
+            del self._run_dispatch[key]
 
-    async def _cancel_teardown_locked(self, chat_id: str, op_id: str, *, turn_id: str | None = None) -> bool:
+    @contextlib.asynccontextmanager
+    async def _proven_cancel_target(
+        self, chat_id: str, turn_id: str | None, run_id: str | None
+    ) -> AsyncIterator[tuple[str | None, str]]:
+        if not (turn_id and run_id):
+            yield None, "no_run_identity"
+            return
+        recorded = self._run_dispatch.get((chat_id, turn_id))
+        if recorded is None or recorded[0] != run_id or not recorded[1]:
+            yield None, "no_dispatch_identity"
+            return
+        session = await asyncio.to_thread(self._repo.get_session, chat_id)
+        if getattr(session, "sandbox_id", None) != recorded[1]:
+            yield None, "sandbox_replaced"
+            return
+        live = self._live.get(chat_id)
+        if live is not None and live.handle is not None and getattr(live.handle, "sandbox_id", None) != recorded[1]:
+            yield None, "sandbox_replaced"
+            return
+        acquiring = asyncio.ensure_future(
+            asyncio.to_thread(agent_run_cancel.hold_unresolved_cancel, run_id, chat_id, turn_id)
+        )
+        try:
+            claim = await asyncio.shield(acquiring)
+        except asyncio.CancelledError:
+            acquiring.add_done_callback(_release_late_claim)
+            raise
+        if claim is None:
+            self._run_dispatch.pop((chat_id, turn_id), None)
+            yield None, "cancel_resolved"
+            return
+        try:
+            yield recorded[1], ""
+        finally:
+            await asyncio.to_thread(claim.release)
+
+    async def cancel_teardown(self, chat_id: str, op_id: str = "", *, turn_id: str | None, run_id: str | None) -> bool:
+        async with self._get_session_lock(chat_id):
+            return await self._cancel_teardown_locked(chat_id, op_id, turn_id=turn_id, run_id=run_id)
+
+    async def _cancel_teardown_locked(
+        self, chat_id: str, op_id: str, *, turn_id: str | None, run_id: str | None
+    ) -> bool:
         verified: bool | None = None
         reason = ""
         try:
@@ -2196,29 +2265,29 @@ class ChatManager:
                 if turn_id:
                     await self.cancel(chat_id, expected_turn_id=turn_id)
                 return False
-            session = await asyncio.to_thread(self._repo.get_session, chat_id)
-            sandbox_id = getattr(session, "sandbox_id", None) if session is not None else None
-            if not sandbox_id:
-                reason = "no_sandbox_identity"
-                return False
             live = self._live.get(chat_id)
-            if live is not None:
-                live.cancel_teardown_pending = True
-                live.state = SessionState.DEAD
-                current = asyncio.current_task()
-                for task in live.tasks:
-                    if task is not current and not task.done():
-                        task.cancel()
-                if live.handle is not None:
-                    try:
-                        await live.handle.kill()
-                    except Exception:
-                        logger.warning("cancel teardown: stopping the runner of %s failed", chat_id, exc_info=True)
-            verified = await self._terminate_sandbox_verified(sandbox_id)
+            barrier = live._stdin_lock if live is not None else contextlib.nullcontext()
+            async with barrier, self._proven_cancel_target(chat_id, turn_id, run_id) as (sandbox_id, reason):
+                if sandbox_id is None:
+                    return False
+                if live is not None:
+                    live.cancel_teardown_pending = True
+                    live.state = SessionState.DEAD
+                    current = asyncio.current_task()
+                    for task in live.tasks:
+                        if task is not current and not task.done():
+                            task.cancel()
+                    if live.handle is not None:
+                        try:
+                            await live.handle.kill()
+                        except Exception:
+                            logger.warning("cancel teardown: stopping the runner of %s failed", chat_id, exc_info=True)
+                verified = await self._terminate_within_deadline(sandbox_id)
             if verified is not True:
                 reason = "termination_not_verified"
                 return False
-            await asyncio.to_thread(agent_run_cancel.confirm_cancels_for_session, chat_id)
+            await asyncio.to_thread(agent_run_cancel.confirm_session_cancels, chat_id)
+            self._run_dispatch.pop((chat_id, turn_id), None)
             if live is None:
                 await asyncio.to_thread(self._repo.clear_sandbox_ref, chat_id)
                 return True
@@ -2233,21 +2302,32 @@ class ChatManager:
         finally:
             inbound.publish_kill_ack(chat_id, op_id, ok=verified is True, reason=reason)
 
-    async def terminate_unowned_for_cancel(self, chat_id: str) -> bool:
+    async def terminate_unowned_for_cancel(self, chat_id: str, *, turn_id: str | None, run_id: str | None) -> bool:
         async with self._get_session_lock(chat_id):
             if chat_id in self._live:
                 return False
             if getattr(self._provider, "verifies_termination", False) is not True:
                 return False
-            session = await asyncio.to_thread(self._repo.get_session, chat_id)
-            sandbox_id = getattr(session, "sandbox_id", None) if session is not None else None
-            if not sandbox_id:
+            try:
+                async with self._proven_cancel_target(chat_id, turn_id, run_id) as (sandbox_id, reason):
+                    if sandbox_id is None:
+                        logger.info("unowned cancel teardown of %s refused: %s", chat_id, reason)
+                        return False
+                    verified = await self._terminate_within_deadline(sandbox_id)
+            except Exception:
+                logger.warning("cancel teardown: revalidating %s failed", chat_id, exc_info=True)
                 return False
-            verified = await self._terminate_sandbox_verified(sandbox_id)
             if verified is not True:
                 return False
-            await asyncio.to_thread(agent_run_cancel.confirm_cancels_for_session, chat_id)
+            try:
+                await asyncio.to_thread(agent_run_cancel.confirm_session_cancels, chat_id)
+            except Exception:
+                logger.warning(
+                    "cancel teardown: confirming the stop of %s failed; the sweep retries", chat_id, exc_info=True
+                )
+                return False
             await asyncio.to_thread(self._repo.clear_sandbox_ref, chat_id)
+            self._run_dispatch.pop((chat_id, turn_id), None)
             return True
 
     def _capture_bound_turn_end(self, live: LiveSession, turn_id: str | None) -> None:
@@ -3361,6 +3441,7 @@ class ChatManager:
             # Drop it and fall through to decide afresh below rather
             # than seating a sink on a session with no usable handle.
             self._live.pop(chat_id, None)
+            self._drop_run_dispatch(chat_id)
         # wave-2F task 5: no LiveSession here. Before touching the repo row's
         # sandbox refs (which _resume_from_row would try to *reconnect* via
         # provider.resume() — unsafe for a runner this process never itself
@@ -3850,6 +3931,7 @@ class ChatManager:
             return live
         except Exception:
             self._live.pop(chat_id, None)
+            self._drop_run_dispatch(chat_id)
             try:
                 await handle.kill(grace_sec=1.0)
             except Exception:
@@ -4818,6 +4900,7 @@ class ChatManager:
         to forward them to the new owner), and forget the LiveSession.
         """
         self._live.pop(chat_id, None)
+        self._drop_run_dispatch(chat_id)
         live.state = SessionState.DEAD
         self._interrupt_bound_turns(live, "gateway_handover")
         # This process is about to forget the LiveSession, and with it the
@@ -7012,6 +7095,12 @@ class ChatManager:
                 live.turns_undone.append(queued_turn_id)
                 live.handle.stdin.write(payload.encode("utf-8"))
                 await live.handle.stdin.drain()
+                dispatched_run = live.run_for_turn.get(queued_turn_id)
+                if dispatched_run is not None:
+                    self._run_dispatch[(live.chat_id, queued_turn_id)] = (
+                        dispatched_run,
+                        getattr(live.handle, "sandbox_id", None) or None,
+                    )
                 # A pending tool-call-budget stall is what this message most
                 # likely resumes (the "continue" the Slack/web nudge asked
                 # for) — cleared unconditionally rather than only when the
@@ -8107,7 +8196,10 @@ class ChatManager:
                                 logger.exception("inbound consumer: remote cancel failed for %s", chat_id)
                         elif command == agent_run_cancel.CONTROL_CANCEL_TEARDOWN:
                             torn_down = await self.cancel_teardown(
-                                chat_id, str(entry.get("op_id") or ""), turn_id=entry.get("turn_id") or None
+                                chat_id,
+                                str(entry.get("op_id") or ""),
+                                turn_id=entry.get("turn_id") or None,
+                                run_id=entry.get("run_id") or None,
                             )
                             if torn_down:
                                 return
@@ -9033,6 +9125,7 @@ class ChatManager:
         except Exception:
             logger.warning("preview-token revocation failed for %s on kill (non-fatal)", chat_id)
         live = self._live.pop(chat_id, None)
+        self._drop_run_dispatch(chat_id)
         # The session is gone from `_live`, so nothing can schedule another
         # turn-end harvest for it; the `quiesce_harvests` flag has done its
         # job and is dropped rather than accumulating one entry per deleted
@@ -9552,6 +9645,7 @@ class ChatManager:
             logger.exception("capacity reclaim: clearing sandbox ref failed for %s", session.id)
             return False
         self._live.pop(session.id, None)
+        self._drop_run_dispatch(session.id)
         try:
             await self._release_routing_lease(session.id)
         except Exception:
@@ -9818,6 +9912,7 @@ class ChatManager:
                         self._repo.clear_sandbox_ref(session.id)
                         # Drop any in-memory entry
                         self._live.pop(session.id, None)
+                        self._drop_run_dispatch(session.id)
                         # This sweep destroys the sandbox directly rather than
                         # going through kill() (the usual _release_routing_lease
                         # call site), so without an explicit release here the
