@@ -8460,7 +8460,10 @@ class ChatManager:
         # before it can spawn a sandbox. The authoritative check is the atomic
         # claim at the persist below — this one is a check-then-act and cannot
         # be relied on alone.
-        if client_msg_id and self._already_accepted(chat_id, client_msg_id):
+        if client_msg_id and (
+            self._already_accepted(chat_id, client_msg_id)
+            or self._repo.get_message_by_client_msg_id(chat_id, client_msg_id) is not None
+        ):
             logger.info(
                 "dropping duplicate user_msg for %s (client_msg_id=%s already accepted)",
                 chat_id,
@@ -8925,6 +8928,9 @@ class ChatManager:
         """Whether THIS process holds ``chat_id``'s runner — the one case a
         release from here frees the session's concurrency slot."""
         return chat_id in self._live
+
+    def archive_abandoned_session(self, chat_id: str) -> None:
+        self._repo.archive_session(chat_id)
 
     async def kill(self, chat_id: str, *, reason: str, revoke_preview_tokens: bool = True) -> None:
         """Tear ``chat_id`` down (or forward a control:kill to its owner).
@@ -10573,6 +10579,13 @@ async def produce_inbound_user_message(
     session = repo.get_session(chat_id)
     if session is None:
         raise SessionNotFound(chat_id)
+    if client_msg_id and repo.get_message_by_client_msg_id(chat_id, client_msg_id) is not None:
+        logger.info(
+            "dropping duplicate inbound user_msg for %s (client_msg_id=%s already persisted)",
+            chat_id,
+            client_msg_id,
+        )
+        return
     sender = sender_email or session.user_email
     await enforce_sender_limits(repo, config, sender, chat_id)
     # TEAG-214 Devin finding ("Forwarded messages bypass conversation cap"):
