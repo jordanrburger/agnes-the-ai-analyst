@@ -270,7 +270,7 @@ def test_feature_answer_by_path(repo: Path) -> None:
     )
 
     assert lines == [
-        f"source: static proxy ({fc.PROXY_RULE}); no merge-queue artifact: --proxy was given",
+        f"source: static proxy ({fc.PROXY_RULE}); no coverage artifact: --proxy was given",
         "api: widgets",
         "  covered (proxy: tests/test_widgets_api.py)",
         f"  {fc.ADVICE_COVERED}",

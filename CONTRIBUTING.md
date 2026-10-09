@@ -161,7 +161,7 @@ writing a test, run `python3 scripts/dev/feature_coverage.py --feature <path or
 name>`: a covered feature gets a new test only under a named exception, an
 uncovered one gets basic coverage (the main use case, one refusal, one
 boundary), a handful of tests. `--uncovered` lists every gap. It reads the
-latest artifact a full run on `main` uploaded, through `gh`, and, without one, falls back to a
+latest artifact of a commit that landed on `main`, through `gh`, and, without one, falls back to a
 static proxy (a test file names the feature) and says so. The weekly
 `test-health` report adds a sampled mutation score per area as an overview;
 it is never a target, a gate or a per-PR warning.

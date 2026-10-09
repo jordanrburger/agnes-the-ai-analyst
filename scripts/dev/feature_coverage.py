@@ -47,6 +47,7 @@ ARTIFACT_NAME = "feature-coverage"
 ARTIFACT_FILE = "feature-coverage.json"
 ARTIFACT_PAGE_SIZE = 100
 ARTIFACT_BRANCH = "main"
+LANDED_STATUSES = frozenset({"identical", "behind"})
 SCHEMA_VERSION = 1
 EVIDENCE_SHOWN = 3
 PROXY_SWEEP_LIMIT = 25
@@ -832,20 +833,32 @@ def run_gh(root: Path, *args: str) -> str:
     return result.stdout
 
 
-def list_artifacts(root: Path) -> list[dict[str, Any]]:
+def list_artifacts(root: Path, page: int) -> list[dict[str, Any]]:
     out = run_gh(
         root,
         "api",
-        f"repos/{{owner}}/{{repo}}/actions/artifacts?name={ARTIFACT_NAME}&per_page={ARTIFACT_PAGE_SIZE}",
+        f"repos/{{owner}}/{{repo}}/actions/artifacts?name={ARTIFACT_NAME}&per_page={ARTIFACT_PAGE_SIZE}&page={page}",
         "--jq",
-        ".artifacts[] | select(.expired | not) | [.id, .workflow_run.id, .created_at, .workflow_run.head_branch] | @tsv",
+        ".artifacts[] | [.id, .workflow_run.id, .created_at, .workflow_run.head_sha, .expired] | @tsv",
     )
     rows = []
     for line in out.splitlines():
-        artifact_id, run_id, created_at, branch = line.split("\t")
-        if branch == ARTIFACT_BRANCH:
-            rows.append({"id": int(artifact_id), "run_id": int(run_id), "created_at": created_at})
+        artifact_id, run_id, created_at, head_sha, expired = line.split("\t")
+        rows.append(
+            {
+                "id": int(artifact_id),
+                "run_id": int(run_id),
+                "created_at": created_at,
+                "head_sha": head_sha,
+                "expired": expired == "true",
+            }
+        )
     return sorted(rows, key=lambda r: r["created_at"], reverse=True)
+
+
+def landed(root: Path, sha: str) -> bool:
+    status = run_gh(root, "api", f"repos/{{owner}}/{{repo}}/compare/{ARTIFACT_BRANCH}...{sha}", "--jq", ".status")
+    return status.strip() in LANDED_STATUSES
 
 
 def download_artifact(root: Path, run_id: int) -> dict[str, Any]:
@@ -861,14 +874,20 @@ def download_artifact(root: Path, run_id: int) -> dict[str, Any]:
 
 
 def fetch_artifact(root: Path, before: str | None = None) -> dict[str, Any]:
-    rows = [r for r in list_artifacts(root) if before is None or r["created_at"] <= before]
-    if not rows:
-        raise CoverageUnavailable(
-            f"no unexpired `{ARTIFACT_NAME}` artifact" + (f" created before {before}" if before else "")
-        )
-    data = download_artifact(root, rows[0]["run_id"])
-    data.setdefault("run_id", rows[0]["run_id"])
-    return data
+    page = 1
+    while rows := list_artifacts(root, page):
+        for row in rows:
+            if row["expired"] or (before is not None and row["created_at"] > before):
+                continue
+            if landed(root, row["head_sha"]):
+                data = download_artifact(root, row["run_id"])
+                data.setdefault("run_id", row["run_id"])
+                return data
+        page += 1
+    raise CoverageUnavailable(
+        f"no unexpired `{ARTIFACT_NAME}` artifact of a commit on {ARTIFACT_BRANCH}"
+        + (f" created before {before}" if before else "")
+    )
 
 
 def resolve_query(features: list[Feature], query: str, root: Path) -> list[Feature]:
@@ -892,8 +911,8 @@ def resolve_query(features: list[Feature], query: str, root: Path) -> list[Featu
 def source_line(report: dict[str, Any] | None, note: str | None) -> str:
     if report is not None:
         commit = (report.get("commit") or "")[:10] or "unknown commit"
-        return f"source: {ARTIFACT_BRANCH} run {report.get('run_id')} on {commit} ({report.get('created_at')})"
-    return f"source: static proxy ({PROXY_RULE}); no merge-queue artifact: {note}"
+        return f"source: CI run {report.get('run_id')} on {commit}, landed on {ARTIFACT_BRANCH} ({report.get('created_at')})"
+    return f"source: static proxy ({PROXY_RULE}); no coverage artifact: {note}"
 
 
 def describe(row: dict[str, Any]) -> str:
@@ -961,12 +980,12 @@ def main(argv: list[str] | None = None) -> int:
             "Feature coverage: features are derived from the code (API router modules, CLI command groups, "
             "connector packages, MCP foundation tools, pages, worker job kinds). A feature is covered when the "
             "full suite ran at least one of its product functions (precise, from the latest "
-            f"`{ARTIFACT_NAME}` artifact of a run on {ARTIFACT_BRANCH}, via gh) or, without that artifact, when {PROXY_RULE} (proxy)."
+            f"`{ARTIFACT_NAME}` artifact of a commit on {ARTIFACT_BRANCH}, via gh) or, without that artifact, when {PROXY_RULE} (proxy)."
         )
     )
     parser.add_argument("--feature", action="append", default=[], help="a feature name, part of one, or a path")
     parser.add_argument("--uncovered", action="store_true", help="list the uncovered features by area")
-    parser.add_argument("--proxy", action="store_true", help="skip the merge-queue artifact and use the static proxy")
+    parser.add_argument("--proxy", action="store_true", help="skip the coverage artifact and use the static proxy")
     parser.add_argument("--from-traces", type=Path, help="CI: compute precise coverage from feature_trace JSON files")
     parser.add_argument("--expected-traces", type=int, help="CI: how many shard traces --from-traces should hold")
     parser.add_argument("--write-json", type=Path, help="CI: write the full coverage report here")
