@@ -1,10 +1,3 @@
-"""Who may dismiss a run that asks its owner.
-
-Only the owner may clear a run from the owner's "needs you" set, through the
-per-run acknowledge or the bulk dismiss. RBAC is proven by driving each
-request AS the other identity and then reading the owner's badge back.
-"""
-
 from __future__ import annotations
 
 import contextlib
