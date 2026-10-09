@@ -32,6 +32,7 @@ import { Route as ArtifactsDesignSystemsRouteImport } from './routes/artifacts/d
 import { Route as ConnectionsSource_idRouteImport } from './routes/connections/$source_id'
 import { Route as DocumentationIndexRouteImport } from './routes/documentation/index'
 import { Route as DocumentationSlugRouteImport } from './routes/documentation/$slug'
+import { Route as MarketplaceFormatGuideRouteImport } from './routes/marketplace/format-guide'
 import { Route as MeConnectionsRouteImport } from './routes/me/connections'
 import { Route as MeIssuesRouteImport } from './routes/me/issues'
 import { Route as MeMemoriesRouteImport } from './routes/me/memories'
@@ -186,6 +187,11 @@ const DocumentationIndexRoute = DocumentationIndexRouteImport.update({
 const DocumentationSlugRoute = DocumentationSlugRouteImport.update({
   id: '/documentation/$slug',
   path: '/documentation/$slug',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const MarketplaceFormatGuideRoute = MarketplaceFormatGuideRouteImport.update({
+  id: '/marketplace/format-guide',
+  path: '/marketplace/format-guide',
   getParentRoute: () => rootRouteImport,
 } as any)
 const MeConnectionsRoute = MeConnectionsRouteImport.update({
@@ -414,6 +420,7 @@ export interface FileRoutesByFullPath {
   '/artifacts/design-systems': typeof ArtifactsDesignSystemsRoute
   '/connections/$source_id': typeof ConnectionsSource_idRoute
   '/documentation/$slug': typeof DocumentationSlugRoute
+  '/marketplace/format-guide': typeof MarketplaceFormatGuideRoute
   '/me/connections': typeof MeConnectionsRoute
   '/me/issues': typeof MeIssuesRoute
   '/me/memories': typeof MeMemoriesRoute
@@ -478,6 +485,7 @@ export interface FileRoutesByTo {
   '/artifacts/design-systems': typeof ArtifactsDesignSystemsRoute
   '/connections/$source_id': typeof ConnectionsSource_idRoute
   '/documentation/$slug': typeof DocumentationSlugRoute
+  '/marketplace/format-guide': typeof MarketplaceFormatGuideRoute
   '/me/connections': typeof MeConnectionsRoute
   '/me/issues': typeof MeIssuesRoute
   '/me/memories': typeof MeMemoriesRoute
@@ -543,6 +551,7 @@ export interface FileRoutesById {
   '/artifacts/design-systems': typeof ArtifactsDesignSystemsRoute
   '/connections/$source_id': typeof ConnectionsSource_idRoute
   '/documentation/$slug': typeof DocumentationSlugRoute
+  '/marketplace/format-guide': typeof MarketplaceFormatGuideRoute
   '/me/connections': typeof MeConnectionsRoute
   '/me/issues': typeof MeIssuesRoute
   '/me/memories': typeof MeMemoriesRoute
@@ -609,6 +618,7 @@ export interface FileRouteTypes {
     | '/artifacts/design-systems'
     | '/connections/$source_id'
     | '/documentation/$slug'
+    | '/marketplace/format-guide'
     | '/me/connections'
     | '/me/issues'
     | '/me/memories'
@@ -673,6 +683,7 @@ export interface FileRouteTypes {
     | '/artifacts/design-systems'
     | '/connections/$source_id'
     | '/documentation/$slug'
+    | '/marketplace/format-guide'
     | '/me/connections'
     | '/me/issues'
     | '/me/memories'
@@ -737,6 +748,7 @@ export interface FileRouteTypes {
     | '/artifacts/design-systems'
     | '/connections/$source_id'
     | '/documentation/$slug'
+    | '/marketplace/format-guide'
     | '/me/connections'
     | '/me/issues'
     | '/me/memories'
@@ -802,6 +814,7 @@ export interface RootRouteChildren {
   ArtifactsDesignSystemsRoute: typeof ArtifactsDesignSystemsRoute
   ConnectionsSource_idRoute: typeof ConnectionsSource_idRoute
   DocumentationSlugRoute: typeof DocumentationSlugRoute
+  MarketplaceFormatGuideRoute: typeof MarketplaceFormatGuideRoute
   MeConnectionsRoute: typeof MeConnectionsRoute
   MeIssuesRoute: typeof MeIssuesRoute
   MeMemoriesRoute: typeof MeMemoriesRoute
@@ -1006,6 +1019,13 @@ declare module '@tanstack/react-router' {
       path: '/documentation/$slug'
       fullPath: '/documentation/$slug'
       preLoaderRoute: typeof DocumentationSlugRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/marketplace/format-guide': {
+      id: '/marketplace/format-guide'
+      path: '/marketplace/format-guide'
+      fullPath: '/marketplace/format-guide'
+      preLoaderRoute: typeof MarketplaceFormatGuideRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/me/connections': {
@@ -1306,6 +1326,7 @@ const rootRouteChildren: RootRouteChildren = {
   ArtifactsDesignSystemsRoute: ArtifactsDesignSystemsRoute,
   ConnectionsSource_idRoute: ConnectionsSource_idRoute,
   DocumentationSlugRoute: DocumentationSlugRoute,
+  MarketplaceFormatGuideRoute: MarketplaceFormatGuideRoute,
   MeConnectionsRoute: MeConnectionsRoute,
   MeIssuesRoute: MeIssuesRoute,
   MeMemoriesRoute: MeMemoriesRoute,
