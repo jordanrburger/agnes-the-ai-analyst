@@ -565,6 +565,26 @@ def projected_metric_id(source: str, source_ref: str | None, model: dict, metric
     return _scoped_id(source, source_ref, _model_key(model), metric_name)
 
 
+def _stored_model_ids(source: str, source_ref: str | None) -> dict[str, str]:
+    from src.repositories import semantic_model_repo
+
+    rows = semantic_model_repo().list_all(source=source, source_ref=source_ref)
+    resolved: dict[str, str] = {}
+    for row in rows:
+        if source_ref is None and row.get("source_ref"):
+            continue
+        document = row.get("document_json")
+        if isinstance(document, str):
+            try:
+                document = json.loads(document)
+            except ValueError:
+                continue
+        for model in (document or {}).get("semantic_model") or []:
+            if isinstance(model, dict):
+                resolved.setdefault(_model_key(model), row["id"])
+    return resolved
+
+
 @dataclass
 class ProjectionReport:
     metrics_written: int = 0
@@ -767,6 +787,7 @@ def project_document(
     # the docstring — to keep the prune off models this call never saw.
     model_prefixes: set[str] = set()
     seen_model_keys: set[str] = set()
+    stored_model_ids = _stored_model_ids(source, source_ref)
 
     for model in document_json.get("semantic_model") or []:
         model_name = model.get("name") or ""
@@ -993,6 +1014,7 @@ def project_document(
                 term=term,
                 definition=entry.get("definition") or "",
                 see_also=entry.get("see_also"),
+                model_uuid=stored_model_ids.get(model_key),
                 source=source,
                 source_ref=source_ref,
                 refresh_fts=False,

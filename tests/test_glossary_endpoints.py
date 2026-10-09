@@ -192,7 +192,7 @@ def test_a_projected_term_is_scoped_to_the_model_it_was_projected_from(seeded_ap
     )
     project_document(doc, source="manual", source_ref=None)
     (term,) = [t for t in glossary_repo().list(limit=100) if t["term"] == "ARR"]
-    assert term.get("model_uuid") is None
+    assert term["model_uuid"] == "manual/_/retail"
 
     blocked = _as_principal(seeded_app, _agent_principal(set()))
     assert blocked.get(f"/api/glossary/{term['id']}").status_code == 404
@@ -200,3 +200,170 @@ def test_a_projected_term_is_scoped_to_the_model_it_was_projected_from(seeded_ap
 
     allowed = _as_principal(seeded_app, _agent_principal({"manual/_/retail"}))
     assert allowed.get(f"/api/glossary/{term['id']}").status_code == 200
+
+
+def _upstream_keyed_document(name, metastore_id, term):
+    import json
+
+    return json.dumps(
+        {
+            "version": "0.2.0.dev0",
+            "semantic_model": [
+                {
+                    "name": name,
+                    "datasets": [{"name": "orders", "source": "db.public.orders"}],
+                    "custom_extensions": [
+                        {
+                            "vendor_name": "AGNES",
+                            "data": json.dumps(
+                                {
+                                    "metastore_id": metastore_id,
+                                    "glossary": [{"term": term, "definition": "Defined upstream."}],
+                                }
+                            ),
+                        }
+                    ],
+                }
+            ],
+        }
+    )
+
+
+def _sync_upstream_models():
+    from src.semantic.importer import import_documents
+
+    import_documents(
+        {"source": "git", "source_ref": "repo1"},
+        [
+            _upstream_keyed_document("Retail", "uuid-retail", "Churn retail"),
+            _upstream_keyed_document("People", "uuid-people", "Churn people"),
+        ],
+    )
+
+
+def test_projection_stamps_the_stored_model_id_when_the_upstream_key_differs(seeded_app):
+    from src.repositories import glossary_repo
+
+    _sync_upstream_models()
+
+    terms = {t["term"]: t for t in glossary_repo().list(limit=100)}
+    assert terms["Churn retail"]["id"].startswith("git/repo1/uuid-retail/")
+    assert terms["Churn retail"]["model_uuid"] == "git/repo1/Retail"
+    assert terms["Churn people"]["model_uuid"] == "git/repo1/People"
+
+
+def test_an_upstream_keyed_term_does_not_leak_to_a_principal_without_model_access(seeded_app):
+    from src.repositories import glossary_repo
+
+    _sync_upstream_models()
+    ids = {t["term"]: t["id"] for t in glossary_repo().list(limit=100)}
+    retail, people = ids["Churn retail"], ids["Churn people"]
+
+    blocked = _as_principal(seeded_app, _agent_principal(set()))
+    assert blocked.get("/api/glossary").json()["terms"] == []
+    assert blocked.get("/api/glossary/search", params={"q": "churn"}).json()["terms"] == []
+    assert blocked.get(f"/api/glossary/{retail}").status_code == 404
+
+    allowed = _as_principal(seeded_app, _agent_principal({"git/repo1/Retail"}))
+    assert {t["id"] for t in allowed.get("/api/glossary").json()["terms"]} == {retail}
+    assert {t["id"] for t in allowed.get("/api/glossary/search", params={"q": "churn"}).json()["terms"]} == {retail}
+    assert allowed.get(f"/api/glossary/{retail}").status_code == 200
+    assert allowed.get(f"/api/glossary/{people}").status_code == 404
+
+
+def test_a_legacy_projected_term_without_a_model_id_is_hidden_unless_its_model_resolves(seeded_app):
+    from src.repositories import glossary_repo
+
+    _sync_upstream_models()
+    glossary_repo().create(
+        id="git/repo1/Retail/legacy_term", term="Legacy churn", definition="d", source="git", source_ref="repo1"
+    )
+    glossary_repo().create(
+        id="git/repo1/gone-uuid/orphan", term="Orphan churn", definition="d", source="git", source_ref="repo1"
+    )
+
+    client = _as_principal(seeded_app, _agent_principal({"git/repo1/Retail"}))
+    listed = {t["id"] for t in client.get("/api/glossary").json()["terms"]}
+
+    assert "git/repo1/Retail/legacy_term" in listed
+    assert "git/repo1/gone-uuid/orphan" not in listed
+    assert client.get("/api/glossary/git/repo1/gone-uuid/orphan").status_code == 404
+
+
+def test_unified_search_hides_upstream_keyed_terms_from_a_principal_without_model_access(seeded_app):
+    from app.api.glossary import glossary_term_filter
+    from src.search.unified import unified_search
+
+    _sync_upstream_models()
+
+    def glossary_hits(principal):
+        hits = unified_search(
+            "churn",
+            corpus_ids=[],
+            user_groups=None,
+            granted_domains=None,
+            tables=[],
+            glossary_visible=glossary_term_filter(principal),
+            k=50,
+        )
+        return {h["term"] for h in hits if h["type"] == "glossary"}
+
+    assert glossary_hits(_agent_principal(set())) == set()
+    assert glossary_hits(_agent_principal({"git/repo1/People"})) == {"Churn people"}
+
+
+def _seed_hidden_then_visible(hidden=600):
+    from src.repositories import glossary_repo, semantic_model_repo
+
+    semantic_model_repo().upsert(
+        id="manual/_/secret",
+        slug="secret",
+        name="secret",
+        description="secret",
+        document="version: '0.2.0.dev0'\nsemantic_model:\n  - name: secret\n    datasets: []\n",
+        document_json={"semantic_model": [{"name": "secret", "datasets": []}]},
+        spec_version="0.2.0.dev0",
+        content_hash="h-secret",
+        source="manual",
+        source_ref=None,
+        status="valid",
+        validation_errors=None,
+        validated_at=None,
+    )
+    for i in range(hidden):
+        glossary_repo().create(
+            id=f"hidden-{i:04d}",
+            term=f"Aardvark churn {i:04d}",
+            definition="d",
+            model_uuid="manual/_/secret",
+            refresh_fts=False,
+        )
+    glossary_repo().create(id="visible-zebra", term="Zebra churn", definition="d")
+    glossary_repo().refresh_search_index()
+
+
+def test_hidden_terms_cannot_crowd_a_visible_term_out_of_the_list_and_search_window(seeded_app):
+    _seed_hidden_then_visible()
+    client = _as_principal(seeded_app, _agent_principal(set()))
+
+    assert [t["id"] for t in client.get("/api/glossary", params={"limit": 5}).json()["terms"]] == ["visible-zebra"]
+    searched = client.get("/api/glossary/search", params={"q": "churn", "limit": 5}).json()["terms"]
+    assert [t["id"] for t in searched] == ["visible-zebra"]
+
+
+def test_hidden_terms_cannot_crowd_a_visible_term_out_of_unified_search(seeded_app):
+    from app.api.glossary import glossary_term_filter
+    from src.search.unified import unified_search
+
+    _seed_hidden_then_visible()
+    hits = unified_search(
+        "churn",
+        corpus_ids=[],
+        user_groups=None,
+        granted_domains=None,
+        tables=[],
+        glossary_visible=glossary_term_filter(_agent_principal(set())),
+        k=5,
+    )
+
+    assert [h["id"] for h in hits if h["type"] == "glossary"] == ["visible-zebra"]

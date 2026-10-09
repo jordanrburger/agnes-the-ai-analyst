@@ -1,7 +1,6 @@
 """Glossary API endpoints — read/search over glossary_terms.
 
-Read/search tier mirrors /api/metrics and /api/knowledge/search: any
-authenticated user, no per-resource grant. Write access is Keboola-sync-only
+Write access is Keboola-sync-only
 (connectors/keboola/semantic_layer.py) in this iteration — there is no
 admin-authored manual-entry endpoint yet.
 """
@@ -14,8 +13,7 @@ from app.auth.dependencies import get_current_user
 from app.auth.session_principal import PRINCIPAL_TYPES
 from app.markdown_render import render_plain, stores_html
 from src.repositories import glossary_repo, semantic_model_repo
-
-_PRINCIPAL_OVERFETCH = 5
+from src.search.unified import page_visible_rows
 
 router = APIRouter(tags=["glossary"])
 
@@ -37,10 +35,11 @@ def with_definition_text(term: dict) -> dict:
     return {**term, "definition_text": render_plain(term.get("definition"), html_source=stores_html(term))}
 
 
-def _projected_model_id(term: dict) -> Optional[str]:
-    term_id = str(term.get("id") or "")
-    head, sep, _slug = term_id.rpartition("/")
-    return head if sep and head.count("/") >= 2 else None
+def _looks_projected(term: dict) -> bool:
+    if (term.get("source") or "manual") != "manual":
+        return True
+    head, sep, _slug = str(term.get("id") or "").rpartition("/")
+    return bool(sep) and head.count("/") >= 2
 
 
 def glossary_term_filter(user: dict) -> Optional[Callable[[dict], bool]]:
@@ -48,20 +47,33 @@ def glossary_term_filter(user: dict) -> Optional[Callable[[dict], bool]]:
         return None
     from app.api.semantic_models import _can_read_model
 
+    model_ids: list[str] = []
+    models_loaded = False
     decisions: dict[str, bool] = {}
+
+    def readable(model_id: str) -> bool:
+        if model_id not in decisions:
+            model = semantic_model_repo().get(model_id)
+            decisions[model_id] = model is not None and _can_read_model(user, model, None)
+        return decisions[model_id]
+
+    def stored_model_id_of(term: dict) -> Optional[str]:
+        nonlocal models_loaded
+        if not models_loaded:
+            model_ids.extend(m["id"] for m in semantic_model_repo().list_all())
+            models_loaded = True
+        term_id = str(term.get("id") or "")
+        matches = [m for m in model_ids if term_id.startswith(m + "/")]
+        return max(matches, key=len) if matches else None
 
     def visible(term: dict) -> bool:
         explicit = term.get("model_uuid")
-        model_id = explicit or _projected_model_id(term)
-        if not model_id:
+        if explicit:
+            return readable(explicit)
+        if not _looks_projected(term):
             return True
-        if model_id not in decisions:
-            model = semantic_model_repo().get(model_id)
-            if model is None:
-                decisions[model_id] = not explicit
-            else:
-                decisions[model_id] = _can_read_model(user, model, None)
-        return decisions[model_id]
+        resolved = stored_model_id_of(term)
+        return resolved is not None and readable(resolved)
 
     return visible
 
@@ -77,7 +89,7 @@ async def list_glossary_terms(
     if visible is None:
         rows = repo.list(limit=limit)
     else:
-        rows = [t for t in repo.list(limit=min(limit * _PRINCIPAL_OVERFETCH, 500)) if visible(t)][:limit]
+        rows = page_visible_rows(lambda size, offset: repo.list(limit=size, offset=offset), visible, limit)
     terms = [with_definition_text(t) for t in rows]
     return {"terms": terms, "count": len(terms)}
 
@@ -94,7 +106,7 @@ async def search_glossary_terms(
     if visible is None:
         rows = repo.search(q, limit=limit)
     else:
-        rows = [t for t in repo.search(q, limit=min(limit * _PRINCIPAL_OVERFETCH, 100)) if visible(t)][:limit]
+        rows = page_visible_rows(lambda size, offset: repo.search(q, limit=size, offset=offset), visible, limit)
     terms = [with_definition_text(t) for t in rows]
     return {"query": q, "terms": terms, "count": len(terms)}
 

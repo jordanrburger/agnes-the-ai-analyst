@@ -2032,8 +2032,8 @@ def register_foundation_tools(
 
         Fans out server-side over Collections chunks (hybrid lexical+vector),
         corporate-memory knowledge items (fulltext), table catalog cards,
-        business metrics, and the glossary — all RBAC-filtered (glossary is
-        public). Results are typed ``chunk | knowledge | table | metric | glossary | plugin``;
+        business metrics, and the glossary — all RBAC-filtered (an agent or
+        session sees only glossary terms of semantic models it can read). Results are typed ``chunk | knowledge | table | metric | glossary | plugin``;
         a ``table`` hit means structured data: pivot to SQL via the ``query``
         tool with the hit's ``table_id`` instead of reading text chunks.
         A ``metric`` hit links to /semantic-layer?tab=all_metrics; a ``glossary``
@@ -2082,7 +2082,7 @@ def register_foundation_tools(
         """Search business-term definitions (glossary), from any semantic model source.
 
         Relevance-ranked (BM25) search across term + definition, RBAC tier
-        matches knowledge_search (any authenticated user). Use this to
+        matches knowledge_search (an agent or session sees only terms of semantic models it can read). Use this to
         resolve business terminology (e.g. "what does MRR mean here?")
         before assuming a term's meaning.
 
@@ -2105,7 +2105,7 @@ def register_foundation_tools(
         """Read one business-term definition (glossary) by its id.
 
         Use the `id` a `glossary_search` hit carries. Same RBAC tier as
-        `glossary_search` (any authenticated user). Mirrors
+        `glossary_search` (an agent or session sees only terms of semantic models it can read). Mirrors
         `GET /api/glossary/{id}` and `agnes glossary show`.
 
         Args:

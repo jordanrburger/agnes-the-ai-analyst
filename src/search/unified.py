@@ -8,12 +8,11 @@ Thin fan-out over the EXISTING search surfaces; none is modified here:
    a table hit returns a *pivot hint* (query it with SQL), never rows.
 4. Metrics — lexical term overlap over the semantic-layer ``metric_repo`` rows
    (name/display_name/description/synonyms); caller-prefiltered by table RBAC.
-5. Glossary — ``glossary_repo().search`` (FTS/BM25 or ILIKE fallback); public,
-   no RBAC, so fetched inside rather than passed in (#1108).
+5. Glossary — ``glossary_repo().search`` (FTS/BM25 or ILIKE fallback).
 
 RBAC is the caller's responsibility: pass only granted ``corpus_ids`` /
 ``user_groups`` / ``granted_domains`` / pre-filtered ``tables`` / pre-filtered
-``metrics``. Glossary is the one public source. An empty
+``metrics``. An empty
 grant set for a source contributes nothing (fail-closed), never "search all".
 ``user_groups`` / ``granted_domains`` follow the knowledge repo's convention:
 ``None`` means *no filter* (privileged viewer), ``[]`` means *no grants* —
@@ -49,10 +48,43 @@ def _knowledge_search(query: str, **kw: Any) -> List[Dict[str, Any]]:
     return knowledge_repo().search(query, **kw)
 
 
+GLOSSARY_PAGE_SIZE = 200
+GLOSSARY_MAX_PAGES = 50
+
+
+def page_visible_rows(
+    fetch: Callable[[int, int], List[Dict[str, Any]]],
+    visible: Callable[[Dict[str, Any]], bool],
+    limit: int,
+) -> List[Dict[str, Any]]:
+    kept: List[Dict[str, Any]] = []
+    offset = 0
+    for _ in range(GLOSSARY_MAX_PAGES):
+        page = fetch(GLOSSARY_PAGE_SIZE, offset)
+        for row in page:
+            if visible(row):
+                kept.append(row)
+                if len(kept) >= limit:
+                    return kept
+        if len(page) < GLOSSARY_PAGE_SIZE:
+            break
+        offset += GLOSSARY_PAGE_SIZE
+    return kept
+
+
 def _glossary_search(query: str, limit: int = 10) -> List[Dict[str, Any]]:
     from src.repositories import glossary_repo
 
     return glossary_repo().search(query, limit=limit)
+
+
+def _glossary_search_visible(
+    query: str, limit: int, visible: Callable[[Dict[str, Any]], bool]
+) -> List[Dict[str, Any]]:
+    from src.repositories import glossary_repo
+
+    repo = glossary_repo()
+    return page_visible_rows(lambda size, offset: repo.search(query, limit=size, offset=offset), visible, limit)
 
 
 def _dedupe_by_document(hits: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
@@ -241,8 +273,7 @@ def unified_search(
 
     ``metrics`` must be pre-filtered by the caller for table-access RBAC (like
     ``tables``); it defaults to ``None`` (treated as empty) so existing callers
-    keep working. Glossary is fetched inside via ``_glossary_search`` — it has
-    no RBAC (public to any authenticated user), so there is nothing to pre-filter.
+    keep working.
 
     The returned list carries a ``.capped`` attribute (P0 OOM fix, 2026-09):
     ``True`` when the chunk leg's bounded candidate scan
@@ -333,13 +364,11 @@ def unified_search(
     # Same cap and the same pre-filtered-by-the-caller contract as metrics.
     buckets.append(_plugin_scores(query, plugins or [])[:_sem_cap] if plugins else [])
 
-    # Glossary is public — fetched inside, not caller-prefiltered. BM25 score is
-    # NULL in the ILIKE fallback, so decay by rank like the knowledge bucket.
     glossary_hits: List[Dict[str, Any]] = []
     if glossary_visible is None:
         glossary_rows = _glossary_search(query, limit=k)
     else:
-        glossary_rows = [g for g in _glossary_search(query, limit=k * 5) if glossary_visible(g)]
+        glossary_rows = _glossary_search_visible(query, k, glossary_visible)
     for rank, g in enumerate(glossary_rows[:_sem_cap]):
         glossary_hits.append(
             {

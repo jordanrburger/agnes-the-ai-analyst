@@ -6509,7 +6509,7 @@ metered server-side.
   (hybrid lexical+vector), corporate-memory knowledge items (fulltext),
   table catalog cards, business metrics and the glossary; typed results
   (`chunk | knowledge | table | metric | glossary | plugin`) with
-  citations, RBAC fail-closed per source (the glossary is public, no RBAC).
+  citations, RBAC fail-closed per source (an agent or session sees only glossary terms of semantic models it can read).
   Params: `q` (required), `k` (1–50,
   default 10). Triple-surface: `agnes search` + MCP tool `knowledge_search`.
   The CLI's scope is `auto` by default (`--scope auto|server|local`; the

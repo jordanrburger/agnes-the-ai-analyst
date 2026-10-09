@@ -413,7 +413,6 @@ def panel_prompt_section(
 
 
 def history_prompt_section(history: Sequence[BuilderMessage]) -> list[str]:
-    """Prompt lines replaying the transcript, capped at ``MAX_HISTORY`` turns and ``MAX_HISTORY_TOTAL_CHARS`` characters."""
     if not history:
         return []
     kept: list[BuilderMessage] = []
