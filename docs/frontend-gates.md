@@ -298,9 +298,12 @@ seed returns the path with that query (`cli-auth-form.ts` returns
 `/cli/auth/start?port=54321&state=…`, which renders the authorization form
 instead of the invalid-link view a bare path gets; `skill-builder.ts`
 returns `/skills?type=skill`, the builder's deep link, where a bare `/skills`
-bounces to the Marketplace). The template match and
-both landing checks compare the pathname only; the query rides along in the
-navigation. `runSeed` (`web/gates/lib/render.ts`) is the one place either spec
+bounces to the Marketplace). The returned value must be a path on the gate
+server, never a URL. The template match uses its pathname only; the query
+rides along in the navigation, and both landing checks require the landed
+pathname to equal it and every query parameter the seed asked for to still be
+on the URL, so a redirect that strips the query fails the gate rather than
+auditing the bare page. `runSeed` (`web/gates/lib/render.ts`) is the one place either spec
 asks for that path: it caches the answer per `Page` (a legacy comparison
 renders both twins on one page, so the seed itself still runs once), and
 throws when a seed's returned path does not match the entry's own
