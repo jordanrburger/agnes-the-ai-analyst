@@ -86,6 +86,23 @@ class MetricApprovalsPgRepository:
             )
         return [dict(r) for r in rows]
 
+    def list_all_active(self) -> list[dict[str, Any]]:
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        f"""
+                        SELECT {_COLUMNS} FROM metric_approvals
+                        WHERE revoked_at IS NULL
+                        ORDER BY approved_at DESC, id DESC
+                        """
+                    )
+                )
+                .mappings()
+                .all()
+            )
+        return [dict(r) for r in rows]
+
     def revoke_active(self, metric_id: str, revoked_by: str, reason: str) -> list[str]:
         with self._engine.begin() as conn:
             rows = conn.execute(

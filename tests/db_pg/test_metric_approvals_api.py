@@ -223,3 +223,82 @@ def test_deleting_and_recreating_a_metric_drops_its_old_sign_off(approvals_env):
     shown = client.get(f"/api/metrics/{METRIC_ID}", headers=_h(admin_token)).json()
     assert shown["approval"]["state"] == "none"
     assert shown["approval"]["owner"] is None
+
+
+def _catalog(client, token, **params):
+    response = client.get(
+        "/api/metrics", params={"view": "summary", "include": "approval", **params}, headers=_h(token)
+    )
+    assert response.status_code == 200
+    return response.json()
+
+
+def _ids(payload):
+    return {row["id"] for row in payload["metrics"]}
+
+
+def _untabled(repo):
+    return create_metric(
+        repo,
+        id="ops/tickets",
+        name="tickets",
+        display_name="Tickets",
+        category="ops",
+        table_name=None,
+        expression=None,
+    )
+
+
+def test_catalog_summary_filters_and_attention_preset(approvals_env):
+    client, admin_token, _ = approvals_env
+    from src.repositories import metric_repo
+
+    _untabled(metric_repo())
+    _assign_owner(client, admin_token)
+    payload = _catalog(client, admin_token)
+    assert _ids(payload) == {METRIC_ID, "ops/tickets"}
+    row = next(r for r in payload["metrics"] if r["id"] == METRIC_ID)
+    assert "sql" not in row and row["approval"]["state"] == "none"
+    assert row["capabilities"] == {"can_manage": True, "can_assign_owner": True}
+    assert _ids(_catalog(client, admin_token, owner="mine")) == {METRIC_ID}
+    assert _ids(_catalog(client, admin_token, owner="unassigned")) == {"ops/tickets"}
+    assert _ids(_catalog(client, admin_token, q="mrr")) == {METRIC_ID}
+    assert _ids(_catalog(client, admin_token, preset="attention")) == {METRIC_ID, "ops/tickets"}
+    assert _approve(client, admin_token).status_code == 200
+    assert _ids(_catalog(client, admin_token, state="approved")) == {METRIC_ID}
+    assert _ids(_catalog(client, admin_token, preset="attention")) == {"ops/tickets"}
+    create_metric(metric_repo(), expression="SUM(amount * 2)")
+    assert _ids(_catalog(client, admin_token, state="lapsed")) == {METRIC_ID}
+
+
+def test_catalog_counts_only_readable_metrics_and_non_owners_are_read_only(approvals_env):
+    client, admin_token, analyst_token = approvals_env
+    from src.repositories import metric_repo
+
+    _untabled(metric_repo())
+    _assign_owner(client, admin_token, "analyst@test.com")
+    payload = _catalog(client, analyst_token)
+    assert _ids(payload) == {"ops/tickets"}
+    assert payload["facets"]["domain"] == {"ops": 1}
+    assert payload["facets"]["owner"]["all"] == 1
+    assert payload["metrics"][0]["capabilities"] == {"can_manage": False, "can_assign_owner": False}
+    assert _ids(_catalog(client, analyst_token, owner="mine")) == set()
+    assert _ids(_catalog(client, analyst_token, preset="attention")) == set()
+
+
+def test_duckdb_catalog_answers_with_unavailable_approval(tmp_path, monkeypatch, pg_engine):
+    client, admin_token = build_seeded_client("duckdb", tmp_path, monkeypatch, pg_engine)
+    from src.repositories import metric_repo
+
+    _untabled(metric_repo())
+    payload = _catalog(client, admin_token, owner="mine", preset="attention")
+    assert payload["governance"] is False
+    assert payload["metrics"][0]["approval"]["state"] == "unavailable"
+    assert payload["metrics"][0]["capabilities"] == {"can_manage": False, "can_assign_owner": False}
+
+
+def test_metric_page_lookup_follows_the_api_readability(approvals_env):
+    client, admin_token, analyst_token = approvals_env
+    assert client.get(f"/metric-catalog/{METRIC_ID}", headers=_h(admin_token)).status_code == 200
+    assert client.get(f"/metric-catalog/{METRIC_ID}", headers=_h(analyst_token)).status_code == 404
+    assert client.get("/metric-catalog/no/such", headers=_h(admin_token)).status_code == 404
