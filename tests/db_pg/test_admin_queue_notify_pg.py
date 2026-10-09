@@ -806,6 +806,7 @@ def test_an_existing_share_backlog_row_is_replaced_by_one_row_per_request(env):
     env.run()
     admin = env.admins[0]
     assert env.backlog_row(admin, "agent_share_requests")["resolved_at"] is not None
+    assert env.backlog_row(admin, "agent_share_requests")["resolution"] == "Split into separate items"
     assert len(env.unresolved_admin_queue_rows(admin)) >= 2
     assert env.inbox.counts(admin, ["admin_queue"])["needs_you"] == 2
 
