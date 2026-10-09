@@ -2182,7 +2182,7 @@ def _status_content_quality(raw: Any) -> dict[str, Any] | None:
             }
         )
     raw_verdict = raw.get("verdict")
-    verdict = raw_verdict if isinstance(raw_verdict, str) and raw_verdict in {"pass", "fail"} else "pass"
+    verdict = raw_verdict if isinstance(raw_verdict, str) and raw_verdict in {"pass", "fail"} else "unknown"
     return {"verdict": verdict, "issues": issues}
 
 

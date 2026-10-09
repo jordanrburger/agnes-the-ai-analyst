@@ -554,6 +554,16 @@ def test_store_status_blocked_renders_findings_and_quality_issues(monkeypatch):
     assert "SKILL.md" in out and "Restates the name." in out and "Say when to use it." in out
 
 
+def test_store_status_unknown_quality_verdict_is_shown(monkeypatch):
+    import cli.commands.store as store_mod
+
+    body = _status_body("blocked_llm")
+    body["submission"]["content_quality"] = {"verdict": "unknown", "issues": []}
+    monkeypatch.setattr(store_mod, "api_get_json", lambda path: body)
+    result = runner.invoke(store_app, ["status", "e1"])
+    assert "content quality: unknown" in _clean(result.output)
+
+
 def test_store_status_without_findings_keys_still_renders(monkeypatch):
     import cli.commands.store as store_mod
 

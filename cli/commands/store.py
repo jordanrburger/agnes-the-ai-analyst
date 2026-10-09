@@ -362,8 +362,8 @@ def _print_review_findings(sub: dict) -> None:
         if f.get("fix_hint"):
             typer.echo(f"      fix: {f['fix_hint']}")
     quality = sub.get("content_quality") or {}
-    if quality.get("verdict") == "fail":
-        typer.echo("  content quality: fail")
+    if quality.get("verdict") in ("fail", "unknown"):
+        typer.echo(f"  content quality: {quality['verdict']}")
         for issue in quality.get("issues") or []:
             field = f" [{issue['field']}]" if issue.get("field") else ""
             typer.echo(f"    {issue.get('file') or '<bundle>'}{field}: {issue.get('issue') or ''}")

@@ -3032,7 +3032,7 @@ class TestStatusFindingsEdgeCases:
         )
         r = web_client.get(f"/api/store/entities/{eid}/status", cookies=cookies)
         assert r.status_code == 200, r.text
-        assert r.json()["submission"]["content_quality"]["verdict"] == "pass"
+        assert r.json()["submission"]["content_quality"]["verdict"] == "unknown"
 
     def test_a_critical_finding_after_fifty_low_ones_is_returned(self, web_client):
         findings = [{"severity": "low", "category": "c", "file": f"f{i}", "explanation": "m"} for i in range(50)]
