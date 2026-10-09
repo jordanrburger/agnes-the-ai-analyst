@@ -48,6 +48,7 @@ ARTIFACT_FILE = "feature-coverage.json"
 ARTIFACT_PAGE_SIZE = 100
 ARTIFACT_BRANCH = "main"
 LANDED_STATUSES = frozenset({"identical", "behind"})
+MISSING_COMMIT_ERRORS = ("(HTTP 404)", "(HTTP 422)")
 SCHEMA_VERSION = 1
 EVIDENCE_SHOWN = 3
 PROXY_SWEEP_LIMIT = 25
@@ -857,7 +858,12 @@ def list_artifacts(root: Path, page: int) -> list[dict[str, Any]]:
 
 
 def landed(root: Path, sha: str) -> bool:
-    status = run_gh(root, "api", f"repos/{{owner}}/{{repo}}/compare/{ARTIFACT_BRANCH}...{sha}", "--jq", ".status")
+    try:
+        status = run_gh(root, "api", f"repos/{{owner}}/{{repo}}/compare/{ARTIFACT_BRANCH}...{sha}", "--jq", ".status")
+    except CoverageUnavailable as exc:
+        if any(code in str(exc) for code in MISSING_COMMIT_ERRORS):
+            return False
+        raise
     return status.strip() in LANDED_STATUSES
 
 
