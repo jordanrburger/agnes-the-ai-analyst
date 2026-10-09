@@ -23,7 +23,8 @@ def users(engine):  # noqa: F811
     from src.repositories import users_repo
 
     for uid in ("u1", "u2"):
-        users_repo().create(id=uid, email=f"{uid}@example.com", name=uid)
+        if users_repo().get_by_id(uid) is None:
+            users_repo().create(id=uid, email=f"{uid}@example.com", name=uid)
     return engine
 
 
