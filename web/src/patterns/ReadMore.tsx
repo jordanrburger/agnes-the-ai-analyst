@@ -34,6 +34,7 @@ export function ReadMore({ lines = 4, children }: ReadMoreProps) {
         data-open={open ? 'true' : 'false'}
         data-clamped={clamped ? 'true' : 'false'}
         style={{ '--read-more-lines': lines } as CSSProperties}
+        onFocus={() => clamped && setOpen(true)}
       >
         {children}
       </div>
