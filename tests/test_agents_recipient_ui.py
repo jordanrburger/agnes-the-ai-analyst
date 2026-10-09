@@ -29,7 +29,7 @@ FNS = [
     "sharedMetaHtml", "canChatWith", "callButtonHtml", "statusPill", "possessive", "aboutCallout", "aboutStateCallout",
     "aboutViaLineHtml", "aboutToolsHtml", "reachAreaHtml", "reachInnerHtml", "aboutActionsHtml",
     "withheldCardLine", "metaLineHtml", "trailingControlHtml", "agentName", "agentMarkHtml", "attentionLineHtml",
-    "agentCounts", "plannedSurfaces", "sharingSummary", "sharingTip", "sharingChips", "sharingChip", "sharingChipHtml", "sharingFactHtml", "trailingControlHtml", "statusPill", "withheldCardLine", "agentCard", "ownedByHtml",
+    "agentCounts", "plannedSurfaces", "sharingSummary", "sharingStatusHtml", "sharingTip", "sharingChips", "sharingChip", "sharingChipHtml", "sharingFactHtml", "trailingControlHtml", "statusPill", "withheldCardLine", "agentCard", "ownedByHtml",
 ]
 
 
@@ -37,7 +37,7 @@ def _run(body: str, prelude: str = "") -> object:
     parts = [
         extract_var(SHELL, "ENTITIES"),
         extract_function(SHELL, "esc"),
-        "var FACT_ICONS = { knowledge: '', tools: '', schedules: '', planned: '', sharing: '' };",
+        "var FACT_ICONS = { knowledge: '', tools: '', schedules: '', planned: '', sharing: '', lock: '', waiting: '', warning: '', chat: '' };",
         "var SURFACE_DEFS = [];",
         "var AVA_SVG = '';",
         "var CHAT_ENABLED = true, CAN_CHAT = true, aboutPreview = false;",
@@ -208,7 +208,7 @@ def test_owner_cards_follow_the_same_chat_gating_as_shared_cards():
     assert 'href="/chat?agent=pipeline"' in _out("agentCard(a)", owner)
     assert "/chat?agent=" not in _out("agentCard(a)", owner, "CAN_CHAT = false;")
     owner_draft = dict(owner, status="draft")
-    assert "Edit" in _out("agentCard(a)", owner_draft, "CAN_CHAT = false;")
+    assert "Continue" in _out("agentCard(a)", owner_draft, "CAN_CHAT = false;")
 
 
 def test_call_needs_the_chat_grant_but_not_web_chat():

@@ -1763,7 +1763,7 @@
     if (limited) parts.push(limited + (limited === 1 ? ' tool is' : ' tools are') + ' limited');
     if (hidden) parts.push(hidden + ' more unavailable');
     if (!parts.length) return '';
-    return '<div class="ag-card-warnrow"><span class="ag-warn-chip">' + esc(parts.join('; ')) + '</span></div>';
+    return '<div class="ag-card-warnrow"><span class="ag-warn-chip">' + parts.join('; ') + '</span></div>';
   }
 
   function unknownRow(id, attr) {

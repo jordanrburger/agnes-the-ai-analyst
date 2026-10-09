@@ -224,6 +224,7 @@ class TestChatIdentity:
                 "const _paintSkills = (_el, data) => calls.skills.push(data);",
                 "const _syncAgentSelect = () => {};",
                 "const _paintSharedAgentLine = () => false;",
+                "const _paintTrustLine = () => {};",
                 "const AGENT_CANNOT_REACH_DATA = new Set();",
                 "const updateDashboardSuggestions = (_s, starters) => { calls.starters = starters.map(s => s.text); };",
                 _slice(src, "function _renderAgentHero("),
