@@ -1,0 +1,2884 @@
+from __future__ import annotations
+
+from typing import TypedDict
+
+
+class _Field(TypedDict, total=False):
+    label: str
+    area: str
+    group: str
+    tier: str
+    unit: str
+    display_scale: int
+    help: str
+    hidden: str
+    essential: int
+    control: str
+    option_labels: dict[str, list[str]]
+
+
+class _Area(TypedDict):
+    id: str
+    name: str
+    about: str
+    operator: bool
+
+
+class _Card(TypedDict):
+    card_id: str
+    title: str
+    area: str
+    group: str
+    items: list[str]
+
+
+AREAS: list[_Area] = [
+    {
+        "id": "access",
+        "name": "Sign-in & access",
+        "about": "Who can get into Agnes, how they sign in, and what they're allowed to see.",
+        "operator": False,
+    },
+    {
+        "id": "ai",
+        "name": "AI",
+        "about": "Which AI company powers Agnes, which model it uses, and the key that pays for it.",
+        "operator": False,
+    },
+    {"id": "chat", "name": "Chat", "about": "The chat people use to ask questions about your data.", "operator": False},
+    {
+        "id": "costs",
+        "name": "Costs & limits",
+        "about": "Caps that stop one person or one query from spending too much.",
+        "operator": False,
+    },
+    {
+        "id": "data",
+        "name": "Data sources",
+        "about": "Where Agnes reads your data from, like Keboola or BigQuery.",
+        "operator": False,
+    },
+    {
+        "id": "knowledge",
+        "name": "Knowledge & memory",
+        "about": "What Agnes learns from conversations and documents, and how that knowledge is approved and shared.",
+        "operator": False,
+    },
+    {
+        "id": "integrations",
+        "name": "Integrations",
+        "about": "Other tools Agnes connects to: Slack, Jira, email and more.",
+        "operator": False,
+    },
+    {
+        "id": "privacy",
+        "name": "Privacy & data kept",
+        "about": "How long Agnes keeps conversations and backups, and how it protects document permissions.",
+        "operator": False,
+    },
+    {
+        "id": "look",
+        "name": "Look & feel",
+        "about": "Your company name, logo, colours and which optional pages people see.",
+        "operator": False,
+    },
+    {
+        "id": "server",
+        "name": "Server & operations",
+        "about": "Technical settings for whoever runs the server: address, storage, monitoring, restarts.",
+        "operator": True,
+    },
+]
+
+CARDS: list[_Card] = [
+    {
+        "card_id": "cfg-s-data_source",
+        "title": "Data source",
+        "area": "data",
+        "group": "BigQuery",
+        "items": ["Test BigQuery connection"],
+    },
+    {
+        "card_id": "cfg-s-data_source",
+        "title": "Data source",
+        "area": "data",
+        "group": "Keboola",
+        "items": ["Test Keboola connection"],
+    },
+    {
+        "card_id": "cfg-s-data_source",
+        "title": "Data source",
+        "area": "data",
+        "group": "Data source",
+        "items": ["Instance secrets link"],
+    },
+    {
+        "card_id": "cfg-s-artifacts",
+        "title": "Artifacts: security check, expiry reminders & usage telemetry",
+        "area": "integrations",
+        "group": "Artifacts",
+        "items": ["Test security check model"],
+    },
+    {
+        "card_id": "chat-section",
+        "title": "Cloud chat",
+        "area": "chat",
+        "group": "Chat",
+        "items": ["Chat readiness", "Anthropic API key for chat", "Test chat keys"],
+    },
+    {
+        "card_id": "slack-secrets-section",
+        "title": "Slack bot secrets",
+        "area": "integrations",
+        "group": "Slack",
+        "items": [
+            "Slack app manifest",
+            "Slack bot token",
+            "Slack app token",
+            "Slack signing secret",
+            "Remove Slack secret",
+        ],
+    },
+    {
+        "card_id": "support-secrets-section",
+        "title": "Support mirror secrets",
+        "area": "integrations",
+        "group": "Support",
+        "items": ["Intake shared secret", "Push shared secret", "Remove support secret"],
+    },
+    {
+        "card_id": "jira-secrets-section",
+        "title": "Jira secrets",
+        "area": "integrations",
+        "group": "Jira",
+        "items": ["Jira setting sources", "Jira API token", "Jira webhook secret", "Remove Jira secret"],
+    },
+    {
+        "card_id": "artifacts-usage-telemetry-section",
+        "title": "Usage telemetry: auth headers & status",
+        "area": "integrations",
+        "group": "Artifact usage telemetry",
+        "items": [
+            "Telemetry delivery status",
+            "Usage collector auth headers",
+            "Send test record",
+            "Remove usage headers",
+        ],
+    },
+    {
+        "card_id": "artifacts-store-credentials-section",
+        "title": "Object store credentials",
+        "area": "server",
+        "group": "Storage",
+        "items": [
+            "Object store status",
+            "Object store access key ID",
+            "Object store secret key",
+            "Test store write access",
+            "Remove store credentials",
+        ],
+    },
+    {
+        "card_id": "otlp-export-section",
+        "title": "Trace export: headers, test & policy",
+        "area": "server",
+        "group": "Observability",
+        "items": [
+            "Trace collector status",
+            "Trace content policy",
+            "Trace collector auth headers",
+            "Send test span",
+            "Remove trace headers",
+        ],
+    },
+    {
+        "card_id": "sso-section",
+        "title": "External SSO sign-in",
+        "area": "access",
+        "group": "External SSO",
+        "items": [
+            "Directory (tenant) ID",
+            "Application (client) ID",
+            "Sign-in button label",
+            "SSO allowed email domains",
+            "SSO client secret",
+            "Offer SSO sign-in",
+            "Test SSO configuration",
+            "Delete SSO configuration",
+        ],
+    },
+    {
+        "card_id": "group-sources-section",
+        "title": "Group sources",
+        "area": "access",
+        "group": "Group sync",
+        "items": [
+            "Okta domain",
+            "Okta client ID",
+            "Okta group name prefix",
+            "Generate Okta signing key",
+            "Test Okta connection",
+            "Okta group sync on",
+            "Identity conflicts",
+        ],
+    },
+    {
+        "card_id": "artifact-summaries-section",
+        "title": "Artifact summaries",
+        "area": "integrations",
+        "group": "Artifacts",
+        "items": ["Write missing summaries automatically"],
+    },
+    {
+        "card_id": "processes-section",
+        "title": "Restart processes",
+        "area": "server",
+        "group": "Processes",
+        "items": ["Running processes and restarts", "Worker lane to restart", "Restart a process"],
+    },
+    {
+        "card_id": "iw-section",
+        "title": "Initial Workspace Template",
+        "area": "look",
+        "group": "Not active",
+        "items": ["Initial workspace moved"],
+    },
+]
+
+FIELDS: dict[str, _Field] = {
+    "chat.enabled": {
+        "label": "Web chat",
+        "area": "chat",
+        "group": "Chat",
+        "tier": "basic",
+        "help": "Lets everyone chat with Agnes in the browser.",
+        "control": "toggle",
+        "essential": 8,
+    },
+    "chat.approvals_enabled": {
+        "label": "Ask before the AI takes risky actions",
+        "area": "chat",
+        "group": "Chat approvals",
+        "tier": "basic",
+        "help": "When the AI wants to do something flagged as risky, the person approves "
+        "it first. Off means those actions are refused.",
+        "control": "toggle",
+        "essential": 11,
+    },
+    "chat.bootstrap_marketplace": {
+        "label": "Use people's installed skills in chat",
+        "area": "chat",
+        "group": "Chat",
+        "tier": "advanced",
+        "help": "Skills people added from the Store show up in chat's / menu.",
+        "control": "toggle",
+    },
+    "chat.broker_admin_reads": {
+        "label": "Admin reads inside chat sandbox",
+        "area": "chat",
+        "group": "Chat approvals",
+        "tier": "advanced",
+        "help": "Lets an admin run read-only admin commands from inside a chat session, "
+        "under their own identity. They still need admin rights. On by "
+        "default.",
+    },
+    "chat.daily_anthropic_spend_usd": {
+        "label": "Daily AI budget per person",
+        "area": "costs",
+        "group": "Chat limits",
+        "tier": "basic",
+        "unit": "USD/day",
+        "help": "Chat stops for the day when a person reaches this. It's estimated on the high side.",
+        "control": "money",
+        "essential": 12,
+    },
+    "chat.max_session_tokens": {
+        "label": "Token budget per conversation",
+        "area": "costs",
+        "group": "Chat limits",
+        "tier": "advanced",
+        "unit": "tokens",
+        "help": "Total AI usage allowed in one conversation, counted in tokens across "
+        "its whole life. Long agent runs use many tokens, so keep this "
+        "generous.",
+    },
+    "chat.rate_messages_per_hour": {
+        "label": "Messages per person per hour",
+        "area": "costs",
+        "group": "Chat limits",
+        "tier": "basic",
+        "unit": "messages/hour",
+        "help": "Slows down runaway usage.",
+        "control": "number",
+        "essential": 13,
+    },
+    "chat.companion_copy_stale_after_seconds": {
+        "label": "Unanswered companion question timeout",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "unit": "seconds",
+        "help": "When an Ask Agnes conversation is copied into full "
+        "chat, a question this young with no answer yet is "
+        "treated as still being answered, and the copy is "
+        "refused.",
+    },
+    "chat.concurrency_per_user": {
+        "label": "Chats at the same time",
+        "area": "costs",
+        "group": "Chat limits",
+        "tier": "advanced",
+        "unit": "conversations",
+        "help": "How many conversations one person can run at once.",
+        "control": "number",
+    },
+    "chat.kai_max_total_sandboxes": {
+        "label": "Max chat sandboxes on this server",
+        "area": "server",
+        "group": "Costs & limits",
+        "tier": "advanced",
+        "unit": "sandboxes",
+        "help": "How many chat sandboxes this server keeps at once; past the limit "
+        "the oldest paused one is deleted with its files, and 0 means no "
+        "limit.",
+    },
+    "chat.kai_stop_paused_after_s": {
+        "label": "Stop paused sandboxes after",
+        "area": "server",
+        "group": "Costs & limits",
+        "tier": "advanced",
+        "unit": "seconds",
+        "help": "Seconds a paused chat sandbox keeps its memory before it is "
+        "stopped to free it; files are kept and the next message starts it "
+        "again.",
+    },
+    "studio.enabled": {
+        "label": "Studio",
+        "area": "ai",
+        "group": "Studio",
+        "tier": "basic",
+        "help": "A workspace where people build and refine their own AI assistants.",
+        "control": "toggle",
+        "essential": 7,
+    },
+    "sharepoint.enabled": {
+        "label": "Read documents from SharePoint",
+        "area": "knowledge",
+        "group": "SharePoint & extraction",
+        "tier": "basic",
+        "help": "Agnes can search and learn from your SharePoint documents, respecting who can open them.",
+        "control": "toggle",
+        "essential": 21,
+    },
+    "access_policies.enabled": {
+        "label": "Limit which rows people see",
+        "area": "access",
+        "group": "Access policies",
+        "tier": "basic",
+        "help": "Turn on rules that show each person only their part of a table, like their own region.",
+        "control": "toggle",
+        "essential": 3,
+    },
+    "support.intake_url": {
+        "label": "Support tracker intake URL",
+        "area": "integrations",
+        "group": "Support",
+        "tier": "advanced",
+        "help": "The secure address where this instance sends support reports and replies to "
+        "the support tracker. Leave empty to send nothing.",
+    },
+    "support.cutover_at": {
+        "label": "Mirror reports filed after",
+        "area": "integrations",
+        "group": "Support",
+        "tier": "advanced",
+        "help": "Only reports filed after this date and time are sent to the support "
+        "tracker. Leave empty and no reports are sent. Times without a zone count as "
+        "UTC.",
+    },
+    "support.retry_interval": {
+        "label": "Retry failed sends every",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "unit": "seconds",
+        "help": "How often, in seconds, to retry support reports that failed to send. "
+        "Use a multiple of 60, at least 60.",
+    },
+    "group_sources.okta.enabled": {
+        "label": "Okta group sync on",
+        "area": "access",
+        "group": "Group sync",
+        "tier": "basic",
+        "help": "Shows whether Okta group sync is on. It switches on by itself after "
+        "a passing test. Edit Okta in the Group sync card instead.",
+        "hidden": "duplicate",
+    },
+    "group_sources.okta.domain": {
+        "label": "Okta domain",
+        "area": "access",
+        "group": "Group sync",
+        "tier": "basic",
+        "help": "Shows the Okta address in use. Nothing is saved here. Edit Okta in the Group sync card instead.",
+        "hidden": "duplicate",
+    },
+    "group_sources.okta.client_id": {
+        "label": "Okta client ID",
+        "area": "access",
+        "group": "Group sync",
+        "tier": "basic",
+        "help": "Shows the client ID of the Okta app Agnes signs in with. Nothing "
+        "is saved here. Edit Okta in the Group sync card instead.",
+        "hidden": "duplicate",
+    },
+    "group_sources.okta.group_prefix": {
+        "label": "Okta group name prefix",
+        "area": "access",
+        "group": "Group sync",
+        "tier": "basic",
+        "help": "Shows which Okta groups are mirrored: only those starting with "
+        "this text, or all if empty. Edit Okta in the Group sync card "
+        "instead.",
+        "hidden": "duplicate",
+    },
+    "jira.domain": {
+        "label": "Jira site",
+        "area": "integrations",
+        "group": "Jira",
+        "tier": "basic",
+        "help": "Your Atlassian site address, for example your-org.atlassian.net. The API token and "
+        "webhook secret are stored as secrets, not here.",
+        "control": "text",
+        "essential": 34,
+    },
+    "jira.email": {
+        "label": "Jira account email",
+        "area": "integrations",
+        "group": "Jira",
+        "tier": "basic",
+        "help": "The email of the Jira account the API token belongs to.",
+        "control": "text",
+        "essential": 35,
+    },
+    "jira.cloud_id": {
+        "label": "Jira cloud ID",
+        "area": "integrations",
+        "group": "Jira",
+        "tier": "advanced",
+        "help": "Only needed with a scoped API token, where calls go through Atlassian's gateway. "
+        "Leave empty otherwise and Agnes looks it up itself.",
+    },
+    "jira.refresh_fields": {
+        "label": "Custom fields to refresh",
+        "area": "integrations",
+        "group": "Jira",
+        "tier": "advanced",
+        "help": "Extra Jira custom fields to refresh onto tickets. Comma-separated, each as "
+        "a field ID or field ID:column name.",
+    },
+    "jira.org_detail_fields": {
+        "label": "Organization detail fields",
+        "area": "integrations",
+        "group": "Jira",
+        "tier": "advanced",
+        "help": "Service desk organization details to copy into the organizations table. "
+        "Comma-separated, each as a detail key or detail key:column name.",
+    },
+    "jira.project": {
+        "label": "Limit checks to project",
+        "area": "integrations",
+        "group": "Jira",
+        "tier": "advanced",
+        "help": "Limits the consistency check to one Jira project key, for example SUPPORT. Leave "
+        "empty to check every project the token can read.",
+    },
+    "observability.otlp.endpoint": {
+        "label": "Trace collector URL",
+        "area": "server",
+        "group": "Observability",
+        "tier": "advanced",
+        "help": "Web address of the collector that receives traces from Agnes. Must "
+        "be a public https address. Leave empty to send no traces.",
+    },
+    "data_apps.deploy_wait_seconds": {
+        "label": "Wait for app health check",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "unit": "seconds",
+        "help": "How long a hosted app deploy waits for the new app to report "
+        "healthy before answering, 0 to 120 seconds. Zero means do not "
+        "wait.",
+    },
+    "retention.web_journeys_days": {
+        "label": "Keep chat timing samples for",
+        "area": "privacy",
+        "group": "Retention",
+        "tier": "advanced",
+        "unit": "days",
+        "help": "How long to keep chat timing measurements before the daily cleanup "
+        "deletes them. 0 keeps them forever.",
+    },
+    "retention.session_transcripts_days": {
+        "label": "Keep conversations for",
+        "area": "privacy",
+        "group": "Retention",
+        "tier": "basic",
+        "unit": "days",
+        "help": "Older conversations are deleted. Choose Forever to keep everything.",
+        "control": "duration",
+        "essential": 36,
+    },
+    "retention.daily_backups_days": {
+        "label": "Daily backups kept",
+        "area": "privacy",
+        "group": "Retention",
+        "tier": "advanced",
+        "unit": "backups",
+        "help": "How many nightly backups of Agnes's own settings and records are kept.",
+        "control": "number",
+    },
+    "artifacts.code_review.model": {
+        "label": "Security check model",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "The AI model that checks an artifact's code before live data "
+        "reaches it. Leave as Default to use the main AI model. A model "
+        "that fails the test is not saved.",
+    },
+    "artifacts.status_bars.expiry_warning_days": {
+        "label": "Warn before expiry",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "unit": "days",
+        "help": "How many days before an artifact expires its expiry "
+        "bar starts showing. 0 turns off the early warning. "
+        "The Expired bar still appears.",
+    },
+    "artifacts.status_bars.draft": {
+        "label": "Draft marker style",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "How a draft artifact is marked: a small Draft badge that expands "
+        "on click, or a full bar that is always open.",
+        "option_labels": {
+            "badge": ["Small badge", "A Draft badge that expands on click"],
+            "full": ["Full bar", "Always open across the top"],
+        },
+    },
+    "artifacts.expiry_reminders.default_days": {
+        "label": "Remind owners before expiry",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "unit": "days",
+        "help": "How many days before expiry a final artifact's owner "
+        "is reminded, when the artifact has no reminder of its "
+        "own. 1 to 365.",
+    },
+    "artifacts.expiry_reminders.enforce": {
+        "label": "Enforce reminder lead time",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "Makes every artifact use the default reminder lead time. "
+        "Attempts to set a different number of days are then "
+        "refused.",
+    },
+    "artifacts.usage_telemetry.enabled": {
+        "label": "Send artifact usage telemetry",
+        "area": "integrations",
+        "group": "Artifact usage telemetry",
+        "tier": "advanced",
+        "help": "Sends artifact usage records to the collector below. Off by default.",
+    },
+    "artifacts.usage_telemetry.endpoint": {
+        "label": "Usage collector URL",
+        "area": "integrations",
+        "group": "Artifact usage telemetry",
+        "tier": "advanced",
+        "help": "Full https address of the collector that receives artifact usage records.",
+    },
+    "artifacts.usage_telemetry.scope": {
+        "label": "Artifacts to report",
+        "area": "integrations",
+        "group": "Artifact usage telemetry",
+        "tier": "advanced",
+        "help": "Which artifacts to report on: all of them, only those with live data, or only static ones.",
+        "option_labels": {
+            "all": ["All artifacts", ""],
+            "live": ["Only with live data", ""],
+            "static": ["Only static ones", ""],
+        },
+    },
+    "artifacts.usage_telemetry.include_identity": {
+        "label": "Include reader identity",
+        "area": "integrations",
+        "group": "Artifact usage telemetry",
+        "tier": "advanced",
+        "help": "Adds the signed-in reader's ID, email and name to "
+        "each usage record. Off by default. Anonymous "
+        "public-link reads never include identity.",
+    },
+    "artifacts.usage_telemetry.events": {
+        "label": "Send live event stream",
+        "area": "integrations",
+        "group": "Artifact usage telemetry",
+        "tier": "advanced",
+        "help": "Also sends a live stream of events such as reads, new "
+        "versions, comments and sharing. The daily summary is sent "
+        "either way. On by default.",
+    },
+    "artifacts.download_mode": {
+        "label": "Raw download delivery",
+        "area": "server",
+        "group": "Storage",
+        "tier": "advanced",
+        "help": "How raw artifact downloads are delivered: send the reader to a "
+        "short-lived storage link, or stream the file through Agnes when "
+        "readers cannot reach the storage.",
+    },
+    "artifacts.chat.enabled": {
+        "label": "Allow Ask Agnes in artifacts",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "basic",
+        "help": "Lets editors turn on Ask Agnes chat for individual artifacts. Off by "
+        "default. While off, every per-artifact chat setting is refused.",
+        "control": "toggle",
+        "essential": 33,
+    },
+    "artifacts.chat.selection_images": {
+        "label": "Pictures per selection",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "unit": "images",
+        "help": "How many chart pictures go along with a reader's question when "
+        "they select a region, 1 to 3. Extra pictures are left out.",
+    },
+    "artifacts.object_store.endpoint_url": {
+        "label": "Object store endpoint",
+        "area": "server",
+        "group": "Storage",
+        "tier": "advanced",
+        "help": "Address of your S3-compatible storage if you host it "
+        "yourself, for example https://storage.example.com. Leave "
+        "empty to use the provider's default.",
+    },
+    "artifacts.object_store.region": {
+        "label": "Object store region",
+        "area": "server",
+        "group": "Storage",
+        "tier": "advanced",
+        "help": "The region of the storage bucket. Leave empty if your storage does not need one.",
+    },
+    "artifacts.limits.form_response_max_bytes": {
+        "label": "Largest form answer",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "unit": "KiB",
+        "help": "The largest answer a reader can send through an artifact form, 1 KiB to 200 KiB.",
+    },
+    "session_analysis.enabled": {
+        "label": "Learn from conversations",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "basic",
+        "help": "Agnes reviews conversations to find what people struggle with and what they teach it.",
+        "control": "toggle",
+        "essential": 25,
+    },
+    "session_analysis.model": {
+        "label": "Analysis model",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "basic",
+        "help": "The AI model used for session analysis. Blank uses the main AI model, "
+        "which may be expensive. A small model here keeps costs down.",
+        "control": "model",
+        "essential": 26,
+    },
+    "session_analysis.corpora": {
+        "label": "Conversations to analyse",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "Which conversations to analyse: chat (web, Slack, Telegram, agent "
+        "API), uploaded analyst sessions, or both. Empty means both.",
+    },
+    "session_analysis.interval": {
+        "label": "Analyse every",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "How often analysis runs, for example 1 day, 12h or 90m. A bare "
+        "number means minutes. Between 5 minutes and 1 week. Wins over the "
+        "legacy minutes setting.",
+    },
+    "session_analysis.interval_minutes": {
+        "label": "Analyse every (legacy)",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "unit": "minutes",
+        "help": "Older way to set how often analysis runs, in minutes, 5 to 10080. Use the interval setting instead.",
+        "hidden": "duplicate",
+    },
+    "session_analysis.max_conversations_per_run": {
+        "label": "Conversations per run",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "unit": "conversations",
+        "help": "The most conversations analysed in one pass, per "
+        "type. Each one is an AI call, so this caps spend "
+        "per run. 1 to 10000.",
+    },
+    "session_analysis.max_concurrent": {
+        "label": "Parallel extractions",
+        "area": "server",
+        "group": "Knowledge & memory",
+        "tier": "advanced",
+        "help": "How many analyses run at the same time, 1 to 32. Higher is "
+        "faster but loads your AI provider's shared rate limit.",
+    },
+    "session_analysis.clustering.enabled": {
+        "label": "Group conversations into topics",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "Groups analysed conversations into topics. Off by default. "
+        "It needs the embeddings add-on installed, or the page just "
+        "says so.",
+    },
+    "wallet.enabled": {
+        "label": "Let AI agents buy things",
+        "area": "costs",
+        "group": "Agent wallet",
+        "tier": "basic",
+        "help": "Agents can pay for data and services from a wallet you fund.",
+        "control": "toggle",
+        "essential": 15,
+    },
+    "wallet.network": {
+        "label": "Wallet network",
+        "area": "costs",
+        "group": "Agent wallet",
+        "tier": "basic",
+        "help": "Which network the next wallet uses: the test network with test USDC, or the "
+        "live network with real USDC. The existing wallet keeps its network.",
+        "control": "radio",
+        "essential": 16,
+    },
+    "wallet.intent_check_enabled": {
+        "label": "Check purchases match the task",
+        "area": "costs",
+        "group": "Agent wallet",
+        "tier": "advanced",
+        "help": "Before signing, checks that each purchase matches the task in its "
+        "spending mandate and refuses a mismatch. On by default.",
+    },
+    "wallet.authorization_validity_seconds": {
+        "label": "Payment authorization lifetime",
+        "area": "server",
+        "group": "Costs & limits",
+        "tier": "advanced",
+        "unit": "seconds",
+        "help": "How long a signed payment authorization stays valid, in seconds.",
+    },
+    "wallet.reserved_lease_seconds": {
+        "label": "Reserved purchase hold time",
+        "area": "server",
+        "group": "Costs & limits",
+        "tier": "advanced",
+        "unit": "seconds",
+        "help": "How long a reserved purchase holds its amount before it is released, in seconds.",
+    },
+    "wallet.duplicate_window_seconds": {
+        "label": "Duplicate request window",
+        "area": "server",
+        "group": "Costs & limits",
+        "tier": "advanced",
+        "unit": "seconds",
+        "help": "Time window, in seconds, in which an identical request to the same merchant counts as a duplicate.",
+    },
+    "wallet.max_purchase_usd": {
+        "label": "Largest single purchase",
+        "area": "costs",
+        "group": "Agent wallet",
+        "tier": "basic",
+        "unit": "USD",
+        "help": "The most a single purchase may cost, in USD, across the whole instance.",
+        "control": "text",
+        "essential": 17,
+    },
+    "wallet.request_timeout_seconds": {
+        "label": "Purchase request timeout",
+        "area": "server",
+        "group": "Costs & limits",
+        "tier": "advanced",
+        "unit": "seconds",
+        "help": "How long to wait for the outgoing purchase request before giving up, in seconds.",
+    },
+    "wallet.low_balance_usd": {
+        "label": "Low wallet balance alert",
+        "area": "costs",
+        "group": "Agent wallet",
+        "tier": "basic",
+        "unit": "USD",
+        "help": "The wallet is flagged as low when its balance falls below this amount, in USD.",
+        "control": "text",
+        "essential": 18,
+    },
+    "wallet.unresolved_alert_minutes": {
+        "label": "Unresolved purchase alert after",
+        "area": "server",
+        "group": "Costs & limits",
+        "tier": "advanced",
+        "unit": "minutes",
+        "help": "How many minutes a signed purchase can stay unresolved before an alert is raised.",
+    },
+    "wallet.reconciliation_stale_minutes": {
+        "label": "Reconciliation delayed after",
+        "area": "server",
+        "group": "Costs & limits",
+        "tier": "advanced",
+        "unit": "minutes",
+        "help": "Reconciliation is shown as delayed when the last check is older than this many minutes.",
+    },
+    "wallet.attention_window_days": {
+        "label": "Flag unexplained outflows for",
+        "area": "costs",
+        "group": "Agent wallet",
+        "tier": "advanced",
+        "unit": "days",
+        "help": "How many days unexplained outflows stay flagged for attention on the wallet overview.",
+    },
+    "wallet.intent_check_timeout_seconds": {
+        "label": "Intent check timeout",
+        "area": "server",
+        "group": "Costs & limits",
+        "tier": "advanced",
+        "unit": "seconds",
+        "help": "How long to wait for the purchase intent check to answer, in seconds.",
+    },
+    "wallet.discovery_url": {
+        "label": "Service catalog URL",
+        "area": "server",
+        "group": "Costs & limits",
+        "tier": "advanced",
+        "help": "Public https address of the catalog of payable services. It is copied "
+        "hourly while the wallet is on, and agents search it. Needs no "
+        "credentials.",
+    },
+    "wallet.access_call_timeout_seconds": {
+        "label": "Purchased access call timeout",
+        "area": "server",
+        "group": "Costs & limits",
+        "tier": "advanced",
+        "unit": "seconds",
+        "help": "How long one tool call through a purchased access may take, in seconds.",
+    },
+    "wallet.access_provision_timeout_seconds": {
+        "label": "Access activation check timeout",
+        "area": "server",
+        "group": "Costs & limits",
+        "tier": "advanced",
+        "unit": "seconds",
+        "help": "How long to wait when checking a newly bought access before it is activated, in seconds.",
+    },
+    "wallet.access_max_result_bytes": {
+        "label": "Largest purchased access result",
+        "area": "server",
+        "group": "Costs & limits",
+        "tier": "advanced",
+        "unit": "MiB",
+        "display_scale": 1048576,
+        "help": "The largest tool result, in bytes, that a purchased access call hands back to the caller.",
+    },
+    "wallet.access_max_receive_bytes": {
+        "label": "Largest merchant response",
+        "area": "server",
+        "group": "Costs & limits",
+        "tier": "advanced",
+        "unit": "MiB",
+        "display_scale": 1048576,
+        "help": "The most data, in bytes, accepted from the merchant for one response of a purchased access call.",
+    },
+    "wallet.access_rate_limit_per_minute": {
+        "label": "Purchased access calls per minute",
+        "area": "costs",
+        "group": "Agent wallet",
+        "tier": "advanced",
+        "unit": "calls/minute",
+        "help": "How many calls per minute one person and their agents can make through one purchased access.",
+    },
+    "wallet.access_expiry_notice_hours": {
+        "label": "Notify before access expires",
+        "area": "costs",
+        "group": "Agent wallet",
+        "tier": "advanced",
+        "unit": "hours",
+        "help": "How many hours before a purchased access expires its managers are notified.",
+    },
+    "wallet.access_low_balance_usd": {
+        "label": "Low purchased access balance",
+        "area": "costs",
+        "group": "Agent wallet",
+        "tier": "advanced",
+        "unit": "USD",
+        "help": "A purchased access is flagged as low when the merchant reports a balance below this amount, in USD.",
+    },
+    "wallet.access_balance_poll_minutes": {
+        "label": "Check access balance every",
+        "area": "server",
+        "group": "Costs & limits",
+        "tier": "advanced",
+        "unit": "minutes",
+        "help": "How often, in minutes, the balance of each active purchased access is checked.",
+    },
+    "wallet.access_recovery_retention_days": {
+        "label": "Keep recovery copies for",
+        "area": "costs",
+        "group": "Agent wallet",
+        "tier": "advanced",
+        "unit": "days",
+        "help": "How many days an encrypted recovery copy of a purchase response is kept when setup did not finish.",
+    },
+    "wallet.access_usage_unknown_after_seconds": {
+        "label": "Mark call outcome unknown after",
+        "area": "server",
+        "group": "Costs & limits",
+        "tier": "advanced",
+        "unit": "seconds",
+        "help": "A call that was sent but has no recorded outcome shows as unknown in usage after this many seconds.",
+    },
+    "wallet.access_operation_lease_seconds": {
+        "label": "Provisioning slot hold time",
+        "area": "server",
+        "group": "Costs & limits",
+        "tier": "advanced",
+        "unit": "seconds",
+        "help": "How long a purchase, renewal or re-setup holds a purchased access's single setup slot, in seconds.",
+    },
+    "wallet.export_max_concurrent": {
+        "label": "Parallel CSV exports",
+        "area": "server",
+        "group": "Costs & limits",
+        "tier": "advanced",
+        "unit": "exports",
+        "help": "How many wallet CSV exports can run at once. Extra requests are refused until one finishes.",
+    },
+    "wallet.export_timeout_seconds": {
+        "label": "CSV export timeout",
+        "area": "server",
+        "group": "Costs & limits",
+        "tier": "advanced",
+        "unit": "seconds",
+        "help": "The longest a wallet CSV export waits on a slow database read or "
+        "stalled download before it is cut off, in seconds.",
+    },
+    "wallet.reconciliation_urgent_minutes": {
+        "label": "Reconciliation urgent after",
+        "area": "server",
+        "group": "Costs & limits",
+        "tier": "advanced",
+        "unit": "minutes",
+        "help": "Minutes the wallet's payment check can fall behind before it is flagged as urgent.",
+    },
+    "graph.enabled": {
+        "label": "Turn on node graph",
+        "area": "knowledge",
+        "group": "Node graph",
+        "tier": "basic",
+        "help": "Turns on the node graph, which extracts facts and relationships from your "
+        "Collections documents, each backed by a source quote. Off by default.",
+        "control": "toggle",
+        "essential": 24,
+    },
+    "graph.visibility_mode": {
+        "label": "Who can see a graph node",
+        "area": "knowledge",
+        "group": "Node graph",
+        "tier": "advanced",
+        "help": "When a graph node is visible: if any of its supporting documents is "
+        "readable (default), or only if all of them are, which hides more.",
+    },
+    "acl_sync.guarantee_mode": {
+        "label": "Document permission safety",
+        "area": "privacy",
+        "group": "Document permissions",
+        "tier": "basic",
+        "help": "How strictly Agnes avoids showing a document to someone who can't open it in SharePoint.",
+        "control": "radio",
+        "option_labels": {
+            "must_not": ["Strict", "When unsure, hide the document. Recommended"],
+            "should_not": ["Best effort", "Fewer hidden documents, small risk of showing one"],
+        },
+        "essential": 37,
+    },
+    "acl_sync.max_stale_hours": {
+        "label": "Suspend stale grants after",
+        "area": "privacy",
+        "group": "Document permissions",
+        "tier": "advanced",
+        "unit": "hours",
+        "help": "In strict mode, how many hours a failed permission sync may leave "
+        "copied grants in place before they are suspended.",
+    },
+    "acl_sync.interval_hours": {
+        "label": "Re-read permissions every",
+        "area": "privacy",
+        "group": "Document permissions",
+        "tier": "advanced",
+        "unit": "hours",
+        "help": "How often SharePoint permissions are re-read, in hours. A removed "
+        "permission can take up to this long to reach Agnes.",
+    },
+    "acl_sync.sweep_interval_days": {
+        "label": "Full folder sweep every",
+        "area": "server",
+        "group": "Privacy & data kept",
+        "tier": "advanced",
+        "unit": "days",
+        "help": "Days between full folder sweeps that find folders with broken permission inheritance, per connection.",
+    },
+    "extraction.schedule": {
+        "label": "Document crawl schedule",
+        "area": "knowledge",
+        "group": "SharePoint & extraction",
+        "tier": "basic",
+        "help": "When documents are crawled, for example every 6h, daily 03:00 or a cron "
+        "line, in UTC. Empty means no scheduled crawl. Admins can still run one by "
+        "hand.",
+        "control": "text",
+        "essential": 22,
+    },
+    "extraction.concurrency": {
+        "label": "Parallel extraction jobs",
+        "area": "server",
+        "group": "Knowledge & memory",
+        "tier": "advanced",
+        "unit": "jobs",
+        "help": "How many extraction jobs run at the same time across all connections. 1 runs them one after another.",
+    },
+    "extraction.timeout_s": {
+        "label": "Crawl run time limit",
+        "area": "server",
+        "group": "Knowledge & memory",
+        "tier": "advanced",
+        "unit": "seconds",
+        "help": "The longest one crawl may run, 60 to 86400 seconds. It then stops, saves "
+        "progress and the next run resumes.",
+    },
+    "extraction.stall_after_s": {
+        "label": "Report a run stalled after",
+        "area": "server",
+        "group": "Knowledge & memory",
+        "tier": "advanced",
+        "unit": "seconds",
+        "help": "A running crawl is shown as stalled when its last checkpoint is older than this many seconds.",
+    },
+    "extraction.crawler.concurrency": {
+        "label": "Files in flight per crawl",
+        "area": "server",
+        "group": "Knowledge & memory",
+        "tier": "advanced",
+        "unit": "files",
+        "help": "How many files one crawl processes at once, 1 to 64. Higher is faster but uses more worker memory.",
+    },
+    "extraction.crawler.convert_child_memory_limit_mb": {
+        "label": "Converter memory headroom",
+        "area": "server",
+        "group": "Knowledge & memory",
+        "tier": "advanced",
+        "unit": "MB",
+        "help": "Extra memory in MB each document converter "
+        "may use on top of the worker's own footprint. "
+        "Not an absolute limit.",
+    },
+    "extraction.crawler.convert_child_max_rss_mb": {
+        "label": "Converter memory ceiling",
+        "area": "server",
+        "group": "Knowledge & memory",
+        "tier": "advanced",
+        "unit": "MB",
+        "help": "Absolute memory ceiling in MB for one document converter. A converter that goes over is stopped.",
+    },
+    "extraction.crawler.convert_spares_per_slot": {
+        "label": "Standby converters per slot",
+        "area": "server",
+        "group": "Knowledge & memory",
+        "tier": "advanced",
+        "help": "How many standby document converters each slot "
+        "keeps ready, so a crashed one can be replaced "
+        "without waiting.",
+    },
+    "extraction.ooxml_max_uncompressed_mb": {
+        "label": "Largest Office file to open",
+        "area": "server",
+        "group": "Knowledge & memory",
+        "tier": "advanced",
+        "unit": "MB",
+        "help": "Total unpacked size, media included, of a Word, PowerPoint or Excel file that "
+        "document conversion will open. Bigger files are refused. 0 turns the check off.",
+    },
+    "extraction.chat_extraction_memory_mb": {
+        "label": "Memory for reading large chat documents",
+        "area": "server",
+        "group": "Chat",
+        "tier": "advanced",
+        "unit": "MB",
+        "help": "Memory limit for reading text from a document too large to attach to a chat. "
+        "Over the limit, the reading stops instead of the server. 0 means no limit.",
+    },
+    "extraction.webhook_min_interval_s": {
+        "label": "Min gap between change-triggered crawls",
+        "area": "server",
+        "group": "Knowledge & memory",
+        "tier": "advanced",
+        "unit": "seconds",
+        "help": "Minimum seconds between crawls of one SharePoint connection "
+        "started by change notifications; later ones wait, they are "
+        "never dropped.",
+    },
+    "extraction.facts.enabled": {
+        "label": "Extract facts from documents",
+        "area": "knowledge",
+        "group": "Fact extraction",
+        "tier": "basic",
+        "help": "Extracts facts from documents using AI. Off by default because this "
+        "is the one step that spends AI tokens on every document.",
+        "control": "toggle",
+        "essential": 23,
+    },
+    "extraction.facts.concurrency": {
+        "label": "Documents extracted in parallel",
+        "area": "server",
+        "group": "Knowledge & memory",
+        "tier": "advanced",
+        "unit": "documents",
+        "help": "How many documents are fact-extracted at the same time, 1 to 64. "
+        "Lower it if your AI provider rate-limits you.",
+    },
+    "extraction.facts.model": {
+        "label": "Fact extraction model",
+        "area": "knowledge",
+        "group": "Fact extraction",
+        "tier": "advanced",
+        "help": "AI model for fact extraction only: a tier name such as haiku, sonnet or "
+        "opus, or an exact model ID. Empty uses the general extraction model.",
+    },
+    "extraction.facts.stream_every": {
+        "label": "Extract while crawling every",
+        "area": "server",
+        "group": "Knowledge & memory",
+        "tier": "advanced",
+        "unit": "files",
+        "help": "Starts a fact pass while a crawl is still running, after this "
+        "many files are ingested. 0 means only run after the crawl "
+        "finishes.",
+    },
+    "extraction.facts.run_timeout_s": {
+        "label": "Fact pass time limit",
+        "area": "server",
+        "group": "Knowledge & memory",
+        "tier": "advanced",
+        "unit": "seconds",
+        "help": "Time budget for one fact pass, in seconds. It stops between "
+        "documents, keeps finished work and the next pass resumes.",
+    },
+    "extraction.facts.concurrency_passes": {
+        "label": "Parallel fact passes",
+        "area": "server",
+        "group": "Knowledge & memory",
+        "tier": "advanced",
+        "unit": "passes",
+        "help": "The most parallel parts one fact extraction run can split "
+        "into. Also limited by how many documents are waiting.",
+    },
+    "extraction.facts.transport": {
+        "label": "Request mode",
+        "area": "knowledge",
+        "group": "Fact extraction",
+        "tier": "advanced",
+        "help": "How extraction calls are sent: immediately, or in batches at half "
+        "the price with hours of delay and no per-minute limit.",
+        "option_labels": {
+            "sync": ["Right away", ""],
+            "batch": ["In batches", "Half the price, hours of delay"],
+        },
+    },
+    "extraction.facts.retry_mode": {
+        "label": "Corrective retry",
+        "area": "knowledge",
+        "group": "Fact extraction",
+        "tier": "advanced",
+        "help": "When to retry once after a quote fails verification: only when it "
+        "still fails after repair (default), never (cheapest), or always.",
+        "option_labels": {
+            "on_gate_fail": ["Only if still failing after repair", ""],
+            "off": ["Never", "Cheapest"],
+            "always": ["Always", ""],
+        },
+    },
+    "extraction.facts.cache_user_turn": {
+        "label": "Cache document for retry",
+        "area": "server",
+        "group": "Knowledge & memory",
+        "tier": "advanced",
+        "help": "Caches each document for the retry so resending it costs "
+        "about a tenth. Off by default, as caching itself has a cost.",
+    },
+    "extraction.facts.provider": {
+        "label": "Fact extraction provider",
+        "area": "knowledge",
+        "group": "Fact extraction",
+        "tier": "advanced",
+        "help": "Which AI provider handles fact extraction: follow the instance's "
+        "main AI provider (default), or pin Anthropic or Google Vertex.",
+        "option_labels": {
+            "inherit": ["Same as the main AI provider", ""],
+            "anthropic": ["Anthropic", ""],
+            "vertex": ["Google Cloud (Vertex AI)", ""],
+        },
+    },
+    "extraction.facts.vertex_region": {
+        "label": "Vertex AI region",
+        "area": "server",
+        "group": "Knowledge & memory",
+        "tier": "advanced",
+        "help": "Which Google Vertex AI region fact extraction uses. Quotas are "
+        "per region, so pinning different regions can raise total "
+        "throughput.",
+    },
+    "features.stack_auto_membership": {
+        "label": "Add granted items automatically",
+        "area": "data",
+        "group": "Stack & packages",
+        "tier": "basic",
+        "help": "On: every granted item is in a person's stack right away, and "
+        "subscribing only controls local download. Off: people must "
+        "subscribe to optional items.",
+        "control": "toggle",
+        "essential": 20,
+    },
+    "features.news_enabled": {
+        "label": "Product news page",
+        "area": "look",
+        "group": "Optional pages",
+        "tier": "advanced",
+        "help": "A page with news about Agnes for everyone.",
+        "control": "toggle",
+    },
+    "features.knowledge_digests_enabled": {
+        "label": "Show knowledge digests page",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "Shows the knowledge digests admin page and its menu entry. "
+        "Off by default. Digests themselves keep working either "
+        "way.",
+    },
+    "features.contribute_skill_enabled": {
+        "label": "Show paste-a-skill page",
+        "area": "server",
+        "group": "Knowledge & memory",
+        "tier": "advanced",
+        "help": "Shows the page for pasting a skill file to publish it. Off "
+        "by default. The Library's skill builder is the supported "
+        "way.",
+    },
+    "features.chat_stream_block_sealing": {
+        "label": "Incremental answer rendering",
+        "area": "server",
+        "group": "Chat",
+        "tier": "advanced",
+        "help": "Renders a streaming chat answer more efficiently, finishing "
+        "each closed block once. Turn off only if answers display "
+        "oddly. On by default.",
+    },
+    "features.web_journey_metrics": {
+        "label": "Measure chat load timings",
+        "area": "server",
+        "group": "Observability",
+        "tier": "advanced",
+        "help": "Measures how long web chat takes to load, open and show the first "
+        "words, and reports the timings. No content or user ID is sent. On "
+        "by default.",
+    },
+    "features.onboarding_enabled": {
+        "label": "Onboarding tours",
+        "area": "look",
+        "group": "Optional pages",
+        "tier": "basic",
+        "help": "Short guided tours for new people.",
+        "control": "toggle",
+        "essential": 44,
+    },
+    "features.store_moderation_enabled": {
+        "label": "Show moderation hub",
+        "area": "knowledge",
+        "group": "Marketplace & Store",
+        "tier": "advanced",
+        "help": "Shows the Moderation and Trust hub with its menu entries and "
+        "shortcut. Off by default, since each of its parts has its "
+        "own page.",
+    },
+    "features.claude_http_mcp": {
+        "label": "Register hosted MCP in Claude Code",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "help": "Also registers the hosted Agnes MCP server in Claude Code, next to "
+        "the local one. Off by default, so Claude Code uses only the local "
+        "server.",
+    },
+    "features.mcp_fast_start_windows": {
+        "label": "Fast MCP start on Windows",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "help": "Lets the MCP server start faster on Windows by skipping some "
+        "console setup. Off by default until verified on Windows.",
+    },
+    "features.artifacts_list_preview": {
+        "label": "Offer new artifacts list preview",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "basic",
+        "help": "Invites every user to try the new artifacts list, with a "
+        "banner, a preview page and a thumbs vote with optional "
+        "comment. Off hides all of it.",
+        "hidden": "internal",
+    },
+    "features.issue_reports_enabled": {
+        "label": "Show Report a problem",
+        "area": "integrations",
+        "group": "Support",
+        "tier": "advanced",
+        "help": "Shows Report a problem in the menus, along with the My reports "
+        "and admin issues pages. Off by default. Also needs a support "
+        "channel set up.",
+    },
+    "mcp.allow_query_param_token": {
+        "label": "Accept MCP token in URL",
+        "area": "integrations",
+        "group": "MCP access",
+        "tier": "advanced",
+        "help": "Accepts an MCP access token in the web address as well as the "
+        "header. Off by default because addresses leak into logs and "
+        "browser history.",
+    },
+    "mcp.session_pool": {
+        "label": "Keep MCP servers warm",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "help": "Keeps each MCP server process running between tool calls, saving several "
+        "seconds per call. Turn off to start a fresh process every time. On by "
+        "default.",
+    },
+    "mcp.source_url_strict": {
+        "label": "Require public https MCP sources",
+        "area": "integrations",
+        "group": "MCP access",
+        "tier": "advanced",
+        "help": "Requires each registered MCP source's address to be https on a public "
+        "host. Off by default. Private and metadata addresses are refused either "
+        "way.",
+    },
+    "mcp.connector_ui_enabled": {
+        "label": "Show MCP connector pages",
+        "area": "integrations",
+        "group": "MCP access",
+        "tier": "advanced",
+        "help": "Shows the pages where people connect AI tools via MCP. On by default. "
+        "Turn off if your instance is intranet-only and cloud tools cannot "
+        "reach it.",
+    },
+    "mcp.source_url_runtime_enforce": {
+        "label": "Check MCP address on every call",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "help": "Re-checks an MCP source's address every time it is called with "
+        "a credential, not only when saved. On by default.",
+    },
+    "instance.theme": {
+        "label": "Colours",
+        "area": "look",
+        "group": "Branding",
+        "tier": "basic",
+        "help": "The colour theme everyone sees, unless they pick their own.",
+        "control": "swatches",
+        "option_labels": {
+            "paper": ["Paper", ""],
+            "blue": ["Blue", ""],
+            "navy": ["Navy", ""],
+            "dark": ["Dark", ""],
+            "auto": ["Auto", "Follows each person's system"],
+        },
+        "essential": 42,
+    },
+    "instance.nav_style": {
+        "label": "Menu position",
+        "area": "look",
+        "group": "Navigation & home",
+        "tier": "basic",
+        "help": "Where the main menu sits.",
+        "control": "seg",
+        "option_labels": {"rail": ["Left side", ""], "topbar": ["Top bar", ""]},
+        "essential": 43,
+    },
+    "instance.named_browse_destinations": {
+        "label": "Named sections instead of Library",
+        "area": "knowledge",
+        "group": "Library",
+        "tier": "advanced",
+        "help": "Replaces the single Library with separate named sections. "
+        "Off by default, which keeps the Library as it is today.",
+    },
+    "instance.name": {
+        "label": "Company name",
+        "area": "look",
+        "group": "Branding",
+        "tier": "basic",
+        "help": "Shown in the browser tab, on the sign-in page and in emails.",
+        "control": "text",
+        "essential": 38,
+    },
+    "instance.brand": {
+        "label": "Product name",
+        "area": "look",
+        "group": "Branding",
+        "tier": "basic",
+        "help": 'What people call the product. Leave empty to keep "Agnes".',
+        "control": "text",
+        "essential": 39,
+    },
+    "instance.brand_short": {
+        "label": "Short product name",
+        "area": "look",
+        "group": "Branding",
+        "tier": "advanced",
+        "help": "A shorter product name for use mid-sentence, for example Foundry.",
+    },
+    "instance.subtitle": {
+        "label": "Tagline",
+        "area": "look",
+        "group": "Branding",
+        "tier": "advanced",
+        "help": 'A short line about this instance, shown as "Operated by …" in the instructions '
+        "each analyst's workspace gets. No page shows it.",
+    },
+    "instance.copyright": {
+        "label": "Operated by",
+        "area": "look",
+        "group": "Branding",
+        "tier": "basic",
+        "help": "Your organisation's name in the footer and on the sign-in page.",
+        "control": "text",
+        "essential": 40,
+    },
+    "instance.logo_svg": {
+        "label": "Logo",
+        "area": "look",
+        "group": "Branding",
+        "tier": "basic",
+        "help": "Replaces the Agnes logo in the menu and on the sign-in page.",
+        "control": "upload",
+        "essential": 41,
+    },
+    "instance.favicon": {
+        "label": "Browser tab icon",
+        "area": "look",
+        "group": "Branding",
+        "tier": "advanced",
+        "help": "The small icon in the browser tab. Give a path, an embedded image or a full web address.",
+    },
+    "instance.custom_scripts": {
+        "label": "Custom page scripts",
+        "area": "server",
+        "group": "Custom code",
+        "tier": "advanced",
+        "help": "Extra HTML or script blocks added to every page, for example feedback "
+        "widgets or analytics. Each has a name, an on/off switch and a "
+        "placement.",
+    },
+    "instance.support": {
+        "label": "Home page help panel",
+        "area": "look",
+        "group": "Navigation & home",
+        "tier": "advanced",
+        "help": "A short help message in the Support panel on the Home page. Usually an "
+        "invitation linking to a chat space, mailing list or runbook.",
+    },
+    "instance.activity_leaderboard": {
+        "label": "Show who uses Agnes most",
+        "area": "privacy",
+        "group": "Optional pages",
+        "tier": "advanced",
+        "help": "A top-10 list of the most active people, visible to everyone.",
+        "control": "toggle",
+    },
+    "data_source.type": {
+        "label": "Main data source",
+        "area": "data",
+        "group": "Data source",
+        "tier": "basic",
+        "help": "Where new tables are listed from. Tables from other sources keep working.",
+        "control": "radio",
+        "option_labels": {
+            "keboola": ["Keboola", "Your Keboola project's storage"],
+            "bigquery": ["BigQuery", "Google BigQuery datasets"],
+            "local": ["Not connected yet", "Only files added by hand"],
+            "csv": ["CSV files", "Files uploaded by hand"],
+        },
+        "essential": 19,
+    },
+    "data_source.bigquery.project": {
+        "label": "BigQuery project",
+        "area": "data",
+        "group": "BigQuery",
+        "tier": "advanced",
+        "help": "The Google Cloud project that holds your data. Registered tables "
+        "are found under it unless a table gives its own full path.",
+    },
+    "data_source.bigquery.location": {
+        "label": "BigQuery location",
+        "area": "data",
+        "group": "BigQuery",
+        "tier": "advanced",
+        "help": "The BigQuery region your datasets live in, for example EU or "
+        "us-central1. It must match, or tables show as not found.",
+        "hidden": "duplicate",
+    },
+    "data_source.bigquery.billing_project": {
+        "label": "BigQuery billing project",
+        "area": "data",
+        "group": "BigQuery",
+        "tier": "advanced",
+        "help": "The Google Cloud project to bill BigQuery jobs to. Set "
+        "when the service account can read the data project but "
+        "not bill there. Defaults to the data project.",
+        "hidden": "duplicate",
+    },
+    "data_source.bigquery.max_bytes_per_materialize": {
+        "label": "Largest scan for a saved query",
+        "area": "data",
+        "group": "BigQuery",
+        "tier": "advanced",
+        "unit": "GiB",
+        "display_scale": 1073741824,
+        "help": "Spending guard for saved BigQuery queries: a "
+        "query estimated to scan more than this is "
+        "rejected. 0 turns the guard off. Default 10 "
+        "GiB.",
+    },
+    "data_source.bigquery.bq_max_scan_bytes": {
+        "label": "Largest BigQuery question",
+        "area": "costs",
+        "group": "BigQuery",
+        "tier": "basic",
+        "unit": "GiB",
+        "display_scale": 1073741824,
+        "help": "BigQuery bills by the amount of data a query reads. A "
+        "question that would read more than this is stopped.",
+        "control": "number",
+        "essential": 14,
+    },
+    "data_source.bigquery.query_timeout_ms": {
+        "label": "BigQuery query timeout",
+        "area": "server",
+        "group": "Data sources",
+        "tier": "advanced",
+        "unit": "seconds",
+        "display_scale": 1000,
+        "help": "How long a BigQuery query may run before it is cut off. "
+        "Applies to every BigQuery session Agnes opens.",
+    },
+    "data_source.keboola.stack_url": {
+        "label": "Keboola address",
+        "area": "data",
+        "group": "Keboola",
+        "tier": "advanced",
+        "help": "Your Keboola stack address, for example "
+        "https://connection.keboola.com. Checked against internal "
+        "addresses when saved.",
+    },
+    "data_source.databricks.host": {
+        "label": "Databricks workspace URL",
+        "area": "data",
+        "group": "Databricks",
+        "tier": "advanced",
+        "help": "Your Databricks workspace address. Must be https with no path.",
+        "hidden": "duplicate",
+    },
+    "data_source.databricks.warehouse_id": {
+        "label": "SQL warehouse ID",
+        "area": "data",
+        "group": "Databricks",
+        "tier": "advanced",
+        "help": "The ID of the SQL warehouse that runs queries. Find it under SQL Warehouses, then Connection details.",
+        "hidden": "duplicate",
+    },
+    "data_source.databricks.catalog": {
+        "label": "Default catalog",
+        "area": "data",
+        "group": "Databricks",
+        "tier": "advanced",
+        "help": "The default catalog. Registered tables are looked up as schemas "
+        "inside it, and the metric view sync reads its metric views.",
+        "hidden": "duplicate",
+    },
+    "data_source.databricks.max_bytes_per_materialize": {
+        "label": "Materialize result cap",
+        "area": "data",
+        "group": "Databricks",
+        "tier": "advanced",
+        "unit": "GiB",
+        "display_scale": 1073741824,
+        "help": "Size limit for saved Databricks query "
+        "results. A result over the limit is rejected, "
+        "never written. 0 turns it off. Default 10 "
+        "GiB.",
+    },
+    "data_source.databricks.statement_timeout_seconds": {
+        "label": "Materialize timeout",
+        "area": "data",
+        "group": "Databricks",
+        "tier": "advanced",
+        "unit": "seconds",
+        "help": "How long a saved Databricks query may run before it is cancelled and marked failed. 0 turns it off.",
+    },
+    "data_source.databricks.max_bytes_per_remote_query": {
+        "label": "Remote query result cap",
+        "area": "data",
+        "group": "Databricks",
+        "tier": "advanced",
+        "unit": "GiB",
+        "display_scale": 1073741824,
+        "help": "Limit on data a live Databricks query may "
+        "return. A result over the limit is refused, "
+        "not cut short. Default 1 GiB.",
+    },
+    "data_source.databricks.remote_query_timeout_seconds": {
+        "label": "Remote query timeout",
+        "area": "server",
+        "group": "Data sources",
+        "tier": "advanced",
+        "unit": "seconds",
+        "help": "How long a live Databricks query may run before it is cut off. Short, because someone is waiting.",
+    },
+    "data_source.databricks.scan_timeout_seconds": {
+        "label": "Snapshot timeout",
+        "area": "server",
+        "group": "Data sources",
+        "tier": "advanced",
+        "unit": "seconds",
+        "help": "How long a snapshot query against a Databricks "
+        "table may run. Longer than live queries because "
+        "nobody is waiting on it.",
+    },
+    "data_source.databricks.semantic_layer_catalogs": {
+        "label": "Extra metric-view catalogs",
+        "area": "data",
+        "group": "Databricks",
+        "tier": "advanced",
+        "help": "Extra Databricks catalogs whose metric views "
+        "are synced, beyond the default catalog. Empty "
+        "means only the default.",
+    },
+    "data_source.databricks.attach_enabled": {
+        "label": "Attach Unity Catalog (experimental)",
+        "area": "server",
+        "group": "Data sources",
+        "tier": "advanced",
+        "help": "Experimental. Connects Unity Catalog so Databricks "
+        "tables can be joined with local data. Off by default and "
+        "installs community extensions.",
+    },
+    "data_source.snowflake.account": {
+        "label": "Snowflake account",
+        "area": "data",
+        "group": "Snowflake",
+        "tier": "advanced",
+        "help": "Your Snowflake account identifier, for example xy12345 or "
+        "xy12345.eu-central-1. Give it bare, without web address parts.",
+        "hidden": "duplicate",
+    },
+    "data_source.snowflake.user": {
+        "label": "Snowflake user",
+        "area": "data",
+        "group": "Snowflake",
+        "tier": "advanced",
+        "help": "The Snowflake user Agnes signs in as. Its default role applies unless a role is set below.",
+        "hidden": "duplicate",
+    },
+    "data_source.snowflake.database": {
+        "label": "Default database",
+        "area": "data",
+        "group": "Snowflake",
+        "tier": "advanced",
+        "help": "The default database tables are looked up in. A table can override it with database.schema.",
+        "hidden": "duplicate",
+    },
+    "data_source.snowflake.warehouse": {
+        "label": "Snowflake warehouse",
+        "area": "data",
+        "group": "Snowflake",
+        "tier": "advanced",
+        "help": "The Snowflake warehouse that runs saved and live queries. You "
+        "size and bill it in Snowflake. Agnes does not start or stop "
+        "it.",
+        "hidden": "duplicate",
+    },
+    "data_source.snowflake.role": {
+        "label": "Snowflake role",
+        "area": "data",
+        "group": "Snowflake",
+        "tier": "advanced",
+        "help": "The Snowflake role to use. Leave empty to use the user's default role.",
+        "hidden": "duplicate",
+    },
+    "data_source.snowflake.auth_type": {
+        "label": "Snowflake sign-in method",
+        "area": "data",
+        "group": "Snowflake",
+        "tier": "advanced",
+        "help": "How Agnes signs in to Snowflake: with a password or with a key pair.",
+        "hidden": "duplicate",
+    },
+    "data_source.snowflake.token_env": {
+        "label": "Password variable name",
+        "area": "server",
+        "group": "Data sources",
+        "tier": "advanced",
+        "help": "The name of the server variable that holds the Snowflake "
+        "password, not the password itself. Used for password sign-in.",
+    },
+    "data_source.snowflake.private_key_env": {
+        "label": "Private key variable name",
+        "area": "server",
+        "group": "Data sources",
+        "tier": "advanced",
+        "help": "The name of the server variable that holds the Snowflake "
+        "private key, not the key itself. Used for key pair "
+        "sign-in.",
+    },
+    "data_source.snowflake.private_key_passphrase_env": {
+        "label": "Key passphrase variable name",
+        "area": "server",
+        "group": "Data sources",
+        "tier": "advanced",
+        "help": "The name of the server variable that holds "
+        "the private key's passphrase, if the key is "
+        "encrypted. Used for key pair sign-in.",
+    },
+    "data_source.snowflake.max_bytes_per_materialize": {
+        "label": "Materialize result cap",
+        "area": "data",
+        "group": "Snowflake",
+        "tier": "advanced",
+        "unit": "GiB",
+        "display_scale": 1073741824,
+        "help": "Size limit for saved Snowflake query results. "
+        "A result over the limit is rejected, never "
+        "published. 0 turns it off. Default 10 GiB.",
+    },
+    "auth.allowed_domain": {
+        "label": "Who can sign in",
+        "area": "access",
+        "group": "Sign-in",
+        "tier": "basic",
+        "help": "Only people with an email address at these domains can join through Google or "
+        "Microsoft, and email links create accounts only for them. Password sign-in isn't limited, "
+        "so turn it off above if only these domains should get in.",
+        "control": "chips",
+        "essential": 2,
+    },
+    "auth.keboola.stack_url": {
+        "label": "Keboola address for sign-in",
+        "area": "access",
+        "group": "Keboola sign-in",
+        "tier": "advanced",
+        "help": "The Keboola stack that sign-in tokens are checked against. Must be "
+        "https. Empty uses the data source's Keboola stack.",
+    },
+    "auth.keboola.oauth_host": {
+        "label": "Keboola OAuth host",
+        "area": "access",
+        "group": "Keboola sign-in",
+        "tier": "advanced",
+        "help": "The address that handles Keboola sign-in. Must be https. Empty uses the Keboola stack address.",
+    },
+    "auth.keboola.project_id": {
+        "label": "Keboola project",
+        "area": "access",
+        "group": "Keboola sign-in",
+        "tier": "advanced",
+        "help": "The Keboola project this instance is tied to. Tokens from other "
+        "projects are rejected, unless multi-project mode lets people use any "
+        "project they can sign in to.",
+    },
+    "auth.keboola.client_id": {
+        "label": "Keboola OAuth client ID",
+        "area": "access",
+        "group": "Keboola sign-in",
+        "tier": "advanced",
+        "help": "The OAuth client ID Keboola issued for your stack. Ask your Keboola "
+        "contact for it. Only needed for OAuth sign-in, not for token-header "
+        "access.",
+    },
+    "auth.keboola.client_secret": {
+        "label": "Keboola OAuth client secret",
+        "area": "access",
+        "group": "Keboola sign-in",
+        "tier": "advanced",
+        "help": "The OAuth client secret that goes with the client ID, issued by "
+        "Keboola. Reference it as a server variable instead of pasting it "
+        "here.",
+    },
+    "auth.keboola.allowed_roles": {
+        "label": "Keboola roles allowed to sign in",
+        "area": "access",
+        "group": "Keboola sign-in",
+        "tier": "advanced",
+        "help": "Which Keboola project roles may sign in, for example admin or "
+        "share. Empty lets in any role the project admits, including guests "
+        "and read-only.",
+    },
+    "auth.keboola.allow_token_header": {
+        "label": "Accept Storage token for API",
+        "area": "access",
+        "group": "Keboola sign-in",
+        "tier": "advanced",
+        "help": "Accepts a Keboola Storage token as API login for existing "
+        "users. Off by default, because a plain token skips MFA and "
+        "single sign-on.",
+    },
+    "auth.keboola.multi_project_mode": {
+        "label": "People from other Keboola projects",
+        "area": "access",
+        "group": "Keboola sign-in",
+        "tier": "advanced",
+        "help": "Whether members of your other Keboola projects can sign in too.",
+        "control": "radio",
+        "option_labels": {
+            "disabled": ["No", "Only your main Keboola project"],
+            "select": ["Let them pick", "People choose which of their projects to bring"],
+            "auto": ["Yes, all of them", "Every project a person belongs to is connected"],
+        },
+    },
+    "auth.microsoft.group_sync_enabled": {
+        "label": "Sync Microsoft Entra groups",
+        "area": "access",
+        "group": "Group sync",
+        "tier": "advanced",
+        "help": "Syncs Microsoft Entra groups at sign-in. Off by default. It "
+        "asks for extra permission that needs admin consent in Entra, "
+        "and a restart.",
+    },
+    "ai.base_url": {
+        "label": "OpenAI-compatible endpoint",
+        "area": "ai",
+        "group": "AI provider",
+        "tier": "advanced",
+        "help": "Address of your OpenAI-compatible AI gateway, for example LiteLLM, OpenRouter or "
+        "vLLM. Required for that provider and ignored for Anthropic.",
+    },
+    "ai.structured_output": {
+        "label": "Structured output strictness",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "How strictly AI answers must follow a required format. Strict only "
+        "accepts native support, json adds a fallback, auto tries everything and "
+        "is most compatible.",
+    },
+    "corporate_memory.distribution_mode": {
+        "label": "How optional items reach users",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "How optional memory items reach people. Required items "
+        "always reach their audience. Other modes narrow or widen "
+        "the optional channel only.",
+    },
+    "corporate_memory.approval_mode": {
+        "label": "How new knowledge gets approved",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "basic",
+        "help": "Knowledge Agnes finds can wait for an admin, go live right "
+        "away, or go live only when Agnes is confident.",
+        "control": "radio",
+        "option_labels": {
+            "review_queue": ["An admin approves each item", "Safest. Recommended"],
+            "threshold": ["Only confident items go live", "The rest wait for review"],
+            "auto_publish": ["Everything goes live", "Fastest, least control"],
+        },
+        "essential": 27,
+    },
+    "corporate_memory.auto_publish_min_confidence": {
+        "label": "Auto-publish above confidence",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "With threshold approval, items scoring at or "
+        "above this publish automatically and the rest go "
+        "to review. A number from 0 to 1.",
+    },
+    "corporate_memory.review_period_months": {
+        "label": "Re-review approved items every",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "basic",
+        "unit": "months",
+        "help": "Meant to flag approved items for re-review. Nothing reads this yet, so changing it has no effect.",
+        "hidden": "unused",
+    },
+    "corporate_memory.notify_on_new_items": {
+        "label": "Notify admins of new items",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "Sends every admin a desktop notification when a "
+        "collection run leaves new items waiting for review. On by "
+        "default.",
+    },
+    "corporate_memory.sources.claude_local_md.enabled": {
+        "label": "Collect from CLAUDE.local.md files",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "Collects memory from analysts' local notes "
+        "files in a nightly run. Turn off to stop that "
+        "collection. On by default.",
+    },
+    "corporate_memory.sources.session_transcripts.enabled": {
+        "label": "Collect from session transcripts",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "Learns from analyst session transcripts, "
+        "checked every 15 minutes. Turn off to "
+        "skip transcripts. On by default.",
+    },
+    "corporate_memory.sources.session_transcripts.max_turns_per_session": {
+        "label": "Turns read per session",
+        "area": "server",
+        "group": "Knowledge & memory",
+        "tier": "advanced",
+        "unit": "turns",
+        "help": "How many turns of each session transcript are read. Longer sessions are cut to this many.",
+    },
+    "corporate_memory.sources.session_transcripts.detection_types": {
+        "label": "Signals to extract",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "Which signals to pick up from "
+        "sessions: corrections, "
+        "confirmations and unprompted "
+        "definitions. Others are dropped.",
+    },
+    "corporate_memory.extraction.model": {
+        "label": "Memory extraction model",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "The AI model that extracts memory items. Empty uses the main AI model from the AI settings.",
+    },
+    "corporate_memory.extraction.sensitivity_check": {
+        "label": "AI safety check per item",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "Runs an AI safety check on each collected item. "
+        "Turn off to save cost, and items are still added "
+        "without that check. On by default.",
+    },
+    "corporate_memory.extraction.contradiction_check": {
+        "label": "Contradiction check",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "Shows whether contradiction checking is on. It "
+        "currently has no effect, since nothing reads "
+        "this switch yet.",
+        "hidden": "unused",
+    },
+    "corporate_memory.confidence.base": {
+        "label": "Base confidence per source",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "Starting confidence score for each source type, as a number "
+        "from 0 to 1. Keys are the source, optionally with a signal "
+        "type.",
+        "hidden": "internal",
+    },
+    "corporate_memory.confidence.modifiers": {
+        "label": "Confidence modifiers",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "Bonus amounts added to a source's base score when "
+        "optional signals are present. Outer keys match the base "
+        "score keys.",
+        "hidden": "internal",
+    },
+    "corporate_memory.confidence.decay.mode": {
+        "label": "Confidence decay curve",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "How an item's confidence fades over time: steadily "
+        "(linear) or by halving over a fixed period "
+        "(exponential).",
+        "hidden": "internal",
+    },
+    "corporate_memory.confidence.decay.half_life_months": {
+        "label": "Decay half-life",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "unit": "months",
+        "help": "With exponential decay, the months it takes confidence to halve.",
+        "hidden": "internal",
+    },
+    "corporate_memory.confidence.decay.decay_rate_monthly": {
+        "label": "Monthly decay rate",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "With linear decay, how much confidence is lost each month.",
+        "hidden": "internal",
+    },
+    "corporate_memory.confidence.decay.floor": {
+        "label": "Minimum confidence per source",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "The lowest confidence each source can fade to. Items never decay below it.",
+        "hidden": "internal",
+    },
+    "corporate_memory.contradiction_detection.enabled": {
+        "label": "Contradiction detection",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "Meant to find items that contradict each "
+        "other. Nothing reads this yet, so it "
+        "currently has no effect.",
+        "hidden": "unused",
+    },
+    "corporate_memory.contradiction_detection.max_candidates": {
+        "label": "Contradiction candidates per item",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "Meant to cap how many contradiction candidates are checked per new item. Nothing reads this yet.",
+        "hidden": "unused",
+    },
+    "corporate_memory.entity_resolution.enabled": {
+        "label": "Entity resolution",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "Meant to match different names for the same thing. "
+        "Nothing reads this yet, so it currently has no "
+        "effect.",
+        "hidden": "unused",
+    },
+    "corporate_memory.entity_resolution.entities": {
+        "label": "Entity vocabulary",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "A list of known business terms by category, such "
+        "as metrics and products. Nothing reads this yet, "
+        "so it currently has no effect.",
+        "hidden": "unused",
+    },
+    "corporate_memory.domain_owners": {
+        "label": "Domain owners",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "basic",
+        "help": "The admin emails responsible for each knowledge domain. Each "
+        "key is a domain name and each value a list of emails.",
+        "hidden": "unused",
+    },
+    "corporate_memory.domains": {
+        "label": "Knowledge domains",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "basic",
+        "help": "The knowledge domains analysts can target, for example finance or "
+        "product. Each one needs an owner listed under domain owners.",
+        "hidden": "unused",
+    },
+    "corporate_memory_v2.enabled": {
+        "label": "Turn on rebuilt corporate memory",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "basic",
+        "help": "Captures what users teach, correct or find missing in "
+        "conversations as memory signals; needs session analysis on and "
+        "re-analyzes past history once when turned on.",
+        "control": "toggle",
+        "essential": 28,
+    },
+    "materialize.lock_ttl_seconds": {
+        "label": "Reclaim stale lock after",
+        "area": "server",
+        "group": "Data sources",
+        "tier": "advanced",
+        "unit": "seconds",
+        "help": "How long a leftover lock from a crashed refresh is kept before "
+        "the next attempt reclaims it, in seconds. Default is 24 hours.",
+    },
+    "guardrails.min_description_chars": {
+        "label": "Minimum description length",
+        "area": "knowledge",
+        "group": "Marketplace & Store",
+        "tier": "advanced",
+        "unit": "characters",
+        "help": "Shortest allowed description for skills, agents and plugins "
+        "uploaded to the shared library, in characters. Catches "
+        "placeholder text.",
+    },
+    "guardrails.min_command_description_chars": {
+        "label": "Minimum command description length",
+        "area": "knowledge",
+        "group": "Marketplace & Store",
+        "tier": "advanced",
+        "unit": "characters",
+        "help": "Shortest allowed description for a slash command, in "
+        "characters. Lower than for skills because commands "
+        "are short actions.",
+    },
+    "guardrails.min_distinct_words": {
+        "label": "Minimum distinct words",
+        "area": "knowledge",
+        "group": "Marketplace & Store",
+        "tier": "advanced",
+        "unit": "words",
+        "help": "Fewest different words a description must contain. Stops padded "
+        "descriptions that repeat one word to reach the length.",
+    },
+    "guardrails.min_body_chars": {
+        "label": "Minimum skill body length",
+        "area": "knowledge",
+        "group": "Marketplace & Store",
+        "tier": "advanced",
+        "unit": "characters",
+        "help": "Shortest allowed body for a skill or agent file, in characters. Catches empty stubs.",
+    },
+    "guardrails.enabled": {
+        "label": "AI check of uploaded skills",
+        "area": "knowledge",
+        "group": "Marketplace & Store",
+        "tier": "basic",
+        "help": "An AI reviews skills people upload to the Store before others can use them.",
+        "control": "toggle",
+        "essential": 29,
+    },
+    "guardrails.review_model": {
+        "label": "Upload review model",
+        "area": "knowledge",
+        "group": "Marketplace & Store",
+        "tier": "advanced",
+        "help": "Which AI tier reviews uploads. Haiku is cheapest and fastest. Sonnet "
+        "and Opus catch subtler problems at higher cost per upload.",
+    },
+    "guardrails.blocked_quota_per_day": {
+        "label": "Blocked uploads per person per day",
+        "area": "knowledge",
+        "group": "Marketplace & Store",
+        "tier": "advanced",
+        "unit": "uploads/day",
+        "help": "How many blocked or failed-review uploads one person can have "
+        "in 24 hours. Stops a script from endlessly retrying.",
+    },
+    "guardrails.blocked_bundle_ttl_days": {
+        "label": "Keep blocked uploads for",
+        "area": "knowledge",
+        "group": "Marketplace & Store",
+        "tier": "advanced",
+        "unit": "days",
+        "help": "How many days the files of a blocked upload are kept. The record of it stays. 0 never deletes them.",
+    },
+    "guardrails.stuck_review_grace_seconds": {
+        "label": "Fail a stuck review after",
+        "area": "server",
+        "group": "Knowledge & memory",
+        "tier": "advanced",
+        "unit": "seconds",
+        "help": "How long an upload may wait for AI review before it is "
+        "marked as a review error, in seconds. 0 turns this off.",
+    },
+    "library.show_unverified_trust": {
+        "label": "Label unverified community items",
+        "area": "knowledge",
+        "group": "Library",
+        "tier": "basic",
+        "help": "Items made by colleagues but not checked by your team get a visible label.",
+        "control": "toggle",
+        "essential": 30,
+    },
+    "library.auto_share_admin_uploads": {
+        "label": "Share admin uploads with everyone",
+        "area": "knowledge",
+        "group": "Library",
+        "tier": "advanced",
+        "help": "Shares collections an admin creates with everyone when they "
+        "are made. Off by default. It can still be revoked per "
+        "collection.",
+    },
+    "library.rail_bands": {
+        "label": "Show Library sections in sidebar",
+        "area": "knowledge",
+        "group": "Library",
+        "tier": "advanced",
+        "help": "Shows Marketplace, Data Packages and Memory as separate sidebar rows next "
+        "to Library. Off by default, and they stay reachable from the Library.",
+    },
+    "marketplace.curators_url": {
+        "label": "Curators page link",
+        "area": "knowledge",
+        "group": "Marketplace & Store",
+        "tier": "basic",
+        "help": "Where the See all curators link on the Marketplace points, for "
+        "example an internal wiki page. Empty hides the link.",
+        "hidden": "unused",
+    },
+    "marketplace.git_cache_max_mb": {
+        "label": "Marketplace download cache size",
+        "area": "server",
+        "group": "Knowledge & memory",
+        "tier": "advanced",
+        "unit": "MB",
+        "help": "Disk space in MB the server may use for prepared marketplace "
+        "downloads; the least recently used ones are cleared first.",
+    },
+    "connectors.globals": {
+        "label": "Settings sent to every analyst's computer",
+        "area": "data",
+        "group": "Connector params",
+        "tier": "advanced",
+        "help": "Settings written to every analyst's environment file, as name and value "
+        "pairs. Keep passwords and server secrets out of it.",
+    },
+    "chat.provider": {
+        "label": "Chat engine",
+        "area": "server",
+        "group": "Chat",
+        "tier": "advanced",
+        "help": "Which engine runs chat conversations: the built-in agent or Docker. Needs a "
+        "restart. Only shows if already set.",
+    },
+    "access_policies.max_bytes_per_auto_snapshot": {
+        "label": "Auto-snapshot size cap",
+        "area": "access",
+        "group": "Access policies",
+        "tier": "advanced",
+        "unit": "GiB",
+        "display_scale": 1073741824,
+        "help": "Size cap for automatic snapshots taken for "
+        "policy-protected tables. Default 10 GiB. Only "
+        "shows if already set.",
+    },
+    "data_apps.enabled": {
+        "label": "Hosted apps on",
+        "area": "integrations",
+        "group": "Hosted apps",
+        "tier": "advanced",
+        "help": "Shows whether hosted apps are on. It is locked and needs the apps Compose "
+        "profile enabled when the server is deployed.",
+        "hidden": "locked",
+    },
+    "data_apps.allow_same_origin": {
+        "label": "Serve apps on main origin",
+        "area": "integrations",
+        "group": "Hosted apps",
+        "tier": "advanced",
+        "help": "Shows whether hosted apps are served from the main address. This "
+        "is a deliberate security lock and cannot be changed here.",
+        "hidden": "locked",
+    },
+    "artifacts.enabled": {
+        "label": "Artifacts on",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "Shows whether artifacts are on. It needs a reader address and an object "
+        "store set in the instance configuration file.",
+        "hidden": "locked",
+    },
+    "kai.broker_mcp_enabled": {
+        "label": "Kai broker MCP",
+        "area": "ai",
+        "group": "Agents",
+        "tier": "advanced",
+        "help": "Shows whether the Kai broker MCP is on. It only matters with the built-in Kai agent engine.",
+        "hidden": "locked",
+    },
+    "agent_profiles.enabled": {
+        "label": "Agent profiles on",
+        "area": "ai",
+        "group": "Agents",
+        "tier": "advanced",
+        "help": "Shows whether agent profiles are on. It can only be switched off through the server environment.",
+        "hidden": "locked",
+    },
+    "agents.inbound_triggers.enabled": {
+        "label": "Inbound agent triggers",
+        "area": "ai",
+        "group": "Agents",
+        "tier": "advanced",
+        "help": "Shows whether outside systems can trigger agents. It is a "
+        "security lock and only signed requests are accepted when on.",
+        "hidden": "locked",
+    },
+    "ai.provider": {
+        "label": "AI company",
+        "area": "ai",
+        "group": "AI provider",
+        "tier": "basic",
+        "help": "Who runs the AI behind summaries, analysis and checks.",
+        "control": "radio",
+        "option_labels": {
+            "anthropic": ["Anthropic", "Claude models, direct"],
+            "vertex": ["Google Cloud (Vertex AI)", "Claude through your Google Cloud account"],
+            "openai_compat": ["Other compatible service", "A gateway that speaks the OpenAI format"],
+        },
+        "essential": 4,
+    },
+    "ai.model": {
+        "label": "AI model",
+        "area": "ai",
+        "group": "AI provider",
+        "tier": "basic",
+        "help": "Which model answers by default. Faster models cost less; stronger ones handle harder questions.",
+        "control": "model",
+        "essential": 6,
+    },
+    "ai.api_key": {
+        "label": "AI key",
+        "area": "ai",
+        "group": "AI provider",
+        "tier": "basic",
+        "help": "The key that lets Agnes use the AI company's service for summaries, analysis and "
+        "checks. It's billed to your account. Chat uses its own key, set in the Chat area.",
+        "control": "secret",
+        "essential": 5,
+    },
+    "ai.vertex.project_id": {
+        "label": "Vertex project",
+        "area": "ai",
+        "group": "AI provider",
+        "tier": "advanced",
+        "help": "The Google Cloud project that runs and pays for AI calls when the provider is Vertex.",
+    },
+    "ai.vertex.region": {
+        "label": "Vertex region",
+        "area": "ai",
+        "group": "AI provider",
+        "tier": "advanced",
+        "help": "Where Vertex AI calls are sent, such as global, eu, us or europe-west1; empty means global.",
+    },
+    "ai.vertex.model_regions": {
+        "label": "Region per model",
+        "area": "ai",
+        "group": "AI provider",
+        "tier": "advanced",
+        "help": "Send a specific model to a different region when the main region does "
+        "not offer it, for example an older Claude model.",
+    },
+    "auth.providers": {
+        "label": "How people sign in",
+        "area": "access",
+        "group": "Sign-in",
+        "tier": "basic",
+        "help": "The ways people can sign in. Ticked ones are on.",
+        "control": "checks",
+        "option_labels": {
+            "google": ["Google", ""],
+            "email": ["Email link", ""],
+            "password": ["Password", ""],
+            "keboola": ["Keboola", ""],
+            "microsoft": ["Microsoft", ""],
+        },
+        "essential": 1,
+    },
+    "auth.google.*": {
+        "label": "Google OAuth client",
+        "area": "access",
+        "group": "Sign-in",
+        "tier": "advanced",
+        "help": "Google sign-in keys. Not editable here, and they are most likely set through the server environment.",
+        "hidden": "locked",
+    },
+    "server.public_url": {
+        "label": "Public address",
+        "area": "server",
+        "group": "Server",
+        "tier": "basic",
+        "help": "The web address people use to reach Agnes. Links in Slack and emails use it.",
+        "control": "text",
+        "essential": 45,
+    },
+    "server.hostname": {
+        "label": "Telegram verification host",
+        "area": "server",
+        "group": "Server",
+        "tier": "advanced",
+        "help": "The host name used by the Telegram bot for verification. Saving it here does "
+        "not reach the bot, so it currently has no effect.",
+        "hidden": "duplicate",
+    },
+    "server.host": {
+        "label": "Server host",
+        "area": "server",
+        "group": "Server",
+        "tier": "advanced",
+        "help": "The address the server binds to. Nothing reads it live, so changing it currently has no effect.",
+        "hidden": "unused",
+    },
+    "theme.*": {
+        "label": "Custom brand colors and fonts",
+        "area": "look",
+        "group": "Branding",
+        "tier": "advanced",
+        "help": "Custom brand colors, fonts and corner radius, entered as a JSON object. All optional. "
+        "Anything you leave out keeps the default.",
+    },
+    "email.from_address": {
+        "label": "Email sender address",
+        "area": "integrations",
+        "group": "Email",
+        "tier": "basic",
+        "help": "The address Agnes sends email from. The mail server itself is set up on the server.",
+        "control": "text",
+        "essential": 31,
+    },
+    "telegram.domain_suffix": {
+        "label": "Telegram domain suffix",
+        "area": "integrations",
+        "group": "Telegram",
+        "tier": "advanced",
+        "help": "Nothing reads this yet, so it currently has no effect. The Telegram bot "
+        "takes its settings from the server's static files.",
+        "hidden": "unused",
+    },
+    "instance.logo_mark_svg": {
+        "label": "Square logo mark (SVG)",
+        "area": "look",
+        "group": "Branding",
+        "tier": "advanced",
+        "help": "A square version of your logo as SVG markup, for small spaces.",
+    },
+    "instance.overview": {
+        "label": "Home page overview",
+        "area": "look",
+        "group": "Navigation & home",
+        "tier": "advanced",
+        "help": "The overview text shown on the Home page. Empty shows the default text.",
+    },
+    "instance.privacy_policy_url": {
+        "label": "Privacy policy link",
+        "area": "look",
+        "group": "Branding",
+        "tier": "advanced",
+        "help": "Link to your privacy policy, shown to people using the instance. Empty hides the link.",
+    },
+    "instance.workspace_dir": {
+        "label": "Analyst workspace folder name",
+        "area": "look",
+        "group": "Branding",
+        "tier": "advanced",
+        "help": "The folder name analysts get on their computer. Letters, digits, dots, dashes and underscores only.",
+    },
+    "instance.custom_preamble": {
+        "label": "Install prompt preamble",
+        "area": "server",
+        "group": "Custom code",
+        "tier": "advanced",
+        "help": "Extra text added at the start of the install prompt that analysts "
+        "paste into their AI assistant. Empty adds nothing.",
+    },
+    "query.max_sql_bytes": {
+        "label": "Max query length",
+        "area": "server",
+        "group": "Data sources",
+        "tier": "advanced",
+        "unit": "KB",
+        "display_scale": 1024,
+        "help": "The longest query text the server accepts. Longer queries are refused before they run.",
+    },
+    "chat.foundation_mcp_enabled": {
+        "label": "Give chat sandboxes the built-in tools server",
+        "area": "chat",
+        "group": "Chat",
+        "tier": "advanced",
+        "help": "Lets chat sandboxes use Agnes's built-in tools; turn off to cut "
+        "that access, including for chats already running.",
+    },
+    "features.chat_data_overview": {
+        "label": "Start chats with a data overview",
+        "area": "chat",
+        "group": "Chat",
+        "tier": "basic",
+        "help": "New chats begin with a short summary of the person's tables, so answers come faster.",
+        "control": "toggle",
+        "essential": 10,
+    },
+    "features.chat_user_memory": {
+        "label": "Remember each person's preferences",
+        "area": "chat",
+        "group": "Chat",
+        "tier": "basic",
+        "help": "Chat can keep notes about a person, with their approval, and use them next time.",
+        "control": "toggle",
+        "essential": 9,
+    },
+    "voice.enabled": {
+        "label": "Voice calls",
+        "area": "ai",
+        "group": "Voice calls",
+        "tier": "advanced",
+        "help": "Lets people call agents from the Agents page and by phone. Experimental and off by default; it needs the voice keys too.",
+    },
+    "voice.provider": {
+        "label": "Voice provider",
+        "area": "ai",
+        "group": "Voice calls",
+        "tier": "advanced",
+        "help": "The service that turns speech into answers and back. Only Gemini is supported today.",
+        "hidden": "internal",
+    },
+    "voice.model": {
+        "label": "Voice model",
+        "area": "ai",
+        "group": "Voice calls",
+        "tier": "advanced",
+        "help": "The Gemini Live model used for calls.",
+    },
+    "voice.api_version": {
+        "label": "Voice API version",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "The Gemini Live API version the model is served on. Change only if your provider asks you to.",
+    },
+    "voice.max_concurrent_calls": {
+        "label": "Calls at the same time",
+        "area": "ai",
+        "group": "Voice calls",
+        "tier": "advanced",
+        "unit": "calls",
+        "help": "The most calls running at once on this instance.",
+    },
+    "voice.agent_max_concurrent_calls": {
+        "label": "Calls at the same time per agent",
+        "area": "ai",
+        "group": "Voice calls",
+        "tier": "advanced",
+        "unit": "calls",
+        "help": "The most calls one agent can take at once.",
+    },
+    "voice.max_call_minutes": {
+        "label": "Longest call",
+        "area": "ai",
+        "group": "Voice calls",
+        "tier": "advanced",
+        "unit": "minutes",
+        "help": "A call ends when it reaches this length.",
+    },
+    "voice.agent_monthly_minutes": {
+        "label": "Call minutes per agent per month",
+        "area": "ai",
+        "group": "Voice calls",
+        "tier": "advanced",
+        "unit": "minutes",
+        "help": "How many call minutes one agent may use in a calendar month.",
+    },
+    "voice.user_daily_minutes": {
+        "label": "Call minutes per person per day",
+        "area": "ai",
+        "group": "Voice calls",
+        "tier": "advanced",
+        "unit": "minutes",
+        "help": "How many call minutes one person may use per day.",
+    },
+    "voice.default_voice": {
+        "label": "Default voice",
+        "area": "ai",
+        "group": "Voice calls",
+        "tier": "advanced",
+        "help": "The voice an agent speaks with unless its own settings pick another.",
+    },
+    "voice.enrolment_from_number": {
+        "label": "Number for phone verification",
+        "area": "ai",
+        "group": "Voice calls",
+        "tier": "advanced",
+        "help": "The phone number (in international format, e.g. +15551234567) that calls people to verify their number. Empty turns phone verification off.",
+    },
+    "voice.connect_timeout_s": {
+        "label": "Wait for the voice service",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "unit": "seconds",
+        "help": "Seconds to wait for the voice service to accept a call before giving up.",
+    },
+    "voice.drain_timeout_s": {
+        "label": "Let calls finish when stopping",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "unit": "seconds",
+        "help": "Seconds a stopping server lets running calls finish before ending them.",
+    },
+    "agents.run_start_deadline_seconds": {
+        "label": "Start a queued agent run within",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "unit": "seconds",
+        "help": "A queued agent run that hasn't started after this long is cancelled. 0 means no limit.",
+    },
+    "features.agent_job_durable_runs": {
+        "label": "Run every agent call as a background job",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "Queues every agent run, including quick ones, so a restart or crash can't lose it.",
+    },
+    "knowledge.packaging.max_chunks": {
+        "label": "Largest collection to package",
+        "area": "server",
+        "group": "Knowledge & memory",
+        "tier": "advanced",
+        "unit": "chunks",
+        "help": "Collections bigger than this aren't packaged for download (about 3.5 kB per chunk).",
+    },
+    "query.max_inspected_sql_bytes": {
+        "label": "Longest query checked against access rules",
+        "area": "server",
+        "group": "Data sources",
+        "tier": "advanced",
+        "unit": "KB",
+        "display_scale": 1024,
+        "help": "Longer queries are refused, because checking them costs too much time and memory.",
+    },
+    "wallet.manifest_refetch_seconds": {
+        "label": "Re-check a seller's prices at most every",
+        "area": "server",
+        "group": "Costs & limits",
+        "tier": "advanced",
+        "unit": "seconds",
+        "help": "When a price is higher than expected, Agnes re-reads the "
+        "seller's price list before refusing. 0 turns this off.",
+    },
+    "artifacts.external_access": {
+        "label": "Public artifact links",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "basic",
+        "help": "Whether artifacts can be opened by anyone with the link. Turning it off "
+        "also closes links that are already public; turning it back on restores them.",
+        "option_labels": {
+            "allow": ["Allowed", "Authors can share an artifact with anyone who has the link"],
+            "deny": ["Off", "Only signed-in people it is shared with can open an artifact"],
+        },
+        "control": "radio",
+        "essential": 32,
+    },
+    "features.chat_durable_turns": {
+        "label": "Recover answers after a restart",
+        "area": "server",
+        "group": "Chat",
+        "tier": "advanced",
+        "help": "Keeps track of every running answer, so a restart or a lost server marks it "
+        "interrupted instead of leaving it spinning. Needs a Postgres-backed server.",
+    },
+    "chat.durable_turn_lease_seconds": {
+        "label": "Hand a chat to another server after",
+        "area": "server",
+        "group": "Chat",
+        "tier": "advanced",
+        "unit": "seconds",
+        "help": "How long a server keeps its claim on a chat before another server may take it over.",
+    },
+    "chat.durable_turn_retention_days": {
+        "label": "Keep records of finished answers",
+        "area": "server",
+        "group": "Chat",
+        "tier": "advanced",
+        "unit": "days",
+        "help": "Older records are deleted every hour.",
+    },
+    "features.chat_pdf_conversion": {
+        "label": "Convert unreadable uploads to PDF",
+        "area": "chat",
+        "group": "Chat",
+        "tier": "advanced",
+        "help": "Word, PowerPoint, OpenDocument and RTF files are turned into a PDF next to the "
+        "original, so chat can read them. The original stays as it is.",
+        "control": "toggle",
+    },
+    "chat.pdf_conversion.max_input_bytes": {
+        "label": "Largest file to convert",
+        "area": "server",
+        "group": "Chat",
+        "tier": "advanced",
+        "unit": "bytes",
+        "help": "Larger uploads are not converted.",
+    },
+    "chat.pdf_conversion.timeout_s": {
+        "label": "Stop a conversion after",
+        "area": "server",
+        "group": "Chat",
+        "tier": "advanced",
+        "unit": "seconds",
+        "help": "A conversion that takes longer is stopped and reported as failed.",
+    },
+    "chat.pdf_conversion.max_output_bytes": {
+        "label": "Largest PDF to keep",
+        "area": "server",
+        "group": "Chat",
+        "tier": "advanced",
+        "unit": "bytes",
+        "help": "A bigger result is thrown away.",
+    },
+    "chat.pdf_conversion.max_pending_per_user": {
+        "label": "Conversions waiting per person",
+        "area": "server",
+        "group": "Chat",
+        "tier": "advanced",
+        "unit": "files",
+        "help": "How many uploads one person can have waiting for conversion at once.",
+    },
+    "features.agent_run_cancel": {
+        "label": "Let people stop a running agent",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "Whoever started a run, the agent's owner and admins can stop it. Turn on only "
+        "after every server process runs a release that supports it.",
+    },
+    "agents.agent_run_cancel_lock_timeout_ms": {
+        "label": "Wait for a run before retrying a stop",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "unit": "ms",
+        "help": "If the run is busy for longer, the stop stays requested and is retried later.",
+    },
+    "agents.agent_run_cancel_teardown_deadline_seconds": {
+        "label": "Time to shut down a stopped run",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "unit": "seconds",
+        "help": "How long a stop may spend closing the run's sandbox before it is retried later.",
+    },
+    "agent_runtime.file_link_ttl_s": {
+        "label": "Agent file links work for",
+        "area": "ai",
+        "group": "Agents",
+        "tier": "advanced",
+        "unit": "seconds",
+        "help": "How long a download link to a file an agent made stays valid. Between 60 and 86,400.",
+    },
+    "corporate_memory_v2.approval_policy": {
+        "label": "Who applies memory proposals",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "Removals and conflicts always wait for a person. Automatic approval applies "
+        "nothing yet, because the memory checks it relies on aren't built.",
+        "option_labels": {
+            "review": ["A person reviews each one", ""],
+            "auto": ["Automatic when enough people agree", ""],
+        },
+    },
+    "corporate_memory_v2.min_distinct_users": {
+        "label": "People who must agree",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "unit": "people",
+        "help": "How many different people's conversations must support a proposal before "
+        "it is applied automatically. Between 1 and 50.",
+    },
+    "voice.switchboard_number": {
+        "label": "Switchboard number",
+        "area": "ai",
+        "group": "Voice calls",
+        "tier": "advanced",
+        "help": "A phone number (international format) that answers for every agent: callers "
+        "type the agent's four-digit extension. Empty turns the switchboard off.",
+    },
+}
+
+
+class _OnlyWhen(TypedDict):
+    key: str
+    values: list[str | bool]
+
+
+_ONLY_WHEN_RULES: list[tuple[tuple[str, ...], _OnlyWhen]] = [
+    (("ai.base_url", "ai.structured_output"), {"key": "ai.provider", "values": ["openai_compat"]}),
+    (("ai.vertex.",), {"key": "ai.provider", "values": ["vertex"]}),
+    (("voice.",), {"key": "voice.enabled", "values": [True]}),
+    (("wallet.",), {"key": "wallet.enabled", "values": [True]}),
+    (("session_analysis.",), {"key": "session_analysis.enabled", "values": [True]}),
+    (
+        ("chat.durable_turn_lease_seconds", "chat.durable_turn_retention_days"),
+        {"key": "features.chat_durable_turns", "values": [True]},
+    ),
+    (("chat.pdf_conversion.",), {"key": "features.chat_pdf_conversion", "values": [True]}),
+    (
+        ("agents.agent_run_cancel_lock_timeout_ms", "agents.agent_run_cancel_teardown_deadline_seconds"),
+        {"key": "features.agent_run_cancel", "values": [True]},
+    ),
+    (("corporate_memory_v2.min_distinct_users",), {"key": "corporate_memory_v2.approval_policy", "values": ["auto"]}),
+    (
+        ("data_source.snowflake.private_key_env", "data_source.snowflake.private_key_passphrase_env"),
+        {"key": "data_source.snowflake.auth_type", "values": ["key_pair"]},
+    ),
+    (
+        ("corporate_memory.confidence.decay.half_life_months",),
+        {"key": "corporate_memory.confidence.decay.mode", "values": ["exponential"]},
+    ),
+    (
+        ("corporate_memory.confidence.decay.decay_rate_monthly",),
+        {"key": "corporate_memory.confidence.decay.mode", "values": ["linear"]},
+    ),
+]
+
+
+def only_when(key: str) -> _OnlyWhen | None:
+    for patterns, rule in _ONLY_WHEN_RULES:
+        if key == rule["key"]:
+            continue
+        if any(key == p or (p.endswith(".") and key.startswith(p)) for p in patterns):
+            return rule if _shown_together(key, rule["key"]) else None
+    return None
+
+
+def _shown_together(key: str, switch: str) -> bool:
+    here, there = FIELDS.get(key), FIELDS.get(switch)
+    return bool(here and there and not here.get("hidden") and not there.get("hidden"))

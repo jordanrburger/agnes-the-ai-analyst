@@ -64,7 +64,7 @@ def test_known_field_billing_project_renders_in_ui(seeded_app, monkeypatch, tmp_
         token = seeded_app["admin_token"]
         c.cookies.set("access_token", token)
         try:
-            r = c.get("/admin/server-config", headers={"Accept": "text/html"})
+            r = c.get("/admin/server-config/classic", headers={"Accept": "text/html"})
         finally:
             c.cookies.clear()
         assert r.status_code == 200, r.text
@@ -161,7 +161,7 @@ def test_nested_field_renders_as_structured_form_not_json_blob(seeded_app, monke
         token = seeded_app["admin_token"]
         c.cookies.set("access_token", token)
         try:
-            r = c.get("/admin/server-config", headers={"Accept": "text/html"})
+            r = c.get("/admin/server-config/classic", headers={"Accept": "text/html"})
         finally:
             c.cookies.clear()
         assert r.status_code == 200, r.text

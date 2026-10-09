@@ -61,7 +61,7 @@ class TestChatComposerHasAName:
 
 class TestFeatureFlagsRegionIsReachableByKeyboard:
     def test_the_scrolling_flag_list_is_a_focusable_labelled_region(self, seeded_app):
-        _, attrs = _element(_page(seeded_app, "/admin/server-config"), "feature-flags-list")
+        _, attrs = _element(_page(seeded_app, "/admin/server-config/classic"), "feature-flags-list")
         assert "overflow-x" in (attrs.get("style") or "")
         assert attrs.get("tabindex") == "0"
         assert attrs.get("role") == "region"

@@ -11,7 +11,7 @@ def _page(seeded_app) -> str:
     client = seeded_app["client"]
     client.cookies.set("access_token", seeded_app["admin_token"])
     try:
-        response = client.get("/admin/server-config", headers={"Accept": "text/html"})
+        response = client.get("/admin/server-config/classic", headers={"Accept": "text/html"})
     finally:
         client.cookies.clear()
     assert response.status_code == 200, response.text
