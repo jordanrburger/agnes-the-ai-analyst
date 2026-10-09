@@ -64,11 +64,11 @@ export function fmtTime(value: string | null | undefined): string {
 
 export function approverLabel(block: ApprovalBlock): string {
   if (!block.approved_by) return ''
-  if (block.admin_override) return 'An admin, on the owner’s behalf'
-  if (block.owner && block.owner.user_id === block.approved_by) {
-    return block.owner.email ?? block.approved_by
-  }
-  return block.approved_by
+  const who =
+    block.approved_by_email ??
+    (block.owner?.user_id === block.approved_by ? block.owner.email : null) ??
+    block.approved_by
+  return block.admin_override ? `${who} (admin, on the owner’s behalf)` : who
 }
 
 export function asContractFields(

@@ -3979,6 +3979,17 @@
             ],
             "title": "Approved By"
           },
+          "approved_by_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Approved By Email"
+          },
           "contract": {
             "anyOf": [
               {

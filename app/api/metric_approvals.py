@@ -15,6 +15,7 @@ from src.rbac import get_accessible_tables, table_not_in_stack_message
 from src.repositories import metric_approvals_repo, metric_owners_repo, metric_repo, users_repo
 from src.semantic.metric_approval import (
     approval_block,
+    approver_emails,
     eligibility_findings,
     evaluate_approval,
     metric_table,
@@ -281,7 +282,8 @@ def approve_metric(
         client_kind=client_kind_from_user(user),
     )
     fresh = metric_repo().get(metric_id) or metric
-    return evaluate_approval(fresh, approvals.list_active(metric_id), owner)
+    active = approvals.list_active(metric_id)
+    return evaluate_approval(fresh, active, owner, approver_emails(active))
 
 
 @router.post("/api/metric-approvals/{metric_id:path}/revoke", response_model=ApprovalBlock)

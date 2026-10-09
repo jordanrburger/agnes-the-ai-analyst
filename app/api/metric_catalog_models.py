@@ -15,6 +15,7 @@ class ApprovalBlock(BaseModel):
     definition_hash: str | None = None
     owner: OwnerRef | None = None
     approved_by: str | None = None
+    approved_by_email: str | None = None
     approved_at: str | None = None
     admin_override: bool | None = None
     max_age_s: int | None = None

@@ -31014,6 +31014,8 @@ export interface components {
             approved_at?: string | null;
             /** Approved By */
             approved_by?: string | null;
+            /** Approved By Email */
+            approved_by_email?: string | null;
             /** Contract */
             contract?: {
                 [key: string]: unknown;
