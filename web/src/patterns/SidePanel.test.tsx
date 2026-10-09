@@ -5,7 +5,7 @@ import {
   RouterProvider,
   createRouter,
 } from '@tanstack/react-router'
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
 import { describe, expect, it, vi } from 'vitest'
@@ -50,6 +50,26 @@ describe('SidePanel', () => {
     expect(screen.getByText('id: 1')).toBeInTheDocument()
     expect(screen.getByText('Body content')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Delete' })).toBeInTheDocument()
+  })
+
+  it('leads the title with a mark and keeps the dialog name and a Close button', async () => {
+    const onOpenChange = vi.fn()
+    render(
+      <SidePanel
+        open
+        onOpenChange={onOpenChange}
+        title="Record alpha"
+        subtitle="id: 1"
+        lead={<span data-testid="lead" />}
+      >
+        <p>Body</p>
+      </SidePanel>,
+    )
+    const dialog = screen.getByRole('dialog', { name: 'Record alpha' })
+    expect(within(dialog).getByTestId('lead')).toBeInTheDocument()
+    expect(within(dialog).getByText('id: 1')).toBeInTheDocument()
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Close' }))
+    expect(onOpenChange).toHaveBeenCalledWith(false)
   })
 
   it('closes on Escape and returns focus to whatever opened it', async () => {

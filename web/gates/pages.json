@@ -183,6 +183,11 @@
       "masks": []
     },
     {
+      "path": "/admin/agents/requests",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
       "path": "/admin/semantic-layer",
       "maxDiffRatio": 0.001,
       "masks": []

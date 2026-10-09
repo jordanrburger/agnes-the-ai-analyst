@@ -87,6 +87,45 @@ def test_list_pending_for_resource(pg_engine):
     assert {p["requested_group_id"] for p in pending} == {"grp1", "grp2"}
 
 
+def test_list_pending_for_resources_batches_and_skips_decided(pg_engine):
+    repo = _repo(pg_engine)
+    _seed_group(pg_engine, "grp1", "A")
+    _seed_group(pg_engine, "grp2", "B")
+    repo.create(resource_type="agent", resource_id="agent1", requested_group_id="grp1", requested_by="owner1")
+    decided = repo.create(resource_type="agent", resource_id="agent1", requested_group_id="grp2", requested_by="owner1")
+    repo.create(resource_type="agent", resource_id="agent2", requested_group_id="grp1", requested_by="owner2")
+    repo.create(resource_type="agent", resource_id="agent3", requested_group_id="grp1", requested_by="owner3")
+    repo.decide(decided["id"], status="rejected", decided_by="admin")
+
+    rows = repo.list_pending_for_resources("agent", ["agent1", "agent2"])
+    assert sorted((r["resource_id"], r["requested_group_id"]) for r in rows) == [
+        ("agent1", "grp1"),
+        ("agent2", "grp1"),
+    ]
+    assert repo.list_pending_for_resources("agent", []) == []
+
+
+def test_withdraw_marks_pending_withdrawn_and_cannot_undo_a_decision(pg_engine):
+    repo = _repo(pg_engine)
+    _seed_group(pg_engine, "grp1", "A")
+    _seed_group(pg_engine, "grp2", "B")
+    req = repo.create(resource_type="agent", resource_id="agent1", requested_group_id="grp1", requested_by="owner1")
+
+    out = repo.withdraw(req["id"], withdrawn_by="owner1")
+    assert out is not None
+    assert out["status"] == "withdrawn"
+    assert out["decided_by"] == "owner1"
+    assert repo.list_pending_for_resource("agent", "agent1") == []
+    assert repo.withdraw(req["id"], withdrawn_by="owner1") is None
+
+    approved = repo.create(
+        resource_type="agent", resource_id="agent1", requested_group_id="grp2", requested_by="owner1"
+    )
+    repo.decide(approved["id"], status="approved", decided_by="admin")
+    assert repo.withdraw(approved["id"], withdrawn_by="owner1") is None
+    assert repo.get(approved["id"])["status"] == "approved"
+
+
 def test_decide_approve_transitions_and_is_terminal(pg_engine):
     repo = _repo(pg_engine)
     _seed_group(pg_engine)
@@ -146,3 +185,73 @@ def test_list_for_admin_filters_by_status_and_paginates(pg_engine):
 
     everything, total_all = repo.list_for_admin()
     assert total_all == 2
+
+
+def test_decide_with_note_filters_and_mark_declines_seen(pg_engine):
+    repo = _repo(pg_engine)
+    _seed_group(pg_engine, "grp1", "A")
+    _seed_group(pg_engine, "grp2", "B")
+    rejected = repo.create(
+        resource_type="agent", resource_id="agent1", requested_group_id="grp1", requested_by="owner1"
+    )
+    repo.create(resource_type="agent", resource_id="agent2", requested_group_id="grp2", requested_by="owner2")
+
+    out = repo.decide(rejected["id"], status="rejected", decided_by="admin", note="Not for this group")
+    assert out["note"] == "Not for this group"
+    assert out["owner_seen_at"] is None
+
+    rows, total = repo.list_for_admin(resource_type="agent", resource_id="agent1")
+    assert total == 1 and rows[0]["id"] == rejected["id"]
+
+    assert repo.mark_declines_seen("agent", "agent1", requested_by="someone-else") == 0
+    assert repo.mark_declines_seen("agent", "agent1", requested_by="owner1") == 1
+    assert repo.get(rejected["id"])["owner_seen_at"] is not None
+    assert repo.mark_declines_seen("agent", "agent1", requested_by="owner1") == 0
+
+
+def _seed_agent(pg_engine, agent_id, *, deleted=False):
+    import sqlalchemy as sa
+
+    with pg_engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO agents (id, owner_user_id, name, slug, deleted_at) "
+                "VALUES (:id, 'owner1', :id, :id, CASE WHEN :d THEN now() ELSE NULL END)"
+            ),
+            {"id": agent_id, "d": deleted},
+        )
+
+
+def test_count_pending_counts_only_live_agents_in_one_query(pg_engine):
+    repo = _repo(pg_engine)
+    _seed_group(pg_engine, "grp1", "A")
+    _seed_group(pg_engine, "grp2", "B")
+    _seed_agent(pg_engine, "live1")
+    _seed_agent(pg_engine, "gone1", deleted=True)
+    for agent_id, gid in (("live1", "grp1"), ("live1", "grp2"), ("gone1", "grp1")):
+        repo.create(resource_type="agent", resource_id=agent_id, requested_group_id=gid, requested_by="owner1")
+    decided = repo.create(resource_type="agent", resource_id="live1", requested_group_id="grp1", requested_by="owner1")
+    assert repo.count_pending_for_live_resources("agent") == 2
+    repo.decide(decided["id"], status="rejected", decided_by="admin")
+    assert repo.count_pending_for_live_resources("agent") == 1
+    assert repo.oldest_pending_at("agent") is not None
+
+
+def test_list_latest_per_group_returns_newest_request_and_scoped_dismissal(pg_engine):
+    repo = _repo(pg_engine)
+    _seed_group(pg_engine, "grp1", "A")
+    _seed_group(pg_engine, "grp2", "B")
+    first = repo.create(resource_type="agent", resource_id="a1", requested_group_id="grp1", requested_by="owner1")
+    repo.decide(first["id"], status="rejected", decided_by="admin", note="no")
+    other = repo.create(resource_type="agent", resource_id="a1", requested_group_id="grp2", requested_by="owner1")
+    repo.decide(other["id"], status="rejected", decided_by="admin")
+    latest = {r["requested_group_id"]: r for r in repo.list_latest_per_group("agent", ["a1"])}
+    assert latest["grp1"]["status"] == "rejected"
+
+    again = repo.create(resource_type="agent", resource_id="a1", requested_group_id="grp1", requested_by="owner1")
+    latest = {r["requested_group_id"]: r for r in repo.list_latest_per_group("agent", ["a1"])}
+    assert latest["grp1"]["id"] == again["id"] and latest["grp2"]["status"] == "rejected"
+
+    assert repo.mark_declines_seen("agent", "a1", requested_by="owner1", requested_group_id="grp2") == 1
+    assert repo.get(first["id"])["owner_seen_at"] is None
+    assert repo.list_latest_per_group("agent", []) == []

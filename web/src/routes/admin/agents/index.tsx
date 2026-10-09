@@ -1,8 +1,8 @@
 import { createFileRoute, useLocation } from '@tanstack/react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useMemo, useState } from 'react'
-import { sectionTabsFor } from '../../bootstrap'
-import { ToastStack, useToasts } from '../../components/Toaster'
+import { sectionTabsFor } from '../../../bootstrap'
+import { useAppToast } from '../../../components/Toaster'
 import {
   ConfirmAction,
   IndexPage,
@@ -11,10 +11,12 @@ import {
   SectionTabs,
   StateView,
   type FacetSelection,
-} from '../../patterns'
-import { adminAgentsApi } from '../../features/admin-agents/api'
+} from '../../../patterns'
+import { adminAgentsApi } from '../../../features/admin-agents/api'
+import { withRequestCount } from '../../../features/agent-sharing/api'
+import { AgentPanel } from '../../../features/admin-agents/AgentPanel'
 import {
-  AGENT_COLUMNS,
+  agentColumns,
   AGENT_FACETS,
   agentRowActions,
   agentRowClassName,
@@ -23,20 +25,42 @@ import {
   LEAVER_FACET_VALUE,
   leaverText,
   matchesAgent,
-} from '../../features/admin-agents/columns'
-import type { AdminAgentRow } from '../../features/admin-agents/types'
+  PENDING_UNREADABLE_TEXT,
+  WAITING_FACET_KEY,
+  WAITING_FACET_VALUE,
+} from '../../../features/admin-agents/columns'
+import type { AdminAgentRow } from '../../../features/admin-agents/types'
 
 const SUBTITLE =
   "Every agent people have built on this instance, whoever owns it. An agent runs on its owner's access, never on its own — so this is where to see what a person's agents reach, who can use them, and what to do when that person leaves."
 
 const QUERY_KEY = ['admin-agents'] as const
 const LEAVERS_ONLY: FacetSelection = { [LEAVER_FACET_KEY]: [LEAVER_FACET_VALUE] }
+const WAITING_ONLY: FacetSelection = { [WAITING_FACET_KEY]: [WAITING_FACET_VALUE] }
 
-function validateSearch(raw: Record<string, unknown>): { owner?: 'left' } {
-  return raw.owner === 'left' ? { owner: 'left' } : {}
+function validateSearch(raw: Record<string, unknown>): { owner?: 'left'; pending?: 1 } {
+  const search: { owner?: 'left'; pending?: 1 } = {}
+  if (raw.owner === 'left') search.owner = 'left'
+  if (raw.pending === 1 || raw.pending === '1' || raw.pending === true) search.pending = 1
+  return search
 }
 
-export const Route = createFileRoute('/admin/agents')({
+// One URL flag drives one facet: set it and the facet is applied, drop it and
+// the facet goes, every other choice stays.
+function withFlag(
+  current: FacetSelection,
+  key: string,
+  only: FacetSelection,
+  on: boolean,
+): FacetSelection {
+  const value = only[key] ?? []
+  const selected = value.every((v) => current[key]?.includes(v))
+  if (on === selected) return current
+  if (on) return { ...current, ...only }
+  return Object.fromEntries(Object.entries(current).filter(([k]) => k !== key))
+}
+
+export const Route = createFileRoute('/admin/agents/')({
   validateSearch,
   component: AdminAgentsRoute,
 })
@@ -70,12 +94,16 @@ function AdminAgentsRoute() {
   const { api, bootstrap } = Route.useRouteContext()
   const client = useMemo(() => adminAgentsApi(api), [api])
   const queryClient = useQueryClient()
-  const { toasts, toast } = useToasts()
-  const { owner } = Route.useSearch()
+  const toast = useAppToast()
+  const { owner, pending: pendingOnly } = Route.useSearch()
   const { hash } = useLocation()
   const targetId = hash.startsWith('agent-') ? hash.slice('agent-'.length) : ''
   const [term, setTerm] = useState('')
-  const [selection, setSelection] = useState<FacetSelection>(owner === 'left' ? LEAVERS_ONLY : {})
+  const [selection, setSelection] = useState<FacetSelection>({
+    ...(owner === 'left' ? LEAVERS_ONLY : {}),
+    ...(pendingOnly ? WAITING_ONLY : {}),
+  })
+  const [openId, setOpenId] = useState<string | null>(null)
   const [pending, setPending] = useState<Pending | null>(null)
   const [writing, setWriting] = useState<readonly string[]>([])
   const beginWrite = (id: string) => setWriting((current) => [...current, id])
@@ -85,19 +113,32 @@ function AdminAgentsRoute() {
   const invalidate = () => queryClient.invalidateQueries({ queryKey: QUERY_KEY })
 
   useEffect(() => {
-    setSelection((current) => {
-      const leaversOnly = owner === 'left'
-      const leaversSelected = current[LEAVER_FACET_KEY]?.includes(LEAVER_FACET_VALUE) ?? false
-      if (leaversOnly === leaversSelected) return current
-      if (leaversOnly) return { ...current, ...LEAVERS_ONLY }
-      return Object.fromEntries(Object.entries(current).filter(([key]) => key !== LEAVER_FACET_KEY))
-    })
+    setSelection((current) => withFlag(current, LEAVER_FACET_KEY, LEAVERS_ONLY, owner === 'left'))
   }, [owner])
+
+  useEffect(() => {
+    setSelection((current) => withFlag(current, WAITING_FACET_KEY, WAITING_ONLY, !!pendingOnly))
+  }, [pendingOnly])
+
+  const openRow = openId ? (q.data?.rows.find((r) => r.id === openId) ?? null) : null
+  const history = useQuery({
+    queryKey: [...QUERY_KEY, 'history', openId],
+    queryFn: () => client.history(openId ?? ''),
+    enabled: openRow !== null,
+  })
 
   useEffect(() => {
     if (!targetId || !q.data) return
     document.querySelector('.is-target')?.scrollIntoView?.({ block: 'center' })
   }, [targetId, q.data])
+
+  // The deep link (#agent-<id>) opens that agent's drawer, once, when the row exists.
+  const [deepLinked, setDeepLinked] = useState('')
+  useEffect(() => {
+    if (!targetId || deepLinked === targetId || !q.data) return
+    setDeepLinked(targetId)
+    if (q.data.rows.some((r) => r.id === targetId)) setOpenId(targetId)
+  }, [targetId, deepLinked, q.data])
 
   const settle = (row: AdminAgentRow) => {
     endWrite(row.id)
@@ -140,21 +181,36 @@ function AdminAgentsRoute() {
   return (
     <IndexPage
       header={{ eyebrow: 'Content', title: 'Agents', subtitle: SUBTITLE }}
-      tabs={<SectionTabs items={sectionTabsFor(bootstrap, '/admin/agents')} />}
+      tabs={
+        <SectionTabs
+          items={withRequestCount(
+            sectionTabsFor(bootstrap, '/admin/agents'),
+            q.data?.pending_total,
+          )}
+        />
+      }
       notice={
-        inventory &&
-        inventory.leaver_count > 0 && (
-          <Note
-            tone="warn"
-            id="adm-ag-leavers"
-            action={{
-              label: 'Show only these →',
-              href: '/admin/agents?owner=left',
-              variant: 'primary',
-            }}
-          >
-            {leaverText(inventory.leaver_count, inventory.leaver_tokens)}
-          </Note>
+        inventory && (
+          <>
+            {inventory.pending_total === null && (
+              <Note tone="warn" id="adm-ag-pending-unreadable">
+                {PENDING_UNREADABLE_TEXT}
+              </Note>
+            )}
+            {inventory.leaver_count > 0 && (
+              <Note
+                tone="warn"
+                id="adm-ag-leavers"
+                action={{
+                  label: 'Show only these →',
+                  href: '/admin/agents?owner=left',
+                  variant: 'primary',
+                }}
+              >
+                {leaverText(inventory.leaver_count, inventory.leaver_tokens)}
+              </Note>
+            )}
+          </>
         )
       }
       intro={
@@ -205,7 +261,9 @@ function AdminAgentsRoute() {
             <StateView state="nothing_found" message="No agents match these filters." />
           }
           body={{
-            columns: AGENT_COLUMNS,
+            columns: agentColumns({
+              onOpen: (row) => setOpenId(row.id),
+            }),
             rowKey: (r) => r.id,
             rowClassName: (r) => agentRowClassName(r, targetId),
             rowActions: (r) =>
@@ -233,7 +291,7 @@ function AdminAgentsRoute() {
         onCancel={() => setPending(null)}
         onConfirm={confirm}
       />
-      <ToastStack toasts={toasts} />
+      <AgentPanel row={openRow} history={history} onClose={() => setOpenId(null)} />
     </IndexPage>
   )
 }
