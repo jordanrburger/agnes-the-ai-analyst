@@ -573,3 +573,136 @@ def test_a_request_decided_while_the_owner_is_being_told_still_ends_handled(env,
     monkeypatch.setattr(notifications, "publish_notification", publish_then_decide)
     access_request_notify.notify_owner(row["id"])
     assert _owner_notice(row["id"])["resolved_at"] is not None
+
+
+def _artifact_service():
+    from src.artifacts.service import service
+
+    return service()
+
+
+def test_moving_the_artifact_to_the_bin_resolves_the_open_request_notice(env):
+    row, _ = svc.create_request(env["sid"], _user("req1"), "")
+    _artifact_service().trash(actor=_user("analyst1"), artifact_id=env["pid"])
+    notice = _owner_notice(row["id"])
+    assert notice["resolved_at"] is not None and notice["resolution"] == "Artifact moved to the bin"
+
+
+def test_restoring_the_artifact_rearms_a_request_that_is_still_pending(env):
+    row, _ = svc.create_request(env["sid"], _user("req1"), "")
+    service = _artifact_service()
+    service.trash(actor=_user("analyst1"), artifact_id=env["pid"])
+    service.restore(actor=_user("analyst1"), artifact_id=env["pid"])
+    assert _owner_notice(row["id"]) == {"read_at": None, "resolved_at": None, "resolution": None}
+
+
+def test_restoring_does_not_rearm_a_request_that_was_answered_meanwhile(env):
+    from src.repositories import artifact_access_requests_repo, artifacts_repo
+
+    row, _ = svc.create_request(env["sid"], _user("req1"), "")
+    service = _artifact_service()
+    service.trash(actor=_user("analyst1"), artifact_id=env["pid"])
+    with artifacts_repo().engine.begin() as conn:
+        artifact_access_requests_repo().transition(conn, row["id"], to="declined", decided_by="admin1")
+    service.restore(actor=_user("analyst1"), artifact_id=env["pid"])
+    assert _owner_notice(row["id"])["resolved_at"] is not None
+
+
+def test_restoring_does_not_rearm_a_notice_that_ended_for_another_reason(env):
+    row, _ = svc.create_request(env["sid"], _user("req1"), "")
+    _share_user(env, "req1@test.com", "read")
+    service = _artifact_service()
+    service.trash(actor=_user("analyst1"), artifact_id=env["pid"])
+    service.restore(actor=_user("analyst1"), artifact_id=env["pid"])
+    notice = _owner_notice(row["id"])
+    assert notice["resolved_at"] is not None and notice["resolution"] == "They already had access"
+
+
+def test_deleting_the_artifact_resolves_the_open_request_notice(env):
+    from src.repositories import artifacts_repo
+
+    row, _ = svc.create_request(env["sid"], _user("req1"), "")
+    with artifacts_repo().engine.begin() as conn:
+        conn.execute(sa.text("UPDATE artifacts SET status = 'trashed' WHERE id = :i"), {"i": env["pid"]})
+    _artifact_service().purge(actor=_user("analyst1"), artifact_id=env["pid"])
+    notice = _owner_notice(row["id"])
+    assert notice["resolved_at"] is not None and notice["resolution"] == "Artifact deleted"
+
+
+def test_sharing_the_artifact_with_the_requester_resolves_the_notice_without_a_decision(env):
+    row, _ = svc.create_request(env["sid"], _user("req1"), "")
+    _share_user(env, "req1@test.com", "read")
+    notice = _owner_notice(row["id"])
+    assert notice["resolved_at"] is not None and notice["resolution"] == "They already had access"
+
+
+def test_deactivating_the_requester_resolves_the_notice_as_no_longer_needed(env):
+    row, _ = svc.create_request(env["sid"], _user("req1"), "")
+    resp = env["c"].patch("/api/users/req1", json={"active": False}, headers={"Authorization": _bearer("admin1")})
+    assert resp.status_code == 200, resp.text
+    notice = _owner_notice(row["id"])
+    assert notice["resolved_at"] is not None and notice["resolution"] == "No longer needed"
+
+
+def test_deciding_a_request_records_who_decided_it(env):
+    from src.repositories import notifications_inbox_repo
+
+    row, _ = svc.create_request(env["sid"], _user("req1"), "")
+    svc.approve(row["id"], _user("admin1"))
+    with notifications_inbox_repo().engine.connect() as conn:
+        by = conn.execute(
+            sa.text("SELECT resolved_by FROM notifications WHERE event_key = :k"),
+            {"k": f"access_request:{row['id']}:created"},
+        ).scalar()
+    assert by == "admin1"
+
+
+def test_the_periodic_sweep_closes_the_notice_of_a_requester_who_got_access_through_a_group(env, monkeypatch):
+    from app.worker.kinds_artifact_expiry import run_expiry_reminders
+    from src.repositories import user_group_members_repo, user_groups_repo
+
+    row, _ = svc.create_request(env["sid"], _user("req1"), "")
+    group = user_groups_repo().create(name="readers")
+    user_group_members_repo().add_member("req1", group["id"], source="test")
+    user_group_members_repo().add_member("analyst1", group["id"], source="test")
+    monkeypatch.setattr("app.api.sharing._reconcile_access_request_notices", lambda artifact_id: None)
+    r = env["c"].put(f"/api/sharing/artifact/{env['pid']}", json={"group_ids": [group["id"]]}, headers=env["owner_h"])
+    assert r.status_code == 200, r.text
+    assert _owner_notice(row["id"])["resolved_at"] is None
+    result = run_expiry_reminders({})
+    assert result["access_notices_closed"] >= 1
+    notice = _owner_notice(row["id"])
+    assert notice["resolved_at"] is not None and notice["resolution"] == "They already had access"
+
+
+def test_the_periodic_sweep_closes_notices_of_inactive_requesters_and_answered_requests(env):
+    from src.repositories import artifact_access_requests_repo, artifacts_repo, users_repo
+
+    inactive, _ = svc.create_request(env["sid"], _user("req1"), "")
+    answered, _ = svc.create_request(env["sid"], _user("req2"), "")
+    users_repo().update(id="req1", active=False)
+    with artifacts_repo().engine.begin() as conn:
+        artifact_access_requests_repo().transition(conn, answered["id"], to="declined", decided_by="admin1")
+    assert svc.reconcile_open_notices() == 2
+    assert _owner_notice(inactive["id"])["resolution"] == "No longer needed"
+    assert _owner_notice(answered["id"])["resolution"].startswith("Declined by")
+    assert svc.reconcile_open_notices() == 0
+
+
+def test_the_periodic_sweep_leaves_a_live_request_open(env):
+    row, _ = svc.create_request(env["sid"], _user("req1"), "")
+    assert svc.reconcile_open_notices() == 0
+    assert _owner_notice(row["id"])["resolved_at"] is None
+
+
+def test_open_notice_listing_pages_past_earlier_live_requests(env):
+    from src.repositories import artifact_access_requests_repo
+
+    svc.create_request(env["sid"], _user("req1"), "")
+    svc.create_request(env["sid"], _user("req2"), "")
+    repo = artifact_access_requests_repo()
+    first = repo.with_open_notice(limit=1)
+    assert len(first) == 1
+    second = repo.with_open_notice(limit=1, after=(first[0]["created_at"], first[0]["id"]))
+    assert len(second) == 1 and second[0]["id"] != first[0]["id"]
+    assert repo.with_open_notice(limit=1, after=(second[0]["created_at"], second[0]["id"])) == []

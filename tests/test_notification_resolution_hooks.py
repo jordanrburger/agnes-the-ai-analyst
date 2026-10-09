@@ -7,10 +7,12 @@ import pytest
 def resolved(monkeypatch):
     calls: list[tuple] = []
 
-    def fake_target(kind, target_type, target_id=None, resolution=None, *, user_id=None, except_event_key=None):
+    def fake_target(
+        kind, target_type, target_id=None, resolution=None, *, user_id=None, except_event_key=None, by_user_id=None
+    ):
         calls.append(("target", kind, target_type, target_id, resolution, user_id))
 
-    def fake_key(event_key, resolution=None):
+    def fake_key(event_key, resolution=None, *, by_user_id=None):
         calls.append(("key", event_key, resolution))
 
     monkeypatch.setattr("app.notifications.resolve_target_notifications", fake_target)

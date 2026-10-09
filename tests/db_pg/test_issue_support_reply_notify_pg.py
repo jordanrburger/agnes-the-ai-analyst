@@ -67,7 +67,8 @@ def test_a_support_reply_lands_in_the_reporters_inbox(env):
 
     [item] = _inbox(env)
     report = env["report"]
-    assert item["title"] == "Support replied on EXT-1 “Tables render raw”"
+    assert item["title"] == "Tables render raw"
+    assert item["body"] == "Support replied · EXT-1"
     assert item["url"] == f"/me/issues?report={report['id']}"
     assert item["target_type"] == "issue_report"
     assert item["target_id"] == report["id"]
@@ -81,7 +82,8 @@ def test_waiting_for_the_reporter_says_so(env):
     assert _push(env, comments=[_comment("100")], status="awaiting_customer").status_code == 200
 
     [item] = _inbox(env)
-    assert item["title"] == "Support is waiting for your reply on EXT-1 “Tables render raw”"
+    assert item["title"] == "Tables render raw"
+    assert item["body"] == "Support is waiting for you · EXT-1"
 
 
 @PG_ONLY
@@ -154,17 +156,17 @@ def test_one_ticket_twice_in_a_batch_is_one_item_titled_by_the_stored_status(env
     assert _push_changes(env, [first, second]).status_code == 200
 
     [item] = _inbox(env)
-    assert item["title"].startswith("Support is waiting for your reply on ")
+    assert item["body"].startswith("Support is waiting for you")
 
 
 def _report(**over) -> dict:
     return {"id": "iss_1", "number": 7, "title": "Tables render raw", "external_key": "AGNES-8", **over}
 
 
-def test_a_long_title_is_cut_inside_its_quotes():
+def test_a_long_title_is_cut_to_the_title_limit():
     from app.notifications import INBOX_TITLE_MAX
     from app.services.issue_reply_notify import reply_payload
 
     title = reply_payload(_report(title="word " * 80), external_comment_id="100")["title"]
     assert len(title) <= INBOX_TITLE_MAX
-    assert title.endswith("\u2026”")
+    assert title.endswith("\u2026")

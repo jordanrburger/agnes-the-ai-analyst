@@ -93,5 +93,25 @@ def test_a_visible_page_refreshes_the_bell_every_minute_and_on_focus():
     assert result["timers"] == [60000]
     assert result["fetched"] == ["/api/notifications/unread-count", "/api/notifications/unread-count"]
     assert result["afterTick"] == "3"
-    assert result["label"] == "Notifications — 3 need you, 3 new"
+    assert result["label"] == "Inbox — 3 need you, 3 new"
     assert result["dot"] is True
+
+
+def test_the_badge_stops_at_99_plus_and_disappears_at_zero():
+    result = _run(
+        """
+        const p = page({ bell: true, count: 0 });
+        window.AgnesRailUnread.sync({ needs_you: 99, needs_you_new: 0, updates_unread: 0 }, p.doc);
+        const edge = badge(p);
+        window.AgnesRailUnread.sync({ needs_you: 100, needs_you_new: 0, updates_unread: 0 }, p.doc);
+        const many = badge(p);
+        window.AgnesRailUnread.sync({ needs_you: 0, needs_you_new: 0, updates_unread: 0 }, p.doc);
+        console.log(JSON.stringify({
+          edge, many, gone: badge(p),
+          label: p.nodes["nav-notifications"].getAttribute("aria-label"),
+          dot: p.nodes["rail-collapse-toggle"].classList.contains("has-unread"),
+          menu: p.nodes["rail-collapse-toggle"].getAttribute("aria-label"),
+        }));
+        """
+    )
+    assert result == {"edge": "99", "many": "99+", "gone": None, "label": "Inbox", "dot": False, "menu": "Menu"}

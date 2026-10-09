@@ -146,6 +146,19 @@ def test_oversized_target_fields_are_dropped_not_stored(wired):
     assert repo.rows[0]["target_type"] is None and repo.rows[0]["target_id"] is None
 
 
+def test_resolve_passes_who_handled_it_to_the_repo(monkeypatch):
+    resolved: list[tuple] = []
+
+    class _Resolving:
+        def resolve(self, event_key, resolution, by_user_id=None):
+            resolved.append((event_key, resolution, by_user_id))
+            return 1
+
+    monkeypatch.setattr("src.repositories.notifications_inbox_repo", lambda: _Resolving())
+    notif.resolve_notifications("access_request:r1:created", "Approved by Petr", by_user_id="u9")
+    assert resolved == [("access_request:r1:created", "Approved by Petr", "u9")]
+
+
 def test_reopen_updates_in_place_and_brings_back_only_handled_work(monkeypatch):
     calls: list[dict] = []
 
