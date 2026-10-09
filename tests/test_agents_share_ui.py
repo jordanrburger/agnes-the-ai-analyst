@@ -232,12 +232,144 @@ def test_first_render_waits_for_the_deferred_component_scripts():
     assert "window.addEventListener('load', go, { once: true })" in TEMPLATE
 
 
-def test_locked_groups_sit_with_the_groups_that_have_access():
-    assert "var ref = anchor ? anchor.nextSibling : els.groups.firstChild;" in DIALOG
-    assert "els.groups.insertBefore(lockedRow(lg), ref)" in DIALOG
+# ─── Share dialog: search to add, then "Who can use it" ──────────────────────
+
+_DIALOG_FNS = (
+    "toSet",
+    "isAgentType",
+    "groupName",
+    "isEveryoneId",
+    "buildRows",
+    "changes",
+    "plural",
+    "joinNames",
+    "desiredGroupIds",
+    "changeSummary",
+    "availableGroups",
+    "newModel",
+)
+
+_GROUPS = [
+    {"id": "everyone", "name": "Everyone (workspace)", "is_everyone": True},
+    {"id": "g_dp", "name": "Data Platform"},
+    {"id": "g_fin", "name": "Finance"},
+    {"id": "g_legal", "name": "Legal"},
+    {"id": "g_po", "name": "People Ops"},
+    {"id": "g_emea", "name": "EMEA RevOps"},
+]
 
 
-# ─── Dialog: agent-only behaviour, gated ─────────────────────────────────────
+def _dialog(setup: str, expr: str, opts: dict | None = None, state: dict | None = None) -> object:
+    script = "\n".join(
+        [
+            "function fmtDate() { return 'Oct 9'; }",
+            *[extract_function(DIALOG, name) for name in _DIALOG_FNS],
+            f"var m = newModel({json.dumps(opts or {'resourceType': 'agent', 'approvalRequired': True})},"
+            f" {json.dumps(_GROUPS)}, {json.dumps(state or {})});",
+            setup,
+            f"process.stdout.write(JSON.stringify({expr}));",
+        ]
+    )
+    return _node(script)
+
+
+_AGENT_STATE = {
+    "group_ids": ["g_dp", "g_mkt"],
+    "pending_group_ids": ["g_emea"],
+    "declined": [{"group_id": "g_po", "group_name": "People Ops", "decided_by_name": "Admin", "note": "Too broad."}],
+    "locked_groups": [{"group_id": "g_mkt", "name": "Marketing"}],
+}
+
+
+def test_rows_list_only_groups_with_a_state_newest_intent_first():
+    rows = _dialog("m.added.push('g_fin');", "buildRows(m).map(r => [r.name, r.status, r.actions.map(a => a.label)])",
+                   state=_AGENT_STATE)
+    assert rows == [
+        ["Finance", "Will ask", ["Remove"]],
+        ["EMEA RevOps", "Waiting for approval", ["Withdraw"]],
+        ["People Ops", "Declined", ["Ask again", "Dismiss"]],
+        ["Data Platform", "Can use", ["Remove"]],
+        ["Marketing", "Can use", []],
+    ]
+
+
+def test_locked_groups_say_why_and_are_never_in_the_put():
+    out = _dialog("", "[buildRows(m).find(r => r.kind === 'locked').meta, desiredGroupIds(m)]", state=_AGENT_STATE)
+    assert out[0] == "Added by an admin \u00b7 only an admin can remove it"
+    assert out[1] == ["g_dp", "g_emea"]
+
+
+def test_asking_again_keeps_the_reason_and_undo_restores_the_decline():
+    out = _dialog(
+        "m.added.push('g_po'); var asked = buildRows(m)[0];"
+        " m.added = []; var back = buildRows(m).find(r => r.id === 'g_po');",
+        "[asked.status, asked.quote, asked.actions[0].label, back.status]",
+        state=_AGENT_STATE,
+    )
+    assert out == ["Will ask again", "Too broad.", "Undo", "Declined"]
+
+
+def test_summary_and_button_say_what_save_will_do():
+    cases = _dialog(
+        "var out = [changeSummary(m)];"
+        " m.added.push('g_fin'); out.push(changeSummary(m));"
+        " m.added.push('g_legal'); m.removed['g_dp'] = true; m.removed['g_emea'] = true; out.push(changeSummary(m));",
+        "out.map(s => [s.text, s.saveLabel, s.dirty])",
+        state=_AGENT_STATE,
+    )
+    assert cases[0] == ["No changes yet.", "Save", False]
+    assert cases[1] == [
+        "Saving asks an admin about 1 group. You'll get a notification when an admin decides.",
+        "Send request",
+        True,
+    ]
+    assert cases[2][0].startswith("Saving asks an admin about 2 groups, removes 1 group and withdraws 1 request.")
+    assert cases[2][1] == "Send 2 requests"
+
+
+def test_withdrawing_and_removing_are_undoable_marks_not_deletions():
+    out = _dialog(
+        "m.removed['g_emea'] = true; m.removed['g_dp'] = true;",
+        "buildRows(m).filter(r => r.removing).map(r => [r.status, r.actions[0].label])",
+        state=_AGENT_STATE,
+    )
+    assert out == [["Will be withdrawn", "Undo"], ["Will lose access", "Undo"]]
+
+
+def test_library_items_give_access_without_approval_and_say_when_it_goes_private():
+    opts = {"resourceType": "collection"}
+    out = _dialog(
+        "var a = changeSummary(m); m.removed['g_fin'] = true; var b = changeSummary(m);"
+        " m.removed = {}; m.added.push('g_legal'); var c = changeSummary(m);",
+        "[buildRows(m).map(r => r.status), a.text, b.text, c.text, c.saveLabel]",
+        opts=opts,
+        state={"group_ids": ["g_fin"]},
+    )
+    assert out[0] == ["Will get access", "Can see"]
+    assert out[1] == "No changes yet."
+    assert out[2] == "Saving removes 1 group. Only you will see it."
+    assert out[3] == "Saving gives 1 group access."
+    assert out[4] == "Save"
+
+
+def test_artifact_levels_count_as_changes_and_ride_on_rows():
+    out = _dialog(
+        "var before = buildRows(m)[0].level; m.levels['g_fin'] = 'manage';",
+        "[before, buildRows(m)[0].level, changeSummary(m).text]",
+        opts={"resourceType": "artifact"},
+        state={"group_ids": ["g_fin"], "levels": {}},
+    )
+    assert out == ["read", "manage", "Saving changes access for 1 group."]
+
+
+def test_search_offers_unlisted_groups_everyone_first_and_filters():
+    out = _dialog(
+        "",
+        "[availableGroups(m, '').map(g => g.id), availableGroups(m, 'leg').map(g => g.id)]",
+        state=_AGENT_STATE,
+    )
+    assert out[0] == ["everyone", "g_fin", "g_legal"]
+    assert out[1] == ["g_legal"]
 
 
 def test_dialog_does_not_clear_declines_on_open():
@@ -248,11 +380,10 @@ def test_dialog_does_not_clear_declines_on_open():
 
 def test_dialog_agent_copy():
     for line in (
-        "You'll get a notification when an admin decides.",
-        "An admin reviews each new group. Approval also covers changes you make to this agent later.",
-        "Added by an admin \\u00b7 only an admin can remove it",
+        "Added by an admin · only an admin can remove it",
         "People in these groups can chat with this agent and read how it's set up. They can't change it.",
         "It answers with your data access, limited to what you attached.",
+        " Approval also covers changes you make to this agent later.",
         "This agent is still a draft. People you share it with will see it as a draft.",
         "You can share with groups you're in. Need another team? Ask an admin.",
         "Will be withdrawn",
@@ -267,9 +398,11 @@ def test_dialog_agent_copy():
         assert line in DIALOG, line
 
 
-def test_pending_hint_wins_over_everyone_hint():
-    row = DIALOG.split("var baseHint = ", 1)[1].split(";", 1)[0]
-    assert row.index("pending[g.id]") < row.index("is_everyone")
+def test_the_group_list_opens_on_intent_not_on_focus():
+    # The dialog focuses the search on open; a list dropping over the current
+    # state before the owner has read it hid what they came to see.
+    assert "els.search.addEventListener('focus'" not in DIALOG
+    assert "els.search.addEventListener('click', function () { renderOptions(true); });" in DIALOG
 
 
 def test_library_toasts_unchanged():

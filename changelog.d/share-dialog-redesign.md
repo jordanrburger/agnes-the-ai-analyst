@@ -1,0 +1,5 @@
+### Changed
+
+- **The Share dialog (agents and every Library item) is a search to add a group plus a list of who has it, instead of a checklist of every group.** "Who can use it" (or "Who can see it") lists only the groups that have the item, are waiting for approval, were declined, or are about to be added. Each row shows a status and its own actions: Remove, Withdraw (replacing "untick to withdraw"), Ask again and Dismiss for a decline, and Undo for any pending change. A decline's reason stays in view as a quote, including while you ask again. Admin-added groups show as locked. Artifacts keep their Reader / Commenter / Editor level on each row.
+- Nothing changes until Save, and the footer says what Save will do ("Saving asks an admin about 2 groups and removes 1 group."), including when the item will become private. The button says "Send 2 requests" when approvals are needed, and stays disabled when nothing changed.
+- The dialog sits near the top of the screen so it grows downward instead of jumping, and it scrolls inside its own frame with Save always in reach.
