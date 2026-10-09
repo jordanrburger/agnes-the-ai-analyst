@@ -1444,7 +1444,9 @@ class TestADanglingGrantIsVisibleInstanceWide:
                 }
             ],
         )
-        waiting = html[html.index("Waiting for approval") :]
+        # The block leads the group: everything after it is not part of it.
+        assert html.index("Waiting for approval") < html.index("data-add-grant")
+        waiting = html[html.index("Waiting for approval") : html.index("data-add-grant")]
         assert "Close checker" in waiting
         assert "Asked by dana@example.com" in waiting
         assert 'href="/admin/agents/requests#request-r1"' in waiting
