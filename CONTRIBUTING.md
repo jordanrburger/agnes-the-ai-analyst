@@ -54,9 +54,9 @@ issues), so the gate reads **CI green + Devin clean = the author queues**. An
 outside collaborator's PR needs a human approval; the daily release-cut PR is
 approved by `release-cut-approve.yml`, and by a human only while its token is
 missing — a human always queues it.
-Like a human's approval under this ruleset, Devin's persists across later
-pushes (Devin re-reviews only some of them) and falls to a later Devin review
-that lists issues. What follows from that, for an agent or a person:
+Devin's approval holds only for a head Devin has analysed: a push dismisses
+it, and it comes back once Devin's "Devin Review" status lands on the new
+head; a later Devin review that lists issues dismisses it too. What follows from that, for an agent or a person:
 
 - **Make the PR ready as soon as it is finished — that is what starts the
   review.** Devin reviews ready (non-draft) PRs and ignores drafts, so a
