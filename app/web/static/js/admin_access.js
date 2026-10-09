@@ -902,16 +902,17 @@
       ? ` · <span title="${esc(fmtDate(req.created_at))}">${esc(ago)}</span>` : ""}`;
   };
   async function loadPendingShares() {
-    let seen = new Map();
-    try {
-      for (let pass = 0; pass < 2; pass++) {
-        seen = new Map();
-        let skip = 0;
-        let pages = 0;
-        let total = 0;
+    let kept = [];
+    for (let pass = 0; pass < 2; pass++) {
+      const seen = new Map();
+      let skip = 0;
+      let pages = 0;
+      let total = 0;
+      let failed = false;
+      try {
         for (;;) {
           const r = await fetch(`${SHARE_REQUESTS_API}&skip=${skip}`, { credentials: "include" });
-          if (!r.ok) { seen.clear(); pass = 2; break; }
+          if (!r.ok) { failed = true; break; }
           const body = await r.json();
           const page = Array.isArray(body && body.data) ? body.data : [];
           total = (body && body.total) || 0;
@@ -920,10 +921,12 @@
           skip += page.length;
           if (!page.length || skip >= total) break;
         }
-        if (pages === 1 && seen.size >= total) break;
-      }
-    } catch (_) { seen.clear(); }
-    pendingShares = [...seen.values()];
+      } catch (_) { failed = true; }
+      if (failed) break;
+      kept = [...seen.values()];
+      if (pages === 1 && seen.size >= total) break;
+    }
+    pendingShares = kept;
   }
 
   /* Who wrote this grant. Two writers, two shapes: the admin API records an
@@ -1112,7 +1115,9 @@
               ${q && !nameHit(g) ? `<span class="ax-gs__why">${
                 memberHit(g)
                   ? `matched ${esc(peopleFor(g).slice(0, 2).map((u) => u.name || u.email).join(", "))}`
-                  : "matched something it holds"}</span>` : ""}
+                  : !holdsMatch(g) && waitingMatch(g)
+                    ? "matched a waiting share"
+                    : "matched something it holds"}</span>` : ""}
             </span>
           </span>
           ${isEditable(g) ? `

@@ -886,6 +886,22 @@ class TestAWaitingShareIsSaidButNotCounted:
         got = self._run_async("OUT = api.waitingForGroup('g-sales').map((r) => r.id).sort();", pages)
         assert got == ["r1", "r2", "r3", "r4"]
 
+    def test_a_failed_reread_keeps_the_complete_first_read(self):
+        pages = (
+            "(() => { const all = Array.from({ length: 5 }, (_, i) => ({ id: 'r' + i, resource_id: 'a1',"
+            " requested_group_id: 'g-sales' })); let calls = 0; return async (url) => { calls++;"
+            " if (calls > 3) return { ok: false, status: 503, json: async () => ({}) };"
+            " const skip = Number(new URL(url, 'http://x').searchParams.get('skip'));"
+            " return { ok: true, json: async () => ({ data: all.slice(skip, skip + 2), total: 5 }) }; }; })()"
+        )
+        got = self._run_async("OUT = api.waitingForGroup('g-sales').length;", pages)
+        assert got == 5
+
+    def test_a_group_found_only_by_a_waiting_share_says_so(self):
+        src = access_js()
+        assert '"matched a waiting share"' in src
+        assert "!holdsMatch(g) && waitingMatch(g)" in src
+
     def test_group_search_also_matches_a_waiting_share(self):
         src = access_js()
         start = src.index("const groups = (q ?")
