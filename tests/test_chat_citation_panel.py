@@ -434,8 +434,6 @@ def test_a_model_page_opened_from_the_panel_also_goes_back_to_the_conversation(s
     )
     assert page["chat_return"] == {"href": "/chat?session=chat_abc-1", "label": "Back to the conversation"}
 
-    # The tab links that must keep ``from_chat`` are drawn by the React page now;
-    # web/src/routes/semantic-layer/$slug/index.test.tsx pins that they do.
     plain = _spa_bootstrap(c.get("/semantic-layer/backtest", headers=_auth(token)).text)
     assert "chat_return" not in plain, "an ordinary visit keeps the page's own back link"
 

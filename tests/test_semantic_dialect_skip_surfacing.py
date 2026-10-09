@@ -90,7 +90,6 @@ class TestWarehouseOnlyMetricPill:
     def test_model_detail_page_shows_the_warehouse_only_count(self, seeded_app):
         _seed_model()
         c = seeded_app["client"]
-        # The React page draws the pill from this count (its vitest covers the wording).
         r = c.get(f"/api/semantic-models/{_SLUG}/overview", headers=_auth(seeded_app["admin_token"]))
         assert r.status_code == 200, r.text
         assert r.json()["warehouse_only_metric_count"] == 1
