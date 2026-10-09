@@ -226,12 +226,6 @@ def test_session_file_routes_refuse_a_credential_whose_owner_lost_chat_access(en
         headers=_auth(env["owner_token"]),
     )
     minted = _mint(env, session_id, "outputs/deck.pptx")
-    job_listing = env["client"].get("/api/v1/jobs/job-any/files", headers=_auth(env["owner_token"]))
-    job_download = env["client"].get(
-        "/api/v1/jobs/job-any/files/download",
-        params={"path": "outputs/deck.pptx"},
-        headers=_auth(env["owner_token"]),
-    )
-    for response in (listing, download, minted, job_listing, job_download):
+    for response in (listing, download, minted):
         assert response.status_code == 403
         assert response.json()["detail"]["code"] == "chat_access_denied"

@@ -2641,8 +2641,8 @@ async def list_agent_job_files(
     if isinstance(user, PRINCIPAL_TYPES):
         raise HTTPException(status_code=404, detail={"code": "job_not_found"})
 
-    _require_chat_access(user)
     job = _owned_job_or_404(job_id, request, user)
+    _require_chat_access(user)
     chat_id = _job_session_id(job)
     if chat_id is None:
         return SessionFilesResponse(files=[], truncated=False)
@@ -2686,8 +2686,8 @@ async def download_agent_job_file(
     if isinstance(user, PRINCIPAL_TYPES):
         raise HTTPException(status_code=404, detail={"code": "job_not_found"})
 
-    _require_chat_access(user)
     job = _owned_job_or_404(job_id, request, user)
+    _require_chat_access(user)
     rel = _validate_rel_path(path)
     chat_id = _job_session_id(job)
     if chat_id is None:
