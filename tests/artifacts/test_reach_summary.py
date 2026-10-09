@@ -108,6 +108,33 @@ def test_every_combination_names_who_and_whose_access(reach, data):
         assert s["checks"][0]["text"].startswith("OK")
 
 
+def test_external_access_deny_says_only_the_shared_people_can_open_a_stored_public_artifact():
+    s = _summary("public", "shared_ok", external_denied=True)
+    assert s["who"]["text"].startswith("Only you")
+    assert "public links are turned off on this instance" in s["who"]["text"]
+    assert "signed in" not in s["who"]["text"]
+    assert s["ok"] is True
+
+
+def test_external_access_deny_names_the_groups_a_stored_public_artifact_is_shared_with():
+    groups = REACH["groups"]["shared_with"]
+    s = _summary("public", "none", external_denied=True, shared_with=groups)
+    assert s["who"]["text"].startswith("Only people in: Finance, Leadership")
+    assert "turned off" in s["who"]["text"]
+
+
+def test_external_access_deny_ignores_the_instance_audience_of_a_stored_public_artifact():
+    s = _summary("public", "none", external_denied=True, instance_audience="everyone")
+    assert not s["who"]["text"].startswith("Everyone signed in")
+
+
+def test_external_access_deny_keeps_the_password_messages_the_gate_still_enforces():
+    s = _summary("public", "none", external_denied=True, has_password=True)
+    assert s["who"]["text"].endswith("(public links are turned off on this instance) — password required")
+    assert s["password_badge"] is not None
+    assert s["password_inert_note"] is None
+
+
 def test_a_plain_reader_is_not_shown_the_account_or_the_check():
     s = _summary("groups", "shared_exceeded", viewer_level="read", viewer_is_owner=False)
     assert s["data"]["text"] == "Same numbers for everyone, fetched with a technical account."

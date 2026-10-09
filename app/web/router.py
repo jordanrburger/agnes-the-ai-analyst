@@ -4520,6 +4520,7 @@ async def library_file_detail(
         # publish`) re-checks read access, this only decides whether the
         # button is worth drawing.
         artifacts_enabled=_artifacts_nav_enabled(),
+        artifact_public_links=_artifact_public_links_enabled(),
     )
     return templates.TemplateResponse(request, "library_file_detail.html", ctx)
 
@@ -11543,8 +11544,15 @@ async def chat_page(
     # exist in a test environment.
     ctx["web_journey_metrics"] = _web_journey_metrics_enabled()
     ctx["artifact_reader_origin"] = _chat_artifact_reader_origin()
+    ctx["artifact_public_links"] = _artifact_public_links_enabled()
     ctx["voice_presence"] = _voice_enabled()
     return templates.TemplateResponse(request, "chat.html", ctx)
+
+
+def _artifact_public_links_enabled() -> bool:
+    from app.instance_config import artifacts_config
+
+    return artifacts_config().get("external_access") != "deny"
 
 
 def _chat_artifact_reader_origin() -> str:
@@ -14413,6 +14421,7 @@ async def artifact_detail_page(artifact_id: str, request: Request, user: dict = 
             **_chrome_ctx(request, user),
             "list_href": _artifact_list_return(request.query_params.get("return")),
             "pub": decorated,
+            "external_access": cfg.get("external_access"),
             "decisions_card": decisions_card,
             "artifact_chat_switch": chat_switch,
             "chat_agent_options": chat_agent_options,
