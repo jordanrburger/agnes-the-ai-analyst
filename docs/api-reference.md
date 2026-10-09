@@ -1532,7 +1532,11 @@ person's identity, never the admin's own, and has no execution path: no token,
 session, upstream call or rate-limit allowance is used. Same sanitized body as
 the person's own view, plus `evaluated_user_id`. `404 agent_not_found` /
 `user_not_found`, `409 user_inactive` / `agent_not_runnable_by_user`. Audited as
-`admin.agent_tools_inspect` (agent, person, surface, engine, outcome). CLI:
+`admin.agent_tools_inspect` (agent, person, surface, engine, outcome). The
+answer covers both chat engines; on the Docker engine membership is the tool
+list the sandbox's stdio server really registers (`source_name.exposed_name`,
+so two connections may expose the same tool name), and every connected-service
+tool needs approval on an `api` run. CLI:
 `agnes admin mcp effective-tools <agent_id> --user <email|id>`; there is no MCP
 tool.
 
@@ -2717,7 +2721,16 @@ when none of the three exist. `next_run_at` (D.16) is the same best-effort
 "when will this connection's own crawl cadence next fire the sweep" hint
 `…/extraction/crawl-config`'s PATCH response and the fleet endpoint carry —
 `null` for an `off` connection or whenever the instance-wide sweep has no
-cadence configured at all.
+cadence configured at all. `indexed_documents` is the connection-wide count
+of `indexed` files across this connection's own scope collections (`0` with
+no scopes, `null` when unreadable) — the source card's **Indexed** tile
+follows it on every poll. Each of `running`/`last_completed`/`last_failed`
+carries `trigger`, the kind of run its job asked for, read off the job
+payload's option flags: `crawl` (an ordinary incremental crawl, manual or
+scheduled), `retry_failed`, `retry_empty`, `retry` (both), `force_reprocess`
+or `resync` — `null` when the job row is unknown, never a guessed `crawl`.
+The card's **Latest run** row labels the run with it, so a one-file retry's
+counters are not read as the connection's state.
 
 `GET …/extraction/runs` (`?limit=`, ≤100) lists runs newest-first with a
 `total` covering every recorded run; `GET …/extraction/runs/{run_id}` adds the
@@ -7014,8 +7027,12 @@ sees the proposals that touch a domain they curate. A curator rejects only a
 proposal whose domains are all domains they curate, and approves only when they
 also curate every domain an edit sets, every current domain of the item an
 `update` or `retire` changes, and every current domain of each item a
-`resolve_conflict` retires; a proposal or item with no domain is the admins'. A
-reject ignores edits. PATCH takes `{"decision": "approve" | "reject", "note"?,
+`resolve_conflict` retires; a proposal or item with no domain is the admins'.
+Each proposal carries `audience_hint`, the scope the improvement agent's
+signal suggested (`org-wide`, `team` or `engagement`; `null` when the proposal
+did not come from the agent): a `team` or `engagement` proposal arrives with
+audience `all` and is never auto-applied, so the reviewer sets the
+`group:<id>` audience when approving it. A reject ignores edits. PATCH takes `{"decision": "approve" | "reject", "note"?,
 "title"?, "statement"?, "entities"?, "audience"?, "domain_ids"?}` and returns
 `{proposal, item}`; an approval applies the proposal in one transaction, and a
 decided proposal answers `409 proposal_not_open`. An unknown body field is a

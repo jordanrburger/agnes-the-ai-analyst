@@ -175,7 +175,7 @@ prints the same list. Every tool is one of:
 - **available** — the agent can use it for you;
 - **limited** — it is offered but a call may be refused, for example because
   you have not connected your own account to that service, or because the tool
-  changes data and, on an unattended run, has not been approved in advance;
+  needs approval and, on an unattended run, has not been approved in advance;
 - **unavailable** — the agent does not get it, with the reason.
 
 Each tool that is not available carries a short reason and what to do about
@@ -183,8 +183,8 @@ it. Tools you cannot be told about (a service you have no access to) are only
 counted: "N more tools are unavailable; the agent's owner can say why". A
 message that says the tools could not be checked means the check itself did
 not run, which is not the same as having no tools. The check covers
-passthrough tools only, and on instances whose chat engine is not checked yet
-the page says "not checked" instead of a list.
+passthrough tools only. Where the check does not apply to the chat engine an
+instance runs, the page says "not checked" instead of a list.
 
 An Admin can look at the same list for a named person with
 `agnes admin mcp effective-tools <agent id> --user <email>`. It only reads: it
@@ -272,11 +272,14 @@ named. If the check itself fails, every one of those places says so; that is
 never the same as "everything is available".
 
 On an unattended run (the API, a schedule or a trigger) nobody can approve a
-tool that changes data, so such a tool shows as **limited** until the agent's
-owner has approved it in advance. On a chat, whether someone can approve it
-depends on who is connected when the tool is called, so no approval state is
-shown. Instances that run agents on the Docker engine do not get this check
-yet; they keep the earlier warning for people who do not own the agent.
+tool that needs approval, so such a tool shows as **limited** until the agent's
+owner has approved it in advance. Which tools need approval depends on the
+engine the instance runs agents on: on the default engine, a tool that changes
+data; on the Docker engine, every connected-service tool, including read-only
+ones. On a chat, whether someone can approve it depends on who is connected
+when the tool is called, so no approval state is shown. The Docker engine gets
+the same check as the default one, and the list matches the tools the agent
+really starts with.
 
 **Runs of a shared agent.** Everyone who may use a shared agent sees its
 list of runs, but what a run was asked and answered is shown only to the
