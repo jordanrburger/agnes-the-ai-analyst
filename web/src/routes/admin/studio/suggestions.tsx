@@ -125,21 +125,6 @@ function StudioSuggestionsRoute() {
     onError: (e: Error) => toast(`Failed: ${e.message}`, 'error'),
   })
 
-  // The legacy runner also resets the toolbar to "pending" once it finishes —
-  // that is where a newly-created suggestion lands.
-  const runMining = useMutation({
-    mutationFn: () => client.runMining(),
-    onSuccess: (result) => {
-      toast(
-        `Mining run: ${result.created.length} candidate(s), ${result.skipped_pii} skipped (PII)`,
-        'success',
-      )
-      setStatus('pending')
-      return invalidate()
-    },
-    onError: (e: Error) => toast(`Mining failed: ${e.message}`, 'error'),
-  })
-
   return (
     <IndexPage
       header={{
@@ -155,17 +140,6 @@ function StudioSuggestionsRoute() {
         />
       }
       cards={{ card: suggestionCard, storageKey: 'studio-suggestions' }}
-      primaryAction={{
-        label: 'Run memory mining',
-        // `PrimaryAction` has no disabled affordance (see IndexPage.tsx); the
-        // legacy button disables itself for the run's duration
-        // (`runBtn.disabled = true` in studio_suggestions.js) — guarded here
-        // instead, so a second click while one run is in flight is a no-op
-        // rather than a second concurrent mining run.
-        onClick: () => {
-          if (!runMining.isPending) runMining.mutate()
-        },
-      }}
       query={{
         data: suggestions.data,
         isPending: suggestions.isPending,

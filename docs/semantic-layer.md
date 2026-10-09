@@ -830,8 +830,7 @@ The same identity keeps those sessions out of the analyst-sessions store: the
 chat-export bridge behind `/admin/sessions` (`app/chat/session_export.py`,
 `sessions.include_chat`) refuses a session owned by a seeded system identity,
 so the drafter's own modelling turns never appear as somebody's analysis,
-never inflate the sessions KPIs or usage rollups, and never feed the
-corporate-memory verification detector. What an admin reviews is the filed
+never inflate the sessions KPIs or usage rollups. What an admin reviews is the filed
 suggestion, not the transcript that produced it — see
 [`docs/observability.md`](observability.md) → *Audit & activity trails*.
 

@@ -132,8 +132,6 @@ _CORPORATE_MEMORY = ChatProfile(
         "You help an admin distill reusable knowledge into a **corporate memory "
         "domain** granted to a user group.\n\n"
         "Rules:\n"
-        "- Only mine session transcripts whose author opted IN to memory mining; never "
-        "mine the not-marked-private long tail by default.\n"
         "- Every proposed knowledge item carries provenance (which session/author) and a "
         "PII/secret check before it can become a draft.\n"
         "- Check existing memory for duplicates and contradictions.\n"

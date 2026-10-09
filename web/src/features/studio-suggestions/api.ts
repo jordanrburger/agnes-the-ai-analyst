@@ -1,6 +1,6 @@
 import type { ApiClient } from '../../api/client'
 import { unwrap } from '../../api/errors'
-import type { AuthoringSuggestion, MiningRunResult, ResolveResult, SuggestionStatus } from './types'
+import type { AuthoringSuggestion, ResolveResult, SuggestionStatus } from './types'
 
 export function studioSuggestionsApi(api: ApiClient) {
   return {
@@ -24,6 +24,5 @@ export function studioSuggestionsApi(api: ApiClient) {
           body: {},
         }),
       ),
-    runMining: (): Promise<MiningRunResult> => unwrap(api.POST('/api/admin/memory-mining/run')),
   }
 }

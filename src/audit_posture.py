@@ -89,7 +89,6 @@ POSTURE: dict[str, str] = {
     "POST /api/admin/upgrade-freeze": "upgrade_freeze.set",
     "DELETE /api/admin/upgrade-freeze": "upgrade_freeze.lift",
     "POST /api/admin/run-blocked-purge": "run_blocked_purge",
-    "POST /api/admin/run-corporate-memory": "run_corporate_memory",
     "POST /api/admin/run-jira-consistency-check": "run_jira_consistency_check",
     "POST /api/admin/run-jira-sla-poll": "run_jira_sla_poll",
     "POST /api/admin/run-knowledge-digests": "run_knowledge_digests",
@@ -685,13 +684,6 @@ POSTURE: dict[str, str] = {
     "POST /api/memory/admin/bulk-update": "corporate_memory.dynamic",
     "POST /api/memory/admin/contradictions": "corporate_memory.contradiction_create",
     "POST /api/memory/admin/contradictions/{contradiction_id}/resolve": "corporate_memory.dynamic",
-    # A dry-run diagnostic that writes nothing to knowledge_items by design
-    # (issue #1971 Part 4) — the canonical "noise" exemption example in this
-    # module's own docstring above. It DOES try to record an observability
-    # row (memory_detection_runs, dry_run=True), but that write goes through
-    # src.memory_detection_logging.record_detection_run, which is best-effort
-    # and never the reason this call succeeds or fails.
-    "POST /api/memory/admin/detection-dry-run": "exempt:noise",
     "POST /api/memory/admin/duplicate-candidates/resolve": "corporate_memory.dynamic",
     "POST /api/memory/admin/edit": "corporate_memory.dynamic",
     "POST /api/memory/admin/mandate": "memory_item.set_required",
@@ -714,9 +706,6 @@ POSTURE: dict[str, str] = {
     "POST /api/admin/memory-domains/{domain_id}/items": "memory_domain.add_item",
     "POST /api/admin/memory-domains/{domain_id}/restore": "memory_domain.restore",
     "PUT /api/admin/memory-domains/{domain_id}": "memory_domain.update",
-    # -- app.api.memory_mining -------------------------------------------------
-    "POST /api/admin/memory-mining/run": "memory_mining.run",
-    "POST /api/studio/memory-mining/consent": "memory_mining.consent_set",
     # -- app.api.metadata ------------------------------------------------------
     "POST /api/admin/metadata/{table_id}": "table_metadata.save",
     "POST /api/admin/metadata/{table_id}/push": "table_metadata.push",
@@ -1790,8 +1779,6 @@ READ_POSTURE: dict[str, str] = {
     # -- app.api.memory_domains --
     "GET /api/admin/memory-domains": "exempt:ui_support",
     "GET /api/admin/memory-domains/{domain_id}": "exempt:ui_support",
-    # -- app.api.memory_mining --
-    "GET /api/studio/memory-mining/consent": "exempt:self",
     # -- app.api.metadata --
     "GET /api/admin/metadata/{table_id}": "exempt:ui_support",
     # -- app.api.metrics --
@@ -2128,7 +2115,6 @@ READ_POSTURE: dict[str, str] = {
     "GET /me/issues": "exempt:ui_support",
     "GET /me/artifact-watches": "exempt:ui_support",
     "GET /me/mcp": "exempt:ui_support",
-    "GET /me/memory-mining": "exempt:ui_support",
     "GET /me/memories": "exempt:ui_support",
     "GET /inbox": "exempt:ui_support",
     "GET /notifications": "exempt:ui_support",
@@ -2516,7 +2502,6 @@ JOB_POSTURE: dict[str, str] = {
     "data-refresh": "job.run",
     "marketplaces-sync": "job.run",
     "session-collector": "job.run",
-    "corporate-memory": "job.run",
     "corporate-memory-improve": "job.run",
     "jira-refresh": "job.run",
     "jira-org-refresh": "job.run",
@@ -2549,12 +2534,6 @@ JOB_POSTURE: dict[str, str] = {
     "session-facets": "job.run",
     "chat-upload-pdf-convert": "chat_upload.pdf_conversion",
     "client-session-projection": "job.run",
-    # next-action-mining (spec 2026-09-16 §3) proposes pending knowledge
-    # items through the repository factory and writes no `log_safe` row of
-    # its own -- the generic `job.run` row `dispatch_job` writes is the only
-    # one, so there is nothing more specific to name (same reasoning as
-    # `corporate-memory` and `session-facets` above).
-    "next-action-mining": "job.run",
     # Conversation-topic clustering (design 2026-09-16, Task 8), both halves
     # -- same posture as session-facets directly above: neither
     # `run_assign` nor `run_fit` (app/worker/kinds_session_topics.py) writes
