@@ -130,6 +130,20 @@ finished, so the message can stay up until you send something new or the answer
 appears. When the answer lands, the page loads it by itself, and the check
 pauses while the tab is in the background.
 
+### If the server restarts while an answer is being written
+
+When your administrator has turned on durable answers, an answer that is being
+written when {{ brand }} restarts, or when the server running it is lost, ends
+as interrupted. You keep the part that had been written, and the conversation
+shows it marked as interrupted. Your question is not sent again by itself, so
+ask it again if you still need the answer. Work the answer had already done in
+files is kept; what was only in the assistant's memory, or a step still in
+progress, is lost. For a short moment after the restart the page says
+"Finishing the interrupted answer…" while {{ brand }} makes sure the old
+answer has really stopped, and then lets you continue. Only one server runs a
+conversation at a time, so a page that reaches the wrong server waits and
+retries for up to two minutes before it asks you to reload.
+
 ### If you send messages very quickly
 
 Sending several messages within a few seconds trips a short burst limit.

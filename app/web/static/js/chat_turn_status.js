@@ -3,7 +3,28 @@ export const TURN_COPY = Object.freeze({
   uncertain: "Cannot confirm whether this answer is still running",
 });
 
+export const TURN_OUTCOME_COPY = Object.freeze({
+  interrupted: "This answer was interrupted — ask again if you still need it",
+  not_answered: "Not answered — send again",
+});
+
+export const QUIESCE_COPY = Object.freeze({
+  chat_turn_quiescing: "Finishing the interrupted answer\u2026",
+  chat_owned_elsewhere: "Reconnecting to the server that runs this conversation\u2026",
+});
+
+export const QUIESCE_DEADLINE_MS = 120000;
+const QUIESCE_FIRST_DELAY_MS = 2000;
+const QUIESCE_MAX_DELAY_MS = 10000;
+const MAX_TRACKED_TURNS = 20;
+
+export function quiesceRetryDelay(startedAt, now, attempt) {
+  if (now - startedAt >= QUIESCE_DEADLINE_MS) return null;
+  return Math.min(QUIESCE_MAX_DELAY_MS, QUIESCE_FIRST_DELAY_MS * 2 ** attempt);
+}
+
 const BUSY_STATES = new Set(["running", "possibly_running", "uncertain"]);
+const PENDING_TURN_STATES = new Set(["queued", "running", "stale", "quiescing"]);
 const REFUSED_STATUSES = new Set([401, 403, 404]);
 
 export function assistantIdFromFingerprint(fingerprint) {
@@ -36,6 +57,7 @@ export function createTurnStatusWatcher(deps) {
     reconcile,
     onState,
     onRefused,
+    onTurnOutcome = () => {},
     fastMs = 3000,
     slowMs = 15000,
     slowAfterMs = 120000,
@@ -81,7 +103,7 @@ export function createTurnStatusWatcher(deps) {
   function continueOrRetire(s) {
     if (!alive(s)) return;
     if (s.inFlight || s.reconciling) return;
-    if (BUSY_STATES.has(s.state) || s.reconcilePending || s.errored) schedule(s);
+    if (BUSY_STATES.has(s.state) || s.tracked.size > 0 || s.reconcilePending || s.errored) schedule(s);
     else retire(s);
   }
 
@@ -106,8 +128,21 @@ export function createTurnStatusWatcher(deps) {
       );
   }
 
+  function absorbTurns(s, turns) {
+    if (!Array.isArray(turns)) return;
+    for (const turn of turns) {
+      if (!turn || typeof turn.turn_id !== "string") continue;
+      if (PENDING_TURN_STATES.has(turn.state)) {
+        if (s.tracked.size < MAX_TRACKED_TURNS) s.tracked.add(turn.turn_id);
+      } else if (s.tracked.delete(turn.turn_id)) {
+        onTurnOutcome(turn, s.chatId);
+      }
+    }
+  }
+
   function handle(s, status) {
     s.state = status.state;
+    absorbTurns(s, status.turns);
     onState(status.state, s.chatId);
     const answerId = status.last_assistant_message_id;
     if (answerId !== undefined && answerId !== s.reconciledFor && answerId !== renderedAssistantId(s.chatId)) {
@@ -125,7 +160,7 @@ export function createTurnStatusWatcher(deps) {
     if (s.inFlight) return;
     s.inFlight = true;
     Promise.resolve()
-      .then(() => fetchStatus(s.chatId))
+      .then(() => fetchStatus(s.chatId, [...s.tracked]))
       .then(
         (status) => {
           s.inFlight = false;
@@ -161,6 +196,7 @@ export function createTurnStatusWatcher(deps) {
       inFlight: false,
       paused: false,
       errored: false,
+      tracked: new Set(),
       reconciling: false,
       reconcilePending: false,
       reconciledFor: undefined,

@@ -10,7 +10,14 @@ import {
 import { initChatDashboard, showSuggestionFailure, updateDashboardSuggestions } from "./chat_dashboard.js";
 import { applyInlineIcons, iconEl } from "./chat_icons.js";
 import { loadFoldCommentPrefill } from "./chat_fold_comment.js";
-import { TURN_COPY, assistantIdFromFingerprint, createTurnStatusWatcher } from "./chat_turn_status.js";
+import {
+  QUIESCE_COPY,
+  TURN_COPY,
+  TURN_OUTCOME_COPY,
+  assistantIdFromFingerprint,
+  createTurnStatusWatcher,
+  quiesceRetryDelay,
+} from "./chat_turn_status.js";
 import {
   chatErrorCopy,
   chatErrorTone,
@@ -1183,6 +1190,64 @@ function _scheduleWsReconnect(chatId) {
       }
       // One more attempt if the budget allows; the line above if it does not.
       _scheduleWsReconnect(chatId);
+    }
+  }, delay);
+}
+
+let _quiesceChatId = null;
+let _quiesceStartedAt = 0;
+let _quiesceAttempt = 0;
+
+function _resetQuiesceRetry() {
+  _quiesceChatId = null;
+  _quiesceStartedAt = 0;
+  _quiesceAttempt = 0;
+}
+
+function _giveUpOnQuiesce(chatId) {
+  _resetQuiesceRetry();
+  _stopTurnWatcher();
+  setTurnInFlight(false);
+  onboardingNoteTurnEnded();
+  _restoreUndeliveredSubmits(chatId);
+  setStatus(WS_RECONNECT_FAILED_COPY, "error");
+}
+
+function _scheduleQuiesceRetry(chatId, reason) {
+  const now = Date.now();
+  if (_quiesceChatId !== chatId) {
+    _quiesceChatId = chatId;
+    _quiesceStartedAt = now;
+    _quiesceAttempt = 0;
+  }
+  const delay = quiesceRetryDelay(_quiesceStartedAt, now, _quiesceAttempt);
+  if (delay === null) {
+    _giveUpOnQuiesce(chatId);
+    return;
+  }
+  _quiesceAttempt++;
+  setStatus(QUIESCE_COPY[reason], "info");
+  const gen = _wsReconnectGen;
+  if (_wsReconnectTimer !== null) clearTimeout(_wsReconnectTimer);
+  _wsReconnectTimer = setTimeout(async () => {
+    _wsReconnectTimer = null;
+    if (gen !== _wsReconnectGen || currentChatId !== chatId) return;
+    if (ws && ws.readyState === 1) return;
+    try {
+      const t = await api(`/api/chat/sessions/${chatId}/ticket`, { method: "POST" });
+      if (gen !== _wsReconnectGen || currentChatId !== chatId) return;
+      await openSession(chatId, t.ws_url, {
+        reconnecting: true,
+        turnInFlight: !!(t && t.turn_in_flight),
+        turnStatus: t && t.turn_status ? t.turn_status : null,
+      });
+    } catch (err) {
+      if (gen !== _wsReconnectGen) return;
+      if (err && WS_MINT_FATAL_STATUS.has(err.status)) {
+        _giveUpOnQuiesce(chatId);
+        return;
+      }
+      _scheduleQuiesceRetry(chatId, reason);
     }
   }, delay);
 }
@@ -7045,7 +7110,10 @@ function _applyWatchedTurnState(state, chatId) {
 }
 
 const _turnWatcher = createTurnStatusWatcher({
-  fetchStatus: (chatId) => api(`/api/chat/sessions/${chatId}/status`),
+  fetchStatus: (chatId, tracked = []) => {
+    const query = tracked.length ? `?turn_ids=${encodeURIComponent(tracked.slice(0, 20).join(","))}` : "";
+    return api(`/api/chat/sessions/${chatId}/status${query}`);
+  },
   now: () => Date.now(),
   setTimer: (fn, ms) => setTimeout(fn, ms),
   clearTimer: (id) => clearTimeout(id),
@@ -7057,6 +7125,10 @@ const _turnWatcher = createTurnStatusWatcher({
   renderedAssistantId: (chatId) => (_renderedHistory.chatId === chatId ? assistantIdFromFingerprint(_renderedHistory.fingerprint) : undefined),
   reconcile: (chatId) => reconcileHistory(chatId),
   onState: _applyWatchedTurnState,
+  onTurnOutcome: (turn, chatId) => {
+    const copy = TURN_OUTCOME_COPY[turn.state];
+    if (copy && chatId === currentChatId) setStatus(copy, "info");
+  },
   onRefused: (err) => { handleExpiredSession(err); },
 });
 
@@ -7411,6 +7483,10 @@ async function openSession(chatId, wsUrlOverride, { restoring = false, reconnect
       _restoreUndeliveredSubmits(currentChatId);
       return;
     }
+    if (ev.code === 1013 && QUIESCE_COPY[ev.reason]) {
+      _scheduleQuiesceRetry(chatId, ev.reason);
+      return;
+    }
     // Everything below is connection state, which the reader is not asked to
     // care about: clear the line rather than leave stale text behind.
     setStatus("");
@@ -7462,6 +7538,7 @@ function handleFrame(frame) {
     case "ready":
     case "runner_ready":
       _stopTurnWatcher();
+      _resetQuiesceRetry();
       // Connected is the NORMAL state, and so is having reconnected — the
       // permanent "Connected." pill, the "Disconnected" one and the transient
       // "Resuming session…" line all told the reader about infrastructure

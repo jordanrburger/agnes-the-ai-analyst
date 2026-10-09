@@ -14848,6 +14848,8 @@ export interface paths {
          * @description Best-effort "is an answer still running" for one conversation, polled
          *     by a page that has no live socket (a reload mid-answer). Read-only; the
          *     owner or a live co-drive participant only, anyone else a uniform 404.
+         *     `turn_ids` (comma separated, at most 20) asks for those tracked turns
+         *     whatever their state, so a page learns how a turn it showed ended.
          */
         get: operations["get_turn_status_api_chat_sessions__chat_id__status_get"];
         put?: never;
@@ -45924,13 +45926,36 @@ export interface components {
             verifier: string;
         };
         /**
+         * TurnRecordResponse
+         * @description One tracked turn of a conversation when durable chat turns are on.
+         *     `state` is `queued`, `running`, `stale` (its owner stopped renewing),
+         *     `quiescing` (its sandbox is being stopped before input is accepted) or the
+         *     turn's outcome (`completed`, `failed`, `interrupted`, `not_answered`);
+         *     `exec_state` and `evidence` are the execution lifecycle and completion
+         *     proof that the outcome is separate from.
+         */
+        TurnRecordResponse: {
+            /** Evidence */
+            evidence: string;
+            /** Exec State */
+            exec_state: string;
+            /** Seq */
+            seq: number;
+            /** State */
+            state: string;
+            /** Turn Id */
+            turn_id: string;
+        };
+        /**
          * TurnStatusResponse
          * @description Best-effort answer to "is an answer still being written for this
          *     conversation": `running` (the owning gateway or a fresh busy snapshot says
          *     so), `possibly_running` (an unanswered question inside the staleness
          *     window), `uncertain` (the evidence expired without a completion proof) or
          *     `idle`. `last_assistant_message_id` is the newest persisted answer, for
-         *     reconciling a rendered transcript.
+         *     reconciling a rendered transcript. `turns` lists every pending turn plus
+         *     the ones asked for with `turn_ids`, whatever their state, and is empty
+         *     unless durable chat turns are on.
          */
         TurnStatusResponse: {
             /** Last Assistant Message Id */
@@ -45940,6 +45965,8 @@ export interface components {
              * @enum {string}
              */
             state: "running" | "possibly_running" | "uncertain" | "idle";
+            /** Turns */
+            turns?: components["schemas"]["TurnRecordResponse"][];
         };
         /** UiPreviewFeedbackRow */
         UiPreviewFeedbackRow: {
@@ -76003,7 +76030,9 @@ export interface operations {
     };
     get_turn_status_api_chat_sessions__chat_id__status_get: {
         parameters: {
-            query?: never;
+            query?: {
+                turn_ids?: string | null;
+            };
             header?: {
                 authorization?: string | null;
             };

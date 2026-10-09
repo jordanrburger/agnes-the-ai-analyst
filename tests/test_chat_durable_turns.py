@@ -1,0 +1,683 @@
+from __future__ import annotations
+
+import asyncio
+import json
+from pathlib import Path
+from typing import Any, ClassVar
+
+import pytest
+
+from app.chat import durable_turns
+from app.chat.config import ChatConfig
+from app.chat.durable_turns import ChatOwnedElsewhere, ChatTurnQuiescing, derive_turn_states
+from app.chat.manager import ChatManager, UserMessagePersistedButUndelivered
+from app.chat.persistence import ChatRepository
+from app.chat.types import SessionState, Surface
+from app.chat.workdir import WorkdirManager
+from app.coordination.factory import reset_coordination_for_tests
+from tests._fake_chat_turns import FakeTurnsRepo
+from tests._system_db import migrated_system_db
+from tests.chat_fakes import FakeHandle, FakeProvider, FakeWS, _wait_until
+
+
+@pytest.fixture(autouse=True)
+def _reset_coordination():
+    reset_coordination_for_tests()
+    yield
+    reset_coordination_for_tests()
+
+
+class VerifyingProvider(FakeProvider):
+    done_provenance = True
+    done_completion_default: str | None = "executor_end"
+    verifies_termination = True
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.verify_results: list[bool | None] = []
+        self.verified: list[str] = []
+
+    async def verify_terminated(self, *, sandbox_id: str) -> bool | None:
+        self.verified.append(sandbox_id)
+        return self.verify_results.pop(0) if self.verify_results else True
+
+
+class EngineLikeProvider(VerifyingProvider):
+    done_completion_default = None
+    verifies_termination = False
+    isolates_turns_on_new_handle = True
+
+    async def verify_terminated(self, *, sandbox_id: str) -> bool | None:
+        self.verified.append(sandbox_id)
+        return None
+
+
+class NonIsolatingEngineProvider(EngineLikeProvider):
+    isolates_turns_on_new_handle = False
+
+
+class BrokenStdinHandle(FakeHandle):
+    @property
+    def stdin(self):
+        raise RuntimeError("stdin is gone")
+
+
+class FailingWriteHandle(FakeHandle):
+    @property
+    def stdin(self):
+        class Stdin:
+            def write(self, data: bytes) -> None:
+                raise OSError("broken pipe")
+
+            async def drain(self) -> None:
+                return None
+
+        return Stdin()
+
+
+def _manager(tmp_path: Path, provider: Any, repo: ChatRepository | None = None) -> ChatManager:
+    repo = repo or ChatRepository(migrated_system_db())
+    bundled = tmp_path / "bundled"
+    bundled.mkdir(parents=True, exist_ok=True)
+    (bundled / "CLAUDE.md").write_text("d")
+    workdir_mgr = WorkdirManager(
+        data_dir=tmp_path / "data",
+        repo=repo,
+        bundled_template_dir=bundled,
+        server_url="https://example",
+        agnes_version="0.55.0",
+        get_marketplace_sha=lambda: "sha-1",
+        get_template_status=lambda: None,
+    )
+    return ChatManager(
+        provider=provider,
+        workdir_mgr=workdir_mgr,
+        repo=repo,
+        config=ChatConfig(enabled=True, concurrency_per_user=5, provider="docker"),
+    )
+
+
+@pytest.fixture
+def server(monkeypatch):
+    who = {"id": "gw-a"}
+    monkeypatch.setattr(durable_turns, "_gateway", lambda: who["id"])
+    return who
+
+
+@pytest.fixture
+def durable(monkeypatch, server):
+    holder: dict[str, FakeTurnsRepo] = {}
+
+    def install(repo: ChatRepository) -> FakeTurnsRepo:
+        fake = FakeTurnsRepo(repo)
+        holder["repo"] = fake
+        return fake
+
+    monkeypatch.setattr(durable_turns, "enabled", lambda: True)
+    monkeypatch.setattr(durable_turns, "chat_turns_repo", lambda: holder["repo"])
+    return install
+
+
+async def _open(mgr: ChatManager):
+    session = await mgr.create_session(user_email="u@x", surface=Surface.WEB)
+    ws = FakeWS()
+    await mgr.attach(session.id, ws)
+    await _wait_until(lambda: any(e.sink is ws for e in mgr._live[session.id].sinks))
+    return session, ws, mgr._live[session.id]
+
+
+def _user_msgs(handle):
+    frames = [json.loads(b) for b in handle._stdin_buf if b.strip().startswith(b"{")]
+    return [f for f in frames if f.get("type") == "user_msg"]
+
+
+async def _stop(mgr: ChatManager, provider: FakeProvider):
+    for chat_id in list(mgr._live):
+        await mgr.kill(chat_id, reason="test_done")
+    for handle in provider.spawned:
+        handle.emit_eof()
+
+
+def _crash(live) -> None:
+    for task in [*live.tasks, live.inbound_task]:
+        if task is not None:
+            task.cancel()
+
+
+def test_the_switch_off_leaves_the_durable_tables_alone(tmp_path, monkeypatch):
+    provider = VerifyingProvider()
+    mgr = _manager(tmp_path, provider)
+    fake = FakeTurnsRepo(mgr._repo)
+    monkeypatch.setattr(durable_turns, "enabled", lambda: False)
+    monkeypatch.setattr(durable_turns, "chat_turns_repo", lambda: fake)
+
+    async def run():
+        session, _ws, live = await _open(mgr)
+        await mgr.send_user_message(session.id, "q1", sender_email="u@x", turn_id="t1")
+        live.handle.emit({"type": "assistant_message", "content": "a"})
+        live.handle.emit({"type": "done"})
+        await _wait_until(lambda: not live.turns_undone)
+        generation = live.owner_generation
+        await _stop(mgr, provider)
+        return generation, session.id
+
+    generation, chat_id = asyncio.run(run())
+    assert generation is None
+    assert fake.calls == []
+    assert [m.content for m in mgr._repo.list_messages(chat_id)][-1] == "a"
+
+
+def test_dispatch_reserves_the_seq_in_stdin_order_and_marks_the_turn_delivered(tmp_path, durable):
+    provider = VerifyingProvider()
+    mgr = _manager(tmp_path, provider)
+    fake = durable(mgr._repo)
+
+    async def run():
+        session, _ws, live = await _open(mgr)
+        await mgr.send_user_message(session.id, "q1", sender_email="u@x", turn_id="t1")
+        await mgr.send_user_message(session.id, "q2", sender_email="u@x", turn_id="t2")
+        rows = [
+            (t["turn_id"], t["seq"], t["exec_state"], t["sandbox_id"], t["generation"])
+            for t in fake.rows_for(session.id)
+        ]
+        order = [m["turn_id"] for m in _user_msgs(live.handle)]
+        generation = live.owner_generation
+        await _stop(mgr, provider)
+        return rows, order, generation
+
+    rows, order, generation = asyncio.run(run())
+    assert generation == 1
+    assert order == ["t1", "t2"]
+    assert rows == [("t1", 1, "delivered", "fake-sbx-0", 1), ("t2", 2, "delivered", "fake-sbx-0", 1)]
+
+
+def test_an_answer_persisted_before_done_leaves_the_turn_delivered_and_done_ends_it(tmp_path, durable):
+    provider = VerifyingProvider()
+    mgr = _manager(tmp_path, provider)
+    fake = durable(mgr._repo)
+
+    async def run():
+        session, _ws, live = await _open(mgr)
+        await mgr.send_user_message(session.id, "q1", sender_email="u@x", turn_id="t1")
+        await mgr.send_user_message(session.id, "q2", sender_email="u@x", turn_id="t2")
+        live.handle.emit({"type": "assistant_message", "content": "answer one"})
+        await _wait_until(lambda: fake.turn(session.id, "t1")["outcome"] == "completed")
+        before = (fake.turn(session.id, "t1")["exec_state"], fake.turn(session.id, "t2")["exec_state"])
+        executing = [
+            r["state"] for r in durable_turns.derive_turn_states(fake.rows_for(session.id), fake.get_owner(session.id))
+        ]
+        live.handle.emit({"type": "done"})
+        await _wait_until(lambda: fake.turn(session.id, "t1")["exec_state"] == "ended")
+        after = fake.turn(session.id, "t1")
+        await _stop(mgr, provider)
+        return before, executing, after, [m["content"] for m in fake.messages]
+
+    before, executing, after, contents = asyncio.run(run())
+    assert before == ("delivered", "delivered")
+    assert executing == ["completed", "queued"]
+    assert (after["outcome"], after["evidence"], after["evidence_source"]) == ("completed", "verified", "executor_end")
+    assert contents == ["answer one"]
+
+
+def test_a_done_without_an_answer_fails_the_turn_and_an_unverified_done_is_not_proof(tmp_path, durable):
+    provider = FakeProvider()
+    mgr = _manager(tmp_path, provider)
+    fake = durable(mgr._repo)
+
+    async def run():
+        session, _ws, live = await _open(mgr)
+        await mgr.send_user_message(session.id, "q1", sender_email="u@x", turn_id="t1")
+        live.handle.emit({"type": "done"})
+        await _wait_until(lambda: fake.turn(session.id, "t1")["exec_state"] == "ended")
+        turn = dict(fake.turn(session.id, "t1"))
+        await _stop(mgr, provider)
+        return turn
+
+    turn = asyncio.run(run())
+    assert (turn["outcome"], turn["evidence"]) == ("failed", "unverified")
+
+
+def test_a_server_that_lost_its_claim_cannot_dispatch(tmp_path, durable, server):
+    provider = VerifyingProvider()
+    mgr = _manager(tmp_path, provider)
+    fake = durable(mgr._repo)
+
+    async def run():
+        session, _ws, live = await _open(mgr)
+        fake.owners[session.id]["lease_live"] = False
+        server["id"] = "gw-b"
+        assert fake.acquire_owner(session.id, "gw-b", 60) == 2
+        server["id"] = "gw-a"
+        with pytest.raises(UserMessagePersistedButUndelivered) as refused:
+            await mgr.send_user_message(session.id, "q1", sender_email="u@x", turn_id="t1")
+        written = _user_msgs(live.handle)
+        fenced = live.fenced
+        queued = list(live.turns_undone)
+        await _stop(mgr, provider)
+        return refused.value, written, fenced, queued, dict(fake.turns)
+
+    exc, written, fenced, queued, turns = asyncio.run(run())
+    assert isinstance(exc.__cause__, ChatOwnedElsewhere)
+    assert written == []
+    assert fenced is True
+    assert queued == []
+    assert turns == {}
+
+
+def test_another_server_cannot_take_a_chat_while_a_live_claim_exists(tmp_path, durable, server):
+    provider = VerifyingProvider()
+    repo = ChatRepository(migrated_system_db())
+    first = _manager(tmp_path / "a", provider, repo)
+    second = _manager(tmp_path / "b", provider, repo)
+    fake = durable(repo)
+
+    async def run():
+        session, _ws, _live = await _open(first)
+        spawned = len(provider.spawned)
+        server["id"] = "gw-b"
+        with pytest.raises(ChatOwnedElsewhere):
+            await second.attach(session.id, FakeWS())
+        result = (len(provider.spawned) == spawned, provider.destroyed, session.id in second._live)
+        server["id"] = "gw-a"
+        await _stop(first, provider)
+        return result
+
+    kept, destroyed, hosted = asyncio.run(run())
+    assert kept is True
+    assert destroyed == []
+    assert hosted is False
+    assert fake.owners
+
+
+def test_a_failure_before_the_write_is_not_answered_with_verified_evidence(tmp_path, durable):
+    provider = VerifyingProvider()
+    mgr = _manager(tmp_path, provider)
+    fake = durable(mgr._repo)
+
+    async def run():
+        session, _ws, live = await _open(mgr)
+        real = live.handle
+        live.handle = BrokenStdinHandle()
+        live.handle.sandbox_id = real.sandbox_id
+        with pytest.raises(UserMessagePersistedButUndelivered):
+            await mgr.send_user_message(session.id, "q1", sender_email="u@x", turn_id="t1")
+        live.handle = real
+        turn = dict(fake.turn(session.id, "t1"))
+        quiescing = live.quiescing
+        await _stop(mgr, provider)
+        return turn, quiescing
+
+    turn, quiescing = asyncio.run(run())
+    assert (turn["outcome"], turn["outcome_reason"], turn["exec_state"]) == (
+        "not_answered",
+        "delivery_failed",
+        "reserved",
+    )
+    assert (turn["evidence"], turn["evidence_source"]) == ("verified", "not_submitted")
+    assert quiescing is False
+
+
+def test_a_failure_during_the_write_is_ambiguous_and_ends_in_a_verified_recovery(tmp_path, durable):
+    provider = VerifyingProvider()
+    mgr = _manager(tmp_path, provider)
+    fake = durable(mgr._repo)
+
+    async def run():
+        session, _ws, live = await _open(mgr)
+        real = live.handle
+        failing = FailingWriteHandle()
+        failing.sandbox_id = real.sandbox_id
+        live.handle = failing
+        with pytest.raises(UserMessagePersistedButUndelivered):
+            await mgr.send_user_message(session.id, "q1", sender_email="u@x", turn_id="t1")
+        await _wait_until(lambda: session.id not in mgr._live)
+        turn = dict(fake.turn(session.id, "t1"))
+        live_gone = session.id not in mgr._live
+        refs = mgr._repo.get_session(session.id).sandbox_id
+        for handle in provider.spawned:
+            handle.emit_eof()
+        return turn, live_gone, refs
+
+    turn, live_gone, refs = asyncio.run(run())
+    assert live_gone is True
+    assert (turn["exec_state"], turn["outcome"], turn["outcome_reason"]) == (
+        "quiesced",
+        "interrupted",
+        "delivery_uncertain",
+    )
+    assert (turn["evidence"], turn["evidence_source"]) == ("verified", "verified_termination")
+    assert provider.destroyed.count("fake-sbx-0") >= 1
+    assert provider.verified == ["fake-sbx-0"]
+    assert refs is None
+
+
+def test_shutdown_with_the_switch_on_keeps_the_partial_output_and_verifies_the_teardown(tmp_path, durable):
+    provider = VerifyingProvider()
+    mgr = _manager(tmp_path, provider)
+    fake = durable(mgr._repo)
+
+    async def run():
+        session, ws, live = await _open(mgr)
+        await mgr.send_user_message(session.id, "q1", sender_email="u@x", turn_id="t1")
+        await mgr.send_user_message(session.id, "q2", sender_email="u@x", turn_id="t2")
+        live.handle.emit({"type": "token", "text": "part of the "})
+        live.handle.emit({"type": "token", "text": "answer"})
+        await _wait_until(
+            lambda: (
+                "".join(f.get("text", "") for f in live.turn_buffer if f.get("type") == "token") == "part of the answer"
+            )
+        )
+        await mgr.shutdown()
+        return session, ws
+
+    session, ws = asyncio.run(run())
+    first, second = fake.turn(session.id, "t1"), fake.turn(session.id, "t2")
+    assert (first["outcome"], first["outcome_reason"]) == ("interrupted", "server_restart")
+    assert (second["outcome"], second["outcome_reason"]) == ("interrupted", "server_restart")
+    assert [m["content"] for m in fake.messages] == ["part of the answer", ""]
+    assert all(t["exec_state"] == "quiesced" and t["evidence"] == "verified" for t in (first, second))
+    assert provider.destroyed[0] == "fake-sbx-0"
+    assert provider.verified == ["fake-sbx-0"]
+    assert provider.paused == {}
+    assert mgr._repo.get_session(session.id).sandbox_id is None
+    assert session.id not in mgr._live
+    assert fake.owners[session.id]["lease_live"] is False
+    assert fake.owners[session.id]["quiesce_generation"] is None
+    assert any(f.get("kind") == "server_restarting" for f in ws.sent)
+    assert not any(f.get("type") == "user_msg" for f in ws.sent)
+    for handle in provider.spawned:
+        handle.emit_eof()
+
+
+def test_shutdown_with_the_switch_off_pauses_as_before(tmp_path, monkeypatch):
+    provider = VerifyingProvider()
+    mgr = _manager(tmp_path, provider)
+    fake = FakeTurnsRepo(mgr._repo)
+    monkeypatch.setattr(durable_turns, "enabled", lambda: False)
+    monkeypatch.setattr(durable_turns, "chat_turns_repo", lambda: fake)
+
+    async def run():
+        session, _ws, _live = await _open(mgr)
+        await mgr.send_user_message(session.id, "q1", sender_email="u@x", turn_id="t1")
+        await mgr.shutdown()
+        return session
+
+    session = asyncio.run(run())
+    assert provider.paused
+    assert provider.destroyed == []
+    assert mgr._repo.get_session(session.id).sandbox_id == "fake-sbx-0"
+    assert fake.calls == []
+    for handle in provider.spawned:
+        handle.emit_eof()
+
+
+def test_shutdown_with_the_switch_on_still_pauses_a_session_with_no_unfinished_turn(tmp_path, durable):
+    provider = VerifyingProvider()
+    mgr = _manager(tmp_path, provider)
+    fake = durable(mgr._repo)
+
+    async def run():
+        session, _ws, live = await _open(mgr)
+        await mgr.send_user_message(session.id, "q1", sender_email="u@x", turn_id="t1")
+        live.handle.emit({"type": "assistant_message", "content": "a"})
+        live.handle.emit({"type": "done"})
+        await _wait_until(lambda: fake.turn(session.id, "t1")["exec_state"] == "ended")
+        await mgr.shutdown()
+        return session
+
+    session = asyncio.run(run())
+    assert provider.paused
+    assert provider.destroyed == []
+    assert mgr._repo.get_session(session.id).sandbox_id == "fake-sbx-0"
+    assert "recover" not in fake.calls
+    assert fake.owners[session.id]["lease_live"] is False
+    for handle in provider.spawned:
+        handle.emit_eof()
+
+
+def test_a_session_already_paused_mid_turn_is_stopped_by_its_sandbox_id_at_shutdown(tmp_path, durable):
+    provider = VerifyingProvider()
+    mgr = _manager(tmp_path, provider)
+    fake = durable(mgr._repo)
+
+    async def run():
+        session, _ws, live = await _open(mgr)
+        await mgr.send_user_message(session.id, "q1", sender_email="u@x", turn_id="t1")
+        await mgr._pause_live(live)
+        assert live.state == SessionState.PAUSED
+        await mgr.shutdown()
+        return session
+
+    session = asyncio.run(run())
+    turn = fake.turn(session.id, "t1")
+    assert (turn["exec_state"], turn["outcome"], turn["evidence"]) == ("quiesced", "interrupted", "verified")
+    assert provider.destroyed[0] == "fake-sbx-0"
+    assert mgr._repo.get_session(session.id).sandbox_id is None
+    for handle in provider.spawned:
+        handle.emit_eof()
+
+
+def test_an_unverified_stop_at_shutdown_keeps_the_sandbox_reference_and_the_quiesce_flag(tmp_path, durable):
+    provider = VerifyingProvider()
+    provider.verify_results = [None]
+    mgr = _manager(tmp_path, provider)
+    fake = durable(mgr._repo)
+
+    async def run():
+        session, _ws, _live = await _open(mgr)
+        await mgr.send_user_message(session.id, "q1", sender_email="u@x", turn_id="t1")
+        await mgr.shutdown()
+        return session
+
+    session = asyncio.run(run())
+    turn = fake.turn(session.id, "t1")
+    assert turn["exec_state"] == "delivered"
+    assert turn["outcome"] == "interrupted"
+    assert mgr._repo.get_session(session.id).sandbox_id == "fake-sbx-0"
+    owner = fake.owners[session.id]
+    assert (owner["quiesce_generation"], owner["quiesce_sandbox_id"], owner["lease_live"]) == (1, "fake-sbx-0", False)
+    for handle in provider.spawned:
+        handle.emit_eof()
+
+
+def test_a_shutdown_budget_that_expires_after_the_flag_leaves_it_for_the_successor(tmp_path, durable, monkeypatch):
+    provider = VerifyingProvider()
+    mgr = _manager(tmp_path, provider)
+    fake = durable(mgr._repo)
+
+    async def slow_teardown(sandbox_id):
+        await asyncio.sleep(30)
+
+    monkeypatch.setattr(mgr, "_terminate_within_deadline", slow_teardown)
+
+    async def run():
+        session, _ws, _live = await _open(mgr)
+        await mgr.send_user_message(session.id, "q1", sender_email="u@x", turn_id="t1")
+        await mgr.shutdown(budget_s=1.5)
+        return session
+
+    session = asyncio.run(run())
+    owner = fake.owners[session.id]
+    assert owner["quiesce_generation"] == 1
+    assert owner["quiesce_sandbox_id"] == "fake-sbx-0"
+    assert owner["lease_live"] is False
+    assert fake.turn(session.id, "t1")["exec_state"] == "delivered"
+    assert mgr._repo.get_session(session.id).sandbox_id == "fake-sbx-0"
+    for handle in provider.spawned:
+        handle.emit_eof()
+
+
+def test_a_successor_stops_the_abandoned_sandbox_before_it_accepts_input(tmp_path, durable, server):
+    provider = VerifyingProvider()
+    repo = ChatRepository(migrated_system_db())
+    first = _manager(tmp_path / "a", provider, repo)
+    second = _manager(tmp_path / "b", provider, repo)
+    fake = durable(repo)
+
+    async def run():
+        session, _ws, live = await _open(first)
+        await first.send_user_message(session.id, "q1", sender_email="u@x", turn_id="t1")
+        await first.send_user_message(session.id, "q2", sender_email="u@x", turn_id="t2")
+        live.handle.emit({"type": "assistant_message", "content": "answer one"})
+        await _wait_until(lambda: fake.turn(session.id, "t1")["outcome"] == "completed")
+        _crash(live)
+        server["id"] = "gw-b"
+        with pytest.raises(ChatOwnedElsewhere):
+            await second.attach(session.id, FakeWS())
+        fake.owners[session.id]["lease_live"] = False
+        ws = FakeWS()
+        await second.attach(session.id, ws)
+        successor = second._live[session.id]
+        await second.send_user_message(session.id, "q3", sender_email="u@x", turn_id="t3")
+        sent_to_new = [m["turn_id"] for m in _user_msgs(successor.handle)]
+        old_after = [m["turn_id"] for m in _user_msgs(live.handle)]
+        generation = successor.owner_generation
+        new_sandbox = successor.handle.sandbox_id
+        await _stop(second, provider)
+        return session, sent_to_new, old_after, generation, new_sandbox
+
+    session, sent_to_new, old_after, generation, new_sandbox = asyncio.run(run())
+    first_turn, second_turn = fake.turn(session.id, "t1"), fake.turn(session.id, "t2")
+    assert provider.destroyed[0] == "fake-sbx-0"
+    assert (first_turn["exec_state"], first_turn["outcome"], first_turn["evidence"]) == (
+        "quiesced",
+        "completed",
+        "verified",
+    )
+    assert (second_turn["exec_state"], second_turn["outcome"], second_turn["outcome_reason"]) == (
+        "quiesced",
+        "interrupted",
+        "owner_lost",
+    )
+    assert [m["content"] for m in fake.messages if m["turn_id"] in ("t1", "t2")] == ["answer one", ""]
+    assert generation == 2
+    assert new_sandbox != "fake-sbx-0"
+    assert sent_to_new == ["t3"]
+    assert old_after == ["t1", "t2"]
+    assert fake.turn(session.id, "t3")["sandbox_id"] == new_sandbox
+
+
+def test_an_unverified_stop_refuses_input_with_503_and_the_next_attach_starts_again(tmp_path, durable, server):
+    provider = VerifyingProvider()
+    repo = ChatRepository(migrated_system_db())
+    first = _manager(tmp_path / "a", provider, repo)
+    second = _manager(tmp_path / "b", provider, repo)
+    fake = durable(repo)
+
+    async def run():
+        session, _ws, live = await _open(first)
+        await first.send_user_message(session.id, "q1", sender_email="u@x", turn_id="t1")
+        _crash(live)
+        server["id"] = "gw-b"
+        fake.owners[session.id]["lease_live"] = False
+        provider.verify_results = [None]
+        with pytest.raises(ChatTurnQuiescing):
+            await second.attach(session.id, FakeWS())
+        owner = dict(fake.owners[session.id])
+        refs = repo.get_session(session.id).sandbox_id
+        turn = dict(fake.turn(session.id, "t1"))
+        hosted = session.id in second._live
+        await second.attach(session.id, FakeWS())
+        recovered = dict(fake.turn(session.id, "t1"))
+        await _stop(second, provider)
+        return owner, refs, turn, hosted, recovered
+
+    owner, refs, turn, hosted, recovered = asyncio.run(run())
+    assert refs == "fake-sbx-0"
+    assert (owner["quiesce_generation"], owner["quiesce_sandbox_id"], owner["lease_live"]) == (2, "fake-sbx-0", False)
+    assert turn["exec_state"] == "delivered"
+    assert hosted is False
+    assert (recovered["exec_state"], recovered["outcome"]) == ("quiesced", "interrupted")
+    assert provider.destroyed.count("fake-sbx-0") == 2
+
+
+def test_an_engine_provider_recovers_without_verification_only_when_it_isolates_turns(tmp_path, durable, server):
+    async def attempt(provider):
+        repo = ChatRepository(migrated_system_db())
+        first = _manager(tmp_path / f"a-{type(provider).__name__}", provider, repo)
+        second = _manager(tmp_path / f"b-{type(provider).__name__}", provider, repo)
+        fake = durable(repo)
+        session, _ws, live = await _open(first)
+        await first.send_user_message(session.id, "q1", sender_email="u@x", turn_id="t1")
+        live.handle.emit({"type": "assistant_message", "content": "answer"})
+        await _wait_until(lambda: fake.turn(session.id, "t1")["outcome"] == "completed")
+        _crash(live)
+        server["id"] = "gw-b"
+        fake.owners[session.id]["lease_live"] = False
+        try:
+            await second.attach(session.id, FakeWS())
+            raised = None
+        except ChatTurnQuiescing as exc:
+            raised = exc
+        turn = dict(fake.turn(session.id, "t1"))
+        refs = repo.get_session(session.id).sandbox_id
+        await _stop(second, provider)
+        server["id"] = "gw-a"
+        return raised, turn, refs
+
+    raised, turn, refs = asyncio.run(attempt(EngineLikeProvider()))
+    assert raised is None
+    assert (turn["exec_state"], turn["outcome"], turn["evidence"], turn["evidence_source"]) == (
+        "quiesced",
+        "completed",
+        "unverified",
+        "unverified_recovery",
+    )
+    assert refs != "fake-sbx-0"
+
+    raised, turn, refs = asyncio.run(attempt(NonIsolatingEngineProvider()))
+    assert isinstance(raised, ChatTurnQuiescing)
+    assert turn["exec_state"] == "delivered"
+    assert refs == "fake-sbx-0"
+
+
+def test_a_turn_belonging_to_an_agent_job_is_not_tracked(tmp_path, durable, monkeypatch):
+    provider = VerifyingProvider()
+    mgr = _manager(tmp_path, provider)
+    fake = durable(mgr._repo)
+    monkeypatch.setattr(mgr._agent_job_turns, "get", lambda chat_id, turn_id: object() if turn_id == "job" else None)
+
+    async def run():
+        session, _ws, live = await _open(mgr)
+        job = await mgr._durable.reserve(live, "job", "u@x")
+        plain = await mgr._durable.reserve(live, "plain", "u@x")
+        await _stop(mgr, provider)
+        return session, job, plain
+
+    session, job, plain = asyncio.run(run())
+    assert (job, plain) == (False, True)
+    assert [t["turn_id"] for t in fake.rows_for(session.id)] == ["plain"]
+
+
+class TestDeriveTurnStates:
+    OWNER: ClassVar[dict[str, Any]] = {"generation": 3, "lease_live": True, "quiesce_generation": None}
+
+    @staticmethod
+    def _row(turn_id, seq, exec_state, outcome=None, generation=3):
+        return {
+            "turn_id": turn_id,
+            "seq": seq,
+            "exec_state": exec_state,
+            "outcome": outcome,
+            "generation": generation,
+            "evidence": "unknown",
+        }
+
+    def test_the_lowest_delivered_seq_is_running_and_the_rest_are_queued(self):
+        rows = [self._row("a", 1, "delivered"), self._row("b", 2, "delivered"), self._row("c", 3, "reserved")]
+        assert [r["state"] for r in derive_turn_states(rows, self.OWNER)] == ["running", "queued", "queued"]
+
+    def test_an_answered_turn_reports_its_outcome_but_keeps_executing_by_exec_state(self):
+        rows = [self._row("a", 1, "delivered", "completed"), self._row("b", 2, "delivered")]
+        assert [r["state"] for r in derive_turn_states(rows, self.OWNER)] == ["completed", "queued"]
+        assert derive_turn_states(rows, self.OWNER)[0]["exec_state"] == "delivered"
+
+    def test_an_expired_lease_or_a_newer_owner_makes_pending_turns_stale(self):
+        rows = [self._row("a", 1, "delivered")]
+        assert derive_turn_states(rows, {**self.OWNER, "lease_live": False})[0]["state"] == "stale"
+        assert derive_turn_states(rows, {**self.OWNER, "generation": 4})[0]["state"] == "stale"
+        assert derive_turn_states(rows, None)[0]["state"] == "stale"
+
+    def test_the_quiesce_flag_reports_quiescing(self):
+        rows = [self._row("a", 1, "delivered")]
+        assert derive_turn_states(rows, {**self.OWNER, "quiesce_generation": 3})[0]["state"] == "quiescing"

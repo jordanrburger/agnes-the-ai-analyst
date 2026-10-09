@@ -50,6 +50,7 @@ from app.chat.artifact_sources import (
 from app.chat.audit import hash_args, write_audit
 from app.chat.config import ChatConfig, concurrency_cap, foundation_mcp_enabled, sandbox_rails_url
 from app.chat.document_links import attach_document_urls
+from app.chat.durable_turns import DurableTurns
 from app.chat.frame_seq import stamp_frame
 from app.chat.message_parts import (
     build_message_parts,
@@ -89,6 +90,7 @@ from src.repositories import (
 )
 from src.repositories.agent_job_protocol_pg import TURN_ERROR, TURN_FINAL, TURN_INTERRUPTED
 from src.repositories.agent_runs_pg import BIND_CANCELLED, RunDispatchRefused
+from src.repositories.chat_turns_pg import FINALIZE_ALREADY, FINALIZE_APPLIED, FINALIZE_FENCED
 from src.source_access import session_audience
 from src.source_access.refusals import SourceAccessRefusal
 from src.source_access.session_origin import inherited_origin
@@ -204,6 +206,19 @@ _PREWARM_COOLDOWN_SECONDS = 30.0
 # interval (app/coordination/leases.py) — a single missed reaper tick must
 # not lose the lease.
 _ROUTING_LEASE_TTL_SEC = 180
+_ASSISTANT_MESSAGE_FIELDS = (
+    "content",
+    "tool_calls",
+    "parts",
+    "tokens_in",
+    "tokens_out",
+    "cache_read_tokens",
+    "cache_creation_tokens",
+    "llm_calls",
+    "llm_duration_ms",
+    "llm_ttfb_ms",
+    "model",
+)
 _ANSWER_FRAME_FIELDS = (
     "tool_calls",
     "parts",
@@ -909,6 +924,10 @@ class LiveSession:
     #: turn-targeted cancel and the one-delegation-per-turn budget key on the
     #: head; emptied whenever the runner is replaced (``_install_runner``).
     turns_undone: deque[str] = field(default_factory=deque)
+    owner_generation: int | None = None
+    durable_turns: set[str] = field(default_factory=set)
+    quiescing: bool = False
+    fenced: bool = False
     #: The open ``agnes.chat.turn`` span, or ``None`` between turns (and
     #: whenever OTLP export is off — then it is a non-recording stub).
     turn_span: Any = None
@@ -1370,6 +1389,7 @@ class ChatManager:
         #: see :class:`ChatShuttingDown`. Never cleared: a manager whose
         #: drain has run is finished, and the process is on its way down.
         self._shutting_down = False
+        self._durable = DurableTurns(self)
         # Per-user message-rate window (chat-msgs:...) and daily token spend
         # (chat-tokens:...) now live in the coordination backend (see
         # _msg_window_key / _daily_token_keys below) instead of process-local
@@ -3052,6 +3072,7 @@ class ChatManager:
         try:
             await self._drain_live_sessions(deadline, _remaining)
         finally:
+            await self._durable.release_all()
             await self._settle_bound_outcomes(_remaining())
             await self._settle_audit_writes(_remaining())
 
@@ -3230,6 +3251,8 @@ class ChatManager:
             live.inbound_task.cancel()
             with contextlib.suppress(asyncio.CancelledError, Exception):
                 await live.inbound_task
+        if await self._durable.shutdown_recover(live):
+            return
         if live.state == SessionState.PAUSED and self._config.on_detach == "pause":
             # Already parked exactly as this drain would park it: sandbox
             # paused, refs persisted, resumable by the successor. Falling
@@ -3454,6 +3477,7 @@ class ChatManager:
         # `memory` backend `owner` can never differ from `this_gw` (single
         # process — see app.chat.routing's module docstring), so this branch
         # is simply never taken there.
+        await self._durable.prepare(chat_id)
         this_gw = routing.this_gateway_id()
         owner = await asyncio.to_thread(routing.owner_of, chat_id)
         if owner is not None and owner != this_gw:
@@ -3911,6 +3935,7 @@ class ChatManager:
             # conversation isn't misread by session_counts_toward_cap as
             # "never turned" — see _last_turn_marker's docstring.
             live.turn_id = self._last_turn_marker(chat_id)
+            await self._durable.adopt(live)
             self._live[chat_id] = live
             await self._claim_routing_lease(chat_id)
             self._repo.set_sandbox_ref(chat_id, sandbox_id=handle.sandbox_id, runner_pid=handle.pid)
@@ -3961,6 +3986,7 @@ class ChatManager:
                 await self._release_routing_lease(chat_id)
             except Exception:
                 logger.exception("_spawn_live: routing lease release failed for %s", chat_id)
+            await self._durable.release_chat(chat_id)
             raise
 
     # --- detach / linger / pause --------------------------------------------
@@ -4560,6 +4586,13 @@ class ChatManager:
         companion_prof = None
         if is_artifact_bound(session):
             companion_prof, _ = await asyncio.to_thread(self._resolve_companion_or_refuse, session, stage="resume")
+        if await self._durable.prepare(session.id) is not None:
+            refreshed = self._repo.get_session(session.id)
+            if refreshed is None:
+                raise SessionNotFound(session.id)
+            session = refreshed
+            if session.sandbox_id is None or session.runner_pid is None:
+                return await self._spawn_live(session)
         cancelled_run = await self._refuse_cancelled_respawn(session.id, sandbox_id=session.sandbox_id)
         if cancelled_run is not None:
             raise AgentRunCancelled(session.id, cancelled_run)
@@ -4625,6 +4658,7 @@ class ChatManager:
         )
         # TEAG-214 Devin finding: see _spawn_live's identical line.
         live.turn_id = self._last_turn_marker(session.id)
+        await self._durable.adopt(live)
         self._live[session.id] = live
         await self._claim_routing_lease(session.id)
         self._repo.set_sandbox_paused_at(session.id, None)
@@ -4857,6 +4891,7 @@ class ChatManager:
         # takeover is by construction a session another gateway already had
         # live, so it is never genuinely "never turned".
         live.turn_id = self._last_turn_marker(chat_id)
+        await self._durable.adopt(live)
         self._live[chat_id] = live
         await self._claim_routing_lease(chat_id)
         # _respawn_fresh does the spawn + sandbox-ref persist + ticket
@@ -4871,6 +4906,12 @@ class ChatManager:
         # tail of _spawn_live / _resume_from_row).
         live.inbound_task = asyncio.create_task(self._inbound_consumer_loop(live))
         return live
+
+    async def _fence_lost_ownership(self, chat_id: str, live: LiveSession) -> None:
+        if live.handle is not None:
+            with contextlib.suppress(Exception):
+                await live.handle.kill(grace_sec=1.0)
+        await self._teardown_lost_ownership(chat_id, live)
 
     async def _teardown_lost_ownership(self, chat_id: str, live: LiveSession) -> None:
         """Stop serving ``chat_id`` locally after this gateway's routing
@@ -5980,9 +6021,11 @@ class ChatManager:
                     self._persist_bound_answer(live, frame, _executing_turn_id(live))
                     is agent_job_turns.BoundWrite.UNBOUND
                 ):
-                    self._repo.append_message(
-                        session_id=live.chat_id,
-                        role="assistant",
+                    self._append_assistant(
+                        live,
+                        interrupted_reason=interrupted_reason
+                        if isinstance(interrupted_reason, str) and interrupted_reason
+                        else None,
                         content=frame.get("content", ""),
                         tool_calls=frame.get("tool_calls"),
                         parts=frame.get("parts"),
@@ -6038,6 +6081,7 @@ class ChatManager:
                 answered_turn = bool(live.turns_undone)
                 self._capture_bound_turn_end(live, finished_turn_id)
                 self._record_turn_completion(live, finished_turn_id, frame.get("completion"), answered_turn)
+                self._durable.on_done(live, finished_turn_id, self._done_completion(frame))
                 if live.turns_undone:
                     live.turns_undone.popleft()
                     live.delegated_this_turn = False
@@ -7035,6 +7079,7 @@ class ChatManager:
         await self._refresh_native_exec_profile(live)
         await self._refuse_cancelled_delivery(live, turn_id)
         queued_turn_id: str | None = None
+        write_started = False
         try:
             async with live._stdin_lock:
                 await self._refuse_foreign_turn_at_delivery(live.chat_id, turn_id)
@@ -7093,8 +7138,12 @@ class ChatManager:
                 if not live.turns_undone:
                     live.delegated_this_turn = False
                 live.turns_undone.append(queued_turn_id)
-                live.handle.stdin.write(payload.encode("utf-8"))
+                await self._durable.reserve(live, queued_turn_id, sender_email)
+                stdin = live.handle.stdin
+                write_started = True
+                stdin.write(payload.encode("utf-8"))
                 await live.handle.stdin.drain()
+                await self._durable.mark_delivered(live, queued_turn_id)
                 dispatched_run = live.run_for_turn.get(queued_turn_id)
                 if dispatched_run is not None:
                     self._run_dispatch[(live.chat_id, queued_turn_id)] = (
@@ -7137,6 +7186,8 @@ class ChatManager:
             # The runner never got it, so it owes no `done` for it either.
             if queued_turn_id is not None and queued_turn_id in live.turns_undone:
                 live.turns_undone.remove(queued_turn_id)
+            if queued_turn_id is not None:
+                self._durable.settle_failed_delivery(live, queued_turn_id, write_started)
             live.turn_error_kind = "delivery_failed"
             self._close_turn(live, {"type": "done"})
             raise
@@ -8521,6 +8572,7 @@ class ChatManager:
                         self._note_accepted(chat_id, client_msg_id)
                         return message_id
                     # Post-restart: no LiveSession in memory, but repo row may have sandbox refs.
+                    await self._durable.prepare(chat_id)
                     session = self._repo.get_session(chat_id)
                     if session is not None and session.sandbox_id is not None and session.runner_pid is not None:
                         live = await self._resume_from_row(session)
@@ -8993,9 +9045,9 @@ class ChatManager:
         if parts:
             tool_calls.extend(parts_to_tool_calls(parts) or [])
         try:
-            self._repo.append_message(
-                session_id=live.chat_id,
-                role="assistant",
+            self._append_assistant(
+                live,
+                interrupted_reason=reason,
                 content=content,
                 tool_calls=tool_calls,
                 parts=parts,
@@ -9011,7 +9063,7 @@ class ChatManager:
                 # None); the frozen DuckDB backend accepts and drops the
                 # value regardless (A3, same as the normal assistant write
                 # above this method).
-                turn_id=live.turn_id,
+                turn_id=self._interrupted_turn_id(live),
             )
         except Exception:
             # Teardown/mid-turn persistence is best-effort throughout — a
@@ -9020,6 +9072,29 @@ class ChatManager:
             logger.exception("interrupted-turn persist failed for %s (reason=%s)", live.chat_id, reason)
             return False
         return True
+
+    def _interrupted_turn_id(self, live: LiveSession) -> str | None:
+        executing = _executing_turn_id(live)
+        return executing if self._durable.tracks(live, executing) else live.turn_id
+
+    def _append_assistant(self, live: LiveSession, *, interrupted_reason: str | None = None, **message: Any) -> None:
+        turn_id = message.get("turn_id")
+        if self._durable.tracks(live, turn_id):
+            payload = {key: message.get(key) for key in _ASSISTANT_MESSAGE_FIELDS}
+            payload["content"] = message.get("content", "")
+            result = self._durable.finalize(
+                live,
+                turn_id,
+                "interrupted" if interrupted_reason else "completed",
+                interrupted_reason,
+                payload,
+            )
+            if result.status in (FINALIZE_APPLIED, FINALIZE_ALREADY):
+                return
+            if result.status == FINALIZE_FENCED:
+                logger.warning("session %s: dropped a write from a fenced owner (turn %s)", live.chat_id, turn_id)
+                return
+        self._repo.append_message(session_id=live.chat_id, role="assistant", **message)
 
     def _partial_save(self, live: LiveSession, *, reason: str) -> None:
         """Persist an interrupted turn so a torn-down session never dead-ends.
@@ -9178,6 +9253,7 @@ class ChatManager:
         await self._release_routing_lease(chat_id)
         live.state = SessionState.DEAD
         self._partial_save(live, reason=reason)
+        await self._durable.release_chat(chat_id)
         if live.handle is not None:
             await live.handle.kill()
             if getattr(self._provider, "sandbox_outlives_handle", False) is True:
@@ -9428,6 +9504,7 @@ class ChatManager:
         for chat_id, live in list(self._live.items()):
             if live.state == SessionState.DEAD and not live.cancel_teardown_pending:
                 continue
+            await self._durable.renew(chat_id, live)
             renewed = await asyncio.to_thread(routing.renew_session, chat_id, gateway_id, ttl_s=_ROUTING_LEASE_TTL_SEC)
             if renewed:
                 continue

@@ -41,6 +41,7 @@ from app.chat.artifact_sources import (
 from app.chat.audit import write_audit
 from app.chat.conversation_link import conversation_url
 from app.chat.document_links import attach_document_urls
+from app.chat.durable_turns import ChatOwnedElsewhere, ChatTurnQuiescing, turn_records
 from app.chat.frame_seq import stamp_frame
 from app.chat.manager import (
     APPROVAL_DECISIONS,
@@ -1145,16 +1146,54 @@ class TurnStatus:
         return self.state in ("running", "possibly_running")
 
 
+class TurnRecordResponse(BaseModel):
+    """One tracked turn of a conversation when durable chat turns are on.
+    `state` is `queued`, `running`, `stale` (its owner stopped renewing),
+    `quiescing` (its sandbox is being stopped before input is accepted) or the
+    turn's outcome (`completed`, `failed`, `interrupted`, `not_answered`);
+    `exec_state` and `evidence` are the execution lifecycle and completion
+    proof that the outcome is separate from."""
+
+    turn_id: str
+    seq: int
+    state: str
+    exec_state: str
+    evidence: str
+
+
 class TurnStatusResponse(BaseModel):
     """Best-effort answer to "is an answer still being written for this
     conversation": `running` (the owning gateway or a fresh busy snapshot says
     so), `possibly_running` (an unanswered question inside the staleness
     window), `uncertain` (the evidence expired without a completion proof) or
     `idle`. `last_assistant_message_id` is the newest persisted answer, for
-    reconciling a rendered transcript."""
+    reconciling a rendered transcript. `turns` lists every pending turn plus
+    the ones asked for with `turn_ids`, whatever their state, and is empty
+    unless durable chat turns are on."""
 
     state: TurnState
     last_assistant_message_id: str | None = None
+    turns: list[TurnRecordResponse] = Field(default_factory=list)
+
+
+_MAX_TRACKED_TURN_IDS = 20
+
+
+def _turn_status_response(status: TurnStatus, turns: list[dict[str, Any]] | None) -> TurnStatusResponse:
+    if turns is None:
+        return TurnStatusResponse(state=status.state, last_assistant_message_id=status.last_assistant_message_id)
+    return TurnStatusResponse(
+        state=status.state,
+        last_assistant_message_id=status.last_assistant_message_id,
+        turns=[TurnRecordResponse(**turn) for turn in turns],
+    )
+
+
+def _parse_turn_ids(raw: str | None) -> list[str]:
+    ids = list(dict.fromkeys(part.strip() for part in (raw or "").split(",") if part.strip()))
+    if len(ids) > _MAX_TRACKED_TURN_IDS:
+        raise HTTPException(422, f"turn_ids accepts at most {_MAX_TRACKED_TURN_IDS} ids")
+    return ids
 
 
 def _aware(stamp: datetime) -> datetime:
@@ -2449,28 +2488,31 @@ async def reissue_ticket(
     log_safe(user_id=user["id"], action="chat.session.ticket", resource=f"session:{chat_id}")
     mgr = getattr(request.app.state, "chat_manager", None)
     status = await asyncio.to_thread(turn_status, mgr, repo, chat_id)
+    turns = await asyncio.to_thread(turn_records, chat_id, [])
     ws_path = "join" if is_participant else "stream"
     return {
         "id": chat_id,
         "ws_ticket": ticket,
         "ws_url": f"/api/chat/sessions/{chat_id}/{ws_path}?ticket={ticket}",
         "turn_in_flight": status.state == "running",
-        "turn_status": TurnStatusResponse(
-            state=status.state, last_assistant_message_id=status.last_assistant_message_id
-        ).model_dump(),
+        "turn_status": _turn_status_response(status, turns).model_dump(exclude_unset=True),
     }
 
 
-@router.get("/sessions/{chat_id}/status", response_model=TurnStatusResponse)
+@router.get("/sessions/{chat_id}/status", response_model=TurnStatusResponse, response_model_exclude_unset=True)
 async def get_turn_status(
     chat_id: str,
     request: Request,
+    turn_ids: str | None = Query(default=None, max_length=1024),
     user: dict = Depends(require_chat_access),
 ) -> TurnStatusResponse:
     """Best-effort "is an answer still running" for one conversation, polled
     by a page that has no live socket (a reload mid-answer). Read-only; the
-    owner or a live co-drive participant only, anyone else a uniform 404."""
+    owner or a live co-drive participant only, anyone else a uniform 404.
+    `turn_ids` (comma separated, at most 20) asks for those tracked turns
+    whatever their state, so a page learns how a turn it showed ended."""
     _hide_restricted_principal(user)
+    wanted = _parse_turn_ids(turn_ids)
     repo = _get_repo(request)
     s = repo.get_session(chat_id)
     if s is None or (s.user_email != user["email"] and not _is_live_participant(repo, s, user)):
@@ -2479,7 +2521,8 @@ async def get_turn_status(
         raise HTTPException(404)
     mgr = getattr(request.app.state, "chat_manager", None)
     status = await asyncio.to_thread(turn_status, mgr, repo, chat_id)
-    return TurnStatusResponse(state=status.state, last_assistant_message_id=status.last_assistant_message_id)
+    turns = await asyncio.to_thread(turn_records, chat_id, wanted)
+    return _turn_status_response(status, turns)
 
 
 @router.post("/status/ticket", status_code=201)
@@ -3477,6 +3520,8 @@ async def _deliver_user_msg(
             # Handled by the route's outer try (closes with the dedicated
             # 4512, not the retry-scheduling here).
             raise
+        except (ChatTurnQuiescing, ChatOwnedElsewhere):
+            raise
         except UserMessagePersistedButUndelivered as exc:
             if outcome is not None:
                 outcome["persisted"] = True
@@ -3751,6 +3796,10 @@ async def ws_stream(ws: WebSocket, chat_id: str, ticket: str, last_seq: int = 0)
         # dropped-connection retry, which would just retry into the same
         # drain.
         await ws.close(code=4512, reason="chat_shutting_down")
+    except ChatTurnQuiescing:
+        await ws.close(code=1013, reason="chat_turn_quiescing")
+    except ChatOwnedElsewhere:
+        await ws.close(code=1013, reason="chat_owned_elsewhere")
     except TakeoverDeferred:
         await ws.close(code=1013, reason="takeover_deferred")
     finally:
@@ -3933,6 +3982,10 @@ async def ws_join(ws: WebSocket, session_id: str, ticket: str, last_seq: int = 0
         # co-driver's message; chat.js keeps the draft and skips the silent
         # reconnect instead of retrying straight into the drain.
         await ws.close(code=4512, reason="chat_shutting_down")
+    except ChatTurnQuiescing:
+        await ws.close(code=1013, reason="chat_turn_quiescing")
+    except ChatOwnedElsewhere:
+        await ws.close(code=1013, reason="chat_owned_elsewhere")
     except SessionNotFound:
         await ws.close(code=4404, reason="session_not_found")
     finally:
