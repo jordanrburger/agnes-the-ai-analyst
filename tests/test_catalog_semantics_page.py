@@ -967,12 +967,6 @@ class TestSemanticPagesAreWhiteSheets:
             "would fall back onto the grey canvas with nothing to say so"
         )
 
-        # The model detail page is on `base_page.html`, which paints nothing of
-        # its own, so it is the one page that opts in by name.
-        detail = (tpl / "semantic_layer_detail.html").read_text(encoding="utf-8")
-        assert '{% extends "base_page.html" %}' in detail
-        assert '{% block body_attrs %}class="page-sheet"{% endblock %}' in detail
-
     def test_the_modifier_paints_the_body_and_outranks_the_theme(self):
         """On the BODY, so it is full bleed — painting the padded `.container`
         would leave grey gutters beside a white column. And with the extra
@@ -1236,15 +1230,13 @@ class TestSemanticPageChrome:
         # already saying "← Library" — the same word twice, two lines apart,
         # one of them in caps. The back link IS the relation.
         assert 'class="page-header__eyebrow"' not in lst
-        det = Path("app/web/templates/semantic_layer_detail.html").read_text(encoding="utf-8")
-        assert "page_hero_eyebrow" not in det, "same on the model page, under '← Definitions'"
 
     def test_the_semantic_back_link_matches_every_other_way_back(self):
         """It diverged from `.apg-back` on weight, spacing and hover colour —
         three near-misses that make one page feel like a different product."""
         from pathlib import Path
 
-        for name in ("semantic_layer_list.html", "semantic_layer_detail.html"):
+        for name in ("semantic_layer_list.html",):
             css = Path("app/web/templates/%s" % name).read_text(encoding="utf-8")
             css = css.split(".slb-back {")[1].split("}")[0]
             assert "font-weight: 600" in css, name
@@ -1291,20 +1283,11 @@ class TestSemanticPageDetails:
         """An arrow on one page and a chevron on the other, one click apart."""
         from pathlib import Path
 
-        for name in ("semantic_layer_list.html", "semantic_layer_detail.html"):
+        for name in ("semantic_layer_list.html",):
             src = Path("app/web/templates/%s" % name).read_text(encoding="utf-8")
             back = src.split('class="slb-back"', 1)[1].split("</a>", 1)[0]
             assert '<span aria-hidden="true">&larr;</span>' in back, name
             assert "<svg" not in back, name
-
-    def test_the_provenance_badge_says_what_it_means(self):
-        """"Native" was the badge's own jargon for "nobody imported this". Its
-        opposite says "Imported from X", so the pair reads as a sentence now."""
-        from pathlib import Path
-
-        src = Path("app/web/templates/semantic_layer_detail.html").read_text(encoding="utf-8")
-        assert ">Created in Agnes<" in src
-        assert ">Native<" not in src
 
 
 class TestOneToolbarOverThreeBuckets:

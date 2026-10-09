@@ -78,17 +78,21 @@ export interface IndexBodyProps<T> {
 export interface IndexGroup<T> {
   key: string
   label: ReactNode
+  /** Replaces the row count beside the label ("3 requests"). */
+  countLabel?: ReactNode
   rows: T[]
 }
 
 function GroupToggle({
   label,
   count,
+  countLabel,
   open,
   onToggle,
 }: {
   label: ReactNode
   count: number
+  countLabel?: ReactNode
   open: boolean
   onToggle: () => void
 }) {
@@ -104,7 +108,7 @@ function GroupToggle({
         />
       </svg>
       <span className="fbar-group__title">{label}</span>
-      <span className="fbar-group__n">{count}</span>
+      <span className="fbar-group__n">{countLabel ?? count}</span>
     </button>
   )
 }
@@ -287,6 +291,7 @@ export function IndexBody<T>({
                   <GroupToggle
                     label={group.label}
                     count={group.rows.length}
+                    countLabel={group.countLabel}
                     open={open}
                     onToggle={() => toggleGroup(group.key)}
                   />
@@ -364,6 +369,7 @@ export function IndexBody<T>({
                     <GroupToggle
                       label={group.label}
                       count={group.rows.length}
+                      countLabel={group.countLabel}
                       open={open}
                       onToggle={() => toggleGroup(group.key)}
                     />

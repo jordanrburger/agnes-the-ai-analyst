@@ -57,3 +57,6 @@ class WalletRefused(Exception):
         super().__init__(f"{code.value}: {detail}" if detail else code.value)
         self.code = code
         self.detail = detail
+
+
+NO_BUDGET_DETAIL = "No budget for your runs. Create your own in Spending or ask the agent owner to share."

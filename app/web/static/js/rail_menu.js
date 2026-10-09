@@ -469,7 +469,7 @@
       if (open) document.documentElement.style.setProperty("--rail-bar-h", rail.offsetHeight + "px");
       rail.classList.toggle("is-nav-open", open);
       toggle.setAttribute("aria-expanded", open ? "true" : "false");
-      toggle.setAttribute("aria-label", open ? "Close menu" : toggle.classList.contains("has-unread") ? "Menu — unread notifications" : "Menu");
+      toggle.setAttribute("aria-label", open ? "Close menu" : toggle.classList.contains("has-unread") ? "Menu — new notifications" : "Menu");
       if (!open) closeAll();
     }
     var onWidthChange = function (e) {
@@ -645,14 +645,18 @@
 
   var UNREAD_REFRESH_MS = 60000;
 
+  function cappedCount(n) {
+    return n < 100 ? String(n) : "99+";
+  }
+
   function bellLabel(c) {
     var parts = [];
     if (c.needs_you > 0) {
-      parts.push(c.needs_you + " need you");
-      if (c.needs_you_new > 0) parts.push(c.needs_you_new + " new");
+      parts.push(cappedCount(c.needs_you) + " need you");
+      if (c.needs_you_new > 0) parts.push(cappedCount(c.needs_you_new) + " new");
     }
     if (c.updates_unread > 0) parts.push(c.updates_unread + (c.updates_unread === 1 ? " unread update" : " unread updates"));
-    return parts.length ? "Notifications — " + parts.join(", ") : "Notifications";
+    return parts.length ? "Inbox — " + parts.join(", ") : "Inbox";
   }
 
   function marker(row, doc, attr, className) {
@@ -687,8 +691,9 @@
     if (!row) return;
     row.setAttribute("aria-label", bellLabel(c));
     if (c.needs_you > 0) {
-      var badge = marker(row, doc, "data-rail-badge", c.needs_you_new > 0 ? "rail-i-attn" : "rail-i-attn is-quiet");
-      badge.textContent = c.needs_you < 10 ? String(c.needs_you) : "9+";
+      var badgeClass = (c.needs_you_new > 0 ? "rail-i-attn" : "rail-i-attn is-quiet") + (c.needs_you > 99 ? " is-wide" : "");
+      var badge = marker(row, doc, "data-rail-badge", badgeClass);
+      badge.textContent = cappedCount(c.needs_you);
     } else {
       var oldBadge = row.querySelector('[data-rail-badge="notifications"]');
       if (oldBadge) oldBadge.remove();

@@ -1,7 +1,7 @@
 """End-to-end smoke tests for v32 endpoints + Flea allowlist behavior.
 
-* GET /marketplace/format-guide — auth-gated (any logged-in user, no admin),
-  renders the markdown source.
+* GET /api/marketplace/format-guide — auth-gated (any logged-in user, no admin),
+  serves the markdown source the /marketplace/format-guide page renders.
 * /api/marketplace/curated/.../asset/{path} — path-traversal guard, RBAC.
 * Flea upload allowlist on /api/store/entities (photo + doc).
 """
@@ -56,27 +56,15 @@ def test_marketplace_api_path_signed_out_stays_json_401(seeded_app, path):
     assert r.json()["detail"] == "Missing or invalid Authorization header"
 
 
-def test_format_guide_renders_for_logged_in_user(seeded_app):
-    """Any logged-in user (admin in this seeded fixture) sees the rendered page.
-
-    The rendered HTML must:
-    * carry the curator-focused title (post-walkthrough rewrite),
-    * include the disclaimer scoping the guide to the Curated Marketplace
-      channel only (so a curator doesn't think it applies to the Flea
-      upload wizard),
-    * render the fenced JSON example as a <pre><code> block.
-    """
+@pytest.mark.parametrize("token_key", ["admin_token", "analyst_token"])
+def test_format_guide_page_serves_the_spa_shell_and_no_legacy_twin(seeded_app, token_key):
     client = seeded_app["client"]
-    headers = {"Authorization": f"Bearer {seeded_app['admin_token']}"}
+    headers = {"Authorization": f"Bearer {seeded_app[token_key]}"}
     r = client.get("/marketplace/format-guide", headers=headers)
     assert r.status_code == 200
-    body = r.text
-    # Title points at curators (rewrite from the original "format guide").
-    assert "Curated Marketplace" in body
-    # Channel-scoping disclaimer near the top of the page.
-    assert "Curated Marketplace channel only" in body
-    # JSON examples render as code blocks.
-    assert "<pre>" in body or "<code" in body
+    assert 'id="agnes-spa"' in r.text and 'id="agnes-bootstrap"' in r.text
+    assert "<title>Marketplace Format Guide" in r.text
+    assert client.get("/_legacy/marketplace/format-guide", headers=headers).status_code == 404
 
 
 def test_format_guide_api_returns_title_and_markdown(seeded_app):
@@ -558,6 +546,23 @@ def test_curated_doc_endpoint_sets_attachment_disposition(seeded_app):
     )
     assert r.status_code == 200
     assert "attachment" not in r.headers.get("content-disposition", "").lower()
+
+
+def test_curated_doc_endpoint_serves_cjk_filename(seeded_app):
+    data_dir = _seed_marketplace_with_doc(seeded_app)
+    (data_dir / "marketplaces" / "dl-mp" / "docs" / "报告.md").write_text("# Report\n", encoding="utf-8")
+    client = seeded_app["client"]
+    headers = {"Authorization": f"Bearer {seeded_app['admin_token']}"}
+
+    r = client.get(
+        "/api/marketplace/curated/dl-mp/demo/doc/docs/报告.md",
+        headers=headers,
+    )
+
+    assert r.status_code == 200
+    disposition = r.headers.get("content-disposition", "")
+    assert "attachment" in disposition.lower()
+    assert "filename*=utf-8''" in disposition
 
 
 def test_curated_doc_endpoint_rejects_non_allowlist_extension(seeded_app):

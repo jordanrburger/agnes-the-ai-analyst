@@ -669,6 +669,30 @@ def test_download_artifact_streams_bytes(env, monkeypatch):
     assert r.content == b"a,b,c\n1,2,3\n"
     assert r.headers["content-type"].startswith("text/csv")
     assert 'attachment; filename="report.csv"' in r.headers["content-disposition"]
+    assert r.headers["x-content-type-options"] == "nosniff"
+
+
+def test_download_artifact_gets_the_full_shared_header_set(env, monkeypatch):
+    from app.api import agent_sessions
+
+    session_id = _create_session(env, monkeypatch)
+    store = FakeObjectStore()
+    key = f"agent-artifacts/{session_id}/page.html"
+    store.put_bytes(key, b"<script>alert(1)</script>", "deadbeef")
+    monkeypatch.setattr(agent_sessions, "object_store", lambda: store)
+
+    artifact_id = _seed_artifact(
+        session_id, env["agent_id"], object_key=key, filename="page.html", content_type="text/html"
+    )
+
+    r = env["client"].get(
+        f"/api/v1/sessions/{session_id}/artifacts/{artifact_id}",
+        headers=_auth(env["owner_token"]),
+    )
+    assert r.status_code == 200
+    assert r.headers["x-content-type-options"] == "nosniff"
+    assert r.headers["cache-control"] == "private, no-store"
+    assert 'attachment; filename="page.html"' in r.headers["content-disposition"]
 
 
 class _StreamingFakeStore:
@@ -872,6 +896,33 @@ def test_download_artifact_quote_in_filename_produces_well_formed_header(env, mo
     # would otherwise close the value early and leave a dangling `.txt"`.
     assert header.count('"') == 2
     assert header == 'attachment; filename="a.txt"'
+
+
+def test_download_artifact_with_non_latin1_filename_gets_an_ascii_header(env, monkeypatch):
+    from app.api import agent_sessions
+
+    session_id = _create_session(env, monkeypatch)
+    store = FakeObjectStore()
+    key = f"agent-artifacts/{session_id}/zprava"
+    store.put_bytes(key, b"data", "abc")
+    monkeypatch.setattr(agent_sessions, "object_store", lambda: store)
+
+    artifact_id = _seed_artifact(
+        session_id,
+        env["agent_id"],
+        filename="Zpráva čtvrtletí 报告.docx",
+        object_key=key,
+        content_type="text/plain",
+    )
+
+    r = env["client"].get(
+        f"/api/v1/sessions/{session_id}/artifacts/{artifact_id}",
+        headers=_auth(env["owner_token"]),
+    )
+    assert r.status_code == 200
+    header = r.headers["content-disposition"]
+    assert header.startswith("attachment; filename*=utf-8''")
+    assert header.isascii()
 
 
 def test_download_unknown_artifact_returns_404(env, monkeypatch):

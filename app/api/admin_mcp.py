@@ -39,7 +39,7 @@ from pathlib import Path
 from typing import Any
 
 import duckdb
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from sqlalchemy import exc as sa_exc
 
@@ -50,9 +50,10 @@ from app.secrets_vault import (
     can_store_secrets,
 )
 from connectors.mcp import classifier as mcp_classifier
+from src import mcp_source_health
+from src.audit_helpers import log_safe
 from src.identifier_validation import is_safe_identifier
 from src.mcp_tool_shape import input_schema_problem, is_write_shaped, required_arguments, tool_name
-from src import mcp_source_health
 from src.redaction import redact_secret
 
 # ``connectors.mcp.extractor`` (pulls in pandas) and ``connectors.mcp.client``
@@ -808,6 +809,107 @@ def _serialize_tool(row: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+class MCPToolSummary(BaseModel):
+    """``_serialize_tool``'s shape — the tool list and update ``response_model``."""
+
+    tool_id: str
+    source_id: str | None = None
+    original_name: str | None = None
+    exposed_name: str | None = None
+    mode: str | None = None
+    table_id: str | None = None
+    input_schema: dict[str, Any] | None = None
+    description: str | None = None
+    mutating: bool = False
+    pii_fields: list[str] = []
+    rate_limit_pm: int | None = None
+    schedule: str | None = None
+    projection_map: dict[str, str] | None = None
+    enabled: bool = True
+    created_at: str | None = None
+    updated_at: str | None = None
+
+
+class PerUserSecretCoverage(BaseModel):
+    """One analyst who connected their own credential — identity and time only."""
+
+    user_id: str
+    email: str | None = None
+    name: str | None = None
+    updated_at: str | None = None
+
+
+class MCPConnectResult(BaseModel):
+    """The outcome of an OAuth connect round trip that redirected back to the
+    detail page: ``error`` is the readable message for ``?connect_error=``,
+    ``connected`` is true only when the caller now holds a token."""
+
+    connected: bool = False
+    error: str = ""
+
+
+class MCPSourceDetail(MCPSourceSummary):
+    """``get_mcp_source``'s shape: the summary plus tools, per-user coverage,
+    the OAuth client registration and the source-level grants."""
+
+    tools: list[MCPToolSummary] = []
+    per_user_secrets: list[PerUserSecretCoverage] = []
+    oauth_client: MCPOAuthClient | None = None
+    grants: list[str] = []
+    partial_grants: list[str] = []
+    connect_result: MCPConnectResult | None = None
+
+
+class MCPToolProposal(BaseModel):
+    """One introspected tool with the classifier's suggested mode."""
+
+    name: str
+    suggested_mode: str
+    reason: str | None = None
+    description: str | None = None
+    input_schema: dict[str, Any] | None = None
+    read_only: bool | None = None
+
+
+class MCPClassifyResponse(BaseModel):
+    proposals: list[MCPToolProposal] = []
+
+
+class MaterializedTable(BaseModel):
+    table: str
+    rows: int = 0
+    size_bytes: int | None = None
+    empty_upstream: bool = False
+
+
+class MaterializeError(BaseModel):
+    tool: str | None = None
+    error: str | None = None
+    code: str | None = None
+
+
+class LinkedProjectionSummary(BaseModel):
+    created: int = 0
+    updated: int = 0
+    hidden: int = 0
+    skipped: int = 0
+    columns: list[str] = []
+    projection_map: dict[str, str] | None = None
+
+
+class MCPMaterializeResult(BaseModel):
+    """The extractor's run summary, plus the linked-app projection when one ran."""
+
+    source_id: str | None = None
+    source_name: str | None = None
+    extract_duckdb: str | None = None
+    tables: list[MaterializedTable] = []
+    carried_forward: list[str] = []
+    errors: list[MaterializeError] = []
+    note: str | None = None
+    linked_projection: LinkedProjectionSummary | None = None
+
+
 def _per_user_secret_coverage(source_id: str) -> list[dict[str, Any]]:
     """Who has connected their OWN credential for ``source_id``, and when.
 
@@ -1214,11 +1316,13 @@ async def list_mcp_sources(
     ]
 
 
-@router.get("/mcp-sources/{source_id}")
+@router.get("/mcp-sources/{source_id}", response_model=MCPSourceDetail)
 async def get_mcp_source(
     source_id: str,
     user: dict = Depends(require_admin),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+    connect_error: str | None = Query(None),
+    connected: str | None = Query(None),
 ):
     """Detail view — includes the list of tools registered against this
     source, the shared vault secret's last-rotated timestamp
@@ -1256,6 +1360,14 @@ async def get_mcp_source(
     )
     out["tools"] = [_serialize_tool(t) for t in tools]
     out["per_user_secrets"] = _per_user_secret_coverage(source_id)
+    if connect_error or connected:
+        from app.api.mcp_oauth_connect import admin_connect_error_message
+        from src.repositories import mcp_user_oauth_tokens_repo
+
+        out["connect_result"] = {
+            "error": admin_connect_error_message(connect_error or ""),
+            "connected": bool(connected) and mcp_user_oauth_tokens_repo().get(source_id, user["id"]) is not None,
+        }
     # Whether an OAuth client is already registered for this source — the
     # detail page's register-vs-connect gate reads this instead of making a
     # second round trip. `None` for a non-oauth source (nothing to show).
@@ -2244,7 +2356,9 @@ async def introspect_mcp_source(
     return {"tools": tools}
 
 
-@router.post("/mcp-sources/{source_id}/classify", dependencies=[Depends(_mutable_source)])
+@router.post(
+    "/mcp-sources/{source_id}/classify", response_model=MCPClassifyResponse, dependencies=[Depends(_mutable_source)]
+)
 async def classify_mcp_source(
     source_id: str,
     user: dict = Depends(require_admin),
@@ -2380,7 +2494,9 @@ async def test_mcp_source(
     return result
 
 
-@router.post("/mcp-sources/{source_id}/materialize", dependencies=[Depends(_mutable_source)])
+@router.post(
+    "/mcp-sources/{source_id}/materialize", response_model=MCPMaterializeResult, dependencies=[Depends(_mutable_source)]
+)
 async def materialize_mcp_source(
     source_id: str,
     payload: MaterializeRequest | None = None,
@@ -2586,7 +2702,7 @@ async def create_mcp_tool(
     return {"tool_id": tool_id}
 
 
-@router.get("/mcp-tools")
+@router.get("/mcp-tools", response_model=list[MCPToolSummary])
 async def list_mcp_tools(
     source_id: str | None = None,
     user: dict = Depends(require_admin),
@@ -2617,7 +2733,7 @@ async def get_mcp_tool(
     return out
 
 
-@router.put("/mcp-tools/{tool_id}", dependencies=[Depends(_mutable_tool)])
+@router.put("/mcp-tools/{tool_id}", response_model=MCPToolSummary, dependencies=[Depends(_mutable_tool)])
 async def update_mcp_tool(
     tool_id: str,
     payload: UpdateToolRequest,
@@ -2641,7 +2757,9 @@ async def update_mcp_tool(
     merged = _merge_tool_patch(existing, payload)
     if merged["exposed_name"] != existing.get("exposed_name"):
         _refuse_reserved_tool_name(merged["exposed_name"])
-    before = {k: existing.get(k) for k in ("source_id", "exposed_name", "mode", "schedule", "enabled")}
+    audited = ("source_id", "exposed_name", "mode", "schedule", "enabled", "mutating")
+    before = {k: existing.get(k) for k in audited}
+    changed_fields = sorted(k for k in payload.model_fields_set if k in merged and merged[k] != existing.get(k))
     try:
         repo.upsert(**merged)
     except ValueError as exc:
@@ -2658,13 +2776,13 @@ async def update_mcp_tool(
         from app.services.mcp_member_access import grant_new_tool
 
         grant_new_tool(fresh["source_id"], tool_id)
-    after = {k: (fresh or {}).get(k) for k in ("source_id", "exposed_name", "mode", "schedule", "enabled")}
-    _audit(
-        conn,
-        user["id"],
-        "mcp_tool.update",
-        f"mcp_tool:{tool_id}",
-        {"after": after},
+    after = {k: (fresh or {}).get(k) for k in audited}
+    after["changed_fields"] = changed_fields
+    log_safe(
+        user_id=user["id"],
+        action="mcp_tool.update",
+        resource=f"mcp_tool:{tool_id}",
+        params={"after": after},
         params_before={"before": before},
     )
     return _serialize_tool(fresh) if fresh else {"tool_id": tool_id}

@@ -29,6 +29,7 @@ implemented; see ``app/api/mcp_policy.py`` and ``app/api/mcp_user_secrets.py``).
 from __future__ import annotations
 
 import logging
+from dataclasses import dataclass, field
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -66,6 +67,7 @@ from app.auth.dependencies import get_current_user
 from connectors.mcp.client import call_tool_async, credential_origin
 from src.agent_credentials import AgentCredentialUnavailable
 from src.audit_helpers import log_safe
+from src.mcp_tool_shape import transport_schema_code
 from src.repositories import mcp_sources_repo, tool_registry_repo
 from src.repositories.tool_registry import PASSTHROUGH
 
@@ -146,6 +148,43 @@ def _to_dto(tool: dict[str, Any], source_name: str, sign_in: str = "shared") -> 
     )
 
 
+@dataclass(frozen=True)
+class DockerListing:
+    entries: list[PassthroughToolDTO] = field(default_factory=list)
+    skipped: dict[str, str] = field(default_factory=dict)
+
+
+def _listing_order(tool: dict[str, Any]) -> tuple[str, str]:
+    return (str(tool.get("created_at") or ""), str(tool.get("tool_id") or ""))
+
+
+def docker_listing(authority: CallerAuthority) -> DockerListing:
+    sources: dict[str, dict[str, Any]] = {s["id"]: s for s in mcp_sources_repo().list_all(enabled_only=True)}
+    entries: list[PassthroughToolDTO] = []
+    skipped: dict[str, str] = {}
+    taken: set[str] = set()
+    for tool in sorted(_visible_passthrough_tools(authority), key=_listing_order):
+        source = sources.get(tool["source_id"])
+        if source is None:
+            continue
+        schema_code = transport_schema_code(tool.get("input_schema"))
+        if schema_code:
+            logger.warning(
+                "passthrough tool %s omitted from catalog: %s",
+                tool.get("tool_id"),
+                schema_code,
+            )
+            skipped[tool["tool_id"]] = schema_code
+            continue
+        client_name = f"{source['name']}.{tool['exposed_name']}"
+        if client_name in taken:
+            skipped[tool["tool_id"]] = "name_collision"
+            continue
+        taken.add(client_name)
+        entries.append(_to_dto(tool, source["name"], source_sign_in(source)))
+    return DockerListing(entries=entries, skipped=skipped)
+
+
 def _driver_may_see(tool: dict[str, Any], source: dict[str, Any], authority: CallerAuthority) -> bool:
     try:
         user_id, uses_driver_login = sign_in_plan(source, authority)
@@ -156,7 +195,12 @@ def _driver_may_see(tool: dict[str, Any], source: dict[str, Any], authority: Cal
     return not uses_driver_login or user_may_use_tool(tool, user_id)
 
 
-def _visible_passthrough_tools(user: Any) -> list[dict[str, Any]]:
+def _visible_passthrough_tools(
+    user: Any,
+    *,
+    catalog_rows: list[dict[str, Any]] | None = None,
+    sources: dict[str, dict[str, Any]] | None = None,
+) -> list[dict[str, Any]]:
     """List of passthrough tool rows the caller is allowed to see.
 
     Admin sees every enabled passthrough tool. Non-admin sees the
@@ -184,7 +228,9 @@ def _visible_passthrough_tools(user: Any) -> list[dict[str, Any]]:
     if not authority.user_id:
         return []
     tools_repo = tool_registry_repo()
-    if authority.is_admin:
+    if authority.is_admin and catalog_rows is not None:
+        rows = list(catalog_rows)
+    elif authority.is_admin:
         from src.wallet.access_classify import without_purchased
 
         rows = without_purchased(tools_repo.list_by_mode(PASSTHROUGH, enabled_only=True), key="source_id")
@@ -199,8 +245,8 @@ def _visible_passthrough_tools(user: Any) -> list[dict[str, Any]]:
         visible_sources = visible_mcp_source_ids(authority.user_id, {t.get("source_id") for t in rows})
         rows = [t for t in rows if t.get("source_id") in visible_sources]
     if authority.driven_by_non_owner:
-        sources = {s["id"]: s for s in mcp_sources_repo().list_all()}
-        rows = [t for t in rows if _driver_may_see(t, sources.get(t.get("source_id")) or {}, authority)]
+        by_id = sources if sources is not None else {s["id"]: s for s in mcp_sources_repo().list_all()}
+        rows = [t for t in rows if _driver_may_see(t, by_id.get(t.get("source_id")) or {}, authority)]
     allowed_sources = connection_scope_ids(authority)
     if allowed_sources is None:
         return rows
@@ -301,17 +347,7 @@ async def list_passthrough_tools(
     """
     agent_id = _resolve_agent_or_503(user, request)
     authority = agent_call_authority(user, agent_id)
-    # Index sources once so each tool can resolve its source name cheaply.
-    sources: dict[str, dict[str, Any]] = {s["id"]: s for s in mcp_sources_repo().list_all(enabled_only=True)}
-    out: list[PassthroughToolDTO] = []
-    for tool in _visible_passthrough_tools(authority):
-        source = sources.get(tool["source_id"])
-        if source is None:
-            # Source disabled or absent — skip silently, matches the
-            # behavior of ``tools_generator.register_passthrough_tools``.
-            continue
-        out.append(_to_dto(tool, source["name"], source_sign_in(source)))
-    return out
+    return docker_listing(authority).entries
 
 
 @router.get("/sources/{source_id}", response_model=SourceDetailDTO)

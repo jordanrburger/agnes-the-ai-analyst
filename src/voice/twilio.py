@@ -31,12 +31,98 @@ def validate_signature(url: str, params: Mapping[str, str], signature: str, auth
     return hmac.compare_digest(expected.encode("ascii"), signature.encode("utf-8", "replace"))
 
 
+SAY_VOICES = {"cs-CZ": "Google.cs-CZ-Wavenet-B", "en-US": "Polly.Joanna-Neural"}
+SAY_RATE = "90%"
+
+
 def _say(text: str, language: str) -> str:
-    return f"<Say language={quoteattr(language)}>{escape(text)}</Say>"
+    voice = SAY_VOICES.get(language)
+    if voice is None:
+        return f"<Say language={quoteattr(language)}>{escape(text)}</Say>"
+    return (
+        f"<Say voice={quoteattr(voice)} language={quoteattr(language)}>"
+        f"<prosody rate={quoteattr(SAY_RATE)}>{escape(text)}</prosody></Say>"
+    )
 
 
 def twiml_say_hangup(text: str, language: str) -> str:
     return f'<?xml version="1.0" encoding="UTF-8"?><Response>{_say(text, language)}<Hangup/></Response>'
+
+
+def twiml_gather(
+    action: str,
+    *,
+    timeout_s: int,
+    language: str,
+    texts: tuple[str, ...] = (),
+    num_digits: int | None = None,
+    finish_on_key: str | None = None,
+) -> str:
+    attrs = {
+        "input": "dtmf",
+        "timeout": str(timeout_s),
+        "action": action,
+        "method": "POST",
+        "actionOnEmptyResult": "true",
+    }
+    if num_digits is not None:
+        attrs["numDigits"] = str(num_digits)
+    if finish_on_key is not None:
+        attrs["finishOnKey"] = finish_on_key
+    rendered = " ".join(f"{name}={quoteattr(value)}" for name, value in attrs.items())
+    says = "".join(_say(text, language) for text in texts)
+    return f'<?xml version="1.0" encoding="UTF-8"?><Response><Gather {rendered}>{says}</Gather></Response>'
+
+
+ENROLMENT_RATE = "70%"
+_DIGIT_BREAK = '<break time="600ms"/>'
+_REPEAT_BREAK = '<break time="1500ms"/>'
+ENROLMENT_SPEECH = {
+    "en": {
+        "voice": "Polly.Joanna-Neural",
+        "language": "en-US",
+        "intro": (
+            "Hello, this is the {brand} AI system. You asked to link your phone number with {brand}. "
+            "Please type these six digits on the page:"
+        ),
+        "again": "Again:",
+        "last": "Once more:",
+        "goodbye": "Goodbye.",
+    },
+    "cs": {
+        "voice": "Google.cs-CZ-Wavenet-B",
+        "language": "cs-CZ",
+        "intro": (
+            "Dobrý den, tady systém umělé inteligence {brand}. "
+            "Požádali jste o propojení svého telefonního čísla s {brand}. "
+            "Zadejte prosím na stránce těchto šest číslic:"
+        ),
+        "again": "Ještě jednou:",
+        "last": "A naposledy:",
+        "goodbye": "Na shledanou.",
+    },
+}
+
+
+def twiml_enrolment_code(brand: str, code: str, language: str = "en") -> str:
+    if not code.isdigit():
+        raise ValueError("enrolment_code_must_be_digits")
+    speech = ENROLMENT_SPEECH.get(language, ENROLMENT_SPEECH["en"])
+    spoken = _DIGIT_BREAK.join(escape(digit) for digit in code)
+    intro = escape(speech["intro"].format(brand=brand))
+    body = _REPEAT_BREAK.join(
+        [
+            f"{intro}{_DIGIT_BREAK}{spoken}.",
+            f"{escape(speech['again'])}{_DIGIT_BREAK}{spoken}.",
+            f"{escape(speech['last'])}{_DIGIT_BREAK}{spoken}.",
+            escape(speech["goodbye"]),
+        ]
+    )
+    return (
+        '<?xml version="1.0" encoding="UTF-8"?><Response><Pause length="1"/>'
+        f"<Say voice={quoteattr(speech['voice'])} language={quoteattr(speech['language'])}>"
+        f"<prosody rate={quoteattr(ENROLMENT_RATE)}>{body}</prosody></Say><Hangup/></Response>"
+    )
 
 
 def twiml_connect_stream(stream_url: str, parameters: dict[str, str], fallback_text: str, language: str) -> str:

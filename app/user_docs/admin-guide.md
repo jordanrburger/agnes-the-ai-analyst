@@ -230,6 +230,12 @@ available to the API as `POST /api/admin/metrics/import` with
   offered with no arguments. The schema must be a JSON object whose
   `properties` describe each argument and whose `required` lists only names
   from `properties`; argument names may not start with `__`.
+  To change a registered tool without registering it again,
+  `agnes admin mcp tool update <tool_id>` takes `--mutating` or
+  `--no-mutating`, `--enabled` or `--disabled`, `--description` or `--description-file`, and
+  `--input-schema`; only the fields you pass change, so the tool's grants and
+  its stored schema stay as they are. The change is audited with the names of
+  the fields that changed.
 - [Prompts](/admin/prompts): the managed prompts, and the template
   repository every chat and analyst workspace starts from.
 
@@ -257,6 +263,19 @@ the worker, the API or the gateway briefly takes the whole site offline.
 The card needs the Postgres app-state backend. The same actions are
 available as `agnes admin process restart` and `agnes admin process
 restarts`.
+
+When the Cloud chat provider is `kai-agent` and its engine secret is set,
+**Chat sandboxes — E2B API key** appears in the same page. Paste the E2B key
+there to store it in the secrets vault; it is never shown again. The key takes
+effect after the operator runs `sudo /opt/agnes/scripts/ops/agnes-kai-e2b-key-sync.sh apply` on the server
+or at the next server boot. The apply restarts only the Kai engine and
+interrupts any turns running at that moment. The **E2B domain** field in the
+same panel picks which of the two E2B endpoints the key's team lives on,
+`e2b.dev` or `e2b-juliett.dev` (EU); "Not set here" keeps the deployment's
+setting. It takes effect the same way. The same settings are available as
+`agnes admin kai e2b-key status|set|clear` and `agnes admin kai e2b-domain
+set`. Storing the key or the domain requires the Postgres app-state backend; on a
+DuckDB-backed instance the save is refused with a message saying so.
 
 To send the instance's traces (model calls, agent turns) to your own
 OpenTelemetry collector, enter its address under **Trace export (OTLP)**

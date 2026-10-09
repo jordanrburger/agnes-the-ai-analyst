@@ -11,6 +11,16 @@ import { initChatDashboard, showSuggestionFailure, updateDashboardSuggestions } 
 import { applyInlineIcons, iconEl } from "./chat_icons.js";
 import { loadFoldCommentPrefill } from "./chat_fold_comment.js";
 import {
+  QUIESCE_COPY,
+  TURN_COPY,
+  TURN_OUTCOME_COPY,
+  assistantIdFromFingerprint,
+  createTurnStatusWatcher,
+  quiesceRetryDelay,
+  reconcileStillValid,
+  turnStateReconcileAction,
+} from "./chat_turn_status.js";
+import {
   chatErrorCopy,
   chatErrorTone,
   refusalCopy,
@@ -1105,6 +1115,7 @@ function _resetWsReconnect() {
  *  budget spent, tell the reader what to do about it. */
 function _scheduleWsReconnect(chatId) {
   if (_wsReconnectAttempts >= WS_RECONNECT_MAX_ATTEMPTS) {
+    _stopTurnWatcher();
     setStatus(WS_RECONNECT_FAILED_COPY, "error");
     // A turn nobody can reach any more has stopped, whatever the server is
     // still doing with it: no frame can arrive on a socket we have given up
@@ -1143,7 +1154,7 @@ function _scheduleWsReconnect(chatId) {
       // when THEY asked to open the conversation, not for a recovery they
       // never saw start. A server coming back up usually refuses the first
       // ticket and serves the second.
-      const t = await api(`/api/chat/sessions/${chatId}/ticket`, { method: "POST" });
+      const t = await api(`/api/chat/sessions/${chatId}/ticket`, { method: "POST", headers: { "X-Turn-Ids": _turnWatcher.trackedIds(chatId).join(",") } });
       if (gen !== _wsReconnectGen) return;
       if (currentChatId !== chatId) return;
       // The watermark is dropped by `openSession` itself now, for every caller
@@ -1154,6 +1165,7 @@ function _scheduleWsReconnect(chatId) {
         // socket exists. Dropped, it left a mid-answer recovery with no
         // spinner and no Stop button until the new socket said `ready`.
         turnInFlight: !!(t && t.turn_in_flight),
+        turnStatus: t && t.turn_status ? t.turn_status : null,
       });
     } catch (err) {
       console.error("chat: background reconnect attempt failed", err);
@@ -1171,6 +1183,7 @@ function _scheduleWsReconnect(chatId) {
         // turn this socket was carrying can never finish here either: its
         // spinner, Stop button and long-run nudge come down with it (round
         // 13), as the spent budget below already does.
+        _stopTurnWatcher();
         setTurnInFlight(false);
         onboardingNoteTurnEnded();
         _restoreUndeliveredSubmits(chatId);
@@ -1255,6 +1268,67 @@ function setStatus(text, kind = "info") {
   el.textContent = text;
   el.classList.remove("is-info", "is-ok", "is-warn", "is-error");
   if (text) el.classList.add(`is-${kind}`);
+}
+
+const _toolsNoteByChat = new Map();
+
+const TOOLS_NOTE_LABEL = "Passthrough tools, checked at run start";
+
+function _toolsNoteLines(snapshot) {
+  if (!snapshot || !snapshot.tools_check) return [];
+  const label = snapshot.tools_label || TOOLS_NOTE_LABEL;
+  if (snapshot.tools_check === "not_supported") {
+    const lines = ["Tool availability not checked for this engine"];
+    for (const t of snapshot.tools_unavailable || []) {
+      lines.push(`Not available: ${t.name || "a tool"} (${t.source_name || "a connection you cannot see"}) - ${t.detail || t.reason || ""}`);
+    }
+    return lines;
+  }
+  if (snapshot.tools_check === "failed") {
+    return [`${label}: the check failed, so which of this agent's tools work is unknown.`];
+  }
+  const nameOf = (t) => `${t.name || "a tool"} (${t.source_name || "a connection you cannot see"})`;
+  const unavailable = snapshot.tools_unavailable || [];
+  const limited = snapshot.tools_limited || [];
+  const hidden = Number(snapshot.tools_hidden_unavailable) || 0;
+  if (!unavailable.length && !limited.length && !hidden) return [];
+  const lines = [`${label}:`];
+  for (const t of unavailable) lines.push(`Not available: ${nameOf(t)} - ${t.detail || t.reason || ""}`);
+  for (const t of limited) {
+    lines.push(`Limited: ${nameOf(t)} - ${[t.message, t.remedy].filter(Boolean).join(" ") || t.code || ""}`);
+  }
+  if (hidden) lines.push(`${hidden} more ${hidden === 1 ? "tool is" : "tools are"} unavailable; the agent's owner can say why.`);
+  return lines;
+}
+
+function _hideToolsNote() {
+  const host = $("chat-tools-note");
+  if (host) host.hidden = true;
+}
+
+function _renderToolsNote(snapshot) {
+  const host = $("chat-tools-note");
+  const body = $("chat-tools-note-body");
+  if (!host || !body) return;
+  const dismiss = $("chat-tools-note-dismiss");
+  if (dismiss) {
+    dismiss.onclick = () => {
+      _toolsNoteByChat.delete(currentChatId);
+      _hideToolsNote();
+    };
+  }
+  const lines = _toolsNoteLines(snapshot);
+  body.textContent = "";
+  if (!lines.length) {
+    host.hidden = true;
+    return;
+  }
+  lines.forEach((line, index) => {
+    const row = document.createElement(index === 0 ? "strong" : "div");
+    row.textContent = line;
+    body.appendChild(row);
+  });
+  host.hidden = false;
 }
 
 /** The one live note action on screen, if any — see `renderSystemNote`.
@@ -4533,7 +4607,11 @@ async function api(path, init = {}) {
   // this. Calling .json() on an empty body throws "unexpected end of
   // data", which is what surfaced as `Could not delete: JSON.parse: …`.
   if (r.status === 204 || r.headers.get("content-length") === "0") return null;
-  return r.json();
+  const data = await r.json();
+  if (path === "/api/chat/sessions" && init.method === "POST" && data && data.id && data.tools_check) {
+    _toolsNoteByChat.set(data.id, data);
+  }
+  return data;
 }
 
 let _sessionsCache = [];
@@ -5142,11 +5220,16 @@ function _syncSessionUrl(chatId) {
 let _agentsLoaded = Promise.resolve();
 
 /** The caller's OWN agents, newest-listed-first as the API returns them.
- * Deliberately excludes agents merely SHARED with them: `_resolve_agent_id`
- * in app/api/chat.py resolves a slug against the caller's own rows only, so
- * offering a shared agent here would produce a 404 on click. */
+ * Agents merely SHARED with them live in `_runnableAgents` (`mine === false`)
+ * and get their own "Shared with you" group in the picker. A shared agent is
+ * addressed by its id, never its slug (see `_agentPostKey`): the slug is only
+ * unique inside its owner's namespace. */
 let _agentsCache = [];
 let _runnableAgents = [];
+/** Every row the caller may run, drafts included. Only identity lookups read
+ * it (`_agentById`): a draft is kept out of the picker, but a chat opened on
+ * one from its About page still has to show whose agent it is. */
+let _knownAgents = [];
 /** `agents.id` this conversation runs as — null before any session opens. */
 let _currentAgentId = null;
 /** Whether the open conversation has any turns yet. Drives the disabled
@@ -5270,7 +5353,7 @@ function _agentLabel(a) {
 
 function _agentById(id) {
   if (!id) return null;
-  return _agentsCache.find(a => a.id === id) || _runnableAgents.find(a => a.id === id) || null;
+  return _agentsCache.find(a => a.id === id) || _runnableAgents.find(a => a.id === id) || _knownAgents.find(a => a.id === id) || null;
 }
 
 function _defaultAgent() {
@@ -5312,6 +5395,11 @@ function _syncAgentIdentity() {
   // for the life of a conversation, once the hero is off screen.
   _renderAgentHero();
   _syncMemoryControl();
+  const sharedMeta = $("chat-thread-agent-meta");
+  if (sharedMeta) {
+    const sharedNow = _boundDiscussMeta() ? null : _namedAgentForSession();
+    sharedMeta.hidden = !(sharedNow && _paintSharedAgentLine(sharedMeta, sharedNow));
+  }
   const badge = $("chat-thread-agent");
   if (!badge) return;
   if (_boundDiscussMeta()) {
@@ -5372,7 +5460,36 @@ function _syncAgentIdentity() {
  * question, and "the ones you were just talking to" beats both alphabetical
  * and creation order. */
 function _rankedNamedAgents() {
-  const named = _agentsCache.filter(a => !a.is_default && a.slug);
+  return _rankByRecency(_agentsCache.filter(a => !a.is_default && a.slug));
+}
+
+/** `ownership` sits under `card` on real API rows; older shapes put it on the row. */
+function _agentOwnership(a) {
+  return (a && (a.ownership || (a.card && a.card.ownership))) || {};
+}
+
+function _sharedOwnerName(a) {
+  return (a && a.owner_name) || _agentOwnership(a).owner_name || "";
+}
+
+/** Ready agents other people built that the caller can use, ranked the same
+ * way as their own. Drafts never reach `_runnableAgents` (see `_refreshAgents`). */
+function _rankedSharedAgents() {
+  return _rankByRecency(
+    _runnableAgents.filter(a => a.mine === false && !a.is_default && a.slug)
+  );
+}
+
+/** What `newChat` posts as `agent_slug` for this agent. The server resolves it
+ * in the caller's own slug namespace first and falls back to an agent id, so a
+ * shared agent must go by id: a slug could collide with one of the caller's
+ * own. This is exactly what the `/chat?agent=<id>` deep link sends. */
+function _agentPostKey(a) {
+  if (!a) return null;
+  return a.mine === false ? (a.id || null) : (a.slug || null);
+}
+
+function _rankByRecency(named) {
   const lastSeen = new Map();
   for (const sess of _sessionsCache) {
     if (!sess.agent_id) continue;
@@ -5408,7 +5525,8 @@ function _agentSelectRows() {
   const brand = (wrap && wrap.dataset.brand) || "Agnes";
   const dflt = _defaultAgent() || {is_default: true, id: null, slug: null};
   return [{...dflt, _label: brand}].concat(
-    _rankedNamedAgents().map(a => ({...a, _label: _agentLabel(a)}))
+    _rankedNamedAgents().map(a => ({...a, _label: _agentLabel(a)})),
+    _rankedSharedAgents().map(a => ({...a, _label: _agentLabel(a), _shared: true}))
   );
 }
 
@@ -5430,7 +5548,8 @@ function _renderAgentSelectMenu(filter) {
   const q = (filter || "").trim().toLowerCase();
   const rows = _agentSelectRows().filter(a => {
     if (!q) return true;
-    return `${a._label} ${a.role || ""}`.toLowerCase().includes(q);
+    const owner = a._shared ? _sharedOwnerName(a) : "";
+    return `${a._label} ${a.role || ""} ${owner}`.toLowerCase().includes(q);
   });
   // What the landing is SHOWING, which before the first turn is the pick —
   // `_namedAgentForSession()` here ticked the session's own agent, so an
@@ -5444,6 +5563,13 @@ function _renderAgentSelectMenu(filter) {
     list.appendChild(none);
     return;
   }
+  // Shared rows go under a heading in their own group. The heading is not an
+  // option: no tabindex, `role="presentation"`, and the group is labelled by
+  // it, so Tab and screen readers move between agents only.
+  let sharedList = null;
+  // "Your agents" only appears once there is a second group to tell it from.
+  const hasShared = rows.some(a => a._shared);
+  let ownList = null;
   for (const a of rows) {
     const li = document.createElement("li");
     li.className = "cloud-chat-agent-select-item";
@@ -5477,7 +5603,7 @@ function _renderAgentSelectMenu(filter) {
     text.appendChild(name);
     const hint = a.is_default
       ? `The general chat — delegates to your other agents`
-      : (a.role || "");
+      : (a._shared ? _sharedOwnerName(a) : (a.role || ""));
     if (hint) {
       const role = document.createElement("span");
       role.className = "cloud-chat-agent-select-item-role";
@@ -5514,7 +5640,7 @@ function _renderAgentSelectMenu(filter) {
       // Nothing is bound until a message goes: the empty state recomposes for
       // the agent, and `chat_sessions.agent_id` is still written exactly once,
       // at the INSERT the first message triggers.
-      _pendingAgentSlug = a.slug || null;
+      _pendingAgentSlug = _agentPostKey(a);
       _pendingAgentId = a.is_default ? null : a.id;
       _pendingAgentPicked = true;
       _setAgentRefusal(false);
@@ -5526,7 +5652,49 @@ function _renderAgentSelectMenu(filter) {
     li.addEventListener("keydown", (e) => {
       if (e.key === "Enter" || e.key === " ") { e.preventDefault(); choose(); }
     });
-    list.appendChild(li);
+    if (a._shared) {
+      if (!sharedList) {
+        const group = document.createElement("li");
+        group.setAttribute("role", "presentation");
+        group.className = "cloud-chat-agent-select-group";
+        const head = document.createElement("span");
+        head.id = "chat-agent-select-shared-head";
+        head.className = "cloud-chat-agent-select-group-head";
+        head.textContent = "Shared with you";
+        sharedList = document.createElement("ul");
+        sharedList.className = "cloud-chat-agent-select-group-list";
+        sharedList.setAttribute("role", "group");
+        sharedList.setAttribute("aria-labelledby", head.id);
+        group.appendChild(head);
+        group.appendChild(sharedList);
+        list.appendChild(group);
+      }
+      sharedList.appendChild(li);
+    } else {
+      // With a Shared with you group showing, the caller's own agents are a
+      // labelled group too, so a screen reader announces both the same way.
+      if (hasShared && !a.is_default) {
+        if (!ownList) {
+          const group = document.createElement("li");
+          group.setAttribute("role", "presentation");
+          group.className = "cloud-chat-agent-select-group";
+          const head = document.createElement("span");
+          head.id = "chat-agent-select-own-head";
+          head.className = "cloud-chat-agent-select-group-head cloud-chat-agent-select-own-head";
+          head.textContent = "Your agents";
+          ownList = document.createElement("ul");
+          ownList.className = "cloud-chat-agent-select-group-list";
+          ownList.setAttribute("role", "group");
+          ownList.setAttribute("aria-labelledby", head.id);
+          group.appendChild(head);
+          group.appendChild(ownList);
+          list.appendChild(group);
+        }
+        ownList.appendChild(li);
+      } else {
+        list.appendChild(li);
+      }
+    }
   }
 }
 
@@ -5609,7 +5777,7 @@ function _pendingPickChangesAgent() {
   if (_boundDiscussMeta()) return false;
   if (!_pendingAgentPicked) return false;
   const bound = _agentById(_currentAgentId);
-  return ((bound && bound.slug) || null) !== (_pendingAgentSlug || null);
+  return _agentPostKey(bound) !== (_pendingAgentSlug || null);
 }
 
 /** What each agent REACHES, and the starters that follow — embedded at render
@@ -5992,6 +6160,132 @@ function _listNames(items) {
   return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
 }
 
+/** "Sales Ops", "Sales Ops and Finance", "Sales Ops +2" — the same wording the
+ *  /agents card meta line uses for a shared agent's groups. */
+function _viaGroupsPhrase(groups) {
+  const names = (groups || []).map((g) => g && g.name).filter(Boolean);
+  if (!names.length) return "";
+  if (names.length === 1) return names[0];
+  if (names.length === 2) return `${names[0]} and ${names[1]}`;
+  return `${names[0]} +${names.length - 1}`;
+}
+
+/** Fill `host` with the second line for a shared agent:
+ *  `Dana Novak's agent · via Sales Ops · About`, plus a warning chip when some
+ *  of its tools are unavailable to this reader. Everything is textContent: the
+ *  owner and group names are user-authored. `ownership.via_groups` /
+ *  `via_everyone` arrive from the API; when they are absent the line degrades
+ *  to `Dana Novak's agent · About`. */
+function _paintSharedAgentLine(host, agent) {
+  host.textContent = "";
+  if (!agent || agent.mine !== false) return false;
+  const own = _agentOwnership(agent);
+  const owner = _sharedOwnerName(agent);
+  const aboutHref = `/agents?open=${encodeURIComponent(agent.id)}`;
+  const parts = [owner ? `${owner}'s agent` : "Shared agent"];
+  const via = _viaGroupsPhrase(own.via_groups);
+  if (via) parts.push(`via ${via}`);
+  else if (own.via_everyone) parts.push("shared with everyone");
+  const text = document.createElement("span");
+  text.className = "cloud-chat-shared-line-text";
+  text.textContent = `${parts.join(" · ")} · `;
+  host.appendChild(text);
+  const about = document.createElement("a");
+  about.className = "cloud-chat-shared-line-about";
+  about.href = aboutHref;
+  about.textContent = "About";
+  host.appendChild(about);
+  const unavailable = Array.isArray(agent.tools_unavailable) ? agent.tools_unavailable.length : 0;
+  if (unavailable) {
+    const chip = document.createElement("a");
+    chip.className = "cloud-chat-shared-line-warn";
+    chip.href = aboutHref;
+    chip.textContent = unavailable === 1
+      ? "1 tool isn't available to you"
+      : `${unavailable} tools aren't available to you`;
+    host.appendChild(chip);
+  }
+  return true;
+}
+
+const _sharedAgentReach = new Map();
+const _sharedAgentReachPending = new Set();
+let _sharedAgentReachGen = 0;
+
+function _agentPaused(agent) {
+  return !!agent && agent.mine === false && _agentOwnership(agent).owner_active === false;
+}
+
+function _paintPausedComposer(agent) {
+  const paused = _agentPaused(agent);
+  const ta = $("chat-input");
+  const send = document.querySelector("#chat-form .cloud-chat-send-btn");
+  if (ta) {
+    ta.disabled = paused;
+    if (paused) ta.placeholder = "This agent is paused";
+  }
+  if (send) send.disabled = paused;
+}
+
+function _summarizeReach(d) {
+  const data = d && !d.areas && d.data ? d.data : d;
+  if (!data || data.unavailable) return null;
+  const areas = (data.areas || []).filter(Boolean);
+  if (areas.some((a) => a.unresolved)) return null;
+  const dataArea = areas.find((a) => a.area === "data");
+  return {
+    dataOpen: !!(dataArea && dataArea.open_ended),
+    otherOpen: areas.some((a) => a.area !== "data" && a.open_ended),
+    nothing: !areas.some((a) => a.open_ended || (a.items || []).length || a.hidden_count || a.hidden_label),
+  };
+}
+
+function _paintTrustLine(host, agent) {
+  if (!host) return;
+  const shared = !!agent && agent.mine === false;
+  if (!shared) { host.hidden = true; return; }
+  const owner = _sharedOwnerName(agent) || "the owner";
+  if (_agentOwnership(agent).owner_active === false) {
+    host.textContent = `${owner}'s account is deactivated. This agent is paused until an admin reassigns or removes it.`;
+    host.hidden = false;
+    return;
+  }
+  const reach = _sharedAgentReach.get(agent.id);
+  const retryUnresolved = !!reach && reach.unresolved && Date.now() - reach.at > 60000;
+  if ((!reach || reach.gen !== _sharedAgentReachGen || retryUnresolved) && !_sharedAgentReachPending.has(agent.id)) {
+    if (retryUnresolved) reach.at = Date.now();
+    _sharedAgentReachPending.add(agent.id);
+    const gen = _sharedAgentReachGen;
+    fetch(`/api/v1/agents/${encodeURIComponent(agent.id)}/reach`, { credentials: "same-origin", cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
+      .then((d) => {
+        const summary = _summarizeReach(d);
+        _sharedAgentReach.set(agent.id, summary ? { ...summary, gen } : { unresolved: true, gen, at: Date.now() });
+      })
+      .catch(() => {})
+      .finally(() => {
+        _sharedAgentReachPending.delete(agent.id);
+        const cur = _selectedAgent();
+        const got = _sharedAgentReach.get(agent.id);
+        if (cur && cur.id === agent.id && got && got.gen === gen) _paintTrustLine(host, cur);
+      });
+  }
+  if (!reach || reach.unresolved) {
+    host.hidden = true;
+    return;
+  }
+  if (reach.dataOpen) {
+    host.textContent = `Answers with everything ${owner} can reach, including data you can't open yourself.`;
+  } else if (reach.nothing) {
+    host.textContent = `Answers with ${owner}'s access. Nothing is attached yet, so it can't read data.`;
+  } else if (reach.otherOpen) {
+    host.textContent = `Answers with ${owner}'s access. Data is limited to what they attached; its other areas are open-ended.`;
+  } else {
+    host.textContent = `Answers with ${owner}'s access, limited to what they attached.`;
+  }
+  host.hidden = false;
+}
+
 function _renderAgentHero({ animate = false } = {}) {
   const hero = $("chat-hero");
   const desc = $("chat-agent-desc");
@@ -6035,8 +6329,8 @@ function _renderAgentHero({ animate = false } = {}) {
       // unavailable" and an unscoped agent, showing the same questions from
       // the same packages, said nothing.
       if (sharedAgent) {
-        reach.textContent = "";
         reach.classList.remove("is-note");
+        _paintSharedAgentLine(reach, agent);
       } else {
         _paintReach(reach, source);
       }
@@ -6068,7 +6362,9 @@ function _renderAgentHero({ animate = false } = {}) {
     // about the agent, and not under the default one's, which is already the
     // product sentence. Only rendered at all on a first visit.
     const lede = $("chat-lede");
-    if (lede) lede.hidden = !agent;
+    if (lede) lede.hidden = !agent || sharedAgent;
+    _paintTrustLine($("chat-trust"), agent);
+    _paintPausedComposer(agent);
     // Provenance is dropped when the line above already names the one source
     // everything came from: an agent scoped to a single package printed its
     // name once in the reach line and then again under every question, three
@@ -6200,7 +6496,9 @@ async function _refreshAgents() {
     const usable = (res.data || []).filter(
       a => a.slug && (a.status === "ready" || a.is_default)
     );
+    _sharedAgentReachGen += 1;
     _runnableAgents = usable;
+    _knownAgents = (res.data || []).filter(a => a.slug);
     _agentsCache = usable.filter(a => a.mine);
   } catch (err) {
     console.warn("chat: could not load agents", err);
@@ -6520,6 +6818,7 @@ async function _ensureUploadChatId() {
  *  moment a render wipes the panel and set again only by a fetch that
  *  succeeded, so a failed or superseded load can never pass for "unchanged". */
 let _renderedHistory = { chatId: null, fingerprint: null };
+
 //: Which conversation's history the last successful fetch was for — the only
 //: proof that "no turns" means no turns. `_sessionHasTurns` starts out false
 //: on a switch, so before this equals `currentChatId` it is not evidence.
@@ -6579,6 +6878,7 @@ function _fnv1a(str) {
  *  good transcript had just been fetched (review on this change). */
 async function reconcileHistory(chatId) {
   const gen = _openGeneration;
+  const mark = _submitCounter;
   let history;
   try {
     history = await api(`/api/chat/sessions/${chatId}/messages`);
@@ -6594,6 +6894,20 @@ async function reconcileHistory(chatId) {
     _renderedHistory.fingerprint === _historyFingerprint(history)
   ) {
     return { ok: true, error: null, count: history.length, unchanged: true };
+  }
+  if (
+    !reconcileStillValid({
+      genAtStart: gen,
+      genNow: _openGeneration,
+      markAtStart: mark,
+      markNow: _submitCounter,
+      turnInFlight: _turnInFlight,
+      submitPending: _localSubmitPending,
+    })
+  ) {
+    return gen === _openGeneration
+      ? { ok: false, error: "a turn started while the history was loading", count: 0, unchanged: true }
+      : { ok: true, error: null, count: 0, superseded: true };
   }
   return loadAndRenderHistory(chatId, { prefetched: history });
 }
@@ -6946,6 +7260,150 @@ function _renderResumeFailure(detail) {
   setStatus(`Could not resume chat: ${detail}`, "error");
 }
 
+let _turnWatchOwnsSpinner = false;
+let _turnWatchCopyShown = false;
+
+function _applyWatchedTurnState(state, chatId) {
+  if (chatId !== currentChatId) return;
+  if (state === "running") {
+    if (_turnWatchCopyShown) { setStatus(""); _turnWatchCopyShown = false; }
+    if (!_turnInFlight) {
+      _turnWatchOwnsSpinner = true;
+      _reattachGuessedTurn = true;
+      setTurnInFlight(true, { immediate: true });
+    }
+    return;
+  }
+  if (_turnWatchOwnsSpinner) {
+    _turnWatchOwnsSpinner = false;
+    setTurnInFlight(false);
+  }
+  const copy = TURN_COPY[state];
+  if (copy) {
+    setStatus(copy, "info");
+    _turnWatchCopyShown = true;
+  } else if (_turnWatchCopyShown) {
+    setStatus("");
+    _turnWatchCopyShown = false;
+  }
+}
+
+const _turnWatcher = createTurnStatusWatcher({
+  fetchStatus: (chatId, tracked = []) => {
+    const query = tracked.length ? `?turn_ids=${encodeURIComponent(tracked.slice(0, 20).join(","))}` : "";
+    return api(`/api/chat/sessions/${chatId}/status${query}`);
+  },
+  now: () => Date.now(),
+  setTimer: (fn, ms) => setTimeout(fn, ms),
+  clearTimer: (id) => clearTimeout(id),
+  isHidden: () => document.hidden,
+  socketLive: () => !!ws && ws.readyState === WebSocket.OPEN && _serverReadySettled,
+  currentChatId: () => currentChatId,
+  openGeneration: () => _openGeneration,
+  submitPending: () => _localSubmitPending,
+  renderedAssistantId: (chatId) => (_renderedHistory.chatId === chatId ? assistantIdFromFingerprint(_renderedHistory.fingerprint) : undefined),
+  reconcile: (chatId) => reconcileHistory(chatId),
+  onState: _applyWatchedTurnState,
+  onTurnOutcome: (turn, chatId) => {
+    const copy = TURN_OUTCOME_COPY[turn.state];
+    if (copy && chatId === currentChatId) setStatus(copy, "info");
+  },
+  onRefused: (err) => { handleExpiredSession(err); },
+});
+
+let _quiesceChatId = null;
+let _quiesceStartedAt = 0;
+let _quiesceAttempt = 0;
+let _quiesceLastAt = 0;
+const QUIESCE_IDLE_RESET_MS = 30000;
+
+function _resetQuiesceRetry() {
+  _quiesceChatId = null;
+  _quiesceStartedAt = 0;
+  _quiesceAttempt = 0;
+}
+
+function _giveUpOnQuiesce(chatId) {
+  _resetQuiesceRetry();
+  _stopTurnWatcher();
+  setTurnInFlight(false);
+  onboardingNoteTurnEnded();
+  _restoreUndeliveredSubmits(chatId);
+  setStatus(WS_RECONNECT_FAILED_COPY, "error");
+}
+
+function _scheduleQuiesceRetry(chatId, reason) {
+  const now = Date.now();
+  if (_quiesceChatId !== chatId || now - _quiesceLastAt > QUIESCE_IDLE_RESET_MS) {
+    _quiesceChatId = chatId;
+    _quiesceStartedAt = now;
+    _quiesceAttempt = 0;
+  }
+  const delay = quiesceRetryDelay(_quiesceStartedAt, now, _quiesceAttempt);
+  if (delay === null) {
+    _giveUpOnQuiesce(chatId);
+    return;
+  }
+  _quiesceAttempt++;
+  _quiesceLastAt = now;
+  setStatus(QUIESCE_COPY[reason], "info");
+  const gen = _wsReconnectGen;
+  if (_wsReconnectTimer !== null) clearTimeout(_wsReconnectTimer);
+  _wsReconnectTimer = setTimeout(async () => {
+    _wsReconnectTimer = null;
+    if (gen !== _wsReconnectGen || currentChatId !== chatId) return;
+    if (ws && ws.readyState === 1) return;
+    try {
+      const t = await api(`/api/chat/sessions/${chatId}/ticket`, { method: "POST", headers: { "X-Turn-Ids": _turnWatcher.trackedIds(chatId).join(",") } });
+      if (gen !== _wsReconnectGen || currentChatId !== chatId) return;
+      await openSession(chatId, t.ws_url, {
+        reconnecting: true,
+        turnInFlight: !!(t && t.turn_in_flight),
+        turnStatus: t && t.turn_status ? t.turn_status : null,
+      });
+    } catch (err) {
+      if (gen !== _wsReconnectGen) return;
+      if (err && WS_MINT_FATAL_STATUS.has(err.status)) {
+        _giveUpOnQuiesce(chatId);
+        return;
+      }
+      _scheduleQuiesceRetry(chatId, reason);
+    }
+  }, delay);
+}
+
+let _submitCounter = 0;
+
+function applyTurnStateFrame(frame, attempt = 0) {
+  const copy = TURN_OUTCOME_COPY[frame.outcome];
+  if (copy && currentChatId) setStatus(copy, "info");
+  if (!currentChatId) return;
+  const action = turnStateReconcileAction({
+    outcome: frame.outcome,
+    late: frame.late === true,
+    turnInFlight: _turnInFlight,
+    submitPending: _localSubmitPending,
+  });
+  if (action === "defer") {
+    const chatId = currentChatId;
+    setTimeout(() => {
+      if (chatId === currentChatId) applyTurnStateFrame(frame, attempt + 1);
+    }, 2000);
+  }
+  if (action === "now") Promise.resolve(reconcileHistory(currentChatId)).catch(() => {});
+}
+
+function _stopTurnWatcher() {
+  _turnWatcher.stop();
+  _turnWatchOwnsSpinner = false;
+  if (_turnWatchCopyShown) {
+    _turnWatchCopyShown = false;
+    setStatus("");
+  }
+}
+
+document.addEventListener("visibilitychange", () => _turnWatcher.visibilityChanged());
+
 /** Open (or resume) a chat session.
  *
  * For an existing ``chatId`` we POST ``/sessions/{id}/ticket`` to mint a
@@ -6963,12 +7421,16 @@ function _renderResumeFailure(detail) {
  * FAILS says so in the transcript instead of silently leaving the caller on
  * the pre-conversation hero with a dead id in hand.
  */
-async function openSession(chatId, wsUrlOverride, { restoring = false, reconnecting = false, turnInFlight: turnInFlightHint = null } = {}) {
+async function openSession(chatId, wsUrlOverride, { restoring = false, reconnecting = false, turnInFlight: turnInFlightHint = null, turnStatus: turnStatusHint = null } = {}) {
   // Claim this open. Every await below is followed by a check that we are
   // still the newest one; a superseded call returns without touching the
   // transcript, `currentChatId` or `ws`.
+  if (typeof _renderToolsNote === "function" && chatId !== currentChatId) {
+    _renderToolsNote(_toolsNoteByChat.get(chatId) || null);
+  }
   _userNotesOnConversationChange(chatId, currentChatId);
   const openGen = ++_openGeneration;
+  _stopTurnWatcher();
   _journeyClaimOpen(openGen);
   const prevSock = ws;
   if (ws) { ws.close(); ws = null; }
@@ -7170,14 +7632,18 @@ async function openSession(chatId, wsUrlOverride, { restoring = false, reconnect
   // the ticket's `turn_in_flight` too — there is nothing else to read it from
   // before the socket exists.
   let turnInFlight = turnInFlightHint === true;
+  let turnStatus = turnStatusHint || (turnInFlightHint === true ? { state: "running" } : null);
   if (!wsUrl) {
     try {
-      const t = await api(`/api/chat/sessions/${chatId}/ticket`, { method: "POST" });
+      const t = await api(`/api/chat/sessions/${chatId}/ticket`, { method: "POST", headers: { "X-Turn-Ids": _turnWatcher.trackedIds(chatId).join(",") } });
       if (openGen !== _openGeneration) return; // superseded while minting
       wsUrl = t.ws_url;
       // #1973: the server knows whether an answer is being written right now.
       // Absent on an older server — falsy, i.e. today's behavior.
       turnInFlight = !!(t && t.turn_in_flight);
+      turnStatus = t && t.turn_status && t.turn_status.state
+        ? t.turn_status
+        : { state: turnInFlight ? "running" : "idle" };
     } catch (err) {
       if (openGen !== _openGeneration) return;
       // NOT `_renderRestoreFailure`, even while restoring: the transcript
@@ -7208,6 +7674,7 @@ async function openSession(chatId, wsUrlOverride, { restoring = false, reconnect
   // guard could not do (#2156).
   _reattachGuessedTurn = !!turnInFlight;
   setTurnInFlight(!!turnInFlight, { immediate: true });
+  _turnWatchOwnsSpinner = !!turnInFlight;
   // Arms the reconciliation check in handleFrame's `ready`/`runner_ready`
   // case — see `_historyRecheckPending`'s own comment.
   _historyRecheckPending = true;
@@ -7264,6 +7731,7 @@ async function openSession(chatId, wsUrlOverride, { restoring = false, reconnect
     // A rejection is not a dropped connection — a new socket would be turned
     // away identically, so skip the retries and say so now.
     if (WS_CLOSE_REJECTED.has(ev.code)) {
+      _stopTurnWatcher();
       setStatus(WS_RECONNECT_FAILED_COPY, "error");
       return;
     }
@@ -7272,7 +7740,12 @@ async function openSession(chatId, wsUrlOverride, { restoring = false, reconnect
     // recovery here, the failure belongs in the transcript with the draft
     // it protects, not in a corner nobody is looking at while typing.
     if (WS_CLOSE_SHUTTING_DOWN.has(ev.code)) {
+      _stopTurnWatcher();
       _restoreUndeliveredSubmits(currentChatId);
+      return;
+    }
+    if (ev.code === 1013 && QUIESCE_COPY[ev.reason]) {
+      _scheduleQuiesceRetry(chatId, ev.reason);
       return;
     }
     // Everything below is connection state, which the reader is not asked to
@@ -7283,6 +7756,7 @@ async function openSession(chatId, wsUrlOverride, { restoring = false, reconnect
     if (ev.code === 1000) return;
     _scheduleWsReconnect(chatId);
   };
+  _turnWatcher.observe(chatId, openGen, turnStatus);
 }
 
 function handleFrame(frame) {
@@ -7324,6 +7798,8 @@ function handleFrame(frame) {
   switch (frame.type) {
     case "ready":
     case "runner_ready":
+      _stopTurnWatcher();
+      if (typeof _resetQuiesceRetry === "function") _resetQuiesceRetry();
       // Connected is the NORMAL state, and so is having reconnected — the
       // permanent "Connected." pill, the "Disconnected" one and the transient
       // "Resuming session…" line all told the reader about infrastructure
@@ -7492,6 +7968,9 @@ function handleFrame(frame) {
       break;
     case "session_renamed":
       applySessionRename(frame);
+      break;
+    case "turn_state":
+      applyTurnStateFrame(frame);
       break;
     case "approval_request":
       renderApprovalRequest(frame);
@@ -12921,6 +13400,7 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
   // unrelated turn that finished while this chat was disconnected. Only from
   // here on is there an unpersisted bubble the reconciliation could wipe.
   _localSubmitPending = true;
+  _submitCounter++;
   if (echo) renderMessage({ role: "user", content: text });
   // The optimistic bubble just drawn — kept only so that a submit the server
   // never persisted can take it back out of the transcript when the text
@@ -13428,6 +13908,7 @@ $("chat-form").onsubmit = async (e) => {
   e.preventDefault();
   // The text on screen is already on its way — see `_holdComposer`.
   if (_composerHeld) return;
+  if (_agentPaused(_selectedAgent())) return;
   const text = $("chat-input").value.trim();
   await submitUserMessage(text);
 };
@@ -15993,7 +16474,7 @@ if (_recoveredDraftAttachments.length) {
         '<select id="pub-dlg-visibility">' +
         '<option value="">Instance default</option>' +
         '<option value="instance">Instance — everyone signed in (per sharing)</option>' +
-        '<option value="public">Public — anyone with the link</option>' +
+        (window.AGNES_ARTIFACT_PUBLIC_LINKS === false ? "" : '<option value="public">Public — anyone with the link</option>') +
         '</select>' +
         '<label for="pub-dlg-design-system">Design system</label>' +
         '<select id="pub-dlg-design-system"><option value="">None</option></select>';
@@ -16724,13 +17205,15 @@ if (_recoveredDraftAttachments.length) {
     if (!bubbles.length) return;
     const texts = bubbles.map((b) => b.textContent || "");
     const byBubble = new Map();
-    for (const f of files.filter(isDeliverable)) {
+    const unchipped = bubbles.map((b) => !b.querySelector(":scope > .cloud-chat-file-chips"));
+    for (const f of files.filter((x) => isDeliverable(x) && !HELPER_SCRIPT_RE.test(x.name || x.path || ""))) {
       // The whole name, not a substring: `deck.pptx` must not land on an
       // answer about `old-deck.pptx`. Every answer that names it gets the
       // chip, as live delivery gives one to the first answer and to each that
       // saved the deck again.
       const named = mentionPattern(f.name);
       texts.forEach((t, i) => {
+        if (!unchipped[i]) return;
         if (!t.includes(f.path) && !named.test(t)) return;
         if (!byBubble.has(i)) byBubble.set(i, []);
         byBubble.get(i).push(f);

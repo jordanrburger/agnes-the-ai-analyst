@@ -28,6 +28,7 @@ from rich.console import Console
 from rich.table import Table
 
 from cli.client import api_delete, api_get, api_post, api_put
+from cli.toolset_render import render_toolset
 from src.identifier_validation import is_safe_identifier
 from src.mcp_tool_shape import input_schema_problem
 
@@ -1240,6 +1241,73 @@ def tool_register(
     typer.echo(f"Registered tool: {exposed_name} (tool_id={tid}, mode={mode})")
 
 
+@tool_app.command("update")
+def tool_update(
+    tool_id: str = typer.Argument(..., help="Full tool_id (e.g. 'src_abc.accounts')"),
+    mutating: bool | None = typer.Option(
+        None,
+        "--mutating/--no-mutating",
+        help="Mark the tool as write/mutating, or clear the flag. Omit to leave it unchanged.",
+    ),
+    enabled: bool | None = typer.Option(
+        None,
+        "--enabled/--disabled",
+        help="Enable or disable the tool. Omit to leave it unchanged.",
+    ),
+    description: str | None = typer.Option(
+        None,
+        "--description",
+        help="Replace the tool description",
+    ),
+    description_file: Path | None = typer.Option(
+        None,
+        "--description-file",
+        help="Replace the tool description with the contents of a file",
+    ),
+    input_schema: str | None = typer.Option(
+        None,
+        "--input-schema",
+        help="Replace the tool's JSON Schema for its arguments, as a JSON object or @path to a JSON file",
+    ),
+):
+    """Change fields of a registered tool without re-registering it.
+
+    Only the fields you pass are sent; grants, the stored input schema and
+    every other field stay as they are. Maps to ``PUT /api/admin/mcp-tools/{tool_id}``.
+    """
+    if description is not None and description_file is not None:
+        typer.echo("--description and --description-file are mutually exclusive", err=True)
+        raise typer.Exit(2)
+    payload: dict = {}
+    if mutating is not None:
+        payload["mutating"] = mutating
+    if enabled is not None:
+        payload["enabled"] = enabled
+    if description is not None:
+        payload["description"] = description
+    if description_file is not None:
+        try:
+            payload["description"] = description_file.expanduser().read_text(encoding="utf-8")
+        except (OSError, UnicodeError) as exc:
+            typer.echo(f"--description-file: cannot read {str(description_file)!r}: {exc}", err=True)
+            raise typer.Exit(2) from exc
+    if input_schema is not None:
+        payload["input_schema"] = _parse_input_schema(input_schema)
+    if not payload:
+        typer.echo(
+            "Nothing to update: pass at least one of --mutating/--no-mutating, --enabled/--disabled, "
+            "--description, --description-file or --input-schema",
+            err=True,
+        )
+        raise typer.Exit(2)
+    from urllib.parse import quote
+
+    resp = api_put(f"/api/admin/mcp-tools/{quote(tool_id, safe='.')}", json=payload)
+    if resp.status_code != 200:
+        _fail(resp)
+    typer.echo(f"Updated tool {tool_id}: {', '.join(sorted(payload))}")
+
+
 @tool_app.command("delete")
 def tool_delete(
     tool_id: str = typer.Argument(..., help="Full tool_id (e.g. 'src_abc.accounts')"),
@@ -1254,3 +1322,30 @@ def tool_delete(
     if resp.status_code not in (200, 204):
         _fail(resp)
     typer.echo(f"Deleted tool {tool_id}")
+
+
+@mcp_app.command("effective-tools")
+def effective_tools(
+    agent_id: str = typer.Argument(..., help="Agent id"),
+    user: str = typer.Option(..., "--user", help="Email or id of the person to inspect"),
+    surface: str = typer.Option("interactive", "--surface", help="interactive or api"),
+    as_json: bool = typer.Option(False, "--json", help="Emit raw JSON to stdout"),
+):
+    """Show which passthrough tools a named person would have on an agent, read-only.
+
+    Maps to `GET /api/admin/agents/{agent_id}/tools`. It starts no run and
+    uses no token or upstream call; the lookup is audited.
+    """
+    if surface not in ("interactive", "api"):
+        typer.echo("--surface must be interactive or api", err=True)
+        raise typer.Exit(2)
+    from urllib.parse import quote
+
+    resp = api_get(
+        f"/api/admin/agents/{quote(agent_id.strip(), safe='')}/tools",
+        params={"user": user, "surface": surface},
+    )
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    render_toolset(body, as_json=as_json, heading=f"Tools for {body.get('evaluated_user_id') or user}")

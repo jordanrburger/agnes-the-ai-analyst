@@ -155,14 +155,36 @@ class ArtifactHeadSummary(_Out):
     head_summary_source: str | None = None
 
 
+class ArtifactCover(_Out):
+    cover_source: Literal["author", "extracted", "generated"] = Field(
+        description="Where the cover comes from: uploaded by an Editor, extracted from the head version, or generated."
+    )
+    cover_url: str = Field(
+        description="Main-host path of the cover image; the h query parameter changes whenever the image does."
+    )
+
+
 class ArtifactDetail(ArtifactOut, ArtifactHeadSummary):
-    """``GET /api/artifacts/{id}`` — the artifact plus its head version's summary."""
+    """``GET /api/artifacts/{id}`` — the artifact plus its head version's summary and cover."""
+
+    cover_source: Literal["author", "extracted", "generated"] | None = Field(
+        default=None,
+        description="Where the cover comes from: uploaded by an Editor, extracted from the head version, or generated.",
+    )
+    cover_url: str | None = Field(
+        default=None,
+        description="Main-host path of the cover image (GET, read access); the h query parameter busts caches.",
+    )
 
 
 class ArtifactCapabilities(_Out):
     edit: bool = Field(description="The caller may change the artifact's settings (Editor or better).")
     share: bool = Field(description="The caller may change who can open it (owner or admin).")
     ask_agnes: bool = Field(description="The instance allows Ask Agnes in artifacts, so the per-artifact switch works.")
+    public_links: bool = Field(
+        default=True,
+        description="The instance allows public links; false when artifacts.external_access is deny.",
+    )
 
 
 class ArtifactListItem(ArtifactDetail):

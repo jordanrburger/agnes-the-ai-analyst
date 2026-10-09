@@ -164,21 +164,85 @@ with them; the runs stay in the schedule's history.
 If the agents page tells you that you cannot chat yet, web chat has not been
 turned on for any of your groups — ask an admin.
 
+## Which tools will my agent get?
+
+An agent's tools from connected services (passthrough tools) depend on who is
+running it: your groups' grants, whether the connection signs in with your own
+account, and whether you have connected it. [Agents](/agents) shows a
+**Tools for you** section for each agent, and `agnes agent tools <agent>`
+prints the same list. Every tool is one of:
+
+- **available** — the agent can use it for you;
+- **limited** — it is offered but a call may be refused, for example because
+  you have not connected your own account to that service, or because the tool
+  needs approval and, on an unattended run, has not been approved in advance;
+- **unavailable** — the agent does not get it, with the reason.
+
+Each tool that is not available carries a short reason and what to do about
+it. Tools you cannot be told about (a service you have no access to) are only
+counted: "N more tools are unavailable; the agent's owner can say why". A
+message that says the tools could not be checked means the check itself did
+not run, which is not the same as having no tools. The check covers
+passthrough tools only. Where the check does not apply to the chat engine an
+instance runs, the page says "not checked" instead of a list.
+
+An Admin can look at the same list for a named person with
+`agnes admin mcp effective-tools <agent id> --user <email>`. It only reads: it
+starts no run, uses no sign-in of that person and is recorded in the audit
+trail.
+
 ## Sharing an agent
 
-An agent shared with one of your groups appears in your own list at
-[Agents](/agents), marked with its owner. You can chat with it, but only the
-owner can change or delete it. Its **Chat** button opens [Chat](/chat) with
+An agent shared with one of your groups appears on [Agents](/agents) under
+**Shared with you**, apart from the agents you built. Each card names its
+owner and how it reached you (`Dana Novak · via Sales Ops`, or `shared with
+everyone`). You can chat with it, but only the owner can change or delete it,
+or dismiss its runs that are asking for attention, so a shared card has no
+menu. A draft someone else is still working on shows as
+**Draft · may still change**. Its **Chat** button opens [Chat](/chat) with
 the agent's name at the top. If the share was removed or the agent was
 deleted, Chat says "Agent unavailable or you lack access." and stays on your
 usual chat.
 
-To share one of your agents with a group, ask an admin — agent sharing is
-managed by admins, and on some instances a share request waits for an
-admin's approval.
+Open a shared agent to see its **About** page. It is read-only and tells you:
+
+- **What it does**, and how it opens a conversation.
+- **What it answers with**: the data, skills, connections and memory it is
+  limited to, under its owner's access. Anything you cannot see yourself is
+  counted ("1 collection you can't see"), never named.
+- **Where it acts as the owner**: a connection that runs under the owner's
+  login says so, because what you change there is changed under their account.
+- **Which tools are not available to you**, and why.
+- **How it's instructed**, collapsed, in the owner's own words.
+
+**Preview** on that page runs the saved agent, and **Chat** starts a
+conversation. If the owner's account is deactivated the page warns that the
+agent may stop answering; ask an admin who should look after it.
+
+To share one of your agents, open **Share** from the card's **⋮** menu, from
+the sharing status on the card, or from the builder header. Tick the groups
+that should use it; you can share only with groups you are in, or with
+everyone.
+
+- **Instant or waiting.** If you are an admin, or your instance has no
+  approval step, a tick takes effect right away. Otherwise a group you add
+  waits for an admin to approve it, and the card shows it as waiting. Groups
+  that already had the agent keep it meanwhile.
+- **You are told.** When an admin approves or declines, the decision lands in
+  your notifications (and by email or chat where your instance has those set
+  up).
+- **Withdraw by unticking.** Unticking a waiting group cancels the request;
+  unticking a group that has the agent removes its access immediately.
+- **Declined shares say why.** A declined group shows the admin's reason in
+  the Share dialog until you ask for that group again or dismiss it.
+- **Edits reach colleagues right away.** People you share with use the
+  current version of the agent, so a change you save applies to them
+  immediately.
+
+Colleagues use the agent with *your* data access, limited to what you attached.
 
 **Before you share, check what you attached.** A shared agent works within
-*your* access, narrowed to what you attached — not the other person's. Treat
+your access, narrowed to what you attached, not the other person's. Treat
 everything under **Data & resources** as something the people you share it
 with may get answers from.
 
@@ -195,14 +259,28 @@ person signs in with their own login offers three choices under
   changes as you.
 - **Nobody else**: nobody but you gets that connection's tools in this agent.
 
-Someone the agent is shared with sees, on the agent's card and under each
-connection, which of its tools are **not available to you** and why — the
-owner kept the connection to themselves, or your groups have no grant on the
-tool. A tool or connection your groups may not see at all is counted, not
-named. `agnes agent show <id>` prints the same warning, `agnes agent ask`
-prints it before the answer, and the agent itself is told at the start of a
-conversation, so it says so in its first reply instead of promising a step it
-cannot take.
+Whoever runs an agent, its owner included, is warned about the passthrough
+tools that are missing or limited for them, with the reason. The warning is
+labelled **Passthrough tools, checked at run start**: it is one snapshot taken
+when the run starts and then reused everywhere — the banner at the top of a new
+chat, the agent's card and the connection rows on [Agents](/agents),
+`agnes agent show <id>`, the result of `agnes agent ask` (printed before the
+answer), a scheduled or triggered run's result, and the agent's own
+instructions, so it says so in its first reply instead of promising a step it
+cannot take. It is not refreshed during the run and it does not cover built-in
+tools. A tool or connection your groups may not see at all is counted, not
+named. If the check itself fails, every one of those places says so; that is
+never the same as "everything is available".
+
+On an unattended run (the API, a schedule or a trigger) nobody can approve a
+tool that needs approval, so such a tool shows as **limited** until the agent's
+owner has approved it in advance. Which tools need approval depends on the
+engine the instance runs agents on: on the default engine, a tool that changes
+data; on the Docker engine, every connected-service tool, including read-only
+ones. On a chat, whether someone can approve it depends on who is connected
+when the tool is called, so no approval state is shown. The Docker engine gets
+the same check as the default one, and the list matches the tools the agent
+really starts with.
 
 **Runs of a shared agent.** Everyone who may use a shared agent sees its
 list of runs, but what a run was asked and answered is shown only to the
@@ -321,6 +399,20 @@ runs out while its conversation is being opened, that conversation stays empty).
 recorded as failed with the code `start_deadline_passed` and the message says how long
 it waited. Run it again if you still need it.
 
+**Why a run ended.** `agnes agent run show <slug> <run-id>` has an `ended:` line and a
+`compactions:` line. `completed` means the engine finished its turn normally; it says
+nothing about whether the task succeeded, which the run's status and summary tell you.
+`background_wait` means the agent ended its turn while work it started in the background
+was still running, so the answer may be early. `context_exhausted` means the
+conversation outgrew the model's context: split the task into smaller runs.
+`max_turns`, `budget_exhausted` and `timed_out` mean a limit stopped the run. `unknown`
+means the engine gave no clear sign of a normal ending, for example the connection
+dropped; read the conversation before relying on the result. `compactions` counts how
+often the engine had to compress the conversation to keep going: `0` means none, a number
+marked `at least` means the run ended before the count was complete, and `unknown` means
+the run was recorded before this existed. A turn the engine paused because it was using
+an unusually large amount of AI shows `budget_exhausted`; continue it to resume.
+
 `list`, `show`, `ask` and `chat` work with your normal CLI login.
 Changing settings with `agnes agent update` needs a full-surface personal
 token loaded with `agnes auth import-token` (or an interactive sign-in). That
@@ -360,6 +452,33 @@ once.
 If {{ brand }} cannot record the run, the call answers `503` with
 `run_record_unavailable` and nothing runs; retry it.
 
+If the agent's conversation is deleted while the call is waiting, the call
+answers `409` with `session_purged` and whatever the agent had answered so far
+as `partial_answer`. A background job ends `failed` with the same code. A
+partial answer is not a finished one, and the deleted conversation is not
+resumed.
+
+**Stopping a run.** When your administrator has turned run cancelling on, you
+can stop a run you started, a run of your own agent that runs with your
+permissions, or (as an Admin) any run: `agnes agent run cancel <run_id>`, or
+`POST {{ server_url }}/api/v1/agent-runs/<run_id>/cancel`. A run that had not
+started yet stops at once (`stopped`). A run that was already working answers
+`requested`: the stop was sent, and the run counts as stopped only once that is
+confirmed. Its further purchases are refused straight away. On some engines a
+stop can stay `requested` for good, because the engine cannot confirm it.
+The answer also lists what the run bought: paid, signed but not yet settled,
+reserved, and refused. A caller waiting on the run gets `409` with
+`run_cancelled` and the answer so far.
+
+On the [Agents](/agents) page, open your agent and its **Runs** section: a run
+you may stop has a **Cancel run** button while it is queued or running. A run
+that has already ended has none; stop it from the CLI or the API if you need
+to. After you confirm, the run's row says
+what happened — stopped, stop requested, already finished, or already stopped —
+and lists what the run bought. Amounts appear only if you funded those
+purchases or are an Admin; otherwise you see how many there were. A run whose
+stop is not confirmed yet is marked **stop requested**.
+
 **Limits a script runs into.** Every run opens a conversation, and conversations
 are limited per person, across every surface — see
 [If you hit your conversation limit](/documentation/chats#if-you-hit-your-conversation-limit).
@@ -372,13 +491,61 @@ long to wait. Neither refusal is a lost message — the conversation is unchange
 
 **Fetching a run's generated files.** A one-shot run (`agent_ask` /
 `POST /responses`) that writes a file — a report, a spreadsheet, a generated
-deck — used to leave it reachable only from the web chat UI. From Desktop or
-an MCP client, list a job's files with the `agent_job_files` tool and fetch
-one with `agent_job_file_download`, both keyed on the job id `agent_ask`
-returned. A small file (under 256 KB) comes back inline in the tool's
-response; a larger one comes back as a `download_url` you fetch yourself with
-the same bearer token. Same REST routes: `GET /api/v1/jobs/<job_id>/files` and
-`GET /api/v1/jobs/<job_id>/files/download`.
+deck — hands you its files two ways, depending on how the answer came back.
+A normal answer carries a `session_id`: list its files with the
+`agent_session_files` tool and fetch one with `agent_session_file_download`
+(`agent_ask` also lists the files it produced right in its result, and keeps
+the `session_id` and the answer even when the run fails after its turn, for
+example on a schema mismatch). A run that outlasted the wait and became a
+background job carries a `job_id` instead: use `agent_job_files` and
+`agent_job_file_download`; the job also reports its `session_id` as soon as it
+has one. A scheduled or triggered run keeps its `session_id` on the run itself
+(`agent_runs`, `agent_run_get`). Files written by an agent your agent handed a
+request to appear in the same listing, marked with their own session id:
+fetch those with that id. A small file (under 256 KB) comes back inline in
+the tool's response; a larger one comes back as a signed `download_url` you
+can open in a browser with no sign-in, valid for ten minutes by default (an
+admin can change this with `agent_runtime.file_link_ttl_s` in server config).
+A link needs the instance's public URL (`server.public_url` in server
+config); an opened link that has expired shows a short "link expired" page.
+A file larger than `chat.agent_api_artifact_max_bytes` (25 MB by default) is
+not kept once the run's sandbox ends. The same from a terminal:
+`agnes agent ask` prints the session id and the produced files on stderr after
+the answer, `agnes agent files <session_id>`,
+`agnes agent file <session_id> <path> --out <file>` (streamed to disk; it
+refuses to replace an existing file unless you add `--force`, and `--out -`
+streams the bytes to stdout so you can pipe them), and
+`--link` to print the signed link instead of downloading (add `--job` when you
+have a job id). In Slack, a direct-message reply that produced files is
+followed by a message with a signed link per file (up to ten); a channel
+thread only says how many files exist and points to the web chat. REST:
+`GET /api/v1/sessions/<session_id>/files`, `.../files/download` and
+`POST .../files/link` (only a file under `outputs/` can be linked), or the
+`/api/v1/jobs/<job_id>/files` equivalents.
+
+**In Claude Desktop, step by step.** After the agent answers, ask Claude to
+fetch the files the agent produced. It lists them with `agent_session_files`
+and downloads a small one itself. For a larger file it hands you a link: open
+it in your browser within the validity period, or ask Claude for a fresh one.
+Whoever holds a link can open that file until it expires, so do not paste it
+where others should not read it. A link stops working when the person who made
+it is deactivated or loses access to chat. The list in `agent_ask`'s result
+leaves out uploaded files and helper scripts, and `agnes agent ask` leaves out
+uploaded files; `agent_session_files` and `agnes agent files` list everything.
+
+### Extra egress hosts
+
+`agnes agent profile set <slug> --egress-host <host>` asks for an extra network
+host the agent's sandbox may reach (kai engine on E2B only, DNS names, no IP
+addresses). Two different things are involved: your request, and the instance
+ceiling `agents.execution.allowed_egress_hosts`, which the operator sets in
+`instance.yaml`. It is not editable in [Server config](/admin/server-config)
+today. A request outside the ceiling is refused, and the message tells you
+whether the ceiling is empty (no extra host is allowed at all) or lists what it
+allows. `agnes agent profile show <slug>` prints the ceiling and where it comes
+from; ask your operator to widen it. If the operator's list contains an entry
+that can never match (an IP address, or a DNS name spelling one), `show` prints
+a warning; the entry is still kept.
 
 ## Handing a request to another agent
 

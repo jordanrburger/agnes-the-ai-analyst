@@ -547,17 +547,29 @@ works while the connection's crawl is running, queued or hung.
   already shows, inside its own Scope or Permission Zone, and only when the
   caller can read every Collection the folder's files are routed to. Every
   refusal answers the same `404 folder_not_reindexable`; the reason is logged.
-  Agent principals are refused for now. The request is audited as
+  An agent principal is authorized through its own effective scope for every
+  destination, and the audit record names the agent; when the job starts, the
+  agent's authority is resolved again. The request is audited as
   `collection.folder_reindex_requested`. When the job starts it checks again:
   the folder must still be at the requested path, route to the same
   Collections, and the requester must still read all of them; otherwise the
   job fails with `folder_moved`, `destinations_changed` or `access_revoked`.
   A reader can tell from the answer (202 or 404) whether a folder they see
   holds a Permission Zone they cannot read; nothing else about it is revealed.
+- **From a pasted link.** A SharePoint URL (address bar, library view or
+  "Copy link") is accepted instead of a path, in the Library search box, the
+  CLI and the MCP tool. Its host must be the host of a drive feeding the
+  Collection (checked with `GET /drives/{id}?$select=webUrl` before the link
+  is sent anywhere); Graph `/shares/u!{base64url}/driveItem` then resolves it
+  to the folder, which needs no indexed file yet. The same Scope, Zone and
+  destination checks apply, and every refusal is still the same 404.
 - **Which Scope.** The folder maps to the Scope whose stored `rel_root` holds
   it (the deeper one wins when two do), with no Graph call; one call then
   finds the folder's item id. A stale `rel_root` is refreshed from Graph and
-  the lookup retried once.
+  the lookup retried once. A pasted link picks the Scope the same way, among
+  every connection's Scopes on the link's drive, and runs through the
+  connection that owns it. A folder that only a site Scope feeds is not
+  offered: the site's drives are not enumerated yet (#3864).
 - **New items with their own permissions** are treated as the crawl treats
   them: the reindex applies the Scope's `excluded_subtrees` and does not probe
   new items itself. The planned probe waits on #3633 (Graph rejects the
@@ -576,6 +588,14 @@ works while the connection's crawl is running, queued or hung.
   are routed to the Zone's Collection, but a file deleted inside a Zone is not
   removed by the reindex; the full listing does not remove it either yet
   (#3536).
+- **Notification.** When the job finishes or fails, the person who asked
+  (for an agent request, the person driving the agent) gets an inbox
+  notification of kind `folder_reindex` with the counts or a plain reason,
+  linking back to the folder in the Library. The worker sends it only once
+  the job row is final (`done`, or `failed` with no retry left, including a
+  job the lease reaper finalizes), never for an attempt that will be
+  retried. A request deduplicated onto a running job does not add its
+  caller: the notice goes to whoever started the job.
 
 ## 6. Optional LLM stages (each a cost switch, default off)
 
@@ -666,6 +686,15 @@ run` · `Certificate expired`, folded in that severity order) sits beside
 five absolute numbers (Indexed, Not indexed, Facts, Shared with, Spent)
 and a live line while a run is going (`N of ≈ M files · rate files/min ·
 about ETA left`, or `Extracting facts · N of M` during the facts phase).
+The Indexed tile follows the status poll's connection-wide
+`indexed_documents`, and the Runs panel's row is the **Latest run**, named
+by its kind (`crawl`, a retry, a forced reprocess, a full re-crawl — the
+status payload's per-run `trigger`) with the connection's own indexed total
+beside it: after a targeted retry its counters describe that one run, not
+the connection. The Facts panel's "Rejected facts (last pass)" reads the
+newest facts-ingest run report touching THIS connection's own scope
+collections (`graph_ingest_runs_repo().latest_for_corpus_ids_by_key`),
+never the newest run on the instance.
 The live line's rate reads `GET …/extraction/status`'s `files_per_min`
 (the fleet view's own windowed-rate computation, `_files_per_min`); the
 `Queued` rung reads the new `crawl_job` field — the queued/running

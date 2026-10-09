@@ -619,7 +619,7 @@ def test_a_dead_runner_stops_the_row_pulsing(manager):
         await manager.send_user_message(s.id, "hello")
         seen = _subscribe("u@x")
 
-        manager._partial_save(live, reason="shutdown")
+        await manager._partial_save(live, reason="shutdown")
 
         assert _pairs(seen) == [("idle", "error")]
 

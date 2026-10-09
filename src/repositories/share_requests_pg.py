@@ -18,7 +18,7 @@ from typing import Any, Dict, List, Optional, Tuple
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
-_VALID_STATUSES = frozenset({"pending", "approved", "rejected"})
+_VALID_STATUSES = frozenset({"pending", "approved", "rejected", "withdrawn"})
 _DECISIONS = frozenset({"approved", "rejected"})
 
 
@@ -110,10 +110,86 @@ class ShareRequestsPgRepository:
             )
         return [dict(r) for r in rows]
 
+    def list_pending_for_resources(self, resource_type: str, resource_ids: List[str]) -> List[Dict[str, Any]]:
+        if not resource_ids:
+            return []
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        """SELECT * FROM share_requests
+                            WHERE resource_type = :rt AND resource_id IN :rids AND status = 'pending'
+                            ORDER BY created_at"""
+                    ).bindparams(sa.bindparam("rids", expanding=True)),
+                    {"rt": resource_type, "rids": list(resource_ids)},
+                )
+                .mappings()
+                .all()
+            )
+        return [dict(r) for r in rows]
+
+    def list_latest_per_group(self, resource_type: str, resource_ids: List[str]) -> List[Dict[str, Any]]:
+        """The newest request (any status) per ``(resource_id, requested_group_id)``.
+
+        "Newest" is by creation time, so a fresh pending or withdrawn request
+        supersedes an older decline; the caller decides what each status
+        means (an owner-facing decline is a latest row that is ``rejected``
+        and still unseen)."""
+        if not resource_ids:
+            return []
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        """SELECT DISTINCT ON (resource_id, requested_group_id) *
+                             FROM share_requests
+                            WHERE resource_type = :rt AND resource_id IN :rids
+                            ORDER BY resource_id, requested_group_id, created_at DESC, id DESC"""
+                    ).bindparams(sa.bindparam("rids", expanding=True)),
+                    {"rt": resource_type, "rids": list(resource_ids)},
+                )
+                .mappings()
+                .all()
+            )
+        return [dict(r) for r in rows]
+
+    def count_pending_for_live_resources(self, resource_type: str) -> int:
+        """Exact number of pending requests whose resource is a live
+        (non-deleted) agent — one query, no per-row lookups."""
+        if resource_type != "agent":
+            raise ValueError("count_pending_for_live_resources supports only 'agent'")
+        with self._engine.connect() as conn:
+            return int(
+                conn.execute(
+                    sa.text(
+                        """SELECT COUNT(*) FROM share_requests sr
+                             JOIN agents a ON a.id = sr.resource_id
+                            WHERE sr.resource_type = 'agent' AND sr.status = 'pending'
+                              AND a.deleted_at IS NULL"""
+                    )
+                ).scalar()
+                or 0
+            )
+
+    def oldest_pending_at(self, resource_type: str) -> Optional[datetime]:
+        if resource_type != "agent":
+            raise ValueError("oldest_pending_at supports only 'agent'")
+        with self._engine.connect() as conn:
+            return conn.execute(
+                sa.text(
+                    """SELECT MIN(sr.created_at) FROM share_requests sr
+                         JOIN agents a ON a.id = sr.resource_id
+                        WHERE sr.resource_type = 'agent' AND sr.status = 'pending'
+                          AND a.deleted_at IS NULL"""
+                )
+            ).scalar()
+
     def list_for_admin(
         self,
         *,
         status: Optional[List[str]] = None,
+        resource_type: Optional[str] = None,
+        resource_id: Optional[str] = None,
         limit: int = 100,
         skip: int = 0,
     ) -> Tuple[List[Dict[str, Any]], int]:
@@ -130,6 +206,12 @@ class ShareRequestsPgRepository:
                 keys.append(f":{k}")
                 params[k] = s
             clauses.append(f"status IN ({','.join(keys)})")
+        if resource_type:
+            clauses.append("resource_type = :rt")
+            params["rt"] = resource_type
+        if resource_id:
+            clauses.append("resource_id = :rid")
+            params["rid"] = resource_id
         where = ("WHERE " + " AND ".join(clauses)) if clauses else ""
 
         with self._engine.connect() as conn:
@@ -146,7 +228,7 @@ class ShareRequestsPgRepository:
             )
         return [dict(r) for r in rows], int(total)
 
-    def decide(self, id: str, *, status: str, decided_by: str) -> Optional[Dict[str, Any]]:
+    def decide(self, id: str, *, status: str, decided_by: str, note: Optional[str] = None) -> Optional[Dict[str, Any]]:
         """Transition a PENDING request to ``approved``/``rejected``.
 
         Returns ``None`` (no-op) when the request doesn't exist or was
@@ -160,10 +242,56 @@ class ShareRequestsPgRepository:
             row = conn.execute(
                 sa.text(
                     """UPDATE share_requests
-                          SET status = :status, decided_by = :by, decided_at = :now
+                          SET status = :status, decided_by = :by, decided_at = :now, note = :note
                         WHERE id = :id AND status = 'pending'
                     RETURNING id"""
                 ),
-                {"status": status, "by": decided_by, "now": now, "id": id},
+                {"status": status, "by": decided_by, "now": now, "id": id, "note": note},
             ).first()
         return self.get(id) if row else None
+
+    def withdraw(self, id: str, *, withdrawn_by: str) -> Optional[Dict[str, Any]]:
+        now = datetime.now(timezone.utc)
+        with self._engine.begin() as conn:
+            row = conn.execute(
+                sa.text(
+                    """UPDATE share_requests
+                          SET status = 'withdrawn', decided_by = :by, decided_at = :now
+                        WHERE id = :id AND status = 'pending'
+                    RETURNING id"""
+                ),
+                {"by": withdrawn_by, "now": now, "id": id},
+            ).first()
+        return self.get(id) if row else None
+
+    def mark_declines_seen(
+        self,
+        resource_type: str,
+        resource_id: str,
+        *,
+        requested_by: str,
+        until: Optional[datetime] = None,
+        requested_group_id: Optional[str] = None,
+    ) -> int:
+        now = datetime.now(timezone.utc)
+        group_clause = "AND requested_group_id = :gid" if requested_group_id else ""
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                sa.text(
+                    """UPDATE share_requests
+                          SET owner_seen_at = :now
+                        WHERE resource_type = :rt AND resource_id = :rid AND requested_by = :by
+                          AND status = 'rejected' AND owner_seen_at IS NULL
+                          AND decided_at <= :until """
+                    + group_clause
+                ),
+                {
+                    "now": now,
+                    "rt": resource_type,
+                    "rid": resource_id,
+                    "by": requested_by,
+                    "until": until or now,
+                    **({"gid": requested_group_id} if requested_group_id else {}),
+                },
+            )
+        return int(result.rowcount or 0)

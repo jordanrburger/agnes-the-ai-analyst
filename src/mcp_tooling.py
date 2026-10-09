@@ -902,6 +902,7 @@ def summarize_docstring(doc: str | None) -> tuple[str, bool]:
 # Shared by both MCP surfaces (HTTP foundation + CLI stdio) so a tool cannot be
 # titled two different ways depending on how you connected.
 TITLE_OVERRIDES: dict[str, str] = {
+    "notification_mark_unread": "Update Notification As Unread",
     "collection_folder_reindex": "Reindex A Collection Folder",
     "agent_builder_propose": "Update The Agent Builder Draft",
     "remember": "Add A Note To Remember",
@@ -922,6 +923,7 @@ TITLE_OVERRIDES: dict[str, str] = {
     "wallet_access_overview": "List Purchased Access And Its Usage",
     "wallet_paid_fetch": "Buy With Company Wallet",
     "wallet_status": "Check My Spending Budget",
+    "wallet_funding": "Check Whose Budget Pays For My Runs",
     "wallet_my_purchases": "List What I Have Bought",
     "wallet_discover": "Search Paid Services (x402 Catalog)",
     "wallet_catalog_status": "Check The x402 Catalog Freshness",
@@ -938,6 +940,7 @@ TITLE_OVERRIDES: dict[str, str] = {
     "agent_attention": "List Runs Waiting On You",
     "agent_schedules": "List Your Scheduled Runs",
     "agent_run_report_outcome": "Report What Became Of An Agent Run",
+    "agent_run_cancel": "Stop An Agent Run",
     "graph_type_map": "List Node Types With Counts",
     "graph_facets": "List Filterable Entity Values",
     "schema": "Get Table Schema",
@@ -975,6 +978,7 @@ TITLE_OVERRIDES: dict[str, str] = {
     "marketplace_detail": "Get Marketplace Plugin Detail",
     "admin_store_lint_findings": "List Store Lint Findings",
     "agent_usage": "Get Agent Usage",
+    "agent_tools": "List Your Agent Tools",
     "data_app_logs": "Get Data App Logs",
     "graph_neighbors": "Get Node Neighbors",
     "graph_edges": "List Node Edges Of One Type",
@@ -993,6 +997,8 @@ TITLE_OVERRIDES: dict[str, str] = {
     # wouldn't flag as an action clearly enough on their own for the first.
     "agent_job_files": "List Agent Job Files",
     "agent_job_file_download": "Download Agent Job File",
+    "agent_session_files": "List Agent Session Files",
+    "agent_session_file_download": "Download Agent Session File",
 }
 
 

@@ -164,15 +164,19 @@ The Overview separates what needs a person from what only informs.
 **Needs action** lists three kinds of item, and the difference matters.
 
 - **A live condition** is something that is true right now: a low balance,
-  a halted or delayed reconciliation, an outflow nobody can explain, a signed
-  purchase that stays unresolved past `wallet.unresolved_alert_minutes`
+  a halted or delayed reconciliation, an outflow nobody can explain, a
+  Balance Shortfall, a signed purchase that stays unresolved past `wallet.unresolved_alert_minutes`
   (overdue settlement). It cannot be dismissed. It leaves the list when the
   condition ends, and it says what to do next.
 - **While reconciliation is delayed or halted** there is one item for it, not
   one per consequence: it says how long {{ brand }} has not checked the
   wallet's payments, how many signed purchases (and how much) it cannot
-  confirm in the meantime, why the last check failed when it knows, and that
-  an {{ brand }} administrator must restore checking. Not being able to
+  confirm in the meantime, why the last check failed when it knows (with the
+  provider's own answer in plain text under the cause), and that an
+  {{ brand }} administrator must restore checking, except when the provider is
+  only limiting requests (then {{ brand }} retries by itself) or when the check
+  runs and is only catching up with the chain (then the item says nothing needs
+  to be done). Not being able to
   confirm a payment says nothing about whether it succeeded or failed. The
   item turns urgent once the delay exceeds
   `wallet.reconciliation_urgent_minutes` (240 by default) or when a purchase
@@ -180,9 +184,22 @@ The Overview separates what needs a person from what only informs.
   item ("N purchases not confirmed on chain") appears only while
   reconciliation is current, because only then is a missing payment a real
   payment problem.
+- **A Balance Shortfall** appears when the wallet holds less USDC on chain than
+  {{ brand }} can account for. {{ brand }} reads the chain balance at one recent
+  block and compares it with the ledger balance minus every signed purchase
+  (a signed purchase may be paid out at any moment, so it is allowed for
+  rather than counted as a deficit). It does not wait for reconciliation: it shows while reconciliation
+  is current, delayed or halted, and the reconciliation job checks it first on
+  every run. It is a lower bound, not proof of a loss: it detects a deficit
+  larger than everything still outstanding, but does not say where the money
+  went; the unexplained-outflow item does that once reconciliation has read
+  the transaction. A balance that cannot be read, or a block older than what
+  reconciliation has already read, gives no verdict and never clears it. It
+  clears by itself once the deficit is accounted for in the ledger, and a
+  wallet whose address was fully retired is no longer checked.
 - **A notice about a condition** is the message {{ brand }} raised when such a
   state began: a low balance, a purchase that stays signed, a halted
-  reconciliation, an RPC that points at the wrong chain, a paid Purchased
+  reconciliation, a Balance Shortfall, an RPC that points at the wrong chain, a paid Purchased
   Access that was not delivered, a low Purchased Access balance. {{ brand }}
   resolves it by itself once the state recovers, and records "Resolved
   automatically" with the reason; the notice log shows the resolver as "Agnes
@@ -258,7 +275,7 @@ filter which of the notices you already receive are also emailed; they do not
 subscribe you to more. The page shows whether you receive every wallet notice
 (you manage the wallet, investigate it or read it) or only the ones addressed to you, such as use of your
 own allowance. Choose email for every notice, for urgent notices only
-(reconciliation halted, unexplained outflow, RPC mismatch, low balance, an
+(reconciliation halted, unexplained outflow, Balance Shortfall, RPC mismatch, low balance, an
 unresolved purchase, a Purchased Access that was paid but not delivered or
 could not be provisioned) or for none. Every notice still appears in {{ brand }}.
 Email needs SMTP on the instance; where it is not configured the page says so
@@ -347,9 +364,14 @@ the last block it has read, is older than `wallet.reconciliation_stale_minutes`,
 block: a check that runs but is still catching up with the chain is delayed,
 not current. When the last check failed, the page says why in plain words:
 the blockchain data provider refuses the queries as too large, accepts
-queries too small to catch up, is not answering, is not configured, or the
-job failed internally. These are causes for an {{ brand }} administrator to
-fix on the server, not something to change in the wallet.
+queries too small to catch up, is not answering, is limiting the number of
+requests, is not configured, or the job failed internally, and shows the
+provider's own answer (for example "HTTP 429; request limit reached") on a
+line of its own. While a provider limits requests, {{ brand }} reads the chain
+block by block instead, a bounded number of blocks per run, and retries the
+normal way on the next run, so a long backlog shows as delayed until it is
+caught up. These are causes for an {{ brand }} administrator to fix on the
+server, not something to change in the wallet.
 
 The unreconciled difference (chain minus ledger) is shown only while the
 status is current. A non-zero difference then usually means movements
@@ -366,15 +388,18 @@ opening figure.
 #### Mandate remaining
 
 What a Spending Mandate still allows in its window: the current UTC month for
-a monthly mandate, all time otherwise. It is not guaranteed spending power:
+a monthly mandate, all time otherwise, less any pending purchase from an
+earlier month. It is headroom, not guaranteed spending power:
 the person's allowance, the per-purchase caps, merchant limits and the
 wallet's available balance can stop a purchase first, and the page lists
 them next to the figure.
 
 #### Allowance used
 
-Settled and pending purchases counted against a person's Spending Allowance
-for the day and the month, UTC.
+Settled purchases of the current day and month (UTC), plus every pending
+purchase, whenever it was reserved, counted against a person's Spending
+Allowance. A purchase still unresolved from an earlier day or month keeps
+reducing the headroom until it settles or is released.
 
 ### Which date is used
 
@@ -382,7 +407,8 @@ Three dates are in play, and the page always says which one a figure uses.
 
 - **Purchase date** (reservation date): when the purchase was reserved. Spend
   per day, per month, per allowance and per mandate is counted by it, because
-  that is when the limits were checked.
+  that is when the limits were checked. Purchases still pending are the one
+  exception: they count against the limits whenever they were reserved.
 - **Chain date**: the time of the block that moved the money. Cash, the
   ledger and reconciliation are dated by it, so a payment that settles hours
   after the purchase lands on the day it left the wallet.
@@ -532,6 +558,41 @@ budget belongs to one agent and one task.
 - **In the agent builder.** Open [Agents](/agents), pick the agent and use its
   Spending section to set an amount, the task the money is for, an optional
   per-purchase ceiling and an expiry.
+- **For an agent shared with you.** When someone shares an agent with you, its
+  Spending section appears for you too. The budget you set there is your own:
+  it pays for your runs of that agent, comes out of your own spending allowance,
+  and you can edit or revoke it like any other. Agent tokens stay with the
+  agent's owner. Without a budget of your own, and unless the agent's owner has
+  shared theirs with you, a purchase is refused with `no_active_mandate`: create
+  your own in Spending or ask the agent owner to share.
+- **Sharing your budget (agent owner).** On your standing budget for your own
+  agent you can list people and groups who may spend from it. In
+  [Agents](/agents), open the agent's Spending section: under the budget,
+  "Others who may spend from this budget" lists them, with fields to add a
+  person by email or pick one of your groups, and a Remove button on each. Only
+  you, the agent's owner, see these controls. If the budget changed while you
+  were editing, the section reloads it and asks you to review and save again; if
+  a purchase is being paid, adding someone waits ("try again in a moment"),
+  while removing never does. From the CLI:
+  `agnes wallet mandate update <id> --spender user:<email> --spender group:<group-id>`
+  (`--no-spenders` empties the list; `create --spender ...` sets it up front).
+  A group includes people who join it later and stops covering people who leave.
+  Everything they buy counts against your allowance and your budget, and you get
+  the usual threshold notices, nothing per purchase. Their own budget for the
+  agent is always used first: if it runs out they are refused, and only if it
+  expired or was revoked do their purchases move to yours, and they are told so.
+  You can remove spenders while a purchase is being paid; that purchase is then
+  refused before it is signed. Adding spenders, or changing the amount or task
+  together with the list, waits for the purchase in flight
+  (`purchase_in_flight`). Whether a budget is yours or shared with you:
+  `agnes wallet funding --agent <agent-id>` (or ask your chat agent, which uses
+  `wallet_funding`).
+- **Spending from a budget shared with you.** You see your own purchases and
+  whose budget paid, but no balance and no list of other spenders. In
+  [Agents](/agents), the agent's Spending section says it is paid from the owner's
+  budget and lists only your own purchases; "Use my own budget instead" opens
+  the form for a budget of your own. With no budget at all, the section says so
+  and points you to create your own or ask the agent's owner to share theirs.
 - **From the CLI.** `agnes wallet mandate create --agent <agent-id> --amount 5
   --task "buy the report the analysis needs" --expires-in-days 7`. Add `--cap`
   for a per-purchase ceiling, `--period monthly` for a budget that renews, and
@@ -602,8 +663,9 @@ Ask your chat agent "what have I bought?" or run `agnes wallet purchases`
 (`--agent`, `--since`, `--until`, `--status`, `--limit`, `--cursor`, `--all`, `--json`).
 A page ends with a `next_cursor` and the exact command for the next page;
 `--all` follows it for you (up to `--max-total`). You see
-every purchase you funded, newest first, and it stays listed after a budget
-expires or is revoked. It is read-only, so the token from `agnes auth login`
+every purchase you funded or spent, newest first, and it stays listed after a
+budget expires or is revoked. A budget owner also sees purchases others made from
+it; a person spending from a shared budget sees only their own. It is read-only, so the token from `agnes auth login`
 is enough.
 
 - **Paid is not received.** Each purchase shows its payment (reserved, signed,

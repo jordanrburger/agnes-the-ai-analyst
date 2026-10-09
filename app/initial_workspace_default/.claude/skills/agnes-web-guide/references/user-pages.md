@@ -44,6 +44,8 @@ user sees there, and when to send them.
   shows (for example `Projects/Aurora`) adds a **Reindex folder** button and
   a **Files up to date as of** time: any reader can bring that one folder up
   to date there, without an admin, while the background sync lags or is stuck.
+  Pasting the folder's SharePoint link into that search box does the same for
+  a brand-new folder the collection does not show yet.
 - `/marketplace` — (only when `named_browse_destinations` is on; otherwise
   it forwards to the Library) skills, plugins and agent templates in one
   place, under two tabs: **Verified** — published or verified by the
@@ -163,7 +165,7 @@ user sees there, and when to send them.
   text.
 - `/me/memory-mining` — opt in/out of memory mining over their sessions.
 - `/me/memories` — see, add, edit, remove and restore the notes Agnes remembers about them, and turn memory on or off.
-- `/notifications` — their notification inbox: access requests on their artifacts, mentions, shares, watch answers, schedules that need them and similar, each with why they got it and a link to where they act; mark one or all as read. Only on instances whose app state runs on Postgres.
+- `/inbox` — their Inbox: access requests on their artifacts, mentions, shares, watch answers, schedules that need them and similar, each with why they got it; selecting one opens the page where they act beside the list (newer pages render right there, others show a summary with Open page); filter by type; mark updates as read. Only on instances whose app state runs on Postgres.
 - `/me/issues` — the reports they've filed with "Report a problem" (rail foot
   button or account menu): status, replies and age at a glance, and a detail
   view with the auto-captured context, the screenshot when there is one, and

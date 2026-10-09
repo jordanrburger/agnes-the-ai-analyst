@@ -80,6 +80,9 @@ class FakeRunsRepo:
         self.closed.append({"id": run_id, "status": status, **kw})
         return True
 
+    def cancelled_run_for_session(self, session_id):
+        return None
+
     def acknowledge(self, run_id, user_id):
         self.acknowledged.append((run_id, user_id))
         return True
@@ -1011,7 +1014,7 @@ class TestATornDownSessionEndsItsRunGently:
             live = _attach_live(manager, session.id, "u@x")
             await manager._deliver_local_user_message(live, "q")
             assert live.turn_run is not None
-            manager._partial_save(live, reason="idle_reap")
+            await manager._partial_save(live, reason="idle_reap")
             assert live.turn_run is None
 
         asyncio.run(_run())

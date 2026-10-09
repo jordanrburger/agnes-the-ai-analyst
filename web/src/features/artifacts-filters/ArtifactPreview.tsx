@@ -47,9 +47,52 @@ export function canPreview(row: ArtifactRowData): boolean {
   return Boolean(row.url) && row.status !== 'trashed' && Boolean(row.head_version)
 }
 
+export type CoverFields = {
+  cover_source?: 'author' | 'extracted' | 'generated'
+  cover_url?: string
+}
+
+export function coverImageUrl(row: ArtifactRowData): string | null {
+  const { cover_source, cover_url } = row as ArtifactRowData & CoverFields
+  if (!cover_url) return null
+  return cover_source === 'author' || cover_source === 'extracted' ? cover_url : null
+}
+
 type State = 'waiting' | 'loading' | 'ready' | 'unavailable'
 
 export function ArtifactPreview({ row, api }: { row: ArtifactRowData; api: FiltersApi }) {
+  const cover = coverImageUrl(row)
+  if (cover) return <CoverImage url={cover} title={row.title} />
+  return <LivePreview row={row} api={api} />
+}
+
+function CoverImage({ url, title }: { url: string; title: string | null | undefined }) {
+  return (
+    <div
+      data-preview="cover"
+      className="tw:relative tw:overflow-hidden tw:rounded-md"
+      style={{
+        aspectRatio: '1200 / 630',
+        border: `1px solid ${T.border}`,
+        background: T.surfaceDim,
+      }}
+    >
+      <img
+        src={url}
+        srcSet={`${url}&w=480 480w, ${url} 1200w`}
+        sizes="(max-width: 640px) 100vw, 33vw"
+        alt={title || 'Artifact cover'}
+        width={1200}
+        height={630}
+        loading="lazy"
+        decoding="async"
+        style={{ display: 'block', width: '100%', height: '100%', objectFit: 'cover' }}
+      />
+    </div>
+  )
+}
+
+function LivePreview({ row, api }: { row: ArtifactRowData; api: FiltersApi }) {
   const box = useRef<HTMLDivElement | null>(null)
   const frame = useRef<HTMLIFrameElement | null>(null)
   const release = useRef<(() => void) | null>(null)

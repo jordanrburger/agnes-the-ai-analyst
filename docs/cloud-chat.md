@@ -258,7 +258,12 @@ is never lost), then holds the session alive for a linger window
 during the linger window, the session is **paused** — `docker pause`
 (SIGSTOP, process memory preserved while the daemon lives) under the
 docker provider; bookkeeping only under kai-agent, where the engine keeps
-the transcript and parks its own sandbox.
+the transcript and parks its own sandbox. The exception is an API session
+(an agent run, a schedule, `agnes chat <slug>`): pausing, killing or destroying it
+asks the engine to end its sandbox (`DELETE /api/chat/{id}/sandbox`), so a
+batch of one-shot runs does not hold a paused sandbox each for the
+retention window. A later turn on that session gets a fresh sandbox; the
+transcript stays in the engine.
 
 When the user reconnects (web or Slack), Agnes **resumes** the paused
 session — unpause + reattach under docker, a fresh engine connection by
@@ -401,6 +406,37 @@ only when its `$schema` is one it recognises — Claude Code
 2.1.159 ignores the entire file otherwise, silently. The bundled template names
 `https://json.schemastore.org/claude-code-settings.json`; an operator's own
 template must do the same (or carry no `$schema` at all).
+
+Two platform rails are merged into that file on every engine workspace,
+whatever template it comes from, override mode included (TEAG-375, #3613):
+
+- **The turn's request survives compaction.** A `UserPromptSubmit` hook
+  records the user's last five messages, keyed by the SDK session, in
+  `~/.claude/agnes-turn-requests/` (directory `0700`, files `0600`, beside the
+  CLI's own transcripts, which hold the same text). A `SessionStart` hook with
+  matcher `compact` adds them back to the compacted context, verbatim and
+  oldest first, as a JSON array of strings, with a line telling the agent to
+  keep following the request. Keeping several messages is what lets a
+  "continue" after a paused answer still carry the request it continues; the
+  JSON encoding is what stops a message from closing its own quoting and
+  reading as platform text. Both hooks run `.claude/hooks/agnes_turn_request.py`
+  (source: `app/chat/turn_request_hook.py`). Without it a long answer kept
+  `CLAUDE.md` across compaction but lost the user's own steps, output format and
+  launch values, and ended early or in the wrong shape. The re-added text is
+  capped at 9,000 characters, under Claude Code's 10,000-character limit on
+  hook context: older messages are dropped first, and a newest message that is
+  still too long is cut and says so.
+- **Subagents and shell commands stay in the foreground.**
+  `env.CLAUDE_CODE_DISABLE_BACKGROUND_TASKS` is set to `"1"`, replacing any
+  value the template gives. A chat turn ends when the main agent ends it, and
+  nothing reopens it when a background task finishes, so background work was
+  thrown away ("two deeper document sweeps are still running in the
+  background"). The engine sets the same variable for every spawn from
+  keboola/ui#9445 onward; the workspace copy covers engine builds older than
+  that.
+
+An operator template whose `settings.json` is not a JSON object is shipped
+untouched, as for plugin hooks, and gets neither rail.
 
 Delivery is gated by `chat.bootstrap_marketplace` (the
 `chat_bootstrap_marketplace` switch), **on** by default. Turning it off also
@@ -1396,6 +1432,49 @@ the key is not an `e2b_` key yet: the engine starts either way. Keboola's
 Kubernetes chart runs the same script as a pre-upgrade hook. On a hand-run
 compose deployment, run it in the engine container whenever its image changes.
 
+**The E2B key lives in the Agnes vault, not in Secret Manager.** An admin
+enters it in Server config under **Chat sandboxes — E2B API key**; Agnes stores
+it in its secrets vault (`kai/e2b_api_key`) and never returns it. Every boot of
+a `customer-instance` VM reads it from the vault with
+`/opt/agnes/scripts/ops/agnes-kai-e2b-key-sync.sh boot` and writes it into the engine's env before the
+engine image is pulled, so the template build above runs against it. After
+entering or changing the key, the operator applies it with
+`sudo /opt/agnes/scripts/ops/agnes-kai-e2b-key-sync.sh apply` (or reboots the
+VM): it rebuilds the template unless the engine env sets `SANDBOX_BACKEND_DEFAULT=keboola` (the docker sandbox backend) and recreates only the
+engine container. When that template build fails, `apply` exits 1 with
+`the E2B sandbox template build failed; the engine was not recreated — fix the
+cause and run apply again` and leaves the running engine untouched; the env
+file already holds the new key and domain, so a reboot would start the engine
+with them. The recreate interrupts the turns in flight: Docker stops the
+engine after 10 s, so a long turn ends without the engine's restart notice.
+The same panel holds the **E2B domain** (`kai.e2b_domain` in the writable
+instance config overlay, not the vault). The whole E2B handoff, key and
+domain alike, needs the Postgres app-state backend: on DuckDB both saves answer
+`501 requires_postgres_backend`. The boot and `apply` write the domain as
+`E2B_DOMAIN` into the same managed block, which the boot appends after the
+deployment's `kai_agent_env`, so it wins over an `E2B_DOMAIN` set there. The
+domain is one of the two E2B endpoints, `e2b.dev` or `e2b-juliett.dev` (EU);
+any other value is refused, because the engine sends the key to that host.
+"Not set here" (empty) leaves the deployment's `E2B_DOMAIN` in place, else
+E2B's default `e2b.dev`. The key must belong to a team on that domain;
+otherwise the first sandbox turn answers 401.
+Change the key outside working hours. A key from a different E2B team cannot
+reach the sandboxes created under the old one, so chats whose sandbox lives in
+the old team lose it. Without a key, the boot writes the placeholder
+`E2B_API_KEY=not-configured`: the engine starts and chat works, but every E2B
+sandbox turn fails until a key is entered and applied. The boot writes the same
+placeholder when it cannot read the vault or the image has no sync helper; if
+E2B sandbox turns fail after a reboot while Server config shows the key as set,
+run the apply command again. The vault key requires the Postgres app-state
+backend (the module's `postgres_image`): on a DuckDB-backed instance the
+in-container CLI cannot open the database while the app holds it, so `apply` and
+the boot read fail and the engine runs with the placeholder. The
+`kai_agent_e2b_key_secret`
+module input is retired; a non-empty value fails the plan. An existing VM keeps
+its startup script (`ignore_changes` on `metadata_startup_script`) and loses
+access to the Secret Manager secret on this module version, so moving an
+instance to it must replace the VM in the same apply (bump `vm_revision`).
+
 Why bother: no third-party cloud in the loop (single-tenant deployments), no
 per-call internet hop between engine and sandbox, and a container start
 instead of a microVM boot. It is the same design Keboola's own stack runs on
@@ -1487,7 +1566,8 @@ already harvested into the Files panel, but neither is copied back into the
 fresh sandbox the next turn builds from the workspace template. This is why
 `KAI_SANDBOX_PAUSED_MAX_AGE_S` stays at 14 days: shortening it would lose the
 same files with no memory pressure to justify it, and the stop above already
-releases the memory. The cap is not a memory budget: up to an hour after their
+releases the memory. API sessions do not wait for it: Agnes ends their
+sandbox when it pauses the session (see *Session lifecycle*). The cap is not a memory budget: up to an hour after their
 last turn, 20 paused sandboxes at `KAI_SANDBOX_MEM_LIMIT=1g` can still hold
 20 GB, so size it against the host.
 
@@ -1919,6 +1999,68 @@ Workspace Prompt, RBAC-filtered marketplace components, the agent
 persona/memories when the session is bound to an agent, and the chat
 profile's persona and skill when it has one) — never from the
 user's on-host workspace tree.
+
+## Durable turns
+
+`features.chat_durable_turns` (default off, Postgres only, live) makes a web
+chat turn a recorded thing instead of an in-memory one. See
+[`feature-flags.md`](feature-flags.md).
+
+- **Ownership.** `chat_owner` holds, per chat, the gateway that may run it, an
+  ownership generation that only grows, a lease, and the quiesce flag. A
+  gateway acquires ownership when it makes a session live; acquisition is
+  refused while another gateway's lease is live (`503 chat_owned_elsewhere`),
+  and every acquisition bumps the generation. The lease (`chat.durable_turn_lease_seconds`, default 120) is renewed on the
+  reaper tick and by every dispatch; finished turn records are deleted after
+  `chat.durable_turn_retention_days` (default 30) by an hourly sweep. A gateway whose renewal finds another
+  generation is fenced: it stops its session locally and every later write of
+  its is refused by the generation check.
+- **Turns.** `chat_turns` has three independent groups per delivered user
+  message. Execution (`reserved`, `delivered`, `ambiguous`, `ended`,
+  `quiesced`) advances to `ended` only at that turn's own `done`, so an answer
+  persisted before `done` leaves the turn `delivered`. The outcome
+  (`completed`, `failed`, `interrupted`, `not_answered`) is set once, in the
+  same transaction as its transcript row. Evidence (`unknown`, `unverified`,
+  `verified`) only ever rises. Sequence numbers are reserved under the
+  session's stdin lock immediately before the write, so they follow stdin
+  order. Turns that belong to an agent job keep their own bookkeeping and get
+  no row.
+- **Recovery.** A new owner (or the same gateway when it shuts down) recovers
+  turns that no longer have a live runner in three steps, holding and renewing
+  ownership throughout. Quiesce: set `quiesce_generation` and
+  `quiesce_sandbox_id`, which makes every gateway refuse dispatch. Stop: destroy
+  exactly that sandbox by id and verify (the K1 teardown, so it also covers a
+  session that was already paused and has no live handle). Recover: a separate
+  transaction authorized for the new owner, matching the old generation and
+  that sandbox, marks every non-ended turn `quiesced` with `verified` evidence,
+  writes an `interrupted` outcome plus a transcript row only for turns that
+  have no outcome, and clears the quiesce flag and the session's sandbox
+  reference. The reference is kept until the stop is verified. When the stop
+  cannot be verified the conversation answers `503 chat_turn_quiescing` and the
+  next attach starts over from the persisted sandbox id.
+- **Fencing.** Every turn write takes a shared lock on the ownership row and
+  checks owner and generation under it; dispatch extends the lease under the
+  exclusive lock, and recovery additionally needs a live lease. A renewal that
+  keeps failing past the lease fences the session. A database failure while
+  recording an outcome drops the write instead of falling back to an unfenced
+  transcript append, and a crash respawn interrupts the unfinished turn
+  through the same recovery instead of redelivering it. The session cleanup
+  (reference clearing) runs before ownership is released.
+- **kai-agent.** The provider cannot verify termination. It declares
+  `isolates_turns_on_new_handle` (proven by a test that a fresh handle never
+  yields frames of a message the previous handle started), and only then does
+  recovery proceed after an unverified stop: turns are `quiesced` with
+  `unverified` evidence and the next turn runs on a fresh handle.
+- **Shutdown.** With the switch on, a deploy does not pause a session that has
+  an unfinished turn. The quiesce flag is set first, then the runner is stopped
+  and the sandbox verified gone, and only then is the turn closed with its
+  partial output as the interrupted answer; nothing is replayed.
+  Idle sessions and sessions parked with no unfinished turn keep today's pause.
+  If the drain budget runs out first, the quiesce flag and the sandbox
+  reference stay and the next owner finishes the recovery.
+- **Reading.** `GET /api/chat/sessions/{chat_id}/status?turn_ids=a,b` returns,
+  next to the running indicator, every pending turn and the turns asked for,
+  so a page can learn how a turn it showed ended.
 
 ## Known limitations (v1)
 

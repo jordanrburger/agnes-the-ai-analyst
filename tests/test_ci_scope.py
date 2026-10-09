@@ -7,11 +7,9 @@ from pathlib import Path
 import pytest
 
 from scripts.ci.ci_scope import (
-    ALWAYS_RUN,
     DOCS,
     FULL,
     IMPACTED,
-    REPO_WIDE_GATES,
     decide,
     is_markdown_only_path,
     main,
@@ -19,6 +17,7 @@ from scripts.ci.ci_scope import (
     string_literals,
     suite_groups,
 )
+from scripts.dev.impacted_tests import ALWAYS_RUN, REPO_WIDE_GATES
 
 
 def _git(repo_dir: Path, *args: str) -> str:
@@ -306,6 +305,37 @@ def test_code_change_on_a_pull_request_runs_only_the_impacted_tests(repo: Path, 
     assert (result.main_groups, result.pg_groups, result.web) == ([1], [1], False)
 
 
+def test_a_change_to_the_c4_model_runs_its_test_instead_of_the_full_suite(repo: Path, impacted_base: str) -> None:
+    base = _commit(repo, {"tests/test_c4_model.py": 'MODEL = "docs/c4/workspace.dsl"\n'}, "c4 test")
+    head = _commit(repo, {"docs/c4/l2/containers.dsl": 'x = container "X"\n'}, "model")
+    result = _plan(repo, base, head)
+    assert result.scope == IMPACTED
+    assert "tests/test_c4_model.py" in result.tests
+    assert "tests/test_unrelated.py" not in result.tests
+
+
+def test_a_c4_view_change_with_its_rendered_figure_stays_targeted(repo: Path, impacted_base: str) -> None:
+    base = _commit(repo, {"tests/test_c4_model.py": 'MODEL = "docs/c4/workspace.dsl"\n'}, "c4 test")
+    head = _commit(
+        repo,
+        {
+            "docs/c4/views/views.dsl": "views {\n}\n",
+            "docs/diagrams/agnes-c4-container.svg": "<svg/>\n",
+        },
+        "view and figure",
+    )
+    result = _plan(repo, base, head)
+    assert result.scope == IMPACTED
+    assert "tests/test_c4_model.py" in result.tests
+    assert "tests/test_unrelated.py" not in result.tests
+
+
+def test_a_non_c4_figure_still_runs_the_full_suite(repo: Path, impacted_base: str) -> None:
+    head = _commit(repo, {"docs/diagrams/agnes-architecture.svg": "<svg/>\n"}, "figure")
+    result = _plan(repo, impacted_base, head)
+    assert result.scope == FULL
+
+
 def test_code_change_without_the_impacted_flag_still_runs_the_full_suite(repo: Path, impacted_base: str) -> None:
     head = _commit(repo, {"src/orders.py": "def total():\n    return 2\n"}, "orders")
     result = _plan(repo, impacted_base, head, impacted=False, main_shards=3, pg_shards=2)
@@ -326,20 +356,22 @@ def test_path_outside_the_mapped_trees_falls_back_to_the_full_suite(repo: Path, 
     assert reason == "config/settings.yaml is outside the trees the impacted selector maps to tests"
 
 
-def test_code_no_test_names_falls_back_to_the_full_suite(repo: Path, impacted_base: str) -> None:
+def test_code_no_test_names_runs_only_the_repo_wide_gates(repo: Path, impacted_base: str) -> None:
     head = _commit(repo, {"src/lonely.py": "VALUE = 2\n"}, "lonely")
-    scope, _, reason = decide(repo, impacted_base, head, impacted=True)
-    assert scope == FULL
-    assert "no test file names" in reason
+    scope, tests, reason = decide(repo, impacted_base, head, impacted=True)
+    assert scope == IMPACTED
+    assert set(tests) == {*ALWAYS_RUN, *REPO_WIDE_GATES}
+    assert reason.endswith("no test file names src/lonely.py")
 
 
-def test_untested_source_beside_a_test_edit_falls_back_to_the_full_suite(repo: Path, impacted_base: str) -> None:
+def test_untested_source_beside_a_test_edit_keeps_the_targeted_tests(repo: Path, impacted_base: str) -> None:
     head = _commit(
         repo, {"src/lonely.py": "VALUE = 2\n", "tests/test_orders.py": "from src.orders import total\n\n"}, "mix"
     )
-    scope, _, reason = decide(repo, impacted_base, head, impacted=True)
-    assert scope == FULL
-    assert reason == "no test file names src/lonely.py, so its tests cannot be targeted"
+    scope, tests, reason = decide(repo, impacted_base, head, impacted=True)
+    assert scope == IMPACTED
+    assert set(tests) == {"tests/test_orders.py", *ALWAYS_RUN, *REPO_WIDE_GATES}
+    assert "no test file names src/lonely.py" in reason
 
 
 def test_an_unnamed_asset_beside_a_targeted_change_stays_impacted(repo: Path, impacted_base: str) -> None:
@@ -361,7 +393,7 @@ def test_web_only_change_runs_the_web_job_and_the_repo_wide_gates(repo: Path, im
     result = _plan(repo, impacted_base, head)
     assert result.scope == IMPACTED
     assert set(result.tests) == {path for path in (*ALWAYS_RUN, *REPO_WIDE_GATES)}
-    assert (result.main_groups, result.pg_groups, result.web) == ([1], [], True)
+    assert (result.main_groups, result.pg_groups, result.web) == ([1], [1], True)
 
 
 def test_openapi_snapshot_change_runs_the_web_job(repo: Path, impacted_base: str) -> None:
@@ -415,7 +447,7 @@ def test_impacted_shards_never_exceed_the_selected_files(repo: Path, impacted_ba
     head = _commit(repo, {"tests/db_pg/test_orders_pg.py": "from src.orders import total\n\n"}, "pg")
     result = _plan(repo, start, head, pg_shards=8)
     assert result.scope == IMPACTED
-    assert result.pg_groups == [1]
+    assert result.pg_groups == [1, 2, 3]
 
 
 def test_unreadable_durations_fall_back_to_the_full_suite(repo: Path, impacted_base: str) -> None:

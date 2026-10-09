@@ -180,7 +180,7 @@ def test_unknown_slug_returns_404(env, monkeypatch):
         headers=_auth(env["owner_token"]),
     )
     assert r.status_code == 404
-    assert r.json()["detail"]["code"] == "agent_not_found"
+    assert r.json()["detail"] == {"code": "agent_not_found"}
 
 
 def test_agent_pat_for_different_agent_returns_403(env, monkeypatch):

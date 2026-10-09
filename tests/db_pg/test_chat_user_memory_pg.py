@@ -178,6 +178,7 @@ def test_an_auto_mode_replacement_retires_the_replaced_note(memory_world):
     )
 
     assert result["ok"] is True and result["status"] == "active"
+    assert result["message"].startswith("Saved.")
     assert agent_memories_repo().get("old1")["status"] == "archived"
     text = kai_mod._user_memory_members(memory_world.conversation(), agent)[".claude/rules/agnes_memory.md"].decode()
     assert f"- [{result['id']}] Report volumes in litres." in text and "hectolitres" not in text

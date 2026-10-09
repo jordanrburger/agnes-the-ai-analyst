@@ -1,0 +1,18 @@
+{
+  "path": "/admin/server-config-next",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "legacy": false,
+    "title": "Server config",
+    "chrome": "admin",
+    "guard": "server_config_redesign",
+    "admin": true
+  },
+  "gate": {
+    "maxDiffRatio": 0.001,
+    "masks": []
+  }
+}

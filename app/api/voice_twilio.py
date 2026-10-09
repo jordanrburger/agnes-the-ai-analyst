@@ -6,11 +6,11 @@ import json
 import logging
 import math
 import secrets
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
-from urllib.parse import urlsplit, urlunsplit
+from urllib.parse import urlencode, urlsplit, urlunsplit
 
 import sqlalchemy as sa
 from fastapi import APIRouter, Request, WebSocket, WebSocketDisconnect
@@ -28,6 +28,8 @@ from src.voice.enrolment import normalize_e164
 from src.voice.lifecycle import (
     AdmissionRefused,
     admit_call,
+    call_language,
+    caller_may_run_agent,
     finalize_call,
     lease_owner,
     new_call_id,
@@ -36,7 +38,18 @@ from src.voice.lifecycle import (
 )
 from src.voice.prompt import apology_text
 from src.voice.session import VoiceSession, make_provider, voice_registry
-from src.voice.twilio import twiml_connect_stream, twiml_say_hangup, validate_signature
+from src.voice.switchboard import (
+    EXTENSION_DIGITS,
+    GATHER_TIMEOUT_S,
+    ROUTING_MAX_SECONDS,
+    extension_limit_reached,
+    parse_extension,
+    record_wrong_extension,
+    record_wrong_pin,
+    switchboard_number,
+    verify_pin,
+)
+from src.voice.twilio import twiml_connect_stream, twiml_gather, twiml_say_hangup, validate_signature
 from src.voice.twilio_transport import TwilioTransport
 
 logger = logging.getLogger(__name__)
@@ -45,6 +58,9 @@ STREAM_KEY_PREFIX = "voice-stream:"
 STREAM_TOKEN_TTL_SECONDS = 60
 STREAM_START_TIMEOUT_S = 10.0
 STREAM_PATH = "/api/voice/twilio/stream"
+EXTENSION_PATH = "/api/voice/twilio/extension"
+PIN_PATH = "/api/voice/twilio/pin"
+MAX_GATHERS = 20
 FAILED_ATTESTATION_PREFIX = "TN-Validation-Failed"
 TWILIO_TERMINAL_STATUSES = ("completed", "busy", "failed", "no-answer", "canceled")
 _HTTP_SCHEMES = {"ws": "http", "wss": "https", "http": "http", "https": "https"}
@@ -83,6 +99,42 @@ _TEXTS: dict[str, dict[str, str]] = {
         "cs": "Linka je obsazená, zkuste to prosím za pár minut znovu. Na shledanou.",
         "en": "The line is busy, please try again in a few minutes. Goodbye.",
     },
+    "switchboard_prompt": {
+        "cs": "Zadejte prosím čtyřmístný kód agenta.",
+        "en": "Please enter the agent's four-digit code.",
+    },
+    "extension_not_found": {
+        "cs": "Agent s tímto kódem nebyl nalezen.",
+        "en": "No agent was found for this code.",
+    },
+    "too_many_codes": {
+        "cs": "Příliš mnoho neplatných pokusů. Na shledanou.",
+        "en": "Too many invalid attempts. Goodbye.",
+    },
+    "goodbye": {"cs": "Na shledanou.", "en": "Goodbye."},
+    "pin_prompt": {
+        "cs": "Zadejte svůj osobní PIN a mřížku.",
+        "en": "Enter your personal PIN followed by the hash key.",
+    },
+    "pin_wrong": {"cs": "PIN není správný.", "en": "That PIN is not correct."},
+    "pin_failed": {
+        "cs": "Příliš mnoho chybných PINů. Na shledanou.",
+        "en": "Too many wrong PINs. Goodbye.",
+    },
+    "pin_not_set": {
+        "cs": (
+            "Tento agent vyžaduje osobní PIN. Nastavte si ho na stránce svého profilu a pak zavolejte znovu. "
+            "Na shledanou."
+        ),
+        "en": "This agent requires a personal PIN. Set one on your profile page, then call again. Goodbye.",
+    },
+    "pin_locked": {
+        "cs": (
+            "Telefonický přístup k agentům chráněným PINem je zablokovaný. Nastavte si nový PIN na stránce "
+            "svého profilu. Na shledanou."
+        ),
+        "en": "Phone access to PIN-protected agents is locked. Set a new PIN on your profile page. Goodbye.",
+    },
 }
 
 router = APIRouter(tags=["voice"])
@@ -91,6 +143,19 @@ ws_router = APIRouter(tags=["voice"])
 
 class TwiMLResponse(Response):
     media_type = "application/xml"
+
+
+@dataclass(frozen=True)
+class _Ctx:
+    params: dict[str, str]
+    account_sid: str
+    stream_url: str
+    action_base: str
+    query: dict[str, str]
+
+    @property
+    def call_sid(self) -> str:
+        return self.params.get("CallSid", "")
 
 
 @dataclass
@@ -202,83 +267,337 @@ def _reject(
     return _Outcome(_say_hangup(reason, language), reason, call_id=str(row["id"]))
 
 
-def _decide(params: dict[str, str], account_sid: str, stream_url: str) -> _Outcome:
-    from src.repositories import agent_voice_settings_repo, agents_repo, user_phone_numbers_repo, users_repo
+def _caller_identity(params: dict[str, str]) -> tuple[str | None, str | None, dict | None, str | None]:
+    from src.repositories import user_phone_numbers_repo, users_repo
 
-    call_sid = params.get("CallSid", "")
     caller = _normalized(params.get("From"))
+    user_id = user_phone_numbers_repo().lookup_active_user(caller) if caller else None
+    if str(params.get("StirVerstat") or "").startswith(FAILED_ATTESTATION_PREFIX):
+        return caller, user_id, None, "caller_id_failed"
+    user = users_repo().get_by_id(user_id) if user_id else None
+    if user is None:
+        return caller, user_id, None, "unregistered_number"
+    return caller, user_id, dict(user), None
+
+
+def _gather(
+    ctx: _Ctx,
+    path: str,
+    query: dict[str, str | int],
+    language: str,
+    texts: tuple[str, ...],
+    *,
+    num_digits: int | None = None,
+    finish_on_key: str | None = None,
+) -> str:
+    return twiml_gather(
+        f"{ctx.action_base}{path}?{urlencode(query)}",
+        timeout_s=GATHER_TIMEOUT_S,
+        language=_SAY_LANGUAGES.get(language, "en-US"),
+        texts=texts,
+        num_digits=num_digits,
+        finish_on_key=finish_on_key,
+    )
+
+
+def _gather_extension(
+    ctx: _Ctx, *, started: int, seq: int, language: str, texts: tuple[str, ...], reprompted: bool = True
+) -> str:
+    query: dict[str, str | int] = {"t": started, "g": seq, "p": int(reprompted)}
+    return _gather(ctx, EXTENSION_PATH, query, language, texts, num_digits=EXTENSION_DIGITS)
+
+
+def _gather_pin(
+    ctx: _Ctx,
+    *,
+    agent_id: str,
+    started: int,
+    seq: int,
+    language: str,
+    texts: tuple[str, ...],
+    reprompted: bool = True,
+) -> str:
+    query: dict[str, str | int] = {"agent": agent_id, "t": started, "g": seq, "p": int(reprompted)}
+    return _gather(ctx, PIN_PATH, query, language, texts, finish_on_key="#")
+
+
+def _goodbye(code: str, language: str, *lead: str) -> str:
+    return twiml_say_hangup(
+        " ".join((*(_text(c, language) for c in lead), _text(code, language))),
+        _SAY_LANGUAGES.get(language, "en-US"),
+    )
+
+
+def _admit(ctx: _Ctx, user: dict, agent: dict, caller: str | None, language: str) -> _Outcome:
+    try:
+        row = admit_call(user=user, agent=agent, channel="phone", twilio_call_sid=ctx.call_sid, caller_number=caller)
+    except AdmissionRefused as exc:
+        if exc.code == "line_busy":
+            return _Outcome(_say_hangup("line_busy", language), "line_busy")
+        return _reject(
+            agent_id=str(agent["id"]),
+            user_id=str(user["id"]),
+            caller=caller,
+            call_sid=ctx.call_sid,
+            reason=exc.code,
+            language=language,
+        )
+    return _issue_stream(row, ctx.account_sid, ctx.stream_url)
+
+
+def _pin_gate(
+    ctx: _Ctx,
+    user: dict,
+    agent: dict,
+    settings: dict,
+    caller: str | None,
+    *,
+    started: int,
+    seq: int = 1,
+    texts: tuple[str, ...] = (),
+) -> _Outcome:
+    from src.repositories import user_phone_pins_repo
+
+    language = call_language(settings.get("language_hint"), None, caller)
+    pin_row = user_phone_pins_repo().get(str(user["id"]))
+    reason = "pin_not_set" if pin_row is None else "pin_locked" if pin_row.get("locked_at") is not None else None
+    if reason is not None:
+        return _reject(
+            agent_id=str(agent["id"]),
+            user_id=str(user["id"]),
+            caller=caller,
+            call_sid=ctx.call_sid,
+            reason=reason,
+            language=language,
+        )
+    reprompted = bool(texts)
+    if not texts:
+        texts = (_text("pin_prompt", language),)
+    twiml = _gather_pin(
+        ctx,
+        agent_id=str(agent["id"]),
+        started=started,
+        seq=seq,
+        language=language,
+        texts=texts,
+        reprompted=reprompted,
+    )
+    return _Outcome(twiml, "pin_requested")
+
+
+def _admit_or_pin(ctx: _Ctx, user: dict, agent: dict, caller: str | None, language: str, *, started: int) -> _Outcome:
+    from src.repositories import agent_voice_settings_repo
+
+    settings = agent_voice_settings_repo().get(str(agent["id"]))
+    if settings.get("require_pin") and settings.get("enabled") and caller_may_run_agent(user, agent):
+        return _pin_gate(ctx, user, agent, settings, caller, started=started)
+    return _admit(ctx, user, agent, caller, language)
+
+
+def _switchboard(ctx: _Ctx) -> _Outcome:
+    caller, user_id, user, rejection = _caller_identity(ctx.params)
+    language = call_language(None, None, caller)
+    if rejection is not None or user is None:
+        code = rejection or "unregistered_number"
+        return _Outcome(_say_hangup(code, language), code, user_id=user_id)
+    now = datetime.now(UTC)
+    if extension_limit_reached(ctx.call_sid, caller, now):
+        return _Outcome(_goodbye("too_many_codes", language), "too_many_codes", user_id=user_id)
+    prompt = (_text("switchboard_prompt", language),)
+    twiml = _gather_extension(
+        ctx, started=int(now.timestamp()), seq=1, language=language, texts=prompt, reprompted=False
+    )
+    return _Outcome(twiml, "switchboard", user_id=user_id)
+
+
+def _decide(ctx: _Ctx) -> _Outcome:
+    from src.repositories import agent_voice_settings_repo, agents_repo
+
+    caller = _normalized(ctx.params.get("From"))
     language = _language_for(caller)
-    repo = voice_calls_repo()
-    existing = repo.get_by_call_sid(call_sid)
+    existing = voice_calls_repo().get_by_call_sid(ctx.call_sid)
     if existing is not None:
-        return _replay(existing, account_sid, stream_url, language)
-    dialled = _normalized(params.get("To"))
+        return _replay(existing, ctx.account_sid, ctx.stream_url, language)
+    dialled = _normalized(ctx.params.get("To"))
     settings = agent_voice_settings_repo().by_twilio_number(dialled) if dialled else None
+    if settings is None and dialled is not None and dialled == switchboard_number():
+        return _switchboard(ctx)
     agent = agents_repo().get_by_id(str(settings["agent_id"])) if settings else None
     if agent is None:
         return _Outcome(_say_hangup("unknown_agent", language), "unknown_agent")
     agent = dict(agent)
     agent_id = str(agent["id"])
-    user_id = user_phone_numbers_repo().lookup_active_user(caller) if caller else None
-    rejection = None
-    if str(params.get("StirVerstat") or "").startswith(FAILED_ATTESTATION_PREFIX):
-        rejection = "caller_id_failed"
-    elif user_id is None:
-        rejection = "unregistered_number"
-    user = users_repo().get_by_id(user_id) if rejection is None and user_id else None
-    if rejection is None and user is None:
-        rejection = "unregistered_number"
-    if rejection is not None:
+    caller, user_id, user, rejection = _caller_identity(ctx.params)
+    if rejection is not None or user is None:
         outcome = _reject(
-            agent_id=agent_id, user_id=user_id, caller=caller, call_sid=call_sid, reason=rejection, language=language
+            agent_id=agent_id,
+            user_id=user_id,
+            caller=caller,
+            call_sid=ctx.call_sid,
+            reason=rejection or "unregistered_number",
+            language=language,
         )
     else:
-        assert user is not None
-        try:
-            row = admit_call(
-                user=dict(user), agent=agent, channel="phone", twilio_call_sid=call_sid, caller_number=caller
-            )
-        except AdmissionRefused as exc:
-            if exc.code == "line_busy":
-                outcome = _Outcome(_say_hangup("line_busy", language), "line_busy")
-            else:
-                outcome = _reject(
-                    agent_id=agent_id,
-                    user_id=user_id,
-                    caller=caller,
-                    call_sid=call_sid,
-                    reason=exc.code,
-                    language=language,
-                )
-        else:
-            outcome = _issue_stream(row, account_sid, stream_url)
+        outcome = _admit_or_pin(ctx, user, agent, caller, language, started=int(datetime.now(UTC).timestamp()))
     outcome.user_id = user_id
     outcome.agent_id = agent_id
     return outcome
 
 
-def _decide_once(params: dict[str, str], account_sid: str, stream_url: str) -> _Outcome:
+def _routing_state(ctx: _Ctx) -> tuple[int, int, bool] | None:
     try:
-        return _decide(params, account_sid, stream_url)
+        started = int(ctx.query.get("t", ""))
+        seq = int(ctx.query.get("g", ""))
+    except ValueError:
+        return None
+    if not 1 <= seq <= MAX_GATHERS or ctx.query.get("p") not in ("0", "1"):
+        return None
+    return started, seq, ctx.query.get("p") == "1"
+
+
+def _routing_expired(started: int) -> bool:
+    return datetime.now(UTC).timestamp() - started > ROUTING_MAX_SECONDS
+
+
+def _routable_agent(digits: str, user: dict) -> dict | None:
+    from src.repositories import agent_voice_extensions_repo, agent_voice_settings_repo, agents_repo
+
+    extension = parse_extension(digits)
+    agent_id = agent_voice_extensions_repo().agent_for(extension) if extension is not None else None
+    agent = agents_repo().get_by_id(agent_id) if agent_id else None
+    if agent is None or agent.get("deleted_at") is not None:
+        return None
+    if not agent_voice_settings_repo().get(agent_id).get("enabled"):
+        return None
+    agent = dict(agent)
+    return agent if caller_may_run_agent(user, agent) else None
+
+
+def _replay_or_none(ctx: _Ctx) -> _Outcome | None:
+    existing = voice_calls_repo().get_by_call_sid(ctx.call_sid)
+    if existing is None:
+        return None
+    language = _language_for(_normalized(ctx.params.get("From")))
+    return _replay(existing, ctx.account_sid, ctx.stream_url, language)
+
+
+def _unidentified(rejection: str | None, user_id: str | None, language: str) -> _Outcome:
+    code = rejection or "unregistered_number"
+    return _Outcome(_say_hangup(code, language), code, user_id=user_id)
+
+
+def _route_extension(ctx: _Ctx) -> _Outcome:
+    replayed = _replay_or_none(ctx)
+    if replayed is not None:
+        return replayed
+    caller, user_id, user, rejection = _caller_identity(ctx.params)
+    language = call_language(None, None, caller)
+    if rejection is not None or user is None:
+        return _unidentified(rejection, user_id, language)
+    state = _routing_state(ctx)
+    if state is None or _routing_expired(state[0]):
+        return _Outcome(_goodbye("goodbye", language), "routing_ended", user_id=user_id)
+    started, seq, prompted = state
+    digits = ctx.params.get("Digits", "")
+    if not digits:
+        if prompted:
+            return _Outcome(_goodbye("goodbye", language), "no_extension", user_id=user_id)
+        prompt = (_text("switchboard_prompt", language),)
+        twiml = _gather_extension(ctx, started=started, seq=seq + 1, language=language, texts=prompt)
+        return _Outcome(twiml, "extension_prompt", user_id=user_id)
+    if extension_limit_reached(ctx.call_sid, caller, datetime.now(UTC)):
+        return _Outcome(_goodbye("too_many_codes", language), "extension_limit", user_id=user_id)
+    agent = _routable_agent(digits, user)
+    if agent is None:
+        record_wrong_extension(call_sid=ctx.call_sid, seq=seq, caller=caller, user_id=user_id)
+        if extension_limit_reached(ctx.call_sid, caller, datetime.now(UTC)):
+            twiml = _goodbye("too_many_codes", language, "extension_not_found")
+            return _Outcome(twiml, "extension_limit", user_id=user_id)
+        texts = (_text("extension_not_found", language), _text("switchboard_prompt", language))
+        twiml = _gather_extension(ctx, started=started, seq=seq + 1, language=language, texts=texts)
+        return _Outcome(twiml, "extension_not_found", user_id=user_id)
+    outcome = _admit_or_pin(ctx, user, agent, caller, _language_for(caller), started=started)
+    outcome.user_id = user_id
+    outcome.agent_id = str(agent["id"])
+    return outcome
+
+
+def _wrong_pin(
+    ctx: _Ctx, user: dict, agent: dict, settings: dict, caller: str | None, pin_row: dict, *, started: int, seq: int
+) -> _Outcome:
+    user_id = str(user["id"])
+    agent_id = str(agent["id"])
+    language = call_language(settings.get("language_hint"), None, caller)
+    verdict = record_wrong_pin(
+        call_sid=ctx.call_sid, seq=seq, caller=caller, user_id=user_id, agent_id=agent_id, pin_row=pin_row
+    )
+    if verdict == "pin_locked":
+        log_safe(
+            user_id=user_id,
+            action="phone.pin.locked",
+            resource=f"user:{user_id}",
+            params={"call_sid": ctx.call_sid, "agent_id": agent_id},
+            result="denied",
+        )
+    if verdict is not None:
+        return _reject(
+            agent_id=agent_id, user_id=user_id, caller=caller, call_sid=ctx.call_sid, reason=verdict, language=language
+        )
+    texts = (_text("pin_wrong", language), _text("pin_prompt", language))
+    outcome = _pin_gate(ctx, user, agent, settings, caller, started=started, seq=seq + 1, texts=texts)
+    outcome.outcome = "pin_wrong"
+    return outcome
+
+
+def _check_pin(ctx: _Ctx) -> _Outcome:
+    from src.repositories import agent_voice_settings_repo, agents_repo, user_phone_pins_repo
+
+    replayed = _replay_or_none(ctx)
+    if replayed is not None:
+        return replayed
+    caller, user_id, user, rejection = _caller_identity(ctx.params)
+    language = call_language(None, None, caller)
+    if rejection is not None or user is None:
+        return _unidentified(rejection, user_id, language)
+    agent_id = ctx.query.get("agent", "")
+    found = agents_repo().get_by_id(agent_id) if agent_id else None
+    agent = dict(found) if found else None
+    if agent is None or not caller_may_run_agent(user, agent):
+        return _Outcome(_goodbye("goodbye", language, "extension_not_found"), "pin_agent_gone", user_id=user_id)
+    settings = agent_voice_settings_repo().get(agent_id)
+    language = call_language(settings.get("language_hint"), None, caller)
+    state = _routing_state(ctx)
+    pin_row = user_phone_pins_repo().get(str(user["id"]))
+    digits = ctx.params.get("Digits", "")
+    if state is None or _routing_expired(state[0]):
+        outcome = _Outcome(_goodbye("goodbye", language), "routing_ended")
+    elif pin_row is None or pin_row.get("locked_at") is not None:
+        outcome = _pin_gate(ctx, user, agent, settings, caller, started=state[0])
+    elif not digits and state[2]:
+        outcome = _Outcome(_goodbye("goodbye", language), "no_pin")
+    elif not digits:
+        prompt = (_text("pin_prompt", language),)
+        outcome = _pin_gate(ctx, user, agent, settings, caller, started=state[0], seq=state[1] + 1, texts=prompt)
+    elif verify_pin(str(pin_row["pin_hash"]), digits):
+        outcome = _admit(ctx, user, agent, caller, _language_for(caller))
+    else:
+        outcome = _wrong_pin(ctx, user, agent, settings, caller, pin_row, started=state[0], seq=state[1])
+    outcome.user_id = user_id
+    outcome.agent_id = agent_id
+    return outcome
+
+
+def _once(decide: Callable[[_Ctx], _Outcome], ctx: _Ctx) -> _Outcome:
+    try:
+        return decide(ctx)
     except sa.exc.IntegrityError:
-        existing = voice_calls_repo().get_by_call_sid(params.get("CallSid", ""))
-        if existing is None:
+        replayed = _replay_or_none(ctx)
+        if replayed is None:
             raise
-        language = _language_for(_normalized(params.get("From")))
-        return _replay(existing, account_sid, stream_url, language)
+        return replayed
 
 
-@router.post(
-    "/api/voice/twilio/incoming",
-    response_class=TwiMLResponse,
-    responses={
-        200: {"content": {"application/xml": {}}, "description": "TwiML that answers the call"},
-        403: {"description": "invalid_signature, account_mismatch or twilio_not_configured"},
-        501: {"description": "requires_postgres_backend"},
-    },
-)
-async def twilio_incoming(request: Request) -> Response:
-    """Twilio voice webhook for an agent's phone number: identifies the caller by caller ID and answers with TwiML."""
+async def _answer(request: Request, decide: Callable[[_Ctx], _Outcome], action: str) -> Response:
     voice_calls_repo()
     signed = await _signed_params(request)
     if isinstance(signed, JSONResponse):
@@ -287,10 +606,17 @@ async def twilio_incoming(request: Request) -> Response:
     call_sid = params.get("CallSid", "")
     if not call_sid:
         return JSONResponse(status_code=400, content={"error": "missing_call_sid"})
-    outcome = await asyncio.to_thread(_decide_once, params, account_sid, _stream_url(request))
+    ctx = _Ctx(
+        params=params,
+        account_sid=account_sid,
+        stream_url=_stream_url(request),
+        action_base=_with_scheme(_public_base(request), _HTTP_SCHEMES),
+        query=dict(request.query_params),
+    )
+    outcome = await asyncio.to_thread(_once, decide, ctx)
     log_safe(
         user_id=outcome.user_id,
-        action="voice.twilio.incoming",
+        action=action,
         resource=f"twilio_call:{call_sid}",
         params={
             "call_sid": call_sid,
@@ -303,6 +629,31 @@ async def twilio_incoming(request: Request) -> Response:
         result=outcome.outcome,
     )
     return TwiMLResponse(content=outcome.twiml)
+
+
+_TWIML_RESPONSES: dict[int | str, dict[str, Any]] = {
+    200: {"content": {"application/xml": {}}, "description": "TwiML that answers the call"},
+    403: {"description": "invalid_signature, account_mismatch or twilio_not_configured"},
+    501: {"description": "requires_postgres_backend"},
+}
+
+
+@router.post("/api/voice/twilio/incoming", response_class=TwiMLResponse, responses=_TWIML_RESPONSES)
+async def twilio_incoming(request: Request) -> Response:
+    """Twilio voice webhook for an agent's phone number or the switchboard: identifies the caller by caller ID and answers with TwiML."""
+    return await _answer(request, _decide, "voice.twilio.incoming")
+
+
+@router.post(EXTENSION_PATH, response_class=TwiMLResponse, responses=_TWIML_RESPONSES)
+async def twilio_extension(request: Request) -> Response:
+    """Twilio Gather callback on the switchboard: routes the call by the agent extension the caller typed."""
+    return await _answer(request, _route_extension, "voice.twilio.extension")
+
+
+@router.post(PIN_PATH, response_class=TwiMLResponse, responses=_TWIML_RESPONSES)
+async def twilio_pin(request: Request) -> Response:
+    """Twilio Gather callback for a PIN-protected agent: checks the caller's personal phone PIN before connecting."""
+    return await _answer(request, _check_pin, "voice.twilio.pin")
 
 
 def _twilio_minutes(raw: str | None) -> int | None:

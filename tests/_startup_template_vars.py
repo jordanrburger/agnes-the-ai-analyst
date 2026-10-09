@@ -78,7 +78,6 @@ BASE_VARS: dict = {
     "deployment_env": "agnes-test",
     "kai_agent_image": "",
     "kai_agent_jwt_secret": "",
-    "kai_agent_e2b_key_secret": "",
     "extraction_worker_enabled": False,
     "extraction_worker_image": "",
     "extraction_worker_mem_limit": "1g",

@@ -87,11 +87,30 @@ class AllowanceControlResult(BaseModel):
     after_is_current: bool
 
 
+class SpenderRef(BaseModel):
+    type: Literal["user", "group"]
+    id: str = Field(min_length=1, max_length=200, description="A group id, or a user id or email.")
+
+
+class SpenderView(BaseModel):
+    type: Literal["user", "group"]
+    id: str
+    name: str | None
+    email: str | None = None
+    added_by: str
+    added_at: datetime
+
+
 class MandateCreateBody(MandateSpec):
     agent_id: str
     session_id: str | None = None
     period: Literal["none", "monthly"] = "none"
     expires_at: datetime
+    spenders: list[SpenderRef] = Field(
+        default_factory=list,
+        max_length=50,
+        description="People and groups allowed to spend from this standing mandate; agent owner only.",
+    )
 
 
 class MandateUpdateBody(BaseModel):
@@ -101,6 +120,11 @@ class MandateUpdateBody(BaseModel):
     per_purchase_cap_usd: str | None = None
     expires_at: datetime | None = None
     expires_in_days: int | None = Field(None, ge=1, le=3650)
+    spenders: list[SpenderRef] | None = Field(
+        None,
+        max_length=50,
+        description="The full list of allowed spenders; omitted keeps it, an empty list removes everyone.",
+    )
 
 
 class MandateView(BaseModel):
@@ -117,6 +141,9 @@ class MandateView(BaseModel):
     revoked_by: str | None
     created_at: datetime
     revision: int
+    spenders: list[SpenderView] | None = Field(
+        None, description="Allowed spenders; present only for the funding person and the Agent Wallet manager."
+    )
     authorization_ceiling_seconds: int | None = Field(
         None,
         description=(
@@ -168,6 +195,7 @@ class FinanceMandateView(BaseModel):
     revoked_at: datetime | None
     revoke_reason: str | None
     created_at: datetime
+    spenders: list[SpenderView]
     authorization_ceiling_seconds: int | None = Field(
         None,
         description=(
@@ -219,6 +247,50 @@ def _refusal(exc: MandateRefused) -> HTTPException:
     if exc.mandate is not None:
         detail["mandate"] = MandateView(**mandate_view(exc.mandate)).model_dump(mode="json")
     return HTTPException(status_code=exc.status, detail=detail)
+
+
+def _spender_names(rows: list[dict]) -> dict[tuple[str, str], tuple[str | None, str | None]]:
+    from src.repositories import user_groups_repo
+
+    user_ids = sorted({r["principal_id"] for r in rows if r["principal_type"] == "user"})
+    people = users_repo().get_info_by_ids(user_ids) if user_ids else {}
+    names: dict[tuple[str, str], tuple[str | None, str | None]] = {}
+    for r in rows:
+        key = (r["principal_type"], r["principal_id"])
+        if r["principal_type"] == "user":
+            person = people.get(r["principal_id"]) or {}
+            names[key] = (person.get("name") or person.get("email"), person.get("email"))
+        else:
+            group = user_groups_repo().get(r["principal_id"])
+            names[key] = (group["name"] if group else None, None)
+    return names
+
+
+def with_spenders(views: list[dict]) -> list[dict]:
+    if not views:
+        return views
+    grouped = wallet_repo().spenders_for([v["id"] for v in views])
+    names = _spender_names([row for rows in grouped.values() for row in rows])
+    out = []
+    for view in views:
+        rows = grouped.get(view["id"], [])
+        spenders = [
+            SpenderView(
+                type=r["principal_type"],
+                id=r["principal_id"],
+                name=names.get((r["principal_type"], r["principal_id"]), (None, None))[0],
+                email=names.get((r["principal_type"], r["principal_id"]), (None, None))[1],
+                added_by=r["added_by"],
+                added_at=r["added_at"],
+            ).model_dump()
+            for r in rows
+        ]
+        out.append({**view, "spenders": spenders})
+    return out
+
+
+def _spender_pairs(refs: list[SpenderRef] | None) -> list[tuple[str, str]] | None:
+    return None if refs is None else [(ref.type, ref.id) for ref in refs]
 
 
 def _reason_required() -> HTTPException:
@@ -426,10 +498,11 @@ def create_mandate(body: MandateCreateBody, user: dict = Depends(require_human_c
             body.session_id,
             period=body.period,
             expires_at=body.expires_at,
+            spenders=_spender_pairs(body.spenders),
         )
     except MandateRefused as exc:
         raise _refusal(exc) from None
-    view = mandate_view(row)
+    view = with_spenders([mandate_view(row)])[0]
     log_safe(
         user_id=user["id"],
         action="wallet.mandate.create",
@@ -442,6 +515,7 @@ def create_mandate(body: MandateCreateBody, user: dict = Depends(require_human_c
             "period": row["period"],
             "expires_at": row["expires_at"].isoformat(),
             "per_purchase_cap_usd": view["per_purchase_cap_usd"],
+            "spenders": sorted(f"{x['type']}:{x['id']}" for x in view["spenders"]),
         },
     )
     return view
@@ -484,15 +558,24 @@ def update_mandate(mandate_id: str, body: MandateUpdateBody, user: dict = Depend
     your allowance like creation does. A purchase authorized before the edit is refused with
     `mandate_changed` and the agent retries it. A `409 mandate_revision_conflict` carries the current
     mandate as `detail.mandate`.
+
+    `spenders` replaces the whole list of people and groups allowed to spend from the agent owner's standing
+    mandate (`422 spenders_owner_only` for anyone else, `422 too_many_spenders` above 50,
+    `422 spender_cannot_run_agent`, `422 spender_not_found`, `422 spender_group_not_found`). It is applied in
+    the same transaction, revision and audit record as any term change. Removing spenders alone is allowed
+    while a purchase is being reserved; the reserved purchase is then refused before it is signed. Adding a
+    spender, or changing terms together with spenders, is refused during a reservation.
     """
     wallet_repo()
     try:
-        row = update_mandate_for(user, mandate_id, body.expected_revision, _mandate_changes(body))
+        row = update_mandate_for(
+            user, mandate_id, body.expected_revision, _mandate_changes(body), _spender_pairs(body.spenders)
+        )
     except MandateRefused as exc:
         raise _refusal(exc) from None
     except ControlAuditFailed:
         raise control_audit_failed() from None
-    return mandate_view(row)
+    return with_spenders([mandate_view(row)])[0]
 
 
 @router.get("/mandates", response_model=list[MandateView])
@@ -518,7 +601,7 @@ def list_mandates(
         filters["status"] = status
     if mandate_id:
         filters["id"] = mandate_id
-    return [mandate_view(r) for r in repo.list_mandates(**filters)[:limit]]
+    return with_spenders([mandate_view(r) for r in repo.list_mandates(**filters)[:limit]])
 
 
 @router.delete("/mandates/{mandate_id}", status_code=204)
@@ -597,7 +680,7 @@ def _effective_limits(
     )
 
 
-def _finance_mandate_view(row: dict, limits: EffectiveLimits) -> FinanceMandateView:
+def _finance_mandate_view(row: dict, limits: EffectiveLimits, spenders: list[dict]) -> FinanceMandateView:
     funding_user = person_ref(
         row["funding_user_id"],
         name=row.get("funding_user_name"),
@@ -635,6 +718,7 @@ def _finance_mandate_view(row: dict, limits: EffectiveLimits) -> FinanceMandateV
         revoked_at=row.get("revoked_at"),
         revoke_reason=row.get("revoke_reason"),
         created_at=row["created_at"],
+        spenders=[SpenderView(**spender) for spender in spenders],
         **authorization_ceiling_view(),
     )
 
@@ -707,7 +791,11 @@ def _finance_mandate_views(rows: list[dict], now: datetime) -> list[FinanceManda
     usage = wallet_finance_repo().allowance_usage(now)
     wallets = _wallet_figures({r["wallet_id"] for r in rows}, now)
     ceiling = _ceiling_usd()
-    return [_finance_mandate_view(r, _effective_limits(r, allowances, usage, wallets, ceiling)) for r in rows]
+    spenders = {v["id"]: v["spenders"] for v in with_spenders([{"id": r["id"]} for r in rows])}
+    return [
+        _finance_mandate_view(r, _effective_limits(r, allowances, usage, wallets, ceiling), spenders.get(r["id"], []))
+        for r in rows
+    ]
 
 
 @router.get("/finance/mandates/{mandate_id}", response_model=FinanceMandateView)

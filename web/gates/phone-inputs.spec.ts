@@ -11,7 +11,10 @@ test.describe('phone: React page text fields, open or not, are 16px so iOS does 
   for (const route of spaRoutes) {
     const entry = manifest.pages.find((p) => p.path === route.path)
     test(route.path, async ({ page }) => {
-      test.skip(!entry, `${route.path} is not in web/gates/pages.json — the parity gate reports it`)
+      test.skip(
+        !entry,
+        `${route.path} has no gate record in web/pages — the parity gate reports it`,
+      )
       test.skip(Boolean(entry!.skip), entry!.skip)
       const path = await runSeed(page, entry!, manifest)
       await installClock(page, entry!, manifest)

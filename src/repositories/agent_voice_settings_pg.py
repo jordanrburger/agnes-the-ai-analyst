@@ -7,7 +7,7 @@ import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import IntegrityError
 
-_COLUMNS = "agent_id, enabled, voice_name, language_hint, twilio_number, updated_at, updated_by"
+_COLUMNS = "agent_id, enabled, voice_name, language_hint, twilio_number, updated_at, updated_by, require_pin"
 
 
 class TwilioNumberTaken(Exception):
@@ -23,6 +23,7 @@ def _defaults(agent_id: str) -> dict[str, Any]:
         "twilio_number": None,
         "updated_at": None,
         "updated_by": None,
+        "require_pin": False,
     }
 
 
@@ -46,21 +47,24 @@ class AgentVoiceSettingsPgRepository:
         language_hint: str,
         twilio_number: str | None,
         updated_by: str,
+        require_pin: bool | None = None,
     ) -> dict[str, Any]:
         try:
             with self._engine.begin() as conn:
                 row = conn.execute(
                     sa.text(
                         f"""INSERT INTO agent_voice_settings
-                              (agent_id, enabled, voice_name, language_hint, twilio_number, updated_at, updated_by)
-                            VALUES (:a, :en, :vn, :lh, :tn, :now, :ub)
+                              (agent_id, enabled, voice_name, language_hint, twilio_number, updated_at, updated_by,
+                               require_pin)
+                            VALUES (:a, :en, :vn, :lh, :tn, :now, :ub, COALESCE(:rp, false))
                             ON CONFLICT (agent_id) DO UPDATE SET
                               enabled = EXCLUDED.enabled,
                               voice_name = EXCLUDED.voice_name,
                               language_hint = EXCLUDED.language_hint,
                               twilio_number = EXCLUDED.twilio_number,
                               updated_at = EXCLUDED.updated_at,
-                              updated_by = EXCLUDED.updated_by
+                              updated_by = EXCLUDED.updated_by,
+                              require_pin = COALESCE(:rp, agent_voice_settings.require_pin)
                             RETURNING {_COLUMNS}"""
                     ),
                     {
@@ -71,6 +75,7 @@ class AgentVoiceSettingsPgRepository:
                         "tn": twilio_number,
                         "now": datetime.now(UTC),
                         "ub": updated_by,
+                        "rp": require_pin,
                     },
                 ).one()
         except IntegrityError as exc:

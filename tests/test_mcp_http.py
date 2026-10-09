@@ -649,11 +649,14 @@ class TestToolRegistration:
             # files(/download).
             "agent_job_files",
             "agent_job_file_download",
+            "agent_session_files",
+            "agent_session_file_download",
             "agent_builder_propose",
             # Agent-as-API monthly usage (agent-api V1b, Task 8). Triple-
             # surface with GET /api/v1/agents/{slug}/usage +
             # `agnes agent usage`.
             "agent_usage",
+            "agent_tools",
             # Agent run history (agent-operations-surface design, wave 1).
             # Triple-surface with GET /api/v1/agents/{slug}/runs and
             # `agnes agent runs`/`agent run`. The acknowledge write has no
@@ -665,12 +668,14 @@ class TestToolRegistration:
             "agent_attention",
             "notifications_list",
             "notification_mark_read",
+            "notification_mark_unread",
             "agent_schedules",
             # External outcomes (autonomous-coding-agents design §G) — the
             # retrospective loop's write. Triple-surface with POST
             # /api/v1/agents/{slug}/runs/{run_id}/outcome and
             # `agnes agent run outcome`.
             "agent_run_report_outcome",
+            "agent_run_cancel",
             "wallet_overview",
             "wallet_purchases",
             "wallet_purchase",
@@ -687,6 +692,7 @@ class TestToolRegistration:
             "wallet_access_overview",
             "wallet_paid_fetch",
             "wallet_status",
+            "wallet_funding",
             "wallet_my_purchases",
             "wallet_discover",
             "wallet_catalog_status",
@@ -771,6 +777,8 @@ class TestToolRegistration:
             "artifact_facets",
             "artifact_tag",
             "artifact_set_summary",
+            "artifact_set_cover",
+            "artifact_clear_cover",
             "artifact_suggest_summary",
             "artifact_versions",
             "artifact_diff",

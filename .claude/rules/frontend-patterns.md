@@ -4,6 +4,9 @@ paths: ["web/src/**"]
 
 # Frontend patterns
 
+Answered frontend questions live in `.claude/rules/frontend-decisions.md`;
+read it before asking one.
+
 ## Find the archetype first
 
 Every SPA page is one of a closed set of archetypes in `web/src/patterns/`:
@@ -37,7 +40,19 @@ reaches it from an author or an API is never a second sanitizer's job; it
 cannot express raw HTML or images from a trusted source. A list that shows
 only its first few items behind "Show N more", or whose items open from a
 one-line summary to their detail (what `<details>` would do in HTML), is
-`CollapsibleList` from the barrel, placed in a section body. Import
+`CollapsibleList` from the barrel, placed in a section body. A table whose
+rows are edited in place and saved together (a mode per row, a name, a
+schedule only some rows use) is `EditableRows` from the barrel: `choice` and
+`text` columns, `enabledWhen` per cell, and a `validate` that sees every row so
+a clash between rows is caught before `onSubmit`; a disabled cell is sent
+as an empty string, edits reset when `rows` changes (pass query data, not a
+fresh array per render), and `onDirtyChange` feeds the page's leave warning. A `FormPage` section inside
+another archetype (a settings form in a `DetailPage` section body) comes from
+`useFormSections()` in `patterns/FormPage`: `body(section, recordKey)` renders the form
+(a new `recordKey` starts it over from the new record's values), `onDirtyChange`
+takes any other editor's dirty state
+and `guard`, passed once as the archetype's children, keeps the leave warning.
+Import
 `ProseView` from `patterns/ProseView`, not the barrel, for the same reason as
 `FormPage`. Its renderer is exported from the same module as `ProseBlock`:
 a Markdown block inside another archetype (a README in a `DetailPage`
@@ -72,7 +87,7 @@ component imported directly into a route.
 
 If a page needs something `web/src/patterns/` does not offer yet — a new
 column type, a new state, a new dialog shape — that element is added to
-`web/src/patterns/` in its own PR, with its own story and its own test, never
+`web/src/patterns/` in its own PR, with its own story, never
 copied into a local, one-off component next to the route. The story is
 enforced by `web/src/patterns/stories-coverage.test.ts` and published at
 <https://agnes-patterns.vercel.app> (`docs/frontend-spa.md` → *Patterns
@@ -86,7 +101,7 @@ Inside `web/src/features/`, a page's parts are built from `@keboola/design`
 components (`Card`, `Button`, `field.SelectField`, `TextInput`, `Textarea`,
 `Table`) — never a native `<select>`, `<input>`, `<button>`, `<table>` or
 `<textarea>`, never a `.css` import, never a new `stylesheets` entry in
-`web/spa-routes.json`. ESLint and `web/src/design-system-baseline.test.ts`
+`web/pages/`. ESLint and `web/src/design-system-baseline.test.ts`
 enforce this; `web/design-system-baseline.json` holds the pages that predate
 the rule and only shrinks.
 

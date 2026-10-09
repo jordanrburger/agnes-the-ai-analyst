@@ -16,9 +16,17 @@ import contextvars
 import json
 import logging
 import os
+import re
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
+
+_SHARED_FILE_LINK_PATH = re.compile(r"(/api/v1/files/shared/)[^/?#\s]+")
+
+
+def redact_secret_path(path: str) -> str:
+    return _SHARED_FILE_LINK_PATH.sub(r"\1{token}", path)
+
 
 request_id_var: contextvars.ContextVar[str | None] = contextvars.ContextVar("request_id", default=None)
 
@@ -83,9 +91,10 @@ class _OAuthCallbackQueryRedactFilter(logging.Filter):
         args = record.args
         if isinstance(args, tuple) and len(args) >= 3 and isinstance(args[2], str):
             path = args[2].split("?", 1)[0]
-            if path in self.CALLBACK_PATHS:
+            redacted = redact_secret_path(path if path in self.CALLBACK_PATHS else args[2])
+            if redacted != args[2]:
                 new_args = list(args)
-                new_args[2] = path
+                new_args[2] = redacted
                 record.args = tuple(new_args)
         return True
 

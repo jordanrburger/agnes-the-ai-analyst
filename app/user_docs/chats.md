@@ -98,6 +98,22 @@ landed: in a conversation opened from the artifact, {{ brand }} answers
 with it; in any other chat you find it in the tool's result in the
 conversation.
 
+Every other artifact action reads the same way: sharing or unsharing,
+moving to the trash or deleting permanently, changing settings or the link
+password, choosing which version readers see, sending updates to another
+service, decisions, access requests, watches and design systems. The card
+names the action and the document in one sentence — "{{ brand }} wants to
+**share** *Q3 review* with dana@example.com as Editor" — and lists each
+setting the action changes in plain words, naming people, decisions and
+addresses where you are allowed to see them. It warns you first when the
+action cannot be undone, opens the document to more people (anyone with the
+link, or everyone signed in), or sends information to an address outside
+{{ brand }}, and it tells you when the action will fail even if you allow
+it, so you can deny it and ask again. A link password is never shown; the
+card says one is set. The raw call stays behind **Technical details**.
+The same card appears in the preview conversation when you build an
+[agent](/documentation/agents).
+
 If your connection drops while you send, the message is marked **Not sent**
 with a **Resend** button, so nothing you typed is lost. A message
 {{ brand }} refuses before it is sent — an attached artifact you cannot
@@ -117,6 +133,32 @@ another conversation meanwhile, the text is still there to send again. What you
 are typing is also kept if you reload the page in the same browser tab, until
 the message has actually gone out; opening a link that starts the chat with a
 question puts that question in the box instead.
+
+### If you reload while an answer is being written
+
+An answer is saved only when it is finished, so a page you reload mid-answer
+shows your question with nothing after it. {{ brand }} checks whether the
+answer is still running and says so: the working indicator while it is, or
+"This answer may still be running" when it can only infer that from your last
+question. If it cannot tell, the page says it cannot confirm. This check is a
+best effort, not a guarantee: a stalled or lost answer is never reported as
+finished, so the message can stay up until you send something new or the answer
+appears. When the answer lands, the page loads it by itself, and the check
+pauses while the tab is in the background.
+
+### If the server restarts while an answer is being written
+
+When your administrator has turned on durable answers, an answer that is being
+written when {{ brand }} restarts, or when the server running it is lost, ends
+as interrupted. You keep the part that had been written, and the conversation
+shows it marked as interrupted. Your question is not sent again by itself, so
+ask it again if you still need the answer. Work the answer had already done in
+files is kept; what was only in the assistant's memory, or a step still in
+progress, is lost. For a short moment after the restart the page says
+"Finishing the interrupted answer…" while {{ brand }} makes sure the old
+answer has really stopped, and then lets you continue. Only one server runs a
+conversation at a time, so a page that reaches the wrong server waits and
+retries for up to two minutes before it asks you to reload.
 
 ### If you send messages very quickly
 
@@ -246,7 +288,10 @@ Good to know:
   already running reaches the assistant as its extracted text rather than the
   original file. Images, charts and layout in the document are not included,
   and the assistant says so. Start a new conversation if you need it to see
-  the original.
+  the original. A document with no readable text (a scan, a password-protected
+  or damaged file) cannot be delivered this way, and the assistant is told
+  why. When several large documents arrive in one message, the extra ones
+  reach the assistant with a later message.
 - Two conversations can each have their own file with the same name, for
   example `data.csv`. Each conversation reads its own, and adding a file in
   one never changes the other's. Adding a file with the same name to the
@@ -275,7 +320,9 @@ Ask for the form you need and {{ brand }} delivers it in one of these ways:
   **Download** and **Save to Library** (so you keep it after the
   conversation). When you come back to a conversation, the chips return on
   the answer that made each file. Helper scripts an agent leaves next to a
-  document do not get a chip. Every file of the conversation, scripts
+  document do not get a chip, and {{ brand }} asks the assistant to save
+  deliverables directly in `outputs/`: a file in a subfolder of it cannot be
+  restored once the session has ended. Every file of the conversation, scripts
   included, is in the **Files** panel, opened with the **Files** button at the top
   of the conversation. On a phone, tap the "N files" link under the
   conversation title, or **Session files** in the ⋮ menu. Click a file's name

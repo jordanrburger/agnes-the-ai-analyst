@@ -1,0 +1,15 @@
+{
+  "path": "/admin/server-config-next/{area}",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "legacy": false,
+    "title": "Server config",
+    "chrome": "admin",
+    "guard": "server_config_redesign",
+    "admin": true,
+    "entity": "server_config_area"
+  }
+}

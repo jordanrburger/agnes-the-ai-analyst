@@ -44,7 +44,7 @@ CORPUS_GLOBS = (
     (WEB / "templates", "**/*.html"),
     (WEB / "static" / "js", "**/*.js"),
     (WEB / "static" / "css", "**/*.css"),
-    (REPO_ROOT / "web", "spa-routes.json"),
+    (REPO_ROOT / "web" / "pages", "*.json"),
 )
 SKIP_PARTS = frozenset({"vendor", "spa"})
 
@@ -123,7 +123,7 @@ def test_every_web_asset_is_named_somewhere(corpus_text: dict[Path, str]) -> Non
         if not any(name in text for other, text in corpus_text.items() if other != asset):
             offenders.append(rel)
     assert not offenders, (
-        "Unreferenced web assets (nothing under app/, src/, services/, app/web or web/spa-routes.json names them "
+        "Unreferenced web assets (nothing under app/, src/, services/, app/web or web/pages names them "
         "outside a comment):\n  - "
         + "\n  - ".join(offenders)
         + "\nEither delete the file, reference it, or — if its name is built at runtime — add it to "

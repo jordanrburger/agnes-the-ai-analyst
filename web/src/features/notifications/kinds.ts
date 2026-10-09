@@ -1,52 +1,171 @@
-import {
-  AtSign,
-  BadgeCheck,
-  Bell,
-  BookOpen,
-  Bot,
-  Clock,
-  Eye,
-  KeyRound,
-  LayoutList,
-  LifeBuoy,
-  Share2,
-  ShieldAlert,
-  Wallet,
-} from '@keboola/design/icons'
-import type { ComponentType } from 'react'
+import type { KindGlyphName } from '../../patterns/KindGlyph'
+
+export type KindTone = 'library' | 'plugin' | 'memory' | 'agent' | 'neutral'
+export type InboxGlyph = KindGlyphName | 'wallet'
 
 export interface KindStyle {
   label: string
-  Icon: ComponentType<{ className?: string; 'aria-hidden'?: boolean }>
-  verb: string
+  glyph: InboxGlyph
+  tone: KindTone
+}
+
+export const TONES: Record<KindTone, { background: string; color: string }> = {
+  library: { background: 'var(--ds-kind-library-soft)', color: 'var(--ds-kind-library)' },
+  plugin: { background: 'var(--ds-kind-plugin-soft)', color: 'var(--ds-kind-plugin)' },
+  memory: { background: 'var(--ds-kind-memory-soft)', color: 'var(--ds-kind-memory)' },
+  agent: { background: 'var(--ds-kind-agent-soft)', color: 'var(--ds-kind-agent)' },
+  neutral: { background: 'var(--ds-surface-sunken)', color: 'var(--ds-text-secondary)' },
 }
 
 const KINDS: Record<string, KindStyle> = {
-  admin_queue: { label: 'Admin queue', Icon: LayoutList, verb: 'Review' },
-  artifact_access_request: { label: 'Access request', Icon: KeyRound, verb: 'Review request' },
-  artifact_access_request_declined: { label: 'Access request', Icon: KeyRound, verb: 'View' },
-  agent_schedule_attention: { label: 'Scheduled agent', Icon: Bot, verb: 'See run' },
-  artifact_expiry: { label: 'Expiry', Icon: Clock, verb: 'Extend' },
-  artifact_code_review: { label: 'Live data review', Icon: ShieldAlert, verb: 'Review data' },
-  artifact_mention: { label: 'Mention', Icon: AtSign, verb: 'View' },
-  artifact_share: { label: 'Shared with you', Icon: Share2, verb: 'View' },
-  artifact_watch: { label: 'Watch', Icon: Eye, verb: 'View' },
-  store_verification: { label: 'Store', Icon: BadgeCheck, verb: 'View' },
-  store_submission: { label: 'Store', Icon: BadgeCheck, verb: 'View' },
-  corporate_memory_pending: { label: 'Corporate Memory', Icon: BookOpen, verb: 'View' },
-  issue_support_reply: { label: 'Support reply', Icon: LifeBuoy, verb: 'View' },
+  admin_queue: { label: 'Admin queue', glyph: 'fallback', tone: 'neutral' },
+  artifact_access_request: { label: 'Access request', glyph: 'doc', tone: 'library' },
+  artifact_access_request_declined: { label: 'Access request', glyph: 'doc', tone: 'library' },
+  agent_schedule_attention: { label: 'Scheduled agent', glyph: 'agent', tone: 'agent' },
+  artifact_expiry: { label: 'Expiry', glyph: 'doc', tone: 'library' },
+  artifact_code_review: { label: 'Live data review', glyph: 'doc', tone: 'library' },
+  artifact_mention: { label: 'Mention', glyph: 'doc', tone: 'library' },
+  artifact_share: { label: 'Shared with you', glyph: 'doc', tone: 'library' },
+  artifact_watch: { label: 'Watch', glyph: 'doc', tone: 'library' },
+  store_verification: { label: 'Store', glyph: 'plugins', tone: 'plugin' },
+  store_submission: { label: 'Store', glyph: 'plugins', tone: 'plugin' },
+  corporate_memory_pending: { label: 'Corporate Memory', glyph: 'memory', tone: 'memory' },
+  folder_reindex: { label: 'Folder reindex', glyph: 'library', tone: 'library' },
+  issue_support_reply: { label: 'Support reply', glyph: 'flag', tone: 'neutral' },
+  agent_share_decision: { label: 'Agent sharing', glyph: 'agent', tone: 'agent' },
+  agent_share_changed: { label: 'Agent sharing', glyph: 'agent', tone: 'agent' },
+  agent_shared_with_you: { label: 'Agent sharing', glyph: 'agent', tone: 'agent' },
 }
 
-const WALLET: KindStyle = { label: 'Agent Wallet', Icon: Wallet, verb: 'View' }
-const FALLBACK: KindStyle = { label: 'Notification', Icon: Bell, verb: 'View' }
+const ADMIN_QUEUES: Record<string, KindStyle> = {
+  store_submissions: { label: 'Store submission', glyph: 'plugins', tone: 'plugin' },
+  store_verification: { label: 'Verification request', glyph: 'plugins', tone: 'plugin' },
+  agent_share_requests: { label: 'Agent share', glyph: 'agent', tone: 'agent' },
+  memory_items: { label: 'Corporate Memory', glyph: 'memory', tone: 'memory' },
+  studio_suggestions: { label: 'Studio suggestion', glyph: 'bulb', tone: 'neutral' },
+  issue_reports: { label: 'Issue report', glyph: 'flag', tone: 'neutral' },
+}
+
+export const QUEUE_GROUP_LABELS: Record<string, string> = {
+  store_submissions: 'Store submissions',
+  store_verification: 'Verification requests',
+  agent_share_requests: 'Agent share requests',
+  memory_items: 'Corporate Memory',
+  studio_suggestions: 'Studio suggestions',
+  issue_reports: 'Issue reports',
+}
+
+const QUEUE_NOUNS: Record<string, [string, string]> = {
+  store_submissions: ['store submission', 'store submissions'],
+  store_verification: ['verification request', 'verification requests'],
+  agent_share_requests: ['agent share request', 'agent share requests'],
+  memory_items: ['Corporate Memory item', 'Corporate Memory items'],
+  studio_suggestions: ['Studio suggestion', 'Studio suggestions'],
+  issue_reports: ['issue report', 'issue reports'],
+}
+
+export function olderLabel(queue: string, count: number | null): string {
+  const [one, many] = QUEUE_NOUNS[queue] ?? ['item', 'items']
+  if (count === null) return `Older ${many}`
+  return `${count} older ${count === 1 ? one : many}`
+}
+
+export function isQueueKey(key: string): boolean {
+  return key in QUEUE_GROUP_LABELS
+}
+
+const QUEUE_URLS: [string, string][] = [
+  ['/admin/store/submissions', 'store_submissions'],
+  ['/admin/agents/requests', 'agent_share_requests'],
+  ['/admin/corporate-memory', 'memory_items'],
+  ['/admin/studio', 'studio_suggestions'],
+  ['/admin/issues', 'issue_reports'],
+]
+
+export function isBacklog(item: { kind: string; target_type?: string | null }): boolean {
+  return item.kind === 'admin_queue' && item.target_type === 'admin_queue'
+}
+
+export function isQueueItem(item: { kind: string; target_type?: string | null }): boolean {
+  return (
+    item.kind === 'admin_queue' &&
+    !isBacklog(item) &&
+    (item.target_type ?? '') in QUEUE_GROUP_LABELS
+  )
+}
+
+export function backlogQueue(item: {
+  target_id?: string | null
+  url?: string | null
+}): string | null {
+  if (item.target_id && item.target_id in QUEUE_GROUP_LABELS) return item.target_id
+  if (!item.url) return null
+  let path: string
+  try {
+    path = new URL(item.url, 'http://agnes.invalid').pathname
+  } catch {
+    return null
+  }
+  const hit = QUEUE_URLS.find(([prefix]) => path === prefix || path.startsWith(prefix + '/'))
+  return hit ? hit[1] : null
+}
+
+const WALLET: KindStyle = { label: 'Agent Wallet', glyph: 'wallet', tone: 'neutral' }
+const FALLBACK: KindStyle = { label: 'Notification', glyph: 'fallback', tone: 'neutral' }
 const WALLET_PREFIXES = ['access.', 'purchase.', 'wallet.', 'allowance.', 'merchant.']
 
-export function kindStyle(kind: string): KindStyle {
-  if (KINDS[kind]) return KINDS[kind]
+export function kindStyle(kind: string, targetType?: string | null): KindStyle {
+  const queue =
+    kind === 'admin_queue' && targetType && Object.hasOwn(ADMIN_QUEUES, targetType)
+      ? ADMIN_QUEUES[targetType]
+      : undefined
+  if (queue) return queue
+  const known = Object.hasOwn(KINDS, kind) ? KINDS[kind] : undefined
+  if (known) return known
   if (WALLET_PREFIXES.some((prefix) => kind.startsWith(prefix))) return WALLET
   return FALLBACK
 }
 
-export function actionLabel(kind: string, needsYou: boolean): string {
-  return needsYou ? kindStyle(kind).verb : 'View'
+const QUEUE_AREAS: [string, string][] = [
+  ['/admin/store/lint', 'Store lint'],
+  ['/admin/store', 'Store'],
+  ['/admin/corporate-memory', 'Corporate Memory'],
+  ['/admin/studio', 'Studio'],
+  ['/admin/issues', 'Issue reports'],
+  ['/admin/agents/requests', 'Agent sharing'],
+  ['/admin/agents', 'Agents'],
+  ['/admin/access', 'Access'],
+]
+
+export function queueArea(url: string | null | undefined): string {
+  if (!url) return 'Admin queue'
+  let path: string
+  try {
+    path = new URL(url, 'http://agnes.invalid').pathname
+  } catch {
+    return 'Admin queue'
+  }
+  const hit = QUEUE_AREAS.find(([prefix]) => path === prefix || path.startsWith(prefix + '/'))
+  return hit ? hit[1] : 'Admin queue'
+}
+
+export function kindLabel(item: { kind: string; target_type?: string | null }): string {
+  return kindStyle(item.kind, item.target_type).label
+}
+
+export function backlogCount(item: { title: string }): number | null {
+  const match = /^\d+/.exec(item.title)
+  return match ? Number(match[0]) : null
+}
+
+export function displayTitle(item: {
+  kind: string
+  title: string
+  target_type?: string | null
+  target_id?: string | null
+  url?: string | null
+}): string {
+  if (!isBacklog(item)) return item.title
+  const queue = backlogQueue(item)
+  return queue ? olderLabel(queue, backlogCount(item)) : item.title
 }

@@ -33,7 +33,7 @@ def _refused(request):
 )
 def test_person_scope_only_for_interactive_session_and_own_user_pat(payload):
     scope = resolve_history_scope(_request(payload), USER)
-    assert scope.agent_id is None and scope.funding_user_id == "owner1"
+    assert scope.agent_id is None and scope.user_id == "owner1"
 
 
 @pytest.mark.parametrize(
@@ -61,7 +61,7 @@ def test_connector_credential_bound_to_a_personal_chat_session_gets_that_owners_
     )
     request = _request({"typ": "session", "scope": "mcp-oauth", "chat_session_id": "s1"})
     scope = resolve_history_scope(request, USER)
-    assert scope.agent_id is None and scope.funding_user_id == "owner1"
+    assert scope.agent_id is None and scope.user_id == "owner1"
 
 
 def test_carried_session_claim_counts_as_a_session_binding(monkeypatch):
@@ -109,7 +109,7 @@ def test_ordinary_paths_are_unchanged(path):
 def test_local_dev_seeded_user_without_a_token_reads_own_history(monkeypatch):
     monkeypatch.setattr("app.api.wallet_history.is_local_dev_mode", lambda: True)
     scope = resolve_history_scope(_request(None), USER)
-    assert scope.agent_id is None and scope.funding_user_id == "owner1"
+    assert scope.agent_id is None and scope.user_id == "owner1"
 
 
 def test_local_dev_mode_does_not_lift_a_connector_token(monkeypatch):

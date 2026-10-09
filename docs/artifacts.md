@@ -359,7 +359,7 @@ delete the HMAC key and its secrets after the rollback window. Switching
 artifacts:
   enabled: true                     # env AGNES_ARTIFACTS_ENABLED, effect: restart
   host: hub.agnes.example.com       # env AGNES_ARTIFACTS_HOST
-  external_access: allow            # allow | deny — public links (the only way to reach people outside Agnes)
+  external_access: allow            # allow | deny — public links (the only way to reach people outside Agnes); editable in /admin/server-config, env AGNES_ARTIFACTS_EXTERNAL_ACCESS pins it
   default_visibility: instance      # instance | public
 ```
 
@@ -435,6 +435,16 @@ see the main-origin session cookie. There are no guest accounts: someone
 outside Agnes reads through a public link (optionally with a password) and
 cannot comment. `external_access: deny` turns off public links
 instance-wide, regardless of what an individual artifact's owner sets.
+An admin switches it in `/admin/server-config` (Artifacts → `external_access`)
+and it applies to the next request, no restart; `AGNES_ARTIFACTS_EXTERNAL_ACCESS`
+set to exactly `allow` or `deny` pins it and the panel then shows the field
+locked (a save answers `409 field_locked_by_deployment`). Under `deny` the
+surfaces stop offering "public": the create and share controls omit it,
+`default_visibility` resolves to `instance` whatever is configured, and a
+stored `public` artifact is never rewritten — it simply opens only for the
+signed-in people it is shared with, and its reach card says so. Switching back
+to `allow` restores its public link as it was. `GET /api/artifacts` rows carry
+`capabilities.public_links` (false under `deny`) for clients.
 
 | Action | anon (public link) | Reader | Commenter | Editor | owner | Admin |
 |---|---|---|---|---|---|---|
@@ -1292,6 +1302,70 @@ deployment (the allowlist is default-closed because the key is sent there).
 Structured output matters: the job asks for JSON matching a small schema,
 so pick `strict` when your server supports JSON-schema-guided decoding,
 else `json`/`auto`. See [`llm-routing.md`](llm-routing.md).
+
+## Cover images and link previews
+
+Every artifact has one **cover image**, always 1200x630. Resolution on every
+read, in order:
+
+1. **author** - an image an Editor uploaded (`PUT /api/artifacts/{id}/cover`,
+   `cover` on `POST /api/artifacts`, `agnes artifact cover`, the MCP cover
+   tools). It is an attribute of the artifact, like its title: setting or
+   clearing it publishes no version.
+2. **extracted** - the head version's own image: a `data:` URI in
+   `<meta property="og:image">`, else the first `<img>` whose `data:` URI is at
+   least 400x200 px. `ArtifactsService._write_version` extracts it before the
+   version is finalized and stores it beside the version's other blobs
+   (`artifacts/{id}/v{n}/cover.jpg|png`), immutable like them and deleted with
+   the version. Extraction examines at most 8 `data:` candidates and never fails
+   a publish. Agnes never fetches an `http(s)` image: only `data:` URIs count.
+3. **generated** - a card Agnes draws from the title, the head summary, the
+   owner's name and the instance name (bundled Inter, OFL, `src/artifacts/fonts/`).
+   It is cached at `artifacts/{id}/card/{sha256}.png`, the hash covering every
+   input and the renderer version, so a changed input renders a new card and
+   queues the stale one for deletion.
+
+Every author and extracted image is normalised by `src/artifacts/covers.py`:
+scaled to fit and letterboxed on a colour sampled from the image edge, then
+re-encoded as JPEG (PNG only when it has real transparency), metadata stripped,
+at most 1 MB. The upload itself is not kept. Decoding is bounded: the base64
+text is capped at 2.8 million characters before decoding, Pillow opens lazily
+and the dimensions are checked before any pixel loads (6000 px per side,
+25 megapixels), a decompression-bomb warning is an error, only PNG, JPEG, WebP
+and GIF (first frame) are accepted and SVG is refused. Failures answer
+`400 cover_image_invalid` with a machine `reason`, or `413 cover_image_too_large`.
+
+Storage: `artifacts.cover_key`, `cover_sha256`, `cover_updated_at` and
+`artifact_versions.cover_key`, `cover_sha256` (migration
+`0227_artifact_covers`, Postgres-only). An author cover's blob key is fresh on
+every set (`artifacts/{id}/cover/{uuid}.{ext}`); the replaced blob goes through
+the blob-deletion outbox in the same transaction, and a purge also queues every
+key under the `cover/` and `card/` prefixes. The reconcile pass keeps current
+cards of existing artifacts and treats the cover keys as referenced.
+
+**Who sees what**
+
+- Main host: `GET /api/artifacts/{id}/cover` needs read access and answers
+  `Cache-Control: private, max-age=300`. `cover_source` and `cover_url` (with an
+  `h` parameter that changes with the image) are on every artifact row.
+  `PUT`/`DELETE` need Editor and are audited as `artifact.cover.set` /
+  `artifact.cover.clear`.
+- Reader host: `GET /p/{share_id}/cover.jpg` and `.png` are authorised by the
+  same `resolve_reader_context` path as the document (trash, external access,
+  password, readable head); a denied caller gets a plain `404`, never a sign-in
+  or password challenge. The response carries the image's real content type,
+  `nosniff` and `Cache-Control: no-store`, with no redirect to storage and no
+  user-agent special-casing.
+- Link previews: the head document `/p/{share_id}` gets `og:title`,
+  `og:description` (the head summary, at most 200 characters), `og:url`,
+  `og:image` (with `:width`, `:height`, `:type`), `og:type`, `og:site_name`,
+  `twitter:card` and `twitter:image`, injected right after `<head>` ahead of any
+  author tag, **only** when a caller with no identity could read it: the
+  artifact is public, external access is not denied, no password is active and
+  it is not trashed. Every URL is absolute and built from the configured reader
+  origin, never the request `Host`; every value is HTML-escaped. A protected
+  link gets no preview tags. A preview already copied by a chat or social
+  network cannot be retracted by Agnes.
 
 ## Access analytics (readership)
 
@@ -2499,7 +2573,7 @@ frames two rendered pages; the text diff is `artifact_diff`.
 
 | Area | Tools |
 |---|---|
-| Publish and read | `artifact_create`, `artifact_update` (Editors), `artifact_get`, `artifact_list` (`view`, `q`, `status`, `tag`, `keyword`, `sort`, `has_live_data`, `agent`, `made_by_agents`, `watching`), `artifact_facets` (the same filters; counts for topics, people, agents, labels and statuses), `artifact_set_summary` |
+| Publish and read | `artifact_create`, `artifact_update` (Editors), `artifact_get`, `artifact_list` (`view`, `q`, `status`, `tag`, `keyword`, `sort`, `has_live_data`, `agent`, `made_by_agents`, `watching`), `artifact_facets` (the same filters; counts for topics, people, agents, labels and statuses), `artifact_set_summary`, `artifact_set_cover` / `artifact_clear_cover` (the cover image shown in link previews and tiles) |
 | Versions | `artifact_versions` (`number=` for one), `artifact_diff`, `artifact_version_delete`, `artifact_pin_head` |
 | Settings and lifecycle | `artifact_settings` (title, status draft/final, visibility, instance audience, `comments_open`, `comments_visible`, `form_responses`, reader menu, readership, `chat_enabled`, `chat_agent`), `artifact_password`, `artifact_rotate_link`, `artifact_trash`, `artifact_restore`, `artifact_purge` (`confirm=True`) |
 | Sharing | `artifact_share_get` (groups and direct `users`), `artifact_share` (`group_id` and/or `users` emails, `level` = reader/commenter/editor or read/contribute/manage), `artifact_unshare` (`group_id` and/or `users`) |

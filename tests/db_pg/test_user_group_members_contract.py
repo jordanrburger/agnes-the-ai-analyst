@@ -461,3 +461,34 @@ def test_add_member_non_admin_group_still_works_for_a_service_account_on_pg(repo
 
     members.add_member("svc-2", group["id"], source="admin")
     assert members.has_membership("svc-2", group["id"]) is True
+
+
+def test_count_members_by_group_batches_and_zero_fills(repos):
+    ug, members, users, _, _backend = repos
+    users.create(id="c1", email="c1@example.com", name="C1")
+    users.create(id="c2", email="c2@example.com", name="C2")
+    finance = ug.ensure("finance-batch")
+    empty = ug.ensure("empty-batch")
+    members.add_member("c1", finance["id"], source="admin")
+    members.add_member("c2", finance["id"], source="admin")
+
+    counts = members.count_members_by_group([finance["id"], empty["id"], finance["id"]])
+
+    assert counts == {finance["id"]: 2, empty["id"]: 0}
+    assert members.count_members_by_group([]) == {}
+
+
+def test_list_active_member_ids_by_group_skips_deactivated_and_zero_fills(repos):
+    ug, members, users, _, _backend = repos
+    users.create(id="a1", email="a1@example.com", name="A1")
+    users.create(id="a2", email="a2@example.com", name="A2")
+    users.update("a2", active=False)
+    finance = ug.ensure("finance-active")
+    empty = ug.ensure("empty-active")
+    members.add_member("a1", finance["id"], source="admin")
+    members.add_member("a2", finance["id"], source="admin")
+
+    out = members.list_active_member_ids_by_group([finance["id"], empty["id"], finance["id"]])
+
+    assert out == {finance["id"]: ["a1"], empty["id"]: []}
+    assert members.list_active_member_ids_by_group([]) == {}

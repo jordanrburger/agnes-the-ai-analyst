@@ -7,7 +7,7 @@ Deps:   fastapi, markupsafe, app.branding, app.instance_config, app.web.router
 Tested: tests/test_spa_shell.py
 
 Key responsibilities:
-- Load ``web/spa-routes.json`` and validate every entry (``SpaRoute``).
+- Load the route records of ``web/pages/*.json`` and validate every entry (``SpaRoute``).
 - Mount one GET handler per ``spa: true`` route that renders a Jinja *shell*
   (existing chrome + ``<div id="agnes-spa">`` + bootstrap JSON + bundle tags).
 - Read Vite's ``.vite/manifest.json`` to emit hashed ``<script>``/``<link>`` tags,
@@ -58,6 +58,7 @@ from app.instance_config import (
 )
 from app.switches import switch_value
 from app.web.admin_nav import resolve_section_tabs
+from app.web.page_registry import PAGES_DIR, fragment_name, routes_document
 from app.web.router import (
     _artifacts_enabled,
     _build_context,
@@ -65,13 +66,13 @@ from app.web.router import (
     _get_or_mint_web_csrf,
     _issue_reporting_available,
     _set_web_csrf_cookie,
+    _static_url,
     templates,
 )
 
 log = logging.getLogger(__name__)
 
 REPO_ROOT: Final = Path(__file__).resolve().parents[2]
-SPA_ROUTES_PATH: Final = REPO_ROOT / "web" / "spa-routes.json"
 STATIC_DIR: Final = Path(__file__).resolve().parent / "static"
 MANIFEST_PATH: Final = STATIC_DIR / "spa" / ".vite" / "manifest.json"
 SPA_ENTRY: Final = "src/main.tsx"
@@ -99,7 +100,6 @@ def _chat_user_memory_available() -> bool:
     return chat_user_memory_available()
 
 
-# name in spa-routes.json -> feature gate; a gated-off route redirects to "/"
 GUARDS: dict[str, Callable[[], bool]] = {
     "knowledge_digests": get_knowledge_digests_ui_enabled,
     "studio": get_studio_enabled,
@@ -154,6 +154,7 @@ class SpaRoute:
     legacy: bool = True
     sheet: bool = False
     full_width: bool = False
+    app_screen: bool = False
     private: bool = False
 
 
@@ -173,6 +174,7 @@ _ROUTE_KEYS: Final = frozenset(
         "legacy",
         "sheet",
         "full_width",
+        "app_screen",
         "private",
     }
 )
@@ -203,6 +205,7 @@ class EntityLookup:
     not_found: str
     splat_exists: Callable[[str, str, dict[str, Any], Mapping[str, str]], bool] | None = None
     denied: Callable[[str, dict[str, Any]], str | None] | None = None
+    exists_for_query: Callable[[str, dict[str, Any], Mapping[str, str]], bool] | None = None
 
 
 def _data_package_exists(package_id: str, user: dict[str, Any]) -> bool:
@@ -215,6 +218,12 @@ def _mcp_source_exists(source_id: str, user: dict[str, Any]) -> bool:
     from app.api.mcp_passthrough import source_detail_payload
 
     return source_detail_payload(source_id, user) is not None
+
+
+def _admin_mcp_source_exists(source_id: str, user: dict[str, Any]) -> bool:
+    from src.repositories import mcp_sources_repo
+
+    return mcp_sources_repo().get(source_id) is not None
 
 
 def _mcp_tool_exists(tool_id: str, user: dict[str, Any]) -> bool:
@@ -332,6 +341,16 @@ def _semantic_model_exists(slug: str, user: dict[str, Any]) -> bool:
     return semantic_model_repo().get_by_slug(slug) is not None
 
 
+def _semantic_model_readable(slug: str, user: dict[str, Any], query: Mapping[str, str]) -> bool:
+    from contextlib import contextmanager
+
+    from app.auth.dependencies import _get_db
+    from app.web.router import _readable_model_for_link
+
+    with contextmanager(_get_db)() as conn:
+        return _readable_model_for_link(slug, query.get("model_id", ""), user, conn) is not None
+
+
 def _semantic_object_exists(slug: str, object_id: str, user: dict[str, Any], query: Mapping[str, str]) -> bool:
     from contextlib import contextmanager
 
@@ -346,11 +365,11 @@ def _semantic_object_exists(slug: str, object_id: str, user: dict[str, Any], que
     return True
 
 
-# name in spa-routes.json "entity" -> lookup; a parameterized route must name one
 ENTITIES: dict[str, EntityLookup] = {
     "server_config_area": EntityLookup(exists=_server_config_area_exists, not_found="area_not_found"),
     "data_package": EntityLookup(exists=_data_package_exists, not_found="data_package_not_found"),
     "mcp_source": EntityLookup(exists=_mcp_source_exists, not_found="connection_not_found"),
+    "admin_mcp_source": EntityLookup(exists=_admin_mcp_source_exists, not_found="mcp_source_not_found"),
     "mcp_tool": EntityLookup(exists=_mcp_tool_exists, not_found="mcp_tool_not_found"),
     "table": EntityLookup(exists=_table_exists, not_found="table_not_found", denied=_table_denied),
     "data_package_by_slug": EntityLookup(exists=_data_package_slug_readable, not_found="data_package_not_found"),
@@ -363,6 +382,7 @@ ENTITIES: dict[str, EntityLookup] = {
         exists=_semantic_model_exists,
         not_found="semantic_model_not_found",
         splat_exists=_semantic_object_exists,
+        exists_for_query=_semantic_model_readable,
     ),
     "data_app": EntityLookup(exists=_data_app_exists, not_found="data_app_not_found"),
     "doc_page": EntityLookup(exists=_doc_page_exists, not_found="Documentation page not found"),
@@ -381,49 +401,54 @@ def _typed(raw: dict[str, Any], key: str, kind: type, default: Any, where: str) 
         return default
     value = raw[key]
     if type(value) is not kind:
-        raise ValueError(f"spa-routes.json: {where}: {key} must be {kind.__name__}, got {type(value).__name__}")
+        raise ValueError(f"web/pages: {where}: {key} must be {kind.__name__}, got {type(value).__name__}")
     return value
 
 
-def load_spa_routes(path: Path = SPA_ROUTES_PATH) -> list[SpaRoute]:
-    """Parse and validate the route list; a missing file means "no SPA routes".
+def load_spa_routes(pages_dir: Path = PAGES_DIR) -> list[SpaRoute]:
+    return parse_spa_routes(routes_document(pages_dir))
 
-    Strict on purpose. This file decides which paths React owns, and it is read
+
+def parse_spa_routes(data: dict[str, Any]) -> list[SpaRoute]:
+    """Parse and validate the route list.
+
+    Strict on purpose. These records decide which paths React owns, and they are read
     once at import: a typo that coerces into a plausible route (``"spa": "no"``
     is truthy, a repeated path silently shadows the first) would surface as a
     page serving the wrong renderer, not as an error anyone can trace back here.
     """
-    if not path.exists():
-        return []
-    data = json.loads(path.read_text(encoding="utf-8"))
     routes: list[SpaRoute] = []
     seen: set[str] = set()
     for index, raw in enumerate(data.get("routes", [])):
-        where = f"routes[{index}]"
+        where = (
+            f"{fragment_name(raw['path'])}.json"
+            if isinstance(raw, dict) and type(raw.get("path")) is str
+            else f"routes[{index}]"
+        )
         if not isinstance(raw, dict):
-            raise ValueError(f"spa-routes.json: {where}: entry must be an object")  # noqa: TRY004
+            raise ValueError(f"web/pages: {where}: entry must be an object")  # noqa: TRY004
         if "path" not in raw:
-            raise ValueError(f"spa-routes.json: {where}: missing 'path'")
+            raise ValueError(f"web/pages: {where}: missing 'path'")
         unknown = sorted(set(raw) - _ROUTE_KEYS)
         if unknown:
             raise ValueError(
-                f"spa-routes.json: {where}: unknown field(s) {unknown}; a route may carry {sorted(_ROUTE_KEYS)}"
+                f"web/pages: {where}: unknown field(s) {unknown}; a route may carry {sorted(_ROUTE_KEYS)}"
             )
         guard = raw.get("guard")
         if guard is not None and type(guard) is not str:
-            raise ValueError(f"spa-routes.json: {where}: guard must be str or null")
+            raise ValueError(f"web/pages: {where}: guard must be str or null")
         access = raw.get("access")
         if access is not None and type(access) is not str:
-            raise ValueError(f"spa-routes.json: {where}: access must be str or null")
+            raise ValueError(f"web/pages: {where}: access must be str or null")
         entity = raw.get("entity")
         if entity is not None and type(entity) is not str:
-            raise ValueError(f"spa-routes.json: {where}: entity must be str or null")
+            raise ValueError(f"web/pages: {where}: entity must be str or null")
         detail_back = raw.get("detail_back")
         if detail_back is not None and type(detail_back) is not str:
-            raise ValueError(f"spa-routes.json: {where}: detail_back must be str or null")
+            raise ValueError(f"web/pages: {where}: detail_back must be str or null")
         stylesheets = _typed(raw, "stylesheets", list, [], where)
         if any(type(sheet) is not str for sheet in stylesheets):
-            raise ValueError(f"spa-routes.json: {where}: stylesheets must be a list of str")
+            raise ValueError(f"web/pages: {where}: stylesheets must be a list of str")
         route = SpaRoute(
             path=_typed(raw, "path", str, "", where),
             spa=_typed(raw, "spa", bool, False, where),
@@ -439,37 +464,38 @@ def load_spa_routes(path: Path = SPA_ROUTES_PATH) -> list[SpaRoute]:
             legacy=_typed(raw, "legacy", bool, True, where),
             sheet=_typed(raw, "sheet", bool, False, where),
             full_width=_typed(raw, "full_width", bool, False, where),
+            app_screen=_typed(raw, "app_screen", bool, False, where),
             private=_typed(raw, "private", bool, False, where),
         )
         if not route.path.startswith("/"):
-            raise ValueError(f"spa-routes.json: path must start with '/': {route.path!r}")
+            raise ValueError(f"web/pages: path must start with '/': {route.path!r}")
         if route.chrome not in CHROMES:
-            raise ValueError(f"spa-routes.json: unknown chrome {route.chrome!r} for {route.path}")
+            raise ValueError(f"web/pages: unknown chrome {route.chrome!r} for {route.path}")
         if route.guard is not None and route.guard not in GUARDS:
-            raise ValueError(f"spa-routes.json: unknown guard {route.guard!r} for {route.path}")
+            raise ValueError(f"web/pages: unknown guard {route.guard!r} for {route.path}")
         if route.access is not None and route.access not in ACCESS:
-            raise ValueError(f"spa-routes.json: unknown access {route.access!r} for {route.path}")
+            raise ValueError(f"web/pages: unknown access {route.access!r} for {route.path}")
         params = _PARAM_RE.findall(route.path)
         if len(params) > 1:
             raise ValueError(
-                f"spa-routes.json: {where}: at most one path parameter per SPA route until a "
+                f"web/pages: {where}: at most one path parameter per SPA route until a "
                 f"page needs two: {route.path!r}"
             )
         if params:
             if route.entity is None or route.entity not in ENTITIES:
                 raise ValueError(
-                    f"spa-routes.json: {where}: a parameterized route needs a registered "
+                    f"web/pages: {where}: a parameterized route needs a registered "
                     f"'entity' (got {route.entity!r}) for {route.path!r}"
                 )
         elif route.entity is not None:
-            raise ValueError(f"spa-routes.json: {where}: 'entity' is only for a parameterized path, got {route.path!r}")
+            raise ValueError(f"web/pages: {where}: 'entity' is only for a parameterized path, got {route.path!r}")
         if is_splat(route.path) and (not params or ENTITIES[route.entity or ""].splat_exists is None):
             raise ValueError(
-                f"spa-routes.json: {where}: a trailing '/$' needs a path parameter and an entity "
+                f"web/pages: {where}: a trailing '/$' needs a path parameter and an entity "
                 f"with a splat lookup: {route.path!r}"
             )
         if route.path in seen:
-            raise ValueError(f"spa-routes.json: duplicate path {route.path!r}")
+            raise ValueError(f"web/pages: duplicate path {route.path!r}")
         seen.add(route.path)
         routes.append(route)
     return routes
@@ -643,7 +669,9 @@ def asset_tags(manifest: dict[str, Any] | None, dev_server: str | None = None) -
 # Widget islands (ADR-FE-7): React widgets mounted into pages that are still
 # Jinja. An entry not listed here cannot be emitted — the list is the
 # registry, and `tests/test_spa_islands.py` holds it to the Vite inputs.
-ISLAND_ENTRIES: Final = frozenset({"src/islands/deck-preview/main.tsx"})
+ISLAND_ENTRIES: Final = frozenset(
+    {"src/islands/deck-preview/main.tsx", "src/islands/share-request-review/main.tsx"}
+)
 
 
 def island_tags(entry: str) -> Markup:
@@ -722,6 +750,8 @@ def _route_entry(route: SpaRoute, siblings: Mapping[str, list[str]]) -> dict[str
         entry["section_tabs"] = resolve_section_tabs(route.path)
     if route.detail_back:
         entry["detail_back"] = _detail_back(route.detail_back, "/library", "Library")
+    if route.spa and route.stylesheets:
+        entry["stylesheets"] = [_static_url(sheet) for sheet in route.stylesheets]
     return entry
 
 
@@ -809,6 +839,7 @@ def render_shell(request: Request, user: dict, route: SpaRoute, routes: list[Spa
         spa_stylesheets=list(route.stylesheets),
         spa_sheet=route.sheet,
         spa_full_width=route.full_width,
+        spa_app_screen=route.app_screen,
         spa_bootstrap_json=bootstrap_json(
             build_bootstrap(
                 user,
@@ -849,11 +880,12 @@ def _make_handler(route: SpaRoute, routes: list[SpaRoute]) -> Callable[..., Any]
             # existence can only be answered per-request anyway.
             value = request.path_params[param]
             lookup = ENTITIES[route.entity]
-            found = (
-                lookup.splat_exists(value, request.path_params[_SPLAT_PARAM], user, request.query_params)
-                if splat and lookup.splat_exists is not None
-                else lookup.exists(value, user)
-            )
+            if splat and lookup.splat_exists is not None:
+                found = lookup.splat_exists(value, request.path_params[_SPLAT_PARAM], user, request.query_params)
+            elif lookup.exists_for_query is not None:
+                found = lookup.exists_for_query(value, user, request.query_params)
+            else:
+                found = lookup.exists(value, user)
             if not found:
                 raise HTTPException(status_code=404, detail=lookup.not_found)
             if lookup.denied is not None:

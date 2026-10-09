@@ -866,6 +866,19 @@ from app.web.legacy_mirror import LEGACY_MIRROR_PREFIX, canonical_chrome_path, i
 templates.env.globals["chrome_path"] = canonical_chrome_path
 
 
+def _embedded_view(request: Any) -> dict[str, Any] | None:
+    from app.middleware.frame_embedding import embedded_page, pane_patterns
+
+    scope = getattr(request, "scope", None)
+    page = embedded_page(scope) if isinstance(scope, dict) else None
+    if page is None:
+        return None
+    return {"section": page.section, "pane": pane_patterns(page)}
+
+
+templates.env.globals["embedded_view"] = _embedded_view
+
+
 # The ONE default behind `library.show_unverified_trust`, read off the registry
 # rather than restated at each read site. Three callsites resolve this flag (the
 # Jinja global below plus /library and the store-item detail route), and each
@@ -2025,6 +2038,13 @@ async def me_activity_page(
 async def me_stats_redirect(request: Request):
     """Legacy redirect — ``/me/stats`` → ``/me/activity``."""
     return RedirectResponse(url="/me/activity", status_code=301)
+
+
+@router.get("/notifications", response_class=HTMLResponse)
+async def notifications_redirect(request: Request, user: dict = Depends(get_current_user)):
+    """Redirect the Notifications page's old address to the Inbox, keeping its query."""
+    query = request.url.query
+    return RedirectResponse(url="/inbox?" + query if query else "/inbox", status_code=308)
 
 
 @router.get("/activity", response_class=HTMLResponse)
@@ -3352,6 +3372,16 @@ async def agents_page(
     return templates.TemplateResponse(request, "agents.html", ctx)
 
 
+def _voice_enabled() -> bool:
+    from src.voice.config import voice_config
+
+    try:
+        return bool(voice_config().enabled)
+    except Exception:
+        logger.warning("chat page: voice configuration read failed", exc_info=True)
+        return False
+
+
 def _voice_page_state() -> dict[str, bool]:
     from src.voice.config import VoiceNotConfigured, require_voice_ready, voice_config
 
@@ -3734,24 +3764,11 @@ async def catalog_semantics(request: Request, user: dict = Depends(get_current_u
 # read-only, with no INLINE editor anywhere on them — but the model detail
 # page does now offer a real write affordance: the F3 "detach & override"
 # escape hatch (commit 52d52e772), a `Detach to edit` button available to an
-# admin on Postgres (see semantic_layer_detail.html). It detaches the model
+# admin on Postgres. It detaches the model
 # from its source's provenance and hands it to the manual editor rather than
 # editing in place, which is why the list and object-detail pages below
 # still carry none of it.
 # ---------------------------------------------------------------------------
-
-_SEMANTIC_LAYER_TABS = ("datasets", "metrics", "constraints", "relationships", "glossary")
-
-
-def _semantic_layer_tab_label(tab: str) -> str:
-    return {
-        "datasets": "Datasets",
-        "metrics": "Metrics",
-        "constraints": "Constraints",
-        "relationships": "Relationships",
-        "glossary": "Glossary",
-    }[tab]
-
 
 def _readable_model_for_link(slug: str, model_id: str, user: dict, conn) -> dict | None:
     """Resolve the row a detail link MEANT, preferring an explicit ``model_id``.
@@ -3817,7 +3834,7 @@ def _readable_model_by_slug(slug: str, user: dict, conn) -> dict | None:
 #: retired ``/catalog/semantics``.
 #:
 #: "All", not "Metrics"/"Glossary": ONE model's tabs already carry those two
-#: names a level down (``_SEMANTIC_LAYER_TABS``), and these are a different
+#: names a level down, and these are a different
 #: collection — every row in the instance, including the many written by hand,
 #: by ``yaml_import`` or by a connector with no Ossie document behind them.
 #: Those rows appear on no model card, which is why folding the page in could
@@ -4388,216 +4405,6 @@ async def semantic_model_builder_page(
     return templates.TemplateResponse(request, "semantic_model_builder.html", ctx)
 
 
-@router.get("/semantic-layer/{slug}", response_class=HTMLResponse)
-async def semantic_layer_detail(
-    slug: str,
-    request: Request,
-    tab: str = Query("datasets"),
-    q: str = Query(""),
-    model_id: str = Query(""),
-    user: dict = Depends(get_current_user),
-    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
-):
-    """Level 2 — one model, one tab per object type (datasets default).
-
-    ``q`` is the cross-link prefilter carried from another tab (a metric
-    row links to its constraints with ``?tab=constraints&q=<metric name>``,
-    a dataset row links to its metrics with ``?tab=metrics&q=<dataset
-    name>``) — a plain case-insensitive substring match scoped to whichever
-    tab is active, not a new search endpoint.
-    """
-    from app.web.semantic_layer_view import (
-        agnes_extension_payload,
-        is_imported,
-        model_constraints,
-        model_glossary,
-        model_of,
-        object_counts,
-        source_label,
-        warehouse_only_metric_count,
-    )
-    from src.repositories import use_pg
-
-    row = _readable_model_for_link(slug, model_id, user, conn)
-    if row is None:
-        raise HTTPException(status_code=404, detail=f"Semantic model '{slug}' not found")
-
-    active_tab = tab if tab in _SEMANTIC_LAYER_TABS else "datasets"
-    model = model_of(row)
-
-    datasets = [d for d in model.get("datasets") or [] if isinstance(d, dict)]
-    metrics = [m for m in model.get("metrics") or [] if isinstance(m, dict)]
-    constraints = model_constraints(model)
-    relationships = [r for r in model.get("relationships") or [] if isinstance(r, dict)]
-    glossary = model_glossary(model)
-
-    needle = q.strip().lower()
-    if needle:
-        if active_tab == "datasets":
-            datasets = [d for d in datasets if needle in str(d.get("name") or "").lower()]
-        elif active_tab == "metrics":
-            # A metric's Agnes payload binds it to a dataset by that dataset's
-            # source id, not its friendly name (the Keboola metastore adapter
-            # stores the raw tableId there — connectors/keboola/semantic_ossie.py).
-            # The per-dataset cross-link and the search box both pass the
-            # friendly `name`, so resolve name → source: a needle that names a
-            # dataset also matches every metric bound to that dataset's source.
-            # Read the binding through the view's `agnes_extension_payload`,
-            # which casefolds the vendor tag like the query validator, the
-            # projector and the rest of this browse module — so any casing of
-            # the `agnes`/`AGNES` tag resolves (Devin #1398).
-            def _metric_dataset(m: dict) -> str:
-                return str(agnes_extension_payload(m).get("dataset") or "").lower()
-
-            _needle_dataset_sources = {
-                str(d.get("source") or "").lower()
-                for d in datasets
-                if needle in str(d.get("name") or "").lower() or needle in str(d.get("source") or "").lower()
-            }
-            _needle_dataset_sources.discard("")
-            metrics = [
-                m
-                for m in metrics
-                if needle in str(m.get("name") or "").lower()
-                or needle in _metric_dataset(m)
-                or _metric_dataset(m) in _needle_dataset_sources
-            ]
-        elif active_tab == "constraints":
-            # Match the constraint's own name (the first, linked column) as well
-            # as the metrics it applies to. `metrics` rides the opaque Agnes
-            # custom_extensions payload the Ossie schema does not validate, so a
-            # non-string element must be coerced, not `" ".join`ed into a 500.
-            constraints = [
-                c
-                for c in constraints
-                if needle in str(c.get("name") or "").lower()
-                or needle in " ".join(str(m) for m in (c.get("metrics") or [])).lower()
-            ]
-        elif active_tab == "relationships":
-            relationships = [
-                r
-                for r in relationships
-                if needle in str(r.get("name") or "").lower()
-                or needle in str(r.get("from") or "").lower()
-                or needle in str(r.get("to") or "").lower()
-            ]
-        elif active_tab == "glossary":
-            glossary = [g for g in glossary if needle in str(g.get("term") or "").lower()]
-
-    # A relationship's from/to name a dataset, but the Ossie schema validates
-    # only that they are strings — and `model_of` may aggregate models whose
-    # relationships reference a dataset declared in a sibling. So resolve each
-    # side against the document's dataset names (case-insensitively, matching
-    # find_object) and let the template link only the resolvable ones; an
-    # undeclared side renders as plain text instead of a link that 404s, the
-    # same guard the object-detail page already applies (Devin #1398).
-    _dataset_names_cf = {
-        str(d.get("name") or "").casefold() for d in (model.get("datasets") or []) if isinstance(d, dict)
-    }
-    relationships = [
-        {
-            **r,
-            "from_linkable": str(r.get("from") or "").casefold() in _dataset_names_cf,
-            "to_linkable": str(r.get("to") or "").casefold() in _dataset_names_cf,
-        }
-        for r in relationships
-    ]
-
-    #: The validated session id behind `chat_return`, for the in-page links
-    #: below — `_chat_return` builds the href, this is the id it accepted.
-    _return = _chat_return(request)
-    _return_id = _return["href"].split("session=", 1)[1] if _return else ""
-    tabs = [
-        {
-            "key": t,
-            "label": _semantic_layer_tab_label(t),
-            # Two independent pins ride every in-page tab link, either or
-            # both present:
-            # - model_id: carries the row pin so the first tab click doesn't
-            #   fall back to slug-only resolution and land on the other
-            #   same-slug row.
-            # - from_chat: the conversation a citation came from (#2258),
-            #   built from the SERVER-validated value, never the raw query
-            #   parameter — `_chat_return` already rejected anything that is
-            #   not a session id, and re-reading the parameter here would
-            #   hand that rejection back. Without it, clicking a tab on a
-            #   model opened from a citation drops the way back.
-            "href": f"/semantic-layer/{slug}?tab={t}"
-            + (f"&model_id={quote(model_id)}" if model_id else "")
-            + (f"&from_chat={quote(_return_id)}" if _return_id else ""),
-            "active": t == active_tab,
-        }
-        for t in _SEMANTIC_LAYER_TABS
-    ]
-
-    ctx = _build_context(
-        request,
-        user=user,
-        slug=slug,
-        model_name=row.get("name") or model.get("name") or slug,
-        model_description=row.get("description") or model.get("description"),
-        source=row.get("source"),
-        source_label=source_label(row.get("source")),
-        is_imported=is_imported(row.get("source")),
-        # F3: detach/re-attach toolbar. `.get()` — these columns don't exist
-        # on a DuckDB-backed instance (A3 ratchet), so every row reads back
-        # as "synced" there, which is the correct fail-quiet UI state (the
-        # detach/reattach endpoints themselves 501 on that backend).
-        sync_mode=row.get("sync_mode") or "synced",
-        detached_at=row.get("detached_at"),
-        source_missing_since=row.get("source_missing_since"),
-        # NULL source_content_hash means no sync has run since detach yet —
-        # "unknown", not "changed" (a bare `!=` would misreport that).
-        source_changed_since_detach=row.get("source_content_hash") is not None
-        and row.get("source_content_hash") != row.get("detach_base_hash"),
-        status=row.get("status"),
-        validation_errors=row.get("validation_errors") or [],
-        pg_backend=use_pg(),
-        active_tab=active_tab,
-        tabs=tabs,
-        q=q,
-        datasets=datasets,
-        metrics=metrics,
-        constraints=constraints,
-        relationships=relationships,
-        glossary=glossary,
-        counts=object_counts(model),
-        warehouse_only_metric_count=warehouse_only_metric_count(model),
-        # The ACTUAL resolved row's id (never the raw `model_id` query
-        # param — an empty pin resolves through `_readable_model_by_slug`
-        # instead, and this must still name that row). Detach/reattach POST
-        # a `model_ref` that `_resolve_model` (app/api/semantic_models.py)
-        # accepts as either an id or a slug; a slug-only request on a
-        # duplicate-slug model can mutate the newest same-slug row instead
-        # of the one on screen (Devin Review on #2467). Passing the id here
-        # closes that for the toolbar.
-        resolved_model_id=row.get("id"),
-        # The RAW query param, for every other in-page link (object rows,
-        # cross-links, the filter form, the filter chip's clear link). Devin
-        # review on #2534 closed the broader "every cross-link on this page
-        # loses the pin" finding this comment used to defer: additive only
-        # — a page reached without a pin keeps building plain links, since
-        # there is nothing to preserve — never invented from
-        # `resolved_model_id`, which is always set and would otherwise pin
-        # EVERY link even where the slug already identifies one row.
-        model_id=model_id,
-    )
-    # F3: the detach/re-attach toolbar buttons POST via fetch(). Their
-    # targets are `/api/admin/**` JSON routes, so the CSRF defense that
-    # actually applies to them is the global `CsrfOriginMiddleware`
-    # (app/middleware/csrf_origin.py), which refuses a cookie-authenticated
-    # unsafe-method request that reports itself cross-origin — NOT the
-    # `_web_csrf_ok` double-submit check, which only the `/admin/**` Form
-    # handlers call. The token is minted and sent as `X-CSRF-Token` anyway so
-    # the pair keeps working if either button is ever re-pointed at a Form
-    # handler; nothing on the `/api` side reads it today.
-    csrf_token = _get_or_mint_web_csrf(request)
-    ctx["csrf_token"] = csrf_token
-    response = templates.TemplateResponse(request, "semantic_layer_detail.html", ctx)
-    _set_web_csrf_cookie(response, request, csrf_token)
-    return response
-
-
 def _refuse_restricted_principal(user: Any, detail: str) -> None:
     """404 for a restricted principal (a live agent or co-session token).
     It is not a user dict, and the Library's collection and file pages are a
@@ -4713,6 +4520,7 @@ async def library_file_detail(
         # publish`) re-checks read access, this only decides whether the
         # button is worth drawing.
         artifacts_enabled=_artifacts_nav_enabled(),
+        artifact_public_links=_artifact_public_links_enabled(),
     )
     return templates.TemplateResponse(request, "library_file_detail.html", ctx)
 
@@ -5134,6 +4942,11 @@ def library_detail(
 
     cf_repo = corpus_files_repo()
     q_norm = (q or "").strip() or None
+    from app.api.collection_folder_reindex import folder_link_target, folder_reindex_panel
+
+    folder_link = folder_link_target(col["id"], q_norm, user)
+    if folder_link is not None and folder_link.path is not None:
+        q_norm = folder_link.path
     status_norm = (status or "").strip() or None
 
     # The collection's TRUE size, ignoring `q`/`status` — this is what drives
@@ -5274,15 +5087,14 @@ def library_detail(
         "facts_page": facts_page_clamped,
     }
 
-    from app.api.collection_folder_reindex import folder_reindex_panel
-
     ctx = _build_context(
         request,
         user=user,
         conn=conn,
         is_admin=is_admin,
         collection=col,
-        folder_reindex=folder_reindex_panel(col["id"], q_norm),
+        folder_reindex=folder_reindex_panel(col["id"], q_norm, folder_link),
+        folder_link_refused=folder_link is not None and folder_link.path is None,
         files=files,
         files_total=files_total,
         files_total_all=files_total_all,
@@ -6317,7 +6129,7 @@ async def corporate_memory_admin(
             }
 
     # Duplicate-candidate badge count (issue #62) — unresolved relations only.
-    duplicates_count = repo.count_relations(relation_type="likely_duplicate", resolved=False)
+    duplicates_count = repo.count_relations(relation_type="likely_duplicate", resolved=False, open_items_only=True)
 
     # Mandate-form audience picker needs RBAC user_groups, not the
     # `corporate_memory.groups` YAML section — those are unrelated.
@@ -7506,50 +7318,6 @@ async def marketplace_flea_agent_detail(
     )
 
 
-@router.get("/marketplace/format-guide", response_class=HTMLResponse)
-async def marketplace_format_guide(
-    request: Request,
-    user: dict = Depends(get_current_user),
-):
-    """Render docs/curated-marketplace-format.md as a logged-in HTML page.
-
-    The Markdown source is the canonical reference for upstream curators —
-    living it next to docs/ in the repo means it's also discoverable on the
-    public GitHub mirror, so an external maintainer can read it without
-    needing an Agnes account. The web rendering exists for the in-product
-    flow (link from /admin/marketplaces) and uses Python's ``markdown``
-    library with the standard extensions for fenced code + tables.
-
-    Auth: ``Depends(get_current_user)`` only — no admin requirement. The
-    audience is "anyone authoring or reviewing a curated marketplace,"
-    which is broader than admins and could include non-admin curators.
-    """
-    # markdown-it-py is already a transitive dep (rich → markdown-it-py),
-    # so no new pinning is needed. Commonmark preset + the table extension
-    # gives us fenced code blocks (rendered as <pre><code class="language-X">)
-    # and GFM-style tables — enough to render the format guide cleanly.
-    from pathlib import Path
-
-    from markdown_it import MarkdownIt
-
-    md_path = Path(__file__).resolve().parent.parent.parent / "docs" / "curated-marketplace-format.md"
-    try:
-        md_text = md_path.read_text(encoding="utf-8")
-    except OSError:
-        md_text = "# Format guide unavailable\n\nThe source markdown file is missing from this deployment."
-    rendered = MarkdownIt("commonmark", {"breaks": False}).enable("table").render(md_text)
-    ctx = _build_context(
-        request,
-        user=user,
-        rendered_html=rendered,
-    )
-    return templates.TemplateResponse(
-        request,
-        "marketplace_format_guide.html",
-        ctx,
-    )
-
-
 @router.get("/documentation/api", response_class=HTMLResponse)
 async def documentation_api(
     request: Request,
@@ -7557,8 +7325,7 @@ async def documentation_api(
 ):
     """Render docs/api-reference.md as a logged-in HTML page.
 
-    Same pattern and rationale as /marketplace/format-guide above: the
-    Markdown source lives in docs/ so it's readable on the GitHub mirror;
+    The Markdown source lives in docs/ so it's readable on the GitHub mirror;
     the web rendering is the in-product entry point (Admin menu →
     Documentation). Auth is ``get_current_user`` only — the audience is
     "anyone scripting against the API", which is broader than admins.
@@ -8650,6 +8417,7 @@ def _source_inventory(user: dict | None = None) -> dict:
     collection_grants_by_id: dict[str, set] = {}
     group_names_by_id: dict[str, str] = {}
     latest_crawl_by_connection: dict[str, dict] = {}
+    latest_facts_run_by_connection: dict[str, dict | None] | None = None
     if sharepoint_conns:
         try:
             from src.repositories import corpus_files_repo
@@ -8682,6 +8450,21 @@ def _source_inventory(user: dict | None = None) -> dict:
             )
         except Exception as e:
             logger.debug("data-sources pipelines: latest extraction runs unavailable: %s", e)
+        try:
+            from src.repositories import graph_ingest_runs_repo
+
+            latest_facts_run_by_connection = graph_ingest_runs_repo().latest_for_corpus_ids_by_key(
+                {
+                    str(c["id"]): [
+                        s["collection_id"]
+                        for s in (c.get("config") or {}).get("scopes") or []
+                        if isinstance(s, dict) and s.get("collection_id")
+                    ]
+                    for c in sharepoint_conns
+                }
+            )
+        except Exception as e:
+            logger.debug("data-sources pipelines: facts ingest run reports unavailable: %s", e)
 
     now = datetime.now(UTC)
     for conn in [*connections, *derived]:
@@ -8797,6 +8580,7 @@ def _source_inventory(user: dict | None = None) -> dict:
                 collection_grants_by_id=collection_grants_by_id,
                 group_names_by_id=group_names_by_id,
                 latest_crawl_by_connection=latest_crawl_by_connection,
+                latest_facts_run_by_connection=latest_facts_run_by_connection,
             )
 
         # ── Feeds: packages holding this source's tables → groups granted →
@@ -8949,6 +8733,7 @@ def _sharepoint_pipeline_cell(
     collection_grants_by_id: dict[str, set] | None = None,
     group_names_by_id: dict[str, str] | None = None,
     latest_crawl_by_connection: dict[str, dict] | None = None,
+    latest_facts_run_by_connection: dict[str, dict | None] | None = None,
 ) -> dict:
     """The file-source pipeline strip + card rows for a SharePoint connection
     (spec §13.2 "Source card"): crawl → text extraction + scan transcription
@@ -9114,10 +8899,12 @@ def _sharepoint_pipeline_cell(
     # placeholder above.
     last_run = None
     try:
-        from src.repositories import graph_ingest_runs_repo
+        by_connection_facts = latest_facts_run_by_connection
+        if by_connection_facts is None:
+            from src.repositories import graph_ingest_runs_repo
 
-        runs = graph_ingest_runs_repo().list_recent(limit=1)
-        last_run = runs[0] if runs else None
+            by_connection_facts = graph_ingest_runs_repo().latest_for_corpus_ids_by_key({str(conn["id"]): scope_ids})
+        last_run = by_connection_facts.get(str(conn["id"]))
     except Exception as e:
         logger.debug("sharepoint pipeline cell: run report history unavailable: %s", e)
 
@@ -10192,6 +9979,11 @@ async def admin_initial_workspace_page(
 # REST API under /api/admin/mcp-sources and /api/admin/mcp-tools (built in
 # parallel; contract pinned in the RFC §5). Keeping the server side this
 # thin means a contract drift only requires touching the templates' JS.
+@router.get(
+    f"{LEGACY_MIRROR_PREFIX}/admin/mcp-sources/{{source_id}}",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
 @router.get("/admin/mcp-sources/{source_id}", response_class=HTMLResponse)
 async def admin_mcp_source_detail_page(
     source_id: str,
@@ -10199,20 +9991,14 @@ async def admin_mcp_source_detail_page(
     user: dict = Depends(require_admin),
 ):
     """Detail page for a single MCP source — config, introspect, curation."""
-    from app.api.mcp_oauth_connect import CONNECT_ERROR_FALLBACK, CONNECT_ERROR_MESSAGES
+    from app.api.mcp_oauth_connect import admin_connect_error_message
 
-    error_code = request.query_params.get("connect_error") or ""
+    connect_error = admin_connect_error_message(request.query_params.get("connect_error") or "")
     just_connected = False
     if request.query_params.get("connected"):
         from src.repositories import mcp_user_oauth_tokens_repo
 
         just_connected = mcp_user_oauth_tokens_repo().get(source_id, user["id"]) is not None
-    if error_code == "client_registration_missing":
-        connect_error = "no OAuth client is registered for this source yet — register one below, then reconnect"
-    elif error_code == "public_url_unset":
-        connect_error = "no public URL is configured for this server — set one at /admin/server-config, then reconnect"
-    else:
-        connect_error = CONNECT_ERROR_MESSAGES.get(error_code, CONNECT_ERROR_FALLBACK) if error_code else ""
     from src import mcp_source_health
     from src.repositories import mcp_sources_repo
 
@@ -10821,12 +10607,21 @@ async def profile_page(
         voice_enabled = voice_config().enabled
     except Exception:
         voice_enabled = False
+    preferred_language = None
+    if voice_enabled:
+        try:
+            from src.repositories import user_preferences_repo
+
+            preferred_language = user_preferences_repo().get_language(str(user["id"]))
+        except Exception:
+            preferred_language = None
 
     ctx = _build_context(
         request,
         user=user,
         memberships=memberships,
         voice_enabled=voice_enabled,
+        preferred_language=preferred_language,
         is_admin=is_user_admin(user["id"], conn),
         # Subject-scoped, not the bare no-argument form (task-13 brief parked
         # item, aligning with `app.auth_context.build_auth_context`'s own
@@ -11749,7 +11544,15 @@ async def chat_page(
     # exist in a test environment.
     ctx["web_journey_metrics"] = _web_journey_metrics_enabled()
     ctx["artifact_reader_origin"] = _chat_artifact_reader_origin()
+    ctx["artifact_public_links"] = _artifact_public_links_enabled()
+    ctx["voice_presence"] = _voice_enabled()
     return templates.TemplateResponse(request, "chat.html", ctx)
+
+
+def _artifact_public_links_enabled() -> bool:
+    from app.instance_config import artifacts_config
+
+    return artifacts_config().get("external_access") != "deny"
 
 
 def _chat_artifact_reader_origin() -> str:
@@ -13832,7 +13635,10 @@ async def artifacts_list_page(request: Request, user: dict = Depends(get_current
         offset=offset,
         owner=owner,
     )
+    from src.artifacts.covers import cover_fields
+
     for row in rows:
+        row.update(cover_fields(row))
         escaped = snippet_html(row.get("search_snippet"))
         row["search_snippet"] = Markup(escaped) if escaped else None
         if q and q.strip():
@@ -14615,6 +14421,7 @@ async def artifact_detail_page(artifact_id: str, request: Request, user: dict = 
             **_chrome_ctx(request, user),
             "list_href": _artifact_list_return(request.query_params.get("return")),
             "pub": decorated,
+            "external_access": cfg.get("external_access"),
             "decisions_card": decisions_card,
             "artifact_chat_switch": chat_switch,
             "chat_agent_options": chat_agent_options,

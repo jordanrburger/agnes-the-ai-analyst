@@ -55,6 +55,7 @@ from src.models.artifacts import (
 from src.models.audit import AuditLog
 from src.models.chat import ChatMessage, ChatSession, UserWorkdir
 from src.models.chat_broker_tickets import ChatBrokerTicket
+from src.models.chat_turns import ChatOwner, ChatTurn
 from src.models.chat_uploads import ChatUpload
 from src.models.client_sessions import ClientIdentity, ClientSession, ClientSessionEvent, TelemetryBatch
 from src.models.collections import CorpusChunk, CorpusFile, CorpusFileEvent, CorpusFileSource, FileCorpus
@@ -118,9 +119,11 @@ from src.models.mcp import (
     ToolGrant,
     ToolRegistry,
 )
+from src.models.improvement_proposals import ImprovementProposal, ImprovementProposalEvidence
 from src.models.mcp_source_member_access import MCPSourceMemberAccess
 from src.models.mcp_source_status import MCPSourceStatus
 from src.models.memory_detection_runs import MemoryDetectionRun
+from src.models.memory_items import MemoryItem, MemoryItemDomain, MemoryItemRevision
 from src.models.memory_signals import MemorySignal, MemorySignalCapture
 from src.models.misc import (
     NewsTemplate,
@@ -129,7 +132,7 @@ from src.models.misc import (
     TableProfile,
     TelegramLink,
 )
-from src.models.notifications import Notification
+from src.models.notifications import Notification, NotificationInboxSeen
 from src.models.oauth import OAuthAccessToken, OAuthAuthCode, OAuthClient, OAuthRefreshToken
 from src.models.ontology_drafts import OntologyDraft
 from src.models.ops import SyncHistory, SyncState, TableRegistry
@@ -182,13 +185,17 @@ from src.models.telemetry import (
     UserObservabilityView,
 )
 from src.models.user_journey import UserJourneyState
+from src.models.user_preferences import UserPreference
 from src.models.voice import (
     AgentInstructionArtifact,
+    AgentVoiceExtension,
     AgentVoiceSettings,
     PhoneEnrolmentChallenge,
     UserPhoneNumber,
+    UserPhonePin,
     VoiceCall,
     VoiceCallTranscriptChunk,
+    VoiceDtmfFailure,
 )
 from src.models.vault import SystemSecret
 from src.models.wallet import (
@@ -263,6 +270,8 @@ __all__ = [
     "ChatMessage",
     "ChatMessageFeedback",
     "ChatSession",
+    "ChatOwner",
+    "ChatTurn",
     "ChatUpload",
     "Claim",
     "ClientIdentity",
@@ -305,6 +314,8 @@ __all__ = [
     "SourceUserCredential",
     "GroupSyncState",
     "IdempotencyKey",
+    "ImprovementProposal",
+    "ImprovementProposalEvidence",
     "IngestRun",
     "InstanceTemplate",
     "IssueComment",
@@ -334,11 +345,15 @@ __all__ = [
     "MemoryDetectionRun",
     "MemoryDomain",
     "MemoryDomainSuggestion",
+    "MemoryItem",
+    "MemoryItemDomain",
+    "MemoryItemRevision",
     "MemorySignal",
     "MemorySignalCapture",
     "MetricDefinition",
     "NewsTemplate",
     "Notification",
+    "NotificationInboxSeen",
     "AdminQueueNotificationState",
     "OAuthAccessToken",
     "OAuthAuthCode",
@@ -411,6 +426,10 @@ __all__ = [
     "AgentVoiceSettings",
     "PhoneEnrolmentChallenge",
     "UserPhoneNumber",
+    "UserPreference",
     "VoiceCall",
     "VoiceCallTranscriptChunk",
+    "AgentVoiceExtension",
+    "UserPhonePin",
+    "VoiceDtmfFailure",
 ]

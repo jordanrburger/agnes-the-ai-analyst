@@ -2646,6 +2646,103 @@ FIELDS: dict[str, _Field] = {
         "help": "When a price is higher than expected, Agnes re-reads the "
         "seller's price list before refusing. 0 turns this off.",
     },
+    "artifacts.external_access": {
+        "label": "Public artifact links",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "basic",
+        "help": "Whether artifacts can be opened by anyone with the link. Turning it off "
+        "also closes links that are already public; turning it back on restores them.",
+        "option_labels": {
+            "allow": ["Allowed", "Authors can share an artifact with anyone who has the link"],
+            "deny": ["Off", "Only signed-in people it is shared with can open an artifact"],
+        },
+    },
+    "features.chat_durable_turns": {
+        "label": "Recover answers after a restart",
+        "area": "chat",
+        "group": "Chat",
+        "tier": "advanced",
+        "help": "Keeps track of every running answer, so a restart or a lost server marks it "
+        "interrupted instead of leaving it spinning. Needs a Postgres-backed server.",
+    },
+    "chat.durable_turn_lease_seconds": {
+        "label": "Hand a chat to another server after",
+        "area": "chat",
+        "group": "Chat",
+        "tier": "advanced",
+        "unit": "seconds",
+        "help": "How long a server keeps its claim on a chat before another server may take it over.",
+    },
+    "chat.durable_turn_retention_days": {
+        "label": "Keep records of finished answers",
+        "area": "chat",
+        "group": "Chat",
+        "tier": "advanced",
+        "unit": "days",
+        "help": "Older records are deleted every hour.",
+    },
+    "features.agent_run_cancel": {
+        "label": "Let people stop a running agent",
+        "area": "ai",
+        "group": "Agents",
+        "tier": "advanced",
+        "help": "Whoever started a run, the agent's owner and admins can stop it. Turn on only "
+        "after every server process runs a release that supports it.",
+    },
+    "agents.agent_run_cancel_lock_timeout_ms": {
+        "label": "Wait for a run before retrying a stop",
+        "area": "ai",
+        "group": "Agents",
+        "tier": "advanced",
+        "unit": "ms",
+        "help": "If the run is busy for longer, the stop stays requested and is retried later.",
+    },
+    "agents.agent_run_cancel_teardown_deadline_seconds": {
+        "label": "Time to shut down a stopped run",
+        "area": "ai",
+        "group": "Agents",
+        "tier": "advanced",
+        "unit": "seconds",
+        "help": "How long a stop may spend closing the run's sandbox before it is retried later.",
+    },
+    "agent_runtime.file_link_ttl_s": {
+        "label": "Agent file links work for",
+        "area": "ai",
+        "group": "Agents",
+        "tier": "advanced",
+        "unit": "seconds",
+        "help": "How long a download link to a file an agent made stays valid. Between 60 and 86,400.",
+    },
+    "corporate_memory_v2.approval_policy": {
+        "label": "Who applies memory proposals",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "Removals and conflicts always wait for a person. Automatic approval applies "
+        "nothing yet, because the memory checks it relies on aren't built.",
+        "option_labels": {
+            "review": ["A person reviews each one", ""],
+            "auto": ["Automatic when enough people agree", ""],
+        },
+    },
+    "corporate_memory_v2.min_distinct_users": {
+        "label": "People who must agree",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "unit": "people",
+        "help": "How many different people's conversations must support a proposal before "
+        "it is applied automatically. Between 1 and 50.",
+    },
+    "voice.switchboard_number": {
+        "label": "Switchboard number",
+        "area": "ai",
+        "group": "Voice calls",
+        "tier": "advanced",
+        "help": "A phone number (international format) that answers for every agent: callers "
+        "type the agent's four-digit extension. Empty turns the switchboard off.",
+    },
 }
 
 
@@ -2659,6 +2756,15 @@ _ONLY_WHEN_RULES: list[tuple[tuple[str, ...], _OnlyWhen]] = [
     (("ai.vertex.",), {"key": "ai.provider", "values": ["vertex"]}),
     (("voice.",), {"key": "voice.enabled", "values": [True]}),
     (("session_analysis.",), {"key": "session_analysis.enabled", "values": [True]}),
+    (
+        ("chat.durable_turn_lease_seconds", "chat.durable_turn_retention_days"),
+        {"key": "features.chat_durable_turns", "values": [True]},
+    ),
+    (
+        ("agents.agent_run_cancel_lock_timeout_ms", "agents.agent_run_cancel_teardown_deadline_seconds"),
+        {"key": "features.agent_run_cancel", "values": [True]},
+    ),
+    (("corporate_memory_v2.min_distinct_users",), {"key": "corporate_memory_v2.approval_policy", "values": ["auto"]}),
     (
         ("data_source.snowflake.private_key_env", "data_source.snowflake.private_key_passphrase_env"),
         {"key": "data_source.snowflake.auth_type", "values": ["key_pair"]},

@@ -899,11 +899,10 @@ def _mint_mcp_access_token(session_id: str, *, native_sandbox: bool = False) -> 
     # agent-session path, and so does an all-'all' agent whose session user is
     # not its owner (Slack channel binding: the turn must carry the OWNER-
     # derived AgentPrincipal, not the mentioner's own authority).
-    agent_scoped = False
-    if agent is not None:
-        from src.agent_scope_intersection import agent_is_passthrough
+    from app.auth.run_identity import KAI_ENGINE, NATIVE_FOUNDATION, run_shape
 
-        agent_scoped = not agent_is_passthrough(agent) or str(user["id"]) != str(agent.get("owner_user_id"))
+    shape = run_shape(agent, user["id"], NATIVE_FOUNDATION if native_sandbox else KAI_ENGINE)
+    agent_scoped = shape.agent_session
     kind = "agent" if agent_scoped else "owner"
     if native_sandbox:
         kind = f"native-{kind}"
@@ -924,7 +923,7 @@ def _mint_mcp_access_token(session_id: str, *, native_sandbox: bool = False) -> 
         subject = f"agent-session:{session_id}"
     else:
         extra_claims = {"scope": "mcp-oauth", "chat_session_id": session_id}
-        if native_sandbox:
+        if shape.admin_gate_closed:
             extra_claims = {"scope": "chat", "chat_session_id": session_id, ADMIN_GATE_CLOSED_CLAIM: True}
         token = create_access_token(
             user_id=user["id"],
@@ -1330,6 +1329,7 @@ def _agent_workspace_members(session: Any) -> dict[str, bytes]:
     surface = session.surface
     try:
         from app.chat import agent_profile
+        from app.chat.toolset_snapshot import snapshot_for_session
         from src.repositories import agents_repo
 
         agent = agents_repo().get_by_id(agent_id)
@@ -1342,6 +1342,7 @@ def _agent_workspace_members(session: Any) -> dict[str, bytes]:
             surface=surface,
             advertise_memory_write=False,
             user_email=getattr(session, "user_email", None),
+            toolset=snapshot_for_session(session, agent),
         )
         if profile is not None:
             members[_WORKSPACE_PROMPT_ARCNAME] = profile.claude_md.encode("utf-8")
@@ -1648,7 +1649,10 @@ def _user_memory_members(session: Any, agent: dict[str, Any]) -> dict[str, bytes
     try:
         from app.chat.user_memory_rules import render_user_memory_rules
 
-        text = render_user_memory_rules(_active_notes_in_budget(agent["id"], getattr(session, "started_at", None)))
+        text = render_user_memory_rules(
+            _active_notes_in_budget(agent["id"], getattr(session, "started_at", None)),
+            write_mode=agent.get("memory_write_mode") or "propose",
+        )
     except Exception:
         logger.exception("kai workspace: user memory rule file failed")
         return {}
@@ -1726,6 +1730,18 @@ _SETTINGS_ARCNAME = ".claude/settings.json"
 
 #: Project-scope MCP config inside the shipped tree.
 _MCP_ARCNAME = ".mcp.json"
+
+_TURN_REQUEST_HOOK_SOURCE = Path(__file__).resolve().parents[1] / "chat" / "turn_request_hook.py"
+_TURN_REQUEST_HOOK_ARCNAME = ".claude/hooks/agnes_turn_request.py"
+_ENGINE_RAIL_ENV = {"CLAUDE_CODE_DISABLE_BACKGROUND_TASKS": "1"}
+
+
+def _engine_rail_hooks() -> dict[str, list[dict[str, Any]]]:
+    command = {"type": "command", "command": f'python3 "$CLAUDE_PROJECT_DIR/{_TURN_REQUEST_HOOK_ARCNAME}"'}
+    return {
+        "UserPromptSubmit": [{"hooks": [command]}],
+        "SessionStart": [{"matcher": "compact", "hooks": [command]}],
+    }
 
 
 def _marketplace_identity(session: Any, owner: dict[str, Any] | None) -> Any:
@@ -2144,6 +2160,10 @@ def _build_workspace_archive_once(
     if claude_md:
         synthesized[_WORKSPACE_PROMPT_ARCNAME] = claude_md.encode("utf-8")
     settings_additions: dict[str, Any] = dict(hooks)
+    for event, groups in _engine_rail_hooks().items():
+        existing = settings_additions.get(event)
+        settings_additions[event] = [*(existing if isinstance(existing, list) else []), *groups]
+    synthesized[_TURN_REQUEST_HOOK_ARCNAME] = _TURN_REQUEST_HOOK_SOURCE.read_bytes()
     executable_members: frozenset[str] = frozenset()
     if plugin_roots is not None and plugin_roots.members:
         from app.chat.marketplace_payload import plugin_path_hooks
@@ -2168,6 +2188,10 @@ def _build_workspace_archive_once(
         merged = _merged_json_member(template_file.read_bytes() if template_file is not None else None, key, additions)
         if merged is not None:
             synthesized[arcname] = merged
+    if (settings_with_hooks := synthesized.get(_SETTINGS_ARCNAME)) is not None:
+        with_env = _merged_json_member(settings_with_hooks, "env", _ENGINE_RAIL_ENV)
+        if with_env is not None:
+            synthesized[_SETTINGS_ARCNAME] = with_env
     if mcp_servers:
         # A project `.mcp.json` server is untrusted-by-default: the CLI parks it
         # at "Pending approval (run `claude` to approve)" until a human says yes,
