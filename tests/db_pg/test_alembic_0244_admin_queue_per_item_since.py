@@ -6,7 +6,7 @@ import sqlalchemy as sa
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
-_PREV = "0242_share_requests_owner_seen"
+_PREV = "0243_memory_signal_consumption"
 _THIS = "0244_admin_queue_per_item_since"
 
 
