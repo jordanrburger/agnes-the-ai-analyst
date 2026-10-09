@@ -1291,7 +1291,9 @@ def test_builder_approval_card_uses_the_shared_body_with_details_behind_a_disclo
     """Run the real BuilderShell.approval under node with a DOM shim: a
     frame with a preview gets the readable body and the raw command behind
     "Technical details"; one without keeps the plain card."""
-    stub = _DOM_STUB + r"""
+    stub = (
+        _DOM_STUB
+        + r"""
 function serialise(n) {
   if (n.text !== undefined) return n.text.replace(/&/g, "&amp;").replace(/</g, "&lt;");
   const attrs = Object.entries(n.attrs).map(([k, v]) => ` ${k}="${v}"`).join("");
@@ -1304,12 +1306,13 @@ document.addEventListener = function () {};
 const _make = document.createElement;
 document.createElement = function (t) { const n = _make(t); Object.defineProperty(n, "outerHTML", { get() { return serialise(n); } }); return n; };
 """
+    )
     hostile = {**ACTION_PREVIEW, "facts": [{"label": "People", "value": "<img src=x onerror=alert(1)>"}]}
     script = (
         stub
         + f"require({json.dumps(str(COMPONENT.resolve()))});\n"
         + f"require({json.dumps(str(BUILDER_JS.resolve()))});\n"
-        + f"const withPreview = window.BuilderShell.approval({json.dumps({'request_id': 'r1', 'tool': 'mcp__host__artifact_share', 'command': '{\"level\": \"editor\"}', 'reason': 'Nothing changes until you allow it.', 'preview': hostile})});\n"
+        + f"const withPreview = window.BuilderShell.approval({json.dumps({'request_id': 'r1', 'tool': 'mcp__host__artifact_share', 'command': '{"level": "editor"}', 'reason': 'Nothing changes until you allow it.', 'preview': hostile})});\n"
         + "const plain = window.BuilderShell.approval({request_id: 'r2', tool: 'mcp__host__x', command: 'x()', reason: 'why'});\n"
         + "process.stdout.write(JSON.stringify({withPreview, plain}));\n"
     )
@@ -1317,7 +1320,7 @@ document.createElement = function (t) { const n = _make(t); Object.definePropert
     card = res["withPreview"]
     assert '<div class="ag-q-head">Share an artifact</div>' in card
     assert "The assistant wants to " in card and "cloud-chat-approval-preview-facts" in card
-    assert "<details class=\"ag-appr-details\"><summary>Technical details</summary>" in card
+    assert '<details class="ag-appr-details"><summary>Technical details</summary>' in card
     assert "<img src=x" not in card and "&lt;img src=x" in card
     assert card.count('data-ag-approve="') == 3
     assert res["plain"].startswith('<div class="ag-appr" data-ag-appr="r2"')
@@ -1346,3 +1349,20 @@ def test_long_unbroken_text_wraps_inside_every_part_of_the_card():
         block = chat[chat.index(rule) :]
         block = block[: block.index("}")]
         assert "overflow-wrap: anywhere" in block or "white-space: normal" in block, rule
+
+
+def test_action_card_renders_queries_the_export_and_a_plain_bundle():
+    preview = {
+        **ACTION_PREVIEW,
+        "queries": [{"name": "revenue", "sql": "select 1", "max_rows": 10}],
+        "markdown_source": "# Export",
+        "body": '{"color": {}}',
+        "body_format": "text",
+        "body_label": "The bundle",
+        "body_truncated": True,
+        "body_total_chars": 50,
+    }
+    d = _describe({"x": preview})["x"]
+    assert d["queries"][0]["name"] == "revenue" and d["queries"][0]["sql"] == "select 1"
+    assert d["markdownSource"] == "# Export" and d["markdownSourceLabel"] == "Markdown export"
+    assert d["bodyFormat"] == "plain" and d["truncatedNotice"].startswith("The bundle is longer than shown")

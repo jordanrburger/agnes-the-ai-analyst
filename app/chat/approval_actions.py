@@ -173,6 +173,9 @@ class _Ctx:
         self.notes: list[str] = []
         self.headline: str | None = None
         self.body: dict | None = None
+        self.source: dict | None = None
+        self.queries: list[dict] = []
+        self.queries_omitted = 0
         self.artifact: dict | None = None
         self.level: str | None = None
         self.readable = False
@@ -773,9 +776,11 @@ def _decision_fields(ctx: _Ctx) -> None:
     outcome = ctx.get("outcome")
     if outcome is not None:
         ctx.fact("Outcome", _pick(_OUTCOME, outcome) or _raw(outcome))
-    ctx.fact("Decided by", _str(ctx.get("decided_by_name")) or _user_label(ctx, ctx.get("decided_by_user_id")))
-    if ctx.has("decided_by_name"):
-        ctx.used.add("decided_by_user_id")
+    name = _str(ctx.get("decided_by_name"))
+    account = _user_label(ctx, ctx.get("decided_by_user_id"))
+    ctx.fact("Decided by", name or account)
+    if name and account:
+        ctx.fact("Linked account", account)
     ctx.fact("Decided on", _str(ctx.get("decided_at")))
     n = _int(ctx.get("version_number"))
     ctx.fact("Version", str(n) if n is not None else None)
@@ -1053,6 +1058,40 @@ def _webhook_test_url(ctx: _Ctx) -> None:
     ctx.fact("Address", url)
 
 
+def _excerpt(text: str, fmt: str, label: str) -> dict:
+    cut = len(text) > CREATE_BODY_MAX_CHARS
+    return {
+        "text": text[:CREATE_BODY_MAX_CHARS] if cut else text,
+        "format": fmt,
+        "truncated": cut,
+        "total_chars": len(text),
+        "label": label,
+    }
+
+
+def _live_queries(ctx: _Ctx, queries: list) -> None:
+    """Each submitted query with its SQL, bounded the way the version
+    preview bounds them: the raw command is cut at 2 000 characters, so
+    after a long document the card is the only place the SQL is visible."""
+    from app.chat.approval_preview import LIVE_DATA_MAX_QUERIES, QUERY_SQL_MAX_CHARS
+
+    shaped = [q for q in queries if isinstance(q, dict)]
+    for q in shaped[:LIVE_DATA_MAX_QUERIES]:
+        raw_sql = q.get("sql")
+        sql = raw_sql if isinstance(raw_sql, str) else ""
+        rows = _int(q.get("max_rows"))
+        ctx.queries.append(
+            {
+                "name": str(q.get("name") or "unnamed query"),
+                "sql": sql[:QUERY_SQL_MAX_CHARS],
+                "sql_truncated": len(sql) > QUERY_SQL_MAX_CHARS,
+                "description": _str(q.get("description")),
+                "max_rows": rows,
+            }
+        )
+    ctx.queries_omitted = max(0, len(shaped) - LIVE_DATA_MAX_QUERIES)
+
+
 def _create(ctx: _Ctx) -> None:
     title = _str(ctx.get("title"))
     ctx.strong("publish a new artifact")
@@ -1083,6 +1122,7 @@ def _create(ctx: _Ctx) -> None:
             "Live data",
             f"{len(queries)} quer" + ("y" if len(queries) == 1 else "ies") + (f" ({_names(names)})" if names else ""),
         )
+        _live_queries(ctx, queries)
     ctx.fact("Summary", _str(ctx.get("summary")))
     keywords = _list(ctx.get("keywords"))
     ctx.fact("Keywords", _names(keywords) if keywords else None)
@@ -1094,20 +1134,14 @@ def _create(ctx: _Ctx) -> None:
         body, fmt = html, "html"
     else:
         body, fmt = None, None
-    if body is not None:
-        cut = len(body) > CREATE_BODY_MAX_CHARS
-        ctx.body = {
-            "text": body[:CREATE_BODY_MAX_CHARS] if cut else body,
-            "format": fmt,
-            "truncated": cut,
-            "total_chars": len(body),
-        }
+    if body is not None and fmt is not None:
+        ctx.body = _excerpt(body, fmt, "The document")
     if isinstance(markdown, str) and markdown and isinstance(html, str) and html:
         ctx.refuse("it sends the document both as HTML and as Markdown")
     elif body is None:
         ctx.refuse("it has no document to publish")
     if isinstance(source, str) and source:
-        ctx.fact("Markdown source", "Kept alongside the page" if fmt == "html" else "Also sent")
+        ctx.source = _excerpt(source, "text", "The Markdown export")
     if visibility == "public":
         ctx.warn("Anyone with the link will be able to open it, without signing in.")
 
@@ -1168,11 +1202,16 @@ def _design_examples(ctx: _Ctx) -> None:
 
 
 def _bundle_fact(ctx: _Ctx, label: str = "First version") -> None:
+    """The bundle (a DTCG token document) shown as its JSON, bounded: it is
+    what every artifact on this design system will render with."""
     bundle = ctx.get("bundle")
     if isinstance(bundle, dict):
-        files = bundle.get("files")
-        count = len(files) if isinstance(files, (list, dict)) else None
-        ctx.fact(label, f"Included ({count} file" + ("s)" if count != 1 else ")") if count is not None else "Included")
+        ctx.fact(label, "The bundle below")
+        try:
+            text = json.dumps(bundle, ensure_ascii=False, indent=2, default=str)
+        except (TypeError, ValueError):
+            text = str(bundle)
+        ctx.body = _excerpt(text, "text", "The bundle")
 
 
 def _design_create(ctx: _Ctx) -> None:
@@ -1311,6 +1350,12 @@ def build_action_preview(name: str, arguments: dict | None, user: Any) -> dict |
         "body_format": ctx.body["format"] if ctx.body else None,
         "body_truncated": bool(ctx.body and ctx.body["truncated"]),
         "body_total_chars": ctx.body["total_chars"] if ctx.body else None,
+        "body_label": ctx.body["label"] if ctx.body else None,
+        "markdown_source": ctx.source["text"] if ctx.source else None,
+        "markdown_source_truncated": bool(ctx.source and ctx.source["truncated"]),
+        "markdown_source_total_chars": ctx.source["total_chars"] if ctx.source else None,
+        "queries": ctx.queries,
+        "queries_omitted": ctx.queries_omitted,
     }
 
 

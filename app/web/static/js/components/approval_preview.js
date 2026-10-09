@@ -477,10 +477,16 @@
         : null,
       notes: strings(preview.notes),
       body: body,
-      bodyFormat: preview.body_format === "html" ? "html" : "markdown",
+      bodyFormat: preview.body_format === "markdown" ? "markdown" : "plain",
       truncatedNotice: body && preview.body_truncated === true
-        ? cutNotice("The document", body.length, isInt(preview.body_total_chars) ? preview.body_total_chars : null)
+        ? cutNotice(typeof preview.body_label === "string" && preview.body_label ? preview.body_label : "The document",
+          body.length, isInt(preview.body_total_chars) ? preview.body_total_chars : null)
         : null,
+      queries: queryList({ live_data: { queries: Array.isArray(preview.queries) ? preview.queries : [] } }),
+      queriesOmittedNote: queriesOmittedNote({ live_data: { queries_omitted: preview.queries_omitted } }),
+      markdownSource: markdownSource(preview),
+      markdownSourceLabel: markdownSource(preview) ? "Markdown export" : null,
+      markdownSourceNote: markdownSourceNote(preview),
       link: preview.readable && preview.artifact_url ? String(preview.artifact_url) : null,
       linkLabel: "Open the artifact",
     };
@@ -588,6 +594,40 @@
     return body;
   }
 
+  /** The live-data queries a write publishes: name, description, row
+   *  limit and SQL — author-written, so text nodes only. */
+  function renderQueries(doc, prefix, d) {
+    var queries = el(doc, "div", prefix + "-queries");
+    d.queries.forEach(function (q) {
+      var block = el(doc, "div", prefix + "-query");
+      block.appendChild(el(doc, "h5", prefix + "-query-name", q.name));
+      if (q.description) { block.appendChild(el(doc, "p", prefix + "-meta", q.description)); }
+      if (q.limit) { block.appendChild(el(doc, "p", prefix + "-meta", q.limit)); }
+      var sql = el(doc, "pre", prefix + "-plain");
+      sql.appendChild(el(doc, "code", null, q.sql));
+      block.appendChild(sql);
+      if (q.truncated) {
+        block.appendChild(el(doc, "p", prefix + "-truncated",
+          "The query is longer than shown here; the rest cannot be previewed."));
+      }
+      queries.appendChild(block);
+    });
+    if (d.queriesOmittedNote) { queries.appendChild(el(doc, "p", prefix + "-truncated", d.queriesOmittedNote)); }
+    return queries;
+  }
+
+  /** The Markdown kept beside an HTML page: text in <pre><code>, its own
+   *  block and its own truncation notice. */
+  function renderSource(doc, prefix, d) {
+    var source = el(doc, "div", prefix + "-source");
+    source.appendChild(el(doc, "h5", prefix + "-query-name", d.markdownSourceLabel));
+    var srcPre = el(doc, "pre", prefix + "-plain");
+    srcPre.appendChild(el(doc, "code", null, d.markdownSource));
+    source.appendChild(srcPre);
+    if (d.markdownSourceNote) { source.appendChild(el(doc, "p", prefix + "-truncated", d.markdownSourceNote)); }
+    return source;
+  }
+
   function renderLink(doc, prefix, d) {
     var link = el(doc, "a", prefix + "-link", d.linkLabel);
     link.setAttribute("href", d.link);
@@ -617,6 +657,8 @@
       if (d.truncatedNotice) { card.appendChild(el(doc, "p", prefix + "-truncated", d.truncatedNotice)); }
       root.appendChild(card);
     }
+    if (d.markdownSource) { root.appendChild(renderSource(doc, prefix, d)); }
+    if (d.queries.length) { root.appendChild(renderQueries(doc, prefix, d)); }
     if (d.link) { root.appendChild(renderLink(doc, prefix, d)); }
     return root;
   }
@@ -667,15 +709,7 @@
     }
     // The Markdown source beside an HTML version: text in <pre><code>, its
     // own block and its own truncation notice. It is author content.
-    if (d.markdownSource) {
-      var source = el(doc, "div", prefix + "-source");
-      source.appendChild(el(doc, "h5", prefix + "-query-name", d.markdownSourceLabel));
-      var srcPre = el(doc, "pre", prefix + "-plain");
-      srcPre.appendChild(el(doc, "code", null, d.markdownSource));
-      source.appendChild(srcPre);
-      if (d.markdownSourceNote) { source.appendChild(el(doc, "p", prefix + "-truncated", d.markdownSourceNote)); }
-      root.appendChild(source);
-    }
+    if (d.markdownSource) { root.appendChild(renderSource(doc, prefix, d)); }
     if (d.listing) { root.appendChild(el(doc, "p", prefix + "-meta", d.listing)); }
     if (d.listingNote) { root.appendChild(el(doc, "p", prefix + "-truncated", d.listingNote)); }
     if (d.fieldNotice) { root.appendChild(el(doc, "p", prefix + "-truncated", d.fieldNotice)); }
@@ -688,25 +722,7 @@
     if (d.contentSystemNote) { root.appendChild(el(doc, "p", prefix + "-meta", d.contentSystemNote)); }
     if (d.writingStyleNote) { root.appendChild(el(doc, "p", prefix + "-meta", d.writingStyleNote)); }
     if (d.liveDataNote) { root.appendChild(el(doc, "p", prefix + "-meta", d.liveDataNote)); }
-    if (d.queries.length) {
-      var queries = el(doc, "div", prefix + "-queries");
-      d.queries.forEach(function (q) {
-        var block = el(doc, "div", prefix + "-query");
-        block.appendChild(el(doc, "h5", prefix + "-query-name", q.name));
-        if (q.description) { block.appendChild(el(doc, "p", prefix + "-meta", q.description)); }
-        if (q.limit) { block.appendChild(el(doc, "p", prefix + "-meta", q.limit)); }
-        var sql = el(doc, "pre", prefix + "-plain");
-        sql.appendChild(el(doc, "code", null, q.sql));
-        block.appendChild(sql);
-        if (q.truncated) {
-          block.appendChild(el(doc, "p", prefix + "-truncated",
-            "The query is longer than shown here; the rest cannot be previewed."));
-        }
-        queries.appendChild(block);
-      });
-      if (d.queriesOmittedNote) { queries.appendChild(el(doc, "p", prefix + "-truncated", d.queriesOmittedNote)); }
-      root.appendChild(queries);
-    }
+    if (d.queries.length) { root.appendChild(renderQueries(doc, prefix, d)); }
     // Arguments the card has no rendering of its own for — one plain line
     // each (text nodes), so a newer server's argument is never silent.
     d.extras.forEach(function (line) { root.appendChild(el(doc, "p", prefix + "-meta", line)); });

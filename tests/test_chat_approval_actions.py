@@ -422,7 +422,7 @@ def _distinct_sample(spec: dict):
 
 
 def _card(preview: dict) -> str:
-    keys = ("sentence", "facts", "warnings", "refusals", "notes", "body", "headline")
+    keys = ("sentence", "facts", "warnings", "refusals", "notes", "body", "headline", "markdown_source", "queries")
     return json.dumps({k: preview.get(k) for k in keys}, sort_keys=True)
 
 
@@ -457,3 +457,45 @@ def test_every_argument_visibly_changes_the_card(tool, readable):
         if _card(_preview(tool, with_it)) == _card(_preview(tool, base)):
             silent.append(name)
     assert not silent, f"{tool}: setting {silent} changes nothing on the card"
+
+
+# ── PR review (Devin) ───────────────────────────────────────────────────────
+
+
+def test_create_shows_each_querys_sql_and_the_markdown_export(readable):
+    """The raw command is cut at 2 000 characters, so after a long document
+    the card is the only place the SQL and the Markdown export are visible."""
+    p = _preview(
+        "artifact_create",
+        {
+            "html": "<p>" + "x" * 3000 + "</p>",
+            "markdown_source": "# Export",
+            "queries": [{"name": "revenue", "sql": "select * from sales", "max_rows": 500, "description": "Q3"}],
+        },
+    )
+    assert p["queries"] == [
+        {"name": "revenue", "sql": "select * from sales", "sql_truncated": False, "description": "Q3", "max_rows": 500}
+    ]
+    assert p["markdown_source"] == "# Export" and p["markdown_source_truncated"] is False
+
+
+def test_a_design_system_bundle_is_shown_not_counted(readable):
+    p = _preview("design_system_version_add", {"ref": "acme", "bundle": {"color": {"brand": {"$value": "#123456"}}}})
+    assert '"$value": "#123456"' in p["body"] and p["body_format"] == "text" and p["body_label"] == "The bundle"
+
+
+def test_a_named_decider_and_a_linked_account_are_both_shown(readable, monkeypatch):
+    monkeypatch.setattr("app.auth.access.is_user_admin", lambda uid: False)
+    p = _preview(
+        "artifact_decision_add",
+        {"artifact_id": "x", "title": "T", "decided_by_name": "Dana", "decided_by_user_id": "u-42"},
+    )
+    facts = _facts(p)
+    assert facts["Decided by"] == "Dana" and "Linked account" in facts
+
+
+def test_setting_and_clearing_a_password_in_one_call_is_refused_as_the_tool_does(readable):
+    """The tool raises unless exactly one of `password` / `clear` is given,
+    so the card says this call will fail."""
+    p = _preview("artifact_password", {"artifact_id": "x", "password": "pw", "clear": True})
+    assert p["refusals"] == ["it both sets and removes a password"]
