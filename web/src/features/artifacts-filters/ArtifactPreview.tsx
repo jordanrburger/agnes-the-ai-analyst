@@ -119,9 +119,12 @@ function LivePreview({ row, api }: { row: ArtifactRowData; api: FiltersApi }) {
   const previewable = canPreview(row)
   const [near, setNear] = useState(false)
   const [live, setLive] = useState(false)
-  const [dead, setDead] = useState(false)
-  const giveUp = () => {
-    setDead(true)
+  const previewKey = `${row.id}@${row.head_version ?? ''}`
+  const [deadKey, setDeadKey] = useState<string | null>(null)
+  const dead = deadKey === previewKey
+  const giveUpRef = useRef(() => {})
+  giveUpRef.current = () => {
+    setDeadKey(previewKey)
     setState('unavailable')
   }
   const [scale, setScale] = useState(0.25)
@@ -196,14 +199,14 @@ function LivePreview({ row, api }: { row: ArtifactRowData; api: FiltersApi }) {
         .then((code) => {
           if (cancelled) return
           if (!code) {
-            giveUp()
+            giveUpRef.current()
             free()
             return
           }
           setSrc(`${row.url}/v/${version}/embed?c=${encodeURIComponent(code)}`)
         })
         .catch(() => {
-          if (!cancelled) giveUp()
+          if (!cancelled) giveUpRef.current()
           free()
         })
     })
@@ -220,7 +223,7 @@ function LivePreview({ row, api }: { row: ArtifactRowData; api: FiltersApi }) {
     const onMessage = (event: MessageEvent) => {
       if (event.source !== frame.current?.contentWindow) return
       if ((event.data as { type?: string } | null)?.type !== EMBED_GATE) return
-      giveUp()
+      giveUpRef.current()
       freeSlot()
     }
     window.addEventListener('message', onMessage)

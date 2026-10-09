@@ -93,7 +93,7 @@ export function WatchChannelDialog({
               channels={channels.data}
               channelsError={channels.error}
               agents={agents.data}
-              agentsFailed={agents.isError}
+              agentsFailed={agents.isError || channels.data?.agent_runs_available === false}
               refreshAgents={async () => (await agents.refetch()).data ?? []}
               refreshChannels={() => channels.refetch()}
               onCancel={() => onOpenChange(false)}
@@ -397,8 +397,8 @@ function WatchForm({
                     <div className="tw:flex tw:flex-col tw:gap-2 tw:rounded-lg tw:bg-muted tw:p-4">
                       <p className={SECTION_TITLE}>Agents are turned off here</p>
                       <p className={NOTE}>
-                        Agent profiles are off on this instance, so a change cannot run an agent.
-                        Use a URL instead, or ask an admin.
+                        Agents cannot run on this instance, so a change cannot reach one. Use a URL
+                        instead, or ask an admin.
                       </p>
                       <div>
                         <Button

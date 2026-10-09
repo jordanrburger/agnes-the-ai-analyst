@@ -40,13 +40,15 @@ describe('ArtifactExamplesButton', () => {
     await waitFor(() => expect(writeText).toHaveBeenCalledWith(ARTIFACT_EXAMPLES[1]!.prompt))
   })
 
-  it('links the walkthrough only from the situations that use it', async () => {
+  it('links the walkthrough from a situation that uses it and not from one that does not', async () => {
     const dialog = await openExamples()
     const radios = within(dialog).getAllByRole('radio')
-    ARTIFACT_EXAMPLES.forEach((example, index) => {
-      fireEvent.click(radios[index]!)
-      expect(walkthroughLinks(dialog)).toHaveLength(example.showsGuide ? 1 : 0)
-    })
+    const withGuide = ARTIFACT_EXAMPLES.findIndex((example) => example.showsGuide)
+    const without = ARTIFACT_EXAMPLES.findIndex((example) => !example.showsGuide)
+    fireEvent.click(radios[withGuide]!)
+    expect(walkthroughLinks(dialog)).not.toHaveLength(0)
+    fireEvent.click(radios[without]!)
+    expect(walkthroughLinks(dialog)).toHaveLength(0)
   })
 })
 

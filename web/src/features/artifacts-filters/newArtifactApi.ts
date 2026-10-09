@@ -19,12 +19,17 @@ const CONTENT_SYSTEMS_LIMIT = 200
 export function newArtifactApi(api: ApiClient) {
   return {
     contentSystems: async (kind: ContentKind): Promise<ContentSystemRow[]> => {
-      const res = (await unwrap(
-        api.GET('/api/content-systems', {
-          params: { query: { kind, limit: CONTENT_SYSTEMS_LIMIT } } as never,
-        }),
-      )) as { content_systems?: ContentSystemRow[] }
-      return res.content_systems ?? []
+      const all: ContentSystemRow[] = []
+      for (let offset = 0; ; offset += CONTENT_SYSTEMS_LIMIT) {
+        const res = (await unwrap(
+          api.GET('/api/content-systems', {
+            params: { query: { kind, limit: CONTENT_SYSTEMS_LIMIT, offset } } as never,
+          }),
+        )) as { content_systems?: ContentSystemRow[] }
+        const page = res.content_systems ?? []
+        all.push(...page)
+        if (page.length < CONTENT_SYSTEMS_LIMIT) return all
+      }
     },
     designSystems: () => unwrap(api.GET('/api/design-systems')),
     create: (body: NewArtifactBody): Promise<CreatedArtifact> =>

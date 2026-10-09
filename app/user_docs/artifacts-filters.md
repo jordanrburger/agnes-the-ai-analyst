@@ -1,6 +1,6 @@
 ---
 title: Artifacts with search and filters
-summary: Try the Artifacts list with view tabs, Library-style filters, saved views and display choices, and tell us what you think.
+summary: Try the Artifacts list with view tabs, Library-style filters, saved views and display choices.
 section: Building with Agnes
 order: 32
 requires: artifacts_filters_preview
@@ -43,7 +43,8 @@ Below that sit the view's filters as chips: select a chip to change it, its
 another. The icon at the end of that row is **Display**, for the view's
 order, grouping and fields.
 While you create or edit a view, the search box and toolbar step aside. A view
-keeps the tab it starts from, its filters, its sort and its display choices.
+keeps the tab it starts from, its filters, its sort and its grouping and fields.
+The List or Grid layout is not part of a view: it is one choice for every tab.
 It does not keep a search; if one is active, the note says so. Each view needs its own name. The view becomes a tab of its
 own, named on the page with its description; when there are more views than
 fit, the rest wait under **more** after the tabs. Design systems, Content
@@ -60,7 +61,7 @@ the message brings a deleted view back. When tabs do not fit,
 the rest wait in the **more** menu after them, built-in tabs included; when
 the open view is in there, the menu is highlighted and offers to edit it.
 On a phone, one menu holds every view, Design systems and Trash.
-Display choices on the built-in tabs belong to each tab, so grouping My work
+Grouping and fields on the built-in tabs belong to each tab, so grouping My work
 does not regroup All I can see. A link to a saved view opened in a browser
 that does not have it shows its filters and says so. Saved views
 are yours alone and, for now, stay in the browser you made them in.
@@ -231,9 +232,7 @@ back, and Escape closes the menu. Pointing at a filter with the mouse opens it
 too. Tab moves through the rows, and Enter shows the details of the row you
 are on.
 
-## Giving feedback
+## Going back to the current page
 
-Use **Feedback** at the top of the page to give a thumbs up or down and, if
-you like, a short comment. Your vote is kept separately from the other new
-design, so you can rate both. To go back, use **Back to the current page**;
-your search and filters come along.
+Use **Back to the current page** to return to the current Artifacts page; your
+search and filters come along.

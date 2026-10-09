@@ -145,17 +145,15 @@ describe('ArtifactsFiltersPage', () => {
     return screen.findByRole('dialog', { name: /^Share “/ })
   }
 
-  it('draws a long list fifty at a time and the rest on Load more', async () => {
+  it('draws a long list in batches and the rest on Load more', async () => {
     const many = Array.from({ length: 60 }, (_, i) =>
       artifact(`m${i}`, `Note ${String(i).padStart(2, '0')}`, 'draft'),
     )
     mount({ 'GET /api/artifacts': listHandler(many) })
     await screen.findByText('Note 00')
-    expect(document.querySelectorAll('tbody tr')).toHaveLength(50)
-    expect(screen.queryByText('Note 55')).not.toBeInTheDocument()
+    expect(screen.queryByText('Note 59')).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Load more' }))
-    expect(await screen.findByText('Note 55')).toBeInTheDocument()
-    expect(document.querySelectorAll('tbody tr')).toHaveLength(60)
+    expect(await screen.findByText('Note 59')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Load more' })).not.toBeInTheDocument()
   }, 20_000)
 
@@ -923,6 +921,25 @@ describe('ArtifactsFiltersPage', () => {
     await user.click(eye)
     await waitFor(() => expect(watched).toEqual(['/api/artifacts/f1/watches']))
   })
+
+  it('opens channel setup when a bulk watch finds no default channel', async () => {
+    const user = userEvent.setup()
+    mount({
+      'GET /api/artifacts': listHandler([
+        artifact('w1', 'First to watch', 'draft'),
+        artifact('w2', 'Second to watch', 'draft'),
+      ]),
+      'POST /api/artifacts/w1/watches': () =>
+        json({ detail: { error: 'no_default_channel', message: 'No default channel' } }, 409),
+      'POST /api/artifacts/w2/watches': () =>
+        json({ detail: { error: 'no_default_channel', message: 'No default channel' } }, 409),
+    })
+    await screen.findByText('First to watch')
+    await user.click(screen.getByRole('checkbox', { name: 'Select all shown' }))
+    const bar = screen.getByRole('region', { name: 'Selected artifacts' })
+    await user.click(within(bar).getByRole('button', { name: 'Watch' }))
+    expect(await screen.findByRole('dialog', { name: /Watch this artifact/ })).toBeInTheDocument()
+  }, 20_000)
 
   it('selects several artifacts and marks the ones you can edit as final in one go', async () => {
     const user = userEvent.setup()

@@ -463,6 +463,7 @@ export function ArtifactsFiltersPage({
   const [needsChannel, setNeedsChannel] = useState(false)
   const [watchTarget, setWatchTarget] = useState<{ id: string; title: string } | null>(null)
   const [watchDialogOpen, setWatchDialogOpen] = useState(false)
+  const [pendingWatches, setPendingWatches] = useState<ArtifactRowData[]>([])
   const refresh = () => queryClient.invalidateQueries({ queryKey: KEYS.all })
   const refreshAfterSharing = () =>
     queryClient.invalidateQueries({
@@ -486,6 +487,7 @@ export function ArtifactsFiltersPage({
         return refresh()
       }
       if (isNoDefaultChannel(error) && !row.i_watch) {
+        setPendingWatches([])
         setWatchTarget({ id: row.id, title: row.title || 'Untitled artifact' })
         setWatchDialogOpen(true)
         return
@@ -669,13 +671,25 @@ export function ArtifactsFiltersPage({
       }
       const results = await Promise.allSettled(eligible.map(run))
       const done = eligible.filter((_row, i) => results[i]?.status === 'fulfilled')
+      const noChannel = eligible.filter((_row, i) => {
+        const result = results[i]
+        return result?.status === 'rejected' && isNoDefaultChannel(result.reason)
+      })
       return {
         done,
+        noChannel,
         skipped: targets.length - eligible.length,
-        failed: eligible.length - done.length,
+        failed: eligible.length - done.length - noChannel.length,
       }
     },
-    onSuccess: ({ done, skipped, failed }, { action, tag }) => {
+    onSuccess: ({ done, noChannel, skipped, failed }, { action, tag }) => {
+      const [first, ...rest] = noChannel
+      if (first) {
+        setPendingWatches(rest)
+        setWatchTarget({ id: first.id, title: first.title || 'Untitled artifact' })
+        setWatchDialogOpen(true)
+        if (done.length === 0 && failed === 0) return refresh()
+      }
       const what = {
         final: 'Marked as final',
         draft: 'Reopened as draft',
@@ -1587,6 +1601,10 @@ export function ArtifactsFiltersPage({
             artifact={watchTarget}
             onWatched={(_channelId, madeDefault) => {
               setNeedsChannel(false)
+              const rest = pendingWatches
+              setPendingWatches([])
+              if (madeDefault && rest.length > 0)
+                void Promise.allSettled(rest.map((row) => api.watch(row.id))).then(refresh)
               toast.success('Watching', {
                 id: `watch-${watchTarget.id}`,
                 description: (
