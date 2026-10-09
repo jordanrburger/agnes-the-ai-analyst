@@ -8,6 +8,7 @@ from typing import Any
 import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
 
+from src.models.improvement_proposals import ImprovementProposalEvidence
 from src.models.knowledge import MemoryDomain
 from src.models.memory_items import MemoryItem, MemoryItemDomain, MemoryItemRevision
 
@@ -258,3 +259,23 @@ class MemoryItemsPgRepository:
     def count(self) -> int:
         with self._engine.connect() as conn:
             return int(conn.execute(sa.select(sa.func.count()).select_from(self._items)).scalar() or 0)
+
+    def list_active_for_delivery(self) -> list[dict]:
+        stmt = self._select_current().where(self._items.c.status == ITEM_ACTIVE).order_by(self._items.c.id)
+        with self._engine.connect() as conn:
+            return self._rows(conn, stmt)
+
+    def support_counts(self, item_ids: Sequence[str]) -> dict[str, int]:
+        wanted = list(dict.fromkeys(item_ids))
+        if not wanted:
+            return {}
+        revisions = self._revisions
+        evidence = ImprovementProposalEvidence.__table__
+        stmt = (
+            sa.select(revisions.c.item_id, sa.func.count(sa.distinct(evidence.c.user_id)))
+            .join(evidence, evidence.c.proposal_id == revisions.c.proposal_id)
+            .where(revisions.c.item_id.in_(wanted), evidence.c.user_id.is_not(None))
+            .group_by(revisions.c.item_id)
+        )
+        with self._engine.connect() as conn:
+            return {item_id: int(count) for item_id, count in conn.execute(stmt)}
