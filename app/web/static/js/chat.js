@@ -4594,7 +4594,11 @@ async function api(path, init = {}) {
   // this. Calling .json() on an empty body throws "unexpected end of
   // data", which is what surfaced as `Could not delete: JSON.parse: …`.
   if (r.status === 204 || r.headers.get("content-length") === "0") return null;
-  return r.json();
+  const data = await r.json();
+  if (path === "/api/chat/sessions" && init.method === "POST" && data && data.id && data.tools_check) {
+    _toolsNoteByChat.set(data.id, data);
+  }
+  return data;
 }
 
 let _sessionsCache = [];
@@ -6495,7 +6499,7 @@ async function newChat(agentSlug, artifactId, { ask = false, attachUploadIds = [
   });
   // A pending `chat_new` is this create's; the open below claims it.
   _journeyTag("chat_new", "opening");
-  openSession(created.id, created.ws_url, { toolsSnapshot: created });
+  openSession(created.id, created.ws_url);
   // `openSession` claimed `chat_new` for this generation before its first await.
   const openGen = _openGeneration;
   // …and show the landing NOW. The session has nothing in it by construction,
@@ -7024,12 +7028,13 @@ function _renderResumeFailure(detail) {
  * FAILS says so in the transcript instead of silently leaving the caller on
  * the pre-conversation hero with a dead id in hand.
  */
-async function openSession(chatId, wsUrlOverride, { restoring = false, reconnecting = false, turnInFlight: turnInFlightHint = null, toolsSnapshot = null } = {}) {
+async function openSession(chatId, wsUrlOverride, { restoring = false, reconnecting = false, turnInFlight: turnInFlightHint = null } = {}) {
   // Claim this open. Every await below is followed by a check that we are
   // still the newest one; a superseded call returns without touching the
   // transcript, `currentChatId` or `ws`.
-  if (toolsSnapshot) _toolsNoteByChat.set(chatId, toolsSnapshot);
-  if (chatId !== currentChatId) _renderToolsNote(_toolsNoteByChat.get(chatId) || null);
+  if (typeof _renderToolsNote === "function" && chatId !== currentChatId) {
+    _renderToolsNote(_toolsNoteByChat.get(chatId) || null);
+  }
   _userNotesOnConversationChange(chatId, currentChatId);
   const openGen = ++_openGeneration;
   _journeyClaimOpen(openGen);
