@@ -200,7 +200,15 @@ def test_share_param_opens_the_dialog_for_an_owned_agent():
 
 
 def test_first_render_waits_for_the_deferred_component_scripts():
-    assert "document.addEventListener('DOMContentLoaded', go)" in TEMPLATE
+    # Renders when `window.agentMark` exists, else on DOMContentLoaded/load.
+    assert "var tryGo = function () { if (window.agentMark) go(); };" in TEMPLATE
+    assert "document.addEventListener('DOMContentLoaded', tryGo, { once: true })" in TEMPLATE
+    assert "window.addEventListener('load', go, { once: true })" in TEMPLATE
+
+
+def test_locked_groups_sit_with_the_groups_that_have_access():
+    assert "var ref = anchor ? anchor.nextSibling : els.groups.firstChild;" in DIALOG
+    assert "els.groups.insertBefore(lockedRow(lg), ref)" in DIALOG
 
 
 # ─── Dialog: agent-only behaviour, gated ─────────────────────────────────────
