@@ -527,6 +527,8 @@
          read as a change. Only for the agent this save was for — the owner
          may have opened another one meanwhile. */
       if (current() === a) baseline = sentSnap;
+      toolsetState = { agentId: null, state: null, body: null };
+      if (current() === a && typeof loadToolset === 'function') loadToolset(a);
       return updated;
     }).catch(function (e) {
       console.error('agents: save failed', e);
@@ -1806,6 +1808,82 @@
         (withheldTools(a, null).length ? withheldConnectionRow(a, null) : '') +
       '</div>' +
       '<button type="button" class="ag-addrow" data-ag-add="capabilities">+ Add a plugin, skill or connection</button>';
+  }
+
+  var toolsetState = { agentId: null, state: null, body: null };
+  var toolsetGen = 0;
+
+  function loadToolset(a) {
+    if (!a || !a.id || isNewAgent) {
+      if (toolsetState.agentId !== null) toolsetState = { agentId: null, state: null, body: null };
+      return;
+    }
+    if (toolsetState.agentId === a.id) return;
+    toolsetState = { agentId: a.id, state: 'loading', body: null };
+    var gen = ++toolsetGen;
+    fetch('/api/v1/agents/' + encodeURIComponent(a.id) + '/tools', { credentials: 'same-origin' })
+      .then(function (r) { return r.ok ? r.json() : Promise.reject(r.status); })
+      .then(function (d) {
+        if (toolsetState.agentId !== a.id || gen !== toolsetGen) return;
+        toolsetState.state = 'ok';
+        toolsetState.body = d;
+        renderBuilder();
+      })
+      .catch(function () {
+        if (toolsetState.agentId !== a.id || gen !== toolsetGen) return;
+        toolsetState.state = 'error';
+        renderBuilder();
+      });
+  }
+
+  function toolsetRowHtml(t) {
+    var asks = t.asks_approval ? ' · you may be asked to approve each use' : '';
+    var why = t.status === 'available' ? '' :
+      '<div class="ag-row-desc ag-row-desc--warn">' + esc(t.message || '') + ' ' + esc(t.remedy || '') + '</div>';
+    return '<div class="ag-row">' +
+      '<div class="ag-row-body">' +
+        '<div class="ag-row-name"><code>' + esc(t.name) + '</code>' +
+          '<span class="ag-kind ag-kind--plugin">' + esc(t.status) + '</span>' +
+          '<span class="ag-row-meta">' + esc(t.source_name) + esc(asks) + '</span></div>' +
+        why +
+      '</div>' +
+    '</div>';
+  }
+
+  function toolsetBodyHtml(b) {
+    if (b.check === 'failed') {
+      return '<div class="ag-note ag-note--err">Could not check this agent’s tools: ' + esc(b.message || b.code || '') + '</div>';
+    }
+    if (b.check === 'not_supported') {
+      return '<div class="ag-note">Not checked: ' + esc(b.message || '') + '</div>';
+    }
+    var rows = (b.tools || []).map(toolsetRowHtml).concat((b.sources || []).map(function (src) {
+      return '<div class="ag-row"><div class="ag-row-body"><div class="ag-row-name">' + esc(src.source_name || 'A connection') +
+        '<span class="ag-kind ag-kind--unknown">unavailable</span></div>' +
+        '<div class="ag-row-desc ag-row-desc--warn">' + esc(src.message) + '</div></div></div>';
+    }));
+    var hidden = b.hidden_unavailable
+      ? '<div class="ag-row-desc ag-row-desc--warn">' + esc(String(b.hidden_unavailable)) +
+        ' more tool(s) are unavailable; the agent’s owner can say why.</div>'
+      : '';
+    var none = rows.length || hidden ? '' : '<p class="ag-emptyrows">No passthrough tools apply to this agent.</p>';
+    return '<div class="ag-rows">' + rows.join('') + '</div>' + hidden + none;
+  }
+
+  function toolsetHtml(a) {
+    loadToolset(a);
+    if (!a || !a.id || isNewAgent) return '';
+    var body;
+    if (toolsetState.state === 'error') {
+      body = '<div class="ag-note ag-note--err">Could not check this agent’s tools right now.</div>';
+    } else if (toolsetState.state !== 'ok') {
+      body = '<p class="ag-emptyrows">Checking…</p>';
+    } else {
+      body = toolsetBodyHtml(toolsetState.body);
+    }
+    return '<div class="ag-toolset" id="ag-toolset">' +
+      '<div class="ag-row-name">Tools for you<span class="ag-row-meta">passthrough tools, checked when you opened this agent</span></div>' +
+      body + '</div>';
   }
 
   function signInModes(a) { return a.sign_in_modes || (a.sign_in_modes = {}); }
@@ -3236,7 +3314,7 @@
         a.knowledge.length + ' source' + (a.knowledge.length === 1 ? '' : 's'), knowledgeBody(a), 'knowledge') +
       section('capabilities', 3, 'Capabilities', 'what it can do',
         'The tools it can use — plugins, skills and connected systems.',
-        (a.plugins.length + conns(a).length) + ' enabled', capabilitiesBody(a), 'capabilities') +
+        (a.plugins.length + conns(a).length) + ' enabled', capabilitiesBody(a) + toolsetHtml(a), 'capabilities') +
       section('surfaces', 4, 'Surfaces', 'where it runs',
         'Web chat today; the rest as each surface lands.',
         surfaceSummary(a), surfacesBody(a)) +

@@ -67,6 +67,7 @@ from cli.client import AgnesTransportError, api_delete, api_get, api_patch, api_
 from cli.config import conversation_link
 from cli.error_render import agent_not_found_access_hint, render_error
 from cli.session_handoff import announce_session, session_files
+from cli.toolset_render import render_toolset
 from cli.v2_client import V2ClientError, api_get_stream
 
 agent_app = typer.Typer(help="Manage agents, scope, tokens, and one-shot asks")
@@ -671,6 +672,27 @@ def create_token(
     typer.echo(f"name:    {data['name']}")
     typer.echo(f"agent:   {slug}")
     typer.echo(f"expires: {data.get('expires_at') or 'never'}")
+
+
+@agent_app.command("tools")
+def agent_tools(
+    slug: str = typer.Argument(..., help="Agent slug"),
+    surface: str = typer.Option("interactive", "--surface", help="interactive or api"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Show which passthrough tools an agent has for you, and why any is missing.
+
+    Maps to `GET /api/v1/agents/{slug}/tools`. Reasons are fixed codes; a tool
+    you cannot be told about is counted, not named. `failed` means the check
+    could not run, which is not the same as having no tools.
+    """
+    if surface not in ("interactive", "api"):
+        typer.echo("--surface must be interactive or api", err=True)
+        raise typer.Exit(2)
+    resp = api_get(f"/api/v1/agents/{_segment(slug, 'agent reference')}/tools", params={"surface": surface})
+    if resp.status_code != 200:
+        _fail(resp)
+    render_toolset(resp.json(), as_json=as_json)
 
 
 @agent_app.command("usage")

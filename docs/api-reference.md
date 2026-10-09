@@ -1525,9 +1525,21 @@ by an admin — soft-delete, token revocation, cascade, grant cleanup — and
 refuses the seeded default agent (400 `default_agent_undeletable`) exactly as
 the owner route does.
 
+`GET /api/admin/agents/{agent_id}/tools?user=<id|email>&surface=interactive|api`
+is a read-only look at which passthrough tools a named person would have on
+the agent, each with a fixed reason code when one is missing. It evaluates that
+person's identity, never the admin's own, and has no execution path: no token,
+session, upstream call or rate-limit allowance is used. Same sanitized body as
+the person's own view, plus `evaluated_user_id`. `404 agent_not_found` /
+`user_not_found`, `409 user_inactive` / `agent_not_runnable_by_user`. Audited as
+`admin.agent_tools_inspect` (agent, person, surface, engine, outcome). CLI:
+`agnes admin mcp effective-tools <agent_id> --user <email|id>`; there is no MCP
+tool.
+
 - /api/admin/agents
 - /api/admin/agents/{agent_id}
 - /api/admin/agents/{agent_id}/revoke-tokens
+- /api/admin/agents/{agent_id}/tools
 
 ### `/api/admin/sessions` — Session management (admin)
 
@@ -7826,6 +7838,12 @@ A synchronous `POST /api/v1/agents/{slug}/responses` `200` (and the `agent_ask` 
 `GET /api/v1/agents/{slug}/usage?period=YYYY-MM` — per-agent monthly token usage against its budget, plus a per-caller breakdown for a SHARED agent (C2.3) run by multiple users (remediation Track C, C2.4). Auth (`require_agent_usage_principal`) is owner/runnable-grantee/agent-PAT like `/responses`, PLUS an admin inspection fallback the other runtime routes deliberately lack. `period` defaults to the current UTC month; an explicitly passed value that isn't `YYYY-MM` is `400 {"code": "invalid_period"}`. Returns `{period, agent_slug, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, total_tokens, budget_limit, budget_remaining, by_caller}` — the usage-shaped fields mirror Anthropic's own usage object. `total_tokens` is `input + output + cache_creation`, deliberately EXCLUDING `cache_read_tokens` (informational only) — the same quantity the broker's `check_budget` compares against `token_budget_monthly`, so `budget_remaining` (floored at `0`) lines up with when a call against this agent would actually start 429ing with `budget_exhausted`. `budget_limit`/`budget_remaining` are `null` for an agent with no configured budget. `by_caller` is a list of `{caller_user_id, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, total_tokens}`, one row per distinct caller who ran the agent that month (`caller_user_id` is `null` for an unattributed row — pre-C2.4 usage, or the DuckDB backend, which has no column to distinguish callers) — visible ONLY to the agent's owner or an admin; a plain runnable grantee gets `by_caller: null` (aggregate totals only, never other callers' usage). Mirrors `agnes agent usage` and the `agent_usage` MCP tool.
 
 - /api/v1/agents/{slug}/usage
+
+### `/api/v1/agents/{slug}/tools` — Which passthrough tools an agent has for you
+
+`GET /api/v1/agents/{slug}/tools?surface=interactive|api` — the passthrough tools this agent has for the caller, each `available`, `limited` (listed but a call would be refused or needs approval) or `unavailable`, with a fixed `code`, `message` and `remedy` when it is not available. Computed for the caller's own identity the way a run starts, without starting one: no session, token or upstream call, no rate-limit allowance used. `check` is `ok`, `failed` (the check could not run; never read it as an empty list) or `not_supported` (this instance's chat engine is not checked yet). A tool the caller may not be told about is counted in `hidden_unavailable`, not named; messages carry no URLs, addresses or policy details. `surface=api` marks an approval-gated tool without a saved approval `limited` (`approval_required`). Auth is the `/responses` chain (owner, runnable grantee, user PAT; an agent PAT only for its own agent), and an agent's own credential can read its own agent. Posture `exempt:self`. CLI: `agnes agent tools <slug> [--surface] [--json]`. MCP: `agent_tools`.
+
+- /api/v1/agents/{slug}/tools
 
 ### `/api/v1/agents/{slug}/sessions` and `/api/v1/sessions/{id}` — Agent-as-API multi-turn sessions, SSE (V1b Task 4)
 

@@ -131,7 +131,7 @@ from src.agent_runs import (
     unattended_denied_tool,
 )
 from src.audit_helpers import log_safe
-from src.agent_tool_preflight import tools_unavailable_to_caller
+from src.agent_tool_preflight import ToolsetOut, resolve_agent_toolset, tools_unavailable_to_caller
 from src.repositories import (
     RequiresPostgresBackend,
     agent_runs_repo,
@@ -1375,6 +1375,62 @@ async def get_agent_usage(
         "budget_remaining": budget_remaining,
         "by_caller": by_caller,
     }
+
+
+@dataclasses.dataclass(frozen=True)
+class AgentToolsInspection:
+    agent: dict[str, Any]
+    person_id: str
+    viewer: Literal["owner", "person"]
+    authority: Any = None
+
+
+def require_agent_self_inspection_principal(
+    slug: str,
+    request: Request,
+    user: dict = Depends(get_current_user),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+) -> AgentToolsInspection:
+    from app.api.mcp_policy import caller_authority
+    from app.auth.session_principal import AgentPrincipal
+
+    if isinstance(user, AgentPrincipal):
+        agent = agents_repo().get_by_id(user.agent_id)
+        if agent is None or agent.get("deleted_at") is not None:
+            raise HTTPException(status_code=404, detail={"code": "agent_not_found"})
+        if slug not in (user.agent_id, agent.get("slug")):
+            raise HTTPException(status_code=403, detail={"code": "agent_self_only"})
+        person_id = str(user.caller_user_id or user.owner_user_id)
+        viewer = "owner" if person_id == str(agent.get("owner_user_id")) else "person"
+        return AgentToolsInspection(agent=agent, person_id=person_id, viewer=viewer, authority=caller_authority(user))
+    principal = require_agent_runtime_principal(slug, request, user, conn)
+    viewer = "owner" if str(user["id"]) == str(principal.agent.get("owner_user_id")) else "person"
+    return AgentToolsInspection(agent=principal.agent, person_id=str(user["id"]), viewer=viewer)
+
+
+@router.get("/agents/{slug}/tools", response_model=ToolsetOut)
+def get_agent_tools(
+    slug: str,
+    surface: Literal["interactive", "api"] = "interactive",
+    inspection: AgentToolsInspection = Depends(require_agent_self_inspection_principal),
+) -> ToolsetOut:
+    """The passthrough tools this agent has for YOU, each with a reason when one is missing.
+
+    Evaluated for the caller's own identity the way a run starts, without
+    starting one: no session, token or upstream call is made and no rate-limit
+    allowance is used. `check` is `ok`, `failed` (could not be checked; never
+    read it as an empty list) or `not_supported` (this instance's engine is not
+    checked yet). Reasons are fixed codes with fixed text, never URLs or
+    policy details. `surface` decides how an approval-gated tool reads: on
+    `api` a tool that needs approval and has none is `limited`.
+    """
+    return resolve_agent_toolset(
+        inspection.agent,
+        evaluated_user_id=inspection.person_id,
+        surface=surface,
+        viewer=inspection.viewer,
+        authority=inspection.authority,
+    )
 
 
 # ── agent runs ─────────────────────────────────────────────────────────

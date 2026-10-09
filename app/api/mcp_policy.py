@@ -178,22 +178,28 @@ def caller_authority(caller: Any) -> CallerAuthority:
         return caller
     if isinstance(caller, PRINCIPAL_TYPES):
         if isinstance(caller, AgentPrincipal):
-            driven_by_non_owner = not caller.caller_user_id or caller.caller_user_id != caller.owner_user_id
-            return CallerAuthority(
-                user_id=caller.owner_user_id or None,
-                is_admin=False,
-                agent_id=caller.agent_id,
-                restricted=True,
-                driven_by_non_owner=driven_by_non_owner,
-                driver_user_id=caller.caller_user_id or None,
-                sign_in_modes=_frozen_modes(agent_sign_in_modes(caller.agent_id)) if driven_by_non_owner else (),
-            )
+            return agent_principal_authority(caller.agent_id, caller.owner_user_id, caller.caller_user_id)
         # Co-session: no single owner whose per-user MCP credentials or tool
         # grants could stand in for the session. Fail closed.
         return CallerAuthority(user_id=None, restricted=True)
     user_id = caller.get("id") if isinstance(caller, dict) else caller
     user_id = str(user_id) if user_id else None
     return CallerAuthority(user_id=user_id, is_admin=bool(user_id) and is_user_admin(user_id))
+
+
+def agent_principal_authority(
+    agent_id: Optional[str], owner_user_id: Optional[str], caller_user_id: Optional[str]
+) -> CallerAuthority:
+    driven_by_non_owner = not caller_user_id or caller_user_id != owner_user_id
+    return CallerAuthority(
+        user_id=owner_user_id or None,
+        is_admin=False,
+        agent_id=agent_id,
+        restricted=True,
+        driven_by_non_owner=driven_by_non_owner,
+        driver_user_id=caller_user_id or None,
+        sign_in_modes=_frozen_modes(agent_sign_in_modes(agent_id)) if driven_by_non_owner else (),
+    )
 
 
 def agent_sign_in_modes(agent_id: Optional[str]) -> Optional[dict[str, str]]:
@@ -452,10 +458,17 @@ def enforce_passthrough_access(
     through the repo factory (``tool_registry_repo``) + ``app.auth.access`` so it
     reads the active state backend (DuckDB or Postgres).
     """
+    authority = caller_authority(caller)
+    _enforce_access_gates(tool, authority)
+    if before_rate_limit is not None:
+        before_rate_limit()
+    check_rate_limit(tool.get("tool_id"), authority.rate_limit_user_id or "", tool.get("rate_limit_pm"))
+
+
+def _enforce_access_gates(tool: Dict[str, Any], authority: CallerAuthority, *, include_mutating: bool = True) -> None:
     from app.auth.access import _user_group_ids
     from src.repositories import tool_registry_repo
 
-    authority = caller_authority(caller)
     tool_id = tool.get("tool_id")
     group_ids: List[str] = []
     if not authority.is_admin:
@@ -471,17 +484,13 @@ def enforce_passthrough_access(
 
         if is_purchased_source(tool.get("source_id")):
             raise SourceNotGranted(f"source {tool.get('source_id')!r} is a Purchased Access")
-    check_mutating(tool, is_admin=authority.is_admin, group_ids=group_ids)
+    if include_mutating:
+        check_mutating(tool, is_admin=authority.is_admin, group_ids=group_ids)
     allowed_sources = connection_scope_ids(authority)
     if allowed_sources is not None and tool.get("source_id") not in allowed_sources:
         raise ConnectionNotInScope(
             f"tool {tool_id!r} belongs to a connection outside this agent's scope",
         )
-    if before_rate_limit is not None:
-        before_rate_limit()
-    # An unresolved caller never reaches here (fails closed on grant above), so
-    # the rate-bucket key always carries a real user id for identified callers.
-    check_rate_limit(tool_id, authority.rate_limit_user_id or "", tool.get("rate_limit_pm"))
 
 
 # Remedy message templates. Web-first when a public URL is configured so a
@@ -783,6 +792,72 @@ def source_url_policy_verdict(source: dict[str, Any]) -> UrlVerdict | None:
         strict=get_mcp_source_url_strict(),
         allowed_hosts=get_ssrf_allowed_hosts(),
     )
+
+
+@dataclass(frozen=True)
+class Refusal:
+    code: str
+    error: Exception
+
+
+def passthrough_access_verdict(
+    tool: Dict[str, Any], authority: CallerAuthority, *, include_mutating: bool = True
+) -> Optional[Refusal]:
+    try:
+        _enforce_access_gates(tool, authority, include_mutating=include_mutating)
+    except ConnectionNotInScope as exc:
+        return Refusal("not_in_scope", exc)
+    except SourceNotGranted as exc:
+        return Refusal(_source_refusal_code(tool), exc)
+    except GrantDenied as exc:
+        return Refusal("no_grant", exc)
+    except MutatingNotAllowed as exc:
+        return Refusal("mutating_not_allowed", exc)
+    return None
+
+
+def _source_refusal_code(tool: Dict[str, Any]) -> str:
+    from src.wallet.access_classify import SourceClassificationUnavailable, is_purchased_source
+
+    try:
+        return "purchased_access" if is_purchased_source(tool.get("source_id")) else "source_not_granted"
+    except SourceClassificationUnavailable:
+        return "source_not_granted"
+
+
+def passthrough_forward_verdict(
+    tool: Dict[str, Any],
+    source: Optional[Dict[str, Any]],
+    authority: CallerAuthority,
+    agent_id: Optional[str],
+) -> Optional[Refusal]:
+    from src.agent_credentials import AgentCredentialUnavailable
+
+    if source is None:
+        return Refusal("source_missing", LookupError("source_missing"))
+    if not source.get("enabled", True):
+        return Refusal("source_disabled", LookupError("source_disabled"))
+    try:
+        enforce_source_url_runtime_policy(source)
+    except SourceUrlRefused as exc:
+        return Refusal("source_url_refused", exc)
+    try:
+        forward_user_id = enforce_personal_sign_in(tool, source, authority)
+    except OwnerLoginNotLent as exc:
+        return Refusal("owner_only", exc)
+    except SignInUnavailable as exc:
+        return Refusal("sign_in_unavailable", exc)
+    except MutatingNotAllowed as exc:
+        return Refusal("mutating_not_allowed", exc)
+    except GrantDenied as exc:
+        return Refusal("no_grant_for_you", exc)
+    try:
+        enforce_per_user_credential(source, forward_user_id, agent_id=agent_id)
+    except PerUserCredentialMissing as exc:
+        return Refusal("credential_missing", exc)
+    except AgentCredentialUnavailable as exc:
+        return Refusal("sign_in_unavailable", exc)
+    return None
 
 
 def report_refused_mcp_source_urls() -> int:
