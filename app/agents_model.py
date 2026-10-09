@@ -102,7 +102,39 @@ def may_manage_agent(row: dict[str, Any], *, uid: str, is_admin: bool) -> bool:
     return is_admin_manageable_system_agent(row)
 
 
-def _ownership(row: dict[str, Any]) -> dict[str, Any]:
+def shared_via_by_agent(uid: str) -> dict[str, dict[str, Any]]:
+    """``{agent_id: {"via_groups": [{id, name}], "via_everyone": bool}}`` for
+    every AGENT grant that reaches ``uid``, in ONE read.
+
+    Built on ``grants_reaching_user`` (the resolver behind
+    ``GET /api/me/effective-access``), so the card and the Profile page name
+    the same groups. ``via_groups`` holds the caller's own groups only, never
+    the Everyone carrier (that audience is ``via_everyone``), sorted by name.
+    Display data: nothing here decides who may run an agent.
+    """
+    from app.resource_types import ResourceType
+    from src.grant_scopes import AUDIENCE_KIND_SCOPE, grants_reaching_user
+
+    out: dict[str, dict[str, Any]] = {}
+    try:
+        rows = grants_reaching_user(uid)
+    except Exception:
+        logger.warning("agents: could not resolve which groups share agents with %s", uid, exc_info=True)
+        return out
+    for g in rows:
+        if g.get("resource_type") != ResourceType.AGENT.value:
+            continue
+        entry = out.setdefault(str(g["resource_id"]), {"via_groups": [], "via_everyone": False})
+        if g.get("audience_kind") == AUDIENCE_KIND_SCOPE:
+            entry["via_everyone"] = True
+        elif not any(v["id"] == g["audience"] for v in entry["via_groups"]):
+            entry["via_groups"].append({"id": g["audience"], "name": g["audience_name"]})
+    for entry in out.values():
+        entry["via_groups"].sort(key=lambda v: (str(v["name"]).lower(), v["id"]))
+    return out
+
+
+def _ownership(row: dict[str, Any], shared: dict[str, Any] | None = None) -> dict[str, Any]:
     """Precedence MUST match the web card's own trailing control
     (`agents.html::agentCard`/`headActionsHtml`, both now driven by this
     field): a row the caller does not own is "shared" REGARDLESS of
@@ -115,7 +147,14 @@ def _ownership(row: dict[str, Any]) -> dict[str, Any]:
     default agent.
     """
     if row.get("mine") is False:
-        return {"kind": "shared", "owner_name": row.get("owner_name")}
+        shared = shared or {}
+        return {
+            "kind": "shared",
+            "owner_name": row.get("owner_name"),
+            "owner_active": row.get("owner_active") is not False,
+            "via_groups": list(shared.get("via_groups") or []),
+            "via_everyone": bool(shared.get("via_everyone")),
+        }
     if row.get("is_default"):
         return {"kind": "default", "owner_name": None}
     return {"kind": "mine", "owner_name": None}
@@ -132,7 +171,7 @@ def _control(*, allowed: bool, reason: str | None, agent_id: str, interactive: b
     }
 
 
-def build_agent_card(row: dict[str, Any], auth: AuthContext) -> dict[str, Any]:
+def build_agent_card(row: dict[str, Any], auth: AuthContext, shared: dict[str, Any] | None = None) -> dict[str, Any]:
     """The card fields for one agent row, for THIS caller's credential."""
     interactive = auth.credential == CREDENTIAL_SESSION
     agent_id = str(row.get("id") or "")
@@ -146,7 +185,7 @@ def build_agent_card(row: dict[str, Any], auth: AuthContext) -> dict[str, Any]:
         "role": row.get("role") or "",
         "counts": _counts(row),
         "slug": row.get("slug") or None,
-        "ownership": _ownership(row),
+        "ownership": _ownership(row, shared),
         "management": {
             "edit": _control(
                 allowed=owns,

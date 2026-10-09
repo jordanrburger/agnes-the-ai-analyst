@@ -204,6 +204,7 @@ class EntityLookup:
     not_found: str
     splat_exists: Callable[[str, str, dict[str, Any], Mapping[str, str]], bool] | None = None
     denied: Callable[[str, dict[str, Any]], str | None] | None = None
+    exists_for_query: Callable[[str, dict[str, Any], Mapping[str, str]], bool] | None = None
 
 
 def _data_package_exists(package_id: str, user: dict[str, Any]) -> bool:
@@ -333,6 +334,16 @@ def _semantic_model_exists(slug: str, user: dict[str, Any]) -> bool:
     return semantic_model_repo().get_by_slug(slug) is not None
 
 
+def _semantic_model_readable(slug: str, user: dict[str, Any], query: Mapping[str, str]) -> bool:
+    from contextlib import contextmanager
+
+    from app.auth.dependencies import _get_db
+    from app.web.router import _readable_model_for_link
+
+    with contextmanager(_get_db)() as conn:
+        return _readable_model_for_link(slug, query.get("model_id", ""), user, conn) is not None
+
+
 def _semantic_object_exists(slug: str, object_id: str, user: dict[str, Any], query: Mapping[str, str]) -> bool:
     from contextlib import contextmanager
 
@@ -364,6 +375,7 @@ ENTITIES: dict[str, EntityLookup] = {
         exists=_semantic_model_exists,
         not_found="semantic_model_not_found",
         splat_exists=_semantic_object_exists,
+        exists_for_query=_semantic_model_readable,
     ),
     "data_app": EntityLookup(exists=_data_app_exists, not_found="data_app_not_found"),
     "doc_page": EntityLookup(exists=_doc_page_exists, not_found="Documentation page not found"),
@@ -645,7 +657,9 @@ def asset_tags(manifest: dict[str, Any] | None, dev_server: str | None = None) -
 # Widget islands (ADR-FE-7): React widgets mounted into pages that are still
 # Jinja. An entry not listed here cannot be emitted — the list is the
 # registry, and `tests/test_spa_islands.py` holds it to the Vite inputs.
-ISLAND_ENTRIES: Final = frozenset({"src/islands/deck-preview/main.tsx"})
+ISLAND_ENTRIES: Final = frozenset(
+    {"src/islands/deck-preview/main.tsx", "src/islands/share-request-review/main.tsx"}
+)
 
 
 def island_tags(entry: str) -> Markup:
@@ -854,11 +868,12 @@ def _make_handler(route: SpaRoute, routes: list[SpaRoute]) -> Callable[..., Any]
             # existence can only be answered per-request anyway.
             value = request.path_params[param]
             lookup = ENTITIES[route.entity]
-            found = (
-                lookup.splat_exists(value, request.path_params[_SPLAT_PARAM], user, request.query_params)
-                if splat and lookup.splat_exists is not None
-                else lookup.exists(value, user)
-            )
+            if splat and lookup.splat_exists is not None:
+                found = lookup.splat_exists(value, request.path_params[_SPLAT_PARAM], user, request.query_params)
+            elif lookup.exists_for_query is not None:
+                found = lookup.exists_for_query(value, user, request.query_params)
+            else:
+                found = lookup.exists(value, user)
             if not found:
                 raise HTTPException(status_code=404, detail=lookup.not_found)
             if lookup.denied is not None:

@@ -34,6 +34,7 @@ const KINDS: Record<string, KindStyle> = {
   issue_support_reply: { label: 'Support reply', glyph: 'flag', tone: 'neutral' },
   agent_share_decision: { label: 'Agent sharing', glyph: 'agent', tone: 'agent' },
   agent_share_changed: { label: 'Agent sharing', glyph: 'agent', tone: 'agent' },
+  agent_shared_with_you: { label: 'Agent sharing', glyph: 'agent', tone: 'agent' },
 }
 
 const ADMIN_QUEUES: Record<string, KindStyle> = {
@@ -114,9 +115,12 @@ const FALLBACK: KindStyle = { label: 'Notification', glyph: 'fallback', tone: 'n
 const WALLET_PREFIXES = ['access.', 'purchase.', 'wallet.', 'allowance.', 'merchant.']
 
 export function kindStyle(kind: string, targetType?: string | null): KindStyle {
-  const queue = kind === 'admin_queue' && targetType ? ADMIN_QUEUES[targetType] : undefined
+  const queue =
+    kind === 'admin_queue' && targetType && Object.hasOwn(ADMIN_QUEUES, targetType)
+      ? ADMIN_QUEUES[targetType]
+      : undefined
   if (queue) return queue
-  const known = KINDS[kind]
+  const known = Object.hasOwn(KINDS, kind) ? KINDS[kind] : undefined
   if (known) return known
   if (WALLET_PREFIXES.some((prefix) => kind.startsWith(prefix))) return WALLET
   return FALLBACK

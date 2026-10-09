@@ -150,6 +150,19 @@ describe('StudioSuggestionsPage', () => {
     expect(rowOf('corporate-memory')).toHaveClass('index-row--target')
   })
 
+  it('lets the admin go back to pending after landing on a handled suggestion', async () => {
+    mount({}, PILOT + '?suggestion=s2')
+    await waitFor(() =>
+      expect(screen.getByRole('radio', { name: 'Approved' })).toHaveAttribute(
+        'aria-checked',
+        'true',
+      ),
+    )
+    await userEvent.click(screen.getByRole('radio', { name: 'Pending' }))
+    await screen.findByText('mcp')
+    expect(screen.getByRole('radio', { name: 'Pending' })).toHaveAttribute('aria-checked', 'true')
+  })
+
   it('stays on pending when the suggestion cannot be found anywhere', async () => {
     mount({}, PILOT + '?suggestion=missing')
     await screen.findByText('mcp')

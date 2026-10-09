@@ -1,5 +1,5 @@
 import { createFileRoute } from '@tanstack/react-router'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useAppToast } from '../../../components/Toaster'
 import { ExclusiveFacetFilter, IndexPage, type ExclusiveFacet } from '../../../patterns'
@@ -83,9 +83,12 @@ function StudioSuggestionsRoute() {
     queryFn: () => locateHandledStatus(client.list, targetId),
     enabled: missingFromPending,
   })
+  const appliedTarget = useRef('')
   useEffect(() => {
-    if (located.data) setStatus(located.data)
-  }, [located.data])
+    if (!located.data || appliedTarget.current === targetId) return
+    appliedTarget.current = targetId
+    setStatus(located.data)
+  }, [located.data, targetId])
 
   useEffect(() => {
     if (!targetId || !suggestions.data?.some((s) => s.id === targetId)) return
