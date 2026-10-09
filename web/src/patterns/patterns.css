@@ -2960,6 +2960,11 @@ a.prompt-list__item:is(:hover, :focus-visible) .prompt-list__go {
   }
 }
 
+.read-more + .fit-guide {
+  padding-top: 24px;
+  border-top: 1px solid var(--ds-border-light);
+}
+
 .fit-guide {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
