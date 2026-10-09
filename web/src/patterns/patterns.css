@@ -831,8 +831,6 @@ tr.is-expired,
   flex: 0 0 auto;
   position: relative;
 }
-/* ToolbarButton: the design-system quiet small button supplies size, colour and
-   hover; this adds the applied state, the icon-only form and the count pill. */
 .tb-btn.is-active {
   color: var(--ds-primary);
 }

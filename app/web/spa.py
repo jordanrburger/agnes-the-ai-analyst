@@ -877,7 +877,6 @@ ARTIFACT_GUARDS = frozenset({"artifacts", "artifacts_list_preview", "artifacts_f
 
 
 def _artifact_settings() -> dict[str, Any]:
-    """What the artifacts pages need from the instance config to create and label artifacts."""
     from app.instance_config import artifacts_config
 
     cfg = artifacts_config() or {}

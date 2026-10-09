@@ -11,7 +11,7 @@ import {
 } from '@keboola/design'
 import { Upload } from '@keboola/design/icons'
 import { useMutation, useQuery } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import type { ApiClient } from '../../api/client'
 import type { DesignSystemRow } from './DesignSystems'
 import {
@@ -45,10 +45,8 @@ export interface NewArtifactDialogProps {
   open: boolean
   onOpenChange: (open: boolean) => void
   client: ApiClient
-  /** False when the instance turns public links off; only "Instance" is offered then. */
   publicLinks?: boolean
   defaultVisibility?: Visibility
-  /** Replaces the default success behaviour (opening `/artifacts/{id}`). */
   onCreated?: (artifact: CreatedArtifact) => void
 }
 
@@ -124,6 +122,8 @@ function NewArtifactForm({
   const [markdown, setMarkdown] = useState('')
   const [title, setTitle] = useState('')
   const [error, setError] = useState<string | null>(null)
+  const [preparing, setPreparing] = useState(false)
+  const preparingRef = useRef(false)
 
   const structures = useQuery({
     queryKey: NEW_ARTIFACT_KEYS.contentSystems('structure'),
@@ -146,6 +146,18 @@ function NewArtifactForm({
   })
 
   const submit = async () => {
+    if (preparingRef.current || create.isPending) return
+    preparingRef.current = true
+    setPreparing(true)
+    try {
+      await prepareAndCreate()
+    } finally {
+      preparingRef.current = false
+      setPreparing(false)
+    }
+  }
+
+  const prepareAndCreate = async () => {
     setError(null)
     const body: NewArtifactBody = {
       title: title.trim() || null,
@@ -299,10 +311,10 @@ function NewArtifactForm({
         <Button
           type="button"
           variant="primary"
-          disabled={create.isPending}
+          disabled={create.isPending || preparing}
           onClick={() => void submit()}
         >
-          {create.isPending ? 'Publishing…' : 'Publish'}
+          {create.isPending || preparing ? 'Publishing…' : 'Publish'}
         </Button>
       </Modal.Footer>
     </>

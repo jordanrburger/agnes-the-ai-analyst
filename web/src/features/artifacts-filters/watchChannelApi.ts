@@ -205,10 +205,12 @@ export function watchChannelApi(api: ApiClient) {
       }
     },
     makeDefault: async (channelId: string): Promise<void> => {
-      await api.PATCH('/api/me/artifact-watch-channels/{channel_id}', {
-        ...channelPath(channelId),
-        body: { is_default: true },
-      })
+      await unwrap(
+        api.PATCH('/api/me/artifact-watch-channels/{channel_id}', {
+          ...channelPath(channelId),
+          body: { is_default: true },
+        }),
+      )
     },
   }
 }

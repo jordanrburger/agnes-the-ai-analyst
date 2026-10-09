@@ -93,8 +93,9 @@
 .fbar-filter__btn.is-active, .fbar-filter__btn.is-on { color: var(--ds-primary); }
 /* Nothing to filter (every facet needs two values to exist, so a new instance
    has none) — the control stays in the bar and stops being a door. Muted ink
-   rather than a low opacity, so it reads as unavailable and not as a rendering
-   artifact. The `title` on it carries the reason (see library.html). */
+   rather than a low opacity: at .5 the border and the glyph fade too, and the
+   button reads as a rendering artifact instead of an unavailable control. The
+   `title` on it carries the reason (see library.html). */
 .fbar-filter__btn:disabled, .fbar-filter__btn:disabled:hover { color: var(--ds-text-muted); background: transparent; border-color: transparent; cursor: default; }
 .fbar-filter__n { min-width: 18px; height: 18px; padding: 0 5px; display: inline-grid; place-items: center; font-size: 11px; font-weight: 700; color: var(--ds-text-inverse); background: var(--ds-primary); border-radius: var(--ds-radius-pill); }
 /* The badge is `hidden` at zero; the `display: inline-grid` above is an author
@@ -272,8 +273,6 @@
 .fbar--ranked .fbar__search > svg { left: 9px; width: 15px; height: 15px; }
 
 /* The utility cluster — quiet until used. */
-/* (The Filter trigger needs no ranked-row variant: it is already the quiet
-   utility.) */
 .fbar--ranked .fbar-toggle {
   height: 32px; padding: 0 9px; font-size: 12.5px; font-weight: 500;
   color: var(--ds-text-secondary); background: transparent; border-color: transparent;

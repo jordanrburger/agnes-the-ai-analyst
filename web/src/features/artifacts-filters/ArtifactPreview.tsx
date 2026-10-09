@@ -119,6 +119,11 @@ function LivePreview({ row, api }: { row: ArtifactRowData; api: FiltersApi }) {
   const previewable = canPreview(row)
   const [near, setNear] = useState(false)
   const [live, setLive] = useState(false)
+  const [dead, setDead] = useState(false)
+  const giveUp = () => {
+    setDead(true)
+    setState('unavailable')
+  }
   const [scale, setScale] = useState(0.25)
   const [src, setSrc] = useState<string | null>(null)
   const [state, setState] = useState<State>(previewable ? 'waiting' : 'unavailable')
@@ -151,13 +156,13 @@ function LivePreview({ row, api }: { row: ArtifactRowData; api: FiltersApi }) {
   }, [previewable])
 
   useEffect(() => {
-    if (!near) return
+    if (!near || dead) return
     const leave = livePool.acquire(() => setLive(true))
     return () => {
       leave()
       setLive(false)
     }
-  }, [near])
+  }, [near, dead])
 
   useEffect(() => {
     const el = box.current
@@ -171,7 +176,7 @@ function LivePreview({ row, api }: { row: ArtifactRowData; api: FiltersApi }) {
 
   const version = row.head_version
   useEffect(() => {
-    if (!previewable) return
+    if (!previewable || dead) return
     if (!live || !version || !row.url) {
       setSrc(null)
       setState('waiting')
@@ -191,14 +196,14 @@ function LivePreview({ row, api }: { row: ArtifactRowData; api: FiltersApi }) {
         .then((code) => {
           if (cancelled) return
           if (!code) {
-            setState('unavailable')
+            giveUp()
             free()
             return
           }
           setSrc(`${row.url}/v/${version}/embed?c=${encodeURIComponent(code)}`)
         })
         .catch(() => {
-          if (!cancelled) setState('unavailable')
+          if (!cancelled) giveUp()
           free()
         })
     })
@@ -208,14 +213,14 @@ function LivePreview({ row, api }: { row: ArtifactRowData; api: FiltersApi }) {
       release.current?.()
       release.current = null
     }
-  }, [live, previewable, version, row.id, row.url, api])
+  }, [live, dead, previewable, version, row.id, row.url, api])
 
   useEffect(() => {
     if (!src) return
     const onMessage = (event: MessageEvent) => {
       if (event.source !== frame.current?.contentWindow) return
       if ((event.data as { type?: string } | null)?.type !== EMBED_GATE) return
-      setState('unavailable')
+      giveUp()
       freeSlot()
     }
     window.addEventListener('message', onMessage)

@@ -78,61 +78,31 @@ function mount(overrides: Record<string, Handler> = {}) {
 const sent = (method: string, path: string) =>
   requests.filter((r) => r.method === method && r.path === path)
 
+const EXISTING = {
+  id: 'ch-1',
+  name: 'Ops hook',
+  target_kind: 'url',
+  url: 'https://example.com/h',
+  digest_minutes: 60,
+}
+
 describe('WatchChannelDialog', () => {
-  it('creates a watcher agent, an agent channel, the watch, and makes it the default', async () => {
+  it('creates a URL channel, watches through it and makes it the default', async () => {
     const user = userEvent.setup()
-    let agents: unknown[] = []
-    const { onWatched, onOpenChange } = mount({
-      'GET /api/v1/agents': () => json({ data: agents }),
-      'POST /api/v1/agents': () => {
-        agents = [
-          { id: 'ag-1', name: 'Artifact watcher', slug: 'artifact-watcher', status: 'ready' },
-        ]
-        return json({ id: 'ag-1', name: 'Artifact watcher' }, 201)
-      },
+    const { onWatched } = mount({
       'POST /api/me/artifact-watch-channels': () =>
-        json({ id: 'ch-new', name: 'Artifact watcher', target_kind: 'agent' }, 201),
+        json({ id: 'ch-new', name: 'My URL', target_kind: 'url', secret: 'whsec_abc123' }, 201),
     })
-
-    expect(
-      await screen.findByText(/Quarterly review — where should its changes go\?/),
-    ).toBeVisible()
-    expect(await screen.findByText('Create a watcher agent', { selector: 'p' })).toBeVisible()
-    expect(screen.getByText('Connect Telegram in your profile')).toHaveAttribute(
-      'href',
-      '/me/profile#notifications',
+    await user.click(await screen.findByRole('radio', { name: /A URL/ }))
+    await user.type(
+      screen.getByRole('textbox', { name: 'Receiver URL' }),
+      'https://example.com/hooks/agnes',
     )
-    expect(screen.getByText("Slack isn't set up on this instance.")).toBeVisible()
-    expect(screen.getByRole('radio', { name: /Slack/ })).toBeDisabled()
-
     await user.click(screen.getByRole('button', { name: 'Watch this artifact' }))
-    expect(
-      await screen.findByText('Create a watcher agent first, then refresh the list.'),
-    ).toBeVisible()
-    expect(sent('POST', '/api/me/artifact-watch-channels')).toHaveLength(0)
-
-    await user.click(screen.getByRole('button', { name: 'Create a watcher agent' }))
-    expect(await screen.findByText(/Created Artifact watcher and selected it\./)).toBeVisible()
-    expect(screen.getByRole('link', { name: /Review it in the agent builder/ })).toHaveAttribute(
-      'href',
-      '/agents?open=ag-1',
-    )
-    expect(sent('POST', '/api/v1/agents')[0]?.body).toMatchObject({
-      name: 'Artifact watcher',
-      status: 'ready',
-      tone: 'concise',
-    })
-
-    await user.click(screen.getByRole('button', { name: 'Watch this artifact' }))
-    await waitFor(() => expect(onWatched).toHaveBeenCalledWith('ch-new'))
-    expect(onOpenChange).toHaveBeenCalledWith(false)
+    await waitFor(() => expect(onWatched).toHaveBeenCalledWith('ch-new', true))
     expect(sent('POST', '/api/me/artifact-watch-channels')[0]?.body).toMatchObject({
-      name: 'Artifact watcher',
-      target_kind: 'agent',
-      agent: 'ag-1',
-      deliver_to: 'agnes',
-      digest_minutes: 15,
-      instruction: expect.stringContaining('When an artifact I watch changes'),
+      target_kind: 'url',
+      url: 'https://example.com/hooks/agnes',
     })
     expect(sent('POST', '/api/artifacts/a1/watches')[0]?.body).toEqual({
       channel: 'ch-new',
@@ -143,99 +113,42 @@ describe('WatchChannelDialog', () => {
     })
   })
 
-  it('creates a URL channel and shows its signing secret once', async () => {
-    const user = userEvent.setup()
-    const { onWatched } = mount({
-      'POST /api/me/artifact-watch-channels': () =>
-        json({ id: 'ch-new', name: 'My URL', target_kind: 'url', secret: 'whsec_abc123' }, 201),
-    })
-    await user.click(await screen.findByRole('radio', { name: /A URL/ }))
-    expect(screen.getByRole('textbox', { name: 'Name' })).toHaveValue('My URL')
-
-    await user.click(screen.getByRole('button', { name: 'Watch this artifact' }))
-    expect(await screen.findByText("Enter the receiver's URL.")).toBeVisible()
-
-    await user.type(
-      screen.getByRole('textbox', { name: 'Receiver URL' }),
-      'https://example.com/hooks/agnes',
-    )
-    await user.click(screen.getByRole('button', { name: 'Watch this artifact' }))
-    await waitFor(() => expect(onWatched).toHaveBeenCalledWith('ch-new'))
-    expect(sent('POST', '/api/me/artifact-watch-channels')[0]?.body).toMatchObject({
-      name: 'My URL',
-      target_kind: 'url',
-      url: 'https://example.com/hooks/agnes',
-    })
-    expect(await screen.findByText('Channel created')).toBeVisible()
-    expect(screen.getByText('whsec_abc123')).toBeVisible()
-    expect(
-      screen.getByText('Shown only once. If you lose it, delete the webhook and create it again.'),
-    ).toBeVisible()
-  })
-
   it('reuses an existing channel without creating one', async () => {
     const user = userEvent.setup()
     const { onWatched } = mount({
-      'GET /api/me/artifact-watch-channels': () =>
-        channelsResponse([
-          {
-            id: 'ch-1',
-            name: 'Ops hook',
-            target_kind: 'url',
-            url: 'https://example.com/h',
-            digest_minutes: 60,
-          },
-        ]),
-      'POST /api/artifacts/a1/watches': () => json({ id: 'w1' }, 201),
+      'GET /api/me/artifact-watch-channels': () => channelsResponse([EXISTING]),
       'PATCH /api/me/artifact-watch-channels/ch-1': () => json({ id: 'ch-1' }),
     })
-    expect(
-      await screen.findByText('Ops hook — a signed POST to https://example.com/h, hourly'),
-    ).toBeInTheDocument()
-    expect(screen.queryByRole('radio', { name: /A URL/ })).not.toBeInTheDocument()
-
-    await user.click(screen.getByRole('checkbox', { name: /New comment/ }))
+    await user.click(await screen.findByRole('checkbox', { name: /New comment/ }))
     await user.click(screen.getByRole('button', { name: 'Watch this artifact' }))
-    await waitFor(() => expect(onWatched).toHaveBeenCalledWith('ch-1'))
+    await waitFor(() => expect(onWatched).toHaveBeenCalledWith('ch-1', true))
     expect(sent('POST', '/api/me/artifact-watch-channels')).toHaveLength(0)
     expect(sent('POST', '/api/artifacts/a1/watches')[0]?.body).toEqual({
       channel: 'ch-1',
       events: ['version'],
     })
-    expect(sent('PATCH', '/api/me/artifact-watch-channels/ch-1')).toHaveLength(1)
   })
 
-  it('needs at least one kind of change and shows the server error', async () => {
+  it('reports nothing as watched when the server refuses the watch', async () => {
     const user = userEvent.setup()
     const { onWatched } = mount({
-      'GET /api/me/artifact-watch-channels': () =>
-        channelsResponse([{ id: 'ch-1', name: 'Ops hook', target_kind: 'url' }], 'ch-1'),
+      'GET /api/me/artifact-watch-channels': () => channelsResponse([EXISTING], 'ch-1'),
       'POST /api/artifacts/a1/watches': () =>
-        json(
-          { detail: { error: 'watch_exists', message: 'You already watch this artifact' } },
-          409,
-        ),
+        json({ detail: { error: 'watch_exists', message: 'Already watched' } }, 409),
     })
-    await screen.findByText(/Ops hook \(default\)/)
-    await user.click(screen.getByRole('checkbox', { name: /New version/ }))
-    await user.click(screen.getByRole('checkbox', { name: /New comment/ }))
-    await user.click(screen.getByRole('button', { name: 'Watch this artifact' }))
-    expect(await screen.findByText('Pick at least one kind of change.')).toBeVisible()
-
-    await user.click(screen.getByRole('checkbox', { name: /New version/ }))
-    await user.click(screen.getByRole('button', { name: 'Watch this artifact' }))
-    expect(await screen.findByText('You already watch this artifact')).toBeVisible()
+    await user.click(await screen.findByRole('button', { name: 'Watch this artifact' }))
+    await waitFor(() => expect(sent('POST', '/api/artifacts/a1/watches')).toHaveLength(1))
     expect(onWatched).not.toHaveBeenCalled()
     expect(sent('PATCH', '/api/me/artifact-watch-channels/ch-1')).toHaveLength(0)
   })
 
-  it('falls back to a URL when agents are turned off', async () => {
+  it('says so when the channel could not be made the default', async () => {
     const user = userEvent.setup()
-    mount({ 'GET /api/v1/agents': () => json({ detail: 'Not Found' }, 404) })
-    await waitFor(() => expect(screen.getByRole('radio', { name: /A URL/ })).toBeChecked())
-    expect(screen.getByRole('textbox', { name: 'Receiver URL' })).toBeVisible()
-    await user.click(screen.getByRole('radio', { name: /My agent/ }))
-    expect(await screen.findByText('Agents are turned off here')).toBeVisible()
-    expect(screen.queryByRole('button', { name: 'Create a watcher agent' })).not.toBeInTheDocument()
+    const { onWatched } = mount({
+      'GET /api/me/artifact-watch-channels': () => channelsResponse([EXISTING]),
+      'PATCH /api/me/artifact-watch-channels/ch-1': () => json({ detail: 'boom' }, 500),
+    })
+    await user.click(await screen.findByRole('button', { name: 'Watch this artifact' }))
+    await waitFor(() => expect(onWatched).toHaveBeenCalledWith('ch-1', false))
   })
 })

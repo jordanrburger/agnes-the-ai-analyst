@@ -173,7 +173,7 @@ export interface ArtifactsFiltersPageProps {
   currentUserId: string | null
   isAdmin: boolean
   instanceSettings?: ArtifactSettings
-  openNewArtifact?: boolean
+  newArtifactRequest?: number
   onSearch: (next: FiltersSearch, options?: { replace?: boolean }) => void
 }
 
@@ -189,7 +189,7 @@ export function ArtifactsFiltersPage({
   currentUserId: me,
   isAdmin,
   instanceSettings,
-  openNewArtifact = false,
+  newArtifactRequest = 0,
   onSearch,
 }: ArtifactsFiltersPageProps) {
   const api = useMemo(() => artifactsFiltersApi(client), [client])
@@ -450,7 +450,10 @@ export function ArtifactsFiltersPage({
     setNewDesignSystemError(null)
     setNewDesignSystemOpen(true)
   }
-  const [newArtifactOpen, setNewArtifactOpen] = useState(openNewArtifact)
+  const [newArtifactOpen, setNewArtifactOpen] = useState(false)
+  useEffect(() => {
+    if (newArtifactRequest > 0) setNewArtifactOpen(true)
+  }, [newArtifactRequest])
   const newArtifactOpener = useRef<HTMLElement | null>(null)
   const openNewArtifactDialog = () => {
     newArtifactOpener.current =
@@ -1582,13 +1585,15 @@ export function ArtifactsFiltersPage({
             onOpenChange={setWatchDialogOpen}
             client={client}
             artifact={watchTarget}
-            onWatched={() => {
+            onWatched={(_channelId, madeDefault) => {
               setNeedsChannel(false)
               toast.success('Watching', {
                 id: `watch-${watchTarget.id}`,
                 description: (
                   <span>
-                    Later watches go to the same place.{' '}
+                    {madeDefault
+                      ? 'Later watches go to the same place.'
+                      : 'It could not be made your default, so the next watch asks again.'}{' '}
                     <a
                       href={WATCHES_PATH}
                       style={{ color: 'inherit', textDecoration: 'underline' }}

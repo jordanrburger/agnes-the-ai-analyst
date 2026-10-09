@@ -44,8 +44,7 @@ export interface WatchChannelDialogProps {
   onOpenChange: (open: boolean) => void
   client: ApiClient
   artifact: { id: string; title: string }
-  /** Called once the watch exists and its channel is the default; the dialog has closed itself. */
-  onWatched: (channelId: string) => void
+  onWatched: (channelId: string, madeDefault: boolean) => void
 }
 
 const SECTION_TITLE = 'tw:m-0 tw:text-sm tw:font-medium'
@@ -99,9 +98,9 @@ export function WatchChannelDialog({
               refreshChannels={() => channels.refetch()}
               onCancel={() => onOpenChange(false)}
               onSecret={setSecret}
-              onDone={(channelId) => {
+              onDone={(channelId, madeDefault) => {
                 onOpenChange(false)
-                onWatched(channelId)
+                onWatched(channelId, madeDefault)
               }}
             />
           )}
@@ -127,7 +126,7 @@ interface WatchFormProps {
   refreshChannels: () => Promise<unknown>
   onCancel: () => void
   onSecret: (secret: string) => void
-  onDone: (channelId: string) => void
+  onDone: (channelId: string, madeDefault: boolean) => void
 }
 
 function WatchForm({
@@ -258,8 +257,11 @@ function WatchForm({
     try {
       const channelId = picked && !isNew ? picked : await createChannel()
       await api.watch(artifactId, channelId, chosen)
-      await api.makeDefault(channelId)
-      onDone(channelId)
+      const madeDefault = await api.makeDefault(channelId).then(
+        () => true,
+        () => false,
+      )
+      onDone(channelId, madeDefault)
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
     } finally {
@@ -606,7 +608,6 @@ const LANGUAGES = [
 type Language = (typeof LANGUAGES)[number]['value']
 
 export interface WebhookGuideDialogProps {
-  /** The signing secret to show once; `null` keeps the dialog closed. */
   secret: string | null
   title: string
   onOpenChange: (open: boolean) => void

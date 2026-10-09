@@ -132,8 +132,8 @@ Markdown, with who can open the link, a document type, a writing style and a
 design system. Publishing opens the new artifact. On the Design systems tab,
 **New design system** creates a design system instead.
 
-The ⓘ beside the page title opens **What can artifacts do?**: six situations,
-each with a prompt to copy and hand your assistant. When All I can see or My
+**What can artifacts do?** (the ⓘ button) shows six situations, each with a
+prompt to copy and hand your assistant. When All I can see or My
 work is empty, the same situations show in full, with **New artifact**.
 **My watches** on every view opens your [watches page](/me/artifact-watches), where
 you choose where notifications go.

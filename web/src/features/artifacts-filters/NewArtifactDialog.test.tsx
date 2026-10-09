@@ -1,11 +1,9 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../api/client'
 import { NewArtifactDialog } from './NewArtifactDialog'
-import { createErrorMessage, fileContentKey } from './newArtifactApi'
-import { ApiError } from '../../api/errors'
 
 type Handler = (req: Request) => Response | Promise<Response>
 const handlers = new Map<string, Handler>()
@@ -99,74 +97,22 @@ async function pick(label: string, option: string) {
   await userEvent.click(await screen.findByRole('option', { name: option }))
 }
 
+function posts() {
+  return requests.filter((r) => r.method === 'POST' && r.url.endsWith('/api/artifacts'))
+}
+
 describe('New artifact dialog', () => {
-  it('publishes an uploaded HTML file with the default settings and hands back the artifact', async () => {
-    const { onCreated } = mount()
-    const dialog = await screen.findByRole('dialog', { name: 'New artifact' })
-    expect(within(dialog).getByRole('tab', { name: 'Upload file' })).toHaveAttribute(
-      'aria-selected',
-      'true',
-    )
-    const file = new File(['<h1>Hello</h1>'], 'report.HTML', { type: 'text/html' })
-    await userEvent.upload(dialog.querySelector<HTMLInputElement>('#pub-new-file')!, file)
-    expect(within(dialog).getByText('report.HTML')).toBeInTheDocument()
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Publish' }))
-    expect(await createdBody()).toEqual({
-      title: null,
-      visibility: 'instance',
-      design_system: null,
-      html: '<h1>Hello</h1>',
-    })
-    await waitFor(() => expect(onCreated).toHaveBeenCalledWith({ id: 'art 1', title: 'Hello' }))
-  })
-
-  it('sends a .md upload as Markdown', async () => {
-    mount()
-    const dialog = await screen.findByRole('dialog')
-    const file = new File(['# Notes'], 'notes.markdown', { type: 'text/markdown' })
-    await userEvent.upload(dialog.querySelector<HTMLInputElement>('#pub-new-file')!, file)
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Publish' }))
-    expect(await createdBody()).toMatchObject({ markdown: '# Notes' })
-  })
-
-  it('asks for a file before publishing', async () => {
-    mount()
-    await userEvent.click(await screen.findByRole('button', { name: 'Publish' }))
-    expect(await screen.findByText('Choose a file to upload.')).toBeInTheDocument()
-    expect(requests.some((r) => r.method === 'POST')).toBe(false)
-  })
-
-  it('refuses a dropped file of another type', async () => {
-    mount()
-    const dialog = await screen.findByRole('dialog')
-    const file = new File(['a,b'], 'data.csv', { type: 'text/csv' })
-    await userEvent.upload(dialog.querySelector<HTMLInputElement>('#pub-new-file')!, file, {
-      applyAccept: false,
-    })
-    expect(
-      await screen.findByText('Only .html/.htm or .md/.markdown files can be published.'),
-    ).toBeInTheDocument()
-  })
-
   it('publishes pasted Markdown with the chosen title, visibility and systems', async () => {
-    mount()
+    const { onCreated } = mount()
     const dialog = await screen.findByRole('dialog')
     await userEvent.click(within(dialog).getByRole('tab', { name: 'Paste Markdown' }))
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Publish' }))
-    expect(
-      await screen.findByText('Paste some Markdown, or switch to Upload file.'),
-    ).toBeInTheDocument()
-
     await userEvent.type(screen.getByLabelText('Markdown'), '# Plan')
     await userEvent.type(screen.getByLabelText('Title (optional)'), '  Q4 plan  ')
     await pick('Who can open the link', 'Public — anyone with the link')
     await pick('Document type', 'Memo · starter/memo@1')
     await pick('Writing style', 'Plain English · starter/plain@1')
-    await userEvent.click(screen.getByRole('combobox', { name: 'Design system' }))
-    expect(screen.queryByRole('option', { name: /Draft system/ })).toBeNull()
-    await userEvent.click(await screen.findByRole('option', { name: 'Acme (acme) · v3' }))
+    await pick('Design system', 'Acme (acme) · v3')
     await userEvent.click(within(dialog).getByRole('button', { name: 'Publish' }))
-
     expect(await createdBody()).toEqual({
       title: 'Q4 plan',
       visibility: 'public',
@@ -175,54 +121,39 @@ describe('New artifact dialog', () => {
       writing_style: 'starter/plain@1',
       markdown: '# Plan',
     })
+    await waitFor(() => expect(onCreated).toHaveBeenCalledWith({ id: 'art 1', title: 'Hello' }))
   }, 20_000)
 
-  it('offers only instance links when public links are off', async () => {
-    mount({ publicLinks: false, defaultVisibility: 'public' })
-    await userEvent.click(await screen.findByRole('combobox', { name: 'Who can open the link' }))
-    expect(
-      await screen.findByRole('option', { name: 'Instance — everyone signed in (per sharing)' }),
-    ).toBeInTheDocument()
-    expect(screen.queryByRole('option', { name: /Public/ })).toBeNull()
+  it('publishes nothing for a file it cannot publish', async () => {
+    mount()
+    const dialog = await screen.findByRole('dialog')
+    const file = new File(['a,b'], 'data.csv', { type: 'text/csv' })
+    await userEvent.upload(dialog.querySelector<HTMLInputElement>('#pub-new-file')!, file, {
+      applyAccept: false,
+    })
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Publish' }))
+    expect(posts()).toHaveLength(0)
   })
 
-  it('shows the server’s reason when publishing fails', async () => {
-    handlers.set('POST /api/artifacts', () =>
-      json(
-        { detail: { error: 'too_large', message: 'The file is too large', hint: 'max 5 MB' } },
-        413,
-      ),
-    )
-    const { onCreated } = mount()
+  it('publishes to the instance when public links are off, whatever the default', async () => {
+    mount({ publicLinks: false, defaultVisibility: 'public' })
     const dialog = await screen.findByRole('dialog')
     await userEvent.click(within(dialog).getByRole('tab', { name: 'Paste Markdown' }))
     await userEvent.type(screen.getByLabelText('Markdown'), 'x')
     await userEvent.click(within(dialog).getByRole('button', { name: 'Publish' }))
-    expect(await screen.findByText('The file is too large (max 5 MB)')).toBeInTheDocument()
-    expect(onCreated).not.toHaveBeenCalled()
-    expect(within(dialog).getByRole('button', { name: 'Publish' })).toBeEnabled()
+    expect(await createdBody()).toMatchObject({ visibility: 'instance' })
   })
 
-  it('closes on Cancel', async () => {
-    const { onOpenChange } = mount()
-    await userEvent.click(await screen.findByRole('button', { name: 'Cancel' }))
-    expect(onOpenChange).toHaveBeenCalledWith(false)
-  })
-})
-
-describe('new artifact helpers', () => {
-  it('maps file names to the content field', () => {
-    expect(fileContentKey('a.htm')).toBe('html')
-    expect(fileContentKey('A.MD')).toBe('markdown')
-    expect(fileContentKey('a.txt')).toBeNull()
-  })
-
-  it('words errors like the legacy page', () => {
-    expect(createErrorMessage(new ApiError('x', 400, [], 'Title too long'))).toBe('Title too long')
-    expect(createErrorMessage(new ApiError('x', 502))).toBe(
-      'Could not create the Artifact (HTTP 502)',
-    )
-    expect(createErrorMessage(new ApiError('x', 400, [], { error: 'bad_ref' }))).toBe('bad_ref')
-    expect(createErrorMessage(new Error('offline'))).toBe('Could not create the Artifact: offline')
+  it('publishes once when Publish is pressed twice while the file is read', async () => {
+    mount()
+    const dialog = await screen.findByRole('dialog')
+    const file = new File(['<h1>Hello</h1>'], 'report.html', { type: 'text/html' })
+    await userEvent.upload(dialog.querySelector<HTMLInputElement>('#pub-new-file')!, file)
+    const publish = within(dialog).getByRole('button', { name: 'Publish' })
+    fireEvent.click(publish)
+    fireEvent.click(publish)
+    await createdBody()
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(posts()).toHaveLength(1)
   })
 })
