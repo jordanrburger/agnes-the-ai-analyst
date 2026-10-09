@@ -4,6 +4,7 @@ import ast
 import functools
 import json
 import re
+import textwrap
 from collections import defaultdict
 from pathlib import Path
 
@@ -319,7 +320,7 @@ class _Module:
         return found
 
     def _text(self, first: int, last: int) -> str:
-        return "\n".join(line.strip() for line in self.lines[first - 1 : last])
+        return textwrap.dedent("\n".join(line.rstrip() for line in self.lines[first - 1 : last]))
 
     def shape(self, cls: ast.ClassDef | None, fn: FunctionNode) -> str:
         start = min([fn.lineno, *(d.lineno for d in fn.decorator_list)])
