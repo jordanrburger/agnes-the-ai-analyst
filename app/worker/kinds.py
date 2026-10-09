@@ -2050,6 +2050,12 @@ def _run_session_facets(payload: dict) -> dict:
     return run_session_facets(payload)
 
 
+def _run_chat_upload_pdf_convert(payload: dict) -> dict:
+    from app.worker.kinds_chat_pdf_convert import run_chat_upload_pdf_convert
+
+    return run_chat_upload_pdf_convert(payload)
+
+
 def _run_corporate_memory_improve(payload: dict) -> dict:
     from app.worker.kinds_corporate_memory import run_corporate_memory_improve
 
@@ -2812,6 +2818,15 @@ def register_all_kinds() -> None:
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=300,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="chat-upload-pdf-convert",
+            handler=_run_chat_upload_pdf_convert,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=60,
         )
     )
     register_kind(
