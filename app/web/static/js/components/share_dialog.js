@@ -178,9 +178,69 @@
       .then(function (gs) { groupsCache = gs || []; return groupsCache; });
   }
 
+  /* The React island (web/src/islands/share-dialog) is THE dialog wherever
+     its bundle loaded; this file then only hands it the request and runs the
+     page's own callbacks when it answers. Without the island — a missing
+     build — the dialog below is the fallback (ADR-FE-7 rule 4). */
+  var islandOpen = null;
+  // The island mounts into this element; every page that loads this file
+  // gets one, so a page only adds the island's script tags. It runs before
+  // the island's module script (both deferred, this one first).
+  (function ensureIslandMount() {
+    if (document.querySelector('[data-agnes-island="share-dialog"]')) return;
+    var el = document.createElement('div');
+    el.setAttribute('data-agnes-island', 'share-dialog');
+    el.setAttribute('data-agnes-spa-portal', '');
+    el.className = 'tailwindcss-preflight';
+    (document.body || document.documentElement).appendChild(el);
+  })();
+  function island() {
+    var el = document.querySelector('[data-agnes-island="share-dialog"]');
+    return el && el.dataset.ready === '1' ? el : null;
+  }
+  function openInIsland(opts) {
+    islandOpen = opts;
+    document.dispatchEvent(new CustomEvent('agnes:share-dialog-open', {
+      detail: {
+        resourceType: opts.resourceType,
+        resourceId: opts.resourceId,
+        title: opts.title || '',
+        note: opts.note || '',
+        approvalRequired: !!opts.approvalRequired,
+        draft: !!opts.draft,
+        isAdmin: !!opts.isAdmin,
+      },
+    }));
+  }
+  function isIslandRequest(e) {
+    var d = e.detail || {};
+    return !!islandOpen && d.resourceType === islandOpen.resourceType && d.resourceId === islandOpen.resourceId;
+  }
+  document.addEventListener('agnes:share-dialog-saved', function (e) {
+    if (!isIslandRequest(e)) return;
+    var opts = islandOpen;
+    var state = (e.detail && e.detail.state) || {};
+    if (typeof opts.onSaved === 'function') opts.onSaved(state, opts.trigger);
+    else refreshBadge(opts.trigger, state.visibility);
+  });
+  document.addEventListener('agnes:share-dialog-declines-seen', function (e) {
+    if (!isIslandRequest(e)) return;
+    if (typeof islandOpen.onDeclinesSeen === 'function') islandOpen.onDeclinesSeen();
+  });
+  document.addEventListener('agnes:share-dialog-closed', function (e) {
+    if (!isIslandRequest(e)) return;
+    var back = islandOpen.trigger;
+    islandOpen = null;
+    // After the island's modal has unmounted and done its own focus restore.
+    setTimeout(function () {
+      if (back && back.isConnected && typeof back.focus === 'function') back.focus();
+    }, 60);
+  });
+
   function open(opts) {
     opts = opts || {};
     if (!opts.resourceType || !opts.resourceId) return;
+    if (island()) { openInIsland(opts); return; }
     build();
     current = opts;
     model = null;
