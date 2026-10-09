@@ -166,7 +166,8 @@ html[data-embedded] .pd-form-row > * { max-width: 100%; }
     if (ev.key === "Escape" && !escapeOwned && !ev.defaultPrevented) tellParent({ type: "agnes:embedded-escape" });
   });
   window.addEventListener("load", function () {
-    var id = window.location.hash ? decodeURIComponent(window.location.hash.slice(1)) : "";
+    var id = "";
+    try { id = window.location.hash ? decodeURIComponent(window.location.hash.slice(1)) : ""; } catch (e) { return; }
     var target = id ? document.getElementById(id) : null;
     if (!target) return;
     var block = (target.closest && target.closest("section, .det-card")) || target;

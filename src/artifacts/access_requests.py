@@ -228,15 +228,21 @@ def reconcile_open_notices(*, artifact_id: str | None = None, requester_user_id:
     try:
         artifacts = _artifacts()
         users = users_repo()
-        for row in _repo().with_open_notice(artifact_id=artifact_id, requester_user_id=requester_user_id):
-            if row["status"] != "pending":
-                resolve_owner_notice(row["id"])
-                closed += 1
-                continue
-            reason = _stranded_reason(artifacts.get(row["artifact_id"]), users.get_by_id(row["requester_user_id"]))
-            if reason is not None:
-                resolve_notifications(_notice_key(row["id"]), reason)
-                closed += 1
+        after = None
+        while True:
+            rows = _repo().with_open_notice(artifact_id=artifact_id, requester_user_id=requester_user_id, after=after)
+            for row in rows:
+                if row["status"] != "pending":
+                    resolve_owner_notice(row["id"])
+                    closed += 1
+                    continue
+                reason = _stranded_reason(artifacts.get(row["artifact_id"]), users.get_by_id(row["requester_user_id"]))
+                if reason is not None:
+                    resolve_notifications(_notice_key(row["id"]), reason)
+                    closed += 1
+            if len(rows) < 500:
+                break
+            after = (rows[-1]["created_at"], rows[-1]["id"])
     except RequiresPostgresBackend:
         return 0
     except Exception:
