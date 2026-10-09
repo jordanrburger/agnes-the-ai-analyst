@@ -568,7 +568,7 @@ def test_vision_pending_ingest_clears_previously_indexed_chunks(e2e_env, tmp_pat
     assert corpus_chunks_repo().list_for_file(file_id) == []
 
 
-def test_status_is_still_recorded_when_clearing_chunks_fails(e2e_env, tmp_path, monkeypatch):
+def test_failed_chunk_cleanup_is_not_reported_as_a_clean_rejection(e2e_env, tmp_path, monkeypatch):
     import src.ingest.runner as runner_mod
     from src.repositories import corpus_chunks_repo, corpus_files_repo
 
@@ -576,14 +576,72 @@ def test_status_is_still_recorded_when_clearing_chunks_fails(e2e_env, tmp_path, 
     doc = tmp_path / "prices.docx"
     doc.write_bytes(b"PK\x03\x04\x00\x00 not really a docx")
     file_id = _add_file(corpus_id, "prices.docx", "docx", str(doc))
+    _seed_chunks(corpus_id, file_id)
+
+    attempts = []
 
     def _boom(self, file_id):
+        attempts.append(file_id)
         raise RuntimeError("db down")
 
     monkeypatch.setattr(type(corpus_chunks_repo()), "delete_for_file", _boom)
 
+    assert runner_mod.ingest_file(file_id) == "needs_review"
+    assert len(attempts) == 2
+    assert len(corpus_chunks_repo().list_for_file(file_id)) == 1
+    row = corpus_files_repo().get(file_id)
+    assert row["processing_status"] == "needs_review"
+    assert "chunk_cleanup_failed" in row["processing_detail"]["reason"]
+
+
+def test_chunk_cleanup_is_retried_once(e2e_env, tmp_path, monkeypatch):
+    import src.ingest.runner as runner_mod
+    from src.repositories import corpus_chunks_repo, corpus_files_repo
+
+    corpus_id = _new_corpus("ing-stale-retry")
+    doc = tmp_path / "prices.docx"
+    doc.write_bytes(b"PK\x03\x04\x00\x00 not really a docx")
+    file_id = _add_file(corpus_id, "prices.docx", "docx", str(doc))
+    _seed_chunks(corpus_id, file_id)
+
+    repo_cls = type(corpus_chunks_repo())
+    real_delete = repo_cls.delete_for_file
+    calls = {"n": 0}
+
+    def _flaky(self, fid):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise RuntimeError("transient")
+        return real_delete(self, fid)
+
+    monkeypatch.setattr(repo_cls, "delete_for_file", _flaky)
+
     assert runner_mod.ingest_file(file_id) == "rejected"
+    assert calls["n"] == 2
     assert corpus_files_repo().get(file_id)["processing_status"] == "rejected"
+    assert corpus_chunks_repo().list_for_file(file_id) == []
+
+
+def test_older_failing_run_does_not_touch_a_newer_indexed_run(e2e_env, tmp_path, monkeypatch):
+    import src.ingest.runner as runner_mod
+    from src.ingest.text_extract import UnsupportedDocument
+    from src.repositories import corpus_chunks_repo, corpus_files_repo
+
+    corpus_id = _new_corpus("ing-stale-race")
+    doc = tmp_path / "prices.docx"
+    doc.write_bytes(b"PK\x03\x04\x00\x00 not really a docx")
+    file_id = _add_file(corpus_id, "prices.docx", "docx", str(doc))
+
+    def _newer_run_finishes_first(path, file_type):
+        _seed_chunks(corpus_id, file_id)
+        corpus_files_repo().set_status(file_id, status="indexed", detail={"tier": 1, "kind": "document"})
+        raise UnsupportedDocument("older run fails late")
+
+    monkeypatch.setattr(runner_mod, "extract_text", _newer_run_finishes_first)
+
+    assert runner_mod.ingest_file(file_id) == "indexed"
+    assert corpus_files_repo().get(file_id)["processing_status"] == "indexed"
+    assert len(corpus_chunks_repo().list_for_file(file_id)) == 1
 
 
 @pytest.mark.parametrize("error_name", ["CollectionIngestBusy", "CollectionLockLost"])

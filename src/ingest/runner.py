@@ -125,12 +125,34 @@ def _chunk_embed_store(corpus_id: str, file_id: str, source) -> tuple[int, bool]
     return n, embedded
 
 
-def _set_unsearchable_status(cf_repo, file_id: str, *, status: str, detail: dict) -> None:
-    try:
-        corpus_chunks_repo().delete_for_file(file_id)
-    except Exception:
-        logger.exception("could not clear chunks for file_id=%s before status=%s", file_id, status)
+def _clear_chunks_with_retry(file_id: str) -> bool:
+    for attempt in (1, 2):
+        try:
+            corpus_chunks_repo().delete_for_file(file_id)
+            return True
+        except Exception:
+            logger.exception("could not clear chunks for file_id=%s (attempt %d)", file_id, attempt)
+    return False
+
+
+def _set_unsearchable_status(cf_repo, started_row: dict, *, status: str, detail: dict) -> str:
+    file_id = started_row["id"]
+    current = cf_repo.get(file_id) or {}
+    superseded = current.get("sha256") != started_row.get("sha256") or current.get("processing_status") != "processing"
+    if superseded:
+        return current.get("processing_status") or "missing"
+    if not _clear_chunks_with_retry(file_id):
+        cf_repo.set_status(
+            file_id,
+            status="needs_review",
+            detail={
+                "tier": 1,
+                "reason": "chunk_cleanup_failed: earlier text may still be searchable; reingest the file",
+            },
+        )
+        return "needs_review"
     cf_repo.set_status(file_id, status=status, detail=detail)
+    return status
 
 
 def ingest_file(file_id: str, *, preloaded_text: str | None = None, image_count: int = 0) -> str:
@@ -173,11 +195,10 @@ def ingest_file(file_id: str, *, preloaded_text: str | None = None, image_count:
     storage_path = row.get("storage_path")
     file_type = row.get("file_type")
 
-    if not storage_path:
-        _set_unsearchable_status(cf_repo, file_id, status="rejected", detail={"reason": "no_storage_path"})
-        return "rejected"
-
     cf_repo.set_status(file_id, status="processing")
+    if not storage_path:
+        return _set_unsearchable_status(cf_repo, row, status="rejected", detail={"reason": "no_storage_path"})
+
     ext = _ext_of(filename, file_type)
 
     try:
@@ -207,9 +228,9 @@ def ingest_file(file_id: str, *, preloaded_text: str | None = None, image_count:
                 missing_views = ensure_master_views(corpus_id, table_ids)
                 lock.ensure_held()
             if missing_views:
-                _set_unsearchable_status(
+                return _set_unsearchable_status(
                     cf_repo,
-                    file_id,
+                    row,
                     status="needs_review",
                     detail={
                         "tier": 1,
@@ -219,7 +240,6 @@ def ingest_file(file_id: str, *, preloaded_text: str | None = None, image_count:
                         "reason": "table_view_unavailable: the table was written but its query view did not appear; reingest the file",
                     },
                 )
-                return "needs_review"
             detail = {
                 "tier": 1,
                 "kind": "tabular",
@@ -239,19 +259,17 @@ def ingest_file(file_id: str, *, preloaded_text: str | None = None, image_count:
             vision_result = transcribe_image(storage_path, ext=ext)
             text = vision_result.text
             if not text:
-                _set_unsearchable_status(
-                    cf_repo, file_id, status="pending", detail=_image_pending_detail(vision_result)
+                return _set_unsearchable_status(
+                    cf_repo, row, status="pending", detail=_image_pending_detail(vision_result)
                 )
-                return "pending"
             n, embedded = _chunk_embed_store(corpus_id, file_id, text)
             if n == 0:
-                _set_unsearchable_status(
+                return _set_unsearchable_status(
                     cf_repo,
-                    file_id,
+                    row,
                     status="needs_review",
                     detail={"tier": 2, "kind": "image", "reason": "extraction produced no text chunks"},
                 )
-                return "needs_review"
             cf_repo.set_status(
                 file_id,
                 status="indexed",
@@ -278,13 +296,12 @@ def ingest_file(file_id: str, *, preloaded_text: str | None = None, image_count:
         notes = result.notes if isinstance(result, ExtractResult) else []
         n, embedded = _chunk_embed_store(corpus_id, file_id, result)
         if n == 0:
-            _set_unsearchable_status(
+            return _set_unsearchable_status(
                 cf_repo,
-                file_id,
+                row,
                 status="needs_review",
                 detail={"tier": 1, "kind": "document", "reason": "extraction produced no text chunks"},
             )
-            return "needs_review"
         detail = {"tier": 1, "kind": "document", "chunk_count": n, "embedded": embedded, "image_count": image_count}
         if notes:
             detail["note"] = " ".join(notes)
@@ -292,16 +309,14 @@ def ingest_file(file_id: str, *, preloaded_text: str | None = None, image_count:
         return "indexed"
 
     except (UnsupportedTabular, UnsupportedDocument) as exc:
-        _set_unsearchable_status(cf_repo, file_id, status="rejected", detail={"reason": str(exc)})
-        return "rejected"
+        return _set_unsearchable_status(cf_repo, row, status="rejected", detail={"reason": str(exc)})
     except EmptyExtraction as exc:
-        _set_unsearchable_status(
+        return _set_unsearchable_status(
             cf_repo,
-            file_id,
+            row,
             status="needs_review",
             detail={"tier": 1, "kind": "tabular", "reason": str(exc)},
         )
-        return "needs_review"
     except CollectionIngestBusy as exc:
         cf_repo.set_status(
             file_id,
