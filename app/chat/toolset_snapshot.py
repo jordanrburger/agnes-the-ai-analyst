@@ -12,7 +12,7 @@ from src.agent_tool_preflight import failed_snapshot, run_start_toolset
 logger = logging.getLogger(__name__)
 
 TOOLSET_KV_PREFIX = "chat:toolset:"
-TOOLSET_KV_TTL_SEC = 24 * 3600
+TOOLSET_KV_TTL_SEC = 30 * 24 * 3600
 
 
 def toolset_surface(surface: Any) -> str:

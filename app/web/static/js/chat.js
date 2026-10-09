@@ -1257,6 +1257,8 @@ function setStatus(text, kind = "info") {
   if (text) el.classList.add(`is-${kind}`);
 }
 
+const _toolsNoteByChat = new Map();
+
 const TOOLS_NOTE_LABEL = "Passthrough tools, checked at run start";
 
 function _toolsNoteLines(snapshot) {
@@ -1296,7 +1298,12 @@ function _renderToolsNote(snapshot) {
   const body = $("chat-tools-note-body");
   if (!host || !body) return;
   const dismiss = $("chat-tools-note-dismiss");
-  if (dismiss) dismiss.onclick = _hideToolsNote;
+  if (dismiss) {
+    dismiss.onclick = () => {
+      _toolsNoteByChat.delete(currentChatId);
+      _hideToolsNote();
+    };
+  }
   const lines = _toolsNoteLines(snapshot);
   body.textContent = "";
   if (!lines.length) {
@@ -6488,8 +6495,7 @@ async function newChat(agentSlug, artifactId, { ask = false, attachUploadIds = [
   });
   // A pending `chat_new` is this create's; the open below claims it.
   _journeyTag("chat_new", "opening");
-  openSession(created.id, created.ws_url);
-  _renderToolsNote(created);
+  openSession(created.id, created.ws_url, { toolsSnapshot: created });
   // `openSession` claimed `chat_new` for this generation before its first await.
   const openGen = _openGeneration;
   // …and show the landing NOW. The session has nothing in it by construction,
@@ -7018,11 +7024,12 @@ function _renderResumeFailure(detail) {
  * FAILS says so in the transcript instead of silently leaving the caller on
  * the pre-conversation hero with a dead id in hand.
  */
-async function openSession(chatId, wsUrlOverride, { restoring = false, reconnecting = false, turnInFlight: turnInFlightHint = null } = {}) {
+async function openSession(chatId, wsUrlOverride, { restoring = false, reconnecting = false, turnInFlight: turnInFlightHint = null, toolsSnapshot = null } = {}) {
   // Claim this open. Every await below is followed by a check that we are
   // still the newest one; a superseded call returns without touching the
   // transcript, `currentChatId` or `ws`.
-  if (chatId !== currentChatId) _hideToolsNote();
+  if (toolsSnapshot) _toolsNoteByChat.set(chatId, toolsSnapshot);
+  if (chatId !== currentChatId) _renderToolsNote(_toolsNoteByChat.get(chatId) || null);
   _userNotesOnConversationChange(chatId, currentChatId);
   const openGen = ++_openGeneration;
   _journeyClaimOpen(openGen);

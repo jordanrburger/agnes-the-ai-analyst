@@ -146,7 +146,8 @@ def test_a_resolver_failure_withholds_nothing_rather_than_failing_the_read(seede
     assert tools_unavailable_to_caller(seed["agent"], seed["caller_id"]) == []
 
 
-def test_the_agent_detail_names_the_withheld_tools_for_the_grantee_only(seeded_app):
+def test_the_agent_detail_names_the_withheld_tools_for_the_grantee_only(seeded_app, monkeypatch):
+    monkeypatch.setattr("src.agent_tool_preflight.current_engine", lambda: "docker")
     seed = _seed()
     client = seeded_app["client"]
     as_grantee = client.get(
@@ -464,5 +465,6 @@ def test_the_list_never_resolves_a_snapshot_per_row(seeded_app, monkeypatch):
     listed = client.get("/api/v1/agents", headers=headers)
     row = next(r for r in listed.json()["data"] if r["id"] == seed["agent"]["id"])
     assert calls == [] and "tools_check" not in row
+    assert [t["source_id"] for t in row["tools_unavailable"]] == [seed["source_id"]]
     detail = client.get(f"/api/v1/agents/{seed['agent']['id']}", headers=headers)
     assert detail.json()["tools_check"] == "ok" and len(calls) == 1

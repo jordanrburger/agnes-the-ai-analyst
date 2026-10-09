@@ -3726,12 +3726,10 @@ class ChatManager:
                     context=self._session_profile_contexts.get(session.id),
                 )
             dynamic_prof = None
-            toolset = None
-            if agent_row and companion is None:
+            if agent_row and prof is None:
                 from app.chat.toolset_snapshot import snapshot_for_session
 
                 toolset = snapshot_for_session(session, agent_row)
-            if agent_row and prof is None:
                 # An explicitly requested profile wins. Web sessions open on
                 # the caller's DEFAULT agent, and a default agent its owner
                 # gave instructions to would otherwise hijack every Studio

@@ -39,7 +39,7 @@ from app.chat.agent_display import initials as agent_initials
 from app.resource_types import ResourceType
 from app.services.agent_attention_notify import resolve_schedule_attention
 from app.services.journey import mark_journey
-from src.agent_tool_preflight import run_start_toolset
+from src.agent_tool_preflight import run_start_toolset, tools_unavailable_to_caller
 from src.memory_note_flags import note_flags
 from src.object_store import object_store
 from src.repositories import (
@@ -498,6 +498,8 @@ def _serialize(
         out["mine"] = mine
         if with_toolset:
             out.update(run_start_toolset(row, uid) or {})
+        else:
+            out["tools_unavailable"] = [] if mine else tools_unavailable_to_caller(row, uid)
         # A row the caller does NOT own says whose it is, so the /agents page
         # can label a shared card ("Owned by …") instead of rendering it
         # indistinguishable from the caller's own — with a Delete button that
