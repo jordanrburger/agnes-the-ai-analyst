@@ -17,6 +17,7 @@ CONFIG = Path(__file__).with_name("smoke-route-sweep.json")
 SPA_ROUTES = REPO / "web" / "spa-routes.json"
 TYPED_NOT_IMPLEMENTED = "requires_postgres_backend"
 DUCKDB_BACKEND = "duckdb"
+PROVIDER_NOT_OFFERED_STATUS = 404
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -82,7 +83,7 @@ def collect_routes(spec: dict, spa_routes: dict, excluded: set[str]) -> dict[str
     return {path: html for path, html in sorted(routes.items()) if path not in excluded}
 
 
-def ensure_analyst(host: str, admin_token: str, email: str, timeout: float) -> str:
+def ensure_analyst(host: str, admin_token: str, email: str, timeout: float) -> str | None:
     created = _call(
         host, "POST", "/api/users", admin_token, timeout, "application/json", {"email": email, "name": "Smoke Analyst"}
     )
@@ -106,6 +107,8 @@ def ensure_analyst(host: str, admin_token: str, email: str, timeout: float) -> s
     if set_password.status != 204:
         raise RuntimeError(f"POST /api/users/<id>/set-password answered {set_password.status}")
     issued = _call(host, "POST", "/auth/token", "", timeout, "application/json", {"email": email, "password": password})
+    if issued.status == PROVIDER_NOT_OFFERED_STATUS:
+        return None
     if issued.status != 200:
         raise RuntimeError(f"POST /auth/token answered {issued.status}")
     return _json(issued)["access_token"]
@@ -176,9 +179,11 @@ def main() -> int:
         print(f"  FAIL route sweep: could not sign in an analyst: {error!r}")
         return 1
     expected = {path: int(entry["status"]) for path, entry in config["expect"].items()}
-    failures = sweep(host, "admin", admin_token, routes, expected, args.app_state_backend, timeout) + sweep(
-        host, "analyst", analyst_token, routes, expected, args.app_state_backend, timeout
-    )
+    failures = sweep(host, "admin", admin_token, routes, expected, args.app_state_backend, timeout)
+    if analyst_token is None:
+        print("  SKIP route sweep as analyst: the password provider is not offered on this instance")
+    else:
+        failures += sweep(host, "analyst", analyst_token, routes, expected, args.app_state_backend, timeout)
     for line in failures:
         print(line)
     return 1 if failures else 0

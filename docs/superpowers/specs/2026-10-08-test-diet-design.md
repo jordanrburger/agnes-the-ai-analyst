@@ -1,6 +1,6 @@
-# Test diet: one cleanup PR, a test policy, and a CI budget
+# Test diet: one cleanup PR and a test policy
 
-Date: 2026-10-08. Status: implemented; section 4 (CI guards) dropped by owner decision on 2026-10-09; test lines reduced by 7.6%, not the 45% target.
+Date: 2026-10-08. Status: implemented; section 4 (CI guards) dropped by owner decision on 2026-10-09, so no CI check counts test lines and the test policy is reviewer advice, never a merge block; test lines reduced by 7.6%, not the 45% target.
 
 ## Problem
 
@@ -53,17 +53,17 @@ Measured 30 days after merge against the baseline below. Commands are in [Measur
 ## Non-goals
 
 - Removing tests from CI or the merge queue. The suite gets smaller; the gate stays.
-- Thinning API and Postgres integration tests beyond the markup-asserting ones. They carry most of the real catches and most of the CI time. Their growth is stopped by the budget, not by deletion.
+- Thinning API and Postgres integration tests beyond the markup-asserting ones. They carry most of the real catches and most of the CI time. Their growth is addressed by the test policy and reviewer advice, not by deletion.
 - Deleting the frozen DuckDB↔PG pairs or their contract tests. That is a separate effort.
 - Coverage or mutation tooling.
 
 ## Decisions taken
 
-1. One cleanup PR (approach B), with the rules and CI guards in the same PR.
+1. One cleanup PR (approach B), with the rules in the same PR.
 2. Delete by category, then confirm each candidate file by agent triage. A manifest records every decision.
 3. Include web page tests that assert markup, CLI tests via `CliRunner`, and web vitest tests.
 4. Remove the "a module no test names runs the full suite" fallback from PR selection.
-5. Per-PR test budget: `max(60, 0.5 x added production lines)`, overridable with the `tests-justified` label.
+5. No per-PR test budget and no CI guard on test lines (dropped on 2026-10-09): the test policy is advice from reviewers.
 6. Extend the docker-build smoke run to every parameter-free GET page and route.
 
 ## Design
@@ -133,7 +133,7 @@ It is the record of why a test is gone.
 
 ### 3. Test policy for agents
 
-A fourth rule is added to "Rules every code change follows" in `CLAUDE.md`. Claude Code reads it, and Codex reads it through `AGENTS.md`. A short form goes into `REVIEW.md` for Devin. The text:
+A fourth rule is added to "Rules every code change follows" in `CLAUDE.md`. Claude Code reads it, and Codex reads it through `AGENTS.md`. A short form goes into `REVIEW.md` for Devin. The policy is advice: reviewers recommend, nothing enforces it, and no finding from it blocks a merge. The text:
 
 - **Default: no new test.** A change is verified by running it: the existing tests the impacted lane selects, the app, the CLI, the smoke run.
 - **A new test is allowed only for:**
@@ -163,10 +163,10 @@ Agent kit changes:
 |---|---|
 | `.claude/agents/agnes-builder.md` | "TDD-first" (line 15 and the description) replaced by the policy |
 | `.claude/skills/agnes-conventions/references/{endpoint-rbac,web-page,connector,migration,repo-parity}.md` | "write a test" steps become the question "does this change fall under an exception?" |
-| `.claude/agents/agnes-reviewer-rules.md` | checks the policy |
-| `.claude/agents/agnes-reviewer-adversarial.md` | `EXISTENCE_ONLY_TEST` becomes blocking |
+| `.claude/agents/agnes-reviewer-rules.md` | recommends on the policy; a missing test is never a finding |
+| `.claude/agents/agnes-reviewer-adversarial.md` | `EXISTENCE_ONLY_TEST` is non-blocking advice: delete it or replace it with a test that exercises the code path |
 | `.claude/agents/agnes-reviewer-parity.md` | drops "new PG-only repo without its own test → BLOCKING"; keeps contract tests for frozen pairs |
-| `REVIEW.md` | "a missing test is never a finding"; a new test outside the exceptions, or of a banned kind, is blocking |
+| `REVIEW.md` | "a missing test is never a finding"; a new test outside the exceptions, or of a banned kind, is flagged as advice, never a merge block |
 | `CONTRIBUTING.md` | line 10 rewritten; the CLI↔API parity case mandate and the per-route smoke row removed |
 | `.claude/rules/frontend-patterns.md:55` | "its own story and its own test" becomes "its own story" |
 | `CLAUDE.md`, "A repeated mistake is fixed in structure" | a guard is preferably a diff check in `scripts/verify_syncmap.py` or a type, not a pytest guard over source text |
@@ -175,21 +175,9 @@ Agent kit changes:
 
 These stay, because each matches an exception: the regression test in `security-finding-fix`, a `tests/remote` test for each confirmed RC finding, and detector tests for `verify_syncmap.py`.
 
-### 4. CI guards
+### 4. CI guards (dropped)
 
-A new diff check runs on pull requests as part of the required `test` check. It must not run in the `agent-rules` job, which is `continue-on-error` (`.github/workflows/ci.yml:320`).
-
-- **Budget.**
-  - Test lines are lines added in `tests/**`, `connectors/*/tests/**`, `web/**/*.test.{ts,tsx}` and `web/**/*.spec.ts`, excluding `tests/snapshots/**`.
-  - Production lines are lines added in `src/`, `app/`, `cli/`, `connectors/`, `services/`, `scripts/` and `web/src/`, excluding tests.
-  - The check fails when test lines exceed `max(min_lines, ratio x production lines)`. Deleted lines do not count.
-  - `min_lines = 60` and `ratio = 0.5` live in `pyproject.toml` under `[tool.agnes.test_budget]`.
-- **Banned idioms in added test lines:**
-  - `node` started by `subprocess`;
-  - path literals into `app/web/templates`, `app/web/static` or `web/src`;
-  - `perf_counter` or `monotonic` used in an assertion.
-- **Override.** The `tests-justified` label skips both checks. The PR description must say why, and Devin checks the reason under `REVIEW.md`. The label is created in the repository as part of this change.
-- **Failure message.** It names the counted lines, the limit and the override.
+Dropped by owner decision on 2026-10-09. No CI check counts test lines, enforces a budget or scans added test lines for banned idioms, and no `tests-justified` label exists. The test policy is carried by the policy text in `CLAUDE.md` and by advice from reviewers (Devin through `REVIEW.md`, the `/agnes-review` team).
 
 ### 5. Verification of the cleanup PR
 
@@ -206,16 +194,15 @@ A new diff check runs on pull requests as part of the required `test` check. It 
 | Stable security tests look useless by every metric and get deleted | Protected name list plus a triage criterion; `low-confidence` defaults to keep |
 | PRs on modules with no remaining test lose PR-time coverage | The extended smoke run and the always-run gates on every PR; the full suite in the merge queue |
 | A giant PR conflicts with work in flight | Deletion is regenerated from the manifest after the rebase; the conflict rule is announced |
-| Agents keep writing tests from skills or org-level settings | `CLAUDE.md` rule with an explicit override; the CI budget catches what the rule misses |
-| Agents add `tests-justified` themselves | Devin reviews the stated reason; label use is part of the 30-day measurement |
+| Agents keep writing tests from skills or org-level settings | `CLAUDE.md` rule with an explicit override; reviewers point out what the rule misses, as advice |
 | Real defects that unit tests used to catch locally go unseen (the CI history cannot show them) | Merge-queue failure rate and the quality metrics are compared before and after; a rise reopens the policy |
 
 ## Measurement
 
 The baseline and the 30-day check use the same commands:
 
-- **Test share per PR.** Run `gh pr list --state merged --limit 150 --json number`, then `gh api repos/keboola/agnes-the-ai-analyst/pulls/<n>/files --paginate`. Count added lines with the path rules from section 4 and take the median of test lines / (test + production lines).
-- **Suite size.** `git ls-files` with the test path rules, then `wc -l`.
+- **Test share per PR.** Run `gh pr list --state merged --limit 150 --json number`, then `gh api repos/keboola/agnes-the-ai-analyst/pulls/<n>/files --paginate`. Count added lines in `tests/**`, `connectors/*/tests/**`, `web/**/*.test.{ts,tsx}` and `web/**/*.spec.ts` (excluding `tests/snapshots/**`) as test lines, and added lines in `src/`, `app/`, `cli/`, `connectors/`, `services/`, `scripts/` and `web/src/` (excluding tests) as production lines, and take the median of test lines / (test + production lines).
+- **Suite size.** `git ls-files` with the same test paths, then `wc -l`.
 - **Merge-queue runner time.** `gh run list --workflow ci.yml --event merge_group --status success`, then the sum of job durations for 20 runs.
 - **Quality:**
   - issues labelled `bug` opened by `rollback-on-smoke-fail`,

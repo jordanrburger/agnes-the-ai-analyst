@@ -146,27 +146,6 @@ def test_pg_catalog_write_then_read_roundtrip(ducklake_pg_env):
 
 
 def test_pg_catalog_exactly_one_connection_per_attach(isolated_ducklake_pg_env):
-    """Opening the reader singleton must open exactly one libpq
-    connection to the catalog; adding the writer singleton (a second,
-    independent ATTACH — Postgres catalogs don't hit the same-process
-    file-catalog restriction) brings the total to exactly two.
-
-    "Exactly one" per attach is only true because ``_attach_ducklake`` disables the
-    postgres extension's per-thread connection cache before the ATTACH
-    (see :func:`test_pg_catalog_pool_thread_local_cache_is_disabled`).
-    With that cache on, the attach opens a second backend whenever
-    DuckDB's worker thread — rather than the calling thread — happens to
-    run the nested ``ATTACH ... (TYPE postgres)`` task: the connection
-    the catalog constructor opened is parked in *that* thread's cache,
-    the first metadata query binds on the other thread, misses, and opens
-    a fresh one. Reproduced at 3/25 attaches on a loaded 14-core laptop
-    and 12/40 in a 2-CPU Linux container; it flaked fleet-wide on the
-    2-CPU CI runners (issue #2403).
-
-    Runs against a dedicated, single-test pgserver (``isolated_ducklake_pg_env``)
-    rather than the module-shared ``pg_engine`` — see that fixture's
-    docstring.
-    """
     from src.ducklake_session import get_ducklake_read, get_ducklake_write
 
     engine = sa.create_engine(isolated_ducklake_pg_env.replace("postgresql://", "postgresql+psycopg://", 1))
