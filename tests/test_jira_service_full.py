@@ -544,6 +544,7 @@ class TestSaveIssueStaleWriteGuard:
         assert saved["fields"]["summary"] == "new summary"
         transform.assert_called()
 
+
     def _save_fallback(self, service, data):
         with (
             patch.object(service, "fetch_remote_links", return_value=[]),
@@ -553,27 +554,75 @@ class TestSaveIssueStaleWriteGuard:
         ):
             return service.save_issue(data, full_snapshot=False)
 
-    def test_fallback_payload_saved_first_does_not_block_older_complete_fetch(self, jira_env):
+    def _stored(self, path):
+        with open(path) as f:
+            return json.load(f)
+
+    def test_fallback_payload_never_stamps_marker(self, jira_env):
         service = _make_jira_service(jira_env)
-        path = self._save_fallback(service, self._issue("In Progress", "2026-10-09T10:00:09.000+0200"))
-        with open(path) as f:
-            assert "_full_snapshot_updated" not in json.load(f)
+        path = self._save_fallback(service, self._issue("In Progress", "2026-10-09T10:00:05.000+0200"))
+        assert "_full_snapshot_updated" not in self._stored(path)
 
-        complete = self._issue("Done", "2026-10-09T10:00:05.000+0200")
-        complete["fields"]["summary"] = "complete summary"
-        path, transform = self._save(service, complete)
+    def test_full_fetch_not_older_than_stored_fallback_writes(self, jira_env):
+        service = _make_jira_service(jira_env)
+        self._save_fallback(service, self._issue("In Progress", "2026-10-09T10:00:05.000+0200"))
+        path, _ = self._save(service, self._issue("Done", "2026-10-09T10:00:09.000+0200"))
+        assert self._stored_status(path) == "Done"
+        assert self._stored(path)["_full_snapshot_updated"] == "2026-10-09T10:00:09.000+0200"
 
-        with open(path) as f:
-            saved = json.load(f)
-        assert saved["fields"]["summary"] == "complete summary"
-        transform.assert_called()
+    def test_older_fallback_after_newer_full_fetch_is_skipped(self, jira_env):
+        service = _make_jira_service(jira_env)
+        self._save(service, self._issue("Done", "2026-10-09T10:00:09.000+0200"))
+        path = self._save_fallback(service, self._issue("In Progress", "2026-10-09T10:00:01.000+0200"))
+        stored = self._stored(path)
+        assert stored["fields"]["status"]["name"] == "Done"
+        assert stored["_full_snapshot_updated"] == "2026-10-09T10:00:09.000+0200"
 
-    def test_fallback_payload_does_not_advance_existing_marker(self, jira_env):
+    def test_newer_fallback_over_marked_file_drops_marker(self, jira_env):
         service = _make_jira_service(jira_env)
         self._save(service, self._issue("In Progress", "2026-10-09T10:00:01.000+0200"))
-        path = self._save_fallback(service, self._issue("In Progress", "2026-10-09T10:00:09.000+0200"))
-        with open(path) as f:
-            assert json.load(f)["_full_snapshot_updated"] == "2026-10-09T10:00:01.000+0200"
+        path = self._save_fallback(service, self._issue("Done", "2026-10-09T10:00:09.000+0200"))
+        stored = self._stored(path)
+        assert stored["fields"]["status"]["name"] == "Done"
+        assert "_full_snapshot_updated" not in stored
+
+        path, _ = self._save(service, self._issue("In Progress", "2026-10-09T10:00:05.000+0200"))
+        assert self._stored_status(path) == "Done"
+
+    def test_older_webhook_does_not_overwrite_unmarked_newer_file(self, jira_env):
+        service = _make_jira_service(jira_env)
+        path, _ = self._save(service, self._issue("In Progress", "2026-10-09T10:00:01.000+0200"))
+        stored = self._stored(path)
+        stored.pop("_full_snapshot_updated")
+        stored["fields"]["status"] = {"name": "Done"}
+        stored["fields"]["updated"] = "2026-10-09T10:00:09.000+0200"
+        with open(path, "w") as f:
+            json.dump(stored, f)
+
+        path, transform = self._save(service, self._issue("In Progress", "2026-10-09T10:00:05.000+0200"))
+        assert self._stored_status(path) == "Done"
+        transform.assert_not_called()
+
+    def test_invalid_stored_marker_fails_open(self, jira_env):
+        service = _make_jira_service(jira_env)
+        path, _ = self._save(service, self._issue("In Progress", "2026-10-09T10:00:09.000+0200"))
+        stored = self._stored(path)
+        stored["_full_snapshot_updated"] = "invalid"
+        with open(path, "w") as f:
+            json.dump(stored, f)
 
         path, _ = self._save(service, self._issue("Done", "2026-10-09T10:00:05.000+0200"))
+        assert self._stored_status(path) == "Done"
+
+    def test_refresh_overlay_of_updated_does_not_bypass_guard(self, jira_env):
+        service = _make_jira_service(jira_env)
+        self._save(service, self._issue("Done", "2026-10-09T10:00:09.000+0200"))
+        with (
+            patch.object(service, "fetch_remote_links", return_value=[]),
+            patch.object(service, "fetch_refresh_fields", return_value={"updated": "2026-10-09T10:00:10.000+0200"}),
+            patch.object(service, "download_all_attachments", return_value=[]),
+            patch("connectors.jira.service.trigger_incremental_transform", return_value=True),
+            patch("connectors.jira.service.refresh_fields", return_value=[("updated", "updated")]),
+        ):
+            path = service.save_issue(self._issue("In Progress", "2026-10-09T10:00:01.000+0200"))
         assert self._stored_status(path) == "Done"

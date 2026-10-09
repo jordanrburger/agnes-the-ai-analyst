@@ -414,23 +414,17 @@ def _parse_jira_timestamp(value: Any) -> datetime | None:
 FULL_SNAPSHOT_MARKER = "_full_snapshot_updated"
 
 
-def _stored_full_snapshot_marker(file_path: Path) -> str | None:
-    try:
-        with open(file_path) as f:
-            marker = json.load(f).get(FULL_SNAPSHOT_MARKER)
-    except (OSError, ValueError, AttributeError):
-        return None
-    return marker if _parse_jira_timestamp(marker) is not None else None
-
-
-def _stored_issue_is_newer(file_path: Path, incoming: dict[str, Any]) -> bool:
-    incoming_updated = _parse_jira_timestamp(incoming.get(FULL_SNAPSHOT_MARKER))
+def _stored_issue_is_newer(file_path: Path, incoming_raw_updated: Any) -> bool:
+    incoming_updated = _parse_jira_timestamp(incoming_raw_updated)
     if incoming_updated is None:
         return False
     try:
         with open(file_path) as f:
             stored = json.load(f)
-        stored_updated = _parse_jira_timestamp(stored.get(FULL_SNAPSHOT_MARKER))
+        if FULL_SNAPSHOT_MARKER in stored:
+            stored_updated = _parse_jira_timestamp(stored[FULL_SNAPSHOT_MARKER])
+        else:
+            stored_updated = _parse_jira_timestamp((stored.get("fields") or {}).get("updated"))
     except (OSError, ValueError, AttributeError):
         return False
     if stored_updated is None:
@@ -1185,11 +1179,7 @@ class JiraService:
             # Lock protects the JSON write + Parquet transform from concurrent
             # SLA poll writes. Attachment download stays outside the lock.
             with issue_json_lock(issues_dir, issue_key):
-                if not full_snapshot:
-                    stored_marker = _stored_full_snapshot_marker(file_path)
-                    if stored_marker is not None:
-                        issue_data[FULL_SNAPSHOT_MARKER] = stored_marker
-                elif _stored_issue_is_newer(file_path, issue_data):
+                if _stored_issue_is_newer(file_path, incoming_updated):
                     logger.info(f"Skipping stale webhook write for {issue_key}: stored copy is newer")
                     return file_path
                 # Atomic write: temp file + replace
