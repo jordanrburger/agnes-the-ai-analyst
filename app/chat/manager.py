@@ -3237,6 +3237,7 @@ class ChatManager:
             # exists to preserve — the linger task pauses on WS disconnect,
             # so on a busy instance most sessions are in this state when a
             # deploy lands.
+            await self._release_routing_lease_on_shutdown(chat_id)
             return
         if live.state == SessionState.ACTIVE and self._config.on_detach == "pause":
             try:
@@ -3244,6 +3245,7 @@ class ChatManager:
                 # the in-flight turn gets its notice before anything kills the
                 # session (_pause_live's own fallback would kill it silently).
                 await self._pause_live(live, kill_on_failure=False)
+                await self._release_routing_lease_on_shutdown(chat_id)
                 return
             except Exception:
                 logger.exception("shutdown pause failed for %s — killing instead", chat_id)
@@ -3264,6 +3266,12 @@ class ChatManager:
             await self.kill(chat_id, reason="server_shutdown")
         except Exception:
             logger.exception("error killing session %s on shutdown", chat_id)
+
+    async def _release_routing_lease_on_shutdown(self, chat_id: str) -> None:
+        try:
+            await self._release_routing_lease(chat_id)
+        except Exception:
+            logger.warning("shutdown: routing lease release failed for %s", chat_id, exc_info=True)
 
     # --- attach + runtime methods (Task 5.2 / Task 8) -----------------------
 
