@@ -6,8 +6,8 @@ import sqlalchemy as sa
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
-_PREV = "0247_rewrite_inbox_row_wording"
-_THIS = "0248_resolve_stuck_requests"
+_PREV = "0248_rewrite_inbox_row_wording"
+_THIS = "0249_resolve_stuck_requests"
 
 
 def _alembic_config(db_url: str):
