@@ -773,7 +773,11 @@ export function InboxPage({
       )}
     </>
   ) : groups.length === 0 ? (
-    <ListEmpty tab={tab} />
+    query.hasNextPage ? (
+      <LoadMore busy={query.isFetchingNextPage} onClick={() => void query.fetchNextPage()} />
+    ) : (
+      <ListEmpty tab={tab} />
+    )
   ) : (
     <InboxList
       search={search}
@@ -909,7 +913,7 @@ export function InboxPage({
         <ConfirmAction
           open={confirmDelete}
           title="Delete all read updates?"
-          body={`This deletes ${plural(readUpdateCount, 'read update', 'read updates')}${updates.hasNextPage ? ' that are loaded, and every other read update' : ''}. Unread updates and work that needs you are kept.`}
+          body={`This deletes ${updates.hasNextPage ? 'every read update, including ones not loaded yet' : plural(readUpdateCount, 'read update', 'read updates')}. Unread updates and work that needs you are kept.`}
           confirmLabel="Delete"
           busyLabel="Deleting…"
           busy={deleteRead.isPending}
