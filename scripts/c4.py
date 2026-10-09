@@ -613,7 +613,7 @@ def diff_markdown(base: Workspace, head: Workspace, base_label: str, head_label:
         for r in head.relationships
         if r.key in base_relationships and base_relationships[r.key].technology != r.technology
     ]
-    lines = [f"## Architecture delta (C4) — `{base_label}` → {head_label}", ""]
+    lines = [f"## Architecture delta (C4) — {base_label} → {head_label}", ""]
     if not (added or removed or changed or added_relationships or removed_relationships or retargeted):
         lines.append("No architectural change: the C4 model is identical.")
         return "\n".join(lines) + "\n"
@@ -979,15 +979,26 @@ def command_show(repo: Path, workspace_path: str, identifiers: list[str]) -> int
     return 1 if unknown else 0
 
 
-def require_commit(repo: Path, ref: str) -> None:
+def commit_id(repo: Path, ref: str) -> str:
     result = subprocess.run(
         ["git", "-C", str(repo), "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}"],
         capture_output=True,
         text=True,
         check=False,
     )
-    if result.returncode != 0:
+    return result.stdout.strip() if result.returncode == 0 else ""
+
+
+def require_commit(repo: Path, ref: str) -> None:
+    if not commit_id(repo, ref):
         raise DslError(f"'{ref}' is not a commit in {repo}")
+
+
+def compared_base_label(repo: Path, base: str, base_ref: str) -> str:
+    compared = commit_id(repo, base_ref)
+    if compared == commit_id(repo, base):
+        return f"`{base}`"
+    return f"merge base `{compared[:12]}` of `{base}`"
 
 
 def command_diff(repo: Path, workspace_path: str, base: str, head: str | None) -> int:
@@ -998,7 +1009,7 @@ def command_diff(repo: Path, workspace_path: str, base: str, head: str | None) -
     before = load_side(repo, workspace_path, base_ref)
     after = load_side(repo, workspace_path, head)
     head_label = f"`{head}`" if head else "working tree"
-    print(diff_markdown(before, after, base, head_label), end="")
+    print(diff_markdown(before, after, compared_base_label(repo, base, base_ref), head_label), end="")
     return 0
 
 

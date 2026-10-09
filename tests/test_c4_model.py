@@ -165,6 +165,7 @@ def test_diff_reports_an_added_component_and_relationship(toy: Path) -> None:
     head = commit_all(toy, "add gamma")
     result = run_c4(toy, "diff", "--base", base, "--head", head)
     assert result.returncode == 0, result.stderr
+    assert f"— `{base}` → `{head}`" in result.stdout
     assert "### Added elements" in result.stdout
     assert "`gamma` component **Gamma**" in result.stdout
     assert "`beta` → `gamma`: queues work [job queue]" in result.stdout
@@ -197,6 +198,8 @@ def test_diff_with_an_explicit_head_uses_the_merge_base_of_that_head(toy: Path) 
     assert result.returncode == 0, result.stderr
     assert "`gamma`" in result.stdout
     assert "`delta`" not in result.stdout
+    merge_base = git(toy, "merge-base", "main", "feature")
+    assert f"— merge base `{merge_base[:12]}` of `main` → `feature`" in result.stdout
 
 
 def test_diff_refuses_an_unknown_ref(toy: Path) -> None:
