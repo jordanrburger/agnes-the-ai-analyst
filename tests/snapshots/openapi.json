@@ -12246,6 +12246,36 @@
             ],
             "title": "Description"
           },
+          "gotchas": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/TableGotcha"
+            },
+            "title": "Gotchas",
+            "type": "array"
+          },
+          "grain": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Grain"
+          },
+          "history": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "History"
+          },
           "icon": {
             "anyOf": [
               {
@@ -12288,6 +12318,25 @@
               "$ref": "#/components/schemas/CatalogParentPackage"
             },
             "title": "Parent Packages",
+            "type": "array"
+          },
+          "partition_col": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Partition Col"
+          },
+          "platforms": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Platforms",
             "type": "array"
           },
           "query_mode": {
@@ -18249,8 +18298,7 @@
           "gotchas": {
             "default": [],
             "items": {
-              "additionalProperties": true,
-              "type": "object"
+              "$ref": "#/components/schemas/TableGotcha"
             },
             "title": "Gotchas",
             "type": "array"
@@ -18319,6 +18367,17 @@
             "default": "local",
             "title": "Query Mode",
             "type": "string"
+          },
+          "rows": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rows"
           },
           "sample_questions": {
             "default": [],
@@ -47829,6 +47888,24 @@
           }
         },
         "title": "TableDocsRequest",
+        "type": "object"
+      },
+      "TableGotcha": {
+        "properties": {
+          "body": {
+            "title": "Body",
+            "type": "string"
+          },
+          "key": {
+            "default": false,
+            "title": "Key",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "body"
+        ],
+        "title": "TableGotcha",
         "type": "object"
       },
       "TablePolicyDiagnosis": {

@@ -73,3 +73,11 @@ export const Collapsed: Story = {
     collapsible: 'closed',
   },
 }
+
+export const WithoutDivider: Story = {
+  args: { title: 'About this package', divider: false },
+}
+
+export const CollapsedWithoutDivider: Story = {
+  args: { title: 'Advanced settings', collapsible: 'closed', divider: false },
+}

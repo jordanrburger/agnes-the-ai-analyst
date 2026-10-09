@@ -315,7 +315,7 @@ describe('ProseBlock', () => {
           isPending: false,
           isError: false,
         }}
-        header={(item) => ({ title: item.name })}
+        header={(item) => ({ eyebrow: 'Plugin', title: item.name })}
         sections={(item) => [
           { id: 'readme', title: 'README', body: <ProseBlock source={item.readme} /> },
         ]}

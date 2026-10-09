@@ -4,9 +4,9 @@ import { useEffect } from 'react'
 import { detailBackFor } from '../../../bootstrap'
 import { DetailPage } from '../../../patterns'
 import { StateView } from '../../../patterns/StateView'
-import { AskButton } from '../../../features/catalog-recipe-detail/AskButton'
+import { headerActions } from '../../../features/catalog-recipe-detail/HeaderActions'
 import { recipeDetailApi } from '../../../features/catalog-recipe-detail/api'
-import { asideSections, mainSections } from '../../../features/catalog-recipe-detail/sections'
+import { mainSections } from '../../../features/catalog-recipe-detail/sections'
 import type { RecipeDetail } from '../../../features/catalog-recipe-detail/types'
 
 const FALLBACK_BACK = { href: '/library?section=recipe', label: 'All recipes' }
@@ -39,13 +39,16 @@ function CatalogRecipeDetailRoute() {
     <DetailPage<RecipeDetail>
       query={query}
       header={(recipe) => ({
+        eyebrow: 'Recipe',
+        kind: 'recipe',
         title: recipe.title,
         subtitle: recipe.description || undefined,
         back,
-        actions: canChat ? <AskButton recipeTitle={recipe.title} brand={brand} /> : undefined,
+        ...headerActions({ recipeTitle: recipe.title, brand, sql: recipe.sql_template, canChat }),
       })}
-      sections={mainSections}
-      aside={(recipe) => asideSections(recipe, brand)}
+      sections={(recipe) => mainSections(recipe, brand, canChat, api)}
+      wide
+      variant="showcase"
       loading={<StateView state="loading" message="Loading recipe…" />}
       failed={<StateView state="failed" message="Failed to load this recipe." />}
       notFound={<StateView state="not_found" message="This recipe no longer exists." />}

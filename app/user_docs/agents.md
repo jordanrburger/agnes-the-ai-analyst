@@ -222,22 +222,25 @@ starts no new chats, turns or calls until an admin reassigns or removes it, and
 its About page and past conversations stay readable.
 
 To share one of your agents, open **Share** from the card's **⋮** menu, from
-the sharing status on the card, or from the builder header. Tick the groups
-that should use it; you can share only with groups you are in, or with
-everyone.
+the sharing status on the card, or from the builder header. Search for a group
+under **Add a group**; you can share only with groups you are in, or with
+everyone. **Who can use it** lists the groups that have the agent, are waiting
+for approval, were declined, or are about to be added. Nothing changes until you
+save, and the line next to **Save** says what saving will do.
 
 - **Instant or waiting.** If you are an admin, or your instance has no
-  approval step, a tick takes effect right away. Otherwise a group you add
+  approval step, a group you add gets the agent when you save. Otherwise it
   waits for an admin to approve it, and the card shows it as waiting. Groups
   that already had the agent keep it meanwhile.
 - **You are told.** An approval lands in your Inbox under Updates. A decline
   waits in **Needs you**, one item per agent with the admin's reason, until you
   ask again or dismiss it. Email or chat follow where your instance has those
   set up.
-- **Withdraw by unticking.** Unticking a waiting group cancels the request;
-  unticking a group that has the agent removes its access immediately.
-- **Declined shares say why.** A declined group shows the admin's reason in
-  the Share dialog until you ask for that group again or dismiss it.
+- **Remove or withdraw.** **Withdraw** cancels a waiting request; **Remove**
+  takes the agent away from a group when you save. Either can be undone before
+  saving. A group an admin added is shown locked; only an admin can remove it.
+- **Declined shares say why.** A declined group shows the admin's reason, with
+  **Ask again** and **Dismiss**.
 - **Edits reach colleagues right away.** People you share with use the
   current version of the agent, so a change you save applies to them
   immediately.
