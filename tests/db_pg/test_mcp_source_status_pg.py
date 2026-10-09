@@ -369,12 +369,15 @@ def test_purchase_provisioning_records_the_buying_agent_and_funder(pg, monkeypat
         "adapter": "apify",
         "mcp_source_id": "src_bought",
         "buying_agent_id": "agent-9",
-        "funding_user_id": "analyst1",
+        "manager_user_id": "manager1",
     }
 
     class _AccessRepo:
         def get_access(self, access_id):
             return access
+
+        def active_credential(self, access_id):
+            return {"payer_user_id": "analyst1"}
 
         def access_lock(self, access_id):
             from contextlib import nullcontext

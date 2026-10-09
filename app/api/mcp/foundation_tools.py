@@ -2662,8 +2662,8 @@ def register_foundation_tools(
         expected and not a fault.
 
         Returns `accesses` (newest first) and `usage`. Each access carries
-        `access_id`, `adapter`, `buying_agent_id`, `funding_user_id`,
-        `status` (`provisioning`, `active`, `provisioning_failed`, `failed`,
+        `access_id`, `adapter`, `buying_agent_id`, `funding_user_id` (the payer of
+        the current generation), `manager_user_id`, `status` (`provisioning`, `active`, `provisioning_failed`, `failed`,
         `expired` or `revoked`), `expires_at`, `balance_usd` with
         `balance_status` (`unknown` when the balance could not be read, never
         zero), `sharing` with its finance `locked` flag, its Access Usage
@@ -2679,7 +2679,7 @@ def register_foundation_tools(
         Args:
             status: Only accesses in this status.
             adapter: Only this Access Adapter, e.g. apify.
-            funding_user_id: Only accesses of this Funding User.
+            funding_user_id: Only accesses this Funding User paid for in any generation.
             usage_group_by: user (default), agent, group, access or tool.
             since: ISO-8601 timestamp; only usage started at or after it.
             until: ISO-8601 timestamp; only usage started before it.

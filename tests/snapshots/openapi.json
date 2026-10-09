@@ -197,6 +197,10 @@
             "title": "Paid",
             "type": "boolean"
           },
+          "payer_user_id": {
+            "title": "Payer User Id",
+            "type": "string"
+          },
           "purchase_id": {
             "anyOf": [
               {
@@ -219,6 +223,10 @@
             ],
             "title": "Purchase State"
           },
+          "spent_by_user_id": {
+            "title": "Spent By User Id",
+            "type": "string"
+          },
           "status": {
             "enum": [
               "pending",
@@ -234,6 +242,8 @@
           "generation",
           "status",
           "outcome",
+          "payer_user_id",
+          "spent_by_user_id",
           "failure_reason",
           "paid",
           "amount_usd",
@@ -836,12 +846,18 @@
             "title": "Expires At"
           },
           "funding_user_id": {
+            "description": "Payer of the access's current generation.",
             "title": "Funding User Id",
             "type": "string"
           },
           "is_manager": {
             "title": "Is Manager",
             "type": "boolean"
+          },
+          "manager_user_id": {
+            "description": "Owner who manages the access: sharing and renewal.",
+            "title": "Manager User Id",
+            "type": "string"
           },
           "mcp_source_id": {
             "title": "Mcp Source Id",
@@ -911,6 +927,7 @@
           "sharing",
           "buying_agent_id",
           "funding_user_id",
+          "manager_user_id",
           "purchase_id",
           "purchase_state",
           "tools",
@@ -21094,6 +21111,7 @@
             "title": "Funding User Email"
           },
           "funding_user_id": {
+            "description": "Payer of the access's current generation.",
             "title": "Funding User Id",
             "type": "string"
           },
@@ -21125,6 +21143,33 @@
           "is_manager": {
             "title": "Is Manager",
             "type": "boolean"
+          },
+          "manager_user_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Manager User Email"
+          },
+          "manager_user_id": {
+            "description": "Owner who manages the access: sharing and renewal.",
+            "title": "Manager User Id",
+            "type": "string"
+          },
+          "manager_user_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Manager User Name"
           },
           "mcp_source_id": {
             "title": "Mcp Source Id",
@@ -21262,6 +21307,7 @@
           "sharing",
           "buying_agent_id",
           "funding_user_id",
+          "manager_user_id",
           "purchase_id",
           "purchase_state",
           "tools",
@@ -21280,6 +21326,8 @@
           "buying_agent_name",
           "funding_user_email",
           "funding_user_name",
+          "manager_user_email",
+          "manager_user_name",
           "group_names"
         ],
         "title": "FinanceAccessView",
@@ -123260,7 +123308,7 @@
             }
           },
           {
-            "description": "Only accesses of this Funding User",
+            "description": "Only accesses this Funding User paid for in any generation",
             "in": "query",
             "name": "funding_user_id",
             "required": false,
@@ -123274,7 +123322,7 @@
                   "type": "null"
                 }
               ],
-              "description": "Only accesses of this Funding User",
+              "description": "Only accesses this Funding User paid for in any generation",
               "title": "Funding User Id"
             }
           },

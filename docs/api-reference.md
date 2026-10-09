@@ -3618,8 +3618,11 @@ accesses the caller manages or that are shared with it, in any status, newest
 first, as `{accesses: [...], next_offset}`. `limit` is 1-200 (default 50), and
 `next_offset` is the `offset` of the next page, or `null` on the last one. Each access view is `{access_id, mcp_source_id, adapter, status,
 expires_at, balance_usd, balance_status, balance_observed_at, sharing:
-{everyone, group_ids, locked}, buying_agent_id, funding_user_id, purchase_id,
-purchase_state, tools, mutating_tools, is_manager}`. `mutating_tools` names
+{everyone, group_ids, locked}, buying_agent_id, funding_user_id, manager_user_id,
+purchase_id, purchase_state, tools, mutating_tools, is_manager}`. `funding_user_id`
+is the payer of the access's current generation (the active one, else the
+newest) and `manager_user_id` the owner who manages sharing and renewal; today
+they are the same person. `mutating_tools` names
 the tools that run paid actions at the Merchant (`apify_call_actor`). An unknown adapter is `422
 access_adapter_unknown`. The `/agents` page offers each active one as a
 connection labelled "Purchased access: <adapter> (expires …)" and says which
@@ -3687,17 +3690,19 @@ route answers `501 requires_postgres_backend` on DuckDB. Errors are `{error,
 detail?}`.
 
 `GET /finance/access?status=&adapter=&funding_user_id=&limit=&offset=`
-(`agnes admin wallet access list`) lists every access, newest first, as
+(`agnes admin wallet access list`; `funding_user_id` keeps accesses the person
+paid for in any generation) lists every access, newest first, as
 `{accesses: [...], next_offset}` (`limit` 1-500, default 100). Each entry is
 the access view above plus `created_at`, `sharing_locked_by`,
 `sharing_locked_at`, `revoked_by`, `revoked_at`, `revoked_reason`, `usage`
 (its Access Usage counted per outcome), `generations` and `reprovisionable`,
 and the readable names `merchant_name`, `buying_agent_name`,
-`funding_user_email`, `funding_user_name` (each `null` when the agent or person
+`funding_user_email`, `funding_user_name`, `manager_user_email`,
+`manager_user_name` (each `null` when the agent or person
 no longer exists) and `group_names` (`{group_id: name}` for the groups it is
 shared with). `status` includes `failed` (the purchase was refused or released, nothing was
-paid). Each generation is `{generation, status, outcome, failure_reason, paid,
-amount_usd, purchase_id, purchase_state, expires_at, activated_at,
+paid). Each generation is `{generation, status, outcome, payer_user_id,
+spent_by_user_id, failure_reason, paid, amount_usd, purchase_id, purchase_state, expires_at, activated_at,
 created_at}`; `outcome` is `active`, `pending`, `superseded`,
 `failed_unpaid`, `failed_paid`, or `paid_lost_activation` for a paid
 generation that a newer generation beat to activation. `reprovisionable` is
