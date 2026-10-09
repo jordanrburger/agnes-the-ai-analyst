@@ -134,7 +134,7 @@ async def _send_retrying_claim_busy(app, make_send) -> None:
 
 
 async def _send_or_explain_limit(app, make_send, channel: str, slack_user_id: str) -> None:
-    """Run one send; answer a known sender-limit refusal with an
+    """Run one send coroutine; answer a known sender-limit refusal with an
     ephemeral instead of letting it vanish into the background-task log.
 
     ``ConcurrencyCapHit`` is caught alongside the RuntimeError reasons
