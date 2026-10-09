@@ -584,3 +584,25 @@ def test_status_is_still_recorded_when_clearing_chunks_fails(e2e_env, tmp_path, 
 
     assert runner_mod.ingest_file(file_id) == "rejected"
     assert corpus_files_repo().get(file_id)["processing_status"] == "rejected"
+
+
+@pytest.mark.parametrize("error_name", ["CollectionIngestBusy", "CollectionLockLost"])
+def test_transient_lock_outcomes_leave_existing_chunks_intact(e2e_env, tmp_path, monkeypatch, error_name):
+    import src.ingest.collection_lock as lock_mod
+    import src.ingest.runner as runner_mod
+    from src.repositories import corpus_chunks_repo, corpus_files_repo
+
+    corpus_id = _new_corpus("ing-transient-" + error_name.lower())
+    csv = tmp_path / "data.csv"
+    csv.write_text("a,b\n1,2\n", encoding="utf-8")
+    file_id = _add_file(corpus_id, "data.csv", "csv", str(csv))
+    _seed_chunks(corpus_id, file_id)
+
+    def _raise(*args, **kwargs):
+        raise getattr(lock_mod, error_name)("another ingest owns the collection")
+
+    monkeypatch.setattr(runner_mod, "ingest_tabular_detailed", _raise)
+
+    assert runner_mod.ingest_file(file_id) == "needs_review"
+    assert corpus_files_repo().get(file_id)["processing_status"] == "needs_review"
+    assert len(corpus_chunks_repo().list_for_file(file_id)) == 1

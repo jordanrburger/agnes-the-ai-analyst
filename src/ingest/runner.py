@@ -303,16 +303,14 @@ def ingest_file(file_id: str, *, preloaded_text: str | None = None, image_count:
         )
         return "needs_review"
     except CollectionIngestBusy as exc:
-        _set_unsearchable_status(
-            cf_repo,
+        cf_repo.set_status(
             file_id,
             status="needs_review",
             detail={"tier": 1, "kind": "tabular", "reason": f"collection_ingest_busy: {exc}; reingest the file"},
         )
         return "needs_review"
     except CollectionLockLost as exc:
-        _set_unsearchable_status(
-            cf_repo,
+        cf_repo.set_status(
             file_id,
             status="needs_review",
             detail={"tier": 1, "kind": "tabular", "reason": f"collection_lock_lost: {exc}; reingest the file"},
@@ -320,5 +318,5 @@ def ingest_file(file_id: str, *, preloaded_text: str | None = None, image_count:
         return "needs_review"
     except Exception as exc:  # pragma: no cover - defensive
         logger.exception("ingest_file failed file_id=%s", file_id)
-        _set_unsearchable_status(cf_repo, file_id, status="rejected", detail={"reason": f"ingest_error: {exc}"})
+        cf_repo.set_status(file_id, status="rejected", detail={"reason": f"ingest_error: {exc}"})
         return "rejected"
