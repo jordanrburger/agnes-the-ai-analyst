@@ -148,7 +148,7 @@ def test_access_revoked_after_the_reservation_is_refused_before_signing(repo, sh
     assert merchant.paid == []
     with repo._engine.connect() as conn:
         row = conn.execute(
-            sa.text("SELECT state, refusal, authorization FROM wallet_purchases WHERE spent_by_user_id = 'u2'")
+            sa.text("SELECT state, refusal, "authorization" FROM wallet_purchases WHERE spent_by_user_id = 'u2'")
         ).one()
     assert (row.state, row.refusal, row.authorization) == ("released", "no_active_mandate", None)
 

@@ -104,6 +104,25 @@ def test_duplicate_intent_is_counted_per_spender(repo, world):
     with pytest.raises(WalletRefused) as refused:
         _reserve_fetch(repo, world, spender="u1", key="k2", sha="same")
     assert refused.value.code is Refusal.duplicate_intent
+    with repo._engine.begin() as conn:
+        for uid in ("u1", "u2"):
+            conn.execute(
+                sa.text("INSERT INTO users (id, email, name, active) VALUES (:i, :e, :n, TRUE)"),
+                {"i": uid, "e": f"{uid}@example.com", "n": uid},
+            )
+        conn.execute(sa.text("INSERT INTO agents (id, owner_user_id, name, slug) VALUES ('a1', 'u1', 'A', 'a')"))
+        conn.execute(
+            sa.text("UPDATE spending_mandates SET session_id = NULL WHERE id = :m"), {"m": world["mandate"]["id"]}
+        )
+    repo.update_mandate(
+        world["mandate"]["id"],
+        funding_user_id="u1",
+        expected_revision=repo.get_mandate(world["mandate"]["id"])["revision"],
+        values={},
+        now=datetime.now(UTC),
+        widening=False,
+        spenders=[("user", "u2")],
+    )
     other, created = _reserve_fetch(repo, world, spender="u2", key="k3", sha="same")
     assert created
     assert (other["funding_user_id"], other["spent_by_user_id"]) == ("u1", "u2")
