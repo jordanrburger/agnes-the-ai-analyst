@@ -543,3 +543,37 @@ class TestSaveIssueStaleWriteGuard:
             saved = json.load(f)
         assert saved["fields"]["summary"] == "new summary"
         transform.assert_called()
+
+    def _save_fallback(self, service, data):
+        with (
+            patch.object(service, "fetch_remote_links", return_value=[]),
+            patch.object(service, "fetch_refresh_fields", return_value=None),
+            patch.object(service, "download_all_attachments", return_value=[]),
+            patch("connectors.jira.service.trigger_incremental_transform", return_value=True),
+        ):
+            return service.save_issue(data, full_snapshot=False)
+
+    def test_fallback_payload_saved_first_does_not_block_older_complete_fetch(self, jira_env):
+        service = _make_jira_service(jira_env)
+        path = self._save_fallback(service, self._issue("In Progress", "2026-10-09T10:00:09.000+0200"))
+        with open(path) as f:
+            assert "_full_snapshot_updated" not in json.load(f)
+
+        complete = self._issue("Done", "2026-10-09T10:00:05.000+0200")
+        complete["fields"]["summary"] = "complete summary"
+        path, transform = self._save(service, complete)
+
+        with open(path) as f:
+            saved = json.load(f)
+        assert saved["fields"]["summary"] == "complete summary"
+        transform.assert_called()
+
+    def test_fallback_payload_does_not_advance_existing_marker(self, jira_env):
+        service = _make_jira_service(jira_env)
+        self._save(service, self._issue("In Progress", "2026-10-09T10:00:01.000+0200"))
+        path = self._save_fallback(service, self._issue("In Progress", "2026-10-09T10:00:09.000+0200"))
+        with open(path) as f:
+            assert json.load(f)["_full_snapshot_updated"] == "2026-10-09T10:00:01.000+0200"
+
+        path, _ = self._save(service, self._issue("Done", "2026-10-09T10:00:05.000+0200"))
+        assert self._stored_status(path) == "Done"

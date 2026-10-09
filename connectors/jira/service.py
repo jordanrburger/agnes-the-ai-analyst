@@ -414,6 +414,15 @@ def _parse_jira_timestamp(value: Any) -> datetime | None:
 FULL_SNAPSHOT_MARKER = "_full_snapshot_updated"
 
 
+def _stored_full_snapshot_marker(file_path: Path) -> str | None:
+    try:
+        with open(file_path) as f:
+            marker = json.load(f).get(FULL_SNAPSHOT_MARKER)
+    except (OSError, ValueError, AttributeError):
+        return None
+    return marker if _parse_jira_timestamp(marker) is not None else None
+
+
 def _stored_issue_is_newer(file_path: Path, incoming: dict[str, Any]) -> bool:
     incoming_updated = _parse_jira_timestamp(incoming.get(FULL_SNAPSHOT_MARKER))
     if incoming_updated is None:
@@ -1096,7 +1105,7 @@ class JiraService:
             raise JiraFetchError(f"Organization fetch for {org_id} failed: server error ({response.status_code})")
         raise JiraFetchError(f"Organization fetch for {org_id} failed: unexpected status {response.status_code}")
 
-    def save_issue(self, issue_data: dict[str, Any]) -> Path | None:
+    def save_issue(self, issue_data: dict[str, Any], full_snapshot: bool = True) -> Path | None:
         """
         Save issue data to JSON file.
 
@@ -1130,7 +1139,7 @@ class JiraService:
         # Add metadata
         issue_data["_synced_at"] = datetime.now(UTC).isoformat()
         incoming_updated = (issue_data.get("fields") or {}).get("updated")
-        if _parse_jira_timestamp(incoming_updated) is not None:
+        if full_snapshot and _parse_jira_timestamp(incoming_updated) is not None:
             issue_data[FULL_SNAPSHOT_MARKER] = incoming_updated
         else:
             issue_data.pop(FULL_SNAPSHOT_MARKER, None)
@@ -1176,7 +1185,11 @@ class JiraService:
             # Lock protects the JSON write + Parquet transform from concurrent
             # SLA poll writes. Attachment download stays outside the lock.
             with issue_json_lock(issues_dir, issue_key):
-                if _stored_issue_is_newer(file_path, issue_data):
+                if not full_snapshot:
+                    stored_marker = _stored_full_snapshot_marker(file_path)
+                    if stored_marker is not None:
+                        issue_data[FULL_SNAPSHOT_MARKER] = stored_marker
+                elif _stored_issue_is_newer(file_path, issue_data):
                     logger.info(f"Skipping stale webhook write for {issue_key}: stored copy is newer")
                     return file_path
                 # Atomic write: temp file + replace
@@ -1518,6 +1531,7 @@ class JiraService:
         # tying up a request thread for up to 15 minutes (Devin Review on
         # #1283).
         issue_data = self.fetch_issue(issue_key, comment_max_retries=0)
+        fetched_in_full = bool(issue_data)
         if not issue_data:
             # If fetch fails, try to use embedded issue data from webhook
             if issue and issue.get("fields"):
@@ -1550,7 +1564,7 @@ class JiraService:
                 return False
 
         # Save the issue
-        return self.save_issue(issue_data) is not None
+        return self.save_issue(issue_data, full_snapshot=fetched_in_full) is not None
 
     def _handle_deletion(self, issue_key: str) -> bool:
         """
