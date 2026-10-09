@@ -10,6 +10,7 @@ import {
 import { initChatDashboard, showSuggestionFailure, updateDashboardSuggestions } from "./chat_dashboard.js";
 import { applyInlineIcons, iconEl } from "./chat_icons.js";
 import { loadFoldCommentPrefill } from "./chat_fold_comment.js";
+import { TURN_COPY, createTurnStatusWatcher, lastAssistantId } from "./chat_turn_status.js";
 import {
   chatErrorCopy,
   chatErrorTone,
@@ -6519,7 +6520,62 @@ async function _ensureUploadChatId() {
  *  something actually changed in the REST-fetch-to-attach gap. Cleared the
  *  moment a render wipes the panel and set again only by a fetch that
  *  succeeded, so a failed or superseded load can never pass for "unchanged". */
-let _renderedHistory = { chatId: null, fingerprint: null };
+let _renderedHistory = { chatId: null, fingerprint: null, lastAssistantId: undefined };
+
+let _turnWatchOwnsSpinner = false;
+let _turnWatchCopyShown = false;
+
+function _applyWatchedTurnState(state, chatId) {
+  if (chatId !== currentChatId) return;
+  if (state === "running") {
+    if (_turnWatchCopyShown) { setStatus(""); _turnWatchCopyShown = false; }
+    if (!_turnInFlight) {
+      _turnWatchOwnsSpinner = true;
+      _reattachGuessedTurn = true;
+      setTurnInFlight(true, { immediate: true });
+    }
+    return;
+  }
+  if (_turnWatchOwnsSpinner) {
+    _turnWatchOwnsSpinner = false;
+    setTurnInFlight(false);
+  }
+  const copy = TURN_COPY[state];
+  if (copy) {
+    setStatus(copy, "info");
+    _turnWatchCopyShown = true;
+  } else if (_turnWatchCopyShown) {
+    setStatus("");
+    _turnWatchCopyShown = false;
+  }
+}
+
+const _turnWatcher = createTurnStatusWatcher({
+  fetchStatus: (chatId) => api(`/api/chat/sessions/${chatId}/status`),
+  now: () => Date.now(),
+  setTimer: (fn, ms) => setTimeout(fn, ms),
+  clearTimer: (id) => clearTimeout(id),
+  isHidden: () => document.hidden,
+  socketLive: () => !!ws && ws.readyState === WebSocket.OPEN && _serverReadySettled,
+  currentChatId: () => currentChatId,
+  openGeneration: () => _openGeneration,
+  submitPending: () => _localSubmitPending,
+  renderedAssistantId: (chatId) => (_renderedHistory.chatId === chatId ? _renderedHistory.lastAssistantId : undefined),
+  reconcile: (chatId) => reconcileHistory(chatId),
+  onState: _applyWatchedTurnState,
+  onRefused: (err) => { handleExpiredSession(err); },
+});
+
+function _stopTurnWatcher() {
+  _turnWatcher.stop();
+  _turnWatchOwnsSpinner = false;
+  if (_turnWatchCopyShown) {
+    _turnWatchCopyShown = false;
+    setStatus("");
+  }
+}
+
+document.addEventListener("visibilitychange", () => _turnWatcher.visibilityChanged());
 //: Which conversation's history the last successful fetch was for — the only
 //: proof that "no turns" means no turns. `_sessionHasTurns` starts out false
 //: on a switch, so before this equals `currentChatId` it is not evidence.
@@ -6646,7 +6702,7 @@ async function loadAndRenderHistory(chatId, { prefetched = null, switching = fal
   }
   // Nothing trustworthy is on screen from here until the fetch below lands —
   // `reconcileHistory` must not take a failed or half-done load for a render.
-  _renderedHistory = { chatId: null, fingerprint: null };
+  _renderedHistory = { chatId: null, fingerprint: null, lastAssistantId: undefined };
   _historyLoadedFor = null;
   // The wipe above detached every card, so the per-turn maps are now holding
   // nodes that are no longer on screen. That was already harmless for the
@@ -6676,7 +6732,7 @@ async function loadAndRenderHistory(chatId, { prefetched = null, switching = fal
     if (gen !== _openGeneration) return { ok: true, error: null, count: 0, superseded: true };
     // This payload is what the rest of the function draws — the identity
     // `reconcileHistory` compares its own fetch against.
-    _renderedHistory = { chatId, fingerprint: _historyFingerprint(history) };
+    _renderedHistory = { chatId, fingerprint: _historyFingerprint(history), lastAssistantId: lastAssistantId(history) };
     _historyLoadedFor = chatId;
   } catch (err) {
     if (gen !== _openGeneration) return { ok: true, error: null, count: 0, superseded: true };
@@ -6969,6 +7025,7 @@ async function openSession(chatId, wsUrlOverride, { restoring = false, reconnect
   // transcript, `currentChatId` or `ws`.
   _userNotesOnConversationChange(chatId, currentChatId);
   const openGen = ++_openGeneration;
+  _stopTurnWatcher();
   _journeyClaimOpen(openGen);
   const prevSock = ws;
   if (ws) { ws.close(); ws = null; }
@@ -7170,6 +7227,7 @@ async function openSession(chatId, wsUrlOverride, { restoring = false, reconnect
   // the ticket's `turn_in_flight` too — there is nothing else to read it from
   // before the socket exists.
   let turnInFlight = turnInFlightHint === true;
+  let turnStatus = turnInFlightHint === true ? { state: "running" } : null;
   if (!wsUrl) {
     try {
       const t = await api(`/api/chat/sessions/${chatId}/ticket`, { method: "POST" });
@@ -7178,6 +7236,9 @@ async function openSession(chatId, wsUrlOverride, { restoring = false, reconnect
       // #1973: the server knows whether an answer is being written right now.
       // Absent on an older server — falsy, i.e. today's behavior.
       turnInFlight = !!(t && t.turn_in_flight);
+      turnStatus = t && t.turn_status && t.turn_status.state
+        ? t.turn_status
+        : { state: turnInFlight ? "running" : "idle" };
     } catch (err) {
       if (openGen !== _openGeneration) return;
       // NOT `_renderRestoreFailure`, even while restoring: the transcript
@@ -7208,6 +7269,7 @@ async function openSession(chatId, wsUrlOverride, { restoring = false, reconnect
   // guard could not do (#2156).
   _reattachGuessedTurn = !!turnInFlight;
   setTurnInFlight(!!turnInFlight, { immediate: true });
+  _turnWatchOwnsSpinner = !!turnInFlight;
   // Arms the reconciliation check in handleFrame's `ready`/`runner_ready`
   // case — see `_historyRecheckPending`'s own comment.
   _historyRecheckPending = true;
@@ -7256,6 +7318,10 @@ async function openSession(chatId, wsUrlOverride, { restoring = false, reconnect
     // submit waits out its 30 s timeout for a `ready` frame that already
     // arrived), and reconnect a conversation nobody is looking at.
     if (ws !== sock) return;
+    if (_turnInFlight) {
+      _turnWatchOwnsSpinner = true;
+      _turnWatcher.observe(chatId, _openGeneration, { state: "running" });
+    }
     // Re-arm so the next openSession starts with an unresolved promise —
     // and, for a reconnect of this same conversation, so that whoever is
     // already awaiting the current one is bridged onto the new attach rather
@@ -7283,6 +7349,7 @@ async function openSession(chatId, wsUrlOverride, { restoring = false, reconnect
     if (ev.code === 1000) return;
     _scheduleWsReconnect(chatId);
   };
+  _turnWatcher.observe(chatId, openGen, turnStatus);
 }
 
 function handleFrame(frame) {
@@ -7324,6 +7391,7 @@ function handleFrame(frame) {
   switch (frame.type) {
     case "ready":
     case "runner_ready":
+      _stopTurnWatcher();
       // Connected is the NORMAL state, and so is having reconnected — the
       // permanent "Connected." pill, the "Disconnected" one and the transient
       // "Resuming session…" line all told the reader about infrastructure

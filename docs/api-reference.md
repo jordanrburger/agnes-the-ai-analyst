@@ -5391,6 +5391,13 @@ field ever being non-empty.
   answer within the bounded wait, answers the same `409 teardown_failed`.
 - /api/chat/sessions/{chat_id}/pin
 - /api/chat/sessions/{chat_id}/prepare
+- /api/chat/sessions/{chat_id}/status — `GET`, a best-effort answer to "is an
+  answer still being written": `{state, last_assistant_message_id}` with `state`
+  one of `running`, `possibly_running`, `uncertain` or `idle`. A busy snapshot
+  counts only while fresh; an expired one is `uncertain`, never `idle`, unless a
+  newer persisted answer proves the turn ended. Owner or live participant only;
+  anyone else, an agent or co-session credential, or a conversation hidden under
+  view-as gets `404`. The ticket response carries the same value as `turn_status`.
 - /api/chat/sessions/{chat_id}/ticket
 - /api/chat/sessions/{chat_id}/title
 - /api/chat/skills
