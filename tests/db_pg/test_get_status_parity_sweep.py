@@ -64,7 +64,7 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
         "src/repositories/user_phone_numbers_pg.py"
     ),
     "GET /api/me/preferences/language": (
-        "user_preferences_repo() is PG-only (0239_user_preferences, A3 ratchet); see "
+        "user_preferences_repo() is PG-only (0240_user_preferences, A3 ratchet); see "
         "src/repositories/user_preferences_pg.py"
     ),
     "GET /api/me/phone-calls": (

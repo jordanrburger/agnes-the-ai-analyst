@@ -180,6 +180,7 @@ _OVERVIEW = {
         "halted_reason": None,
         "checked_through": "2026-10-03T15:00:00Z",
         "failure": "provider_refused_range",
+        "failure_detail": "eth_getLogs: HTTP 413",
         "failed_at": "2026-10-03T15:20:00Z",
     },
     "settled_today_usd": "1",
@@ -240,7 +241,7 @@ def test_overview_prints_current_chain_attention_and_reconciliation():
     assert "chain balance: $42 (observed 2026-10-04T09:59:00Z)" in out
     assert "reconciliation: delayed" in out and "block 7" in out
     assert "payments checked through 2026-10-03T15:00:00Z" in out
-    assert "last scan failed since 2026-10-03T15:20:00Z: provider_refused_range" in out
+    assert "last scan failed since 2026-10-03T15:20:00Z: provider_refused_range (eth_getLogs: HTTP 413)" in out
     assert "needs action:" in out and "Reconciliation is delayed" in out
     assert "recent activity:" in out and "5 USD arrived in the Agent Wallet." in out
     assert out.rstrip().endswith("source: server")
