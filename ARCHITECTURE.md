@@ -244,7 +244,7 @@ Self-contained services with own `__main__.py`, run via Docker Compose profiles.
 | `services/session_pipeline/`, `services/session_processors/` | Session ingestion pipeline + per-corpus processors (facets, …) |
 | `services/slack_bot/` | Slack chat surface (Socket Mode client, imported in-process by `app/main.py`) |
 | `services/teams_bot/` | Microsoft Teams Bot Framework signature verification only — no Teams route wired yet |
-| `services/apps_runner/` | Hosted data-apps sidecar (the only process holding the Docker socket; `--profile apps`) |
+| `services/apps_runner/` | Hosted data-apps sidecar (the only container with the Docker socket mounted; `--profile apps`) |
 | `services/egress_proxy/` | Sandbox egress allowlist proxy |
 | `services/verification_detector/`, `services/kai_engine_stub/` | Verification-request detector; local stub of the chat engine for dev |
 
