@@ -11,9 +11,10 @@ function SlackBindRoute() {
   const { api, bootstrap } = Route.useRouteContext()
   const search = Route.useSearch() as Record<string, unknown>
   const client = useMemo(() => slackBindApi(api), [api])
-  const code = typeof search.code === 'string' && search.code ? search.code : null
+  const code = typeof search.code === 'string' && search.code.trim() ? search.code.trim() : null
   return (
     <SlackBindPage
+      key={code ?? ''}
       brand={bootstrap.instance.brand || 'Agnes'}
       email={bootstrap.user.email ?? ''}
       code={code}
