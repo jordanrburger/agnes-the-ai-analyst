@@ -139,3 +139,37 @@ def materialize_memory_rules(user_email: str, workspace: Path, *, conn: Any | No
     except Exception:
         logger.exception("corporate memory materialization failed for %s — session continues without it", user_email)
         return 0
+
+
+def record_session_memory_delivery(session: Any, *, owner: dict | None = None) -> int:
+    try:
+        from src.corporate_memory.delivery import delivery_enabled
+
+        if session is None or getattr(session, "is_co_session", False) or not delivery_enabled():
+            return 0
+        user_email = getattr(session, "user_email", None)
+        thread_id = getattr(session, "id", None)
+        if not user_email or not thread_id:
+            return 0
+        from app.api.memory import build_agent_bundle
+        from app.chat.session_identity import content_principal, narrows_the_caller
+        from src.corporate_memory.usage import record_delivered
+        from src.repositories import users_repo
+
+        person = owner or users_repo().get_by_email(user_email)
+        if not person:
+            return 0
+        person = dict(person)
+        subject: Any = person
+        if getattr(session, "agent_id", None):
+            principal = content_principal(session, person)
+            if principal is None:
+                return 0
+            if narrows_the_caller(principal, person):
+                subject = principal
+        bundle = build_agent_bundle(subject, None, now=getattr(session, "started_at", None))
+        refs = [(item["id"], item["revision"]) for item in bundle.get("approved") or [] if "revision" in item]
+        return record_delivered(str(thread_id), refs, user_id=person.get("id"))
+    except Exception:
+        logger.exception("corporate memory delivery could not be recorded for session %s", getattr(session, "id", None))
+        return 0

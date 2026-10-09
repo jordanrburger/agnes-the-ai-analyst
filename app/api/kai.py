@@ -1474,6 +1474,9 @@ def _memory_rule_members(
         conn=conn,
         now=getattr(session, "started_at", None),
     )
+    from app.chat.memory_rules import record_session_memory_delivery
+
+    record_session_memory_delivery(session, owner=owner)
     return {f"{RULES_SUBDIR}/{name}": text.encode("utf-8") for name, text in (files or {}).items()}
 
 

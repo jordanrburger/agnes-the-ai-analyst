@@ -3874,6 +3874,9 @@ class ChatManager:
             # memories on the line above.
             self._narrow_session_memory_rules(session, agent_row, session_dir)
 
+        from app.chat.memory_rules import record_session_memory_delivery
+
+        record_session_memory_delivery(session)
         handle = await self._spawn_runner(session, session_dir)
         import time as _t
 
