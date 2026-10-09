@@ -3728,6 +3728,10 @@ def create_app() -> FastAPI:
         "/marketplace/cowork/",
         "/admin/chat/",
     )
+    _PAGES_UNDER_API_PREFIXES = frozenset({"/cli/auth/start"})
+
+    def _is_api_path(path: str) -> bool:
+        return path.startswith(_API_PATH_PREFIXES) and path not in _PAGES_UNDER_API_PREFIXES
 
     # Reader-facing copy for every status the error page can render, keyed by
     # code: (headline, explanation, tone).
@@ -3813,7 +3817,7 @@ def create_app() -> FastAPI:
         substring check below covers that case.
         Devin ANALYSIS_0003 on PR #136 review.
         """
-        if request.url.path.startswith(_API_PATH_PREFIXES):
+        if _is_api_path(request.url.path):
             return False
         accept = request.headers.get("accept", "")
         return "text/html" in accept
@@ -4138,7 +4142,7 @@ def create_app() -> FastAPI:
           and non-HTML clients → JSON ``{"detail": "..."}`` per the existing
           contract.
         """
-        path_is_api = request.url.path.startswith(_API_PATH_PREFIXES) or (
+        path_is_api = _is_api_path(request.url.path) or (
             request.url.path == "/admin/chat" and _asks_for_json(request)
         )
 
@@ -4203,7 +4207,7 @@ def create_app() -> FastAPI:
 
         logger.exception("Unhandled exception on %s %s", request.method, redact_secret_path(request.url.path))
 
-        path_is_api = request.url.path.startswith(_API_PATH_PREFIXES)
+        path_is_api = _is_api_path(request.url.path)
         debug_on = _os.environ.get("DEBUG", "").lower() in ("1", "true", "yes")
         tb_str = _tb.format_exc() if debug_on else None
 

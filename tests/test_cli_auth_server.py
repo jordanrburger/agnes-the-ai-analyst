@@ -15,6 +15,7 @@ class TestCliAuthStart:
         r = client.get(
             "/cli/auth/start",
             params={"port": 54321, "state": "x" * 24},
+            headers={"Accept": "text/html"},
             follow_redirects=False,
         )
         assert r.status_code == 302
@@ -23,7 +24,7 @@ class TestCliAuthStart:
         # The loopback params survive the round-trip through sign-in.
         assert "cli%2Fauth%2Fstart" in loc or "cli/auth/start" in loc
 
-    def test_authenticated_renders_confirm_page(self, seeded_app):
+    def test_authenticated_serves_the_private_spa_shell(self, seeded_app):
         client = seeded_app["client"]
         r = client.get(
             "/cli/auth/start",
@@ -31,20 +32,25 @@ class TestCliAuthStart:
             headers=_auth(seeded_app["admin_token"]),
         )
         assert r.status_code == 200
-        assert "Authorize" in r.text
+        assert 'id="agnes-bootstrap"' in r.text
+        assert r.headers["referrer-policy"] == "no-referrer"
+        assert r.headers["cache-control"] == "no-store"
 
-    @pytest.mark.parametrize("port,state", [
-        (80, "s" * 24),          # privileged port
-        (54321, "short"),        # state too short
-        (999999, "s" * 24),      # port out of range
-    ])
-    def test_validation_rejects_bad_params(self, seeded_app, port, state):
+    @pytest.mark.parametrize(
+        "port,state",
+        [
+            (80, "s" * 24),
+            (54321, "short"),
+            (999999, "s" * 24),
+            (54321, "s" * 257),
+        ],
+    )
+    def test_confirm_rejects_bad_params(self, seeded_app, port, state):
         client = seeded_app["client"]
-        r = client.get(
+        r = client.post(
             "/cli/auth/start",
-            params={"port": port, "state": state},
+            json={"port": port, "state": state},
             headers=_auth(seeded_app["admin_token"]),
-            follow_redirects=False,
         )
         assert r.status_code == 400
 
@@ -53,12 +59,11 @@ def _confirm_and_get_code(client, token, *, port=54321, state="s" * 24) -> str:
     """Drive POST /cli/auth/start and pull the code out of the loopback URL."""
     r = client.post(
         "/cli/auth/start",
-        data={"port": port, "state": state},
+        json={"port": port, "state": state},
         headers=_auth(token),
-        follow_redirects=False,
     )
-    assert r.status_code == 303, r.text
-    loc = r.headers["location"]
+    assert r.status_code == 200, r.text
+    loc = r.json()["redirect_url"]
     parsed = urlparse(loc)
     assert parsed.scheme == "http"
     assert parsed.hostname == "127.0.0.1"
@@ -105,7 +110,6 @@ class TestCliAuthExchange:
         client = seeded_app["client"]
         r = client.post(
             "/cli/auth/start",
-            data={"port": 54321, "state": "s" * 24},
-            follow_redirects=False,
+            json={"port": 54321, "state": "s" * 24},
         )
         assert r.status_code in (401, 403)

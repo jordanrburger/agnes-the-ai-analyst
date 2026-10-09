@@ -215,6 +215,15 @@
       "private": true
     },
     {
+      "path": "/cli/auth/start",
+      "spa": true,
+      "legacy": false,
+      "title": "Authorize CLI",
+      "chrome": "app",
+      "admin": false,
+      "private": true
+    },
+    {
       "path": "/mcp-connect",
       "spa": true,
       "legacy": false,
