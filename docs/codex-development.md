@@ -37,6 +37,7 @@ one-time setup and what differs.
 | agents in `.claude/agents/` | Codex subagents of the same names, from `.codex/agents/` |
 | the `SessionStart` worktree link | the same script, from `.codex/hooks.json` |
 | the `PostToolUse` quality hook | the same script, once per file an edit touched; its advisory output (a skipped check, type findings) reaches the model too |
+| the `PostToolUse` PR hook (`pr_next_step.py --hook` after a push or `gh pr …`) | the same script, through `scripts/codex_hook.py` on a `Bash` tool call |
 | path rules in `.claude/rules/` | the rule text added to the context before an edit to a matching file, plus a skill of the same name |
 
 ## Check that it loaded

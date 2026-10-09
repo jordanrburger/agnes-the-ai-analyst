@@ -439,6 +439,17 @@ def test_main_outside_a_git_repository_exits_zero(tmp_path):
     assert _run(["post-tool-use"], json.dumps(payload)).returncode == 0
 
 
+def test_main_post_tool_use_on_a_shell_command_delivers_pr_next_step_output(tmp_path):
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    script = tmp_path / "scripts" / "dev" / "pr_next_step.py"
+    script.parent.mkdir(parents=True)
+    script.write_text("import sys\nassert sys.argv[1:] == ['--hook']\nsys.stdout.write(sys.stdin.read().upper())\n")
+    payload = {"cwd": _root(tmp_path), "tool_name": "Bash", "tool_input": {"command": "git push"}}
+    result = _run(["post-tool-use"], json.dumps(payload))
+    assert result.returncode == 0
+    assert '"COMMAND": "GIT PUSH"' in result.stdout
+
+
 def test_main_rejects_unknown_subcommand():
     result = _run(["bogus"], "{}")
     assert result.returncode == 1

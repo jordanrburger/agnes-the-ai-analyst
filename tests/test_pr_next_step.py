@@ -24,10 +24,12 @@ from scripts.dev.pr_next_step import (
     Verdict,
     classify,
     collect,
+    hook_context,
     parse_signals,
     pushed_at_of,
     render,
     unpushed_commits,
+    watch,
 )
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -465,3 +467,113 @@ def test_the_ejection_reason_is_read_as_github_reports_it(reason, state):
     assert signals.last_removal is not None and signals.last_removal.reason == reason
     assert signals.ejection == reason
     assert classify(signals, now=datetime(2026, 10, 8, 11, 5, tzinfo=UTC)).state == state
+
+
+class _Clock:
+    def __init__(self) -> None:
+        self.now = _at(30)
+        self.slept: list[float] = []
+
+    def sleep(self, seconds: float) -> None:
+        self.slept.append(seconds)
+        self.now += timedelta(seconds=seconds)
+
+
+def test_watch_returns_once_the_verdict_is_no_longer_wait():
+    clock = _Clock()
+    states = iter([_ready(review_decision="REVIEW_REQUIRED"), _ready(review_decision="REVIEW_REQUIRED"), _ready()])
+    decision, _ = watch(lambda: next(states), clock=lambda: clock.now, sleep=clock.sleep)
+    assert (decision.state, decision.verdict) == (State.AUTO_MERGE_OFF, Verdict.ACT)
+    assert clock.slept == [60.0, 60.0]
+
+
+def test_watch_gives_up_after_its_limit_on_a_wait_without_a_deadline():
+    clock = _Clock()
+    stacked = _ready(base_ref="feature-parent", parent_pr=7)
+    decision, _ = watch(lambda: stacked, clock=lambda: clock.now, sleep=clock.sleep)
+    assert (decision.state, decision.verdict) == (State.STACKED, Verdict.WAIT)
+    assert len(clock.slept) == 60
+
+
+def test_watch_rides_out_a_transient_failure_but_not_a_persistent_one():
+    clock = _Clock()
+    calls = iter([SignalsUnavailable("blip"), _ready()])
+
+    def flaky() -> Signals:
+        item = next(calls)
+        if isinstance(item, Exception):
+            raise item
+        return item
+
+    assert watch(flaky, clock=lambda: clock.now, sleep=clock.sleep)[0].state == State.AUTO_MERGE_OFF
+
+    def broken() -> Signals:
+        raise SignalsUnavailable("down")
+
+    with pytest.raises(SignalsUnavailable):
+        watch(broken, clock=lambda: clock.now, sleep=clock.sleep)
+
+
+@pytest.mark.parametrize("command", ["git status", "git log --oneline", "echo gh pr view 12", "pytest"])
+def test_the_hook_ignores_commands_that_do_not_move_a_pr(command):
+    assert hook_context({"tool_input": {"command": command}}, branch_pr=lambda cwd: 1, decide=str) is None
+
+
+@pytest.mark.parametrize(
+    ("command", "expected"),
+    [
+        ("gh pr merge 3796 --merge --auto", 3796),
+        ("gh pr ready #42", 42),
+        ("git push -u origin HEAD", 7),
+        ("git commit -m x && git push", 7),
+        ("gh pr create --fill", 7),
+    ],
+)
+def test_the_hook_reads_the_named_pr_or_the_branch_pr(command, expected):
+    asked = []
+    context = hook_context(
+        {"tool_input": {"command": command}, "cwd": "/w"},
+        branch_pr=lambda cwd: asked.append(cwd) or 7,
+        decide=lambda n: f"WAIT [ci-pending] PR #{n}",
+    )
+    assert context is not None and context.endswith(f"PR #{expected}")
+    assert asked == ([] if expected != 7 else ["/w"])
+
+
+def test_the_hook_says_nothing_on_a_branch_without_a_pr():
+    assert hook_context({"tool_input": {"command": "git push"}}, branch_pr=lambda cwd: None, decide=str) is None
+
+
+def test_the_hook_retries_a_push_github_has_not_recorded_yet():
+    attempts = []
+
+    def decide(number: int) -> str:
+        attempts.append(number)
+        if len(attempts) < 3:
+            raise SignalsUnavailable("no push of abc in the branch activity")
+        return "WAIT [devin-not-started]"
+
+    slept: list[float] = []
+    context = hook_context(
+        {"tool_input": {"command": "git push"}}, branch_pr=lambda cwd: 5, decide=decide, sleep=slept.append
+    )
+    assert context is not None and context.endswith("WAIT [devin-not-started]")
+    assert len(slept) == 2
+
+
+def test_the_hook_falls_back_to_a_reminder_when_github_never_answers():
+    def decide(number: int) -> str:
+        raise SignalsUnavailable("down")
+
+    context = hook_context(
+        {"tool_input": {"command": "git push"}}, branch_pr=lambda cwd: 5, decide=decide, sleep=lambda s: None
+    )
+    assert context is not None and "python3 scripts/dev/pr_next_step.py 5" in context
+
+
+def test_the_hook_is_wired_into_claude_code_and_codex():
+    claude = json.loads((REPO_ROOT / ".claude" / "settings.json").read_text())["hooks"]["PostToolUse"]
+    commands = [h["command"] for entry in claude if entry.get("matcher") == "Bash" for h in entry["hooks"]]
+    assert any('scripts/dev/pr_next_step.py" --hook' in c for c in commands)
+    codex = json.loads((REPO_ROOT / ".codex" / "hooks.json").read_text())["hooks"]["PostToolUse"]
+    assert "Bash" in codex[0]["matcher"].split("|")

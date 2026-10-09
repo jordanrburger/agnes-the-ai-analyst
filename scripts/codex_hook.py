@@ -16,6 +16,7 @@ from pathlib import Path
 _PATCH_TARGETS = ("*** Add File: ", "*** Update File: ", "*** Move to: ")
 QUALITY_SCRIPT = os.path.join("scripts", "post-edit-quality.sh")
 MIRROR_SCRIPT = os.path.join("scripts", "frontend_mirror_notice.py")
+PR_NEXT_STEP_SCRIPT = os.path.join("scripts", "dev", "pr_next_step.py")
 RULES_DIR = os.path.join(".claude", "rules")
 STATE_DIR = Path(tempfile.gettempdir()) / "agnes-codex-rules"
 _EVENTS = ("post-tool-use", "pre-tool-use")
@@ -150,6 +151,17 @@ def post_tool_use(
     return code, _SEPARATOR.join(part for part in (blocking, advisory) if part)
 
 
+def pr_next_step_output(payload: dict, root: str) -> str:
+    result = subprocess.run(
+        [sys.executable, os.path.join(root, PR_NEXT_STEP_SCRIPT), "--hook"],
+        input=json.dumps(payload),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return result.stdout if result.returncode == 0 else ""
+
+
 def parse_rule(text: str) -> tuple[list[str], str]:
     if not text.startswith("---\n"):
         return [], text
@@ -224,6 +236,9 @@ def main(argv: list[str]) -> int:
         return 0
     root = git_toplevel(_cwd_of(payload, os.getcwd()))
     if root is None:
+        return 0
+    if argv[1] == "post-tool-use" and payload.get("tool_name") == "Bash":
+        sys.stdout.write(pr_next_step_output(payload, root))
         return 0
     if argv[1] == "post-tool-use":
         code, message = post_tool_use(payload, root)

@@ -6,6 +6,7 @@ import json
 import re
 import subprocess
 import sys
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -24,6 +25,13 @@ BRIDGE_WORKFLOW = "devin-clean-approves.yml"
 REQUIRED_CHECKS = ("test", "docker-build")
 FAILED_OUTCOMES = frozenset({"FAILURE", "ERROR", "CANCELLED", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE"})
 DONE_OUTCOMES = frozenset({"SUCCESS", "SKIPPED", "NEUTRAL"})
+WATCH_INTERVAL = timedelta(seconds=60)
+WATCH_LIMIT = timedelta(minutes=60)
+WATCH_FAILURES = 3
+HOOK_ATTEMPTS = 4
+HOOK_RETRY_SECONDS = 3.0
+PR_COMMAND_RE = re.compile(r"\b(?:git\s+push|gh\s+pr\s+(?:create|ready|merge))\b")
+PR_NUMBER_RE = re.compile(r"\bgh\s+pr\s+(?:ready|merge)\s+#?(\d+)\b")
 
 DEVIN_SETTLE = timedelta(seconds=120)
 DEVIN_START_TIMEOUT = timedelta(minutes=10)
@@ -804,12 +812,124 @@ def render(decision: Decision, *, as_json: bool, unpushed: int = 0) -> str:
     return text
 
 
+def watch(
+    collect_signals: Callable[[], Signals],
+    *,
+    clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+    sleep: Callable[[float], None] = time.sleep,
+    interval: timedelta = WATCH_INTERVAL,
+    limit: timedelta = WATCH_LIMIT,
+) -> tuple[Decision, Signals]:
+    started = clock()
+    failures = 0
+    while True:
+        try:
+            signals = collect_signals()
+        except SignalsUnavailable:
+            failures += 1
+            if failures >= WATCH_FAILURES:
+                raise
+            sleep(interval.total_seconds())
+            continue
+        failures = 0
+        now = clock()
+        decision = classify(signals, now=now)
+        if decision.verdict != Verdict.WAIT or now - started >= limit:
+            return decision, signals
+        sleep(interval.total_seconds())
+
+
+def _hook_command(payload: dict) -> str:
+    tool_input = payload.get("tool_input")
+    command = tool_input.get("command") if isinstance(tool_input, dict) else None
+    return command if isinstance(command, str) else ""
+
+
+def _branch_pr(cwd: str | None) -> int | None:
+    proc = subprocess.run(
+        ["gh", "pr", "view", "--json", "number", "-q", ".number"], capture_output=True, text=True, check=False, cwd=cwd
+    )
+    number = proc.stdout.strip()
+    return int(number) if proc.returncode == 0 and number.isdigit() else None
+
+
+def hook_context(
+    payload: dict,
+    *,
+    branch_pr: Callable[[str | None], int | None] = _branch_pr,
+    decide: Callable[[int], str] | None = None,
+    sleep: Callable[[float], None] = time.sleep,
+) -> str | None:
+    command = _hook_command(payload)
+    if not PR_COMMAND_RE.search(command):
+        return None
+    cwd = payload.get("cwd") if isinstance(payload.get("cwd"), str) else None
+    named = PR_NUMBER_RE.search(command)
+    number = int(named.group(1)) if named else branch_pr(cwd)
+    if number is None:
+        return None
+    run = decide or (lambda n: _decide_text(n, cwd))
+    for attempt in range(HOOK_ATTEMPTS):
+        try:
+            return "pr_next_step after `" + command.strip()[:120] + "`:\n" + run(number)
+        except SignalsUnavailable:
+            if attempt + 1 < HOOK_ATTEMPTS:
+                sleep(HOOK_RETRY_SECONDS)
+    return (
+        f"pr_next_step could not read PR #{number} yet. Run python3 scripts/dev/pr_next_step.py {number} "
+        "before you wait on it."
+    )
+
+
+def _decide_text(number: int, cwd: str | None) -> str:
+    repo = _repo(cwd)
+    signals = collect(repo, number)
+    decision = classify(signals, now=datetime.now(UTC))
+    text = render(decision, as_json=False, unpushed=unpushed_commits(signals.head_ref, signals.head_sha))
+    return text + _watch_hint(decision)
+
+
+def _repo(cwd: str | None = None) -> str:
+    proc = subprocess.run(
+        ["gh", "repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner"],
+        capture_output=True,
+        text=True,
+        check=False,
+        cwd=cwd,
+    )
+    if proc.returncode != 0:
+        raise SignalsUnavailable(f"gh repo view failed: {proc.stderr.strip()}")
+    return proc.stdout.strip()
+
+
+def _watch_hint(decision: Decision) -> str:
+    if decision.verdict != Verdict.WAIT:
+        return ""
+    return (
+        f"\nTo wait, run python3 scripts/dev/pr_next_step.py {decision.pr} --watch in the background: it checks "
+        "every minute and exits when there is something to do or the wait runs out. Do not end your turn "
+        "without it."
+    )
+
+
+def run_hook(stream=sys.stdin) -> int:
+    try:
+        payload = json.load(stream)
+        context = hook_context(payload) if isinstance(payload, dict) else None
+    except Exception:  # noqa: BLE001
+        return 0
+    if context:
+        output = {"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": context}}
+        sys.stdout.write(json.dumps(output) + "\n")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="Read a pull request's CI, Devin, approval and merge-queue signals and say whether to "
         "WAIT, ACT or ESCALATE, and the exact next step."
     )
-    parser.add_argument("pr", type=int)
+    parser.add_argument("pr", type=int, nargs="?")
     parser.add_argument("--repo", default=None, help="owner/name; defaults to the current checkout's repository")
     parser.add_argument("--json", action="store_true")
     parser.add_argument(
@@ -817,10 +937,30 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="the person you work for has shown they want this change shipped; a draft then gets ACT gh pr ready",
     )
+    parser.add_argument(
+        "--watch",
+        action="store_true",
+        help="re-check every minute until the verdict is not WAIT, or for at most 60 minutes",
+    )
+    parser.add_argument(
+        "--hook", action="store_true", help="read a PostToolUse hook payload on stdin and print the hook output"
+    )
     args = parser.parse_args(argv)
+    if args.hook:
+        return run_hook()
+    if args.pr is None:
+        parser.error("the PR number is required")
     try:
-        repo = args.repo or _gh("repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner").strip()
-        signals = dataclasses.replace(collect(repo, args.pr), ship_intent=args.ship)
+        repo = args.repo or _repo()
+
+        def read() -> Signals:
+            return dataclasses.replace(collect(repo, args.pr), ship_intent=args.ship)
+
+        if args.watch:
+            decision, signals = watch(read)
+        else:
+            signals = read()
+            decision = classify(signals, now=datetime.now(UTC))
     except SignalsUnavailable as exc:
         message = f"ESCALATE [signals-unavailable] PR #{args.pr}\nCould not read the PR's signals ({exc}). Do not wait."
         print(
@@ -829,8 +969,8 @@ def main(argv: list[str] | None = None) -> int:
             else message
         )
         return 2
-    decision = classify(signals, now=datetime.now(UTC))
-    print(render(decision, as_json=args.json, unpushed=unpushed_commits(signals.head_ref, signals.head_sha)))
+    text = render(decision, as_json=args.json, unpushed=unpushed_commits(signals.head_ref, signals.head_sha))
+    print(text if args.json else text + _watch_hint(decision))
     return 0
 
 
