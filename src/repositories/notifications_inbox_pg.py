@@ -265,15 +265,23 @@ class NotificationsInboxPgRepository:
             )
 
     def counts(self, user_id: str, needs_you_kinds: Sequence[str]) -> dict[str, int]:
+        # A backlog row ("N ... from before the Inbox") stands for N waiting items,
+        # so it weighs N here; every other row weighs 1. This keeps the tab, the
+        # bell and the section heading on the same number.
+        weight = (
+            "CASE WHEN kind = 'admin_queue' AND target_type = 'admin_queue' AND event_key = 'admin_queue:' || target_id "
+            "THEN GREATEST(1, (SELECT count(*) FROM admin_queue_backlog b WHERE b.queue_key = notifications.target_id)) "
+            "ELSE 1 END"
+        )
         with self._engine.connect() as conn:
             row = (
                 conn.execute(
                     sa.text(
                         f"SELECT "
                         f"count(*) FILTER (WHERE read_at IS NULL AND resolved_at IS NULL) AS unread, "
-                        f"count(*) FILTER (WHERE {_NEEDS_YOU}) AS needs_you, "
-                        f"count(*) FILTER (WHERE {_NEEDS_YOU} AND created_at > "
-                        f"COALESCE((SELECT seen_at FROM notification_inbox_seen WHERE user_id = :uid), 'epoch'::timestamptz)) "
+                        f"COALESCE(sum({weight}) FILTER (WHERE {_NEEDS_YOU}), 0) AS needs_you, "
+                        f"COALESCE(sum({weight}) FILTER (WHERE {_NEEDS_YOU} AND created_at > "
+                        f"COALESCE((SELECT seen_at FROM notification_inbox_seen WHERE user_id = :uid), 'epoch'::timestamptz)), 0) "
                         f"AS needs_you_new, "
                         f"count(*) FILTER (WHERE NOT ({_NEEDS_YOU}) AND read_at IS NULL AND resolved_at IS NULL) "
                         f"AS updates_unread "

@@ -14,19 +14,30 @@ export interface DialogShellProps {
   children?: ReactNode
   actions: ReactNode
   onDismiss: () => void
+  /** Id of the field to focus when the dialog opens (default: the first action button). */
+  initialFocusId?: string
 }
 
-export function DialogShell({ open, title, body, children, actions, onDismiss }: DialogShellProps) {
+export function DialogShell({
+  open,
+  title,
+  body,
+  children,
+  actions,
+  onDismiss,
+  initialFocusId,
+}: DialogShellProps) {
   const titleId = useId()
   const card = useRef<HTMLDivElement | null>(null)
   useEffect(() => {
     if (!open) return
     const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null
-    card.current?.querySelector<HTMLElement>('.modal-actions button')?.focus()
+    const field = initialFocusId ? document.getElementById(initialFocusId) : null
+    ;(field ?? card.current?.querySelector<HTMLElement>('.modal-actions button'))?.focus()
     return () => {
       if (opener?.isConnected) opener.focus()
     }
-  }, [open])
+  }, [open, initialFocusId])
   useEffect(() => {
     if (!open) return
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onDismiss()
