@@ -7,7 +7,7 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from src.repositories import user_phone_numbers_repo
+from src.repositories import user_phone_numbers_repo, user_preferences_repo
 from src.repositories.user_phone_numbers_pg import MAX_ATTEMPTS, VerifyResult
 from src.voice.config import require_voice_ready
 from src.voice.twilio import TwilioClient, TwilioError, twiml_enrolment_code
@@ -40,10 +40,10 @@ def code_hash(challenge_id: str, code: str) -> str:
     return hashlib.sha256(f"{challenge_id}:{code}".encode()).hexdigest()
 
 
-def _enrolment_twiml(code: str) -> str:
+def _enrolment_twiml(code: str, language: str | None = None) -> str:
     from app.instance_config import get_instance_brand_short
 
-    return twiml_enrolment_code(get_instance_brand_short(), code)
+    return twiml_enrolment_code(get_instance_brand_short(), code, language or "en")
 
 
 def start_enrolment(user: dict, raw_number: str, *, twilio: TwilioClient | None = None) -> dict:
@@ -60,6 +60,7 @@ def start_enrolment(user: dict, raw_number: str, *, twilio: TwilioClient | None 
     now = datetime.now(UTC)
     if repo.challenges_since(user["id"], now - timedelta(days=1)) >= MAX_CHALLENGES_PER_DAY:
         raise EnrolmentError(429, "enrolment_rate_limited")
+    language = user_preferences_repo().get_language(user["id"])
     challenge_id = str(uuid.uuid4())
     code = f"{secrets.randbelow(10**6):06d}"
     challenge = repo.create_challenge(
@@ -71,7 +72,7 @@ def start_enrolment(user: dict, raw_number: str, *, twilio: TwilioClient | None 
     )
     client = twilio or TwilioClient(str(credentials.twilio_account_sid), str(credentials.twilio_auth_token))
     try:
-        client.create_call(to=e164, from_=config.enrolment_from_number, twiml=_enrolment_twiml(code))
+        client.create_call(to=e164, from_=config.enrolment_from_number, twiml=_enrolment_twiml(code, language))
     except TwilioError as exc:
         raise EnrolmentError(502, "enrolment_call_failed") from exc
     return {"challenge_id": challenge["id"], "expires_at": challenge["expires_at"], "e164": e164}

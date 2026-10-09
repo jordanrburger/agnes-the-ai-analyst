@@ -1,7 +1,7 @@
 """Inbox: remember who resolved a notification so their own view can say "by you".
 
-Revision ID: 0243_notifications_resolved_by
-Revises: 0242_admin_queue_backlog
+Revision ID: 0245_notifications_resolved_by
+Revises: 0244_admin_queue_backlog
 Create Date: 2026-10-08
 """
 
@@ -12,8 +12,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0243_notifications_resolved_by"
-down_revision: str | Sequence[str] | None = "0242_admin_queue_backlog"
+revision: str = "0245_notifications_resolved_by"
+down_revision: str | Sequence[str] | None = "0244_admin_queue_backlog"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
