@@ -274,7 +274,7 @@ export function ApprovalEditor({
         {unplaced.length > 0 && (
           <Alert variant="error">{unplaced.map((f) => f.message).join(' ')}</Alert>
         )}
-        {previewFindings.length > 0 && !hasSaved && (
+        {previewFindings.length > 0 && (
           <Note tone="warn">{previewFindings.map((f) => f.message).join(' ')}</Note>
         )}
         <div className="tw:grid tw:grid-cols-1 tw:gap-4 tw:md:grid-cols-2">

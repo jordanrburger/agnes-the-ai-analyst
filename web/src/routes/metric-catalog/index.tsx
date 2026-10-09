@@ -103,7 +103,12 @@ function MetricCatalogRoute() {
         },
         messages: {
           loading: 'Loading…',
-          empty: <p>No metrics are registered yet.</p>,
+          empty:
+            Object.keys(search).length > 0 ? (
+              <p>No metrics match these filters.</p>
+            ) : (
+              <p>No metrics are registered yet.</p>
+            ),
           failed: list.error ? 'Failed to load: ' + list.error.message : undefined,
         },
       }}
