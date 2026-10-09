@@ -48,11 +48,15 @@ def test_a_chat_sandbox_search_records_what_it_retrieved(world):
 
 
 def test_a_browser_or_pat_search_records_nothing(world):
-    from src.repositories import memory_item_usage_repo
+    import sqlalchemy as sa
 
-    world.approve(STATEMENT, domains=["md_finance"])
-    world.client.get("/api/knowledge/search", params={"q": "bench"}, headers=world.headers("fin1"))
-    assert memory_item_usage_repo().list_for_thread("chat", "chat-1") == []
+    from src.db_pg import get_engine
+
+    item_id = world.approve(STATEMENT, domains=["md_finance"])
+    response = world.client.get("/api/knowledge/search", params={"q": "bench"}, headers=world.headers("fin1"))
+    assert [h["id"] for h in _knowledge(response)] == [item_id]
+    with get_engine().connect() as conn:
+        assert conn.execute(sa.text("SELECT count(*) FROM memory_item_usage")).scalar_one() == 0
 
 
 def test_a_failing_usage_write_does_not_fail_the_search(world, monkeypatch):
@@ -66,3 +70,17 @@ def test_a_failing_usage_write_does_not_fail_the_search(world, monkeypatch):
     monkeypatch.setattr(usage_pg.MemoryItemUsagePgRepository, "record", _boom)
     response = world.client.get("/api/knowledge/search", params={"q": "bench"}, headers=_chat_headers("fin1", "chat-2"))
     assert len(_knowledge(response)) == 1
+
+
+def test_a_failing_memory_leg_degrades_instead_of_failing_the_search(world, monkeypatch):
+    import src.corporate_memory.search as memory_search
+
+    world.approve(STATEMENT, domains=["md_finance"])
+
+    def _boom(*args, **kwargs):
+        raise RuntimeError("memory store down")
+
+    monkeypatch.setattr(memory_search, "search_items", _boom)
+    response = world.client.get("/api/knowledge/search", params={"q": "bench"}, headers=world.headers("fin1"))
+    assert _knowledge(response) == []
+    assert response.json()["degraded"] == {"memory": "search_unavailable"}

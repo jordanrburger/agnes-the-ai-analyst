@@ -32,6 +32,7 @@ from app.auth.access import (
     require_resource_access,
 )
 from app.auth.dependencies import _get_db, get_current_user
+from app.auth.session_binding import request_chat_session_id
 from app.auth.session_principal import PRINCIPAL_TYPES
 from app.file_response import DisconnectAwareFileResponse
 from app.library_model import LIBRARY_DISPATCH, library_file_href
@@ -61,6 +62,11 @@ from src.search.unified import unified_search
 _CHUNK_LEG_DEGRADED_NOTE = (
     "Document search is temporarily unavailable for this query; other results below "
     "are unaffected. Retry shortly, or narrow with a specific collection."
+)
+
+_MEMORY_LEG_DEGRADED_NOTE = (
+    "Corporate Memory search is temporarily unavailable for this query; other results below "
+    "are unaffected. Retry shortly."
 )
 
 logger = logging.getLogger(__name__)
@@ -423,7 +429,15 @@ async def knowledge_search(
     from src.corporate_memory.delivery import audience_for, delivery_enabled
     from src.corporate_memory.search import search_items
 
-    memory_hits = search_items(audience_for(user), q, k=k) if delivery_enabled() else None
+    memory_hits: list[dict[str, Any]] | None = None
+    memory_degraded = False
+    if delivery_enabled():
+        try:
+            memory_hits = search_items(audience_for(user), q, k=k)
+        except Exception:
+            logger.exception("knowledge search: memory leg unavailable, degrading to empty")
+            memory_hits = []
+            memory_degraded = True
 
     results = unified_search(
         q,
@@ -437,7 +451,7 @@ async def knowledge_search(
         knowledge_hits=memory_hits,
         k=k,
     )
-    chat_session_id = getattr(request.state, "chat_session_id", None)
+    chat_session_id = request_chat_session_id(request, user)
     if memory_hits and chat_session_id:
         from src.audit_helpers import identity_for_audit
         from src.corporate_memory.usage import record_retrieved
@@ -466,9 +480,17 @@ async def knowledge_search(
     # built above, so the flag survives unified_search's merge.
     if getattr(results, "capped", False):
         payload["candidates_capped"] = True
+    degraded: dict[str, str] = {}
+    degraded_notes: list[str] = []
     if chunk_degraded:
-        payload["degraded"] = {"chunk": chunk_degraded_reason}
-        payload["degraded_note"] = chunk_degraded_note
+        degraded["chunk"] = chunk_degraded_reason
+        degraded_notes.append(chunk_degraded_note)
+    if memory_degraded:
+        degraded["memory"] = "search_unavailable"
+        degraded_notes.append(_MEMORY_LEG_DEGRADED_NOTE)
+    if degraded:
+        payload["degraded"] = degraded
+        payload["degraded_note"] = " ".join(degraded_notes)
     if not results:
         payload["searched_collections"] = len(corpus_ids)
         payload["searched_tables"] = len(tables)

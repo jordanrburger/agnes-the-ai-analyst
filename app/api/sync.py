@@ -2811,16 +2811,18 @@ def _digest_entries(user) -> list:
 
 
 def _memory_items_domains_section(dom_entries, user) -> list:
-    from src.corporate_memory.delivery import audience_for, domain_bundle, domain_bundle_md5
+    from src.corporate_memory.delivery import audience_for, domain_bundle_from, domain_bundle_md5
+    from src.repositories import memory_items_repo
 
     audience = audience_for(user)
     repo = memory_domains_repo()
+    active = memory_items_repo().list_active_for_delivery()
     out: list = []
     for entry in dom_entries:
         dom = repo.get(entry.id)
         if not dom:
             continue
-        body, items = domain_bundle(audience, dom)
+        body, items = domain_bundle_from(audience, dom, active)
         out.append(
             {
                 "id": dom["id"],

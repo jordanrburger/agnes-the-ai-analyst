@@ -297,6 +297,7 @@ def unified_search(
     buckets.append(resolved_chunk_hits)
 
     knowledge_bucket: List[Dict[str, Any]] = []
+    # None = privileged viewer (no filter); [] = zero grants → fail-closed.
     knowledge_enabled = user_groups is None or granted_domains is None or bool(user_groups or granted_domains)
     if knowledge_hits is not None:
         knowledge_bucket = [dict(h) for h in knowledge_hits]
@@ -318,6 +319,8 @@ def unified_search(
                     "title": item.get("title"),
                     "snippet": content[:280],
                     "domain": item.get("domain"),
+                    # BM25 rank order only (the repo returns no score in the
+                    # ILIKE fallback) — decay by position, top hit = 1.0.
                     "score": 1.0 / (1 + rank),
                 }
             )

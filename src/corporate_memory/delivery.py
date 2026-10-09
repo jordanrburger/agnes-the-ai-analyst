@@ -189,6 +189,15 @@ def agent_bundle(subject: Any, *, budget_tokens: int, now: datetime | None = Non
     }
 
 
+def domain_bundle_from(
+    audience: DeliveryAudience, domain: Mapping, items: Sequence[Mapping]
+) -> tuple[str, list[dict]]:
+    domain_id = str(domain["id"])
+    selected = [dict(item) for item in items if admits(audience, item, domain_id=domain_id)]
+    return render_domain_bundle(domain, selected), selected
+
+
 def domain_bundle(audience: DeliveryAudience, domain: Mapping) -> tuple[str, list[dict]]:
-    items = select_items(audience, domain_id=str(domain["id"]))
-    return render_domain_bundle(domain, items), items
+    from src.repositories import memory_items_repo
+
+    return domain_bundle_from(audience, domain, memory_items_repo().list_active_for_delivery())
