@@ -1,0 +1,149 @@
+# Memory benchmark — LoCoMo and LongMemEval on a local Agnes
+
+The offline harness from `docs/superpowers/specs/2026-10-08-memory-benchmarks-design.md` (tracking: #3840). It
+measures Agnes personal memory (Memory Notes) against the baselines every published memory number has to sit next to.
+Everything runs on one laptop: no tunnel, no hosted sandbox, no shared instance, nothing published.
+
+## Arms
+
+| Arm | What the answerer is given |
+|---|---|
+| `a0` no memory | nothing |
+| `a1` full context | the whole history, every session dated |
+| `a2` raw-turn RAG | the 10 best-matching raw turns (BM25, lexical only), dated |
+| `b1` Memory Notes, neutral relay | the `agnes_memory.md` a fresh session of that user receives, after every session was relayed to the user's default agent as one real one-shot `/responses` turn |
+| `b1i` Memory Notes, instructed relay | the same, each relay ending "Keep anything worth remembering about me." A diagnostic ceiling for the write path, never a headline |
+| `b1e2e` end-to-end | the question asked to the same agent through `/responses`, its own model and tools; reported beside the headline, never pooled with it |
+
+`a0`–`b1i` share one pinned answerer (`claude-sonnet-5-5`) and prompt (`answer.py`), so they differ only in context.
+
+Judges:
+- **LongMemEval:** the official per-type prompts, verbatim (`xiaowu0162/LongMemEval@9e0b455f`).
+- **LoCoMo, categories 1–4:** the official token F1 (`snap-research/locomo@3eb6f2c5`), plus the Mem0-paper J judge
+  as reproduced in `getzep/zep-papers@4434662f`.
+- **LoCoMo category 5 (adversarial):** scored separately with LongMemEval's abstention prompt, never in the headline.
+- **Judge model:** `claude-opus-5-5`. The spec's `gpt-4o-2024-08-06` needs an OpenAI key, so pass `--judge-model` to
+  change it.
+
+## Tiers (`tiers.yaml`)
+
+| Tier | LoCoMo | LongMemEval | End-to-end questions | Use |
+|---|---|---|---|---|
+| `regression` | `conv-26` (199 questions, 152 in the headline) | oracle variant, 5 per type with one abstention where the type has one (30 questions) | 25 per LoCoMo conversation, 1 per LongMemEval question | every memory milestone |
+| `prepublication` | all 10 | `_s`, 5 per type | same | before a publication run |
+| `publication` | all 10 | `_s`, all 500 | none | public numbers |
+| `smoke` | — | oracle variant, 1 per type (6 questions) | 1 per question | checking a stack or harness change in about 15 minutes, a few dollars |
+
+## What the report holds
+
+`bench.md` and `bench.json` are written to `.bench-runs/<tier>/`. They contain:
+- per dataset and per arm: the headline accuracy with a 95% bootstrap interval, F1, and mean context size;
+- per category or question type;
+- the LoCoMo owner/partner split, which separates questions about the notebook's owner from questions about the
+  other speaker;
+- A2's evidence recall at k.
+
+For the notebook arms, **why each wrong answer was wrong**:
+- **never written:** a capture-policy miss;
+- **shadowed by the budget:** the note exists but fell outside the 24,000-character notebook budget;
+- **written, not used:** a retrieval or answering miss.
+
+Cost:
+- **Instance-side, per phase:** each relayed session and each end-to-end question is the difference in that bench
+  user's row of `GET /api/admin/telemetry/llm-cost?by=user`. Each user runs one item at a time, so the attribution
+  is exact while items run in parallel.
+- **Harness-side, per purpose:** taken from the priced `llm generation` records of `connectors/llm`.
+
+Per-question rows are in `<arm>/judged.jsonl`. Notebooks are frozen per item at
+`<arm>/items/<dataset>/<item>/notebook.md`, with `ingest.jsonl` beside them.
+
+## What the stack is
+
+`scripts/bench_memory/stack.sh up` starts the following:
+- **Agnes:** this checkout on `127.0.0.1:8765`, with real authentication (no `LOCAL_DEV_MODE`). App state lives in
+  the container `agnes-bench-pg` (`127.0.0.1:5435`), and the admin is created through `/auth/bootstrap`.
+- **The kai-agent engine:** `keboola/ui` at a pinned commit, as the container `agnes-bench-engine` on
+  `127.0.0.1:3000`.
+- **The sandbox gateway:** this repo's `services/apps_runner`, as the container `agnes-bench-gateway` on
+  `127.0.0.1:8600`. Chat sandboxes are local containers of `kai-sandbox:bench`, built from
+  `keboola/kai-sandbox-image` at a pinned commit.
+
+Sandboxes and the engine reach Agnes at `host.docker.internal`. Paused sandboxes are reaped after 60 s
+(`KAI_SANDBOX_PAUSED_MAX_AGE_S`), because one-shot chats never resume.
+
+The instance's settings are in `instance.yaml`:
+- `chat_user_memory` on;
+- the kai-agent provider;
+- broker MCP on;
+- `chat.agent_memory_writes_per_hour: 1000`, because the default of 20 rate-limits a replay.
+
+The first ingest provisions a pool of bench users through the real API. Each user is created by the admin,
+redeems a reset link, logs in, and mints a PAT. Its default agent is set to `memory_write_mode=auto`. Each user
+then works through items one at a time, clearing its notebook between items.
+
+## Prerequisites
+
+- Docker Desktop, with at least 6 GB for its VM.
+- `git`, `jq`, `openssl`, `curl` and `uv`.
+- A `keboola/ui` checkout, and read access to `keboola/kai-sandbox-image`.
+- A file containing `ANTHROPIC_API_KEY=...`; your Agnes `.env` will do. The key is copied only into the gitignored
+  `.bench-runs/instance/`. The harness's own calls go through `connectors/llm`, whose existing fallback reads the same
+  variable. No new configuration is introduced.
+- Free ports 8765, 5435, 3000 and 8600 on 127.0.0.1.
+
+## Run it
+
+From your main Agnes checkout (keep the Mac awake while it runs, e.g. `caffeinate -i` in another terminal):
+
+```bash
+git fetch origin claude/memory-bench-spike
+git worktree add --detach ../agnes-memory-bench origin/claude/memory-bench-spike
+cd ../agnes-memory-bench
+uv sync --frozen --extra dev --extra server
+VIRTUAL_ENV=$PWD/.venv uv pip install nltk
+scripts/bench_memory/stack.sh up --key-from ~/code/agnes-the-ai-analyst/.env --ui-repo ~/Keboola/ui
+.venv/bin/python -m scripts.bench_memory all --tier regression
+```
+
+Notes:
+- Every phase resumes: `download`, `ingest`, `answer`, `judge`, `diagnose` and `report` each skip work already on
+  disk.
+- `--arms a1,b1` runs a subset.
+- `--pool-size` sets how many notebooks are ingested in parallel (default 4).
+- Datasets download into gitignored `.bench-data/` and are checked against pinned SHA-256s. LoCoMo is CC BY-NC 4.0;
+  publishing numbers on it needs the legal check tracked in #3840.
+
+## Time and cost
+
+Measured on 2026-10-08 on an M-series MacBook running the `regression` tier (pool of 2 notebooks), with other Docker
+workloads on the same machine. Instance-side figures are the per-user `llm_calls` ledger deltas the report prints.
+
+| Phase | Volume | Time per unit | Cost |
+|---|---|---|---|
+| `b1` ingest | 19 LoCoMo + 44 LongMemEval relayed sessions | mean 19 s (LoCoMo) / 61 s (LongMemEval), p90 131 s | $10.83 ($0.14–0.19 per turn) |
+| `b1i` ingest | the same 63 sessions | mean 65 s, p90 175 s | $11.65 (about $0.18 per turn) |
+| `b1e2e` | 25 LoCoMo + 26 LongMemEval questions (63 attempts with retries) | — | $7.45 (about $0.12 per attempt) |
+| answers, judges, diagnosis | 229 questions × 6 arms | 8 parallel calls | about $30 (measured on the clean-shell run), of which `a1` on LoCoMo is about $12.40 |
+| **Whole tier** | | **about 1.5–2 h of wall time** | **about $60** |
+
+`stack.sh up` takes about 5 minutes once `kai-sandbox:bench` and the pnpm store are cached; the first time on a
+machine it builds the sandbox image, about 15–20 minutes. Keep the machine awake for the whole run: a run that spans
+sleep stalls, and relays that time out during it fail their item. A rerun of `all` re-ingests failed items and keeps
+the rest. Under heavy load from other containers, sandboxes miss their liveness ping; each relay is retried twice
+with backoff, and a reaper removes sandboxes the engine leaves running past the relay timeout.
+
+## Tear down
+
+```bash
+scripts/bench_memory/stack.sh down
+cd .. && git -C ~/Keboola/ui worktree remove --force "$PWD/agnes-memory-bench/.bench-runs/ui-engine" && git -C ~/code/agnes-the-ai-analyst worktree remove --force agnes-memory-bench
+```
+
+`down` removes the containers, the network, the sandbox state volume and `.bench-runs/instance/` (the secrets and the
+bench-user pool). It keeps the `kai-sandbox:bench` image and the `agnes-bench-pnpm-store` volume so the next `up` is
+fast. Remove them to reclaim about 3 GB:
+
+```bash
+docker image rm kai-sandbox:bench
+docker volume rm agnes-bench-pnpm-store
+```
