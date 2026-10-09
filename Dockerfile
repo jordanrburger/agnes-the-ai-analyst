@@ -6,6 +6,7 @@
 # built only when explicitly requested via `--target worker` (see the
 # `extraction-worker` service in docker-compose.yml). Never built by
 # default, so it costs nothing to every existing deployment.
+FROM ghcr.io/astral-sh/uv:latest@sha256:3af4716e991d6956a41e573eab705d0ee08500cd829ed30293eb8472f372c65a AS uv
 FROM python:3.13-slim@sha256:bf44cdfcb76cd3b41e879bc058fc37ec5872002ccfde7fcb765e218cde0cd79c AS base
 
 # libreoffice-{core,writer,calc,impress} (headless, --no-install-recommends
@@ -22,7 +23,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         fonts-liberation fonts-crosextra-carlito fonts-crosextra-caladea fonts-dejavu-core \
     && rm -rf /var/lib/apt/lists/*
 
-COPY --from=ghcr.io/astral-sh/uv:latest@sha256:3af4716e991d6956a41e573eab705d0ee08500cd829ed30293eb8472f372c65a /uv /usr/local/bin/uv
+COPY --from=uv /uv /usr/local/bin/uv
 
 ARG AGNES_VERSION=dev
 ARG RELEASE_CHANNEL=dev
