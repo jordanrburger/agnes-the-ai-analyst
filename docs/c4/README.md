@@ -71,9 +71,11 @@ model provider Agnes supports; one instance connects a subset.
 
 `views/views.dsl` declares the five figures (`agnes-c4-*`). The context and
 container views include everything; the three component figures list their
-elements explicitly, so they stay readable as the model grows. Cloud vendors are
-excluded from the container figure: every container depends on the cloud it runs
-in, and they appear at L1.
+elements explicitly, so they stay readable as the model grows. The container
+figure excludes every external system (`element.tag==Vendor`, which every system
+in `model/external-systems.dsl` carries): the context figure shows what Agnes
+talks to, and the cloud each container runs in would otherwise sit next to every
+box.
 
 The component diagrams in `DIAGRAMS.md` are derived, not declared: one per
 container, or one per group of a grouped container, with every element its

@@ -26,6 +26,10 @@ migrate = container "Schema migrator" "One-shot containers that run alembic upgr
     tags "Infrastructure"
 }
 
+oneShotExtract = container "One-shot extract" "Operator-run container behind the compose extract profile (docker compose --profile extract run extract): runs the Keboola extractor's standalone entry point over the registered keboola rows, then one SyncOrchestrator rebuild, outside the job queue." "Python" {
+    tags "Infrastructure"
+}
+
 appsRunner = container "apps-runner" "The only process holding the Docker socket: creates, wakes, sleeps and removes chat sandboxes and data-app containers under an image allowlist with fixed mounts, and serves the E2B-compatible sandbox gateway for kai-agent. No RBAC of its own: it trusts the shared X-Runner-Token on /apps and /sandboxes and the X-API-KEY gateway key on /e2b." "Python" {
     tags "Infrastructure"
 }

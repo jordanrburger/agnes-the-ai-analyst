@@ -2029,6 +2029,7 @@ Pulls registered Keboola Storage tables into extracts/keboola: DuckDB extension 
   - → `apiEgressSafety` Egress allowlists and outbound safety — Endpoint pin in the Storage API clients; config-secret allowlist [in-process]
   - → `appState` App state — table_registry, source_connections and connection secrets; sync_state [SQL]
 - Used by:
+  - ← `oneShotExtract` One-shot extract — Runs the extractor's standalone entry point [in-process]
   - ← `apiDuckdbSessions` DuckDB and DuckLake sessions — Per-connection attach token [in-process]
   - ← `apiManifest` Distribution and sync API — data-refresh runs the extractor in a subprocess and checks upstream change times [in-process]
   - ← `apiInstanceAdmin` Instance admin and operations — Discovery and test-connection [in-process]
@@ -2120,6 +2121,7 @@ Scans /data/extracts, validates every source and table identifier, ATTACHes each
   - → `wkKeboola` Keboola connector — Connection-scoped attach token on replay [in-process]
   - → `wkRuntime` Job runtime — Queues analytics-rebuild when the BigQuery attach URL drifts [job queue]
 - Used by:
+  - ← `oneShotExtract` One-shot extract — Runs one rebuild [in-process]
   - ← `apiManifest` Distribution and sync API — data-refresh rebuilds master views after extraction [in-process]
   - ← `apiCollectionsApi` Collections and fact graph API — Rebuilds the collection source after a purge [in-process]
   - ← `apiCollectionsIngest` Collections ingestion — Rebuilds the collection's source after a tabular ingest [in-process]
@@ -2415,6 +2417,20 @@ One-shot containers that run alembic upgrade head and the DuckDB-to-Postgres cop
 - Used by:
   - ← `apiAppStateSchema` App-state schema models — Checks and upgrades the schema at startup [Alembic]
 
+### One-shot extract — `oneShotExtract`
+
+*Container · Python*
+
+Operator-run container behind the compose extract profile (docker compose --profile extract run extract): runs the Keboola extractor's standalone entry point over the registered keboola rows, then one SyncOrchestrator rebuild, outside the job queue.
+
+- Uses:
+  - → `keboola` Keboola — Pulls the registered Keboola tables [DuckDB Keboola extension]
+  - → `appState` App state — Registered keboola rows, the vault storage token when the environment has none, sync_state [SQL]
+  - → `extracts` Extracts tree — Writes the Keboola extract.duckdb and parquet [File]
+  - → `analytics` Analytics plane — Rebuilds the master views once [DuckDB]
+  - → `wkKeboola` Keboola connector — Runs the extractor's standalone entry point [in-process]
+  - → `wkOrchestrator` SyncOrchestrator — Runs one rebuild [in-process]
+
 ### apps-runner — `appsRunner`
 
 *Container · Python*
@@ -2558,6 +2574,7 @@ Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, a
   - ← `gateway` role: gateway — Chat sessions, messages, agent runs and usage [SQL]
   - ← `worker` role: worker — Claims jobs; writes catalog, knowledge, facts and audit rows [SQL]
   - ← `migrate` Schema migrator — alembic upgrade head; DuckDB-to-Postgres copy [SQL]
+  - ← `oneShotExtract` One-shot extract — Registered keboola rows, the vault storage token when the environment has none, sync_state [SQL]
   - ← `telegramBot` Telegram bot — Resolves users and writes audit rows [SQL]
   - ← `apiAppFactory` App factory and process roles — Polls process_restart_requests and signals the addressed process [SQL]
   - ← `apiConfig` Runtime configuration, switches and secrets — Fernet-encrypted system_secrets rows; first-boot seed of source_connections [SQL]
@@ -2656,6 +2673,7 @@ Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, a
 - Used by:
   - ← `api` role: api — Serves parquet; writes Jira, collection, MCP-materialized and data-app table extracts [File]
   - ← `worker` role: worker — Connectors write the extract.duckdb contract [File]
+  - ← `oneShotExtract` One-shot extract — Writes the Keboola extract.duckdb and parquet [File]
   - ← `apiDuckdbSessions` DuckDB and DuckLake sessions — Attaches each extract.duckdb read-only on the legacy read path [DuckDB]
   - ← `apiManifest` Distribution and sync API — Streams parquet downloads [File]
   - ← `apiJiraConnector` Jira connector — Monthly issue parquet and extract.duckdb [File]
@@ -2681,6 +2699,7 @@ legacy: a file rebuilt and swapped in atomically; ducklake: catalog in Postgres 
 - Used by:
   - ← `api` role: api — Answers read-only queries; some requests rebuild one source [DuckDB]
   - ← `worker` role: worker — Rebuilds master views under the rebuild mutex [DuckDB]
+  - ← `oneShotExtract` One-shot extract — Rebuilds the master views once [DuckDB]
   - ← `apiAppFactory` App factory and process roles — Warms the DuckLake reader on api and gateway roles [DuckDB]
   - ← `apiDuckdbSessions` DuckDB and DuckLake sessions — Read-only analytics session; DuckLake reader and writer [DuckDB / DuckLake]
   - ← `apiQuery` Query API — Runs the guarded statement on the master views [DuckDB]
@@ -3062,7 +3081,7 @@ The second agent client the CLI converges: config.toml with Agnes's MCP entry an
 - **Amazon Web Services** — `aws`: S3-compatible object storage for the distribution mirror and artifacts. Linked to: `agnes`.
 - **Microsoft Azure** — `azure`: Can host an instance; Entra ID and Microsoft Graph. Linked to: `agnes`.
 - **Google Cloud** — `gcp`: Hosts the fleet instances; BigQuery, Vertex AI, Cloud Storage and the metadata server. Linked to: `agnes`, `apiArtifactsBlobStore`, `wkBigQuery`.
-- **Keboola** — `keboola`: Storage tables pulled through the DuckDB extension or Storage API exports, the Metastore semantic layer, OAuth sign-in and the Keboola MCP server. Linked to: `agnes`, `apiAuthProviders`, `apiCatalog`, `apiDuckdbSessions`, `apiMcpConnector`, `apiPatResolver`, `apiSemanticEngine`, `apiSourceConnections`, `cliAdminData`, `wkKeboola`, `wkOrchestrator`.
+- **Keboola** — `keboola`: Storage tables pulled through the DuckDB extension or Storage API exports, the Metastore semantic layer, OAuth sign-in and the Keboola MCP server. Linked to: `agnes`, `apiAuthProviders`, `apiCatalog`, `apiDuckdbSessions`, `apiMcpConnector`, `apiPatResolver`, `apiSemanticEngine`, `apiSourceConnections`, `cliAdminData`, `oneShotExtract`, `wkKeboola`, `wkOrchestrator`.
 - **Google BigQuery** — `bigquery`: Remote views through the DuckDB BigQuery extension, materialized SQL and per-user passthrough reads, under a dry-run scan cap. Linked to: `agnes`, `apiDuckdbSessions`, `apiQuery`, `apiRemoteEngines`, `apiSourceAccess`, `wkBigQuery`, `wkOrchestrator`.
 - **Databricks** — `databricks`: SQL warehouse through the Statement Execution API; Unity Catalog metric views. Linked to: `agnes`, `apiDuckdbSessions`, `apiQuery`, `apiSemanticEngine`, `apiSourceConnections`, `wkDatabricks`, `wkOrchestrator`.
 - **Snowflake** — `snowflake`: Attached through DuckDB's snowflake extension for remote rows and materialized SQL; semantic views. Linked to: `agnes`, `apiDuckdbSessions`, `apiQuery`, `apiSemanticEngine`, `apiSourceConnections`, `wkOrchestrator`, `wkSnowflake`.

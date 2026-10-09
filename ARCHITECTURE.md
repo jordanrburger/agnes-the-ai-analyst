@@ -32,9 +32,9 @@ uses it, and what it talks to. No internals, so it survives almost any refactor.
 keep state in: one image running the `api`, `gateway` and `worker` roles, the
 React SPA in the browser, the sidecars, the containers Agnes spawns per
 session, and — outside the server
-boundary — the analyst's own workstation. Cloud vendors are excluded here for
-the reason the platform model excludes them: every container depends on the
-cloud it runs in, so the same boxes on every diagram obscure what differs.
+boundary — the analyst's own workstation. External systems are left out here:
+the context figure above shows what Agnes talks to, and the cloud each container
+runs in would otherwise sit next to every box and obscure what differs.
 
 [![Agnes containers](docs/diagrams/agnes-c4-container.svg)](docs/diagrams/agnes-c4-container.svg)
 

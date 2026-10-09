@@ -119,6 +119,7 @@ flowchart TB
     e_worker["role: worker<br/>[Container: Python, FastAPI, Uvicorn]"]
     e_scheduler["Scheduler<br/>[Container: Python]"]
     e_migrate["Schema migrator<br/>[Container: Alembic]"]
+    e_oneShotExtract["One-shot extract<br/>[Container: Python]"]
     e_appsRunner["apps-runner<br/>[Container: Python]"]
     e_egressProxy["egress-proxy<br/>[Container: Python]"]
     e_dataAppsEgressProxy["dataapps-egress-proxy<br/>[Container: Python]"]
@@ -172,6 +173,9 @@ flowchart TB
   e_worker -->|"Marketplace clones, packaged knowledge, collected sessions [File]"| e_stateDisk
   e_scheduler -->|"Calls run-* and other endpoints on offset cadences [HTTP + bearer]"| e_api
   e_migrate -->|"alembic upgrade head; DuckDB-to-Postgres copy [SQL]"| e_appState
+  e_oneShotExtract -->|"Registered keboola rows, the vault storage token when the environment has…"| e_appState
+  e_oneShotExtract -->|"Writes the Keboola extract.duckdb and parquet [File]"| e_extracts
+  e_oneShotExtract -->|"Rebuilds the master views once [DuckDB]"| e_analytics
   e_appsRunner -->|"Creates and destroys the container [Docker socket]"| e_sandbox
   e_appsRunner -->|"Creates, wakes and sleeps the container [Docker socket]"| e_dataApp
   e_sandbox -->|"Agnes API and MCP calls; model calls through the broker [HTTP]"| e_api
@@ -193,7 +197,7 @@ flowchart TB
   class e_spa,e_api,e_gateway,e_worker,e_cli,e_claudeCode,e_codex container
   class e_appState,e_extracts,e_analytics,e_stateDisk,e_localAnalytics datastore
   class e_sandbox,e_dataApp ephemeral
-  class e_caddy,e_scheduler,e_migrate,e_appsRunner,e_egressProxy,e_dataAppsEgressProxy,e_telegramBot,e_kaiAgent,e_coordination infra
+  class e_caddy,e_scheduler,e_migrate,e_oneShotExtract,e_appsRunner,e_egressProxy,e_dataAppsEgressProxy,e_telegramBot,e_kaiAgent,e_coordination infra
   class e_businessUser,e_administrator person
 ```
 
@@ -2490,6 +2494,7 @@ flowchart LR
   e_apiInstanceAdmin["Instance admin and operations<br/>[Component in role: api: FastAPI]"]
   e_gwAgentRuns["Agent runs<br/>[Component in role: gateway: Python]"]
   e_wkRuntime["Job runtime<br/>[Component in role: worker: Python]"]
+  e_oneShotExtract["One-shot extract<br/>[Container in Agnes: Python]"]
   e_appState[("App state<br/>[Container in Agnes: PostgreSQL #124; DuckDB]")]
   e_extracts[("Extracts tree<br/>[Container in Agnes: Filesystem]")]
   e_analytics[("Analytics plane<br/>[Container in Agnes: DuckDB #124; DuckLake]")]
@@ -2508,6 +2513,8 @@ flowchart LR
       end
     end
   end
+  e_oneShotExtract -->|"Runs the extractor's standalone entry point [in-process]"| e_wkKeboola
+  e_oneShotExtract -->|"Runs one rebuild [in-process]"| e_wkOrchestrator
   e_apiDuckdbSessions -->|"Replays _remote_attach only for registered remote sources [in-process]"| e_wkExtractContract
   e_apiDuckdbSessions -->|"Attach URL, metadata token and session settings for per-read re-attach…"| e_wkBigQuery
   e_apiDuckdbSessions -->|"attach_snowflake and the ADBC driver install [in-process]"| e_wkSnowflake
@@ -2591,9 +2598,11 @@ flowchart LR
   classDef component fill:#85bbf0,stroke:#5d82a8,color:#000000
   classDef datastore fill:#4a6fa5,stroke:#33507a,color:#ffffff
   classDef external fill:#1a5c33,stroke:#0f3a20,color:#ffffff
+  classDef infra fill:#444444,stroke:#222222,color:#ffffff
   class e_apiConfig,e_apiEgressSafety,e_apiDuckdbSessions,e_apiQuery,e_apiRemoteEngines,e_apiSourceAccess,e_apiCatalog,e_apiManifest,e_apiCollectionsApi,e_apiCollectionsIngest,e_apiArtifactsBlobStore,e_apiDataAppTables,e_apiInstanceAdmin,e_gwAgentRuns,e_wkRuntime,e_wkKeboola,e_wkBigQuery,e_wkDatabricks,e_wkSnowflake,e_wkOrchestrator,e_wkExtractContract,e_wkProfiler,e_wkMirror,e_cliAdminData component
   class e_appState,e_extracts,e_analytics datastore
   class e_gcp,e_keboola,e_bigquery,e_databricks,e_snowflake,e_objectStore,e_duckdbExtensions external
+  class e_oneShotExtract infra
 ```
 
 ### role: worker › Document path
