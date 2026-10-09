@@ -13,7 +13,9 @@ from src.semantic.addresses import (
     AddressError,
     parse_address,
     provenance_owner,
+    read_text,
     select_model,
+    text_hash,
     write_text,
 )
 
@@ -39,6 +41,9 @@ def apply_annotations(document_json: dict, annotations: Sequence[dict]) -> dict:
     for annotation in annotations:
         try:
             address = parse_address(annotation["address"])
+            if text_hash(read_text(document_json, address)) != annotation.get("base_hash"):
+                logger.warning("semantic annotation %s not applied: base_changed", annotation.get("id"))
+                continue
             write_text(document, address, annotation["op"], annotation["text"])
             owner = provenance_owner(document, address)
         except AddressError as exc:

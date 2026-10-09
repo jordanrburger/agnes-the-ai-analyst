@@ -68,7 +68,100 @@ def test_orphan_pruned_reads_the_scope_from_the_table(pg_engine, monkeypatch):
     kept = _create(repo, "dataset:orders/description")
     gone = _create(repo, "dataset:orders/description", model_id="git/repo-a/gone")
 
+    assert scope_projection.orphan_pruned("git", "repo-a") == 0
+    assert repo.get(gone["id"])["model_missing_since"] is not None
     assert scope_projection.orphan_pruned("git", "repo-a") == 1
     assert repo.get(kept["id"])["status"] == "active"
     assert (repo.get(gone["id"])["status"], repo.get(gone["id"])["status_reason"]) == ("orphaned", "model_removed")
     assert scope_projection.orphan_pruned("git", "repo-b") == 0
+
+
+@pytest.fixture
+def pg_state(state_backend, tmp_path, monkeypatch):
+    if state_backend != "pg":
+        pytest.skip("PG-only")
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    for sub in ("extracts", "analytics", "state", "notifications"):
+        (tmp_path / sub).mkdir(exist_ok=True)
+    yield
+
+
+def _doc(slug):
+    return (
+        "version: '0.2.0.dev0'\n"
+        "semantic_model:\n"
+        f"  - name: {slug}\n"
+        "    description: Model\n"
+        "    datasets:\n"
+        "      - name: orders\n"
+        "        source: db.public.orders\n"
+    )
+
+
+def _annotate(model_id, ref):
+    from src.repositories import semantic_annotations_repo
+
+    return semantic_annotations_repo().create(
+        model_id=model_id,
+        model_source="git",
+        model_source_ref=ref,
+        model_slug=model_id.rsplit("/", 1)[-1],
+        address=f"{model_id}#model/description",
+        upstream_id=None,
+        op="replace_text",
+        text="Better",
+        base_text="Model",
+        base_hash=text_hash("Model"),
+        proposal_id=None,
+        created_by="u1",
+    )
+
+
+@pytest.mark.parametrize("ref", ["repo-a", None])
+def test_a_model_missing_for_two_syncs_orphans_its_annotations(pg_state, ref):
+    from src.repositories import semantic_annotations_repo
+    from src.semantic.importer import import_documents
+
+    source = {"source": "git", "source_ref": ref}
+    import_documents(source, [_doc("alpha"), _doc("beta")])
+    scope = ref or "_"
+    alpha = _annotate(f"git/{scope}/alpha", ref)
+    beta = _annotate(f"git/{scope}/beta", ref)
+    repo = semantic_annotations_repo()
+
+    import_documents(source, [_doc("alpha")])
+    first = repo.get(beta["id"])
+    assert first["status"] == "active"
+    assert first["model_missing_since"] is not None
+    assert repo.get(alpha["id"])["model_missing_since"] is None
+
+    import_documents(source, [_doc("alpha")])
+    second = repo.get(beta["id"])
+    assert (second["status"], second["status_reason"]) == ("orphaned", "model_removed")
+    assert repo.get(alpha["id"])["status"] == "active"
+
+    import_documents(source, [_doc("alpha"), _doc("beta")])
+    assert repo.get(beta["id"])["status"] == "orphaned"
+    assert repo.live_by_model([f"git/{scope}/beta"], statuses=("active", "suspended")) == {}
+
+
+@pytest.mark.parametrize("ref", ["repo-a", None])
+def test_a_model_that_comes_back_keeps_its_annotations(pg_state, ref):
+    from src.repositories import semantic_annotations_repo, semantic_model_repo
+    from src.semantic.importer import import_documents
+
+    source = {"source": "git", "source_ref": ref}
+    import_documents(source, [_doc("alpha"), _doc("beta")])
+    scope = ref or "_"
+    beta = _annotate(f"git/{scope}/beta", ref)
+    repo = semantic_annotations_repo()
+
+    import_documents(source, [_doc("alpha")])
+    assert repo.get(beta["id"])["model_missing_since"] is not None
+
+    import_documents(source, [_doc("alpha"), _doc("beta")])
+    back = repo.get(beta["id"])
+    assert back["status"] == "active"
+    assert back["model_missing_since"] is None
+    stored = semantic_model_repo().get(f"git/{scope}/beta")
+    assert stored is not None

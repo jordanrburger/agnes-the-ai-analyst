@@ -3,12 +3,27 @@ import copy
 import yaml
 
 from src.semantic import effective
+from src.semantic.addresses import AddressError, parse_address, read_text, text_hash
 from src.semantic.document_validation import validate_document
 from tests.test_semantic_addresses import DOC, MODEL_ID
 
 
+def _base_hash(address):
+    try:
+        return text_hash(read_text(DOC, parse_address(f"{MODEL_ID}#{address}")))
+    except AddressError:
+        return "h"
+
+
 def _ann(id_, address, op, text):
-    return {"id": id_, "address": f"{MODEL_ID}#{address}", "op": op, "text": text, "proposal_id": f"p_{id_}"}
+    return {
+        "id": id_,
+        "address": f"{MODEL_ID}#{address}",
+        "op": op,
+        "text": text,
+        "proposal_id": f"p_{id_}",
+        "base_hash": _base_hash(address),
+    }
 
 
 ANNOTATIONS = [
@@ -103,3 +118,24 @@ def test_duckdb_backend_returns_rows_unchanged(monkeypatch):
     monkeypatch.setattr("src.repositories.semantic_annotations_repo", raising)
     [row] = effective.effective_rows([_row()])
     assert row["content_hash"] == "h"
+
+
+def test_an_annotation_whose_base_changed_is_not_applied():
+    changed = copy.deepcopy(DOC)
+    changed["semantic_model"][0]["datasets"][0]["description"] = "Orders, rewritten upstream"
+    kept = _ann("k1", "dataset:orders/ai_context", "append_caveat", "Excludes refunds.")
+    stale = _ann("s1", "dataset:orders/description", "replace_text", "Orders, all channels")
+    stale["status"] = "active"
+    out = effective.apply_annotations(changed, [stale, kept])
+    dataset = out["semantic_model"][0]["datasets"][0]
+    assert dataset["description"] == "Orders, rewritten upstream"
+    assert dataset["ai_context"].endswith("Excludes refunds.")
+    assert [a["id"] for a in effective.annotations_of(dataset)] == ["k1"]
+    assert stale["status"] == "active"
+
+
+def test_two_caveats_on_one_attribute_both_apply():
+    first = _ann("c1", "dataset:orders/ai_context", "append_caveat", "One.")
+    second = _ann("c2", "dataset:orders/ai_context", "append_caveat", "Two.")
+    out = effective.apply_annotations(DOC, [first, second])
+    assert effective.caveats_of(out["semantic_model"][0]["datasets"][0]) == ["One.", "Two."]

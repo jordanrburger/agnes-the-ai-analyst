@@ -26,7 +26,19 @@ class FakeRepo:
         return True
 
     def live_for_scope(self, source, source_ref):
-        return [r for r in self.rows if self._current(r) in ("active", "suspended")]
+        return [dict(r) for r in self.rows if self._current(r) in ("active", "suspended")]
+
+    def mark_model_missing(self, annotation_ids):
+        for row in self.rows:
+            if row["id"] in annotation_ids and row.get("model_missing_since") is None:
+                row["model_missing_since"] = "now"
+        return len(annotation_ids)
+
+    def clear_model_missing(self, annotation_ids):
+        for row in self.rows:
+            if row["id"] in annotation_ids:
+                row["model_missing_since"] = None
+        return len(annotation_ids)
 
 
 def _ann(id_, path, op, text, base_hash, status="active"):
@@ -181,9 +193,28 @@ def test_annotations_of_a_pruned_model_are_orphaned(monkeypatch):
     gone = {**_ann("a2", "dataset:orders/description", "replace_text", "x", "h"), "model_id": "git/repo-a/gone"}
     repo = _install(monkeypatch, [_ann("a1", "dataset:orders/description", "replace_text", "x", "h"), gone], audits)
     monkeypatch.setattr(scope_projection, "_present_model_ids", lambda source, source_ref: {MODEL_ID})
+    assert scope_projection.orphan_pruned("git", "repo-a") == 0
+    assert repo.status == {}
+    assert gone["model_missing_since"] is not None
+    assert audits == []
     assert scope_projection.orphan_pruned("git", "repo-a") == 1
     assert repo.status == {"a2": ("orphaned", "model_removed")}
-    assert audits[0]["action"] == "semantic_annotation.orphan"
+    assert [a["action"] for a in audits] == ["semantic_annotation.orphan"]
+    assert repo.live_by_model(["git/repo-a/gone"], statuses=("active", "suspended")) == {}
+
+
+def test_a_model_that_comes_back_clears_the_mark(monkeypatch):
+    audits: list[dict] = []
+    row = _ann("a1", "dataset:orders/description", "replace_text", "x", "h")
+    repo = _install(monkeypatch, [row], audits)
+    present: set[str] = set()
+    monkeypatch.setattr(scope_projection, "_present_model_ids", lambda source, source_ref: present)
+    assert scope_projection.orphan_pruned("git", "repo-a") == 0
+    assert row["model_missing_since"] is not None
+    present.add(MODEL_ID)
+    assert scope_projection.orphan_pruned("git", "repo-a") == 0
+    assert row["model_missing_since"] is None
+    assert repo.status == {}
 
 
 def test_a_sync_with_an_invalid_document_orphans_nothing(monkeypatch, e2e_env):

@@ -34,6 +34,7 @@ class SemanticAnnotation(Base):
     status_changed_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=sql_text("CURRENT_TIMESTAMP"), nullable=False
     )
+    model_missing_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     __table_args__ = (
         CheckConstraint("op IN ('append_caveat', 'replace_text')", name="ck_semantic_annotations_op"),

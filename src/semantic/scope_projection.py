@@ -84,10 +84,16 @@ def orphan_pruned(source: str, source_ref: str | None) -> int:
     if repo is None:
         return 0
     present = _present_model_ids(source, source_ref)
+    live = repo.live_for_scope(source, source_ref)
+    absent = [a for a in live if a["model_id"] not in present]
+    repo.clear_model_missing(
+        [a["id"] for a in live if a["model_id"] in present and a.get("model_missing_since") is not None]
+    )
+    repo.mark_model_missing([a["id"] for a in absent if a.get("model_missing_since") is None])
     return sum(
         _moved(repo, annotation, annotation["model_id"], "orphaned", "model_removed")
-        for annotation in repo.live_for_scope(source, source_ref)
-        if annotation["model_id"] not in present
+        for annotation in absent
+        if annotation.get("model_missing_since") is not None
     )
 
 

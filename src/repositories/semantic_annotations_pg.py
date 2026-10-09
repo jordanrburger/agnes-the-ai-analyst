@@ -142,3 +142,29 @@ class SemanticAnnotationsPgRepository:
         )
         with self._engine.connect() as conn:
             return [dict(r._mapping) for r in conn.execute(stmt)]
+
+    def mark_model_missing(self, annotation_ids: Sequence[str]) -> int:
+        if not annotation_ids:
+            return 0
+        stmt = (
+            sa.update(self._table)
+            .where(
+                self._table.c.id.in_(list(annotation_ids)),
+                self._table.c.status.in_(LIVE_STATUSES),
+                self._table.c.model_missing_since.is_(None),
+            )
+            .values(model_missing_since=sa.func.now())
+        )
+        with self._engine.begin() as conn:
+            return conn.execute(stmt).rowcount
+
+    def clear_model_missing(self, annotation_ids: Sequence[str]) -> int:
+        if not annotation_ids:
+            return 0
+        stmt = (
+            sa.update(self._table)
+            .where(self._table.c.id.in_(list(annotation_ids)), self._table.c.model_missing_since.is_not(None))
+            .values(model_missing_since=None)
+        )
+        with self._engine.begin() as conn:
+            return conn.execute(stmt).rowcount

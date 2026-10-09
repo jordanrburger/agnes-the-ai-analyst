@@ -43,6 +43,7 @@ def upgrade() -> None:
         sa.Column("created_by", sa.String(), nullable=True),
         _timestamp("created_at"),
         _timestamp("status_changed_at"),
+        sa.Column("model_missing_since", sa.DateTime(timezone=True), nullable=True),
         sa.PrimaryKeyConstraint("id"),
         sa.CheckConstraint("op IN ('append_caveat', 'replace_text')", name="ck_semantic_annotations_op"),
         sa.CheckConstraint(
