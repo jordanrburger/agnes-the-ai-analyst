@@ -4,6 +4,7 @@ import argparse
 import dataclasses
 import json
 import re
+import shlex
 import subprocess
 import sys
 import time
@@ -28,6 +29,10 @@ DONE_OUTCOMES = frozenset({"SUCCESS", "SKIPPED", "NEUTRAL"})
 WATCH_INTERVAL = timedelta(seconds=60)
 WATCH_LIMIT = timedelta(minutes=60)
 WATCH_FAILURES = 3
+WATCH_GAVE_UP = (
+    "\n--watch stopped: still WAIT [{state}] after 60 minutes. Do not start another watch. Tell the human you work "
+    "for: 'PR #{n} has been waiting in {state} for over an hour.'"
+)
 HOOK_ATTEMPTS = 6
 HOOK_RETRY_SECONDS = 4.0
 READY_CREATE_RE = re.compile(r"\bgh\s+pr\s+create\b(?![^;&|]*\s(?:--draft|-d)\b)")
@@ -38,7 +43,8 @@ OPENED_READY_NOTE = (
 )
 PUSH_RE = re.compile(r"\bgit\s+push\b")
 PR_COMMAND_RE = re.compile(r"\b(?:git\s+push|gh\s+pr\s+(?:create|ready|merge))\b")
-PR_NUMBER_RE = re.compile(r"\bgh\s+pr\s+(?:ready|merge)\s+#?(\d+)\b")
+PR_SEGMENT_SPLIT_RE = re.compile(r"&&|\|\||[;|\n]")
+PR_ARGUMENT_RE = re.compile(r"^#?(\d+)$|/pull/(\d+)")
 
 DEVIN_SETTLE = timedelta(seconds=120)
 DEVIN_START_TIMEOUT = timedelta(minutes=10)
@@ -827,7 +833,7 @@ def watch(
     sleep: Callable[[float], None] = time.sleep,
     interval: timedelta = WATCH_INTERVAL,
     limit: timedelta = WATCH_LIMIT,
-) -> tuple[Decision, Signals]:
+) -> tuple[Decision, Signals, bool]:
     started = clock()
     failures = 0
     while True:
@@ -842,8 +848,10 @@ def watch(
         failures = 0
         now = clock()
         decision = classify(signals, now=now)
-        if decision.verdict != Verdict.WAIT or now - started >= limit:
-            return decision, signals
+        if decision.verdict != Verdict.WAIT:
+            return decision, signals, False
+        if now - started >= limit:
+            return decision, signals, True
         sleep(interval.total_seconds())
 
 
@@ -853,9 +861,41 @@ def _hook_command(payload: dict) -> str:
     return command if isinstance(command, str) else ""
 
 
-def _branch_pr(cwd: str | None) -> int | None:
+def _tokens(segment: str) -> list[str]:
+    try:
+        return shlex.split(segment)
+    except ValueError:
+        return segment.split()
+
+
+def pr_target(command: str) -> tuple[int | None, str | None]:
+    for segment in PR_SEGMENT_SPLIT_RE.split(command):
+        tokens = _tokens(segment)
+        for i in range(len(tokens) - 2):
+            if tokens[i : i + 2] != ["gh", "pr"]:
+                continue
+            verb, rest = tokens[i + 2], tokens[i + 3 :]
+            if verb in ("ready", "merge"):
+                for token in rest:
+                    match = PR_ARGUMENT_RE.search(token)
+                    if match:
+                        return int(match.group(1) or match.group(2)), None
+            if verb == "create":
+                for j, token in enumerate(rest):
+                    if token.startswith("--head="):
+                        return None, token.split("=", 1)[1]
+                    if token in ("--head", "-H") and j + 1 < len(rest):
+                        return None, rest[j + 1]
+    return None, None
+
+
+def _branch_pr(cwd: str | None, head: str | None = None) -> int | None:
     proc = subprocess.run(
-        ["gh", "pr", "view", "--json", "number", "-q", ".number"], capture_output=True, text=True, check=False, cwd=cwd
+        ["gh", "pr", "view", *([head] if head else []), "--json", "number", "-q", ".number"],
+        capture_output=True,
+        text=True,
+        check=False,
+        cwd=cwd,
     )
     number = proc.stdout.strip()
     return int(number) if proc.returncode == 0 and number.isdigit() else None
@@ -864,7 +904,7 @@ def _branch_pr(cwd: str | None) -> int | None:
 def hook_context(
     payload: dict,
     *,
-    branch_pr: Callable[[str | None], int | None] = _branch_pr,
+    branch_pr: Callable[[str | None, str | None], int | None] = _branch_pr,
     decide: Callable[[int], str] | None = None,
     sleep: Callable[[float], None] = time.sleep,
 ) -> str | None:
@@ -872,8 +912,8 @@ def hook_context(
     if not PR_COMMAND_RE.search(command):
         return None
     cwd = payload.get("cwd") if isinstance(payload.get("cwd"), str) else None
-    named = PR_NUMBER_RE.search(command)
-    number = int(named.group(1)) if named else branch_pr(cwd)
+    named, head = pr_target(command)
+    number = named if named is not None else branch_pr(cwd, head)
     if number is None:
         return None
     expected_head = _local_head(cwd) if PUSH_RE.search(command) else None
@@ -976,8 +1016,9 @@ def main(argv: list[str] | None = None) -> int:
         def read() -> Signals:
             return dataclasses.replace(collect(repo, args.pr), ship_intent=args.ship)
 
+        gave_up = False
         if args.watch:
-            decision, signals = watch(read)
+            decision, signals, gave_up = watch(read)
         else:
             signals = read()
             decision = classify(signals, now=datetime.now(UTC))
@@ -990,7 +1031,12 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 2
     text = render(decision, as_json=args.json, unpushed=unpushed_commits(signals.head_ref, signals.head_sha))
-    print(text if args.json else text + _watch_hint(decision))
+    if args.json:
+        print(text)
+    elif gave_up:
+        print(text + WATCH_GAVE_UP.format(n=decision.pr, state=decision.state))
+    else:
+        print(text + _watch_hint(decision))
     return 0
 
 

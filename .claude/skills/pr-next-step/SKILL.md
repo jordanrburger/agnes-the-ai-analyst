@@ -30,7 +30,10 @@ verdict in your context. A PR opened without `--draft` also gets a reminder
 that it is now on its way to merge, and how to put it back in draft. When the verdict is WAIT, start `--watch` in the
 background and let it wake you: it checks once a minute and exits as soon as
 the verdict is ACT, ESCALATE or DONE, or after 60 minutes of WAIT, so it
-always ends. Do not end your turn on a WAIT without it.
+always ends. When it stops on the 60-minute limit it says so: do not start
+another watch, tell the human. Do not end your turn on a WAIT without it.
+The hooks run the script with the repository's `.venv` Python when there is
+one, since it needs Python 3.11 or newer.
 
 It reads every signal below with `gh`, picks the first matching rule, and
 prints `WAIT (until HH:MM UTC)`, `ACT`, `ESCALATE` or `DONE` with the next

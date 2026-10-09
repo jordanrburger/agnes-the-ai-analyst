@@ -25,7 +25,9 @@ from scripts.dev.pr_next_step import (
     classify,
     collect,
     hook_context,
+    main,
     parse_signals,
+    pr_target,
     pushed_at_of,
     render,
     unpushed_commits,
@@ -482,7 +484,8 @@ class _Clock:
 def test_watch_returns_once_the_verdict_is_no_longer_wait():
     clock = _Clock()
     states = iter([_ready(review_decision="REVIEW_REQUIRED"), _ready(review_decision="REVIEW_REQUIRED"), _ready()])
-    decision, _ = watch(lambda: next(states), clock=lambda: clock.now, sleep=clock.sleep)
+    decision, _, gave_up = watch(lambda: next(states), clock=lambda: clock.now, sleep=clock.sleep)
+    assert not gave_up
     assert (decision.state, decision.verdict) == (State.AUTO_MERGE_OFF, Verdict.ACT)
     assert clock.slept == [60.0, 60.0]
 
@@ -490,7 +493,8 @@ def test_watch_returns_once_the_verdict_is_no_longer_wait():
 def test_watch_gives_up_after_its_limit_on_a_wait_without_a_deadline():
     clock = _Clock()
     stacked = _ready(base_ref="feature-parent", parent_pr=7)
-    decision, _ = watch(lambda: stacked, clock=lambda: clock.now, sleep=clock.sleep)
+    decision, _, gave_up = watch(lambda: stacked, clock=lambda: clock.now, sleep=clock.sleep)
+    assert gave_up
     assert (decision.state, decision.verdict) == (State.STACKED, Verdict.WAIT)
     assert len(clock.slept) == 60
 
@@ -516,7 +520,7 @@ def test_watch_rides_out_a_transient_failure_but_not_a_persistent_one():
 
 @pytest.mark.parametrize("command", ["git status", "git log --oneline", "echo gh pr view 12", "pytest"])
 def test_the_hook_ignores_commands_that_do_not_move_a_pr(command):
-    assert hook_context({"tool_input": {"command": command}}, branch_pr=lambda cwd: 1, decide=str) is None
+    assert hook_context({"tool_input": {"command": command}}, branch_pr=lambda cwd, head=None: 1, decide=str) is None
 
 
 @pytest.mark.parametrize(
@@ -533,7 +537,7 @@ def test_the_hook_reads_the_named_pr_or_the_branch_pr(command, expected):
     asked = []
     context = hook_context(
         {"tool_input": {"command": command}, "cwd": "/w"},
-        branch_pr=lambda cwd: asked.append(cwd) or 7,
+        branch_pr=lambda cwd, head=None: asked.append(cwd) or 7,
         decide=lambda n: f"WAIT [ci-pending] PR #{n}",
     )
     assert context is not None and context.endswith(f"PR #{expected}")
@@ -541,7 +545,9 @@ def test_the_hook_reads_the_named_pr_or_the_branch_pr(command, expected):
 
 
 def test_the_hook_says_nothing_on_a_branch_without_a_pr():
-    assert hook_context({"tool_input": {"command": "git push"}}, branch_pr=lambda cwd: None, decide=str) is None
+    assert (
+        hook_context({"tool_input": {"command": "git push"}}, branch_pr=lambda cwd, head=None: None, decide=str) is None
+    )
 
 
 def test_the_hook_retries_a_push_github_has_not_recorded_yet():
@@ -555,7 +561,7 @@ def test_the_hook_retries_a_push_github_has_not_recorded_yet():
 
     slept: list[float] = []
     context = hook_context(
-        {"tool_input": {"command": "git push"}}, branch_pr=lambda cwd: 5, decide=decide, sleep=slept.append
+        {"tool_input": {"command": "git push"}}, branch_pr=lambda cwd, head=None: 5, decide=decide, sleep=slept.append
     )
     assert context is not None and context.endswith("WAIT [devin-not-started]")
     assert len(slept) == 2
@@ -566,7 +572,7 @@ def test_the_hook_falls_back_to_a_reminder_when_github_never_answers():
         raise SignalsUnavailable("down")
 
     context = hook_context(
-        {"tool_input": {"command": "git push"}}, branch_pr=lambda cwd: 5, decide=decide, sleep=lambda s: None
+        {"tool_input": {"command": "git push"}}, branch_pr=lambda cwd, head=None: 5, decide=decide, sleep=lambda s: None
     )
     assert context is not None and "python3 scripts/dev/pr_next_step.py 5" in context
 
@@ -582,12 +588,14 @@ def test_the_hook_is_wired_into_claude_code_and_codex():
 def test_after_a_push_the_hook_waits_until_github_shows_the_pushed_head(monkeypatch):
     heads = iter(["a" * 40, "a" * 40, "b" * 40])
     monkeypatch.setattr("scripts.dev.pr_next_step._repo", lambda cwd=None: "o/r")
-    monkeypatch.setattr("scripts.dev.pr_next_step._local_head", lambda cwd: "b" * 40)
+    monkeypatch.setattr("scripts.dev.pr_next_step._local_head", lambda cwd, head=None: "b" * 40)
     monkeypatch.setattr("scripts.dev.pr_next_step.unpushed_commits", lambda ref, sha: 0)
     monkeypatch.setattr("scripts.dev.pr_next_step.collect", lambda repo, n: _ready(head_sha=next(heads)))
     slept: list[float] = []
     context = hook_context(
-        {"tool_input": {"command": "git push --force-with-lease"}}, branch_pr=lambda cwd: 1, sleep=slept.append
+        {"tool_input": {"command": "git push --force-with-lease"}},
+        branch_pr=lambda cwd, head=None: 1,
+        sleep=slept.append,
     )
     assert context is not None and f"at {'b' * 9}" in context
     assert len(slept) == 2
@@ -605,6 +613,53 @@ def test_after_a_push_the_hook_waits_until_github_shows_the_pushed_head(monkeypa
     ],
 )
 def test_the_hook_warns_when_a_pr_was_opened_ready(command, warned):
-    context = hook_context({"tool_input": {"command": command}}, branch_pr=lambda cwd: 9, decide=lambda n: "ok")
+    context = hook_context(
+        {"tool_input": {"command": command}}, branch_pr=lambda cwd, head=None: 9, decide=lambda n: "ok"
+    )
     assert context is not None
     assert ("gh pr ready 9 --undo" in context) is warned
+
+
+@pytest.mark.parametrize(
+    ("command", "target"),
+    [
+        ("gh pr merge 3796 --merge --auto", (3796, None)),
+        ("gh pr merge --merge --auto 42", (42, None)),
+        ("gh pr ready --undo #42", (42, None)),
+        ("gh pr merge https://github.com/o/r/pull/77 --auto", (77, None)),
+        ("git add -A && gh pr ready 5 && echo done", (5, None)),
+        ("gh pr create --head feature-b --fill", (None, "feature-b")),
+        ("gh pr create -H feature-c --draft", (None, "feature-c")),
+        ("gh pr create --head=feature-d", (None, "feature-d")),
+        ("gh pr create --fill", (None, None)),
+        ("git push origin HEAD", (None, None)),
+        ("gh pr merge --merge --auto", (None, None)),
+    ],
+)
+def test_the_hook_reads_the_pr_a_command_names(command, target):
+    assert pr_target(command) == target
+
+
+def test_the_hook_looks_up_the_created_head_not_the_checkout():
+    asked = []
+    hook_context(
+        {"tool_input": {"command": "gh pr create --head feature-b --fill"}, "cwd": "/w"},
+        branch_pr=lambda cwd, head=None: asked.append(head) or 3,
+        decide=str,
+    )
+    assert asked == ["feature-b"]
+
+
+def test_a_watch_that_gives_up_says_so_instead_of_suggesting_another(monkeypatch, capsys):
+    stacked = _ready(base_ref="feature-parent", parent_pr=7)
+    monkeypatch.setattr("scripts.dev.pr_next_step._repo", lambda cwd=None: "o/r")
+    monkeypatch.setattr("scripts.dev.pr_next_step.collect", lambda repo, n: stacked)
+    monkeypatch.setattr("scripts.dev.pr_next_step.unpushed_commits", lambda ref, sha: 0)
+    monkeypatch.setattr(
+        "scripts.dev.pr_next_step.watch",
+        lambda read: (classify(read(), now=_at(30)), stacked, True),
+    )
+    assert main(["1", "--watch"]) == 0
+    out = capsys.readouterr().out
+    assert "--watch stopped" in out and "Do not start another watch" in out
+    assert "To wait, run" not in out

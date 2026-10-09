@@ -18,6 +18,8 @@ QUALITY_SCRIPT = os.path.join("scripts", "post-edit-quality.sh")
 MIRROR_SCRIPT = os.path.join("scripts", "frontend_mirror_notice.py")
 PR_NEXT_STEP_SCRIPT = os.path.join("scripts", "dev", "pr_next_step.py")
 PR_NEXT_STEP_TIMEOUT_SECONDS = 55
+PR_COMMAND_PATTERN = r"\b(?:git\s+push|gh\s+pr\s+(?:create|ready|merge))\b"
+VENV_PYTHON = os.path.join(".venv", "bin", "python")
 RULES_DIR = os.path.join(".claude", "rules")
 STATE_DIR = Path(tempfile.gettempdir()) / "agnes-codex-rules"
 _EVENTS = ("post-tool-use", "pre-tool-use")
@@ -152,10 +154,15 @@ def post_tool_use(
     return code, _SEPARATOR.join(part for part in (blocking, advisory) if part)
 
 
+def _python_for(root: str) -> str:
+    venv = os.path.join(root, VENV_PYTHON)
+    return venv if os.access(venv, os.X_OK) else sys.executable
+
+
 def pr_next_step_output(payload: dict, root: str) -> str:
     try:
         result = subprocess.run(
-            [sys.executable, os.path.join(root, PR_NEXT_STEP_SCRIPT), "--hook"],
+            [_python_for(root), os.path.join(root, PR_NEXT_STEP_SCRIPT), "--hook"],
             input=json.dumps(payload),
             capture_output=True,
             text=True,
@@ -164,7 +171,16 @@ def pr_next_step_output(payload: dict, root: str) -> str:
         )
     except subprocess.TimeoutExpired:
         return ""
-    return result.stdout if result.returncode == 0 else ""
+    if result.returncode == 0:
+        return result.stdout
+    if not re.search(PR_COMMAND_PATTERN, _patch_of(payload)):
+        return ""
+    reason = (result.stderr.strip().splitlines() or ["no output"])[-1]
+    message = (
+        f"pr_next_step could not run ({reason}). It needs Python 3.11 or newer: run "
+        f".venv/bin/python {PR_NEXT_STEP_SCRIPT} <N> yourself before you wait on the PR."
+    )
+    return json.dumps({"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": message}}) + "\n"
 
 
 def parse_rule(text: str) -> tuple[list[str], str]:
