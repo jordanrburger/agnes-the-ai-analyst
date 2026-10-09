@@ -400,6 +400,7 @@ class TestServerConfigFeatureFlagsInventory:
         assert flags["chat"]["effective"] is True
         assert flags["chat"]["source"] == "config"
 
+
 def test_chat_approvals_reports_the_value_the_gate_actually_uses(tmp_path, monkeypatch):
     """`load_chat_config` parses the writable overlay only, `feature_enabled`
     the merged static+overlay — so resolving this flag the ordinary way let the
@@ -482,6 +483,7 @@ class TestInventoryExposesSwitchMetadata:
         row = next(r for r in resp.json()["feature_flags"] if r["name"] == "studio")
         assert row["editable"] is True
         assert row["lock_reason"] == ""
+
 
 class TestFeatureFlagDocsMatchTheRegistry:
     """`docs/feature-flags.md`'s switch-name column IS the registry's.
