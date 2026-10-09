@@ -11,6 +11,10 @@ import pytest
 COMPONENT = Path("app/web/static/js/components/approval_preview.js")
 CHAT_JS = Path("app/web/static/js/chat.js")
 CHAT_CSS = Path("app/web/static/css/chat.css")
+PREVIEW_CSS = Path("app/web/static/css/approval_preview.css")
+AGENTS_HTML = Path("app/web/templates/agents.html")
+BUILDER_JS = Path("app/web/static/js/components/builder_shell.js")
+BUILDER_CSS = Path("app/web/static/css/builder.css")
 CHAT_HTML = Path("app/web/templates/chat.html")
 REVIEW_JS = Path("app/web/static/artifacts/review.js")
 
@@ -331,14 +335,17 @@ def test_chat_page_loads_the_component_before_the_module():
     assert component < module
 
 
-def test_chat_css_styles_the_preview_with_tokens_only():
-    css = _read(CHAT_CSS)
-    block = css[css.index(".cloud-chat-approval-preview {") : css.index(".cloud-chat-approval-plan {")]
-    for cls in ("-lead", "-card", "-title", "-quote", "-body", "-plain", "-truncated", "-link"):
+def test_the_preview_has_its_own_sheet_styled_with_tokens_only():
+    """The readable body is shared by /chat and the agent builder, so its
+    rules live in approval_preview.css, not in either page's sheet."""
+    block = _read(PREVIEW_CSS)
+    for cls in ("-lead", "-card", "-title", "-quote", "-body", "-plain", "-truncated", "-link", "-facts", "-warning"):
         assert f".cloud-chat-approval-preview{cls}" in block, cls
-    assert ".cloud-chat-approval-details" in block
+    assert ".cloud-chat-approval-preview" not in _read(CHAT_CSS), "preview rules duplicated in chat.css"
+    assert ".cloud-chat-approval-details" in _read(CHAT_CSS)
     assert not re.search(r"#[0-9a-fA-F]{3,8}\b", block), "raw hex in the preview block"
     assert "var(--primary)" not in block
+    assert "css/approval_preview.css" in _read(CHAT_HTML)
 
 
 # ── the review page honours a link straight to one thread ───────────────────
@@ -895,7 +902,7 @@ def test_render_puts_query_names_and_sql_in_text_nodes():
     ):
         assert cls in res["classes"], cls
     for cls in ("-queries", "-query", "-query-name"):
-        assert f".cloud-chat-approval-preview{cls}" in _read(CHAT_CSS), cls
+        assert f".cloud-chat-approval-preview{cls}" in _read(PREVIEW_CSS), cls
 
 
 # ── every argument is on the card (review round 4) ───────────────────────────
@@ -996,7 +1003,7 @@ def test_render_puts_the_markdown_source_listing_and_generic_lines_in_text_nodes
     assert any(s.startswith("Also sets flag ") and ("val " + hostile) in s for s in res["strings"])
     assert ("Ignored: prefix " + hostile + " (no quote to anchor to).") in res["strings"]
     assert "cloud-chat-approval-preview-source" in res["classes"]
-    assert ".cloud-chat-approval-preview-source" in _read(CHAT_CSS)
+    assert ".cloud-chat-approval-preview-source" in _read(PREVIEW_CSS)
 
 
 # ── a refused write is said; every cut field is said (review round 6) ────────
@@ -1093,7 +1100,7 @@ def test_render_puts_the_refusal_and_export_label_in_text_nodes():
     assert "Markdown export (same text as the page)" in res["strings"]
     assert ("This version will be refused: the note is longer than 500 characters " + hostile + ".") in res["strings"]
     assert "cloud-chat-approval-preview-refused" in res["classes"]
-    assert ".cloud-chat-approval-preview-refused" in _read(CHAT_CSS)
+    assert ".cloud-chat-approval-preview-refused" in _read(PREVIEW_CSS)
 
 
 # ── #3020 folded in: require_head and the carried-forward bundle ─────────────
@@ -1249,7 +1256,7 @@ def test_action_card_render_keeps_every_string_a_text_node():
 
 
 def test_chat_css_styles_the_action_facts():
-    css = _read(CHAT_CSS)
+    css = _read(PREVIEW_CSS)
     assert ".cloud-chat-approval-preview-facts {" in css
     assert ".cloud-chat-approval-preview-facts dd" in css
 
@@ -1267,4 +1274,55 @@ def test_action_card_says_a_dead_call_will_fail_and_styles_risk_apart():
     )
     src = _read(COMPONENT)
     assert 'el(doc, "p", prefix + "-warning", w)' in src
-    assert ".cloud-chat-approval-preview-warning {" in _read(CHAT_CSS)
+    assert ".cloud-chat-approval-preview-warning {" in _read(PREVIEW_CSS)
+
+
+# ── the agent builder's preview pane draws the same body (TEAG-374) ─────────
+
+
+def test_agents_page_loads_the_shared_component_and_sheet_before_the_shell():
+    html = _read(AGENTS_HTML)
+    assert "css/approval_preview.css" in html
+    component = html.index("js/components/approval_preview.js")
+    assert html.index("js/components/markdown_safe.js") < component < html.index("js/components/builder_shell.js")
+
+
+def test_builder_approval_card_uses_the_shared_body_with_details_behind_a_disclosure():
+    """Run the real BuilderShell.approval under node with a DOM shim: a
+    frame with a preview gets the readable body and the raw command behind
+    "Technical details"; one without keeps the plain card."""
+    stub = _DOM_STUB + r"""
+function serialise(n) {
+  if (n.text !== undefined) return n.text.replace(/&/g, "&amp;").replace(/</g, "&lt;");
+  const attrs = Object.entries(n.attrs).map(([k, v]) => ` ${k}="${v}"`).join("");
+  const cls = n.className ? ` class="${n.className}"` : "";
+  const inner = n.innerHTML || (n.textContent ? n.textContent.replace(/&/g, "&amp;").replace(/</g, "&lt;") : "") +
+    n.children.map(serialise).join("");
+  return `<${n.tagName}${cls}${attrs}>${inner}</${n.tagName}>`;
+}
+document.addEventListener = function () {};
+const _make = document.createElement;
+document.createElement = function (t) { const n = _make(t); Object.defineProperty(n, "outerHTML", { get() { return serialise(n); } }); return n; };
+"""
+    hostile = {**ACTION_PREVIEW, "facts": [{"label": "People", "value": "<img src=x onerror=alert(1)>"}]}
+    script = (
+        stub
+        + f"require({json.dumps(str(COMPONENT.resolve()))});\n"
+        + f"require({json.dumps(str(BUILDER_JS.resolve()))});\n"
+        + f"const withPreview = window.BuilderShell.approval({json.dumps({'request_id': 'r1', 'tool': 'mcp__host__artifact_share', 'command': '{\"level\": \"editor\"}', 'reason': 'Nothing changes until you allow it.', 'preview': hostile})});\n"
+        + "const plain = window.BuilderShell.approval({request_id: 'r2', tool: 'mcp__host__x', command: 'x()', reason: 'why'});\n"
+        + "process.stdout.write(JSON.stringify({withPreview, plain}));\n"
+    )
+    res = json.loads(_node(script))
+    card = res["withPreview"]
+    assert '<div class="ag-q-head">Share an artifact</div>' in card
+    assert "The assistant wants to " in card and "cloud-chat-approval-preview-facts" in card
+    assert "<details class=\"ag-appr-details\"><summary>Technical details</summary>" in card
+    assert "<img src=x" not in card and "&lt;img src=x" in card
+    assert card.count('data-ag-approve="') == 3
+    assert res["plain"].startswith('<div class="ag-appr" data-ag-appr="r2"')
+    assert "Allow mcp__host__x?" in res["plain"] and "ag-appr-details" not in res["plain"]
+
+
+def test_builder_css_styles_the_details_disclosure():
+    assert ".ag-appr-details {" in _read(BUILDER_CSS)

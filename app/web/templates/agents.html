@@ -33,6 +33,8 @@
    inlined here. What stays in the <style> below is this page's own: the
    agent LIST (cards, bands, template picker) and its page head. #}
 <link rel="stylesheet" href="{{ static_url('css/builder.css') }}">
+{# The readable body of an approval card — shared with /chat. #}
+<link rel="stylesheet" href="{{ static_url('css/approval_preview.css') }}">
 {# `.msg-body` markdown typography, shared with /chat. #}
 <link rel="stylesheet" href="{{ static_url('css/markdown.css') }}">
 {# The Library's faceted filter, unmodified — the picker's pool is the same
@@ -342,6 +344,9 @@
 {# The one markdown sanitizer (AgnesMarkdown) — classic, after marked and
    before the shell, which renders assistant rows through it. #}
 <script src="{{ static_url('js/components/markdown_safe.js') }}"></script>
+{# The readable approval-card body, shared with /chat — before the shell,
+   whose approval card draws through it. #}
+<script src="{{ static_url('js/components/approval_preview.js') }}"></script>
 <script src="{{ static_url('js/components/builder_shell.js') }}"></script>
 <script src="{{ static_url('js/components/builder_preview.js') }}"></script>
 <script src="{{ static_url('js/components/agent_boundaries.js') }}"></script>

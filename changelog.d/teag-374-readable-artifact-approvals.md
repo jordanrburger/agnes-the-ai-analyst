@@ -12,7 +12,8 @@
   says up front when the call will fail even if allowed, and keeps the raw
   arguments behind "Technical details". The artifact's title and link are
   resolved on the server for the session's own access, never taken from the
-  model's arguments. Comment, reply and new-version cards are unchanged.
+  model's arguments. The agent builder's preview pane draws the same card.
+  Comment, reply and new-version cards are unchanged.
 - **A link password no longer appears in clear text in chat.** The approval
   card, the tool step above it, the card replayed after a reconnect, the saved
   conversation and the Slack approval nudge show it as "(hidden)".
