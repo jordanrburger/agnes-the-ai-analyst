@@ -1532,7 +1532,11 @@ person's identity, never the admin's own, and has no execution path: no token,
 session, upstream call or rate-limit allowance is used. Same sanitized body as
 the person's own view, plus `evaluated_user_id`. `404 agent_not_found` /
 `user_not_found`, `409 user_inactive` / `agent_not_runnable_by_user`. Audited as
-`admin.agent_tools_inspect` (agent, person, surface, engine, outcome). CLI:
+`admin.agent_tools_inspect` (agent, person, surface, engine, outcome). The
+answer covers both chat engines; on the Docker engine membership is the tool
+list the sandbox's stdio server really registers (`source_name.exposed_name`,
+so two connections may expose the same tool name), and every connected-service
+tool needs approval on an `api` run. CLI:
 `agnes admin mcp effective-tools <agent_id> --user <email|id>`; there is no MCP
 tool.
 
