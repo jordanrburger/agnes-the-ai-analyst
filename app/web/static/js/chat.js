@@ -16352,7 +16352,7 @@ if (_recoveredDraftAttachments.length) {
         '<select id="pub-dlg-visibility">' +
         '<option value="">Instance default</option>' +
         '<option value="instance">Instance — everyone signed in (per sharing)</option>' +
-        '<option value="public">Public — anyone with the link</option>' +
+        (window.AGNES_ARTIFACT_PUBLIC_LINKS === false ? "" : '<option value="public">Public — anyone with the link</option>') +
         '</select>' +
         '<label for="pub-dlg-design-system">Design system</label>' +
         '<select id="pub-dlg-design-system"><option value="">None</option></select>';

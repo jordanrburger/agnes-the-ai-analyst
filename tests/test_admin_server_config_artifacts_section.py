@@ -69,9 +69,14 @@ def test_artifacts_is_editable_for_the_review_model_and_status_bars(seeded_app):
         "usage_telemetry",
         "chat",
         "download_mode",
+        "external_access",
         "object_store",
         "limits",
     }
+    assert fields["external_access"]["kind"] == "select"
+    assert fields["external_access"]["options"] == ["allow", "deny"]
+    assert fields["external_access"]["default"] == "allow"
+    assert fields["external_access"]["env_locked"] is False
     assert set(fields["object_store"]["fields"]) == {"endpoint_url", "region"}
     assert set(fields["limits"]["fields"]) == {"form_response_max_bytes"}
     assert set(fields["chat"]["fields"]) == {"enabled", "selection_images"}
@@ -303,7 +308,6 @@ def test_an_empty_model_falls_back_to_the_ai_model(seeded_app):
     [
         {"enabled": True},
         {"host": "hub.example.com"},
-        {"external_access": "deny"},
         {"code_review": {"enabled": False}},
         {"code_review": {"timeout_seconds": 5}},
     ],
@@ -436,6 +440,7 @@ def test_the_form_gets_only_the_editable_leaf_of_a_populated_section(seeded_app)
         "expiry_reminders": {"default_days": 21, "enforce": True},
         "usage_telemetry": _POPULATED["usage_telemetry"],
         "chat": {"enabled": True},
+        "external_access": "allow",
         "object_store": {"region": "auto"},
     }
 
@@ -469,6 +474,7 @@ def test_an_export_of_a_populated_section_applies_back_cleanly(seeded_app):
         "expiry_reminders": {"default_days": 21, "enforce": True},
         "usage_telemetry": _POPULATED["usage_telemetry"],
         "chat": {"enabled": True},
+        "external_access": "allow",
         "object_store": {"region": "auto"},
     }
     r = c.post("/api/admin/server-config", json={"sections": exported}, headers=_auth(token))
@@ -550,3 +556,101 @@ def test_other_limits_and_invalid_caps_are_refused(seeded_app, patch):
     r = _post(seeded_app, patch)
     assert r.status_code == 422, r.text
     assert "artifacts" not in _overlay(seeded_app)
+
+
+@pytest.fixture
+def _no_external_access_pin(monkeypatch):
+    monkeypatch.delenv("AGNES_ARTIFACTS_EXTERNAL_ACCESS", raising=False)
+
+
+def test_turning_public_links_off_persists_and_is_live(seeded_app, _no_external_access_pin):
+    from app.instance_config import artifacts_config
+
+    c = seeded_app["client"]
+    token = seeded_app["admin_token"]
+    assert artifacts_config()["external_access"] == "allow"
+    r = _post(seeded_app, {"external_access": "deny"})
+    assert r.status_code == 200, r.text
+    assert artifacts_config()["external_access"] == "deny"
+    assert _overlay(seeded_app)["artifacts"]["external_access"] == "deny"
+    shown = c.get("/api/admin/server-config", headers=_auth(token)).json()["sections"]["artifacts"]
+    assert shown["external_access"] == "deny"
+    exported = c.get("/api/admin/server-config/overlay", headers=_auth(token)).json()["sections"]
+    assert exported["artifacts"]["external_access"] == "deny"
+
+
+def test_saving_another_artifacts_setting_keeps_deny(seeded_app, _no_external_access_pin):
+    c = seeded_app["client"]
+    token = seeded_app["admin_token"]
+    assert _post(seeded_app, {"external_access": "deny"}).status_code == 200
+    shown = c.get("/api/admin/server-config", headers=_auth(token)).json()["sections"]["artifacts"]
+    shown.setdefault("status_bars", {})["draft"] = "full"
+    r = _post(seeded_app, shown)
+    assert r.status_code == 200, r.text
+    on_disk = _overlay(seeded_app)["artifacts"]
+    assert on_disk["external_access"] == "deny"
+    assert on_disk["status_bars"]["draft"] == "full"
+
+
+def test_switching_back_to_allow_restores_public_links(seeded_app, _no_external_access_pin):
+    from app.instance_config import artifacts_config
+
+    assert _post(seeded_app, {"external_access": "deny"}).status_code == 200
+    assert _post(seeded_app, {"external_access": "allow"}).status_code == 200
+    assert artifacts_config()["external_access"] == "allow"
+
+
+@pytest.mark.parametrize("bad", ["Deny", "", "public", True, 1, None])
+def test_an_invalid_external_access_value_is_refused_and_nothing_is_written(seeded_app, bad):
+    r = _post(seeded_app, {"external_access": bad})
+    assert r.status_code == 422, r.text
+    assert "artifacts" not in _overlay(seeded_app)
+
+
+def test_a_pinned_external_access_is_shown_locked_and_refuses_a_save(seeded_app, monkeypatch):
+    monkeypatch.setenv("AGNES_ARTIFACTS_EXTERNAL_ACCESS", "deny")
+    c = seeded_app["client"]
+    r = c.get("/api/admin/server-config", headers=_auth(seeded_app["admin_token"]))
+    spec = r.json()["known_fields"]["artifacts"]["external_access"]
+    assert spec["env_locked"] is True
+    assert spec["env_var"] == "AGNES_ARTIFACTS_EXTERNAL_ACCESS"
+    assert spec["default"] == "deny"
+    refused = _post(seeded_app, {"external_access": "allow"})
+    assert refused.status_code == 409, refused.text
+    detail = refused.json()["detail"]
+    assert detail["error"] == "field_locked_by_deployment"
+    assert detail["field"] == "external_access"
+    assert "artifacts" not in _overlay(seeded_app)
+
+
+def test_an_invalid_env_value_does_not_pin_the_field(seeded_app, monkeypatch):
+    monkeypatch.setenv("AGNES_ARTIFACTS_EXTERNAL_ACCESS", "maybe")
+    r = seeded_app["client"].get("/api/admin/server-config", headers=_auth(seeded_app["admin_token"]))
+    spec = r.json()["known_fields"]["artifacts"]["external_access"]
+    assert spec["env_locked"] is False
+    assert spec["default"] == "allow"
+    assert _post(seeded_app, {"external_access": "deny"}).status_code == 200
+
+
+def test_a_save_without_external_access_is_not_refused_while_it_is_pinned(seeded_app, monkeypatch):
+    monkeypatch.setenv("AGNES_ARTIFACTS_EXTERNAL_ACCESS", "deny")
+    assert _post(seeded_app, {"status_bars": {"draft": "full"}}).status_code == 200
+
+
+def test_a_pinned_external_access_is_shown_as_the_section_value(seeded_app, monkeypatch):
+    _seed_overlay(seeded_app, {"external_access": "allow"})
+    monkeypatch.setenv("AGNES_ARTIFACTS_EXTERNAL_ACCESS", "deny")
+    body = seeded_app["client"].get("/api/admin/server-config", headers=_auth(seeded_app["admin_token"])).json()
+    assert body["sections"]["artifacts"]["external_access"] == "deny"
+    assert body["known_fields"]["artifacts"]["external_access"]["env_locked"] is True
+
+
+def test_a_pinned_value_is_not_written_into_the_exported_overlay(seeded_app, monkeypatch):
+    _seed_overlay(seeded_app, {"external_access": "allow"})
+    monkeypatch.setenv("AGNES_ARTIFACTS_EXTERNAL_ACCESS", "deny")
+    exported = (
+        seeded_app["client"]
+        .get("/api/admin/server-config/overlay", headers=_auth(seeded_app["admin_token"]))
+        .json()["sections"]
+    )
+    assert exported["artifacts"]["external_access"] == "allow"

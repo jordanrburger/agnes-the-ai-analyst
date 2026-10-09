@@ -2580,7 +2580,7 @@ studio:
 # artifacts:
 #   enabled: false                    # env AGNES_ARTIFACTS_ENABLED
 #   host: hub.agnes.example.com       # env AGNES_ARTIFACTS_HOST; a name under your wildcard DNS + TLS
-#   external_access: allow            # allow | deny — public links (the only way to reach people outside Agnes)
+#   external_access: allow            # allow | deny — public links (the only way to reach people outside Agnes); editable in /admin/server-config, env AGNES_ARTIFACTS_EXTERNAL_ACCESS pins it
 #   default_visibility: instance      # instance | public
 #   reader_menu_default: true
 #   upload_grace_seconds: 900
