@@ -1074,21 +1074,6 @@ def test_hard_delete_session_removes_participants(_chat_env):
 
 
 def test_session_responses_carry_agent_id_on_postgres(engine, monkeypatch):
-    """``agent_id`` reaches the JSON body when the active backend is Postgres.
-
-    The repo-level round-trip above proves the COLUMN survives on both engines,
-    which is a different claim from "the two responses that now project it are
-    correct on both". ``POST``/``GET /api/chat/sessions`` sit in the
-    route-coverage exclusion list for the parameter-free status sweep (they need
-    a live ChatManager), so without this the projection was exercised on DuckDB
-    only — the dual-backend rule in CONTRIBUTING.md wants the API-level
-    behaviour proven on the engine it will actually run on.
-
-    Built like ``tests/test_chat_api.py::_make_app``: real router, real
-    repository, no-op sandbox provider, and the access gate delegated to
-    ``get_current_user`` so this asserts the projection rather than re-testing
-    RBAC (covered in tests/test_chat_session_as_agent.py).
-    """
     from unittest.mock import AsyncMock, MagicMock
 
     from fastapi import Depends, FastAPI

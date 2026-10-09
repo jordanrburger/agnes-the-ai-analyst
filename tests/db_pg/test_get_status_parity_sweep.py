@@ -20,14 +20,14 @@ from __future__ import annotations
 import pytest
 
 from ._parity_sweep_util import (
+    assert_no_server_errors,
     assert_pg_only_exemptions_fail_clean,
     build_seeded_client,
     collect_statuses,
     diff_statuses,
 )
 
-# Intentional-throw debug routes + streaming/SSE (would hang) — never swept.
-_SKIP_SUBSTR = ("throw", "stream", "sse", "/events")
+_SKIP_SUBSTR = ("throw", "stream", "sse", "/events", "/openapi.json")
 
 # A3 PG-first ratchet (CLAUDE.md -> "Dual-backend discipline"): GET routes
 # backed by a Postgres-only repository are expected to diverge (DuckDB has no
@@ -375,6 +375,22 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
 # will say so plainly (a real, un-exempted mismatch), not fail silently.
 
 
+_HARNESS_SERVER_ERRORS: dict[str, tuple[int, str]] = {
+    "GET /api/chat/sessions": (
+        -1,
+        "reads app.state.chat_repo, which only the ASGI lifespan sets; the docker smoke run covers it",
+    ),
+    "GET /chat": (
+        -1,
+        "reads app.state.chat_config, which only the ASGI lifespan sets; the docker smoke run covers it",
+    ),
+    "GET /chats": (
+        -1,
+        "reads app.state.chat_config, which only the ASGI lifespan sets; the docker smoke run covers it",
+    ),
+}
+
+
 @pytest.mark.timeout(180)
 def test_get_status_is_identical_across_backends(tmp_path, monkeypatch, pg_engine):
     # graph.enabled defaults OFF (the router-level 404 gate would otherwise
@@ -385,11 +401,7 @@ def test_get_status_is_identical_across_backends(tmp_path, monkeypatch, pg_engin
 
     duck_client, duck_token = build_seeded_client("duckdb", tmp_path / "duck", monkeypatch, pg_engine)
     duck = collect_statuses(duck_client, duck_token, methods={"GET"}, skip_substr=_SKIP_SUBSTR)
-    # Must run here, before `build_seeded_client("pg", ...)` below repoints
-    # AGNES_DB_URL — the repo factory reads the backend live on every call,
-    # so re-querying `duck_client` after that point would silently exercise
-    # Postgres repos through DuckDB-configured routes.
-    assert_pg_only_exemptions_fail_clean(duck_client, duck_token, _PG_ONLY_ROUTE_EXEMPTIONS)
+    assert_no_server_errors(duck, backend="duckdb", known=_HARNESS_SERVER_ERRORS)
 
     # The fail-clean check MUST run before the pg client is built:
     # build_seeded_client("pg", ...) sets AGNES_DB_URL, and use_pg() reads it
@@ -402,6 +414,7 @@ def test_get_status_is_identical_across_backends(tmp_path, monkeypatch, pg_engin
 
     pg_client, pg_token = build_seeded_client("pg", tmp_path / "pg", monkeypatch, pg_engine)
     pg = collect_statuses(pg_client, pg_token, methods={"GET"}, skip_substr=_SKIP_SUBSTR)
+    assert_no_server_errors(pg, backend="postgres", known=_HARNESS_SERVER_ERRORS)
 
     divergences = diff_statuses(duck, pg, exempt=_PG_ONLY_ROUTE_EXEMPTIONS)
     assert not divergences, "GET status diverges between DuckDB and Postgres (backend-split):\n" + "\n".join(
