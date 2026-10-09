@@ -43,7 +43,7 @@ could wait for.
 |---|---|---|---|
 | `merged` | DONE | `state == MERGED` | Remove the worktree and the local branch. |
 | `closed` | DONE | `state == CLOSED` | Nothing, unless it was closed by mistake. |
-| `draft` | ACT | `isDraft` | A draft gets no Devin review, no approval, no queue. When the change is complete, the changelog fragment is in and the lane is green: `gh pr ready <N>`. |
+| `draft` | ESCALATE | `isDraft` | A draft gets no Devin review, no approval, no queue. Marking it ready is the decision to ship: after it, the chain can merge with no further human step. Run `gh pr ready <N>` only when the change is complete, the changelog fragment is in, the lane is green, and the person you work for has shown they want this change shipped. That is about their intent, not a phrase: "fix this and get it merged" shows it, "try something" or "let me look first" does not. If you cannot tell from what they asked for, leave it in draft and ask them. |
 | `conflicts` | ACT | `mergeable == CONFLICTING` | `git fetch origin && git merge origin/main`, resolve, push. |
 | `ci-failed` | ACT | any check on the head is FAILURE, ERROR, CANCELLED, TIMED_OUT, ACTION_REQUIRED or STARTUP_FAILURE | See *Red CI* below. Auto-merge never gets past a red required check, so arming it or waiting for approval does nothing. |
 | `queue-ejected-checks` | ACT | last `RemovedFromMergeQueueEvent.reason == FAILED_CHECKS`, after the last push | Read the merge-group run (`gh run list --workflow ci.yml --event merge_group --limit 5`). Your change: fix and push; auto-merge stays armed and re-enqueues it. Not your change: `gh pr merge <N> --merge --auto`. |

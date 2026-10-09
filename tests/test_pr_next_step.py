@@ -181,7 +181,7 @@ STATE_CASES = [
     ({"checks": (Check("test", "IN_PROGRESS", _at(-20), None),)}, 41, State.CI_PENDING, Verdict.WAIT),
     ({"state": "MERGED"}, 30, State.MERGED, Verdict.DONE),
     ({"state": "CLOSED"}, 30, State.CLOSED, Verdict.DONE),
-    ({"is_draft": True}, 30, State.DRAFT, Verdict.ACT),
+    ({"is_draft": True}, 30, State.DRAFT, Verdict.ESCALATE),
     ({"mergeable": "CONFLICTING"}, 30, State.CONFLICTS, Verdict.ACT),
     ({"checks": (*_green(), Check("lint", "CANCELLED", _at(1), _at(5)))}, 30, State.CI_FAILED, Verdict.ACT),
     ({"last_removal": Removal("FAILED_CHECKS", _at(40))}, 45, State.QUEUE_EJECTED_CHECKS, Verdict.ACT),

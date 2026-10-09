@@ -274,9 +274,13 @@ RULES: tuple[Rule, ...] = (
     ),
     Rule(
         State.DRAFT,
-        Verdict.ACT,
+        Verdict.ESCALATE,
         lambda s, now: s.is_draft,
-        "Draft: no Devin review, no approval, no queue. When the change is complete and its lane is green: gh pr ready {n}",
+        "Draft: no Devin review, no approval, no queue. Marking it ready starts a chain that can end in a merge "
+        "with no further human step, so it is the decision to ship. Run gh pr ready {n} only when the change is "
+        "complete, its lane is green, and the person you work for has shown they want this change shipped. If you cannot "
+        "tell that from what they asked for, leave it in draft and ask them: 'PR #{n} is complete. Shall I mark it ready? "
+        "It then merges once Devin and CI are green.'",
     ),
     Rule(
         State.CONFLICTS,
