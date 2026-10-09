@@ -282,6 +282,14 @@ STATE_CASES = [
     ),
     ({}, 30, State.AUTO_MERGE_OFF, Verdict.ACT),
     ({"release_cut": True, "author_type": "Bot"}, 30, State.RELEASE_CUT_TO_QUEUE, Verdict.ESCALATE),
+    ({"release_cut": True, "auto_merge_since": _at(21)}, 30, State.RELEASE_CUT_ARMED, Verdict.ACT),
+    ({"release_cut": True, "review_decision": "REVIEW_REQUIRED"}, 30, State.RELEASE_CUT_UNAPPROVED, Verdict.WAIT),
+    (
+        {"release_cut": True, "review_decision": "REVIEW_REQUIRED"},
+        34,
+        State.RELEASE_CUT_UNAPPROVED,
+        Verdict.ESCALATE,
+    ),
     ({"auto_merge_since": _at(21), "queued_since": _at(22)}, 30, State.IN_QUEUE, Verdict.WAIT),
     ({"auto_merge_since": _at(21), "queued_since": _at(22)}, 83, State.IN_QUEUE, Verdict.ESCALATE),
     ({"auto_merge_since": _at(21)}, 30, State.AWAITING_QUEUE, Verdict.WAIT),
@@ -402,9 +410,24 @@ def test_parse_reads_who_the_bridge_would_approve():
     assert parse_signals(raw, pushed_at=pushed, bridge_last_success_at=None).bridge_skips_author
 
 
-def test_an_unapproved_release_cut_waits_for_its_own_approver():
+def test_an_unapproved_release_cut_waits_for_its_own_approver_not_the_bridge():
     decision = _decide(_ready(release_cut=True, author_type="Bot", review_decision="REVIEW_REQUIRED"))
-    assert (decision.state, decision.verdict) == (State.AWAITING_APPROVAL, Verdict.WAIT)
+    assert (decision.state, decision.verdict) == (State.RELEASE_CUT_UNAPPROVED, Verdict.WAIT)
+    assert "release-cut-approve.yml" in decision.step
+
+
+@pytest.mark.parametrize(
+    ("changes", "minutes", "author_can_clear"),
+    [
+        ({"auto_merge_since": _at(21), "queued_since": _at(22)}, 83, False),
+        ({"devin_status": None}, 30, True),
+    ],
+)
+def test_an_overdue_escalation_is_for_a_person_and_an_overdue_act_stays_with_the_author(
+    changes, minutes, author_can_clear
+):
+    decision = _decide(_ready(**changes), minutes=minutes)
+    assert decision.author_can_clear is author_can_clear
 
 
 def test_a_release_cut_is_never_told_to_arm_auto_merge():

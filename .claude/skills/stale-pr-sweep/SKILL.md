@@ -22,7 +22,7 @@ classifier; the sweep follows.
 
 ```bash
 python3 scripts/dev/stale_pr_sweep.py              # report only, posts nothing
-python3 scripts/dev/stale_pr_sweep.py --json       # the same rows as JSON
+python3 scripts/dev/stale_pr_sweep.py --json       # {"bridge_stalled": ..., "rows": [...]}
 python3 scripts/dev/stale_pr_sweep.py --hours 48   # another staleness limit
 ```
 
@@ -39,9 +39,9 @@ What it does:
 
 | Route | When | What happens |
 |---|---|---|
-| person | the author is a bot, or the classifier's rule says the author cannot clear it (`approval-needs-human`, `devin-security-verdict`, `bridge-stalled`, `release-cut-to-queue`, `unrecognised`) | listed for you to hand back |
+| person | the author is a bot; the classifier's rule says the author cannot clear it (`devin-errored`, `devin-security-verdict`, `release-cut-armed`, `release-cut-unapproved`, `approval-needs-human`, `bridge-stalled`, `release-cut-to-queue`, `unrecognised`); or a wait is past its deadline and escalates (stuck CI, stuck queue, no approval) | listed for you to hand back |
 | author | any other ACT or ESCALATE | a comment to the author, with `--post` |
-| moving | WAIT inside its deadline (in the queue, stacked on a parent, CI running) | listed, nothing posted |
+| moving | WAIT inside its deadline (in the queue, stacked on a parent, CI running), or a draft stacked on another PR | listed, nothing posted |
 | unknown | the signals could not be read | listed; look at the PR by hand |
 
 ## 2. Read the report, then post
@@ -56,11 +56,14 @@ python3 scripts/dev/stale_pr_sweep.py --post
 ```
 
 `--post` comments once on each PR in the author list. The comment opens with
-`**Stale-PR sweep**`, @-mentions the author and quotes the classifier's verdict
-and step. It ends with a hidden marker of the state and the head commit. A PR
-that already carries the same marker is skipped, so an unchanged PR is not told
-the same thing every day; a new push or a new state gets a new comment. A bot's
-PR is never commented on.
+`**Stale-PR sweep**` and @-mentions the author. It quotes the classifier's
+verdict and step, which are written for whoever works on the PR, the author or
+their agent. A draft gets plain words instead: mark it ready if it should ship,
+say in the body why it stays a draft, or close it. Every comment ends with a
+hidden marker of the state and the head commit. A PR that already carries the
+same marker is skipped, so an unchanged PR is not told the same thing every
+day; a new push or a new state gets a new comment. A bot's PR is never
+commented on.
 
 ## 3. Hand back
 
@@ -69,12 +72,17 @@ and the step. Those are what only a person can clear: an approval the bridge
 never gives (a bot's or an outside collaborator's PR, a security verdict), a
 release cut to queue, a stalled bridge. Add the unknown list as unknown.
 
-Two things to read into the person list:
+Three things to read into the person list:
 
 - **A release cut freezes releases.** `daily-cut.yml` skips while any open PR
   carries the `release-cut` label; only its own bot-authored cuts older than
   three days are closed and re-cut (#2330). A cut is queued by a person with
   `gh pr merge <N> --merge`, never by armed auto-merge.
+- **An outside collaborator** is read from `authorAssociation`
+  (`COLLABORATOR`), while the bridge reads the repository's outside
+  collaborators. They agree on the open PRs; where they would not (a member
+  whose membership is private), the PR goes to a person, never to a wrong
+  comment.
 - **A dependabot PR red on `lock-check`** bumps a pin and leaves `uv.lock`
   stale. It can never go green as it is: close it, or regenerate the lock on
   its branch.

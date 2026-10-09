@@ -106,6 +106,8 @@ class State(StrEnum):
     DEVIN_VERDICT_UNTHREADED = "devin-verdict-unthreaded"
     APPROVAL_NEEDS_HUMAN = "approval-needs-human"
     RELEASE_CUT_TO_QUEUE = "release-cut-to-queue"
+    RELEASE_CUT_ARMED = "release-cut-armed"
+    RELEASE_CUT_UNAPPROVED = "release-cut-unapproved"
     CI_PENDING = "ci-pending"
     BRIDGE_STALLED = "bridge-stalled"
     AWAITING_APPROVAL = "awaiting-approval"
@@ -334,6 +336,14 @@ RULES: tuple[Rule, ...] = (
         "Conflicts with main: git fetch origin && git merge origin/main, resolve, push.",
     ),
     Rule(
+        State.RELEASE_CUT_ARMED,
+        Verdict.ACT,
+        lambda s, now: s.release_cut and s.auto_merge_since is not None and s.queued_since is None,
+        "A release cut with auto-merge armed. A cut is queued by a person, never by armed auto-merge, which a "
+        "force-push would inherit. Disarm it: gh pr merge {n} --disable-auto",
+        author_can_clear=False,
+    ),
+    Rule(
         State.STACKED_ARMED,
         Verdict.ACT,
         lambda s, now: s.parent_pr is not None and (s.auto_merge_since is not None or s.queued_since is not None),
@@ -431,6 +441,7 @@ RULES: tuple[Rule, ...] = (
         Verdict.ESCALATE,
         lambda s, now: not _devin_is("SUCCESS")(s, now),
         "Devin's status on {head} is {devin_state} ({devin_description}). " + TELL + "'Devin failed on PR #{n}.'",
+        author_can_clear=False,
     ),
     Rule(
         State.DEVIN_SETTLING,
@@ -503,9 +514,20 @@ RULES: tuple[Rule, ...] = (
         "stuck in queued or action_required needs a maintainer. " + TELL + "'CI is stuck on PR #{n}.'",
     ),
     Rule(
+        State.RELEASE_CUT_UNAPPROVED,
+        Verdict.WAIT,
+        lambda s, now: s.release_cut and s.review_decision != "APPROVED",
+        "A release cut is approved by release-cut-approve.yml, not by the Devin bridge. Wait for it.",
+        deadline=lambda s: s.devin_done_at + APPROVAL_TIMEOUT,
+        escalation="Release cut PR #{n} is not approved 30 minutes after Devin finished. Look at gh run list "
+        "--workflow release-cut-approve.yml --limit 3; without its RELEASE_CUT_APPROVE_TOKEN a person approves "
+        "the cut and starts its CI. " + TELL + "'Release cut PR #{n} needs an approval.'",
+        author_can_clear=False,
+    ),
+    Rule(
         State.APPROVAL_NEEDS_HUMAN,
         Verdict.ESCALATE,
-        lambda s, now: s.review_decision != "APPROVED" and s.bridge_skips_author and not s.release_cut,
+        lambda s, now: s.review_decision != "APPROVED" and s.bridge_skips_author,
         "Devin is done and its threads are settled, but the bridge never approves a PR by {author} "
         "({author_kind}). Ask a teammate to review and approve it.",
         author_can_clear=False,
@@ -627,7 +649,7 @@ def classify(s: Signals, *, now: datetime) -> Decision:
             rule.overdue,
             rule.escalation.format(**context),
             None,
-            rule.author_can_clear,
+            rule.author_can_clear and rule.overdue != Verdict.ESCALATE,
         )
     step = rule.step.format(**context)
     if rule.state in REPAIR_STATES and (s.auto_merge_since is not None or s.queued_since is not None):
@@ -835,6 +857,28 @@ def pushed_at_of(activity: list[dict], head_sha: str) -> datetime:
     raise SignalsUnavailable(f"no push of {head_sha[:9]} in the branch activity; is the branch in a fork?")
 
 
+def bridge_last_success(repo: str) -> datetime | None:
+    runs = json.loads(
+        _gh(
+            "run",
+            "list",
+            "-R",
+            repo,
+            "--workflow",
+            BRIDGE_WORKFLOW,
+            "--event",
+            "schedule",
+            "--status",
+            "success",
+            "--limit",
+            "1",
+            "--json",
+            "createdAt",
+        )
+    )
+    return _ts(runs[0]["createdAt"]) if runs else None
+
+
 def collect(repo: str, number: int) -> Signals:
     owner, name = repo.split("/", 1)
     data = json.loads(
@@ -859,25 +903,7 @@ def collect(repo: str, number: int) -> Signals:
         return terminal_signals(pr)
     activity = json.loads(_gh("api", f"repos/{repo}/activity?ref=refs/heads/{pr['headRefName']}&per_page=30"))
     pushed_at = pushed_at_of(activity, pr["headRefOid"])
-    runs = json.loads(
-        _gh(
-            "run",
-            "list",
-            "-R",
-            repo,
-            "--workflow",
-            BRIDGE_WORKFLOW,
-            "--event",
-            "schedule",
-            "--status",
-            "success",
-            "--limit",
-            "1",
-            "--json",
-            "createdAt",
-        )
-    )
-    bridge_last_success_at = _ts(runs[0]["createdAt"]) if runs else None
+    bridge_last_success_at = bridge_last_success(repo)
     default_branch = repository["defaultBranchRef"]["name"]
     parent_pr = None
     if pr["baseRefName"] != default_branch:

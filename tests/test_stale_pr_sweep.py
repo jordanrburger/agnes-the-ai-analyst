@@ -80,9 +80,38 @@ def test_the_author_gets_the_classifier_step():
     assert "gh pr merge 1 --merge --auto" in rows[1].comment()
 
 
-def test_a_draft_goes_to_its_author():
+def test_a_draft_goes_to_its_author_in_words_for_a_person():
     rows = _run([_pr(1)], {1: _signals(1, is_draft=True)})
     assert (rows[1].route, rows[1].state) == (Route.AUTHOR, State.DRAFT)
+    comment = rows[1].comment()
+    assert "gh pr ready 1" in comment and "say why in the PR body" in comment
+    assert "--ship" not in comment
+
+
+def test_a_draft_stacked_on_another_pr_is_left_alone():
+    rows = _run([_pr(1)], {1: _signals(1, is_draft=True, parent_pr=2, base_ref="parent-branch")})
+    assert rows[1].route == Route.MOVING
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"auto_merge_since": NOW - DAY, "queued_since": NOW - DAY},
+        {"checks": (Check("test", "IN_PROGRESS", PUSHED, None),)},
+        {"devin_status": DevinStatus("ERROR", "failed", PUSHED + timedelta(minutes=3))},
+    ],
+)
+def test_a_pr_stuck_past_its_deadline_goes_to_a_person_not_the_author(changes):
+    rows = _run([_pr(1)], {1: _signals(1, **changes)})
+    assert rows[1].route == Route.HUMAN
+
+
+def test_the_stalled_bridge_header_comes_from_one_bridge_check():
+    rows = _run([_pr(1)], {1: _signals(1)})
+    assert "bridge is not running" in report(list(rows.values()), stalled=True)
+    assert "bridge is not running" not in report(list(rows.values()))
+    assert stale_pr_sweep.bridge_stalled(None, NOW)
+    assert not stale_pr_sweep.bridge_stalled(NOW - timedelta(minutes=5), NOW)
 
 
 @pytest.mark.parametrize(
@@ -172,8 +201,11 @@ def test_parse_reads_bots_and_the_release_cut_label():
 def test_the_json_output_carries_every_row(monkeypatch, capsys):
     monkeypatch.setattr(stale_pr_sweep, "list_open_prs", lambda repo: [_pr(1)])
     monkeypatch.setattr(stale_pr_sweep.pr_next_step, "collect", lambda repo, n: _signals(n))
+    monkeypatch.setattr(stale_pr_sweep.pr_next_step, "bridge_last_success", lambda repo: None)
     stale_pr_sweep.main(["--repo", "o/r", "--json"])
-    [row] = json.loads(capsys.readouterr().out)
+    out = json.loads(capsys.readouterr().out)
+    [row] = out["rows"]
+    assert out["bridge_stalled"] is True
     assert (row["pr"], row["route"], row["posted"]) == (1, "author", None)
 
 

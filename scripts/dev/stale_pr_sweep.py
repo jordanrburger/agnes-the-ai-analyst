@@ -24,6 +24,12 @@ MARKER = "<!-- stale-pr-sweep:{state}:{head} -->"
 MARKER_PREFIX = "<!-- stale-pr-sweep:"
 WORKERS = 6
 READ_ATTEMPTS = 2
+DRAFT_STEP = (
+    "It is a draft, so Devin does not review it and nothing can merge it. If it is finished and you want it "
+    "shipped: `gh pr ready {n}`; from then on it merges once Devin and CI are green. If it stays a draft on "
+    "purpose (a safety net, a CI vehicle, blocked on a question), say why in the PR body. If it is no longer "
+    "needed, close it."
+)
 
 
 class Route(StrEnum):
@@ -62,9 +68,12 @@ class Row:
 
     def comment(self) -> str:
         days = self.idle_hours // 24
+        opening = f"**Stale-PR sweep** @{self.author}: no activity on this PR for {days} day(s).\n\n"
+        if self.state == State.DRAFT:
+            return f"{opening}{DRAFT_STEP.format(n=self.pr)}\n\n{self.marker}\n"
         return (
-            f"**Stale-PR sweep** @{self.author}: no activity on this PR for {days} day(s).\n\n"
-            f"`pr_next_step` reads it as **{self.verdict}** `[{self.state}]` at `{self.head[:9]}`:\n\n"
+            f"{opening}`pr_next_step` reads it as **{self.verdict}** `[{self.state}]` at `{self.head[:9]}`. "
+            "The step it gives whoever works on this PR, you or your agent:\n\n"
             f"> {self.step}\n\n"
             f"Run `python3 scripts/dev/pr_next_step.py {self.pr}` (skill `pr-next-step`) for the live verdict. "
             "If the PR is no longer needed, close it.\n\n"
@@ -76,6 +85,8 @@ def route(pr: OpenPr, decision: pr_next_step.Decision, signals: Signals) -> Rout
     if pr.author_is_bot or signals.author_type != "User":
         return Route.HUMAN
     if decision.verdict in (Verdict.WAIT, Verdict.DONE):
+        return Route.MOVING
+    if decision.state == State.DRAFT and signals.parent_pr is not None:
         return Route.MOVING
     if not decision.author_can_clear:
         return Route.HUMAN
@@ -206,13 +217,17 @@ def _line(row: Row) -> str:
     return f"- #{row.pr} {row.title} (@{row.author}, idle {row.idle_hours} h): {verdict}\n  {row.step}"
 
 
-def report(rows: list[Row], *, posted: dict[int, bool] | None = None) -> str:
+def bridge_stalled(last_success: datetime | None, now: datetime) -> bool:
+    return last_success is None or now - last_success > pr_next_step.BRIDGE_STALE_AFTER
+
+
+def report(rows: list[Row], *, posted: dict[int, bool] | None = None, stalled: bool = False) -> str:
     lines: list[str] = []
     cuts = [r for r in rows if r.release_cut]
     if cuts:
         lines.append("## Release cut open (daily-cut.yml skips while one is open)")
         lines.extend(_line(r) for r in cuts)
-    if any(r.state == State.BRIDGE_STALLED for r in rows):
+    if stalled:
         lines.append("## The Devin approval bridge is not running; no PR gets approved until it is fixed")
     for section, title in SECTIONS:
         chosen = [r for r in rows if r.route == section and not r.release_cut]
@@ -238,17 +253,27 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--post", action="store_true", help="comment on each PR whose author has the next step")
     args = parser.parse_args(argv)
     repo = args.repo or pr_next_step._repo()
+    now = datetime.now(UTC)
+    stalled = bridge_stalled(pr_next_step.bridge_last_success(repo), now)
     rows = sweep(
         list_open_prs(repo),
         lambda n: pr_next_step.collect(repo, n),
-        now=datetime.now(UTC),
+        now=now,
         stale_after=timedelta(hours=args.hours),
     )
     posted = {r.pr: post(repo, r) for r in rows if r.route == Route.AUTHOR} if args.post else None
     if args.json:
-        print(json.dumps([{**asdict(r), "posted": (posted or {}).get(r.pr)} for r in rows], default=str))
+        print(
+            json.dumps(
+                {
+                    "bridge_stalled": stalled,
+                    "rows": [{**asdict(r), "posted": (posted or {}).get(r.pr)} for r in rows],
+                },
+                default=str,
+            )
+        )
     else:
-        print(report(rows, posted=posted))
+        print(report(rows, posted=posted, stalled=stalled))
     return 0
 
 
