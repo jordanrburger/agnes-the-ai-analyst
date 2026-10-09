@@ -692,9 +692,8 @@ def _enumerate_master_sources() -> list[dict]:
     return sources
 
 
-def _store_ossie_documents(documents: list[str], *, source: str, source_ref: str | None) -> list[dict]:
-    """Validate and store composed Ossie documents into ``semantic_models``,
-    returning the parsed ``document_json`` of every document kept.
+def _store_ossie_documents(documents: list[str], *, source: str, source_ref: str | None) -> list[tuple[str, dict]]:
+    """Validate and store composed Ossie documents into ``semantic_models``.
 
     The full-fidelity document is the canon: it is stored whole (validate,
     hash, upsert-if-changed, prune-scoped-to-this-source) and queryable via the
@@ -718,7 +717,7 @@ def _store_ossie_documents(documents: list[str], *, source: str, source_ref: str
     repo = semantic_model_repo()
     existing_by_slug = {m["slug"]: m for m in repo.list_all(source=source, source_ref=source_ref)}
     keep_slugs: list[str] = []
-    parsed_documents: list[dict] = []
+    parsed_documents: list[tuple[str, dict]] = []
 
     for text in documents:
         result = validate_document(text)
@@ -755,7 +754,7 @@ def _store_ossie_documents(documents: list[str], *, source: str, source_ref: str
             slug = f"{slug}-{disambiguator}"
         keep_slugs.append(slug)
         if result.parsed is not None:
-            parsed_documents.append(result.parsed)
+            parsed_documents.append(("/".join([source, source_ref or "_", slug]), result.parsed))
 
         content_hash = hashlib.sha256(text.encode()).hexdigest()
         existing = existing_by_slug.get(slug)
@@ -982,9 +981,13 @@ def _sync_one_source(
     # wiping the whole registry — the full-wipe guard the retired flat loop
     # carried. Merge-then-project-once matches the golden regression fixture.
     from src.semantic.projection import _agnes_payload, project_document
+    from src.semantic.scope_projection import effective_scope_documents, orphan_pruned
 
+    if ossie_documents and not partial_composition:
+        orphan_pruned("keboola_metastore", source_ref)
+    projected = effective_scope_documents(parsed_documents, reconcile=True)
     merged: dict[str, list] = {"semantic_model": []}
-    for doc in parsed_documents:
+    for doc in projected:
         merged["semantic_model"].extend(doc.get("semantic_model") or [])
     report = project_document(
         merged, source="keboola_metastore", source_ref=source_ref, safe_prune=True, partial=partial_composition

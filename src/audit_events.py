@@ -1020,6 +1020,16 @@ CATALOG: dict[str, AuditEvent] = {
         "The headless semantic-model auto-draft sweep ran (one row per sweep, "
         "params carry queued/skipped/errored counts).",
     ),
+    "semantic_annotation.suspend": AuditEvent(
+        "semantic_annotation.suspend",
+        "system",
+        "A semantic annotation stopped being served because the source's text under it changed.",
+    ),
+    "semantic_annotation.orphan": AuditEvent(
+        "semantic_annotation.orphan",
+        "system",
+        "A semantic annotation stopped being served because its object no longer exists.",
+    ),
     "semantic_model.detach": AuditEvent(
         "semantic_model.detach",
         "mutation",

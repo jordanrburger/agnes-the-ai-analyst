@@ -61,7 +61,7 @@ from src.repositories import (
 )
 from src.semantic.cache_render import DEFAULT_TTL_SECONDS
 from src.semantic.document_validation import validate_document
-from src.semantic.ownership import with_owned_model_count
+from src.semantic.ownership import is_source_owned, with_owned_model_count
 from src.semantic.projection import project_document, prune_model
 from src.semantic.scan_scope import with_scan_scope
 from src.semantic_context import get_semantic_context as _get_semantic_context
@@ -433,7 +433,7 @@ def _is_source_owned(row: dict) -> bool:
     manual write can never coexist or race with the source that owns the
     slug. A DETACHED source-owned row is exempt, same as everywhere else
     this predicate is applied: detaching is the deliberate escape hatch."""
-    return row.get("source") != "manual" and row.get("sync_mode") != "detached"
+    return is_source_owned(row)
 
 
 def _source_owned_message(row: dict) -> str:
