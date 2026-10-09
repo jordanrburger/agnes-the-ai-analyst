@@ -1857,6 +1857,15 @@ _EXEMPT: dict[str, str] = {
         "Twilio status callback that closes a phone call when the caller hangs "
         "up - Twilio is the only caller, signed; no human or agent surface"
     ),
+    "/api/voice/twilio/extension": (
+        "Twilio Gather callback that routes a switchboard call by agent extension - "
+        "Twilio is the only caller, signed; a phone call is audio that neither the "
+        "CLI nor an MCP client can carry"
+    ),
+    "/api/voice/twilio/pin": (
+        "Twilio Gather callback that checks the caller's phone PIN for a PIN-protected "
+        "agent - Twilio is the only caller, signed; no human or agent surface"
+    ),
     "/api/admin/voice-secrets": (
         "voice-call secrets presence (never a value) - CLI-reachable via "
         "`agnes admin voice-secret status`, deliberately never MCP-exposed per "
@@ -1886,6 +1895,11 @@ _EXEMPT: dict[str, str] = {
         "removing one of the caller's phone numbers - profile page only; "
         "registering the number the phone channel trusts as the caller is an "
         "identity binding, session-only"
+    ),
+    "/api/me/phone-pin": (
+        "caller's own personal phone PIN (status, set or change, remove) - profile "
+        "page only; the PIN is the second factor the phone channel asks for on a "
+        "PIN-protected agent, so setting it is session-only and never an agent's action"
     ),
     "/api/me/phone-calls": (
         "caller's own recent phone calls, the spoofing mitigation of the voice "

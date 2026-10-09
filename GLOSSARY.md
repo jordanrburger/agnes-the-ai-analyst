@@ -625,7 +625,19 @@ _Avoid_: Phone session, voice chat, meeting, call (alone, in an area where it co
 
 **Phone Enrolment**:
 How a person proves a phone number is theirs: Agnes calls the number and reads a short code that the person types back. Only a number that passed Phone Enrolment can reach an agent, and a call from it runs as that person.
-_Avoid_: Pairing, phone login, PIN (a call needs nothing typed)
+_Avoid_: Pairing, phone login, PIN (that is the Phone PIN, a separate thing the person chooses)
+
+**Switchboard**:
+The one phone number that reaches every agent taking calls: the caller dials it and types the agent's Agent Extension. A call routed through it is then handled exactly as if the caller had dialled the agent's own number.
+_Avoid_: IVR, phone menu, reception, hotline
+
+**Agent Extension**:
+The four-digit code that picks an agent on the Switchboard. An agent gets it the first time calls are turned on for it and keeps it for good; it is never given to another agent, even after the agent is deleted.
+_Avoid_: Agent code, PIN, phone number (that is the agent's own number)
+
+**Phone PIN**:
+A personal 4 to 6 digit code a person sets on their profile and types, followed by #, when they phone an agent whose owner requires it. Only phone calls ask for it; too many wrong attempts lock phone access to such agents until the person sets a new one.
+_Avoid_: Passcode, password, verification code (that is Phone Enrolment's code)
 
 ## Agent Triggers
 

@@ -2812,5 +2812,6 @@ studio:
 #   user_daily_minutes: 60
 #   default_voice: Kore
 #   enrolment_from_number: ""
+#   switchboard_number: ""
 #   connect_timeout_s: 5
 #   drain_timeout_s: 120

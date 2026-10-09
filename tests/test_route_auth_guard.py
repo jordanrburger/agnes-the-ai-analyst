@@ -94,6 +94,14 @@ _EXEMPT: dict[str, str] = {
         "Twilio status callback — same X-Twilio-Signature HMAC and AccountSid check as "
         "/api/voice/twilio/incoming, verified in the handler body"
     ),
+    "/api/voice/twilio/extension": (
+        "Twilio Gather callback on the switchboard — same X-Twilio-Signature HMAC (over the action URL "
+        "including its query) and AccountSid check as /api/voice/twilio/incoming, verified in the handler body"
+    ),
+    "/api/voice/twilio/pin": (
+        "Twilio Gather callback for a PIN-protected agent — same X-Twilio-Signature HMAC and AccountSid "
+        "check as /api/voice/twilio/incoming, verified in the handler body"
+    ),
     "/api/auth/exchange-setup-token": (
         "the one deliberately unauthenticated bootstrap endpoint — exchanges a "
         "one-time setup token for a PAT; documented in app/api/cowork_bundle.py's "
