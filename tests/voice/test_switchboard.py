@@ -225,10 +225,11 @@ def test_voice_settings_show_extension_and_keep_it_across_disable(env):
     assert again["extension"] == extension and again["require_pin"] is False
 
 
-def test_switchboard_answers_with_a_silent_four_digit_gather(signed, registered):
+def test_switchboard_asks_for_the_code_at_once_inside_a_four_digit_gather(signed, registered):
     twiml = _dial(signed, _sid())
     assert '<Gather input="dtmf"' in twiml and 'numDigits="4"' in twiml and 'timeout="7"' in twiml
-    assert _gather(twiml) == ""
+    assert "Zadejte prosím čtyřmístný kód agenta." in _gather(twiml)
+    assert twiml.index("<Gather") < twiml.index("<Say")
     assert "/api/voice/twilio/extension?" in _action(twiml)
     assert "<Stream" not in twiml
 
@@ -382,11 +383,12 @@ def test_locked_agent_without_pin_tells_the_caller_to_set_one(signed, locked_age
     assert _row(sid)["end_reason"] == "pin_not_set"
 
 
-def test_locked_agent_asks_silently_then_connects_on_the_right_pin(signed, locked_agent):
+def test_locked_agent_asks_for_the_pin_at_once_then_connects_on_the_right_pin(signed, locked_agent):
     _set_pin("4826")
     sid = _sid()
     gather = _dial(signed, sid, To="+420228811899")
-    assert _gather(gather) == "" and 'finishOnKey="#"' in gather and "numDigits" not in gather
+    assert "Zadejte svůj osobní PIN a mřížku." in _gather(gather)
+    assert 'finishOnKey="#"' in gather and "numDigits" not in gather
     assert "/api/voice/twilio/pin?" in _action(gather)
     prompted = _press(signed, gather, sid, "", To="+420228811899")
     assert "Zadejte svůj osobní PIN a mřížku." in _gather(prompted)
