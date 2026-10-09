@@ -379,6 +379,18 @@ def test_finish_attempt_refuses_a_status_that_is_not_a_result(checks, run):
         checks.finish_attempt("sess_1", status="running", detail={}, cost_usd=0)
 
 
+def test_finish_attempt_keeps_what_materialisation_recorded(checks, run):
+    _add(checks, run, "sess_keep")
+    checks.mark_materialised("sess_keep", rules_fingerprint="rf1", overlay_fingerprint="of1", delivered_ids=["mem_1"])
+    checks.mark_materialised("sess_keep", rules_fingerprint="rf2", overlay_fingerprint=None, delivered_ids=["mem_2"])
+    checks.finish_attempt("sess_keep", status="failed", detail={"missed": {"must_contain": ["x"]}}, cost_usd=0.02)
+    assert checks.attempt_for_session("sess_keep")["detail"] == {
+        "delivered_ids": ["mem_1"],
+        "rematerialised_mismatch": True,
+        "missed": {"must_contain": ["x"]},
+    }
+
+
 def test_stale_evaluations_lists_only_old_running_ones(checks, proposal_id, stores, pg_engine_with_schema):
     proposals, _, _ = stores
     other = proposals.create(action="create", subject="other", payload={"statement": "Other.", "domain_ids": []})["id"]

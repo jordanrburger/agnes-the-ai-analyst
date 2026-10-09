@@ -481,7 +481,12 @@ class MemoryChecksPgRepository:
             conn.execute(
                 sa.update(attempts)
                 .where(attempts.c.session_id == session_id)
-                .values(status=status, detail=detail, cost_usd=cost_usd, finished_at=sa.func.now())
+                .values(
+                    status=status,
+                    detail=attempts.c.detail.op("||")(sa.cast(detail, attempts.c.detail.type)),
+                    cost_usd=cost_usd,
+                    finished_at=sa.func.now(),
+                )
             )
 
     def attempts_for_run(self, run_id: str) -> list[dict]:

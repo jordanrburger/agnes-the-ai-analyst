@@ -1,0 +1,783 @@
+from __future__ import annotations
+
+import threading
+import time
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
+
+import pytest
+import sqlalchemy as sa
+
+from src.observability.llm_context import LlmCallContext
+from src.observability.llm_record import build_record
+from tests.db_pg._memory_delivery_util import memory_world
+
+pytestmark = pytest.mark.pg
+
+RUNNER = "memory-check-runner@system.local"
+OLD = "BENCH-OLD Bench is anyone with zero billable hours."
+NEW = "BENCH-NEW Bench is the is_bench flag."
+RIGHT = "Count the consultants where is_bench is true."
+WRONG = "Anyone with zero billable hours is on bench."
+PLANNED_ONE_CHECK = 4
+_USAGE = {"input_tokens": 100, "output_tokens": 10, "cache_read_tokens": 0, "cache_creation_tokens": 0}
+CONFIG = {
+    "enabled": True,
+    "approval_policy": "review",
+    "min_distinct_users": 2,
+    "check_runs_per_arm": 2,
+    "check_margin": 0.5,
+    "check_daily_budget_usd": 5.0,
+}
+DRAFT = {
+    "title": "Bench",
+    "question": "How many consultants are on bench this month?",
+    "must_contain": ["is_bench"],
+    "must_not_contain": ["zero billable hours"],
+    "tables": ["staffing.assignments"],
+    "metrics": ["made/up_metric"],
+}
+
+
+class RecordedTurnExecutor:
+    def __init__(
+        self,
+        *,
+        marker: str,
+        right: str,
+        wrong: str,
+        errors: dict | None = None,
+        cost: float = 0.01,
+        prefix: str = "s",
+        on_call=None,
+    ):
+        self.marker, self.right, self.wrong = marker, right, wrong
+        self.errors = errors or {}
+        self.cost = cost
+        self.prefix = prefix
+        self.on_call = on_call
+        self.calls = 0
+        self.sessions: list[str] = []
+
+    def run(self, *, question, on_session_created, timeout_s):
+        from app.chat.check_executor import TurnOutcome
+        from app.chat.memory_rules import render_check_session_rules
+
+        self.calls += 1
+        session_id = f"{self.prefix}{self.calls}"
+        self.sessions.append(session_id)
+        on_session_created(session_id)
+        if self.calls in self.errors:
+            if self.on_call:
+                self.on_call(self.calls, session_id)
+            return TurnOutcome(session_id, "", [], False, self.errors[self.calls], 0.0)
+        session = SimpleNamespace(id=session_id, user_email=RUNNER, agent_id=None, is_co_session=False, started_at=None)
+        rules = "\n".join((render_check_session_rules(session) or {}).values())
+        answer = self.right if self.marker in rules else self.wrong
+        if self.on_call:
+            self.on_call(self.calls, session_id)
+        return TurnOutcome(session_id, answer, [{"parts": [{"type": "text", "text": answer}]}], False, None, self.cost)
+
+
+class DraftingExtractor:
+    def __init__(self, checks=None):
+        self.checks = [DRAFT] if checks is None else checks
+        self.calls = 0
+
+    def extract_json(self, **kwargs):
+        self.calls += 1
+        return {"checks": [dict(c) for c in self.checks]}
+
+
+@pytest.fixture
+def world(pg_engine_with_schema, monkeypatch, tmp_path):
+    from app.auth.system_users import ensure_memory_check_runner_user
+    from src.corporate_memory import check_runner, delivery, review
+
+    w = memory_world(pg_engine_with_schema, monkeypatch, tmp_path)
+    ensure_memory_check_runner_user()
+    w.add_domain("md_company", "md_company", "md_company")
+    _grant_everyone("md_company")
+    w.config = dict(CONFIG)
+    for module in (check_runner, delivery, review):
+        monkeypatch.setattr(module, "get_memory_config", lambda: w.config)
+    return w
+
+
+def _grant_everyone(domain_id):
+    from src.grant_scopes import EVERYONE, carrier_group_id
+    from src.repositories import resource_grants_repo
+
+    resource_grants_repo().create(carrier_group_id(), "memory_domain", domain_id, assigned_by="admin1", scope=EVERYONE)
+
+
+def _executor(**kwargs):
+    defaults = {"marker": "BENCH-NEW", "right": RIGHT, "wrong": WRONG}
+    defaults.update(kwargs)
+    return RecordedTurnExecutor(**defaults)
+
+
+def _payload(statement=NEW, **extra):
+    return {
+        "title": "Bench",
+        "statement": statement,
+        "entities": [],
+        "domain_ids": ["md_company"],
+        "audience": "all",
+        "conflict_item_ids": [],
+        **extra,
+    }
+
+
+def _update_proposal(world, statement=NEW, **payload):
+    from src.repositories import improvement_proposals_repo
+
+    item_id = world.approve(OLD, domains=["md_company"])
+    proposal = improvement_proposals_repo().create(
+        action="update", subject="bench", target_id=item_id, payload=_payload(statement, **payload)
+    )
+    return proposal, item_id
+
+
+def _create_proposal(statement=NEW, *, evidence=(), **payload):
+    from src.repositories import improvement_proposals_repo
+
+    return improvement_proposals_repo().create(
+        action="create", subject="bench", payload=_payload(statement, **payload), evidence=list(evidence)
+    )
+
+
+def _run(executor, *, extractor=None, deadline=None, owner=None, now=None):
+    from src.corporate_memory.check_runner import Catalog, run_checks
+
+    return run_checks(
+        executor=executor,
+        extractor=extractor or DraftingExtractor(),
+        deadline=time.monotonic() + 3600 if deadline is None else deadline,
+        catalog=Catalog(tables=frozenset(), metrics=frozenset()),
+        owner=owner,
+        now=now,
+    )
+
+
+def _latest(proposal_id):
+    from src.repositories import memory_checks_repo
+
+    return memory_checks_repo().latest_evaluation(proposal_id)
+
+
+def _status(proposal_id):
+    from src.repositories import improvement_proposals_repo
+
+    return improvement_proposals_repo().get(proposal_id)["status"]
+
+
+def _attempts(evaluation_id):
+    from src.repositories import memory_checks_repo
+
+    checks = memory_checks_repo()
+    return [a for run in checks.runs_for_evaluation(evaluation_id) for a in checks.attempts_for_run(run["id"])]
+
+
+def _seed_llm_call(*, cost_usd, created_at, session_id=None, workload="corporate_memory", purpose="memory_check_run"):
+    from src.repositories import llm_calls_repo
+
+    row = build_record(
+        kind="generation",
+        context=LlmCallContext(workload=workload, purpose=purpose, session_id=session_id),
+        provider="anthropic",
+        upstream="anthropic",
+        model_requested="claude-haiku-4-5",
+        model_response=None,
+        usage=_USAGE,
+        latency_ms=7,
+        status="ok",
+        created_at=created_at,
+    ).to_row()
+    row["cost_usd"] = cost_usd
+    llm_calls_repo().insert_batch([row])
+
+
+def _expire_lease(evaluation_id, *, started_hours_ago=0):
+    from src.db_pg import get_engine
+
+    with get_engine().begin() as conn:
+        conn.execute(
+            sa.text("UPDATE memory_check_evaluations SET lease_expires_at = :e, started_at = :s WHERE id = :i"),
+            {
+                "e": datetime.now(UTC) - timedelta(seconds=5),
+                "s": datetime.now(UTC) - timedelta(hours=started_hours_ago),
+                "i": evaluation_id,
+            },
+        )
+
+
+def _expectations(**overrides):
+    base = {"must_contain": ["is_bench"], "must_not_contain": [], "tables": [], "metrics": [], "expected_source": None}
+    base.update(overrides)
+    return base
+
+
+def test_a_proposal_that_changes_the_answer_is_verified(world):
+    from src.repositories import memory_checks_repo
+
+    proposal, _ = _update_proposal(world)
+    executor = _executor()
+    extractor = DraftingExtractor()
+    stats = _run(executor, extractor=extractor)
+    latest = _latest(proposal["id"])
+    assert _status(proposal["id"]) == "verified"
+    assert (latest["status"], latest["reason"]) == ("verified", "verified")
+    assert (latest["baseline_rate"], latest["candidate_rate"]) == (0.0, 1.0)
+    assert executor.calls == PLANNED_ONE_CHECK and extractor.calls == 1
+    assert stats["claimed"] == 1 and stats["finished"] == 1
+    [check] = memory_checks_repo().list_checks(proposal_id=proposal["id"])
+    assert check["created_by"] == "memory-check-runner"
+    assert check["expectations"]["tables"] == [] and check["expectations"]["metrics"] == []
+
+
+def test_a_proposal_the_answer_ignores_is_unverified_no_lift(world):
+    proposal, _ = _update_proposal(world)
+    executor = _executor(marker="NEVER-DELIVERED")
+    _run(executor)
+    latest = _latest(proposal["id"])
+    assert _status(proposal["id"]) == "unverified"
+    assert (latest["status"], latest["reason"]) == ("unverified", "no_lift")
+    assert (latest["baseline_rate"], latest["candidate_rate"]) == (0.0, 0.0)
+    assert executor.calls == PLANNED_ONE_CHECK
+
+
+def test_a_candidate_attempt_without_an_overlay_fingerprint_is_an_error(world, monkeypatch):
+    from src.corporate_memory import check_sessions
+
+    monkeypatch.setattr(
+        check_sessions, "build_overlay", lambda *_: (_ for _ in ()).throw(check_sessions.OverlayError("x"))
+    )
+    proposal, _ = _update_proposal(world)
+    executor = _executor()
+    _run(executor)
+    latest = _latest(proposal["id"])
+    proposal_status = _status(proposal["id"])
+    assert latest["reason"] == "error" and proposal_status == "unverified"
+    assert latest["status"] == "unverified"
+    assert executor.calls == 3
+    candidates = [a for a in _attempts(latest["id"]) if a["arm"] == "candidate"]
+    assert [a["status"] for a in candidates] == ["error", "error"]
+    assert all(a["rules_fingerprint"] and a["overlay_fingerprint"] is None for a in candidates)
+
+
+def test_an_attempt_whose_rules_were_never_materialised_is_an_error(world, monkeypatch):
+    from app.chat import memory_rules
+
+    monkeypatch.setattr(memory_rules, "render_check_session_rules", lambda session: None)
+    proposal, _ = _update_proposal(world)
+    executor = _executor()
+    _run(executor)
+    latest = _latest(proposal["id"])
+    assert (latest["status"], latest["reason"]) == ("unverified", "error")
+    assert executor.calls == 2
+    assert [a["detail"]["reason"] for a in _attempts(latest["id"])] == ["rules_not_materialised"] * 2
+
+
+def test_a_rematerialised_mismatch_is_an_error_and_keeps_what_was_delivered(world):
+    from src.repositories import memory_checks_repo
+
+    def respawn_differently(call, session_id):
+        if call in (2, 3):
+            memory_checks_repo().mark_materialised(
+                session_id, rules_fingerprint="respawned", overlay_fingerprint=None, delivered_ids=[]
+            )
+
+    proposal, item_id = _update_proposal(world)
+    executor = _executor(on_call=respawn_differently)
+    _run(executor)
+    latest = _latest(proposal["id"])
+    assert (latest["status"], latest["reason"]) == ("unverified", "error")
+    assert executor.calls == 3
+    errored = [a for a in _attempts(latest["id"]) if a["status"] == "error"]
+    assert len(errored) == 2
+    assert all(a["detail"]["reason"] == "rematerialised_mismatch" for a in errored)
+    assert all(a["detail"]["rematerialised_mismatch"] is True for a in errored)
+    assert all(a["detail"]["delivered_ids"] == [item_id] for a in errored)
+
+
+def test_one_error_is_retried_and_the_retry_counts(world):
+    proposal, _ = _update_proposal(world)
+    executor = _executor(errors={2: "turn_failed"})
+    _run(executor)
+    latest = _latest(proposal["id"])
+    assert (latest["status"], latest["reason"]) == ("verified", "verified")
+    assert _status(proposal["id"]) == "verified"
+    assert executor.calls == PLANNED_ONE_CHECK + 1
+    statuses = sorted(a["status"] for a in _attempts(latest["id"]))
+    assert statuses == ["error", "failed", "failed", "passed", "passed"]
+    errored = next(a for a in _attempts(latest["id"]) if a["status"] == "error")
+    assert (errored["arm"], errored["ordinal"]) == ("candidate", 0)
+
+
+def test_two_errors_at_one_position_end_the_evaluation_as_error(world):
+    proposal, _ = _update_proposal(world)
+    executor = _executor(errors={2: "turn_failed", 3: "timeout"})
+    _run(executor)
+    latest = _latest(proposal["id"])
+    assert (latest["status"], latest["reason"]) == ("unverified", "error")
+    assert _status(proposal["id"]) == "unverified"
+    assert executor.calls == 3
+
+
+def test_a_spent_budget_marks_the_proposal_unverified_never_verified(world):
+    proposal, _ = _update_proposal(world)
+    _seed_llm_call(cost_usd=5.01, created_at=datetime.now(UTC))
+    executor = _executor()
+    extractor = DraftingExtractor()
+    _run(executor, extractor=extractor)
+    latest = _latest(proposal["id"])
+    assert (latest["status"], latest["reason"]) == ("unverified", "budget_exhausted")
+    assert _status(proposal["id"]) == "unverified"
+    assert executor.calls == 0
+    assert extractor.calls == 0
+
+
+def test_budget_running_out_mid_evaluation_stops_it_unverified(world):
+    proposal, _ = _update_proposal(world)
+
+    def overspend(call, session_id):
+        if call == 2:
+            _seed_llm_call(cost_usd=5.01, created_at=datetime.now(UTC), session_id=session_id)
+
+    executor = _executor(on_call=overspend)
+    _run(executor)
+    latest = _latest(proposal["id"])
+    assert (latest["status"], latest["reason"]) == ("unverified", "budget_exhausted")
+    assert _status(proposal["id"]) == "unverified"
+    assert executor.calls == 2
+    assert latest["cost_usd"] == pytest.approx(5.01)
+
+
+def test_a_chat_budget_error_ends_the_evaluation_without_a_retry(world):
+    proposal, _ = _update_proposal(world)
+    executor = _executor(errors={1: "budget_exhausted"})
+    _run(executor)
+    latest = _latest(proposal["id"])
+    assert (latest["status"], latest["reason"]) == ("unverified", "budget_exhausted")
+    assert executor.calls == 1
+
+
+def test_a_deadline_pauses_and_the_next_tick_resumes_without_rerunning_attempts(world, monkeypatch):
+    from src.corporate_memory import check_runner
+    from src.corporate_memory.check_runner import ATTEMPT_MARGIN_S, ATTEMPT_TIMEOUT_S
+
+    real = time.monotonic
+    skew = {"seconds": 0.0}
+    monkeypatch.setattr(check_runner, "time", SimpleNamespace(monotonic=lambda: real() + skew["seconds"]))
+
+    def advance(call, session_id):
+        skew["seconds"] += 60
+
+    proposal, _ = _update_proposal(world)
+    executor = _executor(on_call=advance)
+    first = _run(executor, deadline=real() + ATTEMPT_TIMEOUT_S + ATTEMPT_MARGIN_S + 0.5)
+    assert first["paused"] == 1 and first["finished"] == 0
+    assert executor.calls == 1
+    running = _latest(proposal["id"])
+    assert running["status"] == "running" and running["leased_by"] is None
+    assert _status(proposal["id"]) == "evaluating"
+
+    second = _run(executor, deadline=real() + skew["seconds"] + 3600)
+    assert second["resumed"] == 1 and second["finished"] == 1
+    assert executor.calls == PLANNED_ONE_CHECK
+    attempts = _attempts(running["id"])
+    assert len(attempts) == PLANNED_ONE_CHECK
+    assert len({(a["run_id"], a["ordinal"]) for a in attempts}) == PLANNED_ONE_CHECK
+    assert _latest(proposal["id"])["id"] == running["id"]
+    assert _status(proposal["id"]) == "verified"
+
+
+def test_a_decision_mid_evaluation_abandons_it_and_touches_nothing(world):
+    from src.corporate_memory.delivery import memory_items_rows_for
+    from src.corporate_memory.review import decide
+
+    proposal, item_id = _update_proposal(world)
+
+    def reject(call, session_id):
+        if call == 1:
+            decide(proposal["id"], decision="reject", actor_id="admin1")
+
+    executor = _executor(on_call=reject)
+    _run(executor)
+    latest = _latest(proposal["id"])
+    assert (latest["status"], latest["reason"]) == ("abandoned", "decided")
+    assert _status(proposal["id"]) == "rejected"
+    assert executor.calls == 1
+    assert memory_items_rows_for([item_id])[item_id]["statement"] == OLD
+
+
+def test_a_decision_racing_the_close_leaves_the_evaluation_abandoned_not_verified(world, monkeypatch):
+    from src.corporate_memory import check_runner
+    from src.corporate_memory.review import decide
+
+    applied = []
+    monkeypatch.setattr(check_runner, "auto_apply_if_allowed", lambda proposal_id: applied.append(proposal_id))
+    proposal, _ = _update_proposal(world)
+
+    def reject_last(call, session_id):
+        if call == PLANNED_ONE_CHECK:
+            decide(proposal["id"], decision="reject", actor_id="admin1")
+
+    executor = _executor(on_call=reject_last)
+    _run(executor)
+    latest = _latest(proposal["id"])
+    assert executor.calls == PLANNED_ONE_CHECK
+    assert _status(proposal["id"]) == "rejected"
+    assert (latest["status"], latest["reason"]) == ("abandoned", "decided")
+    assert applied == []
+
+
+def test_two_overlapping_ticks_never_run_the_same_attempt(world):
+    from src.db_pg import get_engine
+    from src.repositories import improvement_proposals_repo, memory_checks_repo
+
+    first = _create_proposal("BENCH-NEW first.")
+    improvement_proposals_repo().claim_for_evaluation(limit=10)
+    abandoned = memory_checks_repo().open_evaluation(
+        proposal_id=first["id"], trigger="proposal", runs_per_arm=2, margin=0.5, leased_by="old", lease_seconds=420
+    )
+    _expire_lease(abandoned["id"])
+    others = [_create_proposal(f"BENCH-NEW number {n}.") for n in range(3)]
+    barrier = threading.Barrier(2, timeout=60)
+
+    def meet(call, session_id):
+        if call == 1:
+            barrier.wait()
+
+    executors = [_executor(prefix=f"{name}-", on_call=meet) for name in ("x", "y")]
+    errors: list[BaseException] = []
+    stats: list[dict] = []
+
+    def tick(executor, owner):
+        try:
+            stats.append(_run(executor, owner=owner))
+        except BaseException as exc:  # noqa: BLE001
+            errors.append(exc)
+
+    threads = [threading.Thread(target=tick, args=(e, o)) for e, o in zip(executors, ("tick-x", "tick-y"))]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=300)
+    assert errors == []
+    assert all(e.calls > 0 for e in executors)
+    assert sum(e.calls for e in executors) == PLANNED_ONE_CHECK * 4
+    with get_engine().connect() as conn:
+        duplicates = conn.execute(
+            sa.text(
+                "SELECT run_id, ordinal FROM memory_check_attempts "
+                "WHERE status IN ('running', 'passed', 'failed') GROUP BY run_id, ordinal HAVING COUNT(*) > 1"
+            )
+        ).all()
+    assert duplicates == []
+    for proposal in [first, *others]:
+        assert _status(proposal["id"]) == "verified"
+        assert len(_attempts(_latest(proposal["id"])["id"])) == PLANNED_ONE_CHECK
+
+
+def test_a_lease_taken_by_another_worker_pauses_without_writing_more(world):
+    from src.db_pg import get_engine
+
+    proposal, _ = _update_proposal(world)
+
+    def steal(call, session_id):
+        with get_engine().begin() as conn:
+            conn.execute(
+                sa.text(
+                    "UPDATE memory_check_evaluations SET leased_by = 'thief', "
+                    "lease_expires_at = now() + interval '10 minutes' WHERE proposal_id = :p"
+                ),
+                {"p": proposal["id"]},
+            )
+
+    executor = _executor(on_call=steal)
+    stats = _run(executor, owner="tick")
+    latest = _latest(proposal["id"])
+    assert stats["paused"] == 1
+    assert executor.calls == 1
+    assert latest["status"] == "running" and latest["leased_by"] == "thief"
+    assert _status(proposal["id"]) == "evaluating"
+    assert len(_attempts(latest["id"])) == 1
+
+
+def test_losing_the_race_for_an_attempt_position_pauses_without_counting_an_error(world):
+    from src.repositories import memory_checks_repo
+
+    class RacingExecutor(RecordedTurnExecutor):
+        def run(self, *, question, on_session_created, timeout_s):
+            self.calls += 1
+            on_session_created("rival")
+            on_session_created(f"s{self.calls}")
+            raise AssertionError("the second registration must be refused")
+
+    proposal, _ = _update_proposal(world)
+    executor = RacingExecutor(marker="BENCH-NEW", right=RIGHT, wrong=WRONG)
+    stats = _run(executor)
+    latest = _latest(proposal["id"])
+    assert stats["paused"] == 1
+    assert executor.calls == 1
+    assert latest["status"] == "running" and latest["leased_by"] is None
+    assert [a["status"] for a in _attempts(latest["id"])] == ["running"]
+    assert memory_checks_repo().attempt_for_session("rival")["status"] == "running"
+    assert memory_checks_repo().attempt_for_session("s1") is None
+
+
+def test_an_expired_lease_is_taken_over_and_its_running_attempt_is_errored(world):
+    from src.repositories import improvement_proposals_repo, memory_checks_repo
+
+    proposal, _ = _update_proposal(world)
+    improvement_proposals_repo().claim_for_evaluation(limit=10)
+    checks = memory_checks_repo()
+    check = checks.create_check(
+        question="How many consultants are on bench this month?",
+        expectations=_expectations(must_not_contain=["zero billable hours"]),
+        runs_per_check=2,
+        created_by="memory-check-runner",
+        proposal_id=proposal["id"],
+    )
+    evaluation = checks.open_evaluation(
+        proposal_id=proposal["id"], trigger="proposal", runs_per_arm=2, margin=0.5, leased_by="dead", lease_seconds=420
+    )
+    run = checks.ensure_run(
+        evaluation_id=evaluation["id"], check_id=check["id"], arm="baseline", role="proposal", overlay=None
+    )
+    checks.add_attempt(
+        session_id="s-dead",
+        run_id=run["id"],
+        evaluation_id=evaluation["id"],
+        check_id=check["id"],
+        arm="baseline",
+        ordinal=0,
+        proposal_ids=[],
+    )
+    _expire_lease(evaluation["id"])
+    executor = _executor()
+    extractor = DraftingExtractor()
+    stats = _run(executor, extractor=extractor, owner="new")
+    dead = checks.attempt_for_session("s-dead")
+    assert dead["status"] == "error" and dead["detail"]["reason"] == "lease_lost"
+    assert stats["resumed"] == 1 and stats["claimed"] == 0
+    assert extractor.calls == 0
+    assert executor.calls == PLANNED_ONE_CHECK
+    latest = _latest(proposal["id"])
+    assert latest["id"] == evaluation["id"]
+    assert (latest["status"], latest["reason"]) == ("verified", "verified")
+
+
+def test_a_stale_evaluation_is_requeued_once_then_unverified(world):
+    from src.repositories import improvement_proposals_repo, memory_checks_repo
+
+    proposals, checks = improvement_proposals_repo(), memory_checks_repo()
+    proposal, _ = _update_proposal(world)
+    executor = _executor()
+
+    proposals.claim_for_evaluation(limit=10)
+    first = checks.open_evaluation(
+        proposal_id=proposal["id"], trigger="proposal", runs_per_arm=2, margin=0.5, leased_by="dead", lease_seconds=420
+    )
+    _expire_lease(first["id"], started_hours_ago=3)
+    stats = _run(executor, deadline=time.monotonic())
+    closed = checks.get_evaluation(first["id"])
+    assert stats["stale"] == 1
+    assert (closed["status"], closed["reason"]) == ("unverified", "stale")
+    assert _status(proposal["id"]) == "drafted"
+
+    proposals.claim_for_evaluation(limit=10)
+    second = checks.open_evaluation(
+        proposal_id=proposal["id"],
+        trigger="proposal",
+        runs_per_arm=2,
+        margin=0.5,
+        leased_by="dead",
+        lease_seconds=420,
+        attempt_count=2,
+    )
+    _expire_lease(second["id"])
+    _run(executor, deadline=time.monotonic(), now=datetime.now(UTC) + timedelta(hours=3))
+    closed = checks.get_evaluation(second["id"])
+    assert (closed["status"], closed["reason"]) == ("unverified", "stale")
+    assert _status(proposal["id"]) == "unverified"
+    assert checks.evaluation_count(proposal["id"]) == 2
+    assert executor.calls == 0
+
+
+def test_semantic_proposals_are_never_claimed(world):
+    from src.db_pg import get_engine
+
+    with get_engine().begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO improvement_proposals (id, target_kind, action, status, subject, payload) "
+                "VALUES ('prop_semantic', 'semantic_model', 'update', 'drafted', 'margin', CAST(:p AS jsonb))"
+            ),
+            {"p": '{"statement": "BENCH-NEW margin", "audience": "all"}'},
+        )
+    executor = _executor()
+    stats = _run(executor)
+    assert stats["claimed"] == 0
+    assert executor.calls == 0
+    with get_engine().connect() as conn:
+        status = conn.execute(sa.text("SELECT status FROM improvement_proposals WHERE id = 'prop_semantic'")).scalar()
+        evaluations = conn.execute(
+            sa.text("SELECT COUNT(*) FROM memory_check_evaluations WHERE proposal_id = 'prop_semantic'")
+        ).scalar()
+    assert status == "drafted"
+    assert evaluations == 0
+
+
+def _two_user_evidence(world):
+    for user_id in ("u1", "u2"):
+        world.add_user(user_id)
+    return [
+        {
+            "evidence_kind": "signal",
+            "source": "chat",
+            "thread_id": f"t-{user_id}",
+            "user_id": user_id,
+            "signal_kind": "correction",
+            "statement": NEW,
+        }
+        for user_id in ("u1", "u2")
+    ]
+
+
+def _items_with(text):
+    from src.repositories import memory_items_repo
+
+    return [row for row in memory_items_repo().list_active_for_delivery() if text in str(row.get("statement"))]
+
+
+def test_verified_with_auto_policy_applies_the_proposal(world):
+    world.config["approval_policy"] = "auto"
+    proposal = _create_proposal(evidence=_two_user_evidence(world), audience_hint="org-wide")
+    assert proposal["support_distinct_users"] == 2
+    executor = _executor()
+    _run(executor)
+    assert (_latest(proposal["id"])["status"]) == "verified"
+    assert _status(proposal["id"]) == "applied"
+    [item] = _items_with("BENCH-NEW")
+    assert item["proposal_id"] == proposal["id"]
+
+
+def test_verified_with_review_policy_waits_for_a_person(world):
+    proposal = _create_proposal(evidence=_two_user_evidence(world), audience_hint="org-wide")
+    executor = _executor()
+    _run(executor)
+    assert _latest(proposal["id"])["status"] == "verified"
+    assert _status(proposal["id"]) == "verified"
+    assert _items_with("BENCH-NEW") == []
+
+
+def test_a_regression_in_the_targets_own_check_blocks_an_update(world):
+    from src.repositories import memory_checks_repo
+
+    proposal, item_id = _update_proposal(world)
+    checks = memory_checks_repo()
+    own = checks.create_check(
+        question="Who did we count as on bench last year?",
+        expectations=_expectations(must_contain=["zero billable hours"]),
+        runs_per_check=2,
+        created_by="admin1",
+        item_id=item_id,
+        origin="authored",
+    )
+    executor = _executor()
+    _run(executor)
+    latest = _latest(proposal["id"])
+    assert latest["regression_check_ids"] == [own["id"]]
+    assert (latest["status"], latest["reason"]) == ("unverified", "regression")
+    assert (latest["baseline_rate"], latest["candidate_rate"]) == (0.0, 1.0)
+    assert _status(proposal["id"]) == "unverified"
+    assert executor.calls == 2 * PLANNED_ONE_CHECK
+    roles = {(r["check_id"], r["arm"]): (r["role"], r["verdict"]) for r in checks.runs_for_evaluation(latest["id"])}
+    assert roles[(own["id"], "baseline")] == ("regression", "pass")
+    assert roles[(own["id"], "candidate")] == ("regression", "fail")
+
+
+def test_a_group_proposal_ends_unverified_without_spending(world):
+    from src.repositories import memory_checks_repo
+
+    proposal, _ = _update_proposal(world, audience="group:Finance")
+    executor = _executor()
+    extractor = DraftingExtractor()
+    _run(executor, extractor=extractor)
+    latest = _latest(proposal["id"])
+    assert (latest["status"], latest["reason"]) == ("unverified", "audience_not_checkable")
+    assert _status(proposal["id"]) == "unverified"
+    assert executor.calls == 0 and extractor.calls == 0
+    assert memory_checks_repo().list_checks(proposal_id=proposal["id"]) == []
+
+
+def test_a_proposal_with_no_usable_draft_ends_no_checks(world):
+    proposal, _ = _update_proposal(world)
+    executor = _executor()
+    _run(executor, extractor=DraftingExtractor(checks=[]))
+    latest = _latest(proposal["id"])
+    assert (latest["status"], latest["reason"]) == ("unverified", "no_checks")
+    assert executor.calls == 0
+
+
+def test_a_drafting_timeout_pauses_and_keeps_the_proposal_evaluating(world):
+    from connectors.llm.exceptions import LLMTimeoutError
+
+    class SlowExtractor:
+        def extract_json(self, **kwargs):
+            raise LLMTimeoutError("slow")
+
+    proposal, _ = _update_proposal(world)
+    executor = _executor()
+    stats = _run(executor, extractor=SlowExtractor())
+    latest = _latest(proposal["id"])
+    assert stats["paused"] == 1
+    assert latest["status"] == "running" and latest["leased_by"] is None
+    assert _status(proposal["id"]) == "evaluating"
+    assert executor.calls == 0
+    _run(executor)
+    assert _status(proposal["id"]) == "verified"
+
+
+def test_an_account_level_model_error_fails_the_tick(world):
+    from connectors.llm.exceptions import LLMAuthError
+
+    class RevokedExtractor:
+        def extract_json(self, **kwargs):
+            raise LLMAuthError("revoked")
+
+    _update_proposal(world)
+    with pytest.raises(LLMAuthError):
+        _run(_executor(), extractor=RevokedExtractor())
+
+
+def test_check_runs_record_cost_and_fingerprints(world):
+    from src.repositories import memory_checks_repo
+
+    proposal, item_id = _update_proposal(world)
+
+    def bill(call, session_id):
+        _seed_llm_call(cost_usd=0.01, created_at=datetime.now(UTC), session_id=session_id)
+
+    executor = _executor(cost=99.0, on_call=bill)
+    _run(executor)
+    latest = _latest(proposal["id"])
+    assert latest["status"] == "verified"
+    assert latest["cost_usd"] == pytest.approx(0.04)
+    attempts = _attempts(latest["id"])
+    assert [a["cost_usd"] for a in attempts] == pytest.approx([0.01] * PLANNED_ONE_CHECK)
+    assert all(a["rules_fingerprint"] for a in attempts)
+    assert all(bool(a["overlay_fingerprint"]) == (a["arm"] == "candidate") for a in attempts)
+    assert all(a["detail"]["delivered_ids"] for a in attempts)
+    assert all("matched" in a["detail"] and "missed" in a["detail"] for a in attempts)
+    runs = memory_checks_repo().runs_for_evaluation(latest["id"])
+    assert {r["arm"]: r["verdict"] for r in runs} == {"baseline": "fail", "candidate": "pass"}
+    assert all(r["knowledge_fingerprint"] and r["closed_at"] for r in runs)
+    assert all(r["cost_usd"] == pytest.approx(0.02) and (r["passes"], r["attempts"])[1] == 2 for r in runs)
+    candidate = next(r for r in runs if r["arm"] == "candidate")
+    assert candidate["overlay"] == [proposal["id"]]
+    baseline = next(r for r in runs if r["arm"] == "baseline")
+    assert baseline["retrieval_set"] == [item_id]
