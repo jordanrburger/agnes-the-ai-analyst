@@ -119,14 +119,14 @@ def test_allowance_counts_consumed_and_running(voice_repo):
     limits = _limits(agent_monthly_seconds=36000)
     seeded = _admit(voice_repo, "seed", "u0", _limits(agent_monthly_seconds=10**9, user_daily_seconds=10**9))
     voice_repo.mark_connected("seed", now=NOW - timedelta(seconds=35400))
-    voice_repo.to_terminal(seeded.row["id"], state="ended", reason="hangup", now=NOW)
+    voice_repo.to_terminal(seeded.row["id"], state="ended", reason="hangup", now=NOW, chat_session_id="s")
     assert voice_repo.get("seed")["consumed_seconds"] == 35400
 
     first = _admit(voice_repo, "c1", "u1", limits)
     assert first.admitted and first.allowance_seconds == 600
     second = _admit(voice_repo, "c2", "u2", limits)
     assert (second.admitted, second.reason) == (False, "allowance_too_small")
-    voice_repo.to_terminal(first.row["id"], state="ended", reason="hangup", now=NOW)
+    voice_repo.to_terminal(first.row["id"], state="ended", reason="hangup", now=NOW, chat_session_id="s")
     assert _admit(voice_repo, "c3", "u2", limits).admitted
 
 
@@ -140,9 +140,9 @@ def test_one_call_per_user(voice_repo):
 def test_to_terminal_is_idempotent(voice_repo):
     cid = _admit(voice_repo, "c1", "u1", _limits()).row["id"]
     voice_repo.append_chunk(cid, 1, "caller", "hello")
-    ended = voice_repo.to_terminal(cid, state="ended", reason="hangup", now=NOW)
-    assert ended is not None and ended["chat_session_id"] == f"voice-{cid}"
-    assert voice_repo.to_terminal(cid, state="failed", reason="gateway_lost", now=NOW) is None
+    ended = voice_repo.to_terminal(cid, state="ended", reason="hangup", now=NOW, chat_session_id="s")
+    assert ended is not None and ended["chat_session_id"] == "s"
+    assert voice_repo.to_terminal(cid, state="failed", reason="gateway_lost", now=NOW, chat_session_id="s") is None
     assert voice_repo.get(cid)["state"] == "ended"
 
 

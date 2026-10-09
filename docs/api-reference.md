@@ -7837,7 +7837,8 @@ Postgres app-state backend (`501 requires_postgres_backend` on DuckDB). With
 the switch on but no Gemini key in the vault (or, for phone calls, no Twilio
 credentials), calls are refused with `503 voice_not_configured`. A call and
 its transcript are private to the caller; after it ends the caller gets a chat
-session `voice-<call_id>` with the transcript and, from the `voice-call-post`
+session with the transcript (its id, a UUID derived from the call id, is the
+call's `chat_session_id`) and, from the `voice-call-post`
 worker job, a summary.
 
 `GET /api/v1/agents/{agent_id}/voice-settings` — owner or admin. → `200

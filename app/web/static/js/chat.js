@@ -5342,6 +5342,37 @@ function _agentLabel(a) {
   return a.name || "Untitled agent";
 }
 
+function _callableAgent() {
+  if (_boundDiscussMeta()) return null;
+  const agent = _selectedAgent();
+  if (!agent || !agent.voice_enabled || !agent.slug) return null;
+  const voice = window.AgnesVoiceCall;
+  return voice && voice.available() ? agent : null;
+}
+
+function _syncCallButton() {
+  const btn = $("chat-call-btn");
+  if (!btn) return;
+  if (!btn.dataset.bound) {
+    btn.dataset.bound = "1";
+    btn.addEventListener("click", () => {
+      const key = btn.getAttribute("data-ag-call");
+      if (key && window.AgnesVoiceCall) window.AgnesVoiceCall.start(key, btn.getAttribute("data-ag-call-name"));
+    });
+  }
+  const agent = _callableAgent();
+  btn.hidden = !agent;
+  if (!agent) {
+    btn.removeAttribute("data-ag-call");
+    return;
+  }
+  const name = _agentLabel(agent);
+  btn.setAttribute("data-ag-call", _agentPostKey(agent));
+  btn.setAttribute("data-ag-call-name", name);
+  btn.setAttribute("aria-label", `Call ${name}`);
+  btn.title = `Call ${name}`;
+}
+
 function _agentById(id) {
   if (!id) return null;
   return _agentsCache.find(a => a.id === id) || _runnableAgents.find(a => a.id === id) || _knownAgents.find(a => a.id === id) || null;
@@ -5386,6 +5417,7 @@ function _syncAgentIdentity() {
   // for the life of a conversation, once the hero is off screen.
   _renderAgentHero();
   _syncMemoryControl();
+  _syncCallButton();
   const sharedMeta = $("chat-thread-agent-meta");
   if (sharedMeta) {
     const sharedNow = _boundDiscussMeta() ? null : _namedAgentForSession();

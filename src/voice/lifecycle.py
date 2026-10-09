@@ -68,7 +68,7 @@ def new_call_id() -> str:
 
 
 def chat_session_id_for(call_id: str) -> str:
-    return f"voice-{call_id}"
+    return str(uuid.uuid5(uuid.NAMESPACE_URL, f"agnes:voice-call:{call_id}"))
 
 
 def lease_owner() -> str:
@@ -289,7 +289,13 @@ def _publish_for(call: dict | None) -> None:
 
 
 def finalize_call(call_id: str, terminal_state: str, reason: str) -> bool:
-    row = _calls().to_terminal(call_id, state=terminal_state, reason=reason, now=datetime.now(UTC))
+    row = _calls().to_terminal(
+        call_id,
+        state=terminal_state,
+        reason=reason,
+        now=datetime.now(UTC),
+        chat_session_id=chat_session_id_for(call_id),
+    )
     if row is None:
         return False
     log_safe(
