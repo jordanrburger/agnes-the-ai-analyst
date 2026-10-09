@@ -5,7 +5,7 @@ from pathlib import Path
 
 from scripts.bench_memory import report
 from scripts.bench_memory.items import Item, Question
-from scripts.bench_memory.run import Settings
+from scripts.bench_memory.run import Settings, verdict_key
 
 
 def _row(question_id: str, kind: str, correct: bool, *, abstention: bool = False, question: str = "") -> dict:
@@ -67,8 +67,9 @@ def test_headline_excludes_adversarial_and_reports_outcomes_and_subjects(tmp_pat
     _write(
         settings.run_dir / "b1" / "diagnosis.jsonl",
         [
-            {"question_id": "q1", "outcome": "correct"},
-            {"question_id": "q2", "outcome": "never written"},
+            {"question_id": "q1", "outcome": "correct", "verdict_key": verdict_key(rows[0])},
+            {"question_id": "q2", "outcome": "never written", "verdict_key": verdict_key(rows[1])},
+            {"question_id": "q3", "outcome": "stale", "verdict_key": "an older verdict"},
         ],
     )
     result = report.build(settings, [item], None)
