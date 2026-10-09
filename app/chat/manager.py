@@ -1948,11 +1948,20 @@ class ChatManager:
         except Exception:
             logger.debug("tool span close failed for %s (non-fatal)", live.chat_id, exc_info=True)
 
-    def _close_turn(self, live: LiveSession, frame: dict, *, reason: str | None = None) -> None:
+    def _close_turn(
+        self, live: LiveSession, frame: dict, *, turn_id: str | None = None, reason: str | None = None
+    ) -> None:
         """End the turn span with what the turn cost, and close the
         ``agent_runs`` row this turn opened. Idempotent (both handles are
         taken off the session first, so a ``done`` following an
         ``assistant_message`` closes nothing twice) and never raises.
+
+        ``turn_id`` names the turn being closed when the caller already
+        popped it off ``live.turns_undone`` (or otherwise moved
+        ``live.turn_id`` on) before calling this — the "done" handler, which
+        needs ``_executing_turn_id(live)`` captured BEFORE its own pop.
+        Defaults to ``_executing_turn_id(live)``, correct for every other
+        caller.
 
         ``reason`` names why a turn is being ended from OUTSIDE its own
         frame stream — the session parked, the sandbox died for good,
@@ -1964,6 +1973,7 @@ class ChatManager:
         whatever ``turn_error_kind`` made it, because none of these is an
         error the turn itself reported.
         """
+        turn_id = turn_id if turn_id is not None else _executing_turn_id(live)
         # Taken off the session BEFORE the span bookkeeping, which returns
         # early when there is no span to end: a run whose span never opened
         # (a tracer that raised) still has to be closed. Nothing else will
@@ -2016,7 +2026,7 @@ class ChatManager:
                     cost_usd=cost,
                     error_kind=live.turn_error_kind,
                 )
-                self._mark_turn_closed(live)
+                self._mark_turn_closed(live, turn_id)
         except Exception:
             logger.debug("turn close failed for %s (non-fatal)", live.chat_id, exc_info=True)
         self._close_agent_run(live, run, frame, usage, cost, reason=reason)
@@ -2063,7 +2073,7 @@ class ChatManager:
             cost_usd=cost,
         )
 
-    def _mark_turn_closed(self, live: LiveSession) -> None:
+    def _mark_turn_closed(self, live: LiveSession, turn_id: str | None) -> None:
         """Re-publish the turn record with ``ended_at`` set (same key, same
         TTL, every other field unchanged) so a reader outside this turn —
         memory provenance is the one that matters (finding B) — can tell the
@@ -2077,7 +2087,7 @@ class ChatManager:
         without.
         """
         record = read_turn(live.chat_id)
-        if record is None or record.turn_id != str(live.turn_id):
+        if record is None or record.turn_id != str(turn_id):
             return  # already overwritten by a newer turn; nothing to close
         publish_turn(live.chat_id, replace(record, ended_at=datetime.now(UTC).isoformat()))
 
@@ -6068,7 +6078,7 @@ class ChatManager:
                 self._flush_pending_tool_audits(live)
                 # Closes a turn that ended without an assistant frame (a
                 # cancelled or errored turn); a no-op after one.
-                self._close_turn(live, frame)
+                self._close_turn(live, frame, turn_id=finished_turn_id)
                 live.turn_buffer.clear()
                 live.live_activity = None
                 live.unpaired_approvals.clear()
@@ -6097,6 +6107,7 @@ class ChatManager:
                         self._open_turn(
                             live, message_id=next_message_id, prompt=next_prompt, sender_email=next_sender_email
                         )
+                        live.turn_in_flight = True
             if ftype == "tool_call":
                 self._audit_tool_call_started(live, frame, arrived)
                 self._open_tool_span(live, frame)
@@ -7075,6 +7086,8 @@ class ChatManager:
         await self._refresh_native_exec_profile(live)
         await self._refuse_cancelled_delivery(live, turn_id)
         queued_turn_id: str | None = None
+        new_turn_id: str | None = None
+        opened_own_turn = False
         try:
             async with live._stdin_lock:
                 await self._refuse_foreign_turn_at_delivery(live.chat_id, turn_id)
@@ -7103,11 +7116,13 @@ class ChatManager:
                 # is a no-op in the ordinary case, where the answer already
                 # closed it.
                 new_turn_id = turn_id or str(uuid4())
-                live.turn_id = new_turn_id
                 if live.turns_undone:
+                    live.turn_id = new_turn_id
                     live.deferred_turn_opens[new_turn_id] = (message_id, text, sender_email)
                 else:
+                    opened_own_turn = True
                     self._close_turn(live, {"type": "done"})
+                    live.turn_id = new_turn_id
                     live.turn_tool_calls = 0
                     live.turn_tool_spans = {}
                     live.turn_error_kind = None
@@ -7178,8 +7193,11 @@ class ChatManager:
             # The runner never got it, so it owes no `done` for it either.
             if queued_turn_id is not None and queued_turn_id in live.turns_undone:
                 live.turns_undone.remove(queued_turn_id)
-            live.turn_error_kind = "delivery_failed"
-            self._close_turn(live, {"type": "done"})
+            if new_turn_id is not None:
+                live.deferred_turn_opens.pop(new_turn_id, None)
+            if opened_own_turn:
+                live.turn_error_kind = "delivery_failed"
+                self._close_turn(live, {"type": "done"})
             raise
         live.turn_buffer.clear()
         live.live_activity = None

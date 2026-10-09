@@ -564,7 +564,15 @@ class TestAWebChatTurnIsRecordedAsARun:
             session = await manager.create_session(user_email="u@x", surface=Surface.WEB, agent_id="ag_1")
             live = _attach_live(manager, session.id, "u@x")
             await manager._deliver_local_user_message(live, "first")
-            await _pump(manager, live, [dict(_ASSISTANT)])
+            pump_task = asyncio.create_task(manager._pump_subprocess_to_ws(live))
+            live.handle.emit(dict(_ASSISTANT))
+            live.handle.emit({"type": "done"})
+            await _wait_until(lambda: not live.turns_undone)
+            pump_task.cancel()
+            try:
+                await pump_task
+            except asyncio.CancelledError:
+                pass
             await manager._deliver_local_user_message(live, "second")
             await _pump(manager, live, [dict(_ASSISTANT)])
 
@@ -668,9 +676,11 @@ class TestATurnThatEndsBadlyStillEndsItsRun:
         (closed,) = runs_repo.closed
         assert closed["status"] == "failed" and closed["error_code"] == "no_answer"
 
-    def test_the_next_turn_closes_a_run_the_previous_one_left_open(self, manager, runs_repo):
-        """A co-driver's message landing mid-turn ends the turn in flight.
-        Its run has no other writer and must not survive into the next one."""
+    def test_the_next_turn_opens_once_the_one_it_queued_behind_closes(self, manager, runs_repo):
+        """A co-driver's message landing mid-turn queues behind the one
+        executing instead of stealing its run (finding 9): the first run
+        stays open until its OWN `done` arrives, and only then does the
+        queued turn's run open."""
 
         async def _run():
             session = await manager.create_session(user_email="u@x", surface=Surface.WEB, agent_id="ag_1")
@@ -679,12 +689,18 @@ class TestATurnThatEndsBadlyStillEndsItsRun:
             first_run = live.turn_run
             assert first_run is not None
             await manager._deliver_local_user_message(live, "second")
-            assert live.turn_run is not None and live.turn_run.run_id != first_run.run_id
-            return first_run.run_id
+            assert live.turn_run is not None and live.turn_run.run_id == first_run.run_id, (
+                "the queued turn must not steal the executing one's run"
+            )
 
-        first_run_id = asyncio.run(_run())
+            await _pump(manager, live, [{"type": "done"}])
+            second_run = live.turn_run
+            assert second_run is not None and second_run.run_id != first_run.run_id
+            return first_run.run_id, second_run.run_id
+
+        first_run_id, second_run_id = asyncio.run(_run())
         assert [c["id"] for c in runs_repo.closed] == [first_run_id]
-        assert runs_repo.closed[0]["status"] == "failed"
+        assert [o["id"] for o in runs_repo.opened] == [first_run_id, second_run_id]
 
     def test_a_turn_whose_span_never_opened_still_closes_its_run(self, manager, runs_repo, monkeypatch):
         """The span and the run are independent: a tracer that raises must
@@ -944,12 +960,12 @@ class TestEveryRespawnFailureEndsTheRunToo:
 
 
 class TestTwoParticipantsSendingAtOnce:
-    """`LiveSession` holds exactly ONE turn. Whichever delivery installs its
-    turn last is the one the session is in — so that order has to be the
-    order the messages reach the runner, or an answer closes the wrong run
-    with the wrong prompt."""
+    """`LiveSession` holds exactly ONE EXECUTING turn at a time. Whichever
+    delivery reaches the stdin lock first opens its own run immediately;
+    the other queues behind it (finding 9) rather than stealing it, and
+    opens its own run only once the first one's `done` arrives."""
 
-    def test_the_run_open_at_each_write_is_the_run_for_that_message(self, manager, runs_repo):
+    def test_the_second_arrivals_run_opens_once_the_first_ones_closes(self, manager, runs_repo):
         async def _run():
             session = await manager.create_session(user_email="u@x", surface=Surface.WEB, agent_id="ag_1")
             live = _attach_live(manager, session.id, "u@x")
@@ -987,21 +1003,24 @@ class TestTwoParticipantsSendingAtOnce:
             await asyncio.sleep(0)  # let both reach the lock
             live._stdin_lock.release()
             await asyncio.gather(alice, bob)
+            await _pump(manager, live, [{"type": "done"}])
             return at_write
 
         at_write = asyncio.run(_run())
 
-        assert len(runs_repo.opened) == 2 and len(at_write) == 2
+        assert len(at_write) == 2
+        first_run_id, first_written = at_write[0]
+        second_run_id, second_written = at_write[1]
+        assert first_run_id is not None, "the winner of the lock race must open its own run before writing"
         prompt_for_run = {o["id"]: o["prompt"] for o in runs_repo.opened}
-        for run_id, written in at_write:
-            assert run_id is not None, "a message reached the runner with no run open"
-            assert prompt_for_run[run_id] == written, (
-                f"run {run_id} was open while a different message ({written!r}) was written"
-            )
-        # ...and the first turn is closed exactly once, by the second one
-        # taking over — never left open and never closed twice.
-        assert len(runs_repo.closed) == 1
-        assert runs_repo.closed[0]["id"] == at_write[0][0]
+        assert prompt_for_run[first_run_id] == first_written
+
+        assert second_run_id == first_run_id, "the queued message must not open (or steal) a run before its turn comes"
+
+        assert len(runs_repo.opened) == 2
+        (second_opened,) = [o for o in runs_repo.opened if o["id"] != first_run_id]
+        assert second_opened["prompt"] == second_written
+        assert [c["id"] for c in runs_repo.closed] == [first_run_id]
 
 
 class TestATornDownSessionEndsItsRunGently:

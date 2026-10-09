@@ -234,7 +234,7 @@ def test_turn_key_survives_turn_end_and_the_next_turn_overwrites(manager: ChatMa
         live = _attach_live(manager, s.id, "u@x", FakeWS())
         await manager._deliver_local_user_message(live, "one")
         first = live.turn_id
-        await _pump(manager, live, [dict(_ASSISTANT)])
+        await _pump(manager, live, [dict(_ASSISTANT), {"type": "done"}], until=lambda: not live.turns_undone)
 
         after_end = read_turn(live.chat_id)
         assert after_end is not None and after_end.turn_id == first
@@ -279,10 +279,11 @@ def test_close_turn_republishes_with_ended_at_set_and_keeps_ids(manager: ChatMan
     asyncio.run(_run())
 
 
-def test_a_second_message_mid_turn_does_not_orphan_the_open_span(manager: ChatManager, otel_exporter):  # noqa: F811
-    """A co-driver's message landing before the answer starts the next turn;
-    the turn it interrupted is closed rather than left unended (an unended
-    span is never exported at all)."""
+def test_a_second_message_mid_turn_is_queued_behind_the_open_span(manager: ChatManager, otel_exporter):  # noqa: F811
+    """A co-driver's message landing before the answer queues behind the
+    executing turn instead of stealing its span (finding 9) — the executing
+    turn's span stays open, unstolen, until its own `done` arrives, at which
+    point it closes and the queued turn's own span opens."""
 
     async def _run():
         s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
@@ -290,7 +291,15 @@ def test_a_second_message_mid_turn_does_not_orphan_the_open_span(manager: ChatMa
         await manager._deliver_local_user_message(live, "one")
         await manager._deliver_local_user_message(live, "two")
         turns = [sp for sp in otel_exporter.get_finished_spans() if sp.name == "agnes.chat.turn"]
-        assert len(turns) == 1, "the interrupted turn's span must be ended"
+        assert len(turns) == 0, "the executing turn's span must still be open, not stolen by the queued one"
+
+        await _pump(manager, live, [{"type": "done"}])
+        turns = [sp for sp in otel_exporter.get_finished_spans() if sp.name == "agnes.chat.turn"]
+        assert len(turns) == 1, "the first turn's own done must close its span"
+
+        await _pump(manager, live, [dict(_ASSISTANT), {"type": "done"}])
+        turns = [sp for sp in otel_exporter.get_finished_spans() if sp.name == "agnes.chat.turn"]
+        assert len(turns) == 2, "the queued turn's span must open and close in its own right"
 
     asyncio.run(_run())
 
