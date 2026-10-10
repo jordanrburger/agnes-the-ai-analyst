@@ -63,9 +63,12 @@ function ChatsRoute() {
   const inView = useMemo(
     () =>
       all.filter(
-        (r) => inStatus(r, status) && (!pinnedOnly || r.pinned) && (!sharedOnly || r.shared),
+        (r) =>
+          (term.trim() !== '' || inStatus(r, status)) &&
+          (!pinnedOnly || r.pinned) &&
+          (!sharedOnly || r.shared),
       ),
-    [all, status, pinnedOnly, sharedOnly],
+    [all, term, status, pinnedOnly, sharedOnly],
   )
   const facets = useMemo(() => chatFacets(list), [list])
   const rows = useMemo(
@@ -80,8 +83,7 @@ function ChatsRoute() {
     () => new Date(overview.dataUpdatedAt || Date.now()),
     [overview.dataUpdatedAt],
   )
-  const byId = useMemo(() => new Map(all.map((r) => [r.id, r])), [all])
-  const chosen = [...selected].map((id) => byId.get(id)).filter((r): r is ChatRow => !!r)
+  const chosen = rows.filter((r) => selected.has(r.id) && matchesSearch(r, term))
 
   const refresh = () => queryClient.invalidateQueries({ queryKey: QUERY_KEY })
 
@@ -89,14 +91,15 @@ function ChatsRoute() {
     targets: ChatRow[],
     label: string,
     action: (row: ChatRow) => Promise<unknown>,
-  ): Promise<boolean> => {
-    if (targets.length === 0) return true
+  ): Promise<ChatRow[]> => {
+    if (targets.length === 0) return []
     setBusy(true)
     const results = await Promise.allSettled(targets.map(action))
     setBusy(false)
     void refresh()
-    const failures = results.filter((r) => r.status === 'rejected').length
-    if (failures === 0) return true
+    const failed = targets.filter((_, i) => results[i]?.status === 'rejected')
+    const failures = failed.length
+    if (failures === 0) return failed
     const n = targets.length
     toast(
       n === 1
@@ -106,12 +109,12 @@ function ChatsRoute() {
           : `${failures} of ${n} ${noun(n)} could not be ${label}. The rest were.`,
       'error',
     )
-    return false
+    return failed
   }
 
   const archive = async (targets: ChatRow[]) => {
-    const ok = await run(targets, 'archived', (r) => client.setArchived(r.id, true))
-    if (!ok) return
+    const failed = await run(targets, 'archived', (r) => client.setArchived(r.id, true))
+    if (failed.length > 0) return
     toast(
       targets.length === 1
         ? `Archived “${targets[0]?.title ?? ''}”`
@@ -146,14 +149,15 @@ function ChatsRoute() {
       setRenaming(null)
       return
     }
-    await run([row], 'renamed', (r) => client.rename(r.id, title))
-    setRenaming(null)
+    const failed = await run([row], 'renamed', (r) => client.rename(r.id, title))
+    if (failed.length === 0) setRenaming(null)
   }
 
   const confirmDelete = async () => {
     const targets = deleting
-    await run(targets, 'deleted', (r) => client.remove(r.id))
-    setSelected((prev) => new Set([...prev].filter((id) => !targets.some((t) => t.id === id))))
+    const failed = await run(targets, 'deleted', (r) => client.remove(r.id))
+    const gone = new Set(targets.filter((t) => !failed.includes(t)).map((t) => t.id))
+    setSelected((prev) => new Set([...prev].filter((id) => !gone.has(id))))
     setDeleting([])
   }
 

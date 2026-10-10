@@ -7,6 +7,7 @@ from urllib.parse import quote
 from pydantic import BaseModel
 
 from app.instance_config import get_instance_brand_short
+from src.source_access import session_audience
 
 logger = logging.getLogger(__name__)
 
@@ -101,6 +102,8 @@ def build_chat_rows(app: Any, user: dict) -> list[dict]:
     if hidden:
         own = [s for s in own if s.agent_id not in hidden]
         shared_with_me = [s for s in shared_with_me if s.agent_id not in hidden]
+    own = [s for s in own if not session_audience.hidden_under_view_as(s, user)]
+    shared_with_me = [s for s in shared_with_me if not session_audience.hidden_under_view_as(s, user)]
 
     agent_display = resolve_agent_display(
         user.get("id") or "",
