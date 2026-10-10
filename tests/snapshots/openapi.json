@@ -112248,7 +112248,7 @@
     },
     "/api/metrics": {
       "get": {
-        "description": "List all metric definitions, optionally filtered by category.\n\nRBAC-gated (#953): a metric whose ``table_name``/``tables`` reference a\ntable the caller can't access via their Data Package stack is silently\nomitted \u2014 same fail-closed filtering convention as the table catalog\n(see ``app/api/knowledge_search.py``). Admin sees everything.\n\nOpt-in catalog mode: ``view=summary`` returns rows without SQL or contract plus\nfacet counts over the readable set; ``include=approval`` adds each row's\n``approval`` block and ``capabilities``; ``q``, ``domain``, ``source``,\n``owner`` (mine, unassigned, all), ``state`` and ``preset=attention`` narrow\nthe rows. Governance filters are ignored on the DuckDB backend, where rows\ncarry ``approval.state`` ``unavailable``.",
+        "description": "List all metric definitions, optionally filtered by category.\n\nRBAC-gated (#953): a metric whose ``table_name``/``tables`` reference a\ntable the caller can't access via their Data Package stack is silently\nomitted \u2014 same fail-closed filtering convention as the table catalog\n(see ``app/api/knowledge_search.py``). Admin sees everything.\n\nOpt-in catalog mode: ``view=summary`` returns rows without SQL or contract plus\nfacet counts over the readable set; ``include=approval`` adds each row's\n``approval`` block and ``capabilities``; ``q``, ``domain``, ``source``,\n``model`` (a readable model's slug), ``no_model`` (only metrics no readable model declares), ``owner`` (mine, unassigned, all), ``state`` and ``preset=attention`` narrow\nthe rows; ``domain``, ``source`` and ``model`` may repeat, OR within one. Governance filters are ignored on the DuckDB backend, where rows\ncarry ``approval.state`` ``unavailable``.",
         "operationId": "list_metrics_api_metrics_get",
         "parameters": [
           {
@@ -112320,7 +112320,10 @@
             "schema": {
               "anyOf": [
                 {
-                  "type": "string"
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
                 },
                 {
                   "type": "null"
@@ -112336,13 +112339,45 @@
             "schema": {
               "anyOf": [
                 {
-                  "type": "string"
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
                 },
                 {
                   "type": "null"
                 }
               ],
               "title": "Source"
+            }
+          },
+          {
+            "in": "query",
+            "name": "model",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Model"
+            }
+          },
+          {
+            "in": "query",
+            "name": "no_model",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "No Model",
+              "type": "boolean"
             }
           },
           {

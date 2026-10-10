@@ -69,7 +69,7 @@ PAGE_NAMES: dict[str, str] = {
 #: has no name of its own to guard — what has to hold instead is that it
 #: still ANSWERS, permanently and without rewriting the request.
 RETIRED_PAGES: dict[str, str] = {
-    "/catalog/semantics": "/semantic-layer?tab=all_metrics",
+    "/catalog/semantics": "/semantic-layer?legacy=1",
 }
 
 
