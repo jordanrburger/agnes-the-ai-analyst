@@ -1,13 +1,8 @@
 """Deliver corporate memory to a chat sandbox as ``.claude/rules/km_*.md``.
 
 The sandbox half of the channel ``agnes pull`` has always written on a laptop
-(``cli/lib/pull.py::_fetch_and_write_rules``). Before #2293 it did not exist:
-an item an admin approved, marked *required* and granted to a group reached
-every analyst workspace and no chat session at all — ``GET /api/stack``
-reported the domain ``materialized: true`` while nothing in the sandbox
-filesystem held the item, and the agent could only find it by choosing to call
-``knowledge_search``. An admin curating the library for the people on the web
-chat was curating for nobody.
+(``cli/lib/pull.py::_fetch_and_write_rules``), so an active memory item reaches
+a chat session the same way it reaches an analyst workspace.
 
 One renderer, two runtimes — the same shape as ``app/chat/workspace_prompt.py``:
 
