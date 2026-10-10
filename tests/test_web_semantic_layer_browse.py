@@ -978,11 +978,12 @@ class TestFlatProjectionTabsFold:
         assert r.status_code == 308
         assert r.headers["location"] == "/semantic-layer?tab=all_glossary"
 
-    def test_following_the_redirect_lands_on_a_rendered_page(self, seeded_app):
+    def test_following_the_redirect_lands_on_the_metric_catalog(self, seeded_app):
         _seed_metric("arr")
-        r = self._get(seeded_app, "/catalog/semantics")
+        r = self._get(seeded_app, "/catalog/semantics?q=arr")
         assert r.status_code == 200
-        assert "ARR" in r.text
+        assert r.url.path == "/metric-catalog"
+        assert r.url.params.get("q") == "arr"
 
     def test_every_tab_offers_the_way_back_to_the_others(self, seeded_app):
         for tab in ("models", "all_glossary"):
