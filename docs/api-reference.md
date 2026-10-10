@@ -5384,8 +5384,8 @@ the DuckDB backend every route answers a typed `501 requires_postgres_backend`.
   Remote-engine tables are not accepted.
 - `GET /api/certified-queries` (`owner=all|mine`, `state`, `limit`) lists the queries
   whose every table the caller can read: metadata and `certification` only.
-  `GET /api/certified-queries/{query_id}` adds `sql` and, to the owner, an admin, or
-  a reader of tables that carry no access policy, the `reference` (params, expected
+  `GET /api/certified-queries/{query_id}` adds `sql` and, to the owner or an admin,
+  the `reference` (params, expected
   result, tolerance). A query the caller cannot read answers 404.
 - `PUT /api/certified-queries/{query_id}/certification` (owner or admin) takes
   `reference_params`, `expected_result` (`{columns, rows}`, at most 1000 rows and 1 MiB),

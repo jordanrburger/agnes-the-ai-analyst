@@ -145,9 +145,6 @@ class _CatalogSnapshot:
     def __getattr__(self, name: str) -> Any:
         return getattr(self._repo, name)
 
-    def policied_ids(self) -> set[str]:
-        return {str(r["id"]) for r in self._rows if r.get("access_policy_sql")}
-
 
 def _query_tables(sql: str, catalog: _CatalogSnapshot) -> list[str] | None:
     from app.api.query import UnresolvedTableDependency, resolve_table_dependencies
@@ -185,10 +182,6 @@ class _Reach:
         for table in tables:
             if table not in self.allowed_set:
                 raise HTTPException(status_code=403, detail=table_not_in_stack_message(table))
-
-    def has_policy(self, sql: str) -> bool:
-        tables = _query_tables(sql, self.catalog)
-        return tables is None or bool(set(tables) & self.catalog.policied_ids())
 
 
 def can_manage(user: Any, query: dict[str, Any]) -> bool:
@@ -266,7 +259,7 @@ def _detail(query: dict[str, Any], user: Any, reach: _Reach) -> dict[str, Any]:
     body = _summary(query, cert, emails, user)
     body["sql"] = query["sql"]
     body["reference"] = None
-    if cert is not None and (can_manage(user, query) or not reach.has_policy(query["sql"])):
+    if cert is not None and can_manage(user, query):
         body["reference"] = {
             "certification_id": cert["id"],
             "params": cert["reference_params"],
