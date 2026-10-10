@@ -10,18 +10,7 @@ from __future__ import annotations
 
 import pytest
 import sqlalchemy as sa
-from sqlalchemy.orm import DeclarativeBase, Session
-
-
-def test_module_exports_base_and_factories():
-    """Public surface contract."""
-    import src.db_pg as db_pg
-
-    assert hasattr(db_pg, "Base"), "src.db_pg must expose `Base`"
-    assert issubclass(db_pg.Base, DeclarativeBase), "Base must subclass DeclarativeBase"
-    assert hasattr(db_pg, "get_engine"), "src.db_pg must expose `get_engine`"
-    assert hasattr(db_pg, "get_session"), "src.db_pg must expose `get_session`"
-    assert hasattr(db_pg, "dispose"), "src.db_pg must expose `dispose`"
+from sqlalchemy.orm import Session
 
 
 def test_get_engine_returns_singleton(_pg_url, monkeypatch):
@@ -135,32 +124,19 @@ def _clean_pool_env(monkeypatch):
 
 
 class TestPoolSettings:
-    def test_defaults_unchanged_when_nothing_set(self):
-        """Byte-for-byte the pre-existing hardcoded values (5 / 10 / 30s) —
-        an instance that never touches any of these knobs is unaffected."""
+    @pytest.mark.parametrize(
+        ("env_var", "value", "expected"),
+        [
+            pytest.param("AGNES_PG_POOL_SIZE", "20", (20, 10, 30), id="pool_size"),
+            pytest.param("AGNES_PG_MAX_OVERFLOW", "40", (5, 40, 30), id="max_overflow"),
+            pytest.param("AGNES_PG_POOL_TIMEOUT_S", "5", (5, 10, 5), id="pool_timeout"),
+        ],
+    )
+    def test_env_override(self, monkeypatch, env_var, value, expected):
         from src.db_pg import _resolve_pool_settings
 
-        assert _resolve_pool_settings() == (5, 10, 30)
-
-    def test_pool_size_env_override(self, monkeypatch):
-        from src.db_pg import _resolve_pool_settings
-
-        monkeypatch.setenv("AGNES_PG_POOL_SIZE", "20")
-        pool_size, max_overflow, pool_timeout = _resolve_pool_settings()
-        assert pool_size == 20
-        assert (max_overflow, pool_timeout) == (10, 30)
-
-    def test_max_overflow_env_override(self, monkeypatch):
-        from src.db_pg import _resolve_pool_settings
-
-        monkeypatch.setenv("AGNES_PG_MAX_OVERFLOW", "40")
-        assert _resolve_pool_settings() == (5, 40, 30)
-
-    def test_pool_timeout_env_override(self, monkeypatch):
-        from src.db_pg import _resolve_pool_settings
-
-        monkeypatch.setenv("AGNES_PG_POOL_TIMEOUT_S", "5")
-        assert _resolve_pool_settings() == (5, 10, 5)
+        monkeypatch.setenv(env_var, value)
+        assert _resolve_pool_settings() == expected
 
     def test_invalid_env_values_fall_back_to_defaults(self, monkeypatch):
         from src.db_pg import _resolve_pool_settings

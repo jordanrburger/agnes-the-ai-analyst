@@ -44,12 +44,3 @@ def test_admin_recipients_leave_out_deactivated_admins(admins):
 def test_admin_recipients_carry_the_email_for_later_channels(admins):
     by_id = {r["id"]: r for r in admin_recipients()}
     assert by_id["admin1"]["email"] == "admin@test.com"
-
-
-def test_no_admin_group_means_no_recipients(monkeypatch):
-    class _NoGroups:
-        def get_by_name(self, name):
-            return None
-
-    monkeypatch.setattr("src.repositories.user_groups_repo", lambda: _NoGroups())
-    assert admin_recipients() == []

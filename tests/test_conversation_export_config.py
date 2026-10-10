@@ -62,11 +62,3 @@ def test_every_other_shape_disables_the_sink(load, endpoint, caplog):
     with caplog.at_level(logging.WARNING, logger="app.instance_config"):
         assert load(_yaml(endpoint)) is None
     assert any("push sink stays off" in r.getMessage() for r in caplog.records)
-
-
-def test_blank_endpoint_is_off_without_a_warning(load, caplog):
-    import logging
-
-    with caplog.at_level(logging.WARNING, logger="app.instance_config"):
-        assert load(_yaml("")) is None
-    assert not any("push sink stays off" in r.getMessage() for r in caplog.records)

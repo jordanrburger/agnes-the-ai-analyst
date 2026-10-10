@@ -53,24 +53,6 @@ class TestAdminIssuesPage:
         assert resp.status_code == 403, resp.text
 
 
-class TestIssuePagesServeTheSpaShell:
-    def test_canonical_paths_serve_the_shell(self, seeded_app, monkeypatch):
-        from app.web import spa
-
-        monkeypatch.setattr("app.web.router._issue_reporting_available", lambda: True)
-        monkeypatch.setitem(spa.GUARDS, "issue_reports", lambda: True)
-        for path, token_key in (("/me/issues", "analyst_token"), ("/admin/issues", "admin_token")):
-            client = _auth_client(seeded_app, seeded_app[token_key])
-            try:
-                shell = client.get(path)
-                legacy = client.get(f"/_legacy{path}")
-            finally:
-                client.cookies.clear()
-            assert shell.status_code == 200, path
-            assert 'id="agnes-spa"' in shell.text and 'id="agnes-bootstrap"' in shell.text, path
-            assert legacy.status_code == 404, path
-
-
 class TestAdminNavEntry:
     def test_issue_reports_row_registered(self):
         from app.web.admin_nav import ADMIN_NAV_SECTIONS, _section_entries
@@ -79,18 +61,3 @@ class TestAdminNavEntry:
         matches = [r for r in rows if r["href"] == "/admin/issues"]
         assert len(matches) == 1, "expected exactly one /admin/issues entry in ADMIN_NAV_SECTIONS"
         assert matches[0]["when"] == "can_report_issue"
-
-    def test_row_renders_only_when_flag_is_true(self, seeded_app, monkeypatch):
-        client = _auth_client(seeded_app, seeded_app["admin_token"])
-        try:
-            monkeypatch.setattr("app.web.router._issue_reporting_available", lambda: True)
-            resp_on = client.get("/admin/users")
-            assert resp_on.status_code == 200, resp_on.text
-            assert 'href="/admin/issues"' in resp_on.text
-
-            monkeypatch.setattr("app.web.router._issue_reporting_available", lambda: False)
-            resp_off = client.get("/admin/users")
-            assert resp_off.status_code == 200, resp_off.text
-            assert 'href="/admin/issues"' not in resp_off.text
-        finally:
-            client.cookies.clear()

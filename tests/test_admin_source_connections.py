@@ -2597,43 +2597,70 @@ class TestBookkeepingCannotFailAPassingConnectionTest:
     "connection test failed" — with a database message — for a project that
     is in fact correctly configured."""
 
-    def test_the_identity_write_is_isolated(self):
-        import inspect
+    @pytest.fixture(autouse=True)
+    def _failing_bookkeeping(self, monkeypatch):
+        monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+        _reset_ephemeral_key_for_tests()
 
-        from app.api import admin_source_connections as mod
+        def _boom(*args, **kwargs):
+            raise RuntimeError("vault is on fire")
 
-        src = inspect.getsource(mod.test_connection)
-        i = src.index("_record_project_identity(connection_id, row, data)")
-        preceding = src[:i]
-        assert preceding.rstrip().endswith("try:"), (
-            "the identity write is not wrapped in its own try — a bookkeeping "
-            "failure still reports as a failed connectivity check"
+        monkeypatch.setattr("app.api.admin_source_connections._record_project_identity", _boom)
+        yield
+        _reset_ephemeral_key_for_tests()
+
+    def _create_keboola(self, c, token, *, name):
+        resp = c.post(
+            BASE,
+            json={"name": name, "source_type": "keboola", "config": {"stack_url": "https://connection.example.com"}},
+            headers=_auth(token),
         )
-        after = src[i:]
-        assert "passed but its project identity could not be recorded" in after
+        assert resp.status_code == 201, resp.text
+        return resp.json()["id"]
 
+    def _put_storage_token(self, c, token, conn_id):
+        with (
+            patch(
+                "app.api.admin_source_connections.KeboolaStorageClient.verify_token",
+                return_value={"isMasterToken": False, "owner": {"id": 1234, "name": "Acme Analytics"}},
+            ),
+            patch("app.api.admin._validate_url_not_private", return_value=None),
+        ):
+            return c.put(
+                f"{BASE}/{conn_id}/secret",
+                json={"value": "storage-token", "kind": "storage"},
+                headers=_auth(token),
+            )
 
-def test_the_secret_path_bookkeeping_is_isolated_too():
-    """Devin Review on this PR: I fixed `/test` and left `PUT /secret`.
+    def test_the_secret_save_succeeds_when_the_identity_write_fails(self, seeded_app, caplog):
+        c, token = seeded_app["client"], seeded_app["admin_token"]
+        conn_id = self._create_keboola(c, token, name="test-bookkeeping-secret")
 
-    The token is safely stored before `_record_project_identity` runs, so a
-    vault or DB fault there turned an already-successful save into an error
-    response — the admin retries a store that already worked.
+        with caplog.at_level("WARNING", logger="app.api.admin_source_connections"):
+            resp = self._put_storage_token(c, token, conn_id)
 
-    The preflight/persist/identity-recording body now lives in
-    `_store_connection_secret`, shared with the Keboola "Import as managed
-    connection" vault-seeding step — `set_connection_secret` itself is a
-    thin wrapper around it, so the isolation guard targets the function
-    that actually does the work.
-    """
-    import inspect
+        assert resp.status_code == 204, resp.text
+        assert c.get(f"{BASE}/{conn_id}", headers=_auth(token)).json()["has_secret"] is True
+        assert "could not record its project identity" in caplog.text
 
-    from app.api import admin_source_connections as mod
+    def test_a_passing_connection_test_stays_ok_when_the_identity_write_fails(self, seeded_app, caplog):
+        c, token = seeded_app["client"], seeded_app["admin_token"]
+        conn_id = self._create_keboola(c, token, name="test-bookkeeping-probe")
+        assert self._put_storage_token(c, token, conn_id).status_code == 204
 
-    src = inspect.getsource(mod._store_connection_secret)
-    i = src.index("_record_project_identity(connection_id, row, info)")
-    assert src[:i].rstrip().endswith("try:"), "the identity write is not isolated on the secret path"
-    assert "could not record its project identity" in src[i:]
+        probe = MagicMock()
+        probe.status_code = 200
+        probe.json.return_value = {"isMasterToken": False, "owner": {"id": 1234, "name": "Acme Analytics"}}
+        with (
+            patch("httpx.AsyncClient.get", AsyncMock(return_value=probe)),
+            patch("app.api.admin._validate_url_not_private", return_value=None),
+            caplog.at_level("WARNING", logger="app.api.admin_source_connections"),
+        ):
+            resp = c.post(f"{BASE}/{conn_id}/test", json={}, headers=_auth(token))
+
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["ok"] is True
+        assert "passed but its project identity could not be recorded" in caplog.text
 
 
 def test_a_failed_sync_reports_one_project_s_reason_and_code():

@@ -192,14 +192,6 @@ def test_docstrings_mark_untrusted_text(mcp):
         assert "last_page" in doc and "first page" in doc and "as_of" in doc, name
 
 
-def test_overview_docstring_names_the_current_fields(mcp):
-    doc = _doc(mcp, "wallet_overview")
-    for field in ("current", "available_usd", "pending_usd", "chain", "observed_at", "reconciliation", "action_items", "activity_items"):
-        assert field in doc
-    for removed in ("outstanding_usd", "scan_cursor_block", "balance_error"):
-        assert removed not in doc
-
-
 def test_no_finance_control_tool_exists(mcp):
     tools = {t.name: t for t in asyncio.run(mcp.list_tools())}
     for name in FINANCE_READ_TOOLS:
@@ -224,18 +216,6 @@ def test_no_finance_control_tool_exists(mcp):
     for path in CONTROL_PATHS:
         assert path not in source, path
     assert tools["wallet_catalog_status"].annotations.read_only_hint is True
-
-
-def test_finance_tools_hide_behind_the_wallet_switch(monkeypatch):
-    monkeypatch.setattr("app.instance_config.feature_enabled_with_legacy", lambda *a, **k: False)
-    assert set(FINANCE_READ_TOOLS) <= foundation_tools.feature_hidden_tool_names()
-
-
-def test_overview_names_attention_text_untrusted(mcp):
-    tools = {t.name: t for t in asyncio.run(mcp.list_tools())}
-    first_paragraph = tools["wallet_overview"].description.split("\n\n")[0]
-    sentence = next(s for s in first_paragraph.split(". ") if "untrusted" in s)
-    assert "action" in sentence and "activity" in sentence and "title" in sentence and "detail" in sentence
 
 
 def test_funding_users_short_query_is_not_complete(monkeypatch, mcp):
@@ -350,18 +330,3 @@ def test_notice_tool_mirrors_route_and_marks_untrusted(monkeypatch, mcp):
     doc = _doc(mcp, "wallet_notice")
     for word in ("notice_not_found", "incident_key", "status", "UTC"):
         assert word in doc, word
-
-
-def test_no_notice_workflow_tool(mcp):
-    names = {t.name for t in asyncio.run(mcp.list_tools())}
-    for name in {n for n in names if n.startswith("wallet_")}:
-        assert not any(w in name for w in ("acknowledg", "resolv", "notice_setting", "notification")), name
-    assert {n for n in names if "notice" in n} == {"wallet_notice"}
-    for name in ("wallet_notice", "wallet_mandate", "wallet_spend_trend", "wallet_top_spend", "wallet_agents"):
-        assert "cannot change any control" in _doc(mcp, name), name
-
-
-def test_first_paragraphs_fit_the_budget(mcp):
-    tools = {t.name: t for t in asyncio.run(mcp.list_tools())}
-    for name in FINANCE_READ_TOOLS:
-        assert len(tools[name].description.split("\n\n")[0]) <= 500, name

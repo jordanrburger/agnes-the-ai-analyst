@@ -1,0 +1,90 @@
+import { Badge, Select } from '@keboola/design'
+import { useRouter } from '@tanstack/react-router'
+import { Fragment, useLayoutEffect, useRef, type ReactNode } from 'react'
+import { AppLink } from './AppLink'
+
+export interface SideNavItem {
+  id: string
+  label: string
+  href: string
+  count?: number
+  countLabel?: string
+  separated?: boolean
+}
+
+export interface SideNavProps {
+  title: string
+  label?: string
+  items: SideNavItem[]
+  current: string
+}
+
+export function SideNav({ title, label, items, current }: SideNavProps) {
+  const router = useRouter()
+  return (
+    <nav className="sidenav" aria-label={label ?? title}>
+      <div className="sidenav__select">
+        <Select
+          aria-label={`Go to a ${title.toLowerCase()} page`}
+          items={items.map((i) => ({
+            value: i.id,
+            label: i.count ? `${i.label} (${i.count})` : i.label,
+          }))}
+          value={current}
+          onValueChange={(id: string) => {
+            const target = items.find((i) => i.id === id)
+            if (target) router.history.push(target.href)
+          }}
+        />
+      </div>
+      <p className="sidenav__title">{title}</p>
+      {items.map((i) => (
+        <Fragment key={i.id}>
+          {i.separated && <hr className="sidenav__sep" />}
+          <AppLink
+            className="sidenav__item"
+            href={i.href}
+            aria-current={i.id === current ? 'page' : undefined}
+          >
+            <span>{i.label}</span>
+            {!!i.count && (
+              <Badge variant="pill" color="amber-inverse">
+                {i.count}
+                <span className="tw:sr-only"> {i.countLabel ?? 'to look at'}</span>
+              </Badge>
+            )}
+          </AppLink>
+        </Fragment>
+      ))}
+    </nav>
+  )
+}
+
+export interface SideNavPageProps {
+  nav: ReactNode
+  children: ReactNode
+}
+
+export function SideNavPage({ nav, children }: SideNavPageProps) {
+  const footerSlot = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const footer = document.querySelector('footer.site-footer')
+    const slot = footerSlot.current
+    if (!footer || !slot || slot.contains(footer)) return
+    const home = footer.parentNode
+    const next = footer.nextSibling
+    slot.appendChild(footer)
+    return () => {
+      if (home?.isConnected) home.insertBefore(footer, next?.parentNode === home ? next : null)
+    }
+  }, [])
+  return (
+    <div className="sidenav-page">
+      <aside className="sidenav-page__nav">{nav}</aside>
+      <div className="sidenav-page__main">
+        {children}
+        <div className="sidenav-page__footer" ref={footerSlot} />
+      </div>
+    </div>
+  )
+}

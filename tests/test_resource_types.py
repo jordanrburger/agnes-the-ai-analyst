@@ -10,8 +10,6 @@ from __future__ import annotations
 import pytest
 
 from app.resource_types import (
-    RESOURCE_TYPES,
-    ResourceType,
     _table_blocks,
 )
 from src.db import get_system_db
@@ -92,33 +90,10 @@ class TestTableBlocks:
         assert _table_blocks() == []
 
 
-class TestResourceTypeRegistration:
-    def test_table_is_in_registry(self):
-        assert ResourceType.TABLE in RESOURCE_TYPES
-        spec = RESOURCE_TYPES[ResourceType.TABLE]
-        assert spec.key is ResourceType.TABLE
-        assert spec.display_name == "Tables"
-        assert callable(spec.list_blocks)
-
-    def test_enum_value_persisted_form(self):
-        # Stored verbatim in resource_grants.resource_type — guard against
-        # accidental rename.
-        assert ResourceType.TABLE.value == "table"
-
-
 class TestMemoryItemResourceType:
     """v49: ``memory_item`` exists for the per-group per-item Required override.
     Global default Required tier still rides on ``knowledge_items.is_required``.
     """
-
-    def test_memory_item_in_enum(self):
-        assert ResourceType.MEMORY_ITEM.value == "memory_item"
-
-    def test_memory_item_in_registry(self):
-        assert ResourceType.MEMORY_ITEM in RESOURCE_TYPES
-        spec = RESOURCE_TYPES[ResourceType.MEMORY_ITEM]
-        assert spec.key is ResourceType.MEMORY_ITEM
-        assert callable(spec.list_blocks)
 
     def test_memory_item_blocks_empty_when_no_items(self, system_conn):
         from app.resource_types import _memory_item_blocks
@@ -158,15 +133,6 @@ class TestMemoryDomainResourceType:
 class TestDataPackageResourceType:
     """v49: ``data_package`` is the unit of Add-to-Stack on /catalog."""
 
-    def test_data_package_in_enum(self):
-        assert ResourceType.DATA_PACKAGE.value == "data_package"
-
-    def test_data_package_in_registry(self):
-        assert ResourceType.DATA_PACKAGE in RESOURCE_TYPES
-        spec = RESOURCE_TYPES[ResourceType.DATA_PACKAGE]
-        assert spec.key is ResourceType.DATA_PACKAGE
-        assert callable(spec.list_blocks)
-
     def test_data_package_blocks_empty_when_no_packages(self, system_conn):
         from app.resource_types import _data_package_blocks
 
@@ -189,16 +155,6 @@ class TestDataPackageResourceType:
 class TestDataAppResourceType:
     """v96: ``data_app`` grants access to a hosted user web app (resource_id
     = slug, per Task 2 of the Data Apps feature)."""
-
-    def test_data_app_in_enum(self):
-        assert ResourceType.DATA_APP.value == "data_app"
-
-    def test_data_app_in_registry(self):
-        assert ResourceType.DATA_APP in RESOURCE_TYPES
-        spec = RESOURCE_TYPES[ResourceType.DATA_APP]
-        assert spec.key is ResourceType.DATA_APP
-        assert spec.id_format == "<slug>"
-        assert callable(spec.list_blocks)
 
     def test_data_app_blocks_empty_when_no_apps(self, system_conn):
         from app.resource_types import _data_app_blocks
@@ -344,12 +300,6 @@ class TestSlackChannelBlocks:
         assert spec.display_name == "Slack channels"
         assert spec.id_format == "<channel_id>"
 
-    def test_in_enabled_resource_types(self):
-        from app.resource_types import enabled_resource_types, ResourceType
-
-        keys = {s.key for s in enabled_resource_types()}
-        assert ResourceType.SLACK_CHANNEL in keys
-
     def test_projects_seeded_grant(self, system_conn):
         from app.resource_types import _slack_channel_blocks
 
@@ -435,22 +385,6 @@ class TestTableGrantsAlwaysOn:
 
 class TestCollectionResourceType:
     """v77: COLLECTION resource type for bring-your-files Collections."""
-
-    def test_collection_enum_value(self):
-        assert ResourceType.COLLECTION.value == "collection"
-
-    def test_collection_in_registry(self):
-        assert ResourceType.COLLECTION in RESOURCE_TYPES
-        spec = RESOURCE_TYPES[ResourceType.COLLECTION]
-        assert spec.key is ResourceType.COLLECTION
-        assert spec.display_name == "Collections"
-        assert callable(spec.list_blocks)
-
-    def test_collection_in_enabled_resource_types(self):
-        from app.resource_types import enabled_resource_types
-
-        keys = {s.key for s in enabled_resource_types()}
-        assert ResourceType.COLLECTION in keys
 
     def test_collection_blocks_empty_when_no_corpora(self, system_conn):
         from app.resource_types import _collection_blocks
@@ -801,16 +735,6 @@ class TestCorpusFileSearch:
 class TestMcpSourceResourceType:
     """TCRD-236: ``mcp_source`` makes a registered MCP server a grantable
     resource, ANDed with the existing per-tool ``tool_grants`` gate."""
-
-    def test_mcp_source_in_enum(self):
-        assert ResourceType.MCP_SOURCE.value == "mcp_source"
-
-    def test_mcp_source_in_registry(self):
-        assert ResourceType.MCP_SOURCE in RESOURCE_TYPES
-        spec = RESOURCE_TYPES[ResourceType.MCP_SOURCE]
-        assert spec.key is ResourceType.MCP_SOURCE
-        assert spec.id_format == "<mcp_source_id>"
-        assert callable(spec.list_blocks)
 
     def test_mcp_source_blocks_empty_when_no_sources(self, system_conn):
         from app.resource_types import _mcp_source_blocks

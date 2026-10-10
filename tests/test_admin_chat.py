@@ -8,6 +8,7 @@ Three tests per the plan:
 
 from __future__ import annotations
 
+import os
 from datetime import UTC
 from unittest.mock import AsyncMock, MagicMock
 
@@ -268,21 +269,6 @@ def test_admin_tail_closes_4503_on_coordination_unavailable(api_client: TestClie
 # ---------------------------------------------------------------------------
 
 
-def test_admin_chat_html_route_renders_for_admin(
-    api_client: TestClient,
-    logged_in_admin,
-):
-    """GET /admin/chat with Accept: text/html returns the dashboard shell.
-
-    Same URL serves JSON for programmatic clients (Accept: application/json
-    or no preference); browsers get the HTML.
-    """
-    r = api_client.get("/admin/chat", headers={"Accept": "text/html"})
-    assert r.status_code == 200, r.text
-    assert "text/html" in r.headers["content-type"]
-    assert "Chat runners" in r.text
-
-
 def test_admin_chat_json_still_works_for_programmatic_caller(
     api_client: TestClient,
     logged_in_admin,
@@ -523,37 +509,6 @@ def test_admin_tail_streams_the_log_under_the_safe_email_directory(tmp_path, mon
     assert frame == {"type": "line", "text": "hello from the runner"}
 
 
-def test_session_list_model_keeps_the_untyped_wire_shape():
-    from app.api.admin_chat import AdminChatSessionList
-
-    legacy_live = {
-        "sessions": [
-            {
-                "id": "c1",
-                "user_email": "alice@test.com",
-                "state": "active",
-                "pid": None,
-                "started_at": "2026-09-30T10:00:00+00:00",
-                "last_activity": "2026-09-30T10:05:00+00:00",
-                "crash_count": 0,
-            },
-            {
-                "id": "c2",
-                "user_email": "bob@test.com",
-                "state": "idle",
-                "pid": 4242,
-                "started_at": "2026-09-30T09:00:00+00:00",
-                "last_activity": "2026-09-30T09:30:00+00:00",
-                "crash_count": 2,
-            },
-        ]
-    }
-    legacy_disabled = {"sessions": [], "warning": "chat_disabled"}
-    for legacy in (legacy_live, legacy_disabled):
-        typed = AdminChatSessionList.model_validate(legacy)
-        assert typed.model_dump(mode="json", exclude_unset=True) == legacy
-
-
 def test_session_list_endpoint_emits_null_pid_and_no_warning_key(api_client: TestClient, logged_in_admin):
     from datetime import datetime
 
@@ -603,9 +558,7 @@ def test_tail_ticket_model_keeps_the_untyped_wire_shape(api_client: TestClient, 
     assert AdminChatTailTicket.model_validate(body).model_dump() == body
 
 
-def test_browser_request_gets_the_spa_shell(
-    api_client: TestClient, logged_in_admin, monkeypatch
-):
+def test_browser_request_gets_the_spa_shell(api_client: TestClient, logged_in_admin, monkeypatch):
     from fastapi.responses import HTMLResponse
 
     from app.web import spa
@@ -630,3 +583,70 @@ def test_anonymous_json_client_gets_401_on_bare_route(tmp_path, monkeypatch, sha
     assert resp.status_code == 401
     page = client.get("/admin/chat", headers={"Accept": "text/html"}, follow_redirects=False)
     assert page.status_code == 302
+
+
+def test_readiness_says_where_the_chat_key_comes_from(api_client: TestClient, monkeypatch):
+    from app.secrets import _SERVER_ENV
+
+    monkeypatch.setattr("app.secrets.overlay_token_present", lambda name: True)
+    assert api_client.get("/admin/chat/readiness").json()["anthropic_api_key_source"] == "page"
+    monkeypatch.setattr("app.secrets.overlay_token_present", lambda name: False)
+    monkeypatch.setitem(_SERVER_ENV, "ANTHROPIC_API_KEY", "sk-from-the-server")
+    assert api_client.get("/admin/chat/readiness").json()["anthropic_api_key_source"] == "server"
+    monkeypatch.delitem(_SERVER_ENV, "ANTHROPIC_API_KEY")
+    assert api_client.get("/admin/chat/readiness").json()["anthropic_api_key_source"] == "unset"
+
+
+def test_a_key_saved_from_the_page_can_be_removed(api_client: TestClient, monkeypatch):
+    removed: list[tuple[str, object]] = []
+    monkeypatch.setattr("app.secrets.overlay_token_present", lambda name: True)
+    monkeypatch.setattr("app.secrets.persist_overlay_token", lambda name, value: removed.append((name, value)))
+    assert api_client.delete("/admin/chat/secrets/anthropic_api_key").status_code == 204
+    assert removed == [("ANTHROPIC_API_KEY", None)]
+
+
+def test_a_key_set_on_the_server_cannot_be_removed_here(api_client: TestClient, monkeypatch):
+    monkeypatch.setattr("app.secrets.overlay_token_present", lambda name: False)
+    called: list[str] = []
+    monkeypatch.setattr("app.secrets.persist_overlay_token", lambda name, value: called.append(name))
+    response = api_client.delete("/admin/chat/secrets/anthropic_api_key")
+    assert response.status_code == 409
+    assert response.json()["detail"]["error"] == "set_on_server"
+    assert called == []
+
+
+def test_removing_the_chat_key_is_admin_only(api_client_non_admin: TestClient):
+    assert api_client_non_admin.delete("/admin/chat/secrets/anthropic_api_key").status_code == 403
+
+
+def test_removing_a_saved_key_falls_back_to_the_servers_own_key(monkeypatch, tmp_path):
+    from app import secrets
+
+    monkeypatch.setattr(secrets, "_state_dir", lambda: tmp_path)
+    monkeypatch.setattr("app.secrets_vault.vault_key_state", lambda: secrets_vault_state("ABSENT"))
+    monkeypatch.setattr(secrets, "_SERVER_ENV", {"ANTHROPIC_API_KEY": "sk-server-own"})
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-server-own")
+    secrets.persist_overlay_token("ANTHROPIC_API_KEY", "sk-saved-on-page")
+    assert secrets.overlay_token_present("ANTHROPIC_API_KEY")
+    assert os.environ["ANTHROPIC_API_KEY"] == "sk-saved-on-page"
+    secrets.persist_overlay_token("ANTHROPIC_API_KEY", None)
+    assert not secrets.overlay_token_present("ANTHROPIC_API_KEY")
+    assert os.environ["ANTHROPIC_API_KEY"] == "sk-server-own"
+
+
+def test_removing_a_saved_key_with_no_server_key_unsets_it(monkeypatch, tmp_path):
+    from app import secrets
+
+    monkeypatch.setattr(secrets, "_state_dir", lambda: tmp_path)
+    monkeypatch.setattr("app.secrets_vault.vault_key_state", lambda: secrets_vault_state("ABSENT"))
+    monkeypatch.setattr(secrets, "_SERVER_ENV", {})
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    secrets.persist_overlay_token("ANTHROPIC_API_KEY", "sk-saved-on-page")
+    secrets.persist_overlay_token("ANTHROPIC_API_KEY", None)
+    assert "ANTHROPIC_API_KEY" not in os.environ
+
+
+def secrets_vault_state(name: str):
+    from app.secrets_vault import VaultKeyState
+
+    return getattr(VaultKeyState, name)

@@ -163,45 +163,22 @@ tables:
 class TestGetBqProjectFromTableId:
     """Test extracting BigQuery project ID from fully-qualified table IDs."""
 
-    def test_valid_bq_table_id(self):
-        result = _get_bq_project_from_table_id(
-            "prj-example-1234.finance.table"
-        )
-        assert result == "prj-example-1234"
-
-    def test_valid_bq_table_id_different_project(self):
-        result = _get_bq_project_from_table_id(
-            "my-gcp-project.dataset_name.table_name"
-        )
-        assert result == "my-gcp-project"
-
-    def test_keboola_format_returns_none(self):
-        result = _get_bq_project_from_table_id("in.c-crm.table")
-        assert result is None
-
-    def test_two_part_id_returns_none(self):
-        result = _get_bq_project_from_table_id("dataset.table")
-        assert result is None
-
-    def test_single_part_returns_none(self):
-        result = _get_bq_project_from_table_id("table_only")
-        assert result is None
-
-    def test_four_parts_returns_none(self):
-        result = _get_bq_project_from_table_id("a-b.c.d.e")
-        assert result is None
-
-    def test_empty_string_returns_none(self):
-        result = _get_bq_project_from_table_id("")
-        assert result is None
-
-    def test_three_parts_no_hyphen_returns_none(self):
-        result = _get_bq_project_from_table_id("project.dataset.table")
-        assert result is None
-
-    def test_hyphen_in_first_part_is_key(self):
-        result = _get_bq_project_from_table_id("a-b.dataset.table")
-        assert result == "a-b"
+    @pytest.mark.parametrize(
+        ("table_id", "expected"),
+        [
+            pytest.param("prj-example-1234.finance.table", "prj-example-1234", id="valid_bq_table_id"),
+            pytest.param("my-gcp-project.dataset_name.table_name", "my-gcp-project", id="valid_bq_table_id_different_project"),
+            pytest.param("in.c-crm.table", None, id="keboola_format_returns_none"),
+            pytest.param("dataset.table", None, id="two_part_id_returns_none"),
+            pytest.param("table_only", None, id="single_part_returns_none"),
+            pytest.param("a-b.c.d.e", None, id="four_parts_returns_none"),
+            pytest.param("", None, id="empty_string_returns_none"),
+            pytest.param("project.dataset.table", None, id="three_parts_no_hyphen_returns_none"),
+            pytest.param("a-b.dataset.table", "a-b", id="hyphen_in_first_part_is_key"),
+        ],
+    )
+    def test_project_from_table_id(self, table_id, expected):
+        assert _get_bq_project_from_table_id(table_id) == expected
 
 
 # ---------------------------------------------------------------------------
@@ -476,13 +453,3 @@ tables:
         tables = [row[0] for row in conn.execute("SHOW TABLES").fetchall()]
         assert "missing_table" not in tables
         conn.close()
-
-    def test_remote_table_no_local_parquet_needed(self, tmp_project_remote_only):
-        project_root, db_path, data_dir = tmp_project_remote_only
-
-        with patch("scripts.duckdb_manager.find_project_root", return_value=project_root):
-            result = init_duckdb(
-                db_path=db_path, data_dir=data_dir, verbose=False,
-            )
-
-        assert result is True

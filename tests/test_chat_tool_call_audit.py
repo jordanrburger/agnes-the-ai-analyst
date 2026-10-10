@@ -295,7 +295,7 @@ def test_without_producer_stamps_the_duration_falls_back_to_arrival_times(manage
 
         await _with_pump(manager, live, _body)
         row = _tool_rows(audit_rows)[0]
-        assert row["duration_ms"] is not None and row["duration_ms"] >= 0
+        assert row["duration_ms"] is not None and row["duration_ms"] >= 40, row["duration_ms"]
 
     asyncio.run(_run())
 
@@ -328,8 +328,9 @@ def test_both_frame_producers_stamp_emitted_at():
 
     from app.chat import kai_engine_provider, runner
 
-    assert '"emitted_at": time.monotonic()' in inspect.getsource(kai_engine_provider)
-    assert '"emitted_at": time.monotonic()' in inspect.getsource(runner)
+    stamp = '"emitted_at": time.monotonic()'
+    assert inspect.getsource(kai_engine_provider.KaiEngineHandle._translate).count(stamp) == 2
+    assert inspect.getsource(runner._consume_turn).count(stamp) == 2
 
 
 @pytest.mark.parametrize(

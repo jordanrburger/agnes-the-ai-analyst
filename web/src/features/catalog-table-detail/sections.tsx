@@ -1,7 +1,7 @@
 import { Badge } from '@keboola/design'
 import {
   CollapsibleList,
-  FactStrip,
+  FactList,
   IndexBody,
   ListSearch,
   LongList,
@@ -13,6 +13,7 @@ import {
   type PageHeaderFact,
 } from '../../patterns'
 import { ProseBlock } from '../../patterns/ProseView'
+import { StateView } from '../../patterns/StateView'
 import { shapeFacts } from '../catalog-common/shape'
 import { exactDate, formatBytes, formatRows, relativeDay } from './format'
 import type { CatalogTableDetail, TableColumn } from './types'
@@ -71,7 +72,7 @@ export function mainSections(
       id: 'td-shape',
       frame: false,
       title: 'Shape of the data',
-      body: <FactStrip facts={shape} label="Shape of the data" />,
+      body: <FactList facts={shape} layout="grid" />,
     })
   }
 
@@ -107,6 +108,18 @@ export function mainSections(
             />
           )}
         </LongList>
+      ),
+    })
+  } else {
+    sections.push({
+      id: 'td-columns',
+      frame: false,
+      title: 'Columns',
+      body: (
+        <StateView
+          state="empty"
+          message="No column details yet. They appear once the table has been profiled after a sync."
+        />
       ),
     })
   }
@@ -159,7 +172,6 @@ export function headerFacts(table: CatalogTableDetail): PageHeaderFact[] {
         ]
       : []),
     { label: 'Query mode', value: table.query_mode },
-    { label: 'Identifier', value: <code>{table.id}</code> },
   ]
 }
 
@@ -204,5 +216,16 @@ export function asideSections(table: CatalogTableDetail): DetailSection[] {
     })
   }
 
+  const reference = [
+    ...(headerFacts(table).length < 2 ? [{ label: 'Query mode', value: table.query_mode }] : []),
+    ...(table.id !== table.name ? [{ label: 'Identifier', value: <code>{table.id}</code> }] : []),
+  ]
+  if (reference.length > 0)
+    sections.push({
+      id: 'td-reference',
+      frame: false,
+      title: 'Reference',
+      body: <FactList facts={reference} />,
+    })
   return sections
 }

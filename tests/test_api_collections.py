@@ -438,24 +438,16 @@ class TestUpdateCollection:
         assert resp.status_code == 403
         assert resp.json()["detail"] == "collection_not_owned"
 
-    def test_description_null_clears_it(self, seeded_app):
+    @pytest.mark.parametrize(
+        "description",
+        [pytest.param(None, id="null"), pytest.param("   ", id="whitespace")],
+    )
+    def test_blank_description_clears_it(self, seeded_app, description):
         c = seeded_app["client"]
         cid = self._own(seeded_app, name="Has Desc", description="something")
         resp = c.patch(
             f"/api/collections/{cid}",
-            json={"description": None},
-            headers=_auth(seeded_app["analyst_token"]),
-        )
-        assert resp.status_code == 200, resp.text
-        assert resp.json()["description"] is None
-
-    def test_empty_string_description_clears_it_too(self, seeded_app):
-        """What an HTML textarea sends when the reader empties it."""
-        c = seeded_app["client"]
-        cid = self._own(seeded_app, name="Textarea Clear", description="something")
-        resp = c.patch(
-            f"/api/collections/{cid}",
-            json={"description": "   "},
+            json={"description": description},
             headers=_auth(seeded_app["analyst_token"]),
         )
         assert resp.status_code == 200, resp.text
@@ -1973,62 +1965,33 @@ class TestSourceAnchoredUpsert:
         _seed_collection_grant(corpus_id, "analyst1")
         return corpus_id
 
-    def test_source_stable_ids_length_mismatch_rejected(self, seeded_app):
+    @pytest.mark.parametrize(
+        ("names", "data", "field"),
+        [
+            pytest.param(["a", "b"], {"source_stable_ids": "graph:only-one"}, "source_stable_ids", id="stable_ids"),
+            pytest.param(
+                ["a", "b"],
+                {"source_stable_ids": ["graph:a", "graph:b"], "source_doc_ids": ["doc-a"]},
+                "source_doc_ids",
+                id="doc_ids",
+            ),
+            pytest.param(["a"], {"source_sha256s": ["sha-a", "sha-b"]}, "source_sha256s", id="sha256s"),
+            pytest.param(
+                ["a"], {"document_dates": ["2026-01-01", "2026-01-02"]}, "document_dates", id="document_dates"
+            ),
+        ],
+    )
+    def test_parallel_list_length_mismatch_rejected(self, seeded_app, names, data, field):
         c = seeded_app["client"]
         corpus_id = self._create_and_grant(seeded_app)
         resp = c.post(
             f"/api/collections/{corpus_id}/files",
-            files=[
-                ("files", ("a.md", io.BytesIO(b"a"), "text/markdown")),
-                ("files", ("b.md", io.BytesIO(b"b"), "text/markdown")),
-            ],
-            data={"source_stable_ids": "graph:only-one"},
+            files=[("files", (f"{n}.md", io.BytesIO(n.encode()), "text/markdown")) for n in names],
+            data=data,
             headers=_auth(seeded_app["analyst_token"]),
         )
         assert resp.status_code == 400, resp.text
-        assert "source_stable_ids_length_mismatch" in resp.text
-
-    def test_source_doc_ids_length_mismatch_rejected(self, seeded_app):
-        c = seeded_app["client"]
-        corpus_id = self._create_and_grant(seeded_app)
-        resp = c.post(
-            f"/api/collections/{corpus_id}/files",
-            files=[
-                ("files", ("a.md", io.BytesIO(b"a"), "text/markdown")),
-                ("files", ("b.md", io.BytesIO(b"b"), "text/markdown")),
-            ],
-            data={
-                "source_stable_ids": ["graph:a", "graph:b"],
-                "source_doc_ids": ["doc-a"],
-            },
-            headers=_auth(seeded_app["analyst_token"]),
-        )
-        assert resp.status_code == 400, resp.text
-        assert "source_doc_ids_length_mismatch" in resp.text
-
-    def test_source_sha256s_length_mismatch_rejected(self, seeded_app):
-        c = seeded_app["client"]
-        corpus_id = self._create_and_grant(seeded_app)
-        resp = c.post(
-            f"/api/collections/{corpus_id}/files",
-            files=[("files", ("a.md", io.BytesIO(b"a"), "text/markdown"))],
-            data={"source_sha256s": ["sha-a", "sha-b"]},
-            headers=_auth(seeded_app["analyst_token"]),
-        )
-        assert resp.status_code == 400, resp.text
-        assert "source_sha256s_length_mismatch" in resp.text
-
-    def test_document_dates_length_mismatch_rejected(self, seeded_app):
-        c = seeded_app["client"]
-        corpus_id = self._create_and_grant(seeded_app)
-        resp = c.post(
-            f"/api/collections/{corpus_id}/files",
-            files=[("files", ("a.md", io.BytesIO(b"a"), "text/markdown"))],
-            data={"document_dates": ["2026-01-01", "2026-01-02"]},
-            headers=_auth(seeded_app["analyst_token"]),
-        )
-        assert resp.status_code == 400, resp.text
-        assert "document_dates_length_mismatch" in resp.text
+        assert f"{field}_length_mismatch" in resp.text
 
     def test_source_stable_ids_on_duckdb_backend_yields_typed_501(self, seeded_app):
         """The mapping table is PG-only — supplying `source_stable_ids` on a

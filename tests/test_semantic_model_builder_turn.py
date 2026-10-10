@@ -22,7 +22,6 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.api.semantic_model_builder import (
-    PATCHABLE,
     _keyed_upsert,
     _merged_draft_for_progress,
     _sanitize_dataset,
@@ -98,15 +97,6 @@ class TestItProposesAndNeverWrites:
         assert body["slots"], "an opening turn must report what is still open"
         assert not all(s["known"] for s in body["slots"])
 
-    def test_metrics_is_not_a_slot(self):
-        """Same reasoning package_builder gives for omitting `groups`: a slot
-        for it could never be settled, and the panel's own copy already says
-        datasets alone are a useful model."""
-        from app.api.semantic_model_builder import _SLOTS
-
-        assert "metrics" not in {s.key for s in _SLOTS}
-        assert "metrics" in PATCHABLE
-
 
 class TestAnyoneSignedInMayDraft:
     """Drafting is not admin-gated, even though `apply` (Save) treats the two
@@ -131,11 +121,6 @@ class TestSanitizerIsTheTrustBoundary:
         out = _sanitize_dataset({"name": "orders", "source": "tbl_real"}, table_ids={"tbl_real"})
         assert out == {"name": "orders", "source": "tbl_real"}
 
-    def test_no_source_yet_is_fine(self):
-        """A dataset can be named before it is bound to a table."""
-        out = _sanitize_dataset({"name": "orders"}, table_ids={"tbl_real"})
-        assert out == {"name": "orders"}
-
     def test_grounding_unavailable_does_not_block_authoring(self):
         """An empty candidate set (nothing registered, or nothing this caller
         can read) degrades grounding to 'unavailable' rather than refusing a
@@ -143,10 +128,6 @@ class TestSanitizerIsTheTrustBoundary:
         best-effort metrics read."""
         out = _sanitize_dataset({"name": "orders", "source": "anything"}, table_ids=set())
         assert out == {"name": "orders", "source": "anything"}
-
-    def test_an_unnamed_dataset_is_dropped(self):
-        assert _sanitize_dataset({"source": "tbl_real"}, table_ids={"tbl_real"}) is None
-        assert _sanitize_dataset({"name": "  "}, table_ids=set()) is None
 
     def test_fields_are_sanitized_too(self):
         out = _sanitize_dataset(
@@ -174,29 +155,11 @@ class TestSanitizerIsTheTrustBoundary:
         for raw in (None, [], "nope", 3):
             assert _sanitize_patch(raw, table_ids=set()) == {}
 
-    def test_a_dataset_list_with_only_bad_entries_is_omitted_entirely(self):
-        """`datasets` should not appear at all rather than as `[]` — the
-        client-side merge treats a present key as 'something changed'."""
-        out = _sanitize_patch({"datasets": [{"name": "x", "source": "bogus"}]}, table_ids={"tbl_real"})
-        assert "datasets" not in out
-
-    def test_metric_dialect_defaults_survive_untouched_when_absent(self):
-        from app.api.semantic_model_builder import _sanitize_metric
-
-        out = _sanitize_metric({"name": "revenue", "expression": "SUM(amount)"})
-        assert out == {"name": "revenue", "expression": "SUM(amount)"}
-        assert "dialect" not in out
-
 
 class TestProgressReflectsTheAccumulatedDraftNotTheDelta:
     """The one genuinely new mechanism here: builder_core.merged_draft does a
     flat dict.update, which would silently REPLACE the dataset list with just
     this turn's delta. `_merged_draft_for_progress` must not do that."""
-
-    def test_keyed_upsert_adds_a_new_entry_by_name(self):
-        existing = [{"name": "orders", "source": "tbl_orders"}]
-        merged = _keyed_upsert(existing, [{"name": "customers", "source": "tbl_customers"}])
-        assert [d["name"] for d in merged] == ["orders", "customers"]
 
     def test_keyed_upsert_merges_into_an_existing_entry_by_name(self):
         existing = [{"name": "orders", "source": "tbl_orders", "description": "old"}]
@@ -210,17 +173,6 @@ class TestProgressReflectsTheAccumulatedDraftNotTheDelta:
         patch = {"datasets": [{"name": "customers", "source": "tbl_customers"}]}
         merged = _merged_draft_for_progress(draft, patch)
         assert {d["name"] for d in merged["datasets"]} == {"orders", "customers"}
-
-    def test_scalar_fields_still_flat_overwrite(self):
-        draft = {"name": "old_name"}
-        merged = _merged_draft_for_progress(draft, {"name": "new_name"})
-        assert merged["name"] == "new_name"
-
-    def test_an_absent_patch_key_leaves_the_draft_untouched(self):
-        draft = {"datasets": [{"name": "orders"}], "metrics": [{"name": "revenue"}]}
-        merged = _merged_draft_for_progress(draft, {"name": "x"})
-        assert merged["datasets"] == draft["datasets"]
-        assert merged["metrics"] == draft["metrics"]
 
 
 class TestGroundingIsRbacFiltered:

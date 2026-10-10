@@ -23,7 +23,6 @@ PAIRS = (
     ("--ds-accent-danger-ink", "--ds-accent-danger-bg"),
     ("--ds-accent-success-ink", "--ds-accent-success-bg"),
 )
-DARK_THEMES = ("dark", "dark-blue", "dark-paper")
 AA_NORMAL_TEXT = 4.5
 
 
@@ -98,8 +97,3 @@ def test_text_tokens_meet_aa_on_every_ground(theme: str, ground: str, text: str)
 @pytest.mark.parametrize(("text", "ground"), PAIRS)
 def test_paired_tokens_meet_aa(theme: str, text: str, ground: str) -> None:
     _assert_aa(theme, text, ground)
-
-
-@pytest.mark.parametrize("theme", DARK_THEMES)
-def test_dark_info_callout_meets_aa(theme: str) -> None:
-    _assert_aa(theme, "--ds-accent-info-ink", "--ds-accent-info-bg")

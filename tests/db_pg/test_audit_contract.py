@@ -170,11 +170,12 @@ def test_query_time_range(audit_repo):
     repo, _, _ = audit_repo
     repo.log(action="a.1")
     repo.log(action="a.2")
-    # Need actual time-window narrowing; both impls let us set timestamp via
-    # implementation-specific paths — just use a wide window to cover all rows.
-    rows, _ = repo.query(since=datetime(2000, 1, 1, tzinfo=timezone.utc))
+    now = datetime.now(timezone.utc)
+    rows, _ = repo.query(since=now - timedelta(days=1))
     actions = {r["action"] for r in rows}
     assert {"a.1", "a.2"}.issubset(actions)
+    later, _ = repo.query(since=now + timedelta(days=1))
+    assert later == []
 
 
 def test_query_action_prefix(audit_repo):

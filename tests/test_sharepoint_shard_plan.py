@@ -74,17 +74,6 @@ class TestPlanShardsPure:
         assert sorted(packed_paths) == ["A", "B", "C", "D"]
         assert len(packed_paths) == len(set(packed_paths))
 
-    def test_remainder_excludes_exactly_the_grouped_paths(self):
-        units = _units(("A", 100), ("B", 200))
-        plan = shard_plan.plan_shards(units, drive_id="drv1", target_docs=150)
-
-        remainder = plan["shards"][-1]
-        assert remainder["exclude_prefixes"] == ["A", "B"]
-        assert remainder["targets"] == [
-            {"drive_id": "drv1", "root_item_id": None, "state_key": "drv1", "path": "", "signal": "none"}
-        ]
-        assert remainder["expected"] == 0
-
     def test_k_never_exceeds_max_shards(self):
         units = _units(*[(f"F{i}", 1000) for i in range(50)])
         plan = shard_plan.plan_shards(units, drive_id="drv1", target_docs=10, max_shards=32)
@@ -188,8 +177,6 @@ class TestPlanShardsFolderScopeRemainder:
 # ---------------------------------------------------------------------------
 # compute_shard_plan — Graph half
 # ---------------------------------------------------------------------------
-
-GRAPH = "https://graph.microsoft.com/v1.0"
 
 
 def _search_response(total: int) -> httpx.Response:

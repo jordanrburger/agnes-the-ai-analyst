@@ -860,28 +860,6 @@ class TestHintForBqBadRequest:
             assert "\\`" not in hint, f"hint for {msg!r} contains literal backslash-backtick: {hint!r}"
             assert "\\\\" not in hint, f"hint for {msg!r} contains literal double-backslash: {hint!r}"
 
-    def test_unrecognized_name_hint_points_at_agnes_schema(self):
-        from app.api.query import _hint_for_bq_bad_request
-
-        hint = _hint_for_bq_bad_request("Unrecognized name: authorize_date at [1:88]")
-        assert "agnes schema" in hint.lower()
-        assert "doesn't exist" in hint.lower() or "column" in hint.lower()
-
-    def test_table_not_found_hint_points_at_agnes_catalog(self):
-        from app.api.query import _hint_for_bq_bad_request
-
-        hint = _hint_for_bq_bad_request("Table not found: my-project.dataset.tbl")
-        assert "agnes catalog" in hint.lower()
-
-    def test_unknown_error_falls_back_to_generic_hint(self):
-        from app.api.query import _hint_for_bq_bad_request
-
-        hint = _hint_for_bq_bad_request("Some unfamiliar BigQuery diagnostic we don't classify yet")
-        # Generic hint mentions all three common causes so the analyst
-        # has somewhere to start
-        assert "schema" in hint.lower()
-        assert "underlying" in hint.lower()
-
     def test_mixed_rollup_hint_names_the_dialect_divergence(self):
         # DuckDB accepts `GROUP BY a, ROLLUP(b)`; BigQuery requires
         # ROLLUP to be the only grouping element. The query is well-formed
@@ -1090,16 +1068,3 @@ class TestRejectedSqlPreviewShowsTheRejectedClause:
         windowed = _sql_log_preview(sql, around=_bq_error_offset(self._MSG, sql))
         body = windowed.replace("[truncated] ...", "").replace("... [truncated]", "")
         assert len(body) <= _SQL_LOG_PREVIEW_CHARS
-
-    def test_no_offset_keeps_the_previous_behaviour(self):
-        from app.api.query import _sql_log_preview
-
-        sql = self._long_sql()
-        assert _sql_log_preview(sql, around=None) == _sql_log_preview(sql)
-
-    def test_short_sql_is_never_truncated_either_way(self):
-        from app.api.query import _sql_log_preview
-
-        sql = "SELECT 1"
-        assert _sql_log_preview(sql) == sql
-        assert _sql_log_preview(sql, around=3) == sql

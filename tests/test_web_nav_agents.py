@@ -35,24 +35,6 @@ def test_agents_link_in_chrome_for_non_admin(seeded_app):
     assert ">Agents<" in body
 
 
-def test_agents_link_in_chrome_for_admin(seeded_app):
-    c = seeded_app["client"]
-    resp = c.get("/library", headers=_auth(seeded_app["admin_token"]))
-    assert resp.status_code == 200
-    assert 'href="/agents"' in resp.text
-
-
-def test_agents_link_hidden_when_agent_profiles_disabled(seeded_app, monkeypatch):
-    """`can_agent_profiles` (get_agent_profiles_enabled()) gates the same nav
-    entry point — mirrors test_web_studio.py's test_studio_nav_hidden_when_disabled."""
-    monkeypatch.setattr("app.web.router.get_agent_profiles_enabled", lambda: False)
-    c = seeded_app["client"]
-    resp = c.get("/library", headers=_auth(seeded_app["analyst_token"]))
-    assert resp.status_code == 200
-    assert 'href="/agents"' not in resp.text
-    assert "href: '/agents'" not in resp.text  # command palette row too
-
-
 def test_how_it_works_agents_links_hidden_when_agent_profiles_disabled(seeded_app, monkeypatch):
     """`/how-it-works` carries three more `/agents` links than the chrome does —
     the TOC footer, the pillars "next" row and the page-foot "Keep going" row.

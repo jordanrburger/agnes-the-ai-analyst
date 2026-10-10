@@ -1,5 +1,6 @@
 """Tests for SyncOrchestrator."""
 
+import logging
 import os
 from pathlib import Path
 
@@ -1070,7 +1071,7 @@ class TestFilesystemFallbackMasterViews:
         bq_tables = result.get("bigquery", [])
         assert "deleted_table" not in bq_tables, f"orphan parquet must NOT resurrect as a master view; got {bq_tables}"
 
-    def test_filesystem_fallback_no_data_dir_is_safe(self, setup_env):
+    def test_filesystem_fallback_no_data_dir_is_safe(self, setup_env, caplog):
         """Sources without a `<extract_dir>/data/` directory (e.g. the
         BigQuery extractor in remote-only mode pre-#160) must not crash
         the fallback scan."""
@@ -1089,8 +1090,12 @@ class TestFilesystemFallbackMasterViews:
         conn.close()
 
         orch = SyncOrchestrator(analytics_db_path=setup_env["analytics_db"])
-        # Must not crash.
-        orch.rebuild()
+        with caplog.at_level(logging.ERROR, logger="src.orchestrator"):
+            result = orch.rebuild()
+
+        assert result.get("bigquery", []) == []
+        assert "bigquery" not in orch.last_rebuild_errors
+        assert not [r for r in caplog.records if r.levelno >= logging.ERROR and "bigquery" in r.getMessage()]
 
 
 class TestMigrateToBackend:

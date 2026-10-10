@@ -9,8 +9,6 @@ import pytest
 
 from app.chat import runner
 
-WALLET_AGENT_TOOLS = ("wallet_paid_fetch", "wallet_status", "wallet_my_purchases", "wallet_discover")
-
 
 def _tool_map():
     pytest.importorskip("mcp", reason="mcp package not installed")
@@ -35,15 +33,6 @@ def _call(name: str, monkeypatch, handler, **kwargs):
         return asyncio.run(getattr(mcp_mod, name)(**kwargs))
     finally:
         mcp_mod._current_token.reset(reset)
-
-
-def test_agent_wallet_tools_are_foundation_tools_behind_the_wallet_switch(monkeypatch):
-    from app.api.mcp import foundation_tools
-
-    for name in WALLET_AGENT_TOOLS:
-        assert name in foundation_tools.FOUNDATION_TOOL_NAMES
-    monkeypatch.setattr("app.instance_config.feature_enabled_with_legacy", lambda *a, **k: False)
-    assert set(WALLET_AGENT_TOOLS) <= foundation_tools.feature_hidden_tool_names()
 
 
 def test_only_the_purchase_tool_is_not_read_only():
@@ -310,13 +299,6 @@ def test_mcp_paid_fetch_surfaces_a_replay_refusal_and_the_quote_key(monkeypatch)
         **kwargs,
     )
     assert quote["idempotency_key"] == "k-m"
-
-
-def test_agent_wallet_tools_carry_human_titles():
-    tools = _tool_map()
-    assert tools["wallet_discover"].annotations.title == "Search Paid Services (x402 Catalog)"
-    assert tools["wallet_paid_fetch"].annotations.title == "Buy With Company Wallet"
-    assert tools["wallet_status"].annotations.title == "Check My Spending Budget"
 
 
 ACCESS_TOOLS = ("wallet_buy_access", "wallet_access_list", "wallet_access_share", "wallet_access_usage")

@@ -4,12 +4,13 @@ Write paths to metric definitions live under `admin` because they mutate the
 server-side metric registry. Read paths (list/show) live in `agnes catalog --metrics`.
 """
 
+import json as json_lib
 from pathlib import Path
 from typing import Optional
 
 import typer
 
-from cli.client import api_post, error_detail
+from cli.client import api_delete, api_get, api_post, api_put, error_detail
 from cli.config import get_token, resolve_server_url
 from src.metric_yaml import SINGLE_FILE_PRUNE_REFUSAL, discover_metric_files
 from src.repositories import (
@@ -293,3 +294,95 @@ def validate_metrics():
     finally:
         if conn is not None:
             conn.close()
+
+
+def _fail(resp) -> None:
+    typer.echo(f"Error ({resp.status_code}): {error_detail(resp)}", err=True)
+    raise typer.Exit(1)
+
+
+@admin_metrics_app.command("owner")
+def metric_owner(
+    metric_id: str = typer.Argument(..., help="Metric id, e.g. revenue/mrr"),
+    owner: str | None = typer.Argument(None, help="Owner email or user id"),
+    remove: bool = typer.Option(False, "--remove", help="Remove the owner instead of assigning one"),
+):
+    """Assign (or with --remove, clear) the owner of a metric. The owner can approve it."""
+    if remove == (owner is not None):
+        typer.echo("Error: give an owner email, or --remove without one.", err=True)
+        raise typer.Exit(2)
+    if remove:
+        resp = api_delete(f"/api/admin/metric-owners/{metric_id}")
+        if resp.status_code != 204:
+            _fail(resp)
+        typer.echo(f"Removed the owner of {metric_id}.")
+        return
+    resp = api_put(f"/api/admin/metric-owners/{metric_id}", json={"owner": owner})
+    if resp.status_code != 200:
+        _fail(resp)
+    data = resp.json()
+    typer.echo(f"{metric_id} is now owned by {data['owner'].get('email') or data['owner']['user_id']}.")
+
+
+@admin_metrics_app.command("approval-preview")
+def metric_approval_preview(
+    metric_id: str = typer.Argument(..., help="Metric id, e.g. revenue/mrr"),
+    as_json: bool = typer.Option(False, "--json", help="Print the full preview as JSON"),
+):
+    """Show the contract prefilled from the metric and the hash to approve against."""
+    resp = api_get(f"/api/metric-approvals/{metric_id}/preview")
+    if resp.status_code != 200:
+        _fail(resp)
+    data = resp.json()
+    if as_json:
+        typer.echo(json_lib.dumps(data, indent=2, default=str))
+        return
+    typer.echo(f"Metric:                 {data['metric_id']}")
+    owner = data.get("owner")
+    typer.echo(f"Owner:                  {(owner or {}).get('email') or 'none (assign one first)'}")
+    typer.echo(f"Definition hash:        {data['definition_hash']}")
+    typer.echo(f"Metric-only hash:       {data['metric_definition_hash']}")
+    typer.echo(f"Eligible as prefilled:  {'yes' if data['eligible'] else 'no'}")
+    for finding in data["findings"]:
+        typer.echo(f"  - {finding['path']}: {finding['message']} ({finding['code']})")
+    typer.echo("Contract:")
+    typer.echo(json_lib.dumps(data["contract"], indent=2))
+    typer.echo("Canonical SQL:")
+    typer.echo(f"  {data.get('canonical_sql')}")
+    for warning in data["warnings"]:
+        typer.echo(f"Warning: {warning}")
+
+
+@admin_metrics_app.command("approve")
+def metric_approve(
+    metric_id: str = typer.Argument(..., help="Metric id, e.g. revenue/mrr"),
+    contract: Path = typer.Option(..., "--contract", help="JSON file holding the approval contract"),
+    max_age: int = typer.Option(..., "--max-age", help="Maximum age of a number, in seconds (at least 60)"),
+    expected_hash: str = typer.Option(..., "--expected-hash", help="definition_hash from `approval-preview`"),
+):
+    """Approve a metric under a contract (metric owner or admin)."""
+    try:
+        contract_body = json_lib.loads(contract.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        typer.echo(f"Error: cannot read the contract file: {e}", err=True)
+        raise typer.Exit(2)
+    resp = api_put(
+        f"/api/metric-approvals/{metric_id}",
+        json={"contract": contract_body, "max_age_s": max_age, "expected_definition_hash": expected_hash},
+    )
+    if resp.status_code != 200:
+        _fail(resp)
+    data = resp.json()
+    typer.echo(f"{metric_id} is {data['state']} (approval {data['approval_id']}).")
+
+
+@admin_metrics_app.command("revoke")
+def metric_revoke(
+    metric_id: str = typer.Argument(..., help="Metric id, e.g. revenue/mrr"),
+    reason: str = typer.Option(..., "--reason", help="Why the approval is withdrawn"),
+):
+    """Revoke the approval of a metric (metric owner or admin)."""
+    resp = api_post(f"/api/metric-approvals/{metric_id}/revoke", json={"reason": reason})
+    if resp.status_code != 200:
+        _fail(resp)
+    typer.echo(f"Revoked the approval of {metric_id}.")

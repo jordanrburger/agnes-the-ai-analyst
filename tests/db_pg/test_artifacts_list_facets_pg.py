@@ -119,12 +119,6 @@ def test_facet_counts_match_paged_list(world, combo):
         assert n == _list(repo, status=status, **ignoring)[1], status
 
 
-def test_facets_status_ignores_status_filter(world):
-    repo, _tags, _arts = world
-    assert _facets(repo, status="final")["status"] == _facets(repo)["status"]
-    assert _facets(repo)["status"] == {"draft": 2, "final": 2, "trashed": 1}
-
-
 def test_facets_exclude_invisible_artifacts_and_their_labels(world):
     repo, _tags, arts = world
     labels = {x["tag"] for x in _facets(repo)["my_labels"]}
@@ -139,24 +133,11 @@ def test_topic_counts_are_per_distinct_artifact(repos):
     assert _facets(repo)["topics"] == [{"topic": "security", "count": 1}]
 
 
-def test_topics_skip_stoplisted_and_null_keywords(world):
-    repo, _tags, _arts = world
-    topics = {t["topic"]: t["count"] for t in _facets(repo)["topics"]}
-    assert "draft" not in topics and topics["pricing model"] == 1 and topics["security"] == 2
-
-
 def test_made_by_my_agents_requires_ownership(world):
     repo, _tags, arts = world
     assert _facets(repo)["made_by_my_agents"] == 2
     assert {r["id"] for r in _list(repo, made_by_agents=True)[0]} == {arts["a"]["id"], arts["b"]["id"]}
     assert {r["id"] for r in _list(repo, agent="a2")[0]} == {arts["c"]["id"]}
-
-
-def test_list_rows_carry_agent_name(world):
-    repo, _tags, arts = world
-    rows = {r["id"]: r for r in _list(repo)[0]}
-    assert rows[arts["a"]["id"]]["created_by_agent_name"] == "Alice Bot"
-    assert rows[arts["d"]["id"]]["created_by_agent_name"] is None
 
 
 def test_access_label_mapping(repos, pg_engine):

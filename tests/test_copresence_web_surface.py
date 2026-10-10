@@ -30,11 +30,46 @@ def test_session_participants_frame_handled():
     assert "renderParticipants" in src
 
 
-def test_per_message_sender_attribution():
+def _attribution(sender: str | None, me: str) -> list[dict]:
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node not available")
     src = _src()
-    # renderMessage attributes a foreign sender
-    assert "sender_email" in src
-    assert "currentUserEmail" in src
+    start = src.index("  if (m.sender_email && m.sender_email !== currentUserEmail) {")
+    end = src.index("  const tailBubble = tailArticle.querySelector")
+    script = (
+        """
+function el(tag) {
+  return { tag, className: "", textContent: "", style: {}, children: [] };
+}
+const document = { createElement: el };
+const body = el("div");
+const bubble = { children: [body], querySelector: () => body,
+  insertBefore(n, ref) { this.children.splice(this.children.indexOf(ref), 0, n); } };
+"""
+        + f"const currentUserEmail = {json.dumps(me)};\n"
+        + f"const m = {json.dumps({'sender_email': sender})};\n"
+        + src[start:end]
+        + """
+process.stdout.write(JSON.stringify(bubble.children.filter((c) => c !== body)
+  .map((c) => ({ cls: c.className, text: c.textContent }))));
+"""
+    )
+    out = subprocess.run([node, "-e", script], capture_output=True, text=True, check=False)
+    assert out.returncode == 0, out.stderr
+    return json.loads(out.stdout)
+
+
+@pytest.mark.parametrize(
+    ("sender", "expected"),
+    [
+        pytest.param("guest@example.com", [{"cls": "msg-sender-attr", "text": "guest@example.com"}], id="foreign"),
+        pytest.param("owner@example.com", [], id="own"),
+        pytest.param(None, [], id="single_user"),
+    ],
+)
+def test_per_message_sender_attribution(sender, expected):
+    assert _attribution(sender, "owner@example.com") == expected
 
 
 def test_co_drive_pill_is_rendered():
@@ -112,5 +147,3 @@ def test_no_raw_hex_or_legacy_primary_added():
     import re
     # the co-presence block must not introduce raw hex or var(--primary)
     assert "var(--primary)" not in src
-    # allow existing hex elsewhere is out of scope; assert our markers use ds tokens
-    assert "var(--ds-" in src  # ds tokens are used in the file

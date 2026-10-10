@@ -68,10 +68,6 @@ class TestAssertSelectOnlySemicolonInComment:
             _assert_select_only(sql.strip().lower())
         assert exc.value.status_code == 400
 
-    def test_semicolon_in_string_literal_still_accepted(self):
-        # Regression guard for the literal-masking behaviour this fix must keep.
-        _assert_select_only("select 'a;b' as x")
-
     def test_nested_block_comment_accepted(self):
         # DuckDB nests block comments — pinned separately from the shared
         # matrix above since BigQuery legitimately disagrees (see

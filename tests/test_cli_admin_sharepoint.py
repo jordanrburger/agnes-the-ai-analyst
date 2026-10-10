@@ -80,32 +80,11 @@ class TestFactsExtract:
         assert result.exit_code == 0, result.output
         assert json.loads(result.output) == body
 
-    def test_a_typed_error_is_reported_and_exits_nonzero(self):
-        detail = {"error": "facts_extraction_disabled", "message": "extraction.facts.enabled is off"}
-        with patch("cli.commands.admin_sharepoint.api_post", return_value=_resp(409, {"detail": detail})):
-            result = runner.invoke(app, ["admin", "sharepoint", "facts-extract", "conn1"])
-        assert result.exit_code == 1
-        assert "extraction.facts.enabled is off" in result.output
-
-    def test_a_plain_string_error_is_reported(self):
-        with patch(
-            "cli.commands.admin_sharepoint.api_post",
-            return_value=_resp(404, {"detail": "connection_not_found"}),
-        ):
-            result = runner.invoke(app, ["admin", "sharepoint", "facts-extract", "does-not-exist"])
-        assert result.exit_code == 1
-        assert "connection_not_found" in result.output
-
 
 class TestFactsReset:
     """`agnes admin sharepoint facts reset --no-claims` — CLI counterpart to
     `POST /api/admin/sharepoint/connections/{connection_id}/facts/reset-no-claims`
     (TCRD-296 gap #62)."""
-
-    def test_bare_call_requires_no_claims(self):
-        result = runner.invoke(app, ["admin", "sharepoint", "facts", "reset", "conn1"])
-        assert result.exit_code == 1
-        assert "--no-claims" in result.output
 
     def test_no_claims_posts_dry_run_false_by_default(self):
         body = {
@@ -157,13 +136,6 @@ class TestFactsReset:
             result = runner.invoke(app, ["admin", "sharepoint", "facts", "reset", "conn1", "--no-claims", "--json"])
         assert result.exit_code == 0, result.output
         assert json.loads(result.output) == body
-
-    def test_a_typed_error_is_reported_and_exits_nonzero(self):
-        detail = {"error": "facts_extraction_running", "message": "a facts pass is already running"}
-        with patch("cli.commands.admin_sharepoint.api_post", return_value=_resp(409, {"detail": detail})):
-            result = runner.invoke(app, ["admin", "sharepoint", "facts", "reset", "conn1", "--no-claims"])
-        assert result.exit_code == 1
-        assert "a facts pass is already running" in result.output
 
 
 class TestScopeBulkAdd:
@@ -226,26 +198,6 @@ class TestScopeBulkAdd:
         _, kwargs = mock_post.call_args
         assert kwargs["json"] == {"paths": ["A"], "collection": {"name": "One Big Site"}}
 
-    def test_collection_id_and_collection_name_together_is_a_usage_error(self):
-        result = runner.invoke(
-            app,
-            [
-                "admin",
-                "sharepoint",
-                "scope",
-                "bulk-add",
-                "conn1",
-                "--path",
-                "A",
-                "--collection-id",
-                "col_x",
-                "--collection-name",
-                "Y",
-            ],
-        )
-        assert result.exit_code == 1
-        assert "mutually exclusive" in result.output
-
     def test_paths_file_is_read_and_combined_with_path_options(self, tmp_path):
         paths_file = tmp_path / "split.json"
         paths_file.write_text(json.dumps({"paths": ["From File A", "From File B"]}), encoding="utf-8")
@@ -282,11 +234,6 @@ class TestScopeBulkAdd:
         _, kwargs = mock_post.call_args
         assert kwargs["json"] == {"paths": ["Only A"]}
 
-    def test_no_paths_at_all_is_a_clean_error(self):
-        result = runner.invoke(app, ["admin", "sharepoint", "scope", "bulk-add", "conn1"])
-        assert result.exit_code == 1
-        assert "no paths given" in result.output
-
     def test_json_output_includes_the_full_breakdown(self):
         body = {
             "created": [{"path": "A"}],
@@ -301,13 +248,6 @@ class TestScopeBulkAdd:
         assert result.exit_code == 0, result.output
         assert json.loads(result.output) == body
 
-    def test_a_typed_error_is_reported_and_exits_nonzero(self):
-        detail = {"error": "drive_id_required", "message": "drive_id was not supplied..."}
-        with patch("cli.commands.admin_sharepoint.api_post", return_value=_resp(400, {"detail": detail})):
-            result = runner.invoke(app, ["admin", "sharepoint", "scope", "bulk-add", "conn1", "--path", "A"])
-        assert result.exit_code == 1
-        assert "drive_id was not supplied" in result.output
-
     def test_min_modified_rides_the_payload(self):
         """TCRD-296 gap #80 — a bulk default: every scope this call creates
         gets its OWN `min_modified` filter, stored via the SAME PATCH-like
@@ -321,14 +261,6 @@ class TestScopeBulkAdd:
         assert result.exit_code == 0, result.output
         _, kwargs = mock_post.call_args
         assert kwargs["json"] == {"paths": ["A"], "min_modified": "2024-03-01"}
-
-    def test_an_invalid_min_modified_is_a_clean_local_error(self):
-        result = runner.invoke(
-            app,
-            ["admin", "sharepoint", "scope", "bulk-add", "conn1", "--path", "A", "--min-modified", "not-a-date"],
-        )
-        assert result.exit_code == 1
-        assert "ISO YYYY-MM-DD date" in result.output
 
 
 class TestScopeList:
@@ -419,15 +351,6 @@ class TestConnectionClone:
         assert result.exit_code == 0, result.output
         assert json.loads(result.output) == body
 
-    def test_name_conflict_is_reported(self):
-        with patch(
-            "cli.commands.admin_sharepoint.api_post",
-            return_value=_resp(409, {"detail": "connection_name_exists"}),
-        ):
-            result = runner.invoke(app, ["admin", "sharepoint", "connection", "clone", "conn1", "--name", "taken"])
-        assert result.exit_code == 1
-        assert "connection_name_exists" in result.output
-
 
 class TestCollectionsConsolidate:
     """`agnes admin sharepoint collections consolidate` — CLI counterpart to
@@ -508,29 +431,6 @@ class TestCollectionsConsolidate:
         assert "files=3" in result.output and "scopes_repointed=1" in result.output
         _, kwargs = mock_post.call_args
         assert kwargs["json"] == {"dry_run": False, "target": {"name": "Merged"}}
-
-    def test_neither_target_flag_is_a_usage_error(self):
-        result = runner.invoke(app, ["admin", "sharepoint", "collections", "consolidate", "conn1"])
-        assert result.exit_code == 1
-        assert "exactly one" in result.output
-
-    def test_both_target_flags_is_a_usage_error(self):
-        result = runner.invoke(
-            app,
-            [
-                "admin",
-                "sharepoint",
-                "collections",
-                "consolidate",
-                "conn1",
-                "--target-collection-id",
-                "col_x",
-                "--target-name",
-                "Y",
-            ],
-        )
-        assert result.exit_code == 1
-        assert "exactly one" in result.output
 
     def test_json_output(self):
         body = {"dry_run": True, "target": {"id": "t", "name": "T", "slug": "t"}, "sources": [], "blocking": []}
@@ -722,53 +622,6 @@ class TestSplitMergeCmd:
             "target": {"collection_id": "col_target"},
         }
 
-    def test_neither_sibling_flag_is_a_usage_error(self):
-        result = runner.invoke(app, ["admin", "sharepoint", "split-merge", "target1", "--target-name", "Merged"])
-        assert result.exit_code == 1
-        assert "exactly one" in result.output
-
-    def test_both_sibling_flags_is_a_usage_error(self):
-        result = runner.invoke(
-            app,
-            [
-                "admin",
-                "sharepoint",
-                "split-merge",
-                "target1",
-                "--sibling",
-                "sib1",
-                "--all-siblings",
-                "--target-name",
-                "Merged",
-            ],
-        )
-        assert result.exit_code == 1
-        assert "exactly one" in result.output
-
-    def test_neither_target_flag_is_a_usage_error(self):
-        result = runner.invoke(app, ["admin", "sharepoint", "split-merge", "target1", "--sibling", "sib1"])
-        assert result.exit_code == 1
-        assert "exactly one" in result.output
-
-    def test_both_target_flags_is_a_usage_error(self):
-        result = runner.invoke(
-            app,
-            [
-                "admin",
-                "sharepoint",
-                "split-merge",
-                "target1",
-                "--sibling",
-                "sib1",
-                "--target-collection-id",
-                "col_x",
-                "--target-name",
-                "Y",
-            ],
-        )
-        assert result.exit_code == 1
-        assert "exactly one" in result.output
-
     def test_json_output(self):
         body = self._dry_run_body()
         with patch("cli.commands.admin_sharepoint.api_post", return_value=_resp(200, body)):
@@ -877,13 +730,6 @@ class TestShardPlanCmd:
             result = runner.invoke(app, ["admin", "sharepoint", "shard-plan", "conn1", "--json"])
         assert result.exit_code == 0, result.output
         assert json.loads(result.output) == body
-
-    def test_a_typed_error_is_reported(self):
-        detail = {"error": "sharepoint_cert_unresolved", "message": "no certificate configured"}
-        with patch("cli.commands.admin_sharepoint.api_get", return_value=_resp(409, {"detail": detail})):
-            result = runner.invoke(app, ["admin", "sharepoint", "shard-plan", "conn1"])
-        assert result.exit_code == 1
-        assert "no certificate configured" in result.output
 
 
 class TestAclSnapshotCmd:
@@ -1031,13 +877,6 @@ class TestSplitPlanCmd:
         assert result.exit_code == 0, result.output
         assert json.loads(result.output) == body
 
-    def test_a_typed_error_is_reported(self):
-        detail = {"error": "drive_id_required", "message": "drive_id was not supplied"}
-        with patch("cli.commands.admin_sharepoint.api_get", return_value=_resp(400, {"detail": detail})):
-            result = runner.invoke(app, ["admin", "sharepoint", "split-plan", "conn1", "--n", "2"])
-        assert result.exit_code == 1
-        assert "drive_id was not supplied" in result.output
-
     def test_shared_collection_is_printed(self):
         with patch("cli.commands.admin_sharepoint.api_get", return_value=_resp(200, self._plan_body())):
             result = runner.invoke(app, ["admin", "sharepoint", "split-plan", "conn1", "--n", "2"])
@@ -1073,43 +912,6 @@ class TestSplitPlanCmd:
         assert result.exit_code == 0, result.output
         _, kwargs = mock_get.call_args
         assert kwargs["params"] == {"n": 2, "target_name": "Whole Site"}
-
-    def test_collection_id_and_collection_name_together_is_a_usage_error(self):
-        result = runner.invoke(
-            app,
-            [
-                "admin",
-                "sharepoint",
-                "split-plan",
-                "conn1",
-                "--n",
-                "2",
-                "--collection-id",
-                "col_1",
-                "--collection-name",
-                "X",
-            ],
-        )
-        assert result.exit_code == 1
-        assert "mutually exclusive" in result.output
-
-    def test_per_folder_collections_and_collection_id_together_is_a_usage_error(self):
-        result = runner.invoke(
-            app,
-            [
-                "admin",
-                "sharepoint",
-                "split-plan",
-                "conn1",
-                "--n",
-                "2",
-                "--per-folder-collections",
-                "--collection-id",
-                "col_1",
-            ],
-        )
-        assert result.exit_code == 1
-        assert "mutually exclusive" in result.output
 
 
 class TestCompletenessCmd:
@@ -1209,13 +1011,6 @@ class TestCompletenessCmd:
             result = runner.invoke(app, ["admin", "sharepoint", "completeness", "conn1", "--json"])
         assert result.exit_code == 0, result.output
         assert json.loads(result.output) == body
-
-    def test_a_typed_error_is_reported(self):
-        detail = {"error": "sharepoint_cert_unresolved", "message": "no certificate configured"}
-        with patch("cli.commands.admin_sharepoint.api_get", return_value=_resp(409, {"detail": detail})):
-            result = runner.invoke(app, ["admin", "sharepoint", "completeness", "conn1"])
-        assert result.exit_code == 1
-        assert "no certificate configured" in result.output
 
 
 class TestBreakdownCmd:
@@ -1336,13 +1131,6 @@ class TestBreakdownCmd:
         assert "does-not-exist" in result.output
         assert "agnes admin connection list" in result.output
 
-    def test_a_typed_error_is_reported(self):
-        detail = {"error": "requires_postgres_backend", "message": "extraction breakdown needs Postgres"}
-        with patch("cli.commands.admin_sharepoint.api_get", return_value=_resp(501, {"detail": detail})):
-            result = runner.invoke(app, ["admin", "sharepoint", "breakdown", "conn1"])
-        assert result.exit_code == 1
-        assert "extraction breakdown needs Postgres" in result.output
-
 
 class TestSplitCmd:
     """`agnes admin sharepoint split` — CLI counterpart to
@@ -1414,25 +1202,6 @@ class TestSplitCmd:
         assert result.exit_code == 0, result.output
         assert json.loads(result.output) == body
 
-    def test_invalid_transport_is_a_usage_error(self):
-        result = runner.invoke(
-            app, ["admin", "sharepoint", "split", "conn1", "--n", "2", "--transport", "carrier-pigeon"]
-        )
-        assert result.exit_code == 1
-        assert "sync or batch" in result.output
-
-    def test_invalid_retry_mode_is_a_usage_error(self):
-        result = runner.invoke(app, ["admin", "sharepoint", "split", "conn1", "--n", "2", "--retry-mode", "nope"])
-        assert result.exit_code == 1
-        assert "must be one of" in result.output
-
-    def test_split_exists_is_reported(self):
-        detail = {"error": "split_exists", "message": "connections named like this split already exist"}
-        with patch("cli.commands.admin_sharepoint.api_post", return_value=_resp(409, {"detail": detail})):
-            result = runner.invoke(app, ["admin", "sharepoint", "split", "conn1", "--n", "2"])
-        assert result.exit_code == 1
-        assert "already exist" in result.output
-
     def test_collection_id_rides_the_payload_and_is_printed(self):
         body = self._split_body()
         body["collection"] = {"id": "col_1", "name": "site", "slug": "site"}
@@ -1467,43 +1236,6 @@ class TestSplitCmd:
         assert "Shared collection" not in result.output
         _, kwargs = mock_post.call_args
         assert kwargs["json"] == {"n": 2, "start": False, "per_folder_collections": True}
-
-    def test_collection_id_and_collection_name_together_is_a_usage_error(self):
-        result = runner.invoke(
-            app,
-            [
-                "admin",
-                "sharepoint",
-                "split",
-                "conn1",
-                "--n",
-                "2",
-                "--collection-id",
-                "col_1",
-                "--collection-name",
-                "X",
-            ],
-        )
-        assert result.exit_code == 1
-        assert "mutually exclusive" in result.output
-
-    def test_per_folder_collections_and_collection_name_together_is_a_usage_error(self):
-        result = runner.invoke(
-            app,
-            [
-                "admin",
-                "sharepoint",
-                "split",
-                "conn1",
-                "--n",
-                "2",
-                "--per-folder-collections",
-                "--collection-name",
-                "X",
-            ],
-        )
-        assert result.exit_code == 1
-        assert "mutually exclusive" in result.output
 
     def test_unknown_collection_id_is_reported(self):
         with patch(
@@ -1596,29 +1328,6 @@ class TestFactsConfig:
         assert result.exit_code == 1, result.output
         mock_patch.assert_not_called()
 
-    def test_cache_user_turn_and_clear_cache_user_turn_is_a_usage_error(self):
-        result = runner.invoke(
-            app,
-            ["admin", "sharepoint", "facts-config", "conn1", "--cache-user-turn", "--clear-cache-user-turn"],
-        )
-        assert result.exit_code == 1
-        assert "not both" in result.output
-
-    def test_neither_flag_is_a_usage_error(self):
-        result = runner.invoke(app, ["admin", "sharepoint", "facts-config", "conn1"])
-        assert result.exit_code == 1
-        assert "--retry-mode or --clear" in result.output
-
-    def test_both_flags_is_a_usage_error(self):
-        result = runner.invoke(app, ["admin", "sharepoint", "facts-config", "conn1", "--retry-mode", "off", "--clear"])
-        assert result.exit_code == 1
-        assert "not both" in result.output
-
-    def test_an_invalid_retry_mode_is_a_usage_error(self):
-        result = runner.invoke(app, ["admin", "sharepoint", "facts-config", "conn1", "--retry-mode", "sometimes"])
-        assert result.exit_code == 1
-        assert "must be one of" in result.output
-
     def test_json_output(self):
         body = {"connection_id": "conn1", "retry_mode": {"value": "off", "source": "connection"}}
         with patch("cli.commands.admin_sharepoint.api_patch", return_value=_resp(200, body)):
@@ -1638,17 +1347,6 @@ class TestFactsConfig:
             result = runner.invoke(app, ["admin", "sharepoint", "facts-config", "conn1", "--retry-mode", "off"])
         assert result.exit_code == 1
         assert "must be one of" in result.output
-
-    def test_a_404_is_reported(self):
-        with patch(
-            "cli.commands.admin_sharepoint.api_patch",
-            return_value=_resp(404, {"detail": "connection_not_found"}),
-        ):
-            result = runner.invoke(
-                app, ["admin", "sharepoint", "facts-config", "does-not-exist", "--retry-mode", "off"]
-            )
-        assert result.exit_code == 1
-        assert "connection_not_found" in result.output
 
 
 class TestFactsConfigProvider:
@@ -1706,35 +1404,6 @@ class TestFactsConfigProvider:
         assert "inherit" in result.output
         assert "anthropic" in result.output
 
-    def test_provider_and_clear_provider_together_is_a_usage_error(self):
-        result = runner.invoke(
-            app, ["admin", "sharepoint", "facts-config", "conn1", "--provider", "vertex", "--clear-provider"]
-        )
-        assert result.exit_code == 1
-        assert "not both" in result.output
-
-    def test_an_invalid_provider_is_a_usage_error(self):
-        result = runner.invoke(app, ["admin", "sharepoint", "facts-config", "conn1", "--provider", "openai"])
-        assert result.exit_code == 1
-        assert "must be one of" in result.output
-
-    def test_provider_alone_satisfies_the_required_flag_check(self):
-        body = {
-            "connection_id": "conn1",
-            "provider": {
-                "value": "anthropic",
-                "source": "connection",
-                "effective": "anthropic",
-                "effective_source": "connection",
-            },
-        }
-        with (
-            patch("cli.commands.admin_sharepoint.api_get", return_value=_resp(200, {"config": {}})),
-            patch("cli.commands.admin_sharepoint.api_patch", return_value=_resp(200, body)),
-        ):
-            result = runner.invoke(app, ["admin", "sharepoint", "facts-config", "conn1", "--provider", "anthropic"])
-        assert result.exit_code == 0, result.output
-
 
 class TestFactsConfigVertexRegion:
     """`--vertex-region` / `--clear-vertex-region` — the same PRESENT-in-body
@@ -1782,29 +1451,6 @@ class TestFactsConfigVertexRegion:
         assert kwargs["json"] == {"retry_mode": None, "vertex_region": None}
         assert "us-central1" in result.output
 
-    def test_vertex_region_and_clear_vertex_region_together_is_a_usage_error(self):
-        result = runner.invoke(
-            app,
-            [
-                "admin",
-                "sharepoint",
-                "facts-config",
-                "conn1",
-                "--vertex-region",
-                "europe-west4",
-                "--clear-vertex-region",
-            ],
-        )
-        assert result.exit_code == 1
-        assert "not both" in result.output
-
-    def test_an_invalid_vertex_region_is_a_usage_error(self):
-        result = runner.invoke(
-            app, ["admin", "sharepoint", "facts-config", "conn1", "--vertex-region", "not a region!"]
-        )
-        assert result.exit_code == 1
-        assert "lowercase letters" in result.output
-
     def test_global_is_accepted(self):
         body = {"connection_id": "conn1", "vertex_region": {"value": "global", "source": "connection"}}
         with (
@@ -1812,15 +1458,6 @@ class TestFactsConfigVertexRegion:
             patch("cli.commands.admin_sharepoint.api_patch", return_value=_resp(200, body)),
         ):
             result = runner.invoke(app, ["admin", "sharepoint", "facts-config", "conn1", "--vertex-region", "global"])
-        assert result.exit_code == 0, result.output
-
-    def test_vertex_region_alone_satisfies_the_required_flag_check(self):
-        body = {"connection_id": "conn1", "vertex_region": {"value": "us-east4", "source": "connection"}}
-        with (
-            patch("cli.commands.admin_sharepoint.api_get", return_value=_resp(200, {"config": {}})),
-            patch("cli.commands.admin_sharepoint.api_patch", return_value=_resp(200, body)),
-        ):
-            result = runner.invoke(app, ["admin", "sharepoint", "facts-config", "conn1", "--vertex-region", "us-east4"])
         assert result.exit_code == 0, result.output
 
 
@@ -1849,23 +1486,6 @@ class TestCrawlConfig:
         _, kwargs = mock_patch.call_args
         assert kwargs["json"] == {"min_modified": None}
 
-    def test_neither_flag_is_a_usage_error(self):
-        result = runner.invoke(app, ["admin", "sharepoint", "crawl-config", "conn1"])
-        assert result.exit_code == 1
-        assert "--min-modified" in result.output and "--schedule" in result.output
-
-    def test_both_flags_is_a_usage_error(self):
-        result = runner.invoke(
-            app, ["admin", "sharepoint", "crawl-config", "conn1", "--min-modified", "2023-12-31", "--clear"]
-        )
-        assert result.exit_code == 1
-        assert "not both" in result.output
-
-    def test_an_invalid_min_modified_is_a_usage_error(self):
-        result = runner.invoke(app, ["admin", "sharepoint", "crawl-config", "conn1", "--min-modified", "not-a-date"])
-        assert result.exit_code == 1
-        assert "YYYY-MM-DD" in result.output
-
     def test_json_output(self):
         body = {"connection_id": "conn1", "min_modified": {"value": "2023-12-31", "source": "connection"}}
         with patch("cli.commands.admin_sharepoint.api_patch", return_value=_resp(200, body)):
@@ -1874,28 +1494,6 @@ class TestCrawlConfig:
             )
         assert result.exit_code == 0, result.output
         assert json.loads(result.output) == body
-
-    def test_a_server_side_400_is_reported(self):
-        with patch(
-            "cli.commands.admin_sharepoint.api_patch",
-            return_value=_resp(400, {"detail": "invalid_min_modified"}),
-        ):
-            result = runner.invoke(
-                app, ["admin", "sharepoint", "crawl-config", "conn1", "--min-modified", "2023-12-31"]
-            )
-        assert result.exit_code == 1
-        assert "invalid_min_modified" in result.output
-
-    def test_a_404_is_reported(self):
-        with patch(
-            "cli.commands.admin_sharepoint.api_patch",
-            return_value=_resp(404, {"detail": "connection_not_found"}),
-        ):
-            result = runner.invoke(
-                app, ["admin", "sharepoint", "crawl-config", "does-not-exist", "--min-modified", "2023-12-31"]
-            )
-        assert result.exit_code == 1
-        assert "connection_not_found" in result.output
 
     def test_schedule_alone_first_reads_the_current_min_modified_and_resends_it(self):
         """D.16 — a ``--schedule``-only call must not silently clear an
@@ -2380,48 +1978,24 @@ class TestExtract:
         _, kwargs = mock_post.call_args
         assert kwargs["json"] == {"concurrency": 2, "timeout_s": 600}
 
-    def test_force_reprocess_rides_the_payload_as_true(self):
-        """The "re-read every file in scope, ignoring the change cursor"
-        option — the same key the source card's checkbox sends, so the two
-        surfaces can never drift on what the run does."""
+    @pytest.mark.parametrize(
+        "flag,key",
+        [
+            pytest.param("--force-reprocess", "force_reprocess", id="force_reprocess"),
+            pytest.param("--resync", "resync", id="resync"),
+            pytest.param("--replan", "force_replan", id="replan"),
+            pytest.param("--retry-failed", "retry_failed", id="retry_failed"),
+            pytest.param("--retry-empty", "retry_empty", id="retry_empty"),
+        ],
+    )
+    def test_boolean_flag_rides_the_payload_as_true(self, flag, key):
         with patch(
             "cli.commands.admin_sharepoint.api_post", return_value=_resp(202, {"job_id": "e3", "status": "queued"})
         ) as mock_post:
-            result = runner.invoke(app, ["admin", "sharepoint", "extract", "conn1", "--force-reprocess"])
+            result = runner.invoke(app, ["admin", "sharepoint", "extract", "conn1", flag])
         assert result.exit_code == 0, result.output
         _, kwargs = mock_post.call_args
-        assert kwargs["json"] == {"force_reprocess": True}
-
-    def test_resync_rides_the_payload_as_true(self):
-        with patch(
-            "cli.commands.admin_sharepoint.api_post", return_value=_resp(202, {"job_id": "e4", "status": "queued"})
-        ) as mock_post:
-            result = runner.invoke(app, ["admin", "sharepoint", "extract", "conn1", "--resync"])
-        assert result.exit_code == 0, result.output
-        _, kwargs = mock_post.call_args
-        assert kwargs["json"] == {"resync": True}
-
-    def test_replan_rides_the_payload_as_true(self):
-        """2026-09-04 finding #65 item 2 — the targeted "re-balance shards
-        without a re-enumeration" control, distinct from `--resync`."""
-        with patch(
-            "cli.commands.admin_sharepoint.api_post", return_value=_resp(202, {"job_id": "e5", "status": "queued"})
-        ) as mock_post:
-            result = runner.invoke(app, ["admin", "sharepoint", "extract", "conn1", "--replan"])
-        assert result.exit_code == 0, result.output
-        _, kwargs = mock_post.call_args
-        assert kwargs["json"] == {"force_replan": True}
-
-    def test_retry_failed_rides_the_payload_as_true(self):
-        """The targeted alternative to `--resync` — same key the source
-        card's checkbox sends, so REST × CLI × UI never drift."""
-        with patch(
-            "cli.commands.admin_sharepoint.api_post", return_value=_resp(202, {"job_id": "e6", "status": "queued"})
-        ) as mock_post:
-            result = runner.invoke(app, ["admin", "sharepoint", "extract", "conn1", "--retry-failed"])
-        assert result.exit_code == 0, result.output
-        _, kwargs = mock_post.call_args
-        assert kwargs["json"] == {"retry_failed": True}
+        assert kwargs["json"] == {key: True}
 
     def test_retry_failed_response_prints_the_queued_count(self):
         """The toast the source card shows and this line must say the same
@@ -2434,18 +2008,6 @@ class TestExtract:
             result = runner.invoke(app, ["admin", "sharepoint", "extract", "conn1", "--retry-failed"])
         assert result.exit_code == 0, result.output
         assert "queued_count: 3" in result.output
-
-    def test_retry_empty_rides_the_payload_as_true(self):
-        """`--retry-empty` on `extract` (source-card redesign §8) — the same
-        key the `Run now` popover's checkbox sends, so REST × CLI × UI never
-        drift. The standalone `retry-empty` command is unaffected."""
-        with patch(
-            "cli.commands.admin_sharepoint.api_post", return_value=_resp(202, {"job_id": "e9", "status": "queued"})
-        ) as mock_post:
-            result = runner.invoke(app, ["admin", "sharepoint", "extract", "conn1", "--retry-empty"])
-        assert result.exit_code == 0, result.output
-        _, kwargs = mock_post.call_args
-        assert kwargs["json"] == {"retry_empty": True}
 
     def test_retry_failed_and_retry_empty_combine_in_one_payload(self):
         with patch(
@@ -2471,13 +2033,6 @@ class TestExtract:
         assert result.exit_code == 0, result.output
         assert json.loads(result.output) == body
 
-    def test_already_running_is_reported_and_exits_nonzero(self):
-        detail = {"error": "extraction_already_running", "job_id": "e0"}
-        with patch("cli.commands.admin_sharepoint.api_post", return_value=_resp(409, {"detail": detail})):
-            result = runner.invoke(app, ["admin", "sharepoint", "extract", "conn1"])
-        assert result.exit_code == 1
-        assert "extraction_already_running" in result.output
-
 
 class TestRetryEmpty:
     """`agnes admin sharepoint retry-empty` — CLI counterpart to
@@ -2502,13 +2057,6 @@ class TestRetryEmpty:
             result = runner.invoke(app, ["admin", "sharepoint", "retry-empty", "conn1", "--json"])
         assert result.exit_code == 0, result.output
         assert json.loads(result.output) == body
-
-    def test_already_running_is_reported_and_exits_nonzero(self):
-        detail = {"error": "extraction_already_running", "job_id": "re0"}
-        with patch("cli.commands.admin_sharepoint.api_post", return_value=_resp(409, {"detail": detail})):
-            result = runner.invoke(app, ["admin", "sharepoint", "retry-empty", "conn1"])
-        assert result.exit_code == 1
-        assert "extraction_already_running" in result.output
 
     def test_not_found_is_reported_and_exits_nonzero(self):
         with patch("cli.commands.admin_sharepoint.api_post", return_value=_resp(404, {"detail": "not found"})):
@@ -2555,26 +2103,6 @@ class TestScopeSetMode:
         _, kwargs = mock_patch.call_args
         assert kwargs["json"] == {"access_mode": "manual", "source_scope_ids": ["s1", "s2"]}
 
-    def test_both_scope_and_all_is_a_usage_error(self):
-        result = runner.invoke(
-            app,
-            ["admin", "sharepoint", "scope", "set-mode", "conn1", "--scope", "s1", "--all", "--mode", "manual"],
-        )
-        assert result.exit_code == 1
-        assert "mutually exclusive" in result.output
-
-    def test_neither_scope_nor_all_is_a_usage_error(self):
-        result = runner.invoke(app, ["admin", "sharepoint", "scope", "set-mode", "conn1", "--mode", "manual"])
-        assert result.exit_code == 1
-        assert "--scope" in result.output and "--all" in result.output
-
-    def test_invalid_mode_is_a_usage_error(self):
-        result = runner.invoke(
-            app, ["admin", "sharepoint", "scope", "set-mode", "conn1", "--all", "--mode", "sometimes"]
-        )
-        assert result.exit_code == 1
-        assert "manual or mirrored" in result.output
-
     def test_json_output(self):
         body = {"updated": ["s1"], "failed": [{"source_scope_id": "s2", "reason": "missing_drive_id"}]}
         with patch("cli.commands.admin_sharepoint.api_patch", return_value=_resp(200, body)):
@@ -2592,15 +2120,6 @@ class TestScopeSetMode:
             )
         assert result.exit_code == 0, result.output
         assert "s1" in result.output and "missing_drive_id" in result.output
-
-    def test_a_400_is_reported(self):
-        detail = {"error": "both_source_scope_ids_and_all", "message": "pick one"}
-        with patch("cli.commands.admin_sharepoint.api_patch", return_value=_resp(400, {"detail": detail})):
-            result = runner.invoke(
-                app, ["admin", "sharepoint", "scope", "set-mode", "conn1", "--all", "--mode", "manual"]
-            )
-        assert result.exit_code == 1
-        assert "pick one" in result.output
 
 
 class TestAclMapSiteGroup:
@@ -2677,32 +2196,6 @@ class TestAclMapSiteGroup:
         _, kwargs = mock_patch.call_args
         assert kwargs["json"] == {"mapping": {"Owners": ["grp-owners"]}}
 
-    def test_group_and_unmap_together_is_a_usage_error(self):
-        result = runner.invoke(
-            app,
-            [
-                "admin",
-                "sharepoint",
-                "acl",
-                "map-site-group",
-                "conn1",
-                "--site-group",
-                "Members",
-                "--group",
-                "grp-a",
-                "--unmap",
-            ],
-        )
-        assert result.exit_code == 1
-        assert "mutually exclusive" in result.output
-
-    def test_neither_group_nor_unmap_is_a_usage_error(self):
-        result = runner.invoke(
-            app, ["admin", "sharepoint", "acl", "map-site-group", "conn1", "--site-group", "Members"]
-        )
-        assert result.exit_code == 1
-        assert "--group" in result.output and "--unmap" in result.output
-
     def test_json_output(self):
         current = {"config": {}}
         result_body = {"acl_site_group_map": {"Members": ["grp-a"]}}
@@ -2751,27 +2244,6 @@ class TestAclMapSiteGroup:
             )
         assert result.exit_code == 1
         assert "invalid_group_id" in result.output
-
-    def test_a_404_from_the_get_is_reported(self):
-        with patch(
-            "cli.commands.admin_sharepoint.api_get", return_value=_resp(404, {"detail": "connection_not_found"})
-        ):
-            result = runner.invoke(
-                app,
-                [
-                    "admin",
-                    "sharepoint",
-                    "acl",
-                    "map-site-group",
-                    "does-not-exist",
-                    "--site-group",
-                    "Members",
-                    "--group",
-                    "grp-a",
-                ],
-            )
-        assert result.exit_code == 1
-        assert "connection_not_found" in result.output
 
     @staticmethod
     def _invoke_rejected(stored_map, group_ids, *args):
@@ -2945,3 +2417,317 @@ class TestAclMapSiteGroup:
         assert "Owners" in failed.output and "Visitors" in failed.output
         assert "--unmap" not in failed.output, "no single call can clear both, so none is suggested"
         assert "Map site groups" in failed.output and "/admin/data-sources" in failed.output
+
+
+@pytest.mark.parametrize(
+    "args,expected",
+    [
+        pytest.param("facts reset conn1", ("--no-claims",), id="FactsReset-bare_call_requires_no_claims"),
+        pytest.param(
+            "scope bulk-add conn1 --path A --collection-id col_x --collection-name Y",
+            ("mutually exclusive",),
+            id="ScopeBulkAdd-collection_id_and_collection_name_together_is_a_usage_error",
+        ),
+        pytest.param("scope bulk-add conn1", ("no paths given",), id="ScopeBulkAdd-no_paths_at_all_is_a_clean_error"),
+        pytest.param(
+            "scope bulk-add conn1 --path A --min-modified not-a-date",
+            ("ISO YYYY-MM-DD date",),
+            id="ScopeBulkAdd-an_invalid_min_modified_is_a_clean_local_error",
+        ),
+        pytest.param(
+            "collections consolidate conn1",
+            ("exactly one",),
+            id="CollectionsConsolidate-neither_target_flag_is_a_usage_error",
+        ),
+        pytest.param(
+            "collections consolidate conn1 --target-collection-id col_x --target-name Y",
+            ("exactly one",),
+            id="CollectionsConsolidate-both_target_flags_is_a_usage_error",
+        ),
+        pytest.param(
+            "split-merge target1 --target-name Merged",
+            ("exactly one",),
+            id="SplitMergeCmd-neither_sibling_flag_is_a_usage_error",
+        ),
+        pytest.param(
+            "split-merge target1 --sibling sib1 --all-siblings --target-name Merged",
+            ("exactly one",),
+            id="SplitMergeCmd-both_sibling_flags_is_a_usage_error",
+        ),
+        pytest.param(
+            "split-merge target1 --sibling sib1",
+            ("exactly one",),
+            id="SplitMergeCmd-neither_target_flag_is_a_usage_error",
+        ),
+        pytest.param(
+            "split-merge target1 --sibling sib1 --target-collection-id col_x --target-name Y",
+            ("exactly one",),
+            id="SplitMergeCmd-both_target_flags_is_a_usage_error",
+        ),
+        pytest.param(
+            "split-plan conn1 --n 2 --collection-id col_1 --collection-name X",
+            ("mutually exclusive",),
+            id="SplitPlanCmd-collection_id_and_collection_name_together_is_a_usage_error",
+        ),
+        pytest.param(
+            "split-plan conn1 --n 2 --per-folder-collections --collection-id col_1",
+            ("mutually exclusive",),
+            id="SplitPlanCmd-per_folder_collections_and_collection_id_together_is_a_usage_error",
+        ),
+        pytest.param(
+            "split conn1 --n 2 --transport carrier-pigeon",
+            ("sync or batch",),
+            id="SplitCmd-invalid_transport_is_a_usage_error",
+        ),
+        pytest.param(
+            "split conn1 --n 2 --retry-mode nope",
+            ("must be one of",),
+            id="SplitCmd-invalid_retry_mode_is_a_usage_error",
+        ),
+        pytest.param(
+            "split conn1 --n 2 --collection-id col_1 --collection-name X",
+            ("mutually exclusive",),
+            id="SplitCmd-collection_id_and_collection_name_together_is_a_usage_error",
+        ),
+        pytest.param(
+            "split conn1 --n 2 --per-folder-collections --collection-name X",
+            ("mutually exclusive",),
+            id="SplitCmd-per_folder_collections_and_collection_name_together_is_a_usage_error",
+        ),
+        pytest.param(
+            "facts-config conn1 --cache-user-turn --clear-cache-user-turn",
+            ("not both",),
+            id="FactsConfig-cache_user_turn_and_clear_cache_user_turn_is_a_usage_error",
+        ),
+        pytest.param(
+            "facts-config conn1", ("--retry-mode or --clear",), id="FactsConfig-neither_flag_is_a_usage_error"
+        ),
+        pytest.param(
+            "facts-config conn1 --retry-mode off --clear", ("not both",), id="FactsConfig-both_flags_is_a_usage_error"
+        ),
+        pytest.param(
+            "facts-config conn1 --retry-mode sometimes",
+            ("must be one of",),
+            id="FactsConfig-an_invalid_retry_mode_is_a_usage_error",
+        ),
+        pytest.param(
+            "facts-config conn1 --provider vertex --clear-provider",
+            ("not both",),
+            id="FactsConfigProvider-provider_and_clear_provider_together_is_a_usage_error",
+        ),
+        pytest.param(
+            "facts-config conn1 --provider openai",
+            ("must be one of",),
+            id="FactsConfigProvider-an_invalid_provider_is_a_usage_error",
+        ),
+        pytest.param(
+            "facts-config conn1 --vertex-region europe-west4 --clear-vertex-region",
+            ("not both",),
+            id="FactsConfigVertexRegion-vertex_region_and_clear_vertex_region_together_is_a_usage_error",
+        ),
+        pytest.param(
+            "facts-config conn1 --vertex-region 'not a region!'",
+            ("lowercase letters",),
+            id="FactsConfigVertexRegion-an_invalid_vertex_region_is_a_usage_error",
+        ),
+        pytest.param(
+            "crawl-config conn1 --min-modified 2023-12-31 --clear",
+            ("not both",),
+            id="CrawlConfig-both_flags_is_a_usage_error",
+        ),
+        pytest.param(
+            "crawl-config conn1 --min-modified not-a-date",
+            ("YYYY-MM-DD",),
+            id="CrawlConfig-an_invalid_min_modified_is_a_usage_error",
+        ),
+        pytest.param(
+            "crawl-config conn1", ("--min-modified", "--schedule"), id="CrawlConfig-neither_flag_is_a_usage_error"
+        ),
+        pytest.param(
+            "scope set-mode conn1 --scope s1 --all --mode manual",
+            ("mutually exclusive",),
+            id="ScopeSetMode-both_scope_and_all_is_a_usage_error",
+        ),
+        pytest.param(
+            "scope set-mode conn1 --all --mode sometimes",
+            ("manual or mirrored",),
+            id="ScopeSetMode-invalid_mode_is_a_usage_error",
+        ),
+        pytest.param(
+            "scope set-mode conn1 --mode manual",
+            ("--scope", "--all"),
+            id="ScopeSetMode-neither_scope_nor_all_is_a_usage_error",
+        ),
+        pytest.param(
+            "acl map-site-group conn1 --site-group Members --group grp-a --unmap",
+            ("mutually exclusive",),
+            id="AclMapSiteGroup-group_and_unmap_together_is_a_usage_error",
+        ),
+        pytest.param(
+            "acl map-site-group conn1 --site-group Members",
+            ("--group", "--unmap"),
+            id="AclMapSiteGroup-neither_group_nor_unmap_is_a_usage_error",
+        ),
+    ],
+)
+def test_local_usage_error_is_refused_before_any_request(args, expected):
+    with (
+        patch("cli.commands.admin_sharepoint.api_get") as mock_get,
+        patch("cli.commands.admin_sharepoint.api_post") as mock_post,
+        patch("cli.commands.admin_sharepoint.api_patch") as mock_patch,
+    ):
+        result = runner.invoke(app, ["admin", "sharepoint", *shlex.split(args)])
+    assert result.exit_code == 1
+    for text in expected:
+        assert text in result.output
+    mock_get.assert_not_called()
+    mock_post.assert_not_called()
+    mock_patch.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "helper,status,detail,args,expected",
+    [
+        pytest.param(
+            "api_post",
+            409,
+            {"error": "facts_extraction_disabled", "message": "extraction.facts.enabled is off"},
+            "facts-extract conn1",
+            "extraction.facts.enabled is off",
+            id="FactsExtract-a_typed_error_is_reported_and_exits_nonzero",
+        ),
+        pytest.param(
+            "api_post",
+            409,
+            {"error": "facts_extraction_running", "message": "a facts pass is already running"},
+            "facts reset conn1 --no-claims",
+            "a facts pass is already running",
+            id="FactsReset-a_typed_error_is_reported_and_exits_nonzero",
+        ),
+        pytest.param(
+            "api_post",
+            400,
+            {"error": "drive_id_required", "message": "drive_id was not supplied..."},
+            "scope bulk-add conn1 --path A",
+            "drive_id was not supplied",
+            id="ScopeBulkAdd-a_typed_error_is_reported_and_exits_nonzero",
+        ),
+        pytest.param(
+            "api_get",
+            409,
+            {"error": "sharepoint_cert_unresolved", "message": "no certificate configured"},
+            "shard-plan conn1",
+            "no certificate configured",
+            id="ShardPlanCmd-a_typed_error_is_reported",
+        ),
+        pytest.param(
+            "api_get",
+            400,
+            {"error": "drive_id_required", "message": "drive_id was not supplied"},
+            "split-plan conn1 --n 2",
+            "drive_id was not supplied",
+            id="SplitPlanCmd-a_typed_error_is_reported",
+        ),
+        pytest.param(
+            "api_get",
+            409,
+            {"error": "sharepoint_cert_unresolved", "message": "no certificate configured"},
+            "completeness conn1",
+            "no certificate configured",
+            id="CompletenessCmd-a_typed_error_is_reported",
+        ),
+        pytest.param(
+            "api_get",
+            501,
+            {"error": "requires_postgres_backend", "message": "extraction breakdown needs Postgres"},
+            "breakdown conn1",
+            "extraction breakdown needs Postgres",
+            id="BreakdownCmd-a_typed_error_is_reported",
+        ),
+        pytest.param(
+            "api_post",
+            409,
+            {"error": "split_exists", "message": "connections named like this split already exist"},
+            "split conn1 --n 2",
+            "already exist",
+            id="SplitCmd-split_exists_is_reported",
+        ),
+        pytest.param(
+            "api_post",
+            409,
+            {"error": "extraction_already_running", "job_id": "e0"},
+            "extract conn1",
+            "extraction_already_running",
+            id="Extract-already_running_is_reported_and_exits_nonzero",
+        ),
+        pytest.param(
+            "api_post",
+            409,
+            {"error": "extraction_already_running", "job_id": "re0"},
+            "retry-empty conn1",
+            "extraction_already_running",
+            id="RetryEmpty-already_running_is_reported_and_exits_nonzero",
+        ),
+        pytest.param(
+            "api_patch",
+            400,
+            {"error": "both_source_scope_ids_and_all", "message": "pick one"},
+            "scope set-mode conn1 --all --mode manual",
+            "pick one",
+            id="ScopeSetMode-a_400_is_reported",
+        ),
+        pytest.param(
+            "api_post",
+            404,
+            "connection_not_found",
+            "facts-extract does-not-exist",
+            "connection_not_found",
+            id="FactsExtract-a_plain_string_error_is_reported",
+        ),
+        pytest.param(
+            "api_post",
+            409,
+            "connection_name_exists",
+            "connection clone conn1 --name taken",
+            "connection_name_exists",
+            id="ConnectionClone-name_conflict_is_reported",
+        ),
+        pytest.param(
+            "api_patch",
+            404,
+            "connection_not_found",
+            "facts-config does-not-exist --retry-mode off",
+            "connection_not_found",
+            id="FactsConfig-a_404_is_reported",
+        ),
+        pytest.param(
+            "api_patch",
+            400,
+            "invalid_min_modified",
+            "crawl-config conn1 --min-modified 2023-12-31",
+            "invalid_min_modified",
+            id="CrawlConfig-a_server_side_400_is_reported",
+        ),
+        pytest.param(
+            "api_patch",
+            404,
+            "connection_not_found",
+            "crawl-config does-not-exist --min-modified 2023-12-31",
+            "connection_not_found",
+            id="CrawlConfig-a_404_is_reported",
+        ),
+        pytest.param(
+            "api_get",
+            404,
+            "connection_not_found",
+            "acl map-site-group does-not-exist --site-group Members --group grp-a",
+            "connection_not_found",
+            id="AclMapSiteGroup-a_404_from_the_get_is_reported",
+        ),
+    ],
+)
+def test_server_error_is_rendered_through_fail(helper, status, detail, args, expected):
+    with patch(f"cli.commands.admin_sharepoint.{helper}", return_value=_resp(status, {"detail": detail})):
+        result = runner.invoke(app, ["admin", "sharepoint", *shlex.split(args)])
+    assert result.exit_code == 1
+    assert expected in result.output

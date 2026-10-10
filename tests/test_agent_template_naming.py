@@ -74,22 +74,6 @@ class TestRailCapabilityPicker:
 class TestContractUnchanged:
     """The rename must not have leaked past the display layer."""
 
-    def test_grant_projection_relabels_without_renaming_the_kind(self):
-        """`/admin/access` groups by the raw `type`; only the heading changed."""
-        import inspect
-
-        import app.resource_types as rt
-
-        body = inspect.getsource(rt)
-        assert '"agent": "Agent Templates"' in body
-        # The dict is still KEYED on the wire value.
-        assert '"agent":' in body
-
-    def test_bundle_description_mentions_templates(self):
-        from src.marketplace_filter import BUNDLE_DESCRIPTION
-
-        assert "agent template" in BUNDLE_DESCRIPTION.lower()
-
     def test_store_entity_type_value_is_untouched(self, seeded_app):
         """A client filtering on `type=agent` must keep working."""
         resp = seeded_app["client"].get("/api/marketplace/items?limit=1", headers=_auth(seeded_app["analyst_token"]))

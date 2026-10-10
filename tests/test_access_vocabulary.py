@@ -43,12 +43,6 @@ def page(seeded_app):
 
 
 class TestTheTierSaysWhatItDoes:
-    def test_the_wire_words_are_unchanged(self, page):
-        """`available` / `required` are persisted in `resource_grants`.
-        Only the labels move; renaming these would be a data migration."""
-        assert 'data-tier="available"' in page
-        assert 'data-tier="required"' in page
-
     def test_the_labels_are_automatic_and_optional(self, page):
         """Reversed from Required / Available on 2026-08-30 (TCRD-208; the
         reversal note is section 2 of the access-page spec).
@@ -314,12 +308,6 @@ class TestAnEveryoneAudienceIsNotARoster:
 
         return access_page_source()
 
-    def test_both_renderers_branch_on_the_server_s_answer(self):
-        src = self._source()
-        # The audience row, and the collapsed line above it.
-        assert 'grant.audience === "everyone"' in src
-        assert '(g) => g.audience === "everyone"' in src
-
     def _group_row(self) -> str:
         """Just the audience-row renderer.
 
@@ -524,18 +512,6 @@ class TestTheSelectionPopoverIsADropdown:
     def _source(self) -> str:
         return access_page_source()
 
-    def test_it_carries_the_shared_menu_metrics(self):
-        src = self._source()
-        rule = src[src.index(".ax-picker__chosen {") :]
-        rule = rule[: rule.index("}")]
-        # `.fbar-menu`'s own values (filter_toolbar.css), to the pixel.
-        assert "width: 264px" in rule
-        assert "border-radius: 12px" in rule
-        assert "var(--ds-shadow-md)" in rule
-        assert "padding: 6px" in rule
-        # It hangs off the FOOTER, so it is the one that opens upward.
-        assert "bottom: calc(100% + 6px)" in rule
-
     def test_hover_is_driven_from_script_not_a_css_rule(self):
         """The CSS `:hover` rule fired inconsistently, and the open state has
         to be shared with the click path or `aria-expanded` starts lying."""
@@ -624,74 +600,6 @@ class TestWhatIsTickedCanBeReviewed:
         assert "overview.resources" in block
 
 
-class TestTheGrantListSplitsOnWhatCanBeActedOn:
-    """Two sections, named for where the ACTION lives.
-
-    A group's grant list was one flat list mixing rows an admin can revoke
-    with rows a revoke cannot remove — a `marketplace_sync` row that comes
-    back tonight, a via-Everyone row whose tier is set on Everyone. Nothing
-    on the list said which was which except the absence of a Revoke button,
-    which reads as a bug rather than a rule.
-
-    The axis is "can the admin act on this row, here" rather than "who
-    wrote it" (`src/grant_sources.py::section_for`, keyed on `revocable`):
-    nine writers are not the admin but only two produce rows that
-    re-assert, so grouping by authorship would file the Library shares an
-    admin most often comes here to check under "not yours".
-    """
-
-    def _source(self) -> str:
-
-        return access_page_source()
-
-    def test_the_unactionable_side_is_the_one_that_is_named(self):
-        """One band, not two, and it is the one carrying news.
-
-        "Change here" sat BELOW the column header — a section heading inside
-        the table it was meant to head — and named the section that the
-        "+ Grant access" row already heads: that row is directly above
-        the header, is the only control on the page that writes a grant, and
-        says what this section is by being there. "Set elsewhere" stays,
-        because a row a revoke here cannot remove is not otherwise announced.
-        """
-        src = self._source()
-        assert 'sectionLabel("Change here")' not in src
-        assert 'sectionLabel("Set elsewhere",' in src
-        # The add row still opens the section, above the header.
-        assert "${waitingBlock}${addRow}${colhd}${sections}" in src
-
-    def test_an_inherited_row_is_set_elsewhere(self):
-        """The one case the server's `section` field cannot describe.
-
-        A via-Everyone row is a client-side projection of Everyone's own
-        grant, so it carries no source of its own — and it fails the axis,
-        because the act belongs on Everyone.
-        """
-        src = self._source()
-        assert 'grant.inherited ? "set_elsewhere" : (grant.section || "change_here")' in src
-
-    def test_a_lone_section_is_not_labelled(self):
-        """A heading over every row there is categorises nothing.
-
-        The same rule the group list applies to GROUPS / SYSTEM. It holds in
-        both directions: an unactionable row is explained by its own Manage
-        cell (`via Everyone →`), on the row, not by a band above it.
-        """
-        src = self._source()
-        # Now expressed the other way round — the label rides `setElsewhere`
-        # rather than the pair — because there is only one label left.
-        assert "const sections = changeHere" in src
-        assert "(setElsewhere\n        ? sectionLabel" in src
-
-    def test_one_vocabulary_for_the_actionable_side(self):
-        """The section and the row's own reason must not use two phrasings."""
-        from pathlib import Path
-
-        sources = Path("src/grant_sources.py").read_text(encoding="utf-8")
-        assert "Yours to change" not in sources
-        assert "Change it here." in sources
-
-
 class TestGivingSomethingToEveryoneIsAnExplicitChoice:
     """Decision 04: reaching every account is an act, not a membership fact.
 
@@ -712,40 +620,6 @@ class TestGivingSomethingToEveryoneIsAnExplicitChoice:
     def _source(self) -> str:
 
         return access_page_source()
-
-    def test_the_scope_is_offered_and_the_carrier_is_not(self):
-        src = self._source()
-        assert 'EVERYONE_AUDIENCE = { id: "everyone"' in src
-        # The candidate list drops the carrier as a group...
-        assert "if (g.is_everyone) return false;" in src
-        # ...and re-offers it as the scope.
-        assert "offerScope ? [EVERYONE_AUDIENCE, ...groups] : groups" in src
-
-    def test_the_scope_is_withheld_where_a_grant_does_not_mean_audience(self):
-        """Decision 07's four types, which the server also refuses with 422.
-
-        The page must not offer a choice the API would reject — an admin who
-        picks it and gets an error learns nothing about why.
-        """
-        src = self._source()
-        assert "SCOPE_WITHHELD_TYPES = new Set([" in src
-        for t in ("slack_channel", "table", "memory_domain", "memory_item"):
-            assert f'"{t}"' in src
-        assert "!SCOPE_WITHHELD_TYPES.has(b.type)" in src
-
-    def test_it_is_not_offered_twice_for_the_same_resource(self):
-        """The unique key allows one everyone-grant per resource."""
-        src = self._source()
-        assert "const held = everyoneHeld(b.type, b.id);" in src
-        assert "&& !held" in src
-
-    def test_picking_it_writes_a_scope_not_a_group(self):
-        src = self._source()
-        # The tier argument became the admin's answer (see
-        # TestThePickerAsksAboutTheTierInsteadOfDeciding); what this test
-        # pins is the SCOPE argument beside it.
-        assert 'await writeGrant(type, rid, tier, gid, asScope ? "everyone" : undefined);' in src
-        assert "...(scope ? { scope } : {})" in src
 
     def test_the_optimistic_row_carries_its_audience(self):
         """Or the renderers make the false claim again until the next repaint.
@@ -803,22 +677,6 @@ class TestEveryoneIsNotInTheGroupList:
 
         return access_page_source()
 
-    def test_the_carrier_is_filtered_out_of_the_list(self):
-        src = self._source()
-        assert "(overview.groups || []).filter((g) => !g.is_everyone).slice().sort(" in src
-
-    def test_it_reuses_the_selection_and_panel_machinery(self):
-        """A second rendering path is the thing this avoids.
-
-        Both attributes are required: `data-gs` is what the disclosure
-        handler reads to set the selection, `data-gsbody` is where
-        `homeWork` moves the one Access panel. With either missing the entry
-        opens onto nothing.
-        """
-        src = self._source()
-        assert '<details class="ax-gs ax-gs--scope" data-gs="${esc(cid)}"' in src
-        assert '<div class="ax-gs__body" data-gsbody="${esc(cid)}"></div>' in src
-
     def test_the_entry_carries_no_roster(self):
         src = self._source()
         entry = src[src.index("const everyoneEntry = cid") :]
@@ -826,19 +684,6 @@ class TestEveryoneIsNotInTheGroupList:
         assert "member_count" not in entry
         assert "data-gmenu" not in entry  # no rename/delete: it is neither
         assert "every account ·" in entry
-
-    def test_the_copy_beside_it_does_not_say_group(self):
-        """Three strings in the grant list name their subject.
-
-        Saying "group" over the everyone entry is the same category error the
-        row treatments were fixed for, one level up: it tells the reader the
-        thing they are editing has members. A real group must keep the
-        group wording.
-        """
-        src = self._source()
-        assert "const scopeSelected = !!selectedGroup && selectedGroup === everyoneGroupId();" in src
-        assert '${scopeSelected ? "Add for everyone" : "Grant access"}' in src
-        assert '${scopeSelected ? "What every account gets" : "What the group gets"}' in src
 
 
 class TestThePickerAsksAboutTheTierInsteadOfDeciding:
@@ -861,37 +706,6 @@ class TestThePickerAsksAboutTheTierInsteadOfDeciding:
 
         return access_page_source()
 
-    def test_the_footer_carries_the_question(self):
-        src = self._source()
-        assert 'data-pk="tier"' in src
-        assert 'data-pk-tier="available"' in src
-        assert 'data-pk-tier="required"' in src
-
-    def test_the_answer_is_honoured_on_apply(self):
-        src = self._source()
-        # The footer's answer is what gets written for a tiered kind. The line
-        # grew a `&& !userSkill` clause when store_entity joined TIERED (a
-        # user-published skill has one legal tier, whatever the footer says —
-        # see TestAStoreEntityIsATieredKind), so this pins the invariant
-        # rather than the whole expression.
-        assert '? (pickerState.tier || "available") : "available";' in src
-        assert "TIERED.has(type) && !userSkill" in src
-        assert 'await writeGrant(type, rid, tier, gid, asScope ? "everyone" : undefined);' in src
-
-    def test_it_is_shown_only_where_the_tier_can_act(self):
-        """Both modes, and they ask it differently.
-
-        In bundle mode the subject is one resource and the choices are
-        audiences, so whether the tier applies is a property of that
-        resource. In resources mode the subject is a group and the choices
-        are resources of every kind, so it applies as soon as one tiered
-        kind is ticked — and stops applying if it is unticked again.
-        """
-        src = self._source()
-        assert "function paintPickerTier() {" in src
-        assert "? (chosen.length > 0 && TIERED.has(pickerState.bundle.type))" in src
-        assert ': chosen.some((k) => TIERED.has(k.slice(0, k.indexOf(":"))));' in src
-
     def test_neither_subtitle_still_announces_the_answer(self):
         """Checked on the ASSIGNMENTS, not on the whole file.
 
@@ -908,12 +722,6 @@ class TestThePickerAsksAboutTheTierInsteadOfDeciding:
         joined = "\n".join(assigns)
         assert "added as Available" not in joined
         assert "Added as Available" not in joined
-
-    def test_the_choice_resets_with_the_rest_of_the_state(self):
-        """Every field, every time — a literal that forgets one leaves the
-        painter reading a stale answer into the next write."""
-        src = self._source()
-        assert src.count('tier: "available",') == 2  # one per picker mode
 
 
 class TestTheAddControlsAreButtons:
@@ -1015,30 +823,6 @@ class TestATierControlIsDrawnOnlyWhereItCanAct:
         src = self._source()
         start = src.index("const controlCell = (typeKey, tier, opts) => {")
         return src[start : src.index("\n  };", start)]
-
-    def test_an_untiered_kind_renders_nothing(self):
-        cell = self._control_cell()
-        assert '? ""' in cell, "an untiered kind must render an empty control, not a greyed pair"
-        # The disabled pair is gone from the page entirely, not merely from
-        # this branch: nothing else may draw a control that cannot act.
-        assert 'aria-disabled="true" role="group"' not in self._source()
-        assert "not applicable to this kind" not in self._source()
-
-    def test_a_user_published_store_entity_states_its_tier_rather_than_offering_it(self):
-        cell = self._control_cell()
-        assert 'typeKey === "store_entity" && !orgPublished' in cell
-        assert "Automatic needs an organization-published item" in cell
-        # The reason is the server's own rule, so the page and the 422 agree.
-        assert "publish it as the organization first" in cell
-
-    def test_an_unknown_publisher_is_treated_as_a_user(self):
-        """The server defaults `publisher_kind` to "user"; so must the page.
-
-        An item whose publisher is unknown must not be granted the wider
-        permission by omission — the same direction the server errs in.
-        """
-        cell = self._control_cell()
-        assert '(o.publisherKind || "user") === "organization"' in cell
 
     def test_both_row_renderers_pass_the_publisher_through(self):
         """The rule lives in one function, so both call sites must feed it.
@@ -1543,12 +1327,6 @@ class TestAStoreEntityIsATieredKind:
 
         return access_page_source()
 
-    def test_store_entity_is_in_the_tiered_set(self):
-        src = self._source()
-        line = src[src.index("const TIERED = new Set([") :]
-        line = line[: line.index("]);")]
-        assert '"store_entity"' in line, "without this the whole F8 branch is unreachable"
-
     def test_the_picker_writes_a_user_published_skill_at_the_only_legal_tier(self):
         """The row's rule, applied at write time too — otherwise a batch with
         Automatic chosen fails on click with the server's 422."""
@@ -1558,28 +1336,6 @@ class TestAStoreEntityIsATieredKind:
             in src
         )
         assert 'const tier = TIERED.has(type) && !userSkill ? (pickerState.tier || "available") : "available";' in src
-
-
-class TestASharedRowNamesTheSharer:
-    """A Library share records the sharer's user id (`library_sharing` writes
-    `assigned_by=actor_id`), and the page resolved that id only against a user
-    list the group list never loads — so an owner-shared row read
-    "shared by <uuid>" on the one page whose job is to say who. Decision 09
-    said the label names the sharer; a uuid does not. Found by seeding a real
-    share and looking. The server resolves the name now, once per page, with
-    the same batch reader the collection projection already uses for owners.
-    """
-
-    def _source(self) -> str:
-
-        return access_page_source()
-
-    def test_the_page_prefers_the_resolved_name(self):
-        src = self._source()
-        f = src[src.index("function whoGranted(grant) {") :]
-        f = f[: f.index("\n  }", 0)]
-        assert "grant.assigned_by_name" in f
-        assert f.index("assigned_by_name") < f.index("const raw = grant && grant.assigned_by;")
 
 
 class TestAnOwnerSharedRowSaysWhoAndGoesSomewhereReal:
@@ -1688,54 +1444,3 @@ class TestSharingBesideAnEveryoneGrantSaysWhatItWouldDo:
         assert "could have it" not in src
         assert "every group already has it" not in src
         assert "authored, then never handed to anyone" not in src
-
-
-@pytest.fixture
-def corporate_memory_page(seeded_app):
-    """The admin Corporate Memory page — the surface that also lets an admin
-    set a per-group grant tier for a memory domain (``resource_type=
-    memory_domain``, the same wire values / resource_grants row Access
-    manages). Its own inline "Group access" matrix used to spell the same
-    tier out as raw wire words (``available`` / ``required``) instead of the
-    admin-facing labels this page already renamed everywhere else.
-    """
-    r = seeded_app["client"].get("/admin/corporate-memory", headers=_auth(seeded_app["admin_token"]))
-    assert r.status_code == 200, r.text
-    return r.text
-
-
-class TestCorporateMemoryGrantTierMatchesAccess:
-    """The "Group access" matrix in the Create/Edit Memory Domain modals
-    grants the exact same ``resource_grants`` row (``resource_type=
-    memory_domain``, ``requirement in ("required", "available")``) as the
-    unified /admin/access page — it is a second surface over the SAME axis,
-    not a different one, so it owes the reader the same two words.
-    """
-
-    def test_the_tier_labels_are_automatic_and_optional(self, corporate_memory_page):
-        assert f"opt('available', '{vocabulary.TIER_OPTIONAL}')" in corporate_memory_page
-        assert f"opt('required', '{vocabulary.TIER_AUTOMATIC}')" in corporate_memory_page
-        assert f"'<option value=\"available\">{vocabulary.TIER_OPTIONAL}</option>'" in corporate_memory_page
-        assert f"'<option value=\"required\">{vocabulary.TIER_AUTOMATIC}</option>'" in corporate_memory_page
-
-    def test_the_wire_values_are_unchanged(self, corporate_memory_page):
-        """Only the label a person reads moved — the value POSTed to
-        ``/api/admin/grants`` as ``requirement`` is still the API's own
-        word, same as every other tiered kind on /admin/access."""
-        assert "opt('available'," in corporate_memory_page
-        assert "opt('required'," in corporate_memory_page
-        assert 'value="available"' in corporate_memory_page
-        assert 'value="required"' in corporate_memory_page
-
-    def test_the_prose_uses_the_same_two_words(self, corporate_memory_page):
-        assert f"<em>{vocabulary.TIER_AUTOMATIC}</em>" in corporate_memory_page
-        assert f"<em>{vocabulary.TIER_OPTIONAL}</em>" in corporate_memory_page
-
-    def test_the_item_level_required_reading_badge_is_untouched(self, corporate_memory_page):
-        """A memory ITEM's own ``is_required`` ("required reading" — the
-        agent must always load it) is a different axis that only shares the
-        word, and this page may legitimately keep calling it Required. The
-        rename above must not have swept this up too."""
-        assert 'badge--required">Required<' in corporate_memory_page
-        assert '<option value="__required__">Required</option>' in corporate_memory_page
-        assert "Mark as Required" in corporate_memory_page

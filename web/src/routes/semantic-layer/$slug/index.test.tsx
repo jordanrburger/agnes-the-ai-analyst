@@ -178,9 +178,9 @@ describe('SemanticModelOverviewRoute', () => {
   it('returns to the conversation when opened from chat', async () => {
     mount({ path: '/semantic-layer/acme?from_chat=sess_1' })
     await screen.findByRole('heading', { level: 1, name: 'Acme Model' })
-    expect(
-      screen.getByRole('link', { name: /Back to the conversation/ }).getAttribute('href'),
-    ).toBe('/chat?session=sess_1')
+    expect(screen.getByRole('link', { name: /^Conversation$/ }).getAttribute('href')).toBe(
+      '/chat?session=sess_1',
+    )
     expect(screen.getByRole('tab', { name: 'Metrics (1)' }).getAttribute('href')).toBe(
       '/semantic-layer/acme?tab=metrics&from_chat=sess_1',
     )
@@ -189,7 +189,7 @@ describe('SemanticModelOverviewRoute', () => {
   it('ignores a malformed from_chat value', async () => {
     mount({ path: '/semantic-layer/acme?from_chat=../evil' })
     await screen.findByRole('heading', { level: 1, name: 'Acme Model' })
-    expect(screen.queryByRole('link', { name: /Back to the conversation/ })).toBeNull()
+    expect(screen.queryByRole('link', { name: /^Conversation$/ })).toBeNull()
   })
 
   it('carries the model_id pin on tab and object links', async () => {

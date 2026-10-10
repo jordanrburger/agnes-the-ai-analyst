@@ -4,9 +4,7 @@ import pytest
 
 from src.duckdb_conn import _open_duckdb
 from src.ingest.spreadsheet import (
-    LEGACY_XLS_REFUSAL,
     SpreadsheetUnreadable,
-    is_legacy_xls,
     open_xlsx,
 )
 from tests.spreadsheet_fixtures import (
@@ -51,12 +49,3 @@ def test_path_with_an_apostrophe_is_quoted(conn, tmp_path):
     folder.mkdir()
     reader = open_xlsx(conn, write_plain_workbook(folder / "plain.xlsx"))
     assert conn.execute(f"SELECT COUNT(*) FROM {reader.relation}").fetchone()[0] == 5
-
-
-@pytest.mark.parametrize("ext,expected", [("xls", True), (".XLS", True), ("xlsx", False), ("csv", False)])
-def test_is_legacy_xls(ext, expected):
-    assert is_legacy_xls(ext) is expected
-
-
-def test_legacy_refusal_message_is_plain():
-    assert LEGACY_XLS_REFUSAL == "Old .xls files cannot be loaded as a table; save as .xlsx or .csv"

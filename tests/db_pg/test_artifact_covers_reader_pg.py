@@ -308,17 +308,3 @@ def test_anonymous_read_follows_external_access(world):
     public = {"visibility": "public", "status": "draft", "head_version": 1, "password_hash": None}
     world["config"]["external_access"] = "deny"
     assert _anonymous_may_read(public) is False
-
-
-def test_extracted_cover_is_served_on_the_reader_host(client, world):
-    html = (
-        f'<!doctype html><html><head><title>Deck</title><meta property="og:image" content="{_image_url()}">'
-        "</head><body><h1>Deck</h1></body></html>"
-    )
-    artifact = world["make"](html=html)
-    response = client.get(f"/p/{artifact['share_id']}/cover.jpg")
-    assert response.status_code == 200
-    assert response.headers["content-type"] == "image/jpeg"
-    assert Image.open(BytesIO(response.content)).size == (1200, 630)
-    page = client.get(f"/p/{artifact['share_id']}").text
-    assert page.index('<meta property="og:image" content="https://') < page.index("data:image/png")

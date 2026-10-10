@@ -181,7 +181,7 @@ describe('CatalogPackageDetail — header', () => {
     await screen.findByRole('heading', { name: 'Revenue Core' })
     const back = document.querySelector('.page-header__back')
     expect(back).toHaveAttribute('href', '/admin/data-packages/pkg1')
-    expect(back).toHaveTextContent('Back to Admin: Revenue Core')
+    expect(back).toHaveTextContent('Revenue Core in Admin')
   })
 
   it('ignores from=admin for a viewer who is not an admin', async () => {
@@ -412,7 +412,11 @@ describe('CatalogPackageDetail — Tables in this package', () => {
 
   it('renders an empty state when the package has no tables', async () => {
     mount(PATH, ok(pkg({ tables: [] })))
-    expect(await screen.findByText('No tables in this package yet.')).toBeInTheDocument()
+    expect(
+      await screen.findByText(
+        'No tables in this package yet. They appear here once an admin adds them.',
+      ),
+    ).toBeInTheDocument()
   })
 
   it('stacks each table as a card on a phone, with nothing hidden past the edge', async () => {

@@ -8,6 +8,8 @@ and resolve that set with a SINGLE call — never a per-row
 
 from __future__ import annotations
 
+import pytest
+
 
 def _register(table_id: str, name: str, source_type: str = "keboola") -> None:
     from src.db import get_system_db
@@ -204,37 +206,43 @@ def test_the_snapshot_carries_is_admin(seeded_app):
     assert analyst["is_admin"] is False
 
 
-def test_the_zero_data_override_keeps_is_admin(seeded_app):
-    """The chat route rewrites the snapshot when the caller has no tables
-    (``tables_total``/``tables_by_source`` forced to empty). That rewrite is a
-    spread, so it must not drop the key the zero-data starters need — which is
-    precisely the state ``ADMIN_ZERO_TASKS`` exists for.
-    """
-    import inspect
+def test_the_zero_data_override_keeps_is_admin(seeded_app, monkeypatch):
+    import json
+    from types import SimpleNamespace
 
-    from app.web import router
+    import app.auth.dependencies as deps
+    from app.auth import access
 
-    src = inspect.getsource(router)
-    assert '{**ctx["chat_capabilities"], "tables_total": 0, "tables_by_source": {}}' in src, (
-        "the zero-data override must spread the snapshot, not rebuild it — "
-        "rebuilding drops is_admin and sends admins the member starters"
+    monkeypatch.setattr(deps, "is_local_dev_mode", lambda: True)
+    monkeypatch.setattr(access, "has_explicit_grant", lambda *a, **k: True)
+    seeded_app["client"].app.state.chat_config = SimpleNamespace(enabled=True)
+    _register("t_override", "override_orders")
+
+    resp = seeded_app["client"].get(
+        "/chat?preview=empty", headers={"Authorization": f"Bearer {seeded_app['admin_token']}"}
     )
 
+    assert resp.status_code == 200
+    blob = resp.text.split('<script id="chat-capabilities-data" type="application/json">', 1)[1]
+    caps = json.loads(blob.split("</script>", 1)[0])
+    assert caps["is_admin"] is True
+    assert caps["tables_total"] == 0
+    assert caps["tables_by_source"] == {}
 
-# --- Plugin set matches the sandbox's effective stack, not grant-only (#1913) ---
 
-
-def test_granted_but_unsubscribed_plugin_is_excluded_from_snapshot(seeded_app):
-    """A plugin an admin merely made AVAILABLE (grant-only) is only
-    ELIGIBILITY under Model B (v28+) — ``resolve_user_marketplace`` (what the
-    sandbox actually installs from) additionally requires an explicit
-    subscription or a ``required``-tier grant before serving it. The panel
-    must agree, or it claims a plugin is "installed" that the sandbox never
-    loaded."""
+@pytest.mark.parametrize(
+    ("requirement", "subscribe", "expected_names"),
+    [
+        pytest.param("available", False, [], id="available+unsubscribed"),
+        pytest.param("available", True, ["cap-plugin"], id="available+subscribed"),
+        pytest.param("required", False, ["cap-plugin"], id="required+unsubscribed"),
+    ],
+)
+def test_a_plugin_counts_in_snapshot_only_when_in_the_served_stack(seeded_app, requirement, subscribe, expected_names):
     from app.web import router
     from src.db import get_system_db
 
-    _grant_plugin_to_analyst("cap-mp-unsub", "cap-plugin-unsub", requirement="available", subscribe=False)
+    _grant_plugin_to_analyst("cap-mp", "cap-plugin", requirement=requirement, subscribe=subscribe)
 
     conn = get_system_db()
     try:
@@ -242,42 +250,5 @@ def test_granted_but_unsubscribed_plugin_is_excluded_from_snapshot(seeded_app):
     finally:
         conn.close()
 
-    assert snap["plugins"] == []
-    assert snap["marketplace_count"] == 0
-
-
-def test_granted_and_subscribed_plugin_counts_in_snapshot(seeded_app):
-    """The other half of the same grant: once the caller actually subscribes,
-    the plugin enters their served set and the panel must show it."""
-    from app.web import router
-    from src.db import get_system_db
-
-    _grant_plugin_to_analyst("cap-mp-sub", "cap-plugin-sub", requirement="available", subscribe=True)
-
-    conn = get_system_db()
-    try:
-        snap = router._chat_capability_snapshot(conn, {"id": "analyst1"})
-    finally:
-        conn.close()
-
-    assert [p["name"] for p in snap["plugins"]] == ["cap-plugin-sub"]
-    assert snap["marketplace_count"] == 1
-
-
-def test_granted_at_required_tier_counts_without_a_subscription(seeded_app):
-    """A ``required``-tier grant is always-in-stack — the same union every
-    other stack surface (StackResolver, ``resolve_user_marketplace``)
-    honors — so it must count even with no explicit subscription row."""
-    from app.web import router
-    from src.db import get_system_db
-
-    _grant_plugin_to_analyst("cap-mp-req", "cap-plugin-req", requirement="required", subscribe=False)
-
-    conn = get_system_db()
-    try:
-        snap = router._chat_capability_snapshot(conn, {"id": "analyst1"})
-    finally:
-        conn.close()
-
-    assert [p["name"] for p in snap["plugins"]] == ["cap-plugin-req"]
-    assert snap["marketplace_count"] == 1
+    assert [p["name"] for p in snap["plugins"]] == expected_names
+    assert snap["marketplace_count"] == len(expected_names)

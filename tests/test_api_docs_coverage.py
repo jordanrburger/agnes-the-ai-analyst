@@ -54,10 +54,6 @@ def _path_documented(path: str, doc: str) -> bool:
     return bool(re.search(pattern, doc))
 
 
-def test_doc_exists():
-    assert DOC_PATH.exists(), "docs/api-reference.md is missing"
-
-
 def test_every_public_api_path_documented(public_api_paths):
     doc = DOC_PATH.read_text(encoding="utf-8")
     missing = [

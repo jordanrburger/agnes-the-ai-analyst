@@ -10,8 +10,6 @@ from __future__ import annotations
 import json
 import uuid
 
-import pytest
-
 from src.db import get_system_db
 from src.repositories.knowledge import KnowledgeRepository
 
@@ -161,8 +159,7 @@ def test_grant_create_update_delete_audited(seeded_app):
         },
         headers=h,
     )
-    if grant.status_code != 201:
-        pytest.skip(f"grant create returned {grant.status_code}: {grant.json()}")
+    assert grant.status_code == 201, grant.text
     grant_id = grant.json()["id"]
     # update (requirement → required → triggers soft downgrade audit on revert)
     c.put(

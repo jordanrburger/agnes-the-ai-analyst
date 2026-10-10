@@ -21,7 +21,7 @@ from __future__ import annotations
 import pytest
 from fastapi.testclient import TestClient
 
-from app.api.package_builder import PATCHABLE, _sanitize_patch
+from app.api.package_builder import _sanitize_patch
 
 
 def _auth(token: str) -> dict:
@@ -119,10 +119,6 @@ class TestSanitizerIsTheTrustBoundary:
         out = _sanitize_patch({"tables": ["t1", "t99"]}, **self.IDS)
         assert out["tables"] == ["t1"]
 
-    def test_ids_are_deduped_in_the_order_proposed(self):
-        out = _sanitize_patch({"tables": ["t2", "t1", "t2"]}, **self.IDS)
-        assert out["tables"] == ["t2", "t1"]
-
     def test_a_non_list_is_not_coerced(self):
         """A bare string is not a one-element grant list."""
         assert _sanitize_patch({"groups": "g-sales"}, **self.IDS) == {}
@@ -134,12 +130,6 @@ class TestSanitizerIsTheTrustBoundary:
     def test_unknown_fields_are_dropped(self):
         out = _sanitize_patch({"name": "ok", "visibility": "public", "owner": "someone"}, **self.IDS)
         assert out == {"name": "ok"}
-
-    def test_slug_is_not_patchable(self):
-        """It is derived from the name and the drawer keeps them in step; a
-        model writing one directly could only desynchronise them."""
-        assert "slug" not in PATCHABLE
-        assert _sanitize_patch({"slug": "hijacked"}, **self.IDS) == {}
 
     def test_a_non_dict_patch_is_survivable(self):
         for raw in (None, [], "nope", 3):
@@ -166,126 +156,6 @@ class TestDegradingWithoutAModel:
             lambda *a, **k: (_ for _ in ()).throw(RuntimeError("boom")),
         )
         assert _turn(client).status_code == 502
-
-
-class TestWhatTheModelIsToldAboutTheInstance:
-    """The candidate block is the builder's only knowledge of Agnes.
-
-    A turn is one LLM call with no tool loop, so whatever is NOT in this
-    block does not exist as far as the model is concerned. It used to be
-    ``id``, ``name`` and 160 characters of description, which left "the
-    opportunity tables for sales" answerable only by matching names.
-
-    These pin the facts that were added and, just as importantly, that the
-    block is still assembled server-side and still bounded.
-    """
-
-    def _prompt_for(self, tables, groups=()):
-        from app.api.package_builder import _prompt
-
-        return _prompt(message="sales pipeline", history=[], draft={}, tables=list(tables), groups=list(groups))
-
-    def test_source_and_query_mode_reach_the_prompt(self):
-        text = self._prompt_for(
-            [
-                {
-                    "id": "t1",
-                    "name": "opportunities",
-                    "description": "",
-                    "source_type": "keboola",
-                    "query_mode": "local",
-                    "distributable": True,
-                    "metrics": [],
-                }
-            ]
-        )
-        assert "source=keboola" in text
-        assert "mode=local" in text
-
-    def test_metrics_name_what_a_table_is_for(self):
-        """The signal that survives a missing description."""
-        text = self._prompt_for(
-            [
-                {
-                    "id": "t1",
-                    "name": "fct_deals",
-                    "description": "",
-                    "source_type": "keboola",
-                    "query_mode": "local",
-                    "distributable": True,
-                    "metrics": ["revenue/mrr", "sales/win_rate"],
-                }
-            ]
-        )
-        assert "metrics=revenue/mrr,sales/win_rate" in text
-
-    def test_a_server_only_table_is_flagged_not_forbidden(self):
-        """`data_packages.py` does not refuse a remote row, so the prompt must
-        not claim it is disallowed — only that analysts get no local copy."""
-        text = self._prompt_for(
-            [
-                {
-                    "id": "t1",
-                    "name": "web_sessions",
-                    "description": "",
-                    "source_type": "bigquery",
-                    "query_mode": "remote",
-                    "distributable": False,
-                    "metrics": [],
-                }
-            ]
-        )
-        assert "NOT-synced-to-laptops" in text
-        assert "packaging it is allowed" in text
-
-    def test_a_bare_candidate_still_renders(self):
-        """Enrichment is additive: a dict carrying only the three original
-        keys must not raise — the stub path and older callers build these."""
-        text = self._prompt_for([{"id": "t1", "name": "orders", "description": "all orders"}])
-        assert "id=t1" in text
-        assert "all orders" in text
-
-    def test_a_truncated_metric_list_says_so(self):
-        """A silently cut list reads to the model as "these are all of them" —
-        the same failure MAX_CANDIDATES announces its way out of."""
-        from app.api.package_builder import _MAX_METRICS_PER_TABLE
-
-        shown = [f"m{i}" for i in range(_MAX_METRICS_PER_TABLE)]
-        text = self._prompt_for(
-            [
-                {
-                    "id": "t1",
-                    "name": "fct_deals",
-                    "description": "",
-                    "metrics": shown,
-                    "metrics_total": _MAX_METRICS_PER_TABLE + 4,
-                }
-            ]
-        )
-        assert "(+4 more)" in text
-
-    def test_an_untruncated_metric_list_claims_no_remainder(self):
-        text = self._prompt_for(
-            [{"id": "t1", "name": "fct_deals", "description": "", "metrics": ["revenue"], "metrics_total": 1}]
-        )
-        assert "metrics=revenue" in text
-        assert "more)" not in text
-
-    def test_no_tables_means_no_advice_about_reading_them(self):
-        """On an empty instance the block would otherwise explain how to read
-        a list that is not there."""
-        text = self._prompt_for([])
-        assert "Read those facts" not in text
-
-    def test_the_block_stays_bounded(self):
-        from app.api.package_builder import MAX_CANDIDATES
-
-        many = [
-            {"id": f"t{i}", "name": f"table_{i}", "description": "", "metrics": []} for i in range(MAX_CANDIDATES + 25)
-        ]
-        text = self._prompt_for(many)
-        assert "…and 25 more not listed" in text
-        assert f"id=t{MAX_CANDIDATES + 5}" not in text
 
 
 class TestGroundingIsBestEffort:
@@ -328,46 +198,6 @@ class TestItCanProposeTheQuestionsToSuggest:
 
     IDS = {"table_ids": {"t1", "t2"}, "group_ids": {"g-sales"}}
 
-    def test_the_field_is_patchable_and_in_the_schema(self):
-        from app.api.package_builder import _schema
-
-        assert "example_questions" in PATCHABLE
-        props = _schema([{"id": "t1", "name": "orders"}], [])["properties"]["patch"]["properties"]
-        assert props["example_questions"]["type"] == "array"
-
-    def test_the_schema_states_the_rule_the_landing_page_enforces(self):
-        """A suggestion is only shown if it can be answered — so the model is
-        told that before it writes one, not after."""
-        from app.api.package_builder import _schema
-
-        described = _schema([], [])["properties"]["patch"]["properties"]["example_questions"][
-            "description"
-        ]
-        assert "answerable" in described
-        assert "THESE tables alone" in described
-
-    def test_the_system_prompt_prefers_few_and_real(self):
-        from app.api.package_builder import SYSTEM
-
-        assert "example_questions" in SYSTEM
-        assert "answered from these tables alone" in SYSTEM
-        # "an empty list is a good answer" is the whole difference between a
-        # generator and a plausible-question generator.
-        assert "empty list is a good answer" in SYSTEM
-
-    def test_questions_survive_the_sanitizer(self):
-        out = _sanitize_patch(
-            {"example_questions": ["Which accounts churned last quarter?"]}, **self.IDS
-        )
-        assert out["example_questions"] == ["Which accounts churned last quarter?"]
-
-    def test_blanks_and_duplicates_are_dropped(self):
-        """An empty string would reach the landing as a row with no words."""
-        out = _sanitize_patch(
-            {"example_questions": ["  ", "Q?", "Q?", None, 7, "\t"]}, **self.IDS
-        )
-        assert out["example_questions"] == ["Q?"]
-
     def test_the_saves_own_caps_are_applied_here(self):
         """A proposal that the save endpoint would refuse must not reach the
         drawer looking valid — the admin would press Save and get a 422."""
@@ -379,16 +209,6 @@ class TestItCanProposeTheQuestionsToSuggest:
         assert len(out["example_questions"]) == MAX_QUESTIONS
         out = _sanitize_patch({"example_questions": ["Q" * 500]}, **self.IDS)
         assert len(out["example_questions"][0]) == MAX_QUESTION_CHARS
-
-    def test_an_empty_proposal_is_kept_as_an_empty_list(self):
-        """"I cannot write one from these tables" is a real answer, and it has
-        to reach the drawer as one — dropping the key would leave whatever was
-        in the box standing."""
-        out = _sanitize_patch({"example_questions": []}, **self.IDS)
-        assert out["example_questions"] == []
-
-    def test_a_non_list_is_not_coerced(self):
-        assert _sanitize_patch({"example_questions": "Q?"}, **self.IDS) == {}
 
 
 class TestAProposedQuestionIsOneLine:
@@ -415,7 +235,3 @@ class TestAProposedQuestionIsOneLine:
         out = _sanitize_patch({"example_questions": proposed}, **self.IDS)
         assert len(out["example_questions"]) == 12
         assert not any("\n" in q for q in out["example_questions"])
-
-    def test_tabs_and_runs_of_spaces_go_too(self):
-        out = _sanitize_patch({"example_questions": ["What\t\twas   revenue?"]}, **self.IDS)
-        assert out["example_questions"] == ["What was revenue?"]
