@@ -141,6 +141,7 @@ wkMemoryCapture -> wkSessionAnalysis "Conversation records and knowledge-signal 
 wkMemoryCapture -> wkAnonymize "Redacts contact details before storing" "in-process"
 wkMemoryCapture -> stateDisk "Uploaded CLAUDE.local.md files and refresh hashes" "File"
 wkMemoryCapture -> appState "knowledge_items, memory_signals and detection runs" "SQL"
+wkMemoryCapture -> apiSemanticEngine "Applies an approved semantic finding as a semantic annotation" "in-process"
 
 wkSessionAnalysis -> wkLlmClient "Facet extraction" "in-process"
 wkSessionAnalysis -> webhookReceivers "Conversation export as NDJSON batches to an allowlisted endpoint" "HTTPS"

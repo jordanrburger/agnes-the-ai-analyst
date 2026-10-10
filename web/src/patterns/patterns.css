@@ -108,6 +108,16 @@
   border-color: var(--ds-primary);
 }
 
+tr.is-checked,
+tr.is-checked:hover,
+.index-card.is-checked {
+  background: var(--ds-primary-light);
+}
+
+.index-card.is-checked {
+  border-color: var(--ds-primary);
+}
+
 .index-section + .index-section {
   margin-top: 28px;
 }
@@ -4180,4 +4190,47 @@ a.prompt-list__item:is(:hover, :focus-visible) .prompt-list__go {
 .settings__main > .page-skeleton {
   flex: 1;
   min-width: 0;
+}
+
+.index-select-col {
+  width: 40px;
+}
+
+.index-select__box {
+  display: flex;
+  align-items: center;
+  height: 20px;
+}
+
+.bulk-bar {
+  position: fixed;
+  inset-inline: var(--rail-clearance, 0px) 0;
+  bottom: 16px;
+  z-index: 40;
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.bulk-bar__card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 12px;
+  border: 1px solid var(--ds-border);
+  border-radius: var(--ds-radius-btn);
+  background: var(--ds-surface);
+  box-shadow: var(--ds-shadow-md);
+  pointer-events: auto;
+}
+
+.bulk-bar__count {
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.bulk-bar__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
 }

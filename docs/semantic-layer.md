@@ -503,6 +503,109 @@ schema has no such column and cannot gain one — closing the gap means acceptin
 a per-backend difference in what a sync deletes, which is a decision, not a
 detail.
 
+## Semantic annotations: correcting a model a source owns
+
+Sometimes a model a source owns is wrong or silent about something an admin has
+verified: a column whose values need a caveat, a description that is out of
+date. Editing it at the source is the real fix, but it can take a while, and
+detaching the model gives up the sync. A **semantic annotation** fills the gap:
+Agnes's own reviewed addition to, or correction of, one attribute of one object
+in the model. The source's document is never edited. The annotation is kept
+apart from it and merged into what every reader of the model receives, the
+**effective document**.
+
+Off by default. The `semantic_annotations` switch
+(`semantic_layer.annotations_enabled` in `/admin/server-config`, no restart)
+turns the reading side on, and the feature is Postgres-only. See
+[`feature-flags.md`](feature-flags.md).
+
+### Addresses and the two ops
+
+An annotation targets one attribute through an address:
+
+```
+<model id>#<path>/<attribute>
+
+git/repo-a/retail#model/description
+git/repo-a/retail#dataset:orders/ai_context
+git/repo-a/retail#dataset:orders/field:status/ai_context
+git/repo-a/retail#metric:revenue/description
+git/repo-a/retail#relationship:orders_customers/ai_context
+git/repo-a/retail#glossary:churn/definition
+```
+
+Names are percent-encoded and matched case-insensitively; the stored address
+uses the document's own spelling. A dataset, field, metric or the model takes
+`description` or `ai_context`, a relationship only `ai_context`, a glossary
+term only `definition`.
+
+- `append_caveat` adds a line to an `ai_context`. Several caveats can stand on
+  one attribute.
+- `replace_text` replaces a `description`, a plain-text `ai_context` or a
+  glossary `definition`. At most one is live per address.
+
+The text may not state a count that goes stale ("12 datasets", "about 40
+metrics"): the submission is refused with `volatile_count` and the phrases it
+found.
+
+### From finding to annotation
+
+```bash
+agnes admin semantic findings submit 'git/repo-a/retail#dataset:orders/field:status/ai_context' \
+    --op append_caveat --text "'pending' also covers orders on hold." \
+    --statement "Checked the order export: held orders are written as pending."
+agnes admin memory proposals list --target semantic_model
+agnes admin memory proposals show <proposal id>
+agnes admin memory proposals approve <proposal id> --note "verified against the export"
+```
+
+A finding opens an improvement proposal in the memory review queue; nothing
+reaches a reader until an admin approves it there, with a note saying how the
+finding was verified. The approval may adjust the text (`--text`). An `update`
+or `retire` finding (`--action`, `--annotation <id>`) replaces or ends an
+existing annotation through the same review. Only admins submit and decide
+semantic findings; memory curators do not see them, and no agent can file one.
+
+`agnes admin semantic annotations list|show` lists what was approved, with the
+source text each annotation was drafted against. `agnes semantic-model
+annotations <slug>` shows any reader of the model the caveats and corrections
+it currently carries.
+
+### What readers get
+
+Every reader of a model's content gets the effective document: the export,
+search, `get_semantic_context` and `semantic_model_get`, validate-query, the
+`agnes pull` cache, CLAUDE.md and the semantic-layer pages. A compact context
+entry lists its caveats under `caveats`, and an object that carries an
+annotation names it in an `AGNES` custom extension, so the origin is labelled.
+The `content_hash` readers see is the effective one, so caches refresh when an
+annotation changes. Projected metric and column descriptions
+follow at the source's next sync. An annotation on a glossary term is never
+projected into the flat glossary, which every signed-in user can read; it
+reaches only the model's readers, through the effective document. While the
+switch is off, readers get the stored document, exactly as before.
+
+A detached model that still carries annotations is served by the export and
+the MCP tools with the effective hash, so an apply or update round trip on it
+must start from `agnes semantic-model export <slug> --layer source` (admin),
+or it is refused with `409 stale_document`.
+
+### Drift: the source always wins on change
+
+A sync never deletes an annotation. Every sync reconciles the model's
+annotations against the new document, whether the switch is on or not:
+
+- the source's text under an annotation changed: it is **suspended** and no
+  longer served, since it was written against text that is no longer there;
+- the object or attribute is gone: it is **orphaned**;
+- the whole model is missing from two syncs in a row: it is **orphaned**.
+
+A suspended annotation can be re-stated against the new text with an `update`
+finding, or ended with a `retire` one.
+
+Design: [`superpowers/specs/2026-10-08-semantic-layer-edits-from-findings-design.md`](superpowers/specs/2026-10-08-semantic-layer-edits-from-findings-design.md).
+HTTP reference: [`api-reference.md`](api-reference.md), *Semantic annotations*.
+
 ## Export
 
 ```bash
@@ -516,7 +619,11 @@ direct grant on the model):
 GET /api/semantic-models/retail.yaml
 ```
 
-The bytes you get back are the bytes that were stored.
+The bytes you get back are the bytes that were stored, unless approved
+[semantic annotations](#semantic-annotations-correcting-a-model-a-source-owns)
+apply to the model: then you get the effective document, re-serialized as
+YAML. An admin can ask for the stored bytes with `--layer source`
+(`?layer=source`).
 
 ## Reaching an agent: CLAUDE.md injection
 
@@ -942,7 +1049,8 @@ can already read.
 ```bash
 agnes semantic-model search <term> [--limit N] [--json]   # find models you can read
 agnes semantic-model show <slug> [--json]                 # provenance, status, content hash
-agnes semantic-model export <slug> [-o FILE]              # the document, byte for byte
+agnes semantic-model export <slug> [-o FILE]              # the document readers get; --layer source: stored bytes (admin)
+agnes semantic-model annotations <slug> [--json]          # caveats and corrections the model carries
 
 agnes semantic-model validate <file>          # offline: no server, no token
 agnes semantic-model validate-query "<SQL>"   # see "Query validation" above
@@ -992,6 +1100,10 @@ agnes admin semantic mutes [--include-expired] [--json]
 
 agnes admin semantic feedback list [--status open] [--json]
 agnes admin semantic feedback resolve <id> [--note "..."]
+
+agnes admin semantic findings submit <address> --statement "..." [--text ...] [--op ...] [--action ...]
+agnes admin semantic annotations list [--model <id>] [--status ...] [--json]
+agnes admin semantic annotations show <annotation-id> [--json]
 ```
 
 The three reports are three different questions, which is why
@@ -1027,6 +1139,10 @@ the Postgres-only refusals stay in one place.
 | `semantic_model_coverage[_tag/_untag]`, `admin_semantic_coverage`, `admin_semantic_layer_coverage` | `agnes admin semantic coverage*` / `keboola-import` |
 | `semantic_layer_health`, `semantic_mutes_list`, `mute_semantic_check`, `unmute_semantic_check` | `agnes admin semantic health` / `mutes` / `mute` / `unmute` |
 | `semantic_feedback_list` / `semantic_feedback_resolve` | `agnes admin semantic feedback list` / `resolve` |
+
+Semantic findings and annotations have no MCP tool on purpose: an agent never
+files and lands its own changes to what agents read, and agents already receive
+approved annotations merged into `semantic_model_get` and `get_semantic_context`.
 
 Two details worth knowing before an agent calls them:
 
