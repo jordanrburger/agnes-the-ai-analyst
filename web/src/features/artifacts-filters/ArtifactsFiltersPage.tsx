@@ -346,14 +346,29 @@ export function ArtifactsFiltersPage({
     : undefined
   const selectedLibraryRow = selectedContentSystem ?? selectedDesignSystem
   const linkedSelection = useRef(search.sel)
+  const libraryLoaded = isDesignSystems ? designSystems.isSuccess : contentSystems.isSuccess
+  const hasLibrarySelection = Boolean(selectedLibraryRow)
   useEffect(() => {
-    if (!linkedSelection.current || !selectedLibraryRow) return
-    if (search.sel !== linkedSelection.current) return
-    linkedSelection.current = undefined
-    document
-      .querySelector<HTMLElement>(`[data-row-title="${CSS.escape(search.sel ?? '')}"]`)
-      ?.scrollIntoView({ block: 'nearest' })
-  }, [selectedLibraryRow, search.sel])
+    if (!isLibrary || !libraryLoaded) return
+    if (!hasLibrarySelection || !search.sel) {
+      linkedSelection.current = undefined
+      return
+    }
+    const key = search.sel
+    const timer = window.setTimeout(() => {
+      const card = document
+        .querySelector<HTMLElement>(`[data-row-title="${CSS.escape(key)}"]`)
+        ?.closest<HTMLElement>('.index-card')
+      if (!card) return
+      const arrived = linkedSelection.current === key
+      linkedSelection.current = undefined
+      const box = card.getBoundingClientRect()
+      if (arrived) card.scrollIntoView({ block: 'center' })
+      else if (box.top < 0 || box.bottom > window.innerHeight)
+        card.scrollIntoView({ block: 'nearest' })
+    }, 0)
+    return () => window.clearTimeout(timer)
+  }, [isLibrary, libraryLoaded, hasLibrarySelection, search.sel])
   const examples = useQuery({
     queryKey: KEYS.designSystemExamples,
     queryFn: api.designSystemExamples,
@@ -454,9 +469,8 @@ export function ArtifactsFiltersPage({
     onSuccess: (created) => {
       setNewDesignSystemOpen(false)
       setNewDesignSystemError(null)
-      toast.success(`Created ${created.name ?? created.slug}`, {
-        description: 'Publish its first version with agnes design-system version.',
-      })
+      toast.success(`Created ${created.name ?? created.slug}`)
+      onSearch({ view: 'design-systems', sel: created.slug ?? undefined })
       return queryClient.invalidateQueries({ queryKey: KEYS.designSystems })
     },
     onError: (error) =>
@@ -677,9 +691,10 @@ export function ArtifactsFiltersPage({
     if (!id) return
     const active = document.activeElement
     if (active && active !== document.body && !drawerRef.current?.contains(active)) return
-    document
-      .querySelector<HTMLElement>(`[data-row-title="${CSS.escape(id)}"]`)
-      ?.focus({ preventScroll: true })
+    const target =
+      document.querySelector<HTMLElement>(`[data-row-title="${CSS.escape(id)}"]`) ??
+      searchRef.current
+    target?.focus({ preventScroll: true })
   }, [search.sel])
   const detailsHref = (row: ArtifactRowData) => searchHref({ ...search, sel: row.id })
   const settingsHref = (row: ArtifactRowData) =>

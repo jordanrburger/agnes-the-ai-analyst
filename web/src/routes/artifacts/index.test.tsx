@@ -342,10 +342,8 @@ describe('ArtifactsFiltersPage', () => {
     await waitFor(() => expect(history.location.search).toContain('sel=exec-report'))
     const details = await screen.findByRole('complementary', { name: 'Design system' })
     expect(within(details).getByText(/Agnes design system exec-report/)).toBeInTheDocument()
-    expect(within(details).getByRole('link', { name: /Open style guide/ })).toHaveAttribute(
-      'href',
-      'https://artifacts.example.com/ds/exec-report',
-    )
+    for (const link of within(details).getAllByRole('link', { name: /Open style guide/ }))
+      expect(link).toHaveAttribute('href', 'https://artifacts.example.com/ds/exec-report')
     await user.click(within(details).getByRole('button', { name: 'Close details' }))
     await waitFor(() => expect(history.location.search).not.toContain('sel='))
     await user.click(screen.getByRole('button', { name: 'New design system' }))

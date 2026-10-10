@@ -1,4 +1,4 @@
-import { Badge, Button, FormGroup, Label } from '@keboola/design'
+import { Badge, Button, FormGroup, Label, Tooltip } from '@keboola/design'
 import { ExternalLink, X } from '@keboola/design/icons'
 import { useState, type MouseEvent } from 'react'
 import { IndexBody, SidePanel, StateView } from '../../patterns'
@@ -56,6 +56,10 @@ function GuideLink({ row }: { row: DesignSystemRow }) {
 
 export function designSystemKey(row: DesignSystemRow): string {
   return row.slug || row.id
+}
+
+function firstVersionPrompt(row: DesignSystemRow): string {
+  return `Build the first version of the Agnes design system ${row.slug} from our brand guidelines and our codebase. Follow the artifact-publisher skill and push the bundle with agnes design-system version ${row.slug} bundle.json.`
 }
 
 export function designSystemChatPrompt(row: DesignSystemRow): string {
@@ -203,17 +207,33 @@ export function DesignSystemDetails({
           <span className="tw:text-xs tw:font-medium" style={{ color: T.textMuted }}>
             {inSheet ? null : 'Design system'}
           </span>
-          {!inSheet && (
-            <Button
-              type="button"
-              variant="invisible"
-              size="small"
-              aria-label="Close details"
-              onClick={onClose}
-            >
-              <X aria-hidden size={16} />
-            </Button>
-          )}
+          <span className="tw:flex tw:items-center tw:gap-1">
+            {published && row.guide_url && (
+              <Tooltip tooltip="Open style guide" triggerAsChild>
+                <Button asChild variant="invisible" size="small">
+                  <a
+                    href={row.guide_url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    aria-label="Open style guide"
+                  >
+                    <ExternalLink aria-hidden size={16} />
+                  </a>
+                </Button>
+              </Tooltip>
+            )}
+            {!inSheet && (
+              <Button
+                type="button"
+                variant="invisible"
+                size="small"
+                aria-label="Close details"
+                onClick={onClose}
+              >
+                <X aria-hidden size={16} />
+              </Button>
+            )}
+          </span>
         </div>
         <h2 className="tw:text-xl tw:font-semibold" style={{ color: T.text, margin: 0 }}>
           {row.name || row.slug}
@@ -238,10 +258,13 @@ export function DesignSystemDetails({
           </span>
         </section>
       ) : (
-        <p className="tw:text-sm" style={{ color: T.textSecondary, margin: 0 }}>
-          No version yet, so artifacts can&apos;t use it. Publish its first version with{' '}
-          <code>agnes design-system version {row.slug} bundle.json</code>.
-        </p>
+        <section className="tw:flex tw:flex-col tw:gap-3" aria-label="Publish a first version">
+          <p className="tw:text-sm" style={{ color: T.textSecondary, margin: 0 }}>
+            No version yet, so artifacts can&apos;t use it. Ask your agent to build its first
+            version.
+          </p>
+          <AgentPrompt prompt={firstVersionPrompt(row)} />
+        </section>
       )}
       <dl
         className="tw:grid tw:gap-x-4 tw:gap-y-2 tw:text-sm"
