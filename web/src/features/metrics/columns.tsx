@@ -25,6 +25,7 @@ function isPlainClick(event: MouseEvent<HTMLAnchorElement>): boolean {
 export function metricColumns(
   governance: boolean,
   onOpen: (row: MetricRow) => void,
+  fromChat?: string,
 ): Column<MetricRow>[] {
   const columns: Column<MetricRow>[] = [
     {
@@ -32,7 +33,7 @@ export function metricColumns(
       header: 'Metric',
       cell: (row) => (
         <Link
-          href={metricPath(row.id)}
+          href={metricPath(row.id) + (fromChat ? `?from_chat=${encodeURIComponent(fromChat)}` : '')}
           onClick={(event) => {
             if (!isPlainClick(event)) return
             event.preventDefault()

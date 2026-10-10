@@ -592,8 +592,11 @@ async def _refresh_oauth_token_with_lease(
     from app.coordination.factory import coordination
     from src.repositories import mcp_source_oauth_clients_repo, mcp_user_oauth_tokens_repo
 
-    tokens_repo = mcp_user_oauth_tokens_repo()
-    row = tokens_repo.get(source_id, user_id)
+    try:
+        tokens_repo = mcp_user_oauth_tokens_repo()
+        row = tokens_repo.get(source_id, user_id)
+    except Exception as exc:
+        raise PerUserCredentialUnavailable(source_id) from exc
     if row is None:
         return None
     if not _needs_refresh(row):
@@ -763,7 +766,10 @@ async def _resolve_oauth_access_token(
         return None
     from src.repositories import mcp_user_oauth_tokens_repo
 
-    row = mcp_user_oauth_tokens_repo().get(source_id, caller_user_id)
+    try:
+        row = mcp_user_oauth_tokens_repo().get(source_id, caller_user_id)
+    except Exception as exc:
+        raise PerUserCredentialUnavailable(source_id) from exc
     if row is None:
         return None
     if not _needs_refresh(row):

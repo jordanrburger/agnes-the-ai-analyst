@@ -52,11 +52,15 @@ be, a checklist), a **writing style** says how its sentences are written
 (length limits, rules, words to avoid), and a **design system** says how it
 looks. Document types and writing styles are the two kinds of **content
 system**. Several document types come with {{ brand }} (a design proposal, a
-data report, a findings report, a strategy brief, a living register, a
+data report, a decision report, a findings report, a strategy brief, a living register, a
 runbook, a company strategy, a product feature, an end-to-end test plan and
 more), and so do several writing styles (plain language, simple technical
 English, concise executive and others). Colleagues can publish their own to
 the [Library](/library).
+
+A decision report ends in a recommendation: it states each KPI's status against
+its target, the likely cause of each problem, and one action per problem chosen
+only from a closed list of actions that the author or the company declares.
 
 Ask for one by name in a chat ("write this as a findings report, in plain
 language") or pick it under **Document type** and **Writing style** when you
@@ -388,6 +392,17 @@ ways they can run:
 
 Live data is easiest to set up with an assistant: ask it to add live
 queries to your artifact, or use the `agnes artifact data-settings` command.
+
+**Verified numbers.** A query can name an approved metric instead of
+carrying SQL of its own. {{ brand }} then writes the SQL from the metric's
+approved definition, and each number is marked *verified* only while the
+approval still stands, the data behind it can be traced and it is fresh
+enough. A number from your own SQL is never verified; if the approval is
+revoked or the metric changes, its rows are withheld until you publish a new
+version. Readers open *Check numbers* in the document menu to see, on a page
+the document's author cannot change, who approved the metric, how old the data
+is and when it expires. An approved metric is needed to publish one; ask the
+metric's owner in the metric catalog.
 
 **For authors: binding charts to their data.** For **Pick** and **Region**
 to hand {{ brand }} the numbers behind an element, the element must say

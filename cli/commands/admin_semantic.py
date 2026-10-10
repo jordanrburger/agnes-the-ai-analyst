@@ -39,6 +39,7 @@ from pathlib import Path
 import typer
 
 from cli.client import api_delete, api_get, api_post, error_detail_object
+from cli.query_hints import volatile_count_lines
 from src.semantic.adapters import adapter_names
 
 admin_semantic_app = typer.Typer(help="Admin: the semantic layer — documents, their sources, and its health")
@@ -1273,3 +1274,114 @@ def feedback_resolve(
         typer.echo(json.dumps(body, indent=2, default=str))
         return
     typer.echo(f"Resolved: {feedback_id} by {body.get('resolved_by')}")
+
+
+findings_app = typer.Typer(help="Admin: findings about a semantic model, submitted as proposals for review")
+admin_semantic_app.add_typer(findings_app, name="findings")
+
+annotations_app = typer.Typer(help="Admin: approved caveats and corrections layered over source-owned semantic models")
+admin_semantic_app.add_typer(annotations_app, name="annotations")
+
+_FINDINGS_PATH = "/api/admin/semantic-findings"
+_ANNOTATIONS_PATH = "/api/admin/semantic-annotations"
+_ANNOTATION_STATUSES = ("active", "suspended", "orphaned", "retired", "superseded", "landed")
+
+
+def _fail_annotation(resp, what: str) -> None:
+    _fail_needs_postgres(resp, what)
+    detail = _detail(resp)
+    if detail.get("error") == "volatile_count":
+        for line in volatile_count_lines(detail.get("counts") or []):
+            typer.echo(line, err=True)
+        raise typer.Exit(1)
+    _fail(resp)
+
+
+@findings_app.command("submit")
+def findings_submit(
+    address: str = typer.Argument(
+        ...,
+        help="<model id>#<path>/<attribute>, e.g. git/repo-a/retail#dataset:orders/field:status/ai_context",
+    ),
+    statement: str = typer.Option(..., "--statement", help="What you found, in one sentence"),
+    text: str | None = typer.Option(None, "--text", help="The caveat, or the full replacement text"),
+    op: str | None = typer.Option(None, "--op", help="append_caveat or replace_text"),
+    action: str = typer.Option("create", "--action", help="create, update or retire"),
+    annotation_id: str | None = typer.Option(None, "--annotation", help="The annotation an update or retire acts on"),
+    supersedes: list[str] = typer.Option([], "--supersedes", help="A memory item this finding replaces (repeatable)"),
+    as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
+):
+    """Submit a finding about a source-owned semantic model; it opens a proposal for review (admin only).
+
+    Mirrors `POST /api/admin/semantic-findings`. Approve it in the review queue:
+    `agnes admin memory proposals approve <id>`.
+    """
+    body = {
+        "address": address,
+        "statement": statement,
+        "action": action,
+        "new_text": text,
+        "op": op,
+        "annotation_id": annotation_id,
+        "supersedes_memory_item_ids": list(supersedes),
+    }
+    resp = api_post(_FINDINGS_PATH, json={k: v for k, v in body.items() if v is not None})
+    if resp.status_code != 201:
+        _fail_annotation(resp, "Submitting a finding")
+    data = resp.json()
+    if as_json:
+        typer.echo(json.dumps(data, indent=2, default=str))
+        return
+    typer.echo(f"Proposal {data['proposal_id']} opened for {data['address']}.")
+    typer.echo(f"  Review it: agnes admin memory proposals show {data['proposal_id']}")
+
+
+@annotations_app.command("list")
+def annotations_list(
+    model_id: str | None = typer.Option(None, "--model", help="Only this semantic model id"),
+    status: str | None = typer.Option(None, "--status", help=", ".join(_ANNOTATION_STATUSES)),
+    limit: int = typer.Option(200, "--limit", min=1, max=500),
+    as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
+):
+    """List semantic annotations, newest first (admin only).
+
+    Mirrors `GET /api/admin/semantic-annotations`.
+    """
+    params = {k: v for k, v in {"model_id": model_id, "status": status, "limit": limit}.items() if v is not None}
+    resp = api_get(_ANNOTATIONS_PATH, params=params)
+    if resp.status_code != 200:
+        _fail_annotation(resp, "Semantic annotations")
+    data = resp.json()
+    if as_json:
+        typer.echo(json.dumps(data, indent=2, default=str))
+        return
+    if not data["annotations"]:
+        typer.echo("No semantic annotations.")
+        return
+    for a in data["annotations"]:
+        typer.echo(f"{a['id']}  {a['status']:<10}  {a['op']:<13}  {a['address']}")
+
+
+@annotations_app.command("show")
+def annotations_show(
+    annotation_id: str = typer.Argument(..., help="Annotation id from `agnes admin semantic annotations list`"),
+    as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
+):
+    """Show one semantic annotation and the source text it was drafted against (admin only).
+
+    Mirrors `GET /api/admin/semantic-annotations/{id}`.
+    """
+    resp = api_get(f"{_ANNOTATIONS_PATH}/{annotation_id}")
+    if resp.status_code == 404:
+        typer.echo(f"No semantic annotation {annotation_id!r}.", err=True)
+        typer.echo("  Find the id: agnes admin semantic annotations list", err=True)
+        raise typer.Exit(1)
+    if resp.status_code != 200:
+        _fail_annotation(resp, "Semantic annotations")
+    data = resp.json()
+    if as_json:
+        typer.echo(json.dumps(data, indent=2, default=str))
+        return
+    typer.echo(f"{data['address']}  ({data['status']}, {data['op']})")
+    typer.echo(f"Source text: {data['base_text'] or '(empty)'}")
+    typer.echo(f"Annotation:  {data['text']}")

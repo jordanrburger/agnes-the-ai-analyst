@@ -848,6 +848,7 @@ class ArtifactsService:
                     number,
                     queries_key=queries_key,
                     queries_hash=queries.hash,
+                    metrics=queries.metric_usage(),
                 )
             if state == "live":
                 head = self.repo.recompute_head(conn, artifact_id)
@@ -1911,9 +1912,12 @@ class ArtifactsService:
         """
         if queries is None:
             return None
+        from src.artifacts.verified_metrics import pin_entry
         from src.repositories import table_registry_repo
 
-        return validate_manifest(queries, remote_allowed=remote_allowed, catalog=table_registry_repo())
+        return validate_manifest(
+            queries, remote_allowed=remote_allowed, catalog=table_registry_repo(), metric_pinner=pin_entry
+        )
 
     def set_visibility(self, *, actor: Any, artifact_id: str, visibility: str) -> dict:
         """Switch between an instance-only and a public link."""

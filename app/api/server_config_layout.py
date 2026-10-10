@@ -1517,6 +1517,15 @@ FIELDS: dict[str, _Field] = {
         "help": "A top-10 list of the most active people, visible to everyone.",
         "control": "toggle",
     },
+    "features.telemetry_session_download": {
+        "label": "Let people download their telemetry sessions",
+        "area": "privacy",
+        "group": "Optional pages",
+        "tier": "advanced",
+        "help": "Adds Download to sessions sent over telemetry in the Activity center. "
+        "Only the person who owns a session can download it.",
+        "control": "toggle",
+    },
     "data_source.type": {
         "label": "Main data source",
         "area": "data",
@@ -2126,6 +2135,16 @@ FIELDS: dict[str, _Field] = {
         "re-analyzes past history once when turned on.",
         "control": "toggle",
         "essential": 28,
+    },
+    "semantic_layer.annotations_enabled": {
+        "label": "Turn on semantic annotations",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "basic",
+        "help": "Lets admins approve reviewed caveats and corrections to semantic "
+        "models a source owns; every reader of the model then receives them. "
+        "Turning it off hides them without deleting them.",
+        "control": "toggle",
     },
     "materialize.lock_ttl_seconds": {
         "label": "Reclaim stale lock after",

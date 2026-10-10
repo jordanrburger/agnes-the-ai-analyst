@@ -179,6 +179,7 @@ class TestServerConfigFeatureFlagsInventory:
             "session_analysis",
             "session_analysis_clustering",
             "corporate_memory_v2",
+            "semantic_annotations",
             "data_apps_allow_same_origin",
             "artifacts",
             "library_show_unverified_trust",
@@ -216,6 +217,7 @@ class TestServerConfigFeatureFlagsInventory:
             "rail_library_bands",
             "named_browse_destinations",
             "activity_leaderboard",
+            "telemetry_session_download",
         }
         # The retired `instance.experience` preset no longer leads the
         # inventory as an informational row — it is not an operator switch

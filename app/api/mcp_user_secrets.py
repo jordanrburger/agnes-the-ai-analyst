@@ -241,9 +241,10 @@ async def test_my_secret(source_id: str, user: dict = Depends(get_current_user))
         PerUserCredentialMissing,
         RateLimited,
         check_rate_limit,
+        credential_read_refusal,
         enforce_per_user_credential,
     )
-    from connectors.mcp.client import list_tools_async
+    from connectors.mcp.client import PerUserCredentialUnavailable, list_tools_async
 
     deny_principal(user)
     source = mcp_sources_repo().get(source_id)
@@ -264,6 +265,8 @@ async def test_my_secret(source_id: str, user: dict = Depends(get_current_user))
         enforce_per_user_credential(source, user["id"])
     except PerUserCredentialMissing as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except PerUserCredentialUnavailable as exc:
+        raise HTTPException(status_code=403, detail=credential_read_refusal(source)) from exc
 
     # This dials the upstream with the CALLER'S OWN credential, so it takes the
     # same two gates the runtime forwards and the admin probes take: a disabled
@@ -307,17 +310,20 @@ async def test_my_secret(source_id: str, user: dict = Depends(get_current_user))
             detail=f"{source.get('name') or source_id} is not configured correctly. Ask an admin to check it.",
         )
 
-    if (source.get("auth_method") or "").lower() == "oauth":
-        # OAuth sources have no ``mcp_user_secrets`` row at all — the value
-        # to redact out of a failure message is the stored access token.
-        from src.repositories import mcp_user_oauth_tokens_repo
+    try:
+        if (source.get("auth_method") or "").lower() == "oauth":
+            from src.repositories import mcp_user_oauth_tokens_repo
 
-        oauth_row = mcp_user_oauth_tokens_repo().get(source_id, user["id"])
-        token = (oauth_row or {}).get("access_token") or ""
-    else:
-        token = per_user_secrets_repo().get(source_id, user["id"]) or ""
+            oauth_row = mcp_user_oauth_tokens_repo().get(source_id, user["id"])
+            token = (oauth_row or {}).get("access_token") or ""
+        else:
+            token = per_user_secrets_repo().get(source_id, user["id"]) or ""
+    except Exception as exc:
+        raise HTTPException(status_code=403, detail=credential_read_refusal(source)) from exc
     try:
         tools = await list_tools_async(source, caller_user_id=user["id"])
+    except PerUserCredentialUnavailable as exc:
+        raise HTTPException(status_code=403, detail=credential_read_refusal(source)) from exc
     except Exception as exc:  # upstream unreachable / bad token
         # Log the sanitized cause for operators; show the user a friendly,
         # actionable line rather than a raw SDK/TaskGroup exception string

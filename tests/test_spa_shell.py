@@ -95,6 +95,20 @@ def test_load_spa_routes_rejects_bad_entries(tmp_path: Path, entry: object, need
         spa.parse_spa_routes(json.loads(p.read_text()))
 
 
+@pytest.mark.parametrize(
+    "entry, sheet",
+    [
+        ({"path": "/x", "spa": True, "chrome": "app", "admin": False}, True),
+        ({"path": "/x", "spa": True, "chrome": "app", "admin": False, "sheet": False}, False),
+        ({"path": "/x", "spa": True}, False),
+        ({"path": "/x", "spa": True, "sheet": True}, True),
+    ],
+)
+def test_app_chrome_pages_sit_on_the_white_sheet_by_default(entry: dict, sheet: bool) -> None:
+    (route,) = spa.parse_spa_routes({"routes": [entry]})
+    assert route.sheet is sheet
+
+
 def test_access_names_a_registered_check(tmp_path: Path) -> None:
     p = tmp_path / "r.json"
     p.write_text(json.dumps({"routes": [{"path": "/w", "spa": True, "access": "wallet", "admin": False}]}))
