@@ -654,6 +654,7 @@ from app.api.admin_doctor import router as admin_doctor_router
 from app.api.admin_keboola_test import router as admin_keboola_test_router
 from app.api.attachments import router as attachments_router
 from app.api.jira_webhooks import router as jira_webhooks_router
+from app.api.certification_requests import router as certification_requests_router
 from app.api.certified_queries import router as certified_queries_router
 from app.api.metric_approvals import router as metric_approvals_router
 from app.api.metrics import router as metrics_router
@@ -3345,6 +3346,7 @@ def create_app() -> FastAPI:
     app.include_router(jira_webhooks_router)
     app.include_router(metrics_router)
     app.include_router(certified_queries_router)
+    app.include_router(certification_requests_router)
     app.include_router(metric_approvals_router)
     app.include_router(glossary_router)
     app.include_router(documentation_router)

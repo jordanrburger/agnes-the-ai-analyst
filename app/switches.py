@@ -558,6 +558,22 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="memory_trust_upstream_approval",
+        config_keys=("corporate_memory_v2", "trust_upstream_approval"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Applies a create or update proposal that came from a note Keboola Kai already approved without a "
+            "second person, when its memory check passes, it names one domain, has no conflict or directive "
+            "finding and an organisation-wide audience. Inert until memory checks exist. Needs "
+            "`corporate_memory_v2` on."
+        ),
+    ),
+    Switch(
         name="semantic_annotations",
         config_keys=("semantic_layer", "annotations_enabled"),
         env_var="",

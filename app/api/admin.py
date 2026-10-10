@@ -4029,6 +4029,17 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": 2,
             "hint": "Under auto: how many different users' conversations must support a proposal. Clamped 1-50.",
         },
+        "trust_upstream_approval": {
+            "kind": "bool",
+            "default": False,
+            "hint": (
+                "Apply a note a Keboola Kai project already approved without a person. Only a create or "
+                "update of a verified memory that names exactly one domain (the memory domain tagged to "
+                "the connection) and conflicts with nothing is applied; distinct-user support and "
+                "approval_policy are not consulted. Everything else still waits for a person. Memory "
+                "checks are not built yet, so this currently applies nothing."
+            ),
+        },
     },
     "wallet": {
         "enabled": {
