@@ -113,7 +113,7 @@
   cursor: pointer;
 }
 .pdw-tables__row:last-child { border-bottom: 0; }
-.pdw-tables__row:hover { background: color-mix(in srgb, var(--ds-text-primary) 4%, transparent); }
+.pdw-tables__row:hover { background: var(--ds-state-hover); }
 .pdw-tables__row input { margin-top: 3px; flex: 0 0 auto; accent-color: var(--ds-primary); }
 .pdw-tables__g { min-width: 0; display: flex; flex-direction: column; }
 .pdw-tables__n { font-size: 13px; font-weight: 500; color: var(--ds-text-primary); }
@@ -152,7 +152,7 @@
   transition: transform .12s ease;
 }
 .pdw-grp[open] > .pdw-grp__sum::before { transform: rotate(90deg); }
-.pdw-grp__sum:hover { background: color-mix(in srgb, var(--ds-text-primary) 4%, transparent); }
+.pdw-grp__sum:hover { background: var(--ds-state-hover); }
 .pdw-grp__box { flex: 0 0 auto; accent-color: var(--ds-primary); }
 .pdw-grp__name { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pdw-grp__n {
@@ -328,7 +328,7 @@
 .ag-pick .pdw-tables__row:last-child { border-bottom: 0; }
 
 .ag-pick .pdw-tables__row:hover {
-    background: color-mix(in srgb, var(--ds-primary) 7%, transparent);
+    background: var(--ds-state-hover);
 }
 
 /* The label's two lines are the only thing that should stack.
@@ -435,7 +435,7 @@
 .pdw-pickfoot__opt:hover,
 .pdw-pickfoot__opt:focus-visible {
     border-color: var(--ds-primary);
-    background: color-mix(in srgb, var(--ds-primary) 6%, var(--ds-surface));
+    background: var(--ds-state-hover);
 }
 
 .pdw-pickfoot__label {

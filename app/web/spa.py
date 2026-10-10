@@ -144,8 +144,28 @@ ACCESS: dict[str, Callable[[dict[str, Any]], bool]] = {
     "user_memory": _user_memory_page_visible,
 }
 CHROMES: Final = frozenset({"admin", "app", "bare"})
-REDIRECTS: dict[str, Callable[[], str | None]] = {
-    "privacy_policy": get_privacy_policy_url,
+def _data_apps_library_redirect(user: dict[str, Any] | None) -> str | None:
+    from app.instance_config import feature_enabled
+    from app.resource_types import ResourceType
+    from src.repositories import data_apps_repo, resource_grants_repo
+
+    if user is None or not feature_enabled("data_apps", "enabled", env_var="AGNES_DATA_APPS_ENABLED", default=False):
+        return None
+    try:
+        grants = set(resource_grants_repo().list_resource_ids_for_user(user["id"], ResourceType.DATA_APP.value))
+    except Exception as e:
+        log.warning("/apps: could not resolve data-app grants: %s", e)
+        grants = set()
+    visible = any(
+        r.get("state") != "linked_hidden" and (r["owner_user_id"] == user["id"] or r["slug"] in grants)
+        for r in data_apps_repo().list(include_drafts=False, limit=100000)
+    )
+    return "/library?section=data_app" if visible else None
+
+
+REDIRECTS: dict[str, Callable[[dict[str, Any] | None], str | None]] = {
+    "privacy_policy": lambda _user: get_privacy_policy_url(),
+    "data_apps_library": _data_apps_library_redirect,
 }
 _SHELL_TEMPLATES: Final = {
     "admin": "spa_shell_admin.html",
@@ -331,6 +351,16 @@ def _data_app_exists(slug: str, user: dict[str, Any]) -> bool:
     return row is not None and row.get("state") != "linked_hidden"
 
 
+def _data_app_denied(slug: str, user: dict[str, Any]) -> str | None:
+    from app.auth.data_app_viewer import can_view_data_app
+    from src.repositories import data_apps_repo
+
+    row = data_apps_repo().get_by_slug(slug)
+    if row is None or can_view_data_app(user["id"], row):
+        return None
+    return f"not_shared:data app:{row.get('name') or slug}"
+
+
 def _wallet_purchase_exists(purchase_id: str, user: dict[str, Any]) -> bool:
     from src.repositories import RequiresPostgresBackend, wallet_repo
 
@@ -461,7 +491,7 @@ ENTITIES: dict[str, EntityLookup] = {
         not_found="certified_query_not_found",
         splat_exists=_certified_query_readable,
     ),
-    "data_app": EntityLookup(exists=_data_app_exists, not_found="data_app_not_found"),
+    "data_app": EntityLookup(exists=_data_app_exists, not_found="data_app_not_found", denied=_data_app_denied),
     "doc_page": EntityLookup(exists=_doc_page_exists, not_found="Documentation page not found"),
     "recipe_by_slug": EntityLookup(exists=_recipe_slug_exists, not_found="recipe_not_found"),
 }
@@ -1053,7 +1083,7 @@ def _make_handler(route: SpaRoute, routes: list[SpaRoute]) -> Callable[..., Any]
 
     async def handler(request: Request, user: dict | None = Depends(dependency)) -> Response:
         if route.redirect is not None:
-            target = REDIRECTS[route.redirect]()
+            target = await run_in_threadpool(REDIRECTS[route.redirect], user)
             if target:
                 return RedirectResponse(target, status_code=302)
         if route.guard in REQUEST_GUARDS:

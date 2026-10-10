@@ -25,7 +25,7 @@
       "destructiveForeground": "255 255 255",
       "success": "15 118 110",
       "warning": "161 98 7",
-      "info": "28 57 148"
+      "info": "7 89 133"
     },
     "colorsDark": {
       "primary": "78 192 150",
@@ -57,7 +57,7 @@
     "radii": {
       "sm": "6px",
       "md": "8px",
-      "lg": "12px"
+      "lg": "10px"
     },
     "shadows": {
       "sm": "0 1px 2px rgba(15, 23, 42, 0.05)",
@@ -83,7 +83,7 @@
         "--ds-text-primary": "#0f172a",
         "--ds-text-secondary": "#475569",
         "--ds-text-muted": "#5c6b80",
-        "--ds-text-disabled": "#cbd5e1",
+        "--ds-text-disabled": "#94a3b8",
         "--ds-hero-bg": "#1f1e1c",
         "--ds-hero-bg-deep": "#141312",
         "--ds-hero-ink": "#f4f3f1",
@@ -95,9 +95,9 @@
         "--ds-code-bg": "#1c1b1a",
         "--ds-code-ink": "#e8e6e3",
         "--ds-code-yellow": "#ffd866",
-        "--ds-info-bg": "#eef3ff",
-        "--ds-info-ink": "#1c3994",
-        "--ds-info-line": "#4f7cf2",
+        "--ds-info-bg": "#f0f9ff",
+        "--ds-info-ink": "#075985",
+        "--ds-info-line": "#7dd3fc",
         "--ds-warn-bg": "#fff7e8",
         "--ds-warn-ink": "#a16207",
         "--ds-warn-line": "#f6dfb4",

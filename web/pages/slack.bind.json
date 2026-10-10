@@ -1,10 +1,10 @@
 {
   "path": "/slack/bind",
   "status": {
-    "state": "staged"
+    "state": "flipped"
   },
   "route": {
-    "spa": false,
+    "spa": true,
     "title": "Link Slack",
     "chrome": "app",
     "admin": false,
@@ -14,7 +14,9 @@
     "maxDiffRatio": 0.001,
     "masks": []
   },
-  "staged": {
+  "mirror": {
+    "legacy_route": "/_legacy/slack/bind",
+    "flipped": "2026-10-10",
     "heads": {
       "jinja": [
         "app/web/templates/slack_bind.html"
