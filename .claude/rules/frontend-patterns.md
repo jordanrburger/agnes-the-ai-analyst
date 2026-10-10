@@ -100,6 +100,17 @@ under `web/src/routes/` is data hooks (queries, mutations, local state) plus
 exactly one archetype — never hand-built layout, and never a `@keboola/design`
 component imported directly into a route.
 
+## Lists use one toolbar: views, find, display, act
+
+A list splits its controls by job, one control per job, in this order:
+
+1. **Views** (`ViewTabs`, `IndexPage` `views`): which set of records. Stat cards, segmented controls and standalone Selects that pick records become view tabs, with counts.
+2. **Find**: the search box, then one Filter menu (`IndexPage` `facets`), with the applied chips, "Clear all" and an "N of M" count under it.
+3. **Display** (`DisplayMenu`, `IndexPage` `display`): how results look, never which records. Layout, Ordering (sort lives only here), Grouping, fields shown.
+4. **Act**: the primary action goes in the page header (`primaryAction`), never the toolbar.
+
+Show only what the list needs; a short list may have only search. The list state (view, search, filters, ordering) lives in the URL. The legacy `IndexPage` `filter` slot and `ExclusiveFacetFilter` are frozen by `web/src/patterns/list-toolbar-guard.test.ts` and `list-toolbar-baseline.json` (it only shrinks). The full rules, with a live example, are the `Rules` story at `Patterns/ListToolbar`; the reasoning is D17 in `frontend-decisions.md`.
+
 ## A missing element is a pattern change
 
 If a page needs something `web/src/patterns/` does not offer yet — a new

@@ -190,3 +190,10 @@ part of a page, and a page only passes the text screen readers announce.
 **Why:** The shell, the router and every archetype then draw the same frame,
 so the page fills in where it stands instead of the footer showing first.
 **Source:** `web/src/patterns/PageSkeleton.tsx`
+
+### D20: How is a list page's toolbar laid out?
+
+**Answer:** One control per job. Views (tab row, with counts) pick the set of records, one Filter menu narrows it, one Display menu arranges it (layout, ordering, grouping, fields shown), and the primary action sits in the page header, not the toolbar. Stat cards become view tabs with counts. Rules: `Rules` story at `Patterns/ListToolbar`.
+**Why:** Nine list pages each built their own filter bar, so status was shown eight ways, sort lived in four places and the primary action in three.
+**Source:** keboola/agnes-the-ai-analyst#4016 (Design B), list-toolbar pattern PR
+
