@@ -25,7 +25,7 @@ export const Route = createFileRoute('/certified-queries/')({
 })
 
 function CertifiedQueriesRoute() {
-  const { api } = Route.useRouteContext()
+  const { api, bootstrap } = Route.useRouteContext()
   const client = useMemo(() => certifiedQueriesApi(api), [api])
   const search = Route.useSearch()
   const navigate = Route.useNavigate()
@@ -102,7 +102,8 @@ function CertifiedQueriesRoute() {
           {
             key: 'owner',
             label: 'Owner',
-            values: () => [OWNER_FACET_VALUE],
+            values: (row: CertifiedQuery) =>
+              row.owner?.user_id === bootstrap.user.id ? [OWNER_FACET_VALUE] : [],
             options: [OWNER_FACET_VALUE],
           },
         ],
