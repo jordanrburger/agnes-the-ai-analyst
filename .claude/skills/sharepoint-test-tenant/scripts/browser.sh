@@ -4,11 +4,14 @@ PROFILE="${M365_PROFILE:-$HOME/.chrome-profiles/m365-test-tenant}"
 PORT="${M365_CDP_PORT:-9333}"
 mkdir -p "$PROFILE"
 if curl -fs "localhost:$PORT/json/version" >/dev/null; then
-  owners=$(pgrep -ax chrome | grep -e "--remote-debugging-port=$PORT" || true)
-  if [[ -z "$owners" ]] || grep -qv -e "--user-data-dir=$PROFILE" <<<"$owners"; then
-    echo "Port $PORT is held by a Chrome without profile $PROFILE; close it or set M365_CDP_PORT" >&2
-    exit 1
-  fi
+  pids=$(ss -ltnpH "sport = :$PORT" | grep -o 'pid=[0-9]*' | cut -d= -f2 | sort -u)
+  [[ -n "$pids" ]] || { echo "Port $PORT is held by a process this user cannot inspect; set M365_CDP_PORT" >&2; exit 1; }
+  for pid in $pids; do
+    if ! tr '\0' '\n' <"/proc/$pid/cmdline" | grep -qxF -- "--user-data-dir=$PROFILE"; then
+      echo "Port $PORT is held by pid $pid, not the Chrome with profile $PROFILE; close it or set M365_CDP_PORT" >&2
+      exit 1
+    fi
+  done
   echo "Chrome already listening on $PORT (profile $PROFILE)"
   exit 0
 fi

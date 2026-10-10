@@ -7,18 +7,44 @@ from typing import Any
 from playwright.async_api import async_playwright
 
 
-def require_isolated_profile(port: str, profile: str) -> None:
-    owners = []
-    for proc in Path("/proc").glob("[0-9]*"):
+def listening_socket_inodes(port: int) -> set[str]:
+    inodes = set()
+    for table in ("/proc/net/tcp", "/proc/net/tcp6"):
         try:
-            if (proc / "comm").read_text().strip() != "chrome":
-                continue
-            args = (proc / "cmdline").read_bytes().split(b"\0")
+            rows = Path(table).read_text().splitlines()[1:]
         except OSError:
             continue
-        if f"--remote-debugging-port={port}".encode() in args:
-            owners.append(args)
-    if not owners or any(f"--user-data-dir={profile}".encode() not in args for args in owners):
+        for row in rows:
+            fields = row.split()
+            if fields[3] == "0A" and int(fields[1].rsplit(":", 1)[1], 16) == port:
+                inodes.add(f"socket:[{fields[9]}]")
+    return inodes
+
+
+def listener_pids(port: int) -> set[str]:
+    sockets = listening_socket_inodes(port)
+    pids = set()
+    for fd in Path("/proc").glob("[0-9]*/fd/*"):
+        try:
+            if os.readlink(fd) in sockets:
+                pids.add(fd.parts[2])
+        except OSError:
+            continue
+    return pids
+
+
+def require_isolated_profile(port: str, profile: str) -> None:
+    pids = listener_pids(int(port))
+    expected = f"--user-data-dir={profile}".encode()
+    for pid in pids:
+        try:
+            args = Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")
+        except OSError:
+            args = []
+        if expected not in args:
+            pids = set()
+            break
+    if not pids:
         sys.exit(f"CDP port {port} is not held by the isolated Chrome profile {profile}; start it with browser.sh")
 
 

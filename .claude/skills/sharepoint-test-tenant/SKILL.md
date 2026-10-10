@@ -75,12 +75,12 @@ other than `TENANT_ID`.
   (`M365_PROFILE`, default `~/.chrome-profiles/m365-test-tenant`) and CDP port
   (`M365_CDP_PORT`, default 9333). A fresh profile is the point: a browser that
   already holds a production Microsoft session can silently open the production
-  admin center. If the port is already held by a Chrome with another profile, it
-  stops instead of reusing it.
+  admin center. If the process listening on the port was not started with that
+  profile, it stops instead of reusing it.
 - `cdp.py` drives that Chrome. It reads an async Python snippet on stdin, with
   `page` bound to the most recent non-internal tab (`page.context.pages` has all
-  of them); `return` a value to print it. It refuses to attach unless the CDP
-  port belongs to the `M365_PROFILE` Chrome. Never read back or print password
+  of them); `return` a value to print it. It refuses to attach unless the process
+  that owns the listening CDP socket was started with `M365_PROFILE`. Never read back or print password
   fields; fill secrets from a file inside the snippet.
 
   ```bash
@@ -110,7 +110,10 @@ other than `TENANT_ID`.
   `setup-apps.sh` done (the upload uses `sp-loader`). `CORPUS_DIR` is optional.
   When `config/targets/<TARGET>.yaml` already exists with other values (another
   tenant, host or loader key), it stops rather than upload with the old ones;
-  pick a new `TARGET` or delete the stale file.
+  pick a new `TARGET` or delete the stale file. It also stops when
+  `sp-loader.crt` does not match `LOADER_THUMBPRINT` or `sp-loader.key` does not
+  belong to that certificate, which means a key was replaced without re-running
+  `setup-apps.sh`.
 - `smoke.py` proves both apps work and are separated (see
   [references/verify.md](references/verify.md); run it with the repo venv, which
   has msal and httpx). A 403 alone proves nothing: missing consent, propagation

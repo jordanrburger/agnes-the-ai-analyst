@@ -16,6 +16,15 @@ set -a
 # shellcheck source=/dev/null
 source "$SECRETS_DIR/apps.env"
 set +a
+crt_thumb=$(openssl x509 -in "$SECRETS_DIR/sp-loader.crt" -noout -fingerprint -sha1 | sed 's/.*=//; s/://g')
+if [[ "$crt_thumb" != "$LOADER_THUMBPRINT" ]]; then
+  echo "sp-loader.crt does not match LOADER_THUMBPRINT in apps.env; re-run setup-apps.sh" >&2
+  exit 1
+fi
+if [[ "$(openssl x509 -in "$SECRETS_DIR/sp-loader.crt" -noout -pubkey)" != "$(openssl pkey -in "$SECRETS_DIR/sp-loader.key" -pubout)" ]]; then
+  echo "sp-loader.key does not belong to sp-loader.crt; re-run setup-apps.sh" >&2
+  exit 1
+fi
 cfg="$CORPUS_DIR/config/targets/$TARGET.yaml"
 wanted=$(cat <<YAML
 # written by the Agnes sharepoint-test-tenant skill; no secrets, only paths to them
