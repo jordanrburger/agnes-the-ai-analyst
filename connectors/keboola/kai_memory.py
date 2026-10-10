@@ -13,6 +13,7 @@ KAI_MEMORY_TYPE = "kai-memory"
 MAX_NOTE_CHARS = 4000
 
 _APPROVED = "approved"
+_NO_ID = "<no id>"
 _KNOWN_STATUSES = frozenset({"pending", "approved", "rejected"})
 
 
@@ -39,24 +40,30 @@ def read_approved_notes(client: MetastoreClient) -> KaiRead:
         if exc.status == 404:
             return KaiRead((), (), True)
         raise
+    if not isinstance(items, list):
+        raise MetastoreApiError("kai-memory list returned a non-list data field", status=200)
     notes: list[KaiNote] = []
     unreadable: list[str] = []
     for item in items:
-        if not isinstance(item, dict):
-            continue
-        uuid = item.get("id")
+        uuid = item.get("id") if isinstance(item, dict) else None
         if not isinstance(uuid, str) or not uuid:
+            logger.warning("kai-memory list entry has no usable id")
+            unreadable.append(_NO_ID)
             continue
         attributes = item.get("attributes")
         failing = _failing_field(attributes)
         if failing is not None:
-            logger.warning("kai-memory object %s is unreadable: invalid %s", uuid, failing)
+            logger.warning("kai-memory object %r is unreadable: invalid %s", uuid, failing)
             unreadable.append(uuid)
             continue
         if attributes["status"] != _APPROVED:
             continue
+        if not attributes["content"].strip():
+            logger.warning("kai-memory object %r is unreadable: blank content", uuid)
+            unreadable.append(uuid)
+            continue
         if len(attributes["content"]) > MAX_NOTE_CHARS:
-            logger.warning("kai-memory object %s is unreadable: content over %d characters", uuid, MAX_NOTE_CHARS)
+            logger.warning("kai-memory object %r is unreadable: content over %d characters", uuid, MAX_NOTE_CHARS)
             unreadable.append(uuid)
             continue
         meta = item.get("meta")
@@ -77,7 +84,7 @@ def _failing_field(attributes: Any) -> Optional[str]:
     if not isinstance(attributes, dict):
         return "attributes"
     content = attributes.get("content")
-    if not isinstance(content, str) or not content.strip():
+    if not isinstance(content, str):
         return "content"
     if attributes.get("status") not in _KNOWN_STATUSES:
         return "status"
@@ -99,12 +106,12 @@ def _parse_timestamp(value: Any, uuid: str) -> datetime | None:
     if value is None:
         return None
     if not isinstance(value, str):
-        logger.info("kai-memory object %s has a non-string lastUpdated", uuid)
+        logger.info("kai-memory object %r has a non-string lastUpdated", uuid)
         return None
     try:
         parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
     except ValueError:
-        logger.info("kai-memory object %s has an unparseable lastUpdated", uuid)
+        logger.info("kai-memory object %r has an unparseable lastUpdated", uuid)
         return None
     if parsed.tzinfo is None:
         return parsed.replace(tzinfo=timezone.utc)

@@ -176,12 +176,43 @@ def test_missing_or_non_object_attributes_are_unreadable(item):
     assert read_approved_notes(client) == KaiRead((), (FIRST,), False)
 
 
-def test_non_object_entries_and_missing_ids_are_skipped():
-    items = ["junk", {"attributes": {"content": "x", "status": "approved", "chatId": "c"}}, _approved(FIRST)]
+def test_non_object_entries_and_missing_ids_are_reported_with_the_sentinel():
+    no_id = {"attributes": {"content": "x", "status": "approved", "chatId": "c"}}
+    empty_id = _approved("")
+    items = ["junk", no_id, empty_id, {"id": 5}, _approved(FIRST)]
     client, _ = _client(body={"data": items})
     result = read_approved_notes(client)
     assert [n.uuid for n in result.notes] == [FIRST]
-    assert result.unreadable_ids == ()
+    assert result.unreadable_ids == ("<no id>",) * 4
+
+
+@pytest.mark.parametrize("body", [{"data": None}, {"data": {}}])
+def test_non_list_data_field_raises(body):
+    client, _ = _client(body=body)
+    with pytest.raises(MetastoreApiError) as caught:
+        read_approved_notes(client)
+    assert caught.value.status == 200
+
+
+@pytest.mark.parametrize("status", ["pending", "rejected"])
+def test_blank_content_on_a_non_approved_note_is_not_unreadable(status):
+    client, _ = _client(body={"data": [_approved(FIRST, status=status, content="")]})
+    assert read_approved_notes(client) == KaiRead((), (), False)
+
+
+@pytest.mark.parametrize("content", ["", "   \n\t"])
+def test_blank_content_on_an_approved_note_is_unreadable(content):
+    client, _ = _client(body={"data": [_approved(FIRST, content=content)]})
+    assert read_approved_notes(client) == KaiRead((), (FIRST,), False)
+
+
+def test_untrusted_ids_are_logged_with_repr(caplog):
+    hostile = "abc\nFORGED LOG LINE"
+    client, _ = _client(body={"data": [_approved(hostile, chatId=1)]})
+    with caplog.at_level("DEBUG"):
+        read_approved_notes(client)
+    assert "\nFORGED" not in caplog.text
+    assert repr(hostile) in caplog.text
 
 
 def test_wrongly_typed_meta_leaves_the_note_readable():
