@@ -4333,7 +4333,7 @@ a.prompt-list__item:is(:hover, :focus-visible) .prompt-list__go {
     position: absolute;
     top: 50%;
     left: 50%;
-    width: max(100%, 44px);
+    width: max(100%, min(44px, calc(100% + 6px)));
     height: max(100%, 44px);
     transform: translate(-50%, -50%);
   }

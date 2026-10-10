@@ -17,6 +17,7 @@ except ImportError:
     PLAYWRIGHT_AVAILABLE = False
 
 ORIGIN = "http://testserver"
+TRIGGER = "#chat-agent-select-btn"
 AGENTS = {
     "data": [
         {"id": "d0", "slug": "agnes", "name": "Agnes", "is_default": True, "mine": True, "status": "ready"},
@@ -25,6 +26,7 @@ AGENTS = {
         {"id": "a3", "slug": "close", "name": "Close checker", "mine": True, "status": "ready"},
     ]
 }
+DEFAULT = AGENTS["data"][0]["name"]
 
 
 @pytest.fixture(scope="module")
@@ -89,7 +91,7 @@ def page(browser, seeded_app):
     context.route("**/*", serve)
     tab = context.new_page()
     tab.goto(ORIGIN + "/chat")
-    tab.wait_for_selector("#chat-agent-select-btn:not([disabled])")
+    tab.wait_for_selector(f"{TRIGGER}:not([disabled])")
     tab.wait_for_load_state("networkidle")
     yield tab
     context.close()
@@ -103,15 +105,22 @@ def _focused(page) -> str:
     )
 
 
+def _last_option(page) -> str:
+    return page.evaluate(
+        "Array.from(document.querySelectorAll('[role=option]')).pop()"
+        ".querySelector('.cloud-chat-agent-select-item-name').textContent"
+    )
+
+
 def _open(page) -> bool:
     return page.evaluate("!document.getElementById('chat-agent-select-menu').hidden")
 
 
 def test_arrow_keys_walk_the_agent_list_and_enter_picks(page):
-    page.focus("#chat-agent-select-btn")
+    page.focus(TRIGGER)
     page.keyboard.press("ArrowDown")
     assert _open(page) is True
-    assert _focused(page) == "Agnes"
+    assert _focused(page) == DEFAULT
     page.keyboard.press("ArrowDown")
     page.keyboard.press("ArrowDown")
     assert _focused(page) == page.evaluate(
@@ -121,27 +130,29 @@ def test_arrow_keys_walk_the_agent_list_and_enter_picks(page):
     page.keyboard.press("End")
     last = _focused(page)
     page.keyboard.press("Home")
-    assert _focused(page) == "Agnes"
+    assert _focused(page) == DEFAULT
     page.keyboard.press("End")
     page.keyboard.press("Enter")
     assert _open(page) is False
     assert page.text_content("#chat-agent-select-label") == last
-    assert _focused(page) == "chat-agent-select-btn"
+    assert _focused(page) == TRIGGER[1:]
 
 
 def test_escape_closes_and_returns_focus_to_the_trigger(page):
-    page.focus("#chat-agent-select-btn")
-    page.keyboard.press("ArrowDown")
+    page.focus(TRIGGER)
+    page.keyboard.press("ArrowUp")
+    assert _focused(page) == _last_option(page)
     page.keyboard.press("ArrowDown")
     page.keyboard.press("Escape")
     assert _open(page) is False
-    assert _focused(page) == "chat-agent-select-btn"
+    assert _focused(page) == TRIGGER[1:]
 
 
 def test_typing_a_letter_jumps_to_the_matching_agent(page):
-    page.focus("#chat-agent-select-btn")
+    page.focus(TRIGGER)
     page.keyboard.press("ArrowDown")
+    starting_with_c = {a["name"] for a in AGENTS["data"] if a["name"].lower().startswith("c")}
     page.keyboard.press("c")
     first = _focused(page)
     page.keyboard.press("c")
-    assert {first, _focused(page)} == {"Churn watch", "Close checker"}
+    assert {first, _focused(page)} == starting_with_c

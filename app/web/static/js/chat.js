@@ -6544,7 +6544,7 @@ async function initAgentSelect() {
     const focusChosen = (edge) => {
       const options = _agentSelectOptions();
       const start = options.find(o => o.tabIndex === 0);
-      _focusAgentOption(edge === "last" && !start ? options[options.length - 1] : (start || options[0]));
+      _focusAgentOption(edge === "last" ? options[options.length - 1] : (start || options[0]));
     };
     btn.addEventListener("keydown", (e) => {
       if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
