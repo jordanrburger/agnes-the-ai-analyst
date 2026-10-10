@@ -189,7 +189,7 @@ describe('AdminAgentsPage', () => {
     mount()
     await screen.findByText('Revenue helper')
     expect(screen.getByText('1 agent belongs to people who have left')).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'Show only these →' })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: 'Show only these' })).toHaveAttribute(
       'href',
       '/admin/agents?owner=left',
     )

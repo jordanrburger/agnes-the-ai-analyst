@@ -43047,6 +43047,8 @@ export interface components {
             icon?: string | null;
             /** Id */
             id: string;
+            /** Owner */
+            owner?: string | null;
             /**
              * Related Tables
              * @default []
@@ -43063,6 +43065,8 @@ export interface components {
             status: string;
             /** Title */
             title: string;
+            /** Updated At */
+            updated_at?: string | null;
         };
         /** RecipeRelatedTable */
         RecipeRelatedTable: {

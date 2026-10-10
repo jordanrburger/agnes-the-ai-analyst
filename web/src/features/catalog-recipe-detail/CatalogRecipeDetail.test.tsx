@@ -132,3 +132,18 @@ describe('CatalogRecipeDetail — usage hint', () => {
     ).toBeInTheDocument()
   })
 })
+
+describe('CatalogRecipeDetail — draft, owner and freshness', () => {
+  it('marks a draft and shows owner and last update in the fact band', async () => {
+    mount(
+      PATH,
+      ok(recipe({ status: 'draft', owner: 'Jane Doe', updated_at: '2026-10-01T10:00:00Z' })),
+    )
+    await screen.findByRole('heading', { name: 'Weekly Revenue' })
+    expect(document.querySelector('.page-header__badges')).toHaveTextContent('Draft')
+    const band = screen.getByLabelText('At a glance')
+    expect(band).toHaveTextContent('Owner')
+    expect(band).toHaveTextContent('Jane Doe')
+    expect(band).toHaveTextContent('Updated')
+  })
+})

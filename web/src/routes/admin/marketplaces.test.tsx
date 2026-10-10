@@ -340,7 +340,7 @@ describe('MarketplacesPage', () => {
     })
     const note = await screen.findByText('1 plugin granted to no group')
     expect(note.closest('#mp-ungranted-note')).not.toBeNull()
-    expect(screen.getByRole('link', { name: 'Grant it to a group →' })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: 'Grant it to a group' })).toHaveAttribute(
       'href',
       '/admin/access?kind=marketplace_plugin',
     )

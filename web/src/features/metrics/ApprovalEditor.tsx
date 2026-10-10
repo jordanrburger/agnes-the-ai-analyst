@@ -383,10 +383,7 @@ export function ApprovalEditor({
           <label htmlFor="ma-ack">I compared the required predicates with the canonical SQL</label>
         </div>
         {stale && (
-          <Note
-            tone="warn"
-            action={{ label: 'Reload', variant: 'primary', onClick: () => void reload() }}
-          >
+          <Note tone="warn" action={{ label: 'Reload', onClick: () => void reload() }}>
             The metric changed and reloading it failed. Reload before approving.
           </Note>
         )}

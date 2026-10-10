@@ -461,7 +461,7 @@ def test_a_model_page_opened_from_the_panel_also_goes_back_to_the_conversation(s
     page = _spa_bootstrap(
         c.get("/semantic-layer/backtest", params={"from_chat": "chat_abc-1"}, headers=_auth(token)).text
     )
-    assert page["chat_return"] == {"href": "/chat?session=chat_abc-1", "label": "Back to the conversation"}
+    assert page["chat_return"] == {"href": "/chat?session=chat_abc-1", "label": "Conversation"}
 
     plain = _spa_bootstrap(c.get("/semantic-layer/backtest", headers=_auth(token)).text)
     assert "chat_return" not in plain, "an ordinary visit keeps the page's own back link"
@@ -985,7 +985,7 @@ def test_a_page_opened_from_the_panel_goes_back_to_the_conversation(seeded_app):
     from_chat = _spa_bootstrap(
         c.get("/catalog/t/orders", params={"from_chat": "chat_abc-1"}, headers=_auth(seeded_app["admin_token"])).text
     )
-    assert from_chat["chat_return"] == {"href": "/chat?session=chat_abc-1", "label": "Back to the conversation"}
+    assert from_chat["chat_return"] == {"href": "/chat?session=chat_abc-1", "label": "Conversation"}
 
     # …and on the list page the metric/glossary doors open, which draws its own
     # back link rather than going through the detail macro. Every destination
@@ -996,10 +996,11 @@ def test_a_page_opened_from_the_panel_goes_back_to_the_conversation(seeded_app):
         params={"tab": "all_glossary", "from_chat": "chat_abc-1"},
         headers=_auth(seeded_app["admin_token"]),
     ).text
-    assert "Back to the conversation" in defs
+    assert 'href="/chat?session=chat_abc-1"' in defs
+    assert "Conversation" in defs
     assert "/chat?session=chat_abc-1" in defs
     plain_defs = c.get("/semantic-layer", headers=_auth(seeded_app["admin_token"])).text
-    assert "Back to the conversation" not in plain_defs
+    assert "/chat?session=chat_abc-1" not in plain_defs
 
 
 def test_the_back_target_survives_a_request_with_no_query_params():
