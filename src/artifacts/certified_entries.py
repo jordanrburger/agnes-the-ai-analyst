@@ -23,6 +23,7 @@ IDENTITY_MISMATCH = "identity_mismatch"
 DATA_TOO_OLD = "data_too_old"
 TRUNCATED = "truncated"
 VIEWER_MODE = "viewer_mode"
+FEATURE_DISABLED = "feature_disabled"
 
 WITHHOLDING_LAPSES = frozenset({CERTIFICATION_REVOKED, DEFINITION_CHANGED})
 LAPSE_TEXT = {
@@ -58,8 +59,13 @@ def _bind(definition: dict[str, Any], params: dict[str, Any]) -> binder.BoundQue
 
 def pin_entry(query: Query) -> tuple[Query, str]:
     from app.api.query import resolve_table_dependencies
+    from app.instance_config import get_metric_governance_enabled
     from src.repositories import certified_queries_repo, table_registry_repo
 
+    if not get_metric_governance_enabled():
+        raise ArtifactError(
+            "feature_disabled", 422, "verified numbers from certified queries are turned off on this instance"
+        )
     slug = query.certified_slug
     repo = certified_queries_repo()
     definition = repo.get_by_slug(slug)
@@ -243,6 +249,10 @@ def evaluate(
     reason = _lapse(query, definition, cert, superseded)
     if reason is not None:
         return projection(query, "lapsed", reason, now, evidence, result_id)
+    from app.instance_config import get_metric_governance_enabled
+
+    if not get_metric_governance_enabled():
+        return projection(query, "unverified", FEATURE_DISABLED, now, evidence, result_id)
     assert cert is not None
     health = evaluate_health(definition, cert, check, now)
     view = health.as_dict()

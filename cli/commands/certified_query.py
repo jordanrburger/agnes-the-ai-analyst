@@ -5,7 +5,7 @@ from typing import Any
 import typer
 
 from cli.api_paths import encode_segment
-from cli.client import api_delete, api_get, api_patch, api_post, api_put, error_detail
+from cli.client import api_delete, api_get, api_patch, api_post, api_put, error_detail, error_detail_object
 
 CERTIFY_TIMEOUT_S = 90.0
 
@@ -13,6 +13,10 @@ certified_query_app = typer.Typer(help="Certified queries: parameterised SELECTs
 
 
 def _fail(resp) -> None:
+    detail = error_detail_object(resp)
+    if resp.status_code == 404 and isinstance(detail, dict) and detail.get("code") == "feature_disabled":
+        typer.echo("Error: metric governance is turned off on this instance.", err=True)
+        raise typer.Exit(1)
     typer.echo(f"Error ({resp.status_code}): {error_detail(resp)}", err=True)
     raise typer.Exit(1)
 

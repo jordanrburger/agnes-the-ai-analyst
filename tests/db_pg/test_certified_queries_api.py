@@ -3,6 +3,7 @@ from __future__ import annotations
 import pytest
 
 from tests.db_pg._parity_sweep_util import build_seeded_client
+from tests.metric_governance_helpers import enable_metric_governance
 
 OPEN_SQL = "SELECT x FROM (SELECT 5 AS x UNION ALL SELECT 7 AS x) t WHERE x > $n ORDER BY x"
 OPEN_PARAMS = [{"name": "n", "type": "int", "min": 0}]
@@ -16,6 +17,7 @@ def _h(token: str) -> dict:
 @pytest.fixture
 def cq_env(tmp_path, monkeypatch, pg_engine):
     client, admin_token = build_seeded_client("pg", tmp_path, monkeypatch, pg_engine)
+    enable_metric_governance(monkeypatch)
     from app.auth.jwt import create_access_token
     from src.repositories import table_registry_repo
 
@@ -241,6 +243,7 @@ def test_revoke_and_delete_keep_the_history_but_end_the_certification(cq_env):
 
 def test_duckdb_backend_answers_typed_501(tmp_path, monkeypatch, pg_engine):
     client, admin_token = build_seeded_client("duckdb", tmp_path, monkeypatch, pg_engine)
+    enable_metric_governance(monkeypatch)
     for response in (
         client.get("/api/certified-queries", headers=_h(admin_token)),
         _create(client, admin_token),
@@ -248,3 +251,15 @@ def test_duckdb_backend_answers_typed_501(tmp_path, monkeypatch, pg_engine):
     ):
         assert response.status_code == 501
         assert response.json()["error"] == "requires_postgres_backend"
+
+
+def test_switch_off_answers_404_feature_disabled(cq_env, monkeypatch):
+    client, admin_token, _ = cq_env
+    monkeypatch.setattr("app.instance_config.get_metric_governance_enabled", lambda: False)
+    for response in (
+        client.get("/api/certified-queries", headers=_h(admin_token)),
+        client.post("/api/admin/certified-queries/x/check", headers=_h(admin_token)),
+        client.put("/api/admin/certified-query-owners/x", json={"owner": "a"}, headers=_h(admin_token)),
+    ):
+        assert response.status_code == 404
+        assert response.json()["detail"]["code"] == "feature_disabled"

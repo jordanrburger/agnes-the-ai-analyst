@@ -7,6 +7,7 @@ import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
+from app.api.metric_approvals import require_metric_governance
 from app.api.metric_catalog_models import OwnerRef
 from app.auth.access import is_admin_session, require_admin
 from app.auth.dependencies import _get_db, get_current_user, require_person_credential
@@ -20,7 +21,7 @@ from src.semantic import certified_query_checks as checks
 from src.semantic import certified_result as results
 from src.semantic.certified_query import CertifiedQueryError
 
-router = APIRouter(tags=["certified-queries"])
+router = APIRouter(tags=["certified-queries"], dependencies=[Depends(require_metric_governance)])
 
 EXECUTION_TIMEOUT_S = 60
 SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,62}$")

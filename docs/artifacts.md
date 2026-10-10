@@ -924,7 +924,10 @@ bundle) compiles the SQL:
   `certification_id`, `definition_hash`, the reference owner and the tables
   read, and carries the parameters resolved against the declared ones (typed,
   allowed values, min/max) so a refresh binds exactly those values with the
-  certified-query binder. The entry runs under the artifact's data identity.
+  certified-query binder. With `metric_governance` off, publishing such an
+  entry answers `422 feature_disabled` and existing entries are served
+  `unverified` `feature_disabled` (revoked or changed ones still withhold their
+  rows). The entry runs under the artifact's data identity.
   It is `verified` only when all of these hold, on top of the provenance,
   freshness, `result_id` and truncation checks above: the pinned
   certification is current (revoked → `lapsed` `certification_revoked`; the

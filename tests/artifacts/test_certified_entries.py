@@ -10,6 +10,7 @@ import sqlalchemy as sa
 from src.artifacts.errors import ArtifactError
 from src.semantic import certified_query as binder
 from tests.artifacts.test_live_data import _artifact
+from tests.metric_governance_helpers import enable_metric_governance
 from tests.artifacts.test_verified_numbers import (  # noqa: F401
     Emails,
     FakeAccess,
@@ -39,6 +40,7 @@ ENTRY = {"name": "big", "certified_query": SLUG, "params": {"n": 3}}
 
 @pytest.fixture
 def certified(pg_engine, repos, catalog, sync_states, monkeypatch):
+    enable_metric_governance(monkeypatch)
     from src.repositories.certified_queries_pg import CertifiedQueriesPgRepository
 
     repo = CertifiedQueriesPgRepository(pg_engine)
@@ -151,3 +153,15 @@ def test_a_missing_check_is_unverified_and_a_failing_or_overdue_one_lapses(svc, 
     assert verdict() == ("lapsed", "check_mismatch")
     certified["check"](certification, status="ok", age=timedelta(hours=30))
     assert verdict() == ("lapsed", "check_overdue")
+
+
+def test_switch_off_refuses_publishing_and_serves_existing_entries_unverified(svc, repos, certified, live, monkeypatch):
+    certified["check"](certified["certify"]())
+    pub = _artifact(svc, repos, mode="shared", queries=[dict(ENTRY)])
+    live.refresh_shared(pub, actor_user_id="u1")
+    monkeypatch.setattr("app.instance_config.get_metric_governance_enabled", lambda: False)
+    verification = live.snapshot(pub, "big")["verification"]
+    assert (verification["status"], verification["reason"]) == ("unverified", "feature_disabled")
+    with pytest.raises(ArtifactError) as raised:
+        _artifact(svc, repos, mode="shared", queries=[dict(ENTRY, name="other")])
+    assert raised.value.code == "feature_disabled"
