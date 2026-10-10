@@ -1,6 +1,6 @@
 import { Badge, Button, FormGroup, Label, Tooltip } from '@keboola/design'
 import { ExternalLink, X } from '@keboola/design/icons'
-import { useState, type MouseEvent } from 'react'
+import { useEffect, useState, type MouseEvent } from 'react'
 import { IndexBody, SidePanel, StateView } from '../../patterns'
 import { AgentPrompt } from './AgentPrompt'
 import { T } from './styles'
@@ -30,6 +30,18 @@ function palette(swatches: Swatches): string[] {
   const chart = Array.isArray(swatches.chart_palette) ? swatches.chart_palette : []
   const accent = swatch(swatches, 'accent')
   return [...new Set([accent, ...chart].filter((c): c is string => Boolean(c)))].slice(0, 5)
+}
+
+const FONTS_STYLESHEET = '/static/artifacts/fonts/fonts.css'
+
+function useDesignSystemFonts() {
+  useEffect(() => {
+    if (document.querySelector(`link[href="${FONTS_STYLESHEET}"]`)) return
+    const link = document.createElement('link')
+    link.rel = 'stylesheet'
+    link.href = FONTS_STYLESHEET
+    document.head.appendChild(link)
+  }, [])
 }
 
 export function fontName(stack: string | undefined): string | undefined {
@@ -248,6 +260,7 @@ export function DesignSystemsList({
   onNew: () => void
   onClearSearch: () => void
 }) {
+  useDesignSystemFonts()
   if (state === 'ready' && rows.length === 0)
     return searching ? (
       <StateView
