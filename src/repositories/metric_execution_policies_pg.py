@@ -25,7 +25,13 @@ class MetricExecutionPoliciesPgRepository:
             )
         return dict(row) if row else None
 
-    def refresh_on_open_ids(self, metric_ids: list[str]) -> set[str]:
+    def refresh_on_open_ids(self, metric_ids: list[str] | None = None) -> set[str]:
+        if metric_ids is None:
+            with self._engine.connect() as conn:
+                rows = conn.execute(
+                    sa.text("SELECT metric_id FROM metric_execution_policies WHERE refresh_on_open")
+                ).all()
+            return {r[0] for r in rows}
         ids = sorted({str(m) for m in metric_ids if m})
         if not ids:
             return set()

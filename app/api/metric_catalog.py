@@ -134,7 +134,7 @@ def _load_governance():
         active: dict[str, list[dict[str, Any]]] = {}
         for approval in metric_approvals_repo().list_all_active():
             active.setdefault(approval["metric_id"], []).append(approval)
-        refreshing = metric_execution_policies_repo().refresh_on_open_ids(list(active))
+        refreshing = metric_execution_policies_repo().refresh_on_open_ids()
     except RequiresPostgresBackend:
         return None
     emails = approver_emails([approval for rows in active.values() for approval in rows])

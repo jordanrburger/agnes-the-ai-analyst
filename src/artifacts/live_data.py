@@ -390,7 +390,7 @@ class LiveDataService:
                 return None
             # From the last SUCCESSFUL refresh of the CURRENT query set.
             stamps = [stamp for stamp in (_aware(r.get("refreshed_at")) for r in rows.values()) if stamp is not None]
-            last = max(stamps) if stamps else None
+            last = min(stamps) if stamps else None
         elif mode == "viewer" and viewer:
             cached = self._viewer_cached(artifact, viewer)
             manifest = self.manifest(artifact)
@@ -487,8 +487,7 @@ class LiveDataService:
             queries = [q for q in queries if q.name in names]
             if not queries:
                 return self._unchanged(artifact, None)
-            for _ in queries:
-                self._charge_daily(pid)
+            queries = queries[: self._reserve_daily(pid, len(queries))]
         elif queries:
             # An empty manifest runs nothing, so it is not charged. Both
             # routes refuse to enqueue that case (``shared_refresh_pending``);
@@ -1218,6 +1217,26 @@ class LiveDataService:
         except ArtifactError:
             return False
         return True
+
+    def _reserve_daily(self, artifact_id: str, wanted: int) -> int:
+        cap = int(self.limits.get("max_refreshes_per_day", 0) or 0)
+        if not cap:
+            return wanted
+        day = datetime.now(UTC).strftime("%Y-%m-%d")
+        with self.repo.engine.begin() as conn:
+            used = self.repo.bump_counter(conn, "refreshes", artifact_id, day, amount=wanted)
+            over = max(0, used - cap)
+            granted = wanted - over
+            if granted <= 0:
+                raise ArtifactError(
+                    "refresh_quota_exhausted",
+                    429,
+                    f"this artifact reached its daily refresh limit ({cap})",
+                    hint="try again tomorrow, or raise artifacts.limits.max_refreshes_per_day",
+                )
+            if over:
+                self.repo.bump_counter(conn, "refreshes", artifact_id, day, amount=-over)
+        return granted
 
     def _charge_daily(self, artifact_id: str) -> None:
         """Charge one run against the artifact's daily refresh cap.
