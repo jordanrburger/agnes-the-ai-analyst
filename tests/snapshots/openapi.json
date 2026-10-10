@@ -42626,6 +42626,10 @@
       },
       "SemanticLayerMetric": {
         "properties": {
+          "catalog_href": {
+            "title": "Catalog Href",
+            "type": "string"
+          },
           "defined_in_label": {
             "title": "Defined In Label",
             "type": "string"
@@ -42644,6 +42648,17 @@
           "description_is_html": {
             "title": "Description Is Html",
             "type": "boolean"
+          },
+          "description_markdown": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description Markdown"
           },
           "description_text": {
             "title": "Description Text",
@@ -42832,6 +42847,7 @@
           "filters",
           "notes",
           "source",
+          "catalog_href",
           "defined_in_label",
           "facet_model",
           "facet_domain",
@@ -117982,7 +117998,7 @@
     },
     "/api/semantic-layer/overview": {
       "get": {
-        "description": "The semantic layer's browse view as JSON \u2014 the read model of the `/semantic-layer` page.\n\nLists the semantic models, metrics and glossary terms the caller can read, with the\nfacets their filters offer. ``source_ref`` narrows all three to one semantic source.",
+        "description": "The semantic layer's browse view as JSON \u2014 the read model of the `/semantic-layer` page.\n\nLists the semantic models, metrics and glossary terms the caller can read, with the\nfacets their filters offer. ``source_ref`` narrows the models to one semantic source.",
         "operationId": "get_semantic_layer_overview_api_semantic_layer_overview_get",
         "parameters": [
           {

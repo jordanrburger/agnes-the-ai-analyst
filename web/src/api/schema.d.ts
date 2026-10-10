@@ -21488,7 +21488,7 @@ export interface paths {
          * @description The semantic layer's browse view as JSON — the read model of the `/semantic-layer` page.
          *
          *     Lists the semantic models, metrics and glossary terms the caller can read, with the
-         *     facets their filters offer. ``source_ref`` narrows all three to one semantic source.
+         *     facets their filters offer. ``source_ref`` narrows the models to one semantic source.
          */
         get: operations["get_semantic_layer_overview_api_semantic_layer_overview_get"];
         put?: never;
@@ -44186,12 +44186,16 @@ export interface components {
         };
         /** SemanticLayerMetric */
         SemanticLayerMetric: {
+            /** Catalog Href */
+            catalog_href: string;
             /** Defined In Label */
             defined_in_label: string;
             /** Description */
             description?: string | null;
             /** Description Is Html */
             description_is_html: boolean;
+            /** Description Markdown */
+            description_markdown?: string | null;
             /** Description Text */
             description_text: string;
             /** Dimensions */

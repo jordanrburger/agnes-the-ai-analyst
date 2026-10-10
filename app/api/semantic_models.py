@@ -1393,7 +1393,7 @@ async def get_semantic_layer_overview(
     """The semantic layer's browse view as JSON — the read model of the `/semantic-layer` page.
 
     Lists the semantic models, metrics and glossary terms the caller can read, with the
-    facets their filters offer. ``source_ref`` narrows all three to one semantic source.
+    facets their filters offer. ``source_ref`` narrows the models to one semantic source.
     """
     return build_semantic_layer_list(user, conn, source_ref=source_ref)
 

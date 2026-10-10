@@ -192,13 +192,14 @@ export function MetricDetail({ metric }: { metric: LayerMetric }) {
   if (metric.validation) facts.push({ label: 'Validation', value: metric.validation, tone: 'warn' })
   return (
     <>
-      {metric.description && !metric.description_is_html ? (
-        <ProseBlock source={metric.description} />
+      {metric.description_markdown ? (
+        <ProseBlock source={metric.description_markdown} />
       ) : (
         metric.description_text && <p>{metric.description_text}</p>
       )}
       <FactList facts={facts} />
       {metric.model_href && <a href={metric.model_href}>Open in the model →</a>}
+      <a href={metric.catalog_href}>Review approval</a>
     </>
   )
 }

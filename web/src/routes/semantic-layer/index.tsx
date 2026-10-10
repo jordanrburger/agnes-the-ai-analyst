@@ -233,7 +233,6 @@ function SemanticLayerRoute() {
             tone="neutral"
             action={{
               label: 'Clear',
-              variant: 'secondary',
               onClick: () => setSearch({ source_ref: undefined, tab: 'models' }),
             }}
           >

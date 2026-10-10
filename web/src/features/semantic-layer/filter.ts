@@ -21,11 +21,16 @@ function facetRaw(key: string, row: FacetSource): string {
 
 export function layerFacets<T>(facets: LayerFacet[], source: (row: T) => FacetSource): Facet<T>[] {
   return facets.map((f) => {
-    const labels = new Map(f.options.map((o) => [o.value, o.label]))
+    const repeated = new Set(
+      f.options.map((o) => o.label).filter((l, i, all) => all.indexOf(l) !== i),
+    )
+    const labels = new Map(
+      f.options.map((o) => [o.value, repeated.has(o.label) ? `${o.label} (${o.value})` : o.label]),
+    )
     return {
       key: f.key,
       label: f.label,
-      options: f.options.map((o) => o.label),
+      options: [...labels.values()],
       values: (row: T) => {
         const raw = facetRaw(f.key, source(row))
         return raw === '' ? [] : [labels.get(raw) ?? raw]

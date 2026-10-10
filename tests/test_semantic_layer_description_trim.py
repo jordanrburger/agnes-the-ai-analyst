@@ -186,11 +186,6 @@ def test_the_flag_only_protects_rows_that_carry_it():
 class TestTheServerComputesTheFlag:
     """The client half is inert without the server half."""
 
-<<<<<<< HEAD
-    def test_the_template_emits_it_as_an_attribute(self):
-        src = TEMPLATE.read_text(encoding="utf-8")
-        assert 'data-desc-rich="1"' in src
-=======
     def test_only_a_rich_metric_row_carries_the_flag(self, seeded_app):
         from src.repositories import metric_repo
 
@@ -206,7 +201,6 @@ class TestTheServerComputesTheFlag:
                 sql="SELECT 1",
                 description=description,
             )
->>>>>>> origin/main
 
         resp = seeded_app["client"].get(
             "/semantic-layer", headers={"Authorization": f"Bearer {seeded_app['admin_token']}"}

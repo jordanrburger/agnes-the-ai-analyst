@@ -23,6 +23,7 @@ from app.web.semantic_layer_view import (
     source_label,
 )
 from app.web.semantic_layer_view import newest_by_slug as newest_rows_by_slug
+from src.metric_urls import metric_path
 from src.repositories import glossary_repo, metric_repo, semantic_source_repo
 
 logger = logging.getLogger(__name__)
@@ -224,6 +225,7 @@ def build_semantic_layer_context(
                 "description_rich": definition_is_rich(description_html),
                 "sql_variants": _sql_variants(m.get("sql_variants")),
                 "model_href": document_hrefs.get(m.get("id")),
+                "catalog_href": metric_path(str(m.get("id") or "")),
             }
         )
     for m in rendered:
@@ -310,6 +312,17 @@ class SemanticLayerModel(BaseModel):
     counts: SemanticLayerModelCounts
 
 
+def _description_markdown(metric: dict, is_html: bool) -> str | None:
+    if not is_html:
+        return _optional_text(metric.get("description"))
+    html = metric.get("description_html") or ""
+    if not html:
+        return None
+    from markdownify import markdownify
+
+    return markdownify(str(html), heading_style="ATX").strip() or None
+
+
 class SemanticLayerMetric(BaseModel):
     id: str
     name: str
@@ -317,6 +330,7 @@ class SemanticLayerMetric(BaseModel):
     description: str | None = None
     description_text: str
     description_is_html: bool
+    description_markdown: str | None = None
     type: str | None = None
     unit: str | None = None
     grain: str | None = None
@@ -333,6 +347,7 @@ class SemanticLayerMetric(BaseModel):
     validation: str | None = None
     source: str
     model_href: str | None = None
+    catalog_href: str
     defined_in_label: str
     facet_model: str
     facet_domain: str
@@ -449,6 +464,7 @@ def build_semantic_layer_list(
                 description=_optional_text(m.get("description")),
                 description_text=m["description_text"] or "",
                 description_is_html=bool(stores_html(m)),
+                description_markdown=_description_markdown(m, bool(stores_html(m))),
                 type=_optional_text(m.get("type")),
                 unit=_optional_text(m.get("unit")),
                 grain=_optional_text(m.get("grain")),
@@ -465,6 +481,7 @@ def build_semantic_layer_list(
                 validation=_optional_text(m.get("validation")),
                 source=m["facet_source"],
                 model_href=m.get("model_href"),
+                catalog_href=m["catalog_href"],
                 defined_in_label=m["defined_in_label"],
                 facet_model=m["facet_model"],
                 facet_domain=m["facet_domain"],
