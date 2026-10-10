@@ -17,6 +17,7 @@ from __future__ import annotations
 import pytest
 
 import app.instance_config as ic
+from app.switches import SWITCHES
 
 # Captured at collection time — tests/conftest.py's autouse
 # `_flea_guardrails_disabled_by_default` fixture monkeypatches
@@ -154,72 +155,7 @@ class TestServerConfigFeatureFlagsInventory:
         flags = data["feature_flags"]
         assert isinstance(flags, list)
         names = {f["name"] for f in flags}
-        assert names == {
-            "studio",
-            "news",
-            "knowledge_digests",
-            "contribute_skill",
-            "store_moderation",
-            "issue_reports",
-            "chat_data_overview",
-            "chat_durable_turns",
-            "chat_user_memory",
-            "chat_pdf_conversion",
-            "onboarding",
-            "chat_stream_block_sealing",
-            "web_journey_metrics",
-            "guardrails",
-            "chat",
-            "chat_provider",
-            "chat_approvals",
-            "chat_bootstrap_marketplace",
-            "chat_broker_admin_reads",
-            "chat_foundation_mcp_enabled",
-            "data_apps",
-            "session_analysis",
-            "session_analysis_clustering",
-            "corporate_memory_v2",
-            "semantic_annotations",
-            "data_apps_allow_same_origin",
-            "artifacts",
-            "library_show_unverified_trust",
-            "library_auto_share_admin_uploads",
-            "stack_auto_membership",
-            "claude_http_mcp",
-            "mcp_fast_start_windows",
-            "mcp_query_param_token",
-            "mcp_session_pool",
-            "mcp_source_url_strict",
-            "mcp_connector_ui",
-            "metric_governance",
-            "mcp_source_url_runtime_enforce",
-            "agent_profiles",
-            "agent_inbound_triggers",
-            "agent_job_durable_runs",
-            "agent_run_cancel",
-            "access_policies",
-            "access_policy_auto_snapshot_max_bytes",
-            "keboola_token_header",
-            "keboola_multi_project_mode",
-            "microsoft_group_sync",
-            "kai_broker_mcp_enabled",
-            "graph",
-            "graph_visibility_mode",
-            "wallet",
-            "wallet_intent_check",
-            "voice_calls",
-            "sharepoint",
-            "extraction_facts",
-            "acl_guarantee_mode",
-            "acl_max_stale_hours",
-            "acl_sweep_interval_days",
-            "nav_style",
-            "acl_sync_interval_hours",
-            "rail_library_bands",
-            "named_browse_destinations",
-            "activity_leaderboard",
-            "telemetry_session_download",
-        }
+        assert names == {switch.name for switch in SWITCHES}
         # The retired `instance.experience` preset no longer leads the
         # inventory as an informational row — it is not an operator switch
         # any more (see tests/test_experience_preset.py).

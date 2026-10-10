@@ -3884,6 +3884,8 @@ MEMORY_MIN_DISTINCT_USERS_BOUNDS = (2, 1, 50)
 
 
 def get_memory_config() -> dict | None:
+    from app.switches import switch_value
+
     if not feature_enabled("corporate_memory_v2", "enabled", default=False):
         return None
     policy = get_value("corporate_memory_v2", "approval_policy", default="review")
@@ -3897,6 +3899,7 @@ def get_memory_config() -> dict | None:
             lo=lo,
             hi=hi,
         ),
+        "trust_upstream_approval": bool(switch_value("memory_trust_upstream_approval")),
     }
 
 
