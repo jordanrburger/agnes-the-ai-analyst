@@ -7281,7 +7281,8 @@ personal access token; sandbox and agent credentials get 403.
   not the owner approves with `admin_override` recorded.
 - `POST /api/metric-approvals/{metric_id}/revoke` (owner or admin) takes a
   `reason` and revokes the metric's non-revoked approvals.
-- `PUT /api/metric-approvals/{metric_id}/reference` (owner or admin, person credential)
+- `PUT /api/metric-approvals/{metric_id}/reference` (metric owner or admin, and also the
+  certification's reference owner or an admin: `403 reference_owner_required`; person credential)
   couples the metric to a certified query's result. The body is
   `certified_query_id` (an id or a slug) and `reference_request`: `from` and `to`
   (ISO dates, a half-open period), optional `filters`, `dimensions` (must be empty)
@@ -7300,7 +7301,7 @@ personal access token; sandbox and agent credentials get 403.
   `204` and removes the coupling (`404 reference_not_set`); existing approvals are kept.
 
 Approving a coupled metric repeats the comparison against the candidate contract
-before the approval is created and records `reference_certification_id` and
+before the approval is created (a mismatch shows its `diff` only to the reference owner or an admin) and records `reference_certification_id` and
 `reference_request_hash` on it; `409 reference_changed` means the certification or
 the coupling moved while it ran. `approval.reference.state` is `ok` or `lapsed`; it
 lapses, with a `reason`, when the certified query is deleted, its certification is

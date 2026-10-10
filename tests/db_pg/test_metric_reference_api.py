@@ -178,3 +178,54 @@ def test_only_an_approved_metric_can_be_coupled_and_only_by_its_managers(referen
     unapproved = _couple(client, token)
     assert unapproved.status_code == 409
     assert unapproved.json()["detail"]["code"] == "approval_required"
+
+
+def test_only_the_reference_owner_or_an_admin_sees_values_or_couples(reference_env):
+    client, token, state = reference_env
+    from app.auth.jwt import create_access_token
+    from src.repositories import (
+        data_packages_repo,
+        resource_grants_repo,
+        table_registry_repo,
+        user_group_members_repo,
+        user_groups_repo,
+    )
+
+    group = user_groups_repo().create(name="ref-analysts", created_by="admin1")
+    user_group_members_repo().add_member("analyst1", group["id"], source="admin", added_by="admin1")
+    package = data_packages_repo().create(
+        name="ref pkg", slug="ref-pkg", description=None, icon=None, color=None, created_by="admin1"
+    )
+    data_packages_repo().add_table(package, table_registry_repo().get_by_name("subs")["id"], added_by="admin1")
+    resource_grants_repo().create(group["id"], "data_package", package, assigned_by="admin1", requirement="required")
+    analyst = create_access_token("analyst1", "analyst@test.com")
+    _certified_query(client, token)
+    assert _assign_owner(client, token, "analyst@test.com").status_code == 200
+
+    refused = _couple(client, analyst)
+    assert refused.status_code == 403
+    assert refused.json()["detail"]["code"] == "reference_owner_required"
+
+    assert _couple(client, token).status_code == 200
+    state.value = 77
+    mismatch = _approve(client, analyst)
+    assert mismatch.status_code == 422
+    detail = mismatch.json()["detail"]
+    assert detail["code"] == "reference_mismatch"
+    assert "diff" not in detail
+    assert "77" not in mismatch.text
+
+
+def test_revoking_the_approval_mid_flow_blocks_the_coupling(reference_env):
+    client, token, state = reference_env
+    _certified_query(client, token)
+
+    def revoke():
+        state.before_return = None
+        client.post(f"/api/metric-approvals/{METRIC_ID}/revoke", json={"reason": "x"}, headers=_h(token))
+
+    state.before_return = revoke
+    blocked = _couple(client, token)
+    assert blocked.status_code == 409
+    assert blocked.json()["detail"]["code"] == "reference_changed"
+    assert _metric(client, token)["approval"]["reference"] is None

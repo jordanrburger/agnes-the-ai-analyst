@@ -117,10 +117,30 @@ class MetricReferenceLinksPgRepository:
         reference_request_hash: str,
         comparison: dict[str, Any],
         set_by: str,
+        approval_id: str,
+        approval_definition_hash: str,
     ) -> dict[str, Any]:
         with self._engine.begin() as conn:
             lock_metric(conn, metric_id)
             lock_link(conn, metric_id)
+            current = (
+                conn.execute(
+                    sa.text(
+                        """
+                        SELECT id, definition_hash FROM metric_approvals
+                        WHERE metric_id = :id AND revoked_at IS NULL
+                        ORDER BY approved_at DESC, id DESC
+                        LIMIT 1
+                        FOR UPDATE
+                        """
+                    ),
+                    {"id": metric_id},
+                )
+                .mappings()
+                .first()
+            )
+            if current is None or current["id"] != approval_id or current["definition_hash"] != approval_definition_hash:
+                raise ReferenceNotCurrent(metric_id)
             lock_current_certification(conn, certified_query_id, certification_id)
             conn.execute(
                 sa.text(

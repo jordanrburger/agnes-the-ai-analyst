@@ -125,6 +125,10 @@ def _authorize(user: Any, metric: dict[str, Any], owner: dict[str, Any] | None, 
         raise HTTPException(status_code=403, detail=table_not_in_stack_message(denial))
 
 
+def _may_see_reference_values(user: Any, cert: dict[str, Any]) -> bool:
+    return is_admin_session(user) or user.get("id") == cert["reference_owner_user_id"]
+
+
 def _today():
     return datetime.now(UTC).date()
 
@@ -141,7 +145,11 @@ def _current_certification(certified_query_id: str) -> dict[str, Any]:
 
 
 def _compare_to_reference(
-    metric: dict[str, Any], contract: dict[str, Any], cert: dict[str, Any], normalized_request: dict[str, Any]
+    metric: dict[str, Any],
+    contract: dict[str, Any],
+    cert: dict[str, Any],
+    normalized_request: dict[str, Any],
+    reveal: bool,
 ) -> dict[str, Any]:
     from app.api.certified_queries import _run_as_owner
 
@@ -157,7 +165,12 @@ def _compare_to_reference(
         )
     except CompileError as e:
         raise _coded(422, "invalid_reference_request", e.message, reason=e.code) from None
-    actual = _run_as_owner(owner, compiled.sql)
+    try:
+        actual = _run_as_owner(owner, compiled.sql)
+    except HTTPException as e:
+        if reveal or not isinstance(e.detail, dict):
+            raise
+        raise _coded(422, e.detail.get("code", "reference_execution_failed"), "the reference run failed") from None
     try:
         comparison = metric_reference.compare_scalar(cert["expected_result"], cert["tolerance"], actual)
     except metric_reference.ReferenceInvalid as e:
@@ -165,9 +178,8 @@ def _compare_to_reference(
     except CertifiedQueryError as e:
         raise _coded(422, e.code, e.message, **e.extra) from None
     if not comparison.match:
-        raise _coded(
-            422, "reference_mismatch", "the metric does not match the certified query's result", diff=comparison.diff
-        )
+        extra = {"diff": comparison.diff} if reveal else {}
+        raise _coded(422, "reference_mismatch", "the metric does not match the certified query's result", **extra)
     return {"match": True, "certification_id": cert["id"]}
 
 
@@ -305,7 +317,13 @@ def set_metric_reference(
     except metric_reference.ReferenceInvalid as e:
         raise _coded(422, e.code, e.message) from None
     cert = _current_certification(query["id"])
-    comparison = _compare_to_reference(metric, block["contract"], cert, normalized_request)
+    if not _may_see_reference_values(user, cert):
+        raise _coded(
+            403,
+            "reference_owner_required",
+            "only the certification's reference owner or an admin can couple a metric to this query",
+        )
+    comparison = _compare_to_reference(metric, block["contract"], cert, normalized_request, reveal=True)
     previous = links.get(metric_id)
     digest = metric_reference.request_hash(normalized_request)
     try:
@@ -317,6 +335,8 @@ def set_metric_reference(
             reference_request_hash=digest,
             comparison=comparison,
             set_by=user["id"],
+            approval_id=block["approval_id"],
+            approval_definition_hash=block["definition_hash"],
         )
     except ReferenceNotCurrent:
         raise _coded(409, "reference_changed", "the certified query changed while it was being checked") from None
@@ -402,7 +422,9 @@ def approve_metric(
     fence = None
     if link is not None:
         cert = _current_certification(link["certified_query_id"])
-        _compare_to_reference(metric, normalized, cert, link["reference_request"])
+        _compare_to_reference(
+            metric, normalized, cert, link["reference_request"], reveal=_may_see_reference_values(user, cert)
+        )
         fence = {
             "certified_query_id": link["certified_query_id"],
             "certification_id": cert["id"],
