@@ -934,10 +934,30 @@ def test_a_drafting_timeout_pauses_and_keeps_the_proposal_evaluating(world):
     latest = _latest(proposal["id"])
     assert stats["paused"] == 1
     assert latest["status"] == "running" and latest["leased_by"] is None
+    assert latest["lease_expires_at"] is None
     assert _status(proposal["id"]) == "evaluating"
     assert executor.calls == 0
     _run(executor)
     assert _status(proposal["id"]) == "verified"
+
+
+def test_a_drafting_timeout_every_tick_still_goes_stale(world):
+    from connectors.llm.exceptions import LLMTimeoutError
+
+    class SlowExtractor:
+        def extract_json(self, **kwargs):
+            raise LLMTimeoutError("slow")
+
+    from src.repositories import memory_checks_repo
+
+    proposal, _ = _update_proposal(world)
+    _run(_executor(), extractor=SlowExtractor())
+    evaluation_id = _latest(proposal["id"])["id"]
+    _expire_lease(evaluation_id, started_hours_ago=3, expired_seconds_ago=60)
+    _run(_executor(), extractor=SlowExtractor())
+    swept = _run(_executor(), deadline=time.monotonic())
+    assert swept["stale"] == 1
+    assert memory_checks_repo().get_evaluation(evaluation_id)["reason"] == "stale"
 
 
 def test_an_account_level_model_error_fails_the_tick(world):

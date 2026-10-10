@@ -60,6 +60,7 @@ EVALUATION_ABANDONED = "abandoned"
 REASON_DECIDED = "decided"
 FINISHED = "finished"
 PAUSED = "paused"
+STALLED = "stalled"
 EXHAUSTED = "exhausted"
 FAILED = "failed"
 REASON_DIRECTIVE = "directive_flagged"
@@ -540,7 +541,7 @@ def evaluate_proposal(
         )
     except (LLMRateLimitError, LLMTimeoutError) as exc:
         logger.info("memory checks: drafting for %s paused by a transient model error: %s", proposal_id, exc)
-        return PAUSED
+        return STALLED
     if checks is None:
         return _abandon(evaluation)
     if not checks:
@@ -594,9 +595,9 @@ def _tick(
                 catalog=catalog,
                 owner=owner,
             )
-            settled = outcome if outcome in (PAUSED, FAILED) else FINISHED
+            settled = PAUSED if outcome == STALLED else outcome if outcome in (PAUSED, FAILED) else FINISHED
             if settled != FINISHED:
-                checks.release_evaluation(evaluation["id"], owner=owner, progressed=settled == PAUSED)
+                checks.release_evaluation(evaluation["id"], owner=owner, progressed=outcome == PAUSED)
             stats[settled] += 1
             if outcome == EXHAUSTED:
                 break
