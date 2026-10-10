@@ -522,8 +522,11 @@ works while the connection's crawl is running, queued or hung.
 - **What runs.** A `sharepoint-folder-reindex` job lists the folder with
   Graph folder delta, without a stored delta link, and sends each item through
   the crawler's own per-file pipeline (`crawl_subtree`, the same seam shard
-  children use). Stored cTags are read, never written, so unchanged files are
-  skipped. Because the listing is complete and bare, the deletion reconcile
+  children use). A file counts as unchanged when any crawl state row of the
+  connection (the connection-level row or a shard's own row) stores its
+  current cTag; those rows are read, never written. A file only a reindex
+  indexed has no stored cTag, so the next reindex downloads it again until a
+  crawl records it. Because the listing is complete and bare, the deletion reconcile
   above removes the folder's documents whose files are gone.
 - **What it never touches.** The connection's crawl state (delta links,
   cTags, failed-item backlog), its `extraction_runs` rows, its run
@@ -538,7 +541,9 @@ works while the connection's crawl is running, queued or hung.
   and the converter dependencies are installed.
 - **Dedupe and limits.** The idempotency key is
   `sharepoint-folder-reindex:{connection}:{folder_item_id}`, so repeated
-  clicks share one job. The job times out after 15 minutes. Above 5,000 and
+  clicks share one job. A Library page opened while a reindex of that exact
+  folder is queued or running gets its job id and follows it, so a reload
+  keeps the progress. The job times out after 15 minutes. Above 5,000 and
   50,000 indexed files under the folder, the request is refused with
   `409 folder_is_large` until it carries `confirm_large: true`: the Library
   asks the person when they click the button, the CLI needs `--yes`, and the

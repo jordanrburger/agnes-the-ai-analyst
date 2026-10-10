@@ -1346,6 +1346,30 @@ def load_state(connection_id: str, shard_key: Optional[str] = None) -> Dict[str,
     return state
 
 
+def stored_ctag_matcher(connection_id: str) -> Callable[[str, str, str], bool]:
+    from connectors.sharepoint import state_store
+    from src.repositories import corpus_file_sources_repo
+
+    def crawl_kinds() -> List[str]:
+        return [_crawl_state_kind(), *state_store.list_kinds(connection_id, _crawl_state_kind(""))]
+
+    kinds = crawl_kinds()
+
+    def stored(stable_id: str, ctag: str) -> bool:
+        if state_store.crawl_item_has_ctag(connection_id, kinds, stable_id, ctag):
+            return True
+        current = crawl_kinds()
+        if current == kinds:
+            return False
+        kinds[:] = current
+        return state_store.crawl_item_has_ctag(connection_id, kinds, stable_id, ctag)
+
+    def matches(collection_id: str, stable_id: str, ctag: str) -> bool:
+        return stored(stable_id, ctag) and corpus_file_sources_repo().resolve(collection_id, stable_id) is not None
+
+    return matches
+
+
 def save_state(connection_id: str, state: Dict[str, Any], shard_key: Optional[str] = None) -> None:
     """Persist this connection's crawl state — a Postgres upsert, or an
     atomic file replace (tmp + ``os.replace``) on the DuckDB fallback.
@@ -3419,6 +3443,7 @@ class _ScopeContext:
     #: seen" check reads it, and only the ACTIVE state's own ``ctags`` is
     #: ever updated on success.
     legacy_ctags: Mapping[str, str] = field(default_factory=dict)
+    stored_ctag_matches: Optional[Callable[[str, str, str], bool]] = None
 
     def candidate_collection_ids(self, drive_id: str) -> List[str]:
         """This scope's own collection, then every zone collection this
@@ -5478,6 +5503,8 @@ async def _process_item(
         # updates the ACTIVE `ctags` (this target's own state).
         seen_ctag = ctags.get(stable_id) or ctx.legacy_ctags.get(stable_id)
         already = bool(ctag) and seen_ctag == ctag and not force_reprocess
+    if not already and not force_reprocess and ctx.stored_ctag_matches is not None:
+        already = ctx.stored_ctag_matches(collection_id, stable_id, ctag)
     if already:
         # Content is unchanged (the cTag/eTag still matches), but the item
         # may have been RENAMED or MOVED within the same drive since we last
@@ -8880,6 +8907,7 @@ async def crawl_subtree(
     retry_empty: bool,
     state_for: Callable[[DriveTarget], Dict[str, Any]],
     save_for: Callable[[DriveTarget, Dict[str, Any]], None],
+    stored_ctag_matches: Optional[Callable[[str, str, str], bool]] = None,
 ) -> None:
     connection_id = str(connection["id"])
     min_modified, _min_modified_source = resolve_min_modified(connection, scope=scope)
@@ -8907,6 +8935,7 @@ async def crawl_subtree(
             zone_routes_by_drive=await _zone_routes_for_scope(transport, connection, scope),
             min_modified=min_modified,
             legacy_ctags=dict(load_state(connection_id).get("ctags") or {}),
+            stored_ctag_matches=stored_ctag_matches,
         )
         await _crawl_targets(
             connection_id,

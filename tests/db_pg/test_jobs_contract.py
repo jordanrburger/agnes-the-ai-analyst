@@ -1351,3 +1351,18 @@ def test_latest_clean_folder_job_start_skips_a_job_with_failed_files(repo):
     _done_folder_job(repo, kind, {"collection_id": "col1", "rel_path": "Projects"}, {"files_failed": 2})
 
     assert repo.latest_clean_folder_job_start(kind, "col1", "Projects") is None
+
+
+def test_active_folder_job_id_finds_only_a_live_job_for_that_exact_folder(repo):
+    kind = "folder_job_active"
+    assert repo.active_folder_job_id(kind, "col1", "Projects/Aurora") is None
+    queued = repo.enqueue(kind, {"collection_id": "col1", "rel_path": "Projects/Aurora"})
+
+    assert repo.active_folder_job_id(kind, "col1", "projects/aurora") == queued["id"]
+    assert repo.active_folder_job_id(kind, "col1", "Projects") is None
+    assert repo.active_folder_job_id(kind, "col2", "Projects/Aurora") is None
+
+    claimed = repo.claim_next(kinds=[kind], worker_id="w1")
+    assert repo.active_folder_job_id(kind, "col1", "Projects/Aurora") == queued["id"]
+    repo.complete(claimed["id"], "w1", claimed["lease_token"], {"files_failed": 0})
+    assert repo.active_folder_job_id(kind, "col1", "Projects/Aurora") is None

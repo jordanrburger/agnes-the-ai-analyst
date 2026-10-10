@@ -96,6 +96,7 @@ class FolderReindexPanel:
     files_in_folder: int
     size_level: SizeLevel | None
     link: str | None
+    active_job_id: str | None
 
 
 @dataclass(frozen=True)
@@ -159,7 +160,7 @@ def folder_link_target(collection_id: str, raw_query: str | None, user: dict) ->
 def folder_reindex_panel(
     collection_id: str, raw_folder: str | None, link_target: FolderLinkTarget | None
 ) -> FolderReindexPanel | None:
-    from src.repositories import corpus_files_repo
+    from src.repositories import corpus_files_repo, jobs_repo
 
     try:
         if link_target is not None:
@@ -177,6 +178,7 @@ def folder_reindex_panel(
             files_in_folder=files_in_folder,
             size_level=folder_size_level(files_in_folder),
             link=link_target.link if link_target is not None else None,
+            active_job_id=jobs_repo().active_folder_job_id(FOLDER_REINDEX_JOB_KIND, collection_id, folder),
         )
     except RequiresPostgresBackend:
         return None
