@@ -1,0 +1,18 @@
+{
+  "path": "/metric-catalog/requests",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "legacy": false,
+    "title": "Certification requests",
+    "chrome": "app",
+    "admin": true
+  },
+  "gate": {
+    "maxDiffRatio": 0.001,
+    "masks": [],
+    "skip": "Admin-only queue backed by Postgres-only certification requests; covered by tests/db_pg/test_certification_requests_api.py."
+  }
+}

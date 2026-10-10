@@ -42,6 +42,7 @@ import { Route as MeIssuesRouteImport } from './routes/me/issues'
 import { Route as MeMemoriesRouteImport } from './routes/me/memories'
 import { Route as MetricCatalogIndexRouteImport } from './routes/metric-catalog/index'
 import { Route as MetricCatalogSplatRouteImport } from './routes/metric-catalog/$'
+import { Route as MetricCatalogRequestsRouteImport } from './routes/metric-catalog/requests'
 import { Route as StoreExamplesRouteImport } from './routes/store/examples'
 import { Route as WalletIndexRouteImport } from './routes/wallet/index'
 import { Route as WalletAccessRouteImport } from './routes/wallet/access'
@@ -245,6 +246,11 @@ const MetricCatalogIndexRoute = MetricCatalogIndexRouteImport.update({
 const MetricCatalogSplatRoute = MetricCatalogSplatRouteImport.update({
   id: '/metric-catalog/$',
   path: '/metric-catalog/$',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const MetricCatalogRequestsRoute = MetricCatalogRequestsRouteImport.update({
+  id: '/metric-catalog/requests',
+  path: '/metric-catalog/requests',
   getParentRoute: () => rootRouteImport,
 } as any)
 const StoreExamplesRoute = StoreExamplesRouteImport.update({
@@ -477,6 +483,7 @@ export interface FileRoutesByFullPath {
   '/me/issues': typeof MeIssuesRoute
   '/me/memories': typeof MeMemoriesRoute
   '/metric-catalog/$': typeof MetricCatalogSplatRoute
+  '/metric-catalog/requests': typeof MetricCatalogRequestsRoute
   '/store/examples': typeof StoreExamplesRoute
   '/wallet/access': typeof WalletAccessRoute
   '/wallet/notices': typeof WalletNoticesRoute
@@ -550,6 +557,7 @@ export interface FileRoutesByTo {
   '/me/issues': typeof MeIssuesRoute
   '/me/memories': typeof MeMemoriesRoute
   '/metric-catalog/$': typeof MetricCatalogSplatRoute
+  '/metric-catalog/requests': typeof MetricCatalogRequestsRoute
   '/store/examples': typeof StoreExamplesRoute
   '/wallet/access': typeof WalletAccessRoute
   '/wallet/notices': typeof WalletNoticesRoute
@@ -624,6 +632,7 @@ export interface FileRoutesById {
   '/me/issues': typeof MeIssuesRoute
   '/me/memories': typeof MeMemoriesRoute
   '/metric-catalog/$': typeof MetricCatalogSplatRoute
+  '/metric-catalog/requests': typeof MetricCatalogRequestsRoute
   '/store/examples': typeof StoreExamplesRoute
   '/wallet/access': typeof WalletAccessRoute
   '/wallet/notices': typeof WalletNoticesRoute
@@ -699,6 +708,7 @@ export interface FileRouteTypes {
     | '/me/issues'
     | '/me/memories'
     | '/metric-catalog/$'
+    | '/metric-catalog/requests'
     | '/store/examples'
     | '/wallet/access'
     | '/wallet/notices'
@@ -772,6 +782,7 @@ export interface FileRouteTypes {
     | '/me/issues'
     | '/me/memories'
     | '/metric-catalog/$'
+    | '/metric-catalog/requests'
     | '/store/examples'
     | '/wallet/access'
     | '/wallet/notices'
@@ -845,6 +856,7 @@ export interface FileRouteTypes {
     | '/me/issues'
     | '/me/memories'
     | '/metric-catalog/$'
+    | '/metric-catalog/requests'
     | '/store/examples'
     | '/wallet/access'
     | '/wallet/notices'
@@ -919,6 +931,7 @@ export interface RootRouteChildren {
   MeIssuesRoute: typeof MeIssuesRoute
   MeMemoriesRoute: typeof MeMemoriesRoute
   MetricCatalogSplatRoute: typeof MetricCatalogSplatRoute
+  MetricCatalogRequestsRoute: typeof MetricCatalogRequestsRoute
   StoreExamplesRoute: typeof StoreExamplesRoute
   WalletAccessRoute: typeof WalletAccessRoute
   WalletNoticesRoute: typeof WalletNoticesRoute
@@ -1194,6 +1207,13 @@ declare module '@tanstack/react-router' {
       path: '/metric-catalog/$'
       fullPath: '/metric-catalog/$'
       preLoaderRoute: typeof MetricCatalogSplatRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/metric-catalog/requests': {
+      id: '/metric-catalog/requests'
+      path: '/metric-catalog/requests'
+      fullPath: '/metric-catalog/requests'
+      preLoaderRoute: typeof MetricCatalogRequestsRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/store/examples': {
@@ -1495,6 +1515,7 @@ const rootRouteChildren: RootRouteChildren = {
   MeIssuesRoute: MeIssuesRoute,
   MeMemoriesRoute: MeMemoriesRoute,
   MetricCatalogSplatRoute: MetricCatalogSplatRoute,
+  MetricCatalogRequestsRoute: MetricCatalogRequestsRoute,
   StoreExamplesRoute: StoreExamplesRoute,
   WalletAccessRoute: WalletAccessRoute,
   WalletNoticesRoute: WalletNoticesRoute,

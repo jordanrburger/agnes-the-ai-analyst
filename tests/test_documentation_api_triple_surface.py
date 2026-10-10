@@ -43,6 +43,9 @@ _COHORT: dict[str, tuple[str, str]] = {
     # tools landed (see test_library_not_exempt_now_that_its_mcp_tools_exist).
     "/api/metrics": ("catalog", "metrics_list"),
     "/api/metrics/{metric_id}": ("catalog", "metric_get"),
+    "/api/certification-requests": ("certification-request file", "certification_request_file"),
+    "/api/certification-requests/suggestions": ("certification-request suggest", "certification_request_suggest"),
+    "/api/admin/certification-requests": ("certification-request list", "certification_request_list"),
     "/api/certified-queries": ("certified-query list", "certified_queries_list"),
     "/api/certified-queries/{query_id}": ("certified-query show", "certified_query_get"),
     "/api/notifications": ("notifications list", "notifications_list"),
@@ -1198,6 +1201,14 @@ _KEBOOLA_LOGIN_PROJECTS_REASON = (
 )
 
 _EXEMPT: dict[str, str] = {
+    "/api/certification-requests/{request_id}/vote": (
+        "voting is a person's signal of demand, reached by `agnes certification-request vote`; an agent that "
+        "files the same ask is counted as a vote by `certification_request_file`, so there is no separate MCP tool"
+    ),
+    "/api/admin/certification-requests/{request_id}/resolve": (
+        "resolving a request is an admin decision, reached by `agnes certification-request resolve`; an agent "
+        "may file but never resolve, so there is no MCP tool"
+    ),
     "/api/certified-queries/{query_id}/certification": (
         "certifying a query is an owner/admin decision that runs it as its owner, reached by "
         "`agnes certified-query certify`; an agent reads the state in `certified_query_get` and cannot "

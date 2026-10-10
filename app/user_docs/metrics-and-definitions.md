@@ -75,6 +75,14 @@ Open [Certified queries](/certified-queries) to see every query you can read wit
 
 The owner or an admin can certify the query from its page: type a reference value for each parameter, paste the expected result as JSON in the form `{"columns": ["revenue"], "rows": [[1250]]}`, optionally set an absolute or relative tolerance, tick **I reviewed the SQL and the parameters of this query** and press **Certify**. If the result does not match, the page shows which cells or rows differ; if the query cannot run as its owner, it says so. If the query changed while you were reviewing it, your draft is kept and you must review and certify again. **Revoke certification** withdraws every active certification and asks for a reason. An admin assigns or removes the owner on the same page; a query without an owner cannot be certified.
 
+### Requesting certification
+
+If a metric has no approval, or you need a number that no metric or certified query covers, ask for it to be certified. Open the metric in the metric catalog and choose **Request certification**, or run `agnes certification-request suggest "<words>"` to see what already matches and `agnes certification-request file "<question>"` to file a request. Agents can file one for you with the `certification_request_suggest` and `certification_request_file` tools; they only ask, a person decides.
+
+You can attach the number you expect (at most 500 characters), and a request filed from an artifact remembers which artifact and query prompted it. Never put real result values in the request. If an open request already covers the same metric or description, your request is added to it as a vote instead of creating a second one, and `agnes certification-request vote <id>` does the same on its own.
+
+An admin works the queue under **Requests** in the metric catalog or with `agnes certification-request list`, and resolves each request as an approved metric, a certified query, a duplicate of another request or declined. You are notified when a request you filed or voted for is resolved.
+
 ### Glossary terms
 
 A glossary term is a short, authoritative definition of a business word. When your question uses such a word, the agent looks it up before writing a query, so "active customer" means the same thing in your answer as it does in everyone else's.

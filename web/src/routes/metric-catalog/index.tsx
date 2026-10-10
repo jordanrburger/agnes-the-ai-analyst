@@ -33,7 +33,7 @@ export const Route = createFileRoute('/metric-catalog/')({
 })
 
 function MetricCatalogRoute() {
-  const { api } = Route.useRouteContext()
+  const { api, bootstrap } = Route.useRouteContext()
   const client = useMemo(() => metricsApi(api), [api])
   const search = Route.useSearch()
   const navigate = Route.useNavigate()
@@ -79,6 +79,11 @@ function MetricCatalogRoute() {
         onChange: setTerm,
         matches: () => true,
       }}
+      primaryAction={
+        bootstrap.user.is_admin
+          ? { label: 'Requests', onClick: () => void navigate({ to: '/metric-catalog/requests' }) }
+          : undefined
+      }
       filter={
         <CatalogFilters
           search={search}

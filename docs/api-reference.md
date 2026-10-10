@@ -5420,6 +5420,47 @@ Audited as `certified_query.create`, `.update`, `.delete`, `.certify`, `.revoke`
 results. The CLI is `agnes certified-query`; agents read through the MCP tools
 `certified_queries_list` and `certified_query_get` (the reference result is not returned).
 
+### `/api/certification-requests` — Certification requests
+
+- /api/certification-requests
+- /api/certification-requests/suggestions
+- /api/certification-requests/{request_id}/vote
+- /api/admin/certification-requests
+- /api/admin/certification-requests/{request_id}/resolve
+
+A certification request asks for a metric or certified query to be certified. It is a
+`kind='certification_request'` row of the `semantic_feedback` table, so it never appears in
+the "answer looked wrong" queue. Postgres app-state only: on the DuckDB backend every route
+answers a typed `501 requires_postgres_backend`.
+
+- `GET /api/certification-requests/suggestions?q=` (any signed-in caller) returns
+  `{metrics, certified_queries, requests}`: metrics (with their approval state) and certified
+  queries whose tables the caller can read, and open requests for the same ask. Nothing the
+  caller cannot read is searched. Offer these before filing.
+- `POST /api/certification-requests` (any signed-in caller, a person or an agent) takes
+  `question`, exactly one of `metric_id`, `certified_query_id` or `proposed_metric_description` (`422 single_target_required` otherwise),
+  an optional `example_expected_value` (at most 500 characters) and an optional
+  `occurrence` `{artifact_id, version_number?, query_name?, result_id?}`. The caller must be
+  able to read the metric, the certified query and the artifact (404 otherwise). An open
+  request for the same metric, certified query or normalized description is never duplicated:
+  the call adds the caller's vote and the occurrence to it and answers `200` with
+  `outcome: voted`; a new request answers `201` with `outcome: created`. Result values and
+  evidence are never stored. Filing approves nothing.
+- `POST /api/certification-requests/{request_id}/vote` adds the caller's vote to an open
+  request (idempotent).
+- `GET /api/admin/certification-requests?status=open|resolved|all` (admin, person credential)
+  is the queue: open first, then by votes, then by age, with requester and occurrences.
+- `POST /api/admin/certification-requests/{request_id}/resolve` (admin, person credential)
+  takes `resolution_kind` (`approved_metric` and `certified_query` with the `resolution_ref` of
+  what answers it, `duplicate` with the open request it merges into, whose votes and
+  occurrences are carried over; `409 duplicate_target_closed` if it is already resolved, or `declined`). `approved_metric` needs the metric's current approval to be `approved` (`409 metric_not_approved`) and `certified_query` a `certified` query (`409 certified_query_not_certified`) and an optional `resolution_note`. The requester
+  and every voter are notified. `409 already_resolved` when it was closed already.
+
+Audited as `certification_request.file`, `.vote` and `.resolve`. The CLI is
+`agnes certification-request suggest|file|vote|list|resolve`; agents use the MCP tools
+`certification_request_suggest` and `certification_request_file` (an agent files, a human
+resolves) and an admin reads the queue with `certification_request_list`.
+
 ### `/api/chat` — Chat sessions
 
 `GET /api/chat/suggestions` (spec §5.4) returns `{"items": [{"id", "label",

@@ -59,6 +59,14 @@ _SKIP_SUBSTR = ("throw", "stream", "sse", "/events", "/openapi.json")
 # from `graph_repo()` (see src/repositories/graph_ingest_runs_pg.py) so it
 # needs its own exemption entry even though the reason reads similarly.
 _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
+    "GET /api/admin/certification-requests": (
+        "certification_requests_repo() is PG-only (0257_certification_requests, A3 ratchet); see "
+        "src/repositories/certification_requests_pg.py"
+    ),
+    "GET /api/certification-requests/suggestions": (
+        "certification_requests_repo() is PG-only (0257_certification_requests, A3 ratchet); see "
+        "src/repositories/certification_requests_pg.py"
+    ),
     "GET /api/certified-queries": (
         "certified_queries_repo() is PG-only (0256_certified_queries, A3 ratchet); see "
         "src/repositories/certified_queries_pg.py"
