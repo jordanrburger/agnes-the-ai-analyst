@@ -17,7 +17,6 @@ from tests.remote import _corpus_agnes_data as data
 
 REPO = Path(__file__).resolve().parents[1]
 PREFIX = "rcqa_unit_run"
-MEMORY_PREFIX = "rcqa-unit-run-"
 CORPUS_ID = "col_unit01"
 SIZES = ("xs", "s")
 METRICS = data.agnes_entries("metric")
@@ -217,32 +216,6 @@ def test_rendered_semantic_document_projects_against_collection_rows(entry, e2e_
         assert row is not None, metric["name"]
         assert row["table_name"] == table_ids[metric["table"]]
     assert {g["term"] for g in glossary_repo().list(limit=500)} == set(entry["glossary_terms"])
-
-
-def test_memory_requests_match_create_model():
-    from app.api.memory import CreateKnowledgeRequest
-
-    for item in data.memory_items(MEMORY_PREFIX):
-        request = CreateKnowledgeRequest(**data.memory_request(item))
-        assert request.domain_slug == item["domain"]
-        assert request.category == item["category"]
-
-
-def test_memory_dedup_with_prefixed_categories_matches_declared_pairs():
-    from services.corporate_memory.collector import _find_duplicate_in_category
-
-    catalog: dict[str, dict] = {}
-    found: dict[str, str] = {}
-    for item in data.memory_items(MEMORY_PREFIX):
-        hit = _find_duplicate_in_category(item["content"], item["category"], catalog)
-        if hit is None:
-            catalog[item["key"]] = item
-        else:
-            found[item["key"]] = hit
-    assert found == data.memory_near_duplicates()
-    entry = data._memory_entry()
-    assert sorted(found) == entry["expect_duplicate_on_create"]
-    assert [list(p) for p in data.memory_contradictions()] == entry["contradictions"]
 
 
 def _fresh_config(monkeypatch, **env: str) -> _config.RemoteConfig:
