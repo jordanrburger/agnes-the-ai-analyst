@@ -13,7 +13,9 @@ export function IndexCardLink({ href, title, description, detail }: IndexCardLin
       className="tw:flex tw:h-full tw:flex-col tw:gap-1 tw:text-foreground tw:no-underline"
       href={href}
     >
-      <span className="tw:font-semibold">{title}</span>
+      <span className="tw:font-semibold" data-card-title="">
+        {title}
+      </span>
       {description && (
         <>
           {' '}
