@@ -50,12 +50,12 @@
 /* Table / Cards — a two-segment toggle, one bordered group. */
 /* The view switch is the design system's ToggleGroup; nothing to restyle. */
 
-/* Cards view: a fluid grid — as many ~360px columns as the page fits, one on
+/* Cards view: a fluid grid — as many ~280px columns as the page fits, one on
    a phone. `min(100%, …)` keeps a single card from overflowing a narrow
    viewport. */
 .index-cards {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 360px), 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr));
   gap: 20px;
 }
 
