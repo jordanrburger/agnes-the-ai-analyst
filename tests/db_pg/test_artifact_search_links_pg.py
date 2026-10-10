@@ -216,16 +216,16 @@ def test_search_index_is_rebuilt_for_a_stale_head_by_the_sweep(state_backend, se
     assert artifacts_repo().has_stale_index() is False
 
 
-def test_list_page_shows_the_escaped_snippet_and_the_links_card(state_backend, seeded_app_both):
+def test_list_shows_the_escaped_snippet_and_the_links_card(state_backend, seeded_app_both):
     _skip_unless_pg(state_backend)
     c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
     pub = _create(c, me, "Plan", "the <b>okapi</b> rollout & budget")
     _index()
 
-    page = c.get("/artifacts", params={"q": "okapi"}, headers=me)
-    assert page.status_code == 200
-    assert '<p class="art-snippet">' in page.text and "<mark>okapi</mark>" in page.text
-    assert "<b>okapi</b>" not in page.text
+    listed = c.get("/api/artifacts", params={"q": "okapi"}, headers=me)
+    assert listed.status_code == 200
+    (row,) = [r for r in listed.json()["data"] if r["id"] == pub["id"]]
+    assert "<mark>okapi</mark>" in row["search_snippet"] and "<b>okapi</b>" not in row["search_snippet"]
 
     detail = c.get(f"/artifacts/{pub['id']}", headers=me)
     assert detail.status_code == 200

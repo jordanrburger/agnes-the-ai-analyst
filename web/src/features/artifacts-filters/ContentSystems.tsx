@@ -1,6 +1,6 @@
 import { Badge, Button, Card } from '@keboola/design'
 import { StateView } from '../../patterns'
-import { T } from '../artifacts-preview/styles'
+import { T } from './styles'
 
 export interface ContentSystemRow {
   ref: string

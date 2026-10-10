@@ -81,15 +81,24 @@ user sees there, and when to send them.
 - `/home` — the landing hub. For a user whose workspace is not set up yet
   it walks through the install; once onboarded it is a shortcut hub.
 - `/artifacts` — every Artifact (self-contained HTML/Markdown
-  document published at a stable link) the user owns or a group of theirs
-  can read: visibility, status, head version, open comments/proposals. The
-  toolbar's *New artifact* uploads a file or pastes Markdown; its
-  *Design systems* tab opens `/artifacts/design-systems`, the versioned
-  token/component-bundle gallery every signed-in user can browse, and its
-  *Content systems* tab opens `/artifacts/content-systems`, the gallery of
+  document published at a stable link) the user can open, in tabs: *All I
+  can see*, *My work*, *Sent to me*, *Watching*, *All on instance* (admins)
+  and *Trash*, plus views the user saves from the current filters. A search
+  box, a *Filter* menu (status, data, owner, agent, topic, tags, access,
+  edited, comments) and *Display* (Grid, the default, or List; ordering,
+  grouping and which fields show). Selecting a row opens its details beside
+  the list (versions, sharing, tags, settings); ticking several offers bulk
+  actions. *New artifact* uploads a file or pastes Markdown; the ⓘ beside the
+  title opens *What can artifacts do?*, six situations with a prompt to copy;
+  *My watches* opens `/me/artifact-watches`. Its *Design systems* and
+  *Content systems* tabs list those inside the page; the full galleries are
+  `/artifacts/design-systems`, the versioned token/component-bundle gallery
+  every signed-in user can browse (with a prompt for building a new one), and
+  `/artifacts/content-systems`, the gallery of
   ways to compose and write a document, in two groups: *Document types* (how it is composed) and *Writing styles* (how its sentences are written), built-in and Store ones, with a
-  guide for each (a worked example only for built-in document types, not Store ones) and an *Add content system* dialog. Rows open
-  `/artifacts/{id}` — link (copy/rotate/password), People & access (the
+  guide for each (a worked example only for built-in document types, not Store ones) and an *Add content system* dialog. An
+  artifact's full page is `/artifacts/{id}`, opened from its details or its
+  row menu — link (copy/rotate/password), People & access (the
   Reader / Commenter / Editor roles, who may comment and who sees the
   comments), versions with pin/delete, the Comments panel (passage and
   document comments, marked addressed in a version), Lifecycle (Draft /

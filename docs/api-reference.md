@@ -4587,10 +4587,9 @@ page.
 
 Postgres-only (typed `501 requires_postgres_backend` on DuckDB), person-only
 (`403 person_required` for an agent or co-session credential), gated by the
-`features.artifacts_list_preview` switch (`404 preview_disabled`; an unknown
-key is `404 unknown_preview` and wins). The keys are `artifacts-list` (the sidebar
-version at `/artifacts-preview`) and `artifacts-filters` (the search and filters
-version at `/artifacts-filters`); both follow the same switch and keep separate votes.
+switch its key names in `app/api/ui_previews.py` `PREVIEW_SWITCHES`
+(`404 preview_disabled`; an unknown key is `404 unknown_preview` and wins). No
+preview is registered at the moment, so every key answers `404 unknown_preview`.
 
 `GET /api/ui-previews/{key}` is read-only and returns
 `{key, enabled, my_feedback}`. `POST /api/ui-previews/{key}/visit` records the
@@ -7401,6 +7400,11 @@ retired), in the admin shape of `GET /api/admin/semantic-annotations`, and
 - /api/metric-approvals/{metric_id}
 - /api/metric-approvals/{metric_id}/preview
 - /api/metric-approvals/{metric_id}/revoke
+
+Everything on this family that concerns approvals sits behind the `metric_governance` switch
+(`features.metric_governance_enabled`, off by default): while it is off,
+`/api/metric-approvals/*` and `/api/admin/metric-owners/*` answer `404 feature_disabled`, and
+`GET /api/metrics` and `GET /api/metrics/{metric_id}` carry no `approval` or `capabilities`.
 
 `GET /api/metrics` keeps its default envelope (`{metrics, count}` with full rows).
 Two opt-ins turn it into the catalog the Metrics page reads: `view=summary` drops SQL

@@ -3,7 +3,7 @@ import { Copy, Info } from '@keboola/design/icons'
 import { useQuery } from '@tanstack/react-query'
 import { useState, type CSSProperties, type ReactNode } from 'react'
 import { ChoiceList } from '../../patterns'
-import { T } from '../artifacts-preview/styles'
+import { T } from './styles'
 import type { FiltersApi } from './api'
 import { NewArtifactButton } from './Menus'
 

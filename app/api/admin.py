@@ -4571,6 +4571,17 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "home page rather than a publish form."
             ),
         },
+        "metric_governance_enabled": {
+            "kind": "bool",
+            "default": _flag_default("features", "metric_governance_enabled", False),
+            "hint": (
+                "Metric governance: metric approvals and owners, the Metrics catalog "
+                "(/metric-catalog), and verified numbers from metrics in Artifacts. "
+                "OFF by default. Off: the catalog pages and the approval and owner "
+                "APIs answer 404, metric responses carry no approval block, and "
+                "metric entries in an Artifact are not published or verified."
+            ),
+        },
         "chat_stream_block_sealing": {
             "kind": "bool",
             "default": _flag_default("features", "chat_stream_block_sealing", True),
@@ -4654,17 +4665,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "rest of the CLI loads, as it always does on macOS and Linux. OFF "
                 "by default until verified on Windows: the fast path skips the "
                 "console UTF-8 setup the full CLI performs."
-            ),
-        },
-        "artifacts_list_preview": {
-            "kind": "bool",
-            "default": _flag_default("features", "artifacts_list_preview", False),
-            "hint": (
-                "Offers every user two new artifacts lists to compare, /artifacts-preview "
-                "(a sidebar) and /artifacts-filters (search and filters): a banner on "
-                "/artifacts invites them and each page collects visits and a thumbs vote "
-                "with an optional, admin-visible comment. OFF hides the banner, both pages "
-                "and the feedback API. Requires artifacts and the Postgres app-state backend."
             ),
         },
         "issue_reports_enabled": {

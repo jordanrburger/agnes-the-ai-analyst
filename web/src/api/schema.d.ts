@@ -27136,27 +27136,32 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/artifacts": {
+    "/artifacts-filters": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /**
-         * Artifacts List Page
-         * @description `/artifacts` — the caller's artifacts list: views (Mine / Shared with
-         *     me / All I can see, plus All on instance for admins), server-side search,
-         *     status / live-data / personal-tag filters, sorting and paging, with open
-         *     counts, age and the caller's private tags on every row.
-         *
-         *     Every filter is a query-string parameter read here by hand (not as typed
-         *     FastAPI parameters): a stale bookmark with an unknown value must fall back
-         *     to the default and still render, never answer a 422 page. The page asks
-         *     the repository for ONE decorated page of rows (`list_view`), so there is
-         *     no per-row query for comments, opens or tags.
-         */
-        get: operations["artifacts_list_page_artifacts_get"];
+        /** Artifacts Index Alias */
+        get: operations["artifacts_index_alias_artifacts_filters_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/artifacts-preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Artifacts Index Alias */
+        get: operations["artifacts_index_alias_artifacts_preview_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -103291,12 +103296,10 @@ export interface operations {
             };
         };
     };
-    artifacts_list_page_artifacts_get: {
+    artifacts_index_alias_artifacts_filters_get: {
         parameters: {
             query?: never;
-            header?: {
-                authorization?: string | null;
-            };
+            header?: never;
             path?: never;
             cookie?: never;
         };
@@ -103308,16 +103311,27 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "text/html": string;
+                    "application/json": unknown;
                 };
             };
-            /** @description Validation Error */
-            422: {
+        };
+    };
+    artifacts_index_alias_artifacts_preview_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": unknown;
                 };
             };
         };

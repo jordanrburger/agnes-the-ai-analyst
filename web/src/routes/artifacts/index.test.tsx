@@ -3,9 +3,9 @@ import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createApiClient } from '../api/client'
-import type { Bootstrap } from '../bootstrap'
-import { createAppRouter } from '../router'
+import { createApiClient } from '../../api/client'
+import type { Bootstrap } from '../../bootstrap'
+import { createAppRouter } from '../../router'
 
 type Handler = (req: Request) => Response | Promise<Response>
 const handlers = new Map<string, Handler>()
@@ -93,19 +93,9 @@ function listHandler(rows = ROWS): Handler {
   }
 }
 
-function mount(
-  overrides: Record<string, Handler> = {},
-  url = '/artifacts-filters',
-  isAdmin = false,
-) {
+function mount(overrides: Record<string, Handler> = {}, url = '/artifacts', isAdmin = false) {
   handlers.set('GET /api/artifacts', listHandler())
   handlers.set('GET /api/artifacts/facets', () => json(FACETS))
-  handlers.set('GET /api/ui-previews/artifacts-filters', () =>
-    json({ key: 'artifacts-filters', enabled: true, my_feedback: null }),
-  )
-  handlers.set('POST /api/ui-previews/artifacts-filters/visit', () =>
-    json({ key: 'artifacts-filters', enabled: true, my_feedback: null }),
-  )
   for (const [key, handler] of Object.entries(overrides)) handlers.set(key, handler)
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
@@ -115,8 +105,8 @@ function mount(
     user: { id: 'u-me', email: 'ada@example.com', name: 'Ada', is_admin: isAdmin },
     csrf_token: 'csrf-test',
     instance: { name: 'Acme Analyst', brand: 'Agnes' },
-    route: '/artifacts-filters',
-    routes: [{ path: '/artifacts-filters', spa: true }],
+    route: '/artifacts',
+    routes: [{ path: '/artifacts', spa: true }],
   }
   const history = createMemoryHistory({ initialEntries: [url] })
   const router = createAppRouter(bootstrap, api, history)
@@ -235,7 +225,7 @@ describe('ArtifactsFiltersPage', () => {
   }, 20_000)
 
   it('restores the view and filters from the URL, including old live=1 and status links', async () => {
-    const { history } = mount({}, '/artifacts-filters?view=mine&agent=Research%20agent&live=1')
+    const { history } = mount({}, '/artifacts?view=mine&agent=Research%20agent&live=1')
     await screen.findByText('Pricing sketch')
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('My work')
     expect(screen.getByRole('link', { name: 'My work' })).toHaveAttribute('aria-current', 'page')
@@ -252,7 +242,7 @@ describe('ArtifactsFiltersPage', () => {
 
   it('when nothing matches it names the filter to remove and how many that would show', async () => {
     const user = userEvent.setup()
-    const { history } = mount({}, '/artifacts-filters?topic=pricing&owner=Nobody')
+    const { history } = mount({}, '/artifacts?topic=pricing&owner=Nobody')
     expect(
       await screen.findByText(/Removing “Owner: Nobody” would show 3 artifacts\./),
     ).toBeInTheDocument()
@@ -289,7 +279,7 @@ describe('ArtifactsFiltersPage', () => {
         via_group_ids: ['everyone'],
       }),
     ]
-    mount({ 'GET /api/artifacts': listHandler(shared) }, '/artifacts-filters?view=shared')
+    mount({ 'GET /api/artifacts': listHandler(shared) }, '/artifacts?view=shared')
     await screen.findByText('Team plan')
     expect(screen.getByText('Pricing for you')).toBeInTheDocument()
     expect(screen.queryByText('Company handbook')).not.toBeInTheDocument()
@@ -457,7 +447,7 @@ describe('ArtifactsFiltersPage', () => {
         'GET /api/artifacts/people': () =>
           json({ data: [{ user_id: 'u-cy', email: 'cy@example.com', name: 'Cy Park' }] }),
       },
-      '/artifacts-filters?sel=s1',
+      '/artifacts?sel=s1',
     )
     const drawer = await screen.findByRole('complementary', { name: 'Artifact details' })
     const share = await openShare(user, drawer)
@@ -528,7 +518,7 @@ describe('ArtifactsFiltersPage', () => {
           return json({})
         },
       },
-      '/artifacts-filters?sel=p1',
+      '/artifacts?sel=p1',
     )
     const drawer = await screen.findByRole('complementary', { name: 'Artifact details' })
     const share = await openShare(user, drawer)
@@ -580,7 +570,7 @@ describe('ArtifactsFiltersPage', () => {
         },
         'PATCH /api/artifacts/*': () => json({}),
       },
-      '/artifacts-filters?sel=p2',
+      '/artifacts?sel=p2',
     )
     const drawer = await screen.findByRole('complementary', { name: 'Artifact details' })
     const share = await openShare(user, drawer)
@@ -620,7 +610,7 @@ describe('ArtifactsFiltersPage', () => {
           return json({})
         },
       },
-      '/artifacts-filters?sel=s1',
+      '/artifacts?sel=s1',
     )
     const drawer = await screen.findByRole('complementary', { name: 'Artifact details' })
     await user.click(await within(drawer).findByRole('button', { name: 'Status: Final' }))
@@ -649,7 +639,7 @@ describe('ArtifactsFiltersPage', () => {
         'GET /api/sharing/groups': () =>
           json([{ id: 'g-eng', name: 'Engineering', is_everyone: false }]),
       },
-      '/artifacts-filters?sel=r9',
+      '/artifacts?sel=r9',
     )
     const drawer = await screen.findByRole('complementary', { name: 'Artifact details' })
     expect(await within(drawer).findByText('Selected people')).toBeInTheDocument()
@@ -729,7 +719,7 @@ describe('ArtifactsFiltersPage', () => {
         'GET /api/sharing/groups': () =>
           json([{ id: 'g-fin', name: 'Finance', is_everyone: false }]),
       },
-      '/artifacts-filters?sel=k1',
+      '/artifacts?sel=k1',
     )
     const drawer = await screen.findByRole('complementary', { name: 'Artifact details' })
     const share = await openShare(user, drawer)
@@ -780,7 +770,7 @@ describe('ArtifactsFiltersPage', () => {
           return json({})
         },
       },
-      '/artifacts-filters?sel=f1',
+      '/artifacts?sel=f1',
     )
     const drawer = await screen.findByRole('complementary', { name: 'Artifact details' })
     const settingsLink = await within(drawer).findByText('settings page')
@@ -823,7 +813,7 @@ describe('ArtifactsFiltersPage', () => {
           return json({})
         },
       },
-      '/artifacts-filters?sel=d9',
+      '/artifacts?sel=d9',
     )
     const drawer = await screen.findByRole('complementary', { name: 'Artifact details' })
     const share = await openShare(user, drawer)
@@ -843,7 +833,7 @@ describe('ArtifactsFiltersPage', () => {
         'GET /api/artifacts/e1/versions': () => json({ data: [], head_version: 1 }),
         'GET /api/sharing/groups': () => json([]),
       },
-      '/artifacts-filters?sel=e1',
+      '/artifacts?sel=e1',
     )
     const drawer = await screen.findByRole('complementary', { name: 'Artifact details' })
     const link = await within(drawer).findByText('settings page')
@@ -881,7 +871,7 @@ describe('ArtifactsFiltersPage', () => {
             scope: 'all',
           }),
       },
-      '/artifacts-filters?sel=c1',
+      '/artifacts?sel=c1',
     )
     const drawer = await screen.findByRole('complementary', { name: 'Artifact details' })
     expect(await within(drawer).findByText('Can we drop this to 20%?')).toBeInTheDocument()
@@ -900,7 +890,7 @@ describe('ArtifactsFiltersPage', () => {
           artifact('g1', 'Board pack', 'draft', { my_tags: ['alpha', 'beta', 'board'] }),
         ]),
       },
-      '/artifacts-filters?tag=board',
+      '/artifacts?tag=board',
     )
     await screen.findByText('Board pack')
     expect(within(rowOf('Board pack')).getByText('board')).toBeInTheDocument()
@@ -1179,7 +1169,7 @@ describe('ArtifactsFiltersPage', () => {
           artifact('a3', 'Q3 only', 'draft', { my_tags: ['q3'] }),
         ]),
       },
-      '/artifacts-filters?tags=board,q3',
+      '/artifacts?tags=board,q3',
     )
     await screen.findByText('Both tags')
     expect(screen.queryByText('Board only')).not.toBeInTheDocument()
@@ -1218,7 +1208,7 @@ describe('ArtifactsFiltersPage', () => {
   it('opens the full page from the details with the expand button', async () => {
     mount(
       { 'GET /api/artifacts/f1/versions': () => json({ data: [], head_version: 1 }) },
-      '/artifacts-filters?sel=f1',
+      '/artifacts?sel=f1',
     )
     const drawer = await screen.findByRole('complementary', { name: 'Artifact details' })
     const link = await within(drawer).findByRole('link', { name: 'Open details and settings page' })
@@ -1227,25 +1217,25 @@ describe('ArtifactsFiltersPage', () => {
 
   it('drops a selected row from the count once it leaves the list', async () => {
     const user = userEvent.setup()
-    const { history } = mount({}, '/artifacts-filters')
+    const { history } = mount({}, '/artifacts')
     await screen.findByText('Rough notes')
     await user.click(screen.getByRole('checkbox', { name: 'Select Rough notes' }))
     expect(screen.getByRole('region', { name: 'Selected artifacts' })).toHaveTextContent(
       '1 selected',
     )
-    await history.push('/artifacts-filters?state=Final')
+    await history.push('/artifacts?state=Final')
     await waitFor(() =>
       expect(screen.queryByRole('region', { name: 'Selected artifacts' })).not.toBeInTheDocument(),
     )
   })
 
   it('offers All on instance only to admins, and falls back for everyone else', async () => {
-    mount({}, '/artifacts-filters?view=instance')
+    mount({}, '/artifacts?view=instance')
     await screen.findByText('Rough notes')
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('All I can see')
     expect(screen.queryByRole('link', { name: /All on instance/ })).not.toBeInTheDocument()
     cleanup()
-    mount({}, '/artifacts-filters', true)
+    mount({}, '/artifacts', true)
     await screen.findByText('Rough notes')
     expect(screen.getAllByRole('link', { name: /All on instance/ }).length).toBeGreaterThan(0)
   })
@@ -1271,7 +1261,7 @@ describe('ArtifactsFiltersPage', () => {
   })
 
   it('an empty trash says so', async () => {
-    mount({ 'GET /api/artifacts': listHandler([]) }, '/artifacts-filters?status=trashed')
+    mount({ 'GET /api/artifacts': listHandler([]) }, '/artifacts?status=trashed')
     expect(await screen.findByText(/Trash is empty\./)).toBeInTheDocument()
   })
 
@@ -1298,19 +1288,13 @@ describe('ArtifactsFiltersPage', () => {
   })
 
   it('a link with filters the server rejects offers to clear them', async () => {
-    mount(
-      { 'GET /api/artifacts': () => json({ detail: 'bad tag' }, 400) },
-      '/artifacts-filters?tag=x',
-    )
+    mount({ 'GET /api/artifacts': () => json({ detail: 'bad tag' }, 400) }, '/artifacts?tag=x')
     expect(await screen.findByText(/These filters could not be applied\./)).toBeInTheDocument()
   })
 
   it('Clear all removes every filter chip, status and data included, and keeps the view', async () => {
     const user = userEvent.setup()
-    const { history } = mount(
-      {},
-      '/artifacts-filters?view=mine&state=Draft&topic=pricing&data=Live%20data',
-    )
+    const { history } = mount({}, '/artifacts?view=mine&state=Draft&topic=pricing&data=Live%20data')
     await screen.findByText('Pricing sketch')
     await user.click(screen.getByRole('button', { name: 'Clear all' }))
     await waitFor(() => expect(history.location.search).toBe('?view=mine'), { timeout: 1500 })
@@ -1331,7 +1315,7 @@ describe('ArtifactsFiltersPage', () => {
 
   it('view tabs replace the sidebar and switching view starts from its own filters', async () => {
     const user = userEvent.setup()
-    const { history } = mount({}, '/artifacts-filters?topic=pricing')
+    const { history } = mount({}, '/artifacts?topic=pricing')
     await screen.findByText('Rough notes')
     const tabs = screen.getByRole('navigation', { name: 'Views' })
     expect(within(tabs).getByRole('link', { name: 'All I can see' })).toHaveAttribute(
@@ -1358,7 +1342,7 @@ describe('ArtifactsFiltersPage', () => {
         },
       ]),
     )
-    mount({}, '/artifacts-filters?v=v1&topic=pricing&state=Draft')
+    mount({}, '/artifacts?v=v1&topic=pricing&state=Draft')
     await screen.findByText('Rough notes')
     const tabs = screen.getByRole('navigation', { name: 'Views' })
     await user.click(within(tabs).getByRole('button', { name: 'Edit view Pricing' }))
@@ -1390,7 +1374,7 @@ describe('ArtifactsFiltersPage', () => {
         },
       ]),
     )
-    const { history } = mount({}, '/artifacts-filters?v=v1&topic=pricing&state=Draft')
+    const { history } = mount({}, '/artifacts?v=v1&topic=pricing&state=Draft')
     await screen.findByText('Rough notes')
     const tabs = screen.getByRole('navigation', { name: 'Views' })
     expect(
@@ -1421,7 +1405,7 @@ describe('ArtifactsFiltersPage', () => {
         },
       ]),
     )
-    mount({}, '/artifacts-filters?v=v1&topic=pricing')
+    mount({}, '/artifacts?v=v1&topic=pricing')
     await screen.findByText('Rough notes')
     const tabs = screen.getByRole('navigation', { name: 'Views' })
     await user.click(within(tabs).getByRole('button', { name: 'Edit view Pricing' }))
@@ -1438,13 +1422,13 @@ describe('ArtifactsFiltersPage', () => {
     expect(await within(tabs).findByRole('link', { name: /Pricing/ })).toBeInTheDocument()
     cleanup()
     window.localStorage.clear()
-    mount({}, '/artifacts-filters?v=gone&topic=pricing')
+    mount({}, '/artifacts?v=gone&topic=pricing')
     expect(await screen.findByText(/saved view that is not in this browser/)).toBeInTheDocument()
   })
 
   it('saves the current filters as a view, reopens it, notices changes and deletes it', async () => {
     const user = userEvent.setup()
-    const { history } = mount({}, '/artifacts-filters?view=mine&topic=pricing')
+    const { history } = mount({}, '/artifacts?view=mine&topic=pricing')
     await screen.findByText('Quarterly review')
     await user.click(screen.getByRole('button', { name: 'Save as view' }))
     const form = screen.getByRole('region', { name: 'New view' })
@@ -1505,19 +1489,5 @@ describe('ArtifactsFiltersPage', () => {
     })
     await screen.findByText('Tagged')
     expect(within(rowOf('Tagged')).getByText('partners')).toBeInTheDocument()
-  })
-
-  it('records the visit under its own preview key', async () => {
-    mount()
-    await screen.findByText('Rough notes')
-    await waitFor(() =>
-      expect(
-        requests.some(
-          (r) =>
-            r.method === 'POST' &&
-            new URL(r.url).pathname === '/api/ui-previews/artifacts-filters/visit',
-        ),
-      ).toBe(true),
-    )
   })
 })

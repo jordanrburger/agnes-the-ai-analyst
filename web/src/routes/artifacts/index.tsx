@@ -1,14 +1,14 @@
 import { createFileRoute, useLocation } from '@tanstack/react-router'
 import { useEffect, useState } from 'react'
-import { ArtifactsFiltersPage } from '../features/artifacts-filters/ArtifactsFiltersPage'
+import { ArtifactsFiltersPage } from '../../features/artifacts-filters/ArtifactsFiltersPage'
 import {
   nextSearch,
   onlySelectionChanged,
   type FiltersSearch,
   validateSearch,
-} from '../features/artifacts-filters/state'
+} from '../../features/artifacts-filters/state'
 
-export const Route = createFileRoute('/artifacts-filters')({
+export const Route = createFileRoute('/artifacts/')({
   validateSearch,
   component: ArtifactsFiltersRoute,
 })

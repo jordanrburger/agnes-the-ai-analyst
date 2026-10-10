@@ -1823,6 +1823,10 @@ def _menu_tail(ctx: ReaderContext, request: Request, number: int | None = None) 
 
 
 def _has_verifiable_numbers(ctx: ReaderContext) -> bool:
+    from app.instance_config import get_metric_governance_enabled
+
+    if not get_metric_governance_enabled():
+        return False
     pub = ctx.artifact
     if ctx.actor is None or (pub.get("data_mode") or "none") != "shared":
         return False
@@ -3306,8 +3310,11 @@ def numbers(request: Request, ctx: ReaderContext = _READ, live=_LIVE) -> Respons
     Needs a signed-in reader session: an anonymous caller, and the data
     token the document's own script holds, are refused. SQL and the tables it
     read are shown only to a reader who may read every one of those tables."""
+    from app.instance_config import get_metric_governance_enabled
     from src.artifacts.audience import require_audience
 
+    if not get_metric_governance_enabled():
+        raise ArtifactError("not_found", 404, "no such page")
     headers = request.headers
     if (
         headers.get("sec-fetch-mode") != "navigate"

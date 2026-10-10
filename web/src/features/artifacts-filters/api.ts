@@ -1,9 +1,14 @@
 import type { ApiClient } from '../../api/client'
-import { unwrap } from '../../api/errors'
-import { artifactsPreviewApi } from '../artifacts-preview/api'
-import type { FacetQuery, ListQuery, PreviewState } from '../artifacts-preview/types'
+import { ApiError, unwrap } from '../../api/errors'
+import type {
+  ArtifactListPage,
+  ArtifactPatch,
+  ArtifactWatchData,
+  FacetQuery,
+  Facets,
+  ListQuery,
+} from './types'
 
-export const FILTERS_PREVIEW_KEY = 'artifacts-filters'
 export const NEW_ARTIFACT_PATH = '/artifacts?new=1'
 export const WATCHES_PATH = '/me/artifact-watches'
 
@@ -22,7 +27,13 @@ export const KEYS = {
   designSystemExamples: ['artifacts-filters', 'design-system-examples'] as const,
 }
 
-const keyPath = { params: { path: { key: FILTERS_PREVIEW_KEY } } }
+export function isNoDefaultChannel(error: unknown): boolean {
+  return (
+    error instanceof ApiError &&
+    error.status === 409 &&
+    error.message.includes('no_default_channel')
+  )
+}
 
 export type ShareLevel = 'read' | 'contribute' | 'manage'
 
@@ -57,17 +68,45 @@ const sharePath = (id: string) => ({
 })
 
 export function artifactsFiltersApi(api: ApiClient) {
-  const base = artifactsPreviewApi(api)
   return {
-    list: base.list,
-    facets: base.facets,
-    watch: base.watch,
-    unwatch: base.unwatch,
-    patch: base.patch,
-    trash: base.trash,
-    restore: base.restore,
-    one: base.one,
-    setTags: base.setTags,
+    list: (query: ListQuery): Promise<ArtifactListPage> =>
+      unwrap(api.GET('/api/artifacts', { params: { query } })),
+    facets: (query: FacetQuery): Promise<Facets> =>
+      unwrap(api.GET('/api/artifacts/facets', { params: { query } })),
+    one: async (id: string): Promise<ArtifactListPage['data'][number] | null> => {
+      const page = await unwrap(
+        api.GET('/api/artifacts', {
+          params: { query: { id, include_trashed: true, limit: 1 } },
+        }),
+      )
+      return page.data[0] ?? null
+    },
+    setTags: (id: string, body: { add?: string[]; remove?: string[] }) =>
+      unwrap(api.PUT('/api/artifacts/{artifact_id}/tags', { ...artifactPath(id), body })),
+    patch: (id: string, body: ArtifactPatch) =>
+      unwrap(api.PATCH('/api/artifacts/{artifact_id}', { ...artifactPath(id), body })),
+    trash: async (id: string): Promise<void> => {
+      await unwrap(api.DELETE('/api/artifacts/{artifact_id}', artifactPath(id)))
+    },
+    restore: (id: string) =>
+      unwrap(api.POST('/api/artifacts/{artifact_id}/restore', artifactPath(id))),
+    watch: (id: string): Promise<ArtifactWatchData> =>
+      unwrap(
+        api.POST('/api/artifacts/{artifact_id}/watches', {
+          ...artifactPath(id),
+          body: { events: ['version', 'comment'] },
+        }),
+      ),
+    unwatch: async (id: string): Promise<void> => {
+      const mine = await unwrap(api.GET('/api/artifacts/{artifact_id}/watches', artifactPath(id)))
+      for (const watch of mine.data) {
+        await unwrap(
+          api.DELETE('/api/artifacts/{artifact_id}/watches/{watch_id}', {
+            params: { path: { artifact_id: id, watch_id: watch.id } } as never,
+          }),
+        )
+      }
+    },
     rename: (id: string, title: string) =>
       unwrap(
         api.PATCH('/api/artifacts/{artifact_id}', {
@@ -131,8 +170,6 @@ export function artifactsFiltersApi(api: ApiClient) {
       ),
     clearPassword: (id: string) =>
       unwrap(api.DELETE('/api/artifacts/{artifact_id}/password', artifactPath(id))),
-    recordVisit: (): Promise<PreviewState> =>
-      unwrap(api.POST('/api/ui-previews/{key}/visit', keyPath)),
     designSystems: () => unwrap(api.GET('/api/design-systems')),
     contentSystems: () => unwrap(api.GET('/api/content-systems')),
     createDesignSystem: (body: { slug: string; name: string; description?: string | null }) =>
