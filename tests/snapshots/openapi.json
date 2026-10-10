@@ -12529,6 +12529,159 @@
         "title": "ChainObservation",
         "type": "object"
       },
+      "ChatCounts": {
+        "properties": {
+          "active": {
+            "default": 0,
+            "title": "Active",
+            "type": "integer"
+          },
+          "all": {
+            "default": 0,
+            "title": "All",
+            "type": "integer"
+          },
+          "archived": {
+            "default": 0,
+            "title": "Archived",
+            "type": "integer"
+          },
+          "pinned": {
+            "default": 0,
+            "title": "Pinned",
+            "type": "integer"
+          },
+          "shared": {
+            "default": 0,
+            "title": "Shared",
+            "type": "integer"
+          }
+        },
+        "title": "ChatCounts",
+        "type": "object"
+      },
+      "ChatFacetOption": {
+        "properties": {
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "n": {
+            "title": "N",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "key",
+          "label",
+          "n"
+        ],
+        "title": "ChatFacetOption",
+        "type": "object"
+      },
+      "ChatRow": {
+        "properties": {
+          "agent_initials": {
+            "title": "Agent Initials",
+            "type": "string"
+          },
+          "agent_key": {
+            "title": "Agent Key",
+            "type": "string"
+          },
+          "agent_kind": {
+            "enum": [
+              "default",
+              "named",
+              "gone",
+              "none"
+            ],
+            "title": "Agent Kind",
+            "type": "string"
+          },
+          "agent_label": {
+            "title": "Agent Label",
+            "type": "string"
+          },
+          "archived": {
+            "title": "Archived",
+            "type": "boolean"
+          },
+          "href": {
+            "title": "Href",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "owned": {
+            "title": "Owned",
+            "type": "boolean"
+          },
+          "pinned": {
+            "title": "Pinned",
+            "type": "boolean"
+          },
+          "search": {
+            "title": "Search",
+            "type": "string"
+          },
+          "shared": {
+            "title": "Shared",
+            "type": "boolean"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "surface": {
+            "title": "Surface",
+            "type": "string"
+          },
+          "surface_label": {
+            "title": "Surface Label",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "unattended": {
+            "title": "Unattended",
+            "type": "boolean"
+          },
+          "updated_iso": {
+            "title": "Updated Iso",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "href",
+          "agent_label",
+          "agent_key",
+          "agent_initials",
+          "agent_kind",
+          "surface",
+          "surface_label",
+          "unattended",
+          "updated_iso",
+          "pinned",
+          "archived",
+          "shared",
+          "owned",
+          "status",
+          "search"
+        ],
+        "title": "ChatRow",
+        "type": "object"
+      },
       "ChatSecretsBody": {
         "properties": {
           "anthropic_api_key": {
@@ -12692,6 +12845,42 @@
           "hint"
         ],
         "title": "ChatUploadResponse",
+        "type": "object"
+      },
+      "ChatsList": {
+        "properties": {
+          "agent_options": {
+            "items": {
+              "$ref": "#/components/schemas/ChatFacetOption"
+            },
+            "title": "Agent Options",
+            "type": "array"
+          },
+          "counts": {
+            "$ref": "#/components/schemas/ChatCounts"
+          },
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/ChatRow"
+            },
+            "title": "Rows",
+            "type": "array"
+          },
+          "surface_options": {
+            "items": {
+              "$ref": "#/components/schemas/ChatFacetOption"
+            },
+            "title": "Surface Options",
+            "type": "array"
+          }
+        },
+        "required": [
+          "rows",
+          "counts",
+          "agent_options",
+          "surface_options"
+        ],
+        "title": "ChatsList",
         "type": "object"
       },
       "CheckFinding": {
@@ -54312,6 +54501,56 @@
         ]
       }
     },
+    "/_legacy/chats": {
+      "get": {
+        "description": "Chats \u2014 the caller's conversations, in one manageable list.\n\nThe rail carries New chat, the pinned shelf and a handful of recent\nconversations; past that a 240px column cannot answer \"where is the analysis\nI ran three weeks ago\" or \"clear out everything I started and abandoned\".\nThis page is that surface, and it deliberately reuses the Library's\nstructure \u2014 prominent search in the header, one filter/sort dock, scannable\nrows \u2014 so the two inventories read as the same product.\n\nSame gate as /chat: chat has to be enabled AND the caller must hold the chat\ngrant; both failures bounce home rather than 403, matching the chat page (the\nrail hides the link for them too, so this guards a direct URL hit).\n\nRendering is server-side; search, the Show controls (a lifecycle state \u2014\nActive / Archived / All, resting on Active \u2014 plus independent \"Pinned only\"\nand \"Shared only\" toggles), the Agent + Source facets, sort, the row actions\nand the bulk bar are all client-side over those rows\n(static/js/chats_page.js).",
+        "operationId": "chats_page__legacy_chats_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Chats Page",
+        "tags": [
+          "web"
+        ]
+      }
+    },
     "/activity": {
       "get": {
         "description": "``/activity`` \u2192 ``/me/activity`` \u2014 a plain alias for whoever types the\nrail's label rather than following its link, in EITHER\n`named_browse_destinations` state (design doc \u00a73.6). The route stays\ndistinct from `/me/stats` (a legacy rename, 301) because this one is not\ncorrecting an old URL, only meeting a guess; 302 either way, so it is\nnever cached against a page this module might one day want to render at\nthis path instead.\n\nDeliberately NOT `/activity-center`: that path is a permanently-cached\n308 to `/admin/activity` (see that route's own docstring) and repointing\nit would strand everyone who has ever followed it \u2014 this is a new path\nprecisely to avoid touching that one.",
@@ -94186,6 +94425,62 @@
           }
         },
         "summary": "Update Journey",
+        "tags": [
+          "chat"
+        ]
+      }
+    },
+    "/api/chat/overview": {
+      "get": {
+        "description": "The caller's conversations as the `/chats` page lists them.\n\nOwn conversations (archived included) plus co-drive conversations shared with the\ncaller, each with its agent, surface and lifecycle state, and the tallies the\npage's filters offer.",
+        "operationId": "get_chats_overview_api_chat_overview_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatsList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Chats Overview",
         "tags": [
           "chat"
         ]
