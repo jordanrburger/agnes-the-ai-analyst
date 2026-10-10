@@ -74,6 +74,7 @@ Each needs a named person. Everything else in this spec is either decided (D1–
 | N5 | The **admin SharePoint wizard** (tree, search, shard and split plans) shows folder and file names. Exception to D2? | code map §2.13 | Folder names yes (the admin configures scopes by folder); file names, paths of files with unique permissions (`excluded_subtrees`) and content no. | slice 6a |
 | N6 | **Corporate memory** proposals can now apply automatically (`approval_policy: auto`). May one that depends on SharePoint content? | code map §2.6 | Never automatically; it waits for a person, and the item still carries the dependency manifest. | slice 6a |
 | N7 | **Continuing an old chat (D19) in a live sandbox** cannot drop earlier tool results from the model's own transcript. | code map §2.10 | Start a fresh sandbox with a filtered restore whenever an earlier turn's SharePoint dependency is no longer readable. | slice 6b |
+| N9 | **An entry Agnes cannot expand** (a site group with hidden membership, an unknown role or shape). v4 marks the whole ACL set `partial`, which hides the file from everyone, also from the readers listed next to that entry. | validation E10: a hidden-membership group next to the three site groups | The entry grants nobody; the ACL set stays usable and the connection page counts ignored entries. Safe because SharePoint item permissions only grant (no deny entry); site-level restrictions stay a separate condition (§3.4). | slice 2 |
 | N8 | **Corporate memory items made before dependency records exist** cannot show whether they used SharePoint content. | code map §2.6; implementation plan §3 | Hidden in `document` mode until an admin reviews each one and records it as free of SharePoint content (audited, the admin accountable as in D17, no bulk release); new items carry records from the start. | slice 6a |
 
 ## 1. Where the code is today (verified at `19d7b33d4`; re-checked at `9bcc331e83`, 2026-10-08, and at `e9492a3dcf`, 2026-10-10)
@@ -283,7 +284,8 @@ SharePoint setting, read at every reconcile. If that setting cannot be read, gue
 fails closed. Neither claim is ever inferred from `userType` alone.
 
 **v6: how each `/permissions` entry maps** (every shape seen on the 467 roots of the production-shaped library,
-validation §2.3). A shape not in this table makes the ACL set `partial`:
+validation §2.3). A shape not in this table makes the ACL set `partial` (v4 rule; N9 proposes that it grants nobody
+instead, see §0.1):
 
 | Entry | Principal |
 |---|---|
@@ -926,9 +928,9 @@ Still open:
   `RoleDefinitionBindings` is refused with read-only consent. Whether full control can read them decides whether §3.2's
   "only roles that allow opening count" is enforceable; if not, a custom level is treated as unmapped (`partial`,
   hidden).
-- **Site groups with hidden membership.** App-only SharePoint REST gets `403` on a group set to "only members can
-  view membership". Such a group is unmappable, so every ACL set naming it is `partial` and hidden. Test with full
-  control.
+- **Site groups with hidden membership** (v6: measured, E10): such a group appears as an ordinary `siteGroup` entry
+  and its members answer `403` through SharePoint REST with read-only consent. Whether a SharePoint-API full-control
+  app can read them is not tested (no such app exists on the tenant); N9 makes the question less important.
 - **Restricted site access and restricted content discovery**: readable app-only or not. Needs a SharePoint Advanced
   Management licence on the test tenant. If not readable, a site using either policy stays hidden (D15 fallback).
 - **The production tenant's rate limit** (it depends on its licence count) and the number of roots on its other
@@ -939,7 +941,7 @@ Still open:
 
 ## 10. Decisions
 
-Product decisions are recorded in §0 (D1–D20) and §12 (H1–H8). v6: O1 is decided; O2–O4 and N1–N8 are open, listed in §0.1.
+Product decisions are recorded in §0 (D1–D20) and §12 (H1–H8). v6: O1 is decided; O2–O4 and N1–N9 are open, listed in §0.1.
 The remaining unknowns are technical and are listed in §9. They are settled on the test tenant before the build plan
 is final, and if one fails, the dependent decision (D15, D20, O2) comes back to the product owner.
 
@@ -1029,7 +1031,7 @@ shape) and checked against `main` at `e9492a3dcf`. Evidence: `2026-10-10-sharepo
 | Predicate as readable ACL sets joined through bindings; denormalization rejected | §3.6, §3.3 | Benchmark: 2.16 s vs 6.46 s (broad reader), 0.47 s vs 11.7 s (narrow reader, denormalized). |
 | §1 updated: Folder Reindex merged; mirrored mode confirmed destructive and not reversible; no caller identity in repositories; no drive id per file; unattended runs act as owner; corporate memory rebuilt | §1 | Code survey of `e9492a3dcf` and the local run. |
 | New §4 rows: agent output file links, collection-derived SQL tables, admin wizard, ingest runs and data-source labels | §4 | Code survey. |
-| O4's three gaps; new decisions N1–N8 | §0.1 | Folder Reindex merged as designed for collections; code survey. |
+| O4's three gaps; new decisions N1–N9 | §0.1 | Folder Reindex merged as designed for collections; code survey. |
 | §9 split again: items settled by the validation | §9 | Validation. |
 | Switch-over by `sharepoint.read_model` (`collection` until ready, then `document`) instead of hiding everything at Release A | §7 | Hiding SharePoint content for the months the build takes is not acceptable on an instance in daily use; `collection` mode is today's behaviour, so no wider path is added. |
 

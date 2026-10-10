@@ -46,8 +46,11 @@ Not verified, and where the plan checks it:
   read-only, before the switch.
 - Webhook latency at this scale is verified (32–34 s for edits, file, folder and site-group changes, both consents),
   but not how often Microsoft drops one: PR #3319 saw one missed revoke, so slice 5 keeps a 5-minute backstop.
-- Custom permission levels and site groups with hidden membership: not present on mirror-a. The mapper marks them
-  `partial` (hidden), which is safe; slice 2 adds a fixture case.
+- Custom permission levels: not present on mirror-a; Graph reports them as `read` (PR #3319), so a level without
+  "Open Items" would over-grant, and read-only consent cannot read which level an entry uses. Slice 2 reads each
+  site's role definitions (`_api/web/roledefinitions`); a site that defines a level without "Open Items" is flagged
+  on the connection page and its SharePoint content stays hidden until an admin confirms the level is not used for
+  documents (fail closed). Hidden-membership site groups are measured (validation E10).
 - SharePoint search as an oracle for discovery: after its indexing delay (over an hour) it matched the open set for
   every persona; whether it ever returns a file to someone who only redeemed an organization link is not settled.
   No slice depends on it.
@@ -135,6 +138,7 @@ named.
 | N5 admin wizard | folder names only | 6a |
 | N6 memory auto-apply | never for SharePoint-dependent proposals | 6a |
 | N7 old chat in a live sandbox | fresh sandbox with filtered restore | 6b |
+| N9 an entry that cannot be expanded (hidden-membership group, unknown role or shape) | grants nobody, the rest of the ACL set still counts | 2 |
 | N8 (new) corporate memory items created before slice 6a carry no dependency manifest | hidden in `document` mode until an admin reviews each one and records it as free of SharePoint content (audited, no bulk release) | 6a |
 
 ## 4. Slices
@@ -298,7 +302,8 @@ which principals each signed-in user holds. Reads do not use it yet.
    §2.3), restricted-site-access policy read. A `403` on a group with hidden membership makes every ACL set naming it
    `partial`.
 5. **Principal mapper** (`connectors/sharepoint/access/principals.py`): exactly the table of design §3.2 (v6). Any
-   other shape → `partial`, with the shape recorded for the connection page. Tests: one per row, built from the
+   other shape, an unknown role, or a site group whose members answer `403` grants nobody (N9); the ACL set stays
+   usable and the entry is counted for the connection page. Tests: one per row, built from the
    shapes the validation saved (`e3_perms.json`, scrubbed of names).
 6. **First walk** (`sp-acl-walk` job, per drive): token for the `content_cursor` and the `acl_cursor` taken with
    `token=latest` **before** the walk; full `acl_cursor` enumeration with the four `Prefer` values, rows deduplicated

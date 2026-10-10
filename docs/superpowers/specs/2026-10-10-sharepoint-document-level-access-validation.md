@@ -76,6 +76,8 @@ What this means:
 | E2 | Site group members through SharePoint REST, app-only | Graph-only apps get `401`. The SharePoint-API app reads the groups and members. Each member carries `AadObjectId.NameId`, which is the Entra object id (checked). 312 `SharingLinks.*` groups and the Limited Access groups answer `403` (members only), but they never appear as `siteGroup` in `/permissions`, so they do not make ACL sets partial. | ✅ (consent needed) |
 | E8 | Directory reads for membership snapshots | `transitiveMemberOf`, `ownedObjects`, `accountEnabled` and group `transitiveMembers` answer `403` for every app with only `Sites.*`, and `200` for the app that also has `GroupMember.Read.All` and `User.Read.All`. Which of the two is strictly needed was not isolated. | ✅ (consent needed) |
 
+| E10 | A site group set to "only members can view membership", granted Read on a fixture file next to the three site groups | `/permissions` lists it as an ordinary `siteGroup` entry; SharePoint REST answers `403` for its members; its member `p-none` opens the file. | ⚠ see below |
+
 What this means:
 
 - **The principal mapper must name every kind it sees.** If `application` and organization links were "unmapped →
@@ -83,6 +85,11 @@ What this means:
 - **Without SharePoint-API consent, site groups cannot be read,** and 455 of 467 roots name a site group. The
   customer must consent to a second API (Office 365 SharePoint Online), which the design already lists (§6). It is
   not optional.
+- **An entry Agnes cannot expand should grant nobody, not hide the whole file** (E10). Under v5's rule ("unmapped →
+  ACL set `partial` → hidden"), one hidden-membership group on a file hides it also from the Owners, Members and
+  Visitors listed next to it. SharePoint item permissions only grant (there is no deny entry; site-level
+  restrictions are modelled separately, design §3.4), so ignoring an entry can only make access narrower. Proposed
+  as N9.
 - **The rate limit is per app and tenant, measured in resource units.** A full ACL refresh of 467 roots takes about
   2 minutes at the small-tenant limit. The production tenant's limit depends on its licence count and is not known.
 
@@ -188,4 +195,4 @@ including the site-group members, with one exception: `p-link`, who had redeemed
 | Rate limiter in resource units, per app and tenant, with per-sub-request `Retry-After` in `$batch` | §2.3 |
 | Predicate rewritten as readable ACL sets joined through bindings; plan test for a broad and a narrow reader | §2.5 |
 | §1 updated for today's `main`: Folder Reindex merged, corporate memory rebuilt, unattended agent runs act as the owner, no drive id per file, mirrored mode confirmed destructive | code map and §2.6 |
-| New open decisions N1–N8 | §2.4 and the code map |
+| New open decisions N1–N9 | §2.4, E10 and the code map |
