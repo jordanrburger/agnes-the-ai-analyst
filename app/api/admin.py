@@ -26,6 +26,14 @@ from pydantic import BaseModel, Field, ValidationError, field_validator, model_v
 
 from app import support_config
 from app.api.admin_registry_models import RegistryListResponse
+from app.api.server_config_overview import (
+    ConnectionTestRecord,
+    ConnectionTestResult,
+    ConnectionTestsResponse,
+    ServerConfigHistoryResponse,
+    ServerConfigOverviewResponse,
+)
+from app.api.server_config_settings import ServerConfigSettingsResponse, ServerConfigUpdateResponse
 from app.auth.access import require_admin, require_admin_all_surface
 from app.auth.dependencies import _get_db
 from app.config_env_refs import SECRET_KEY_PATTERNS, refused_env_refs
@@ -6845,6 +6853,99 @@ async def get_server_config_overlay(
     }
 
 
+@router.get("/server-config/settings", response_model=ServerConfigSettingsResponse)
+async def get_server_config_settings(
+    user: dict = Depends(require_admin),
+) -> ServerConfigSettingsResponse:
+    """Every setting of the redesigned server-config page as one typed list.
+
+    Presentation comes from ``app.api.server_config_layout``; value, source,
+    env locks, effect and danger come from the same registry and helpers the
+    ``GET /server-config`` editor uses. Secret values are never returned.
+    """
+    from app.api.server_config_settings import build_settings_response
+
+    response = await run_in_threadpool(build_settings_response)
+    log_safe(
+        user_id=user.get("id"),
+        action="server_config.read",
+        resource="instance.yaml",
+        params={"view": "settings"},
+    )
+    return response
+
+
+@router.get("/server-config/overview", response_model=ServerConfigOverviewResponse)
+async def get_server_config_overview(
+    user: dict = Depends(require_admin),
+) -> ServerConfigOverviewResponse:
+    """What needs attention, one status line per area, setup progress and
+    settings still waiting for a restart: the redesigned page's home view.
+
+    Every item comes from a real check (sign-in domains, AI key, email relay,
+    chat key, connected sources) or the audit log; nothing is sampled.
+    """
+    from app.api.server_config_overview import build_overview_response
+
+    response = await run_in_threadpool(build_overview_response)
+    log_safe(
+        user_id=user.get("id"),
+        action="server_config.read",
+        resource="instance.yaml",
+        params={"view": "overview"},
+    )
+    return response
+
+
+@router.get("/server-config/connection-tests", response_model=ConnectionTestsResponse)
+async def get_connection_tests(user: dict = Depends(require_admin)) -> ConnectionTestsResponse:
+    """The latest recorded test of each connection on the redesigned page, so a
+    card can say "Working, checked 2 days ago" after a reload."""
+    from app.api.server_config_overview import build_connection_tests_response
+
+    response = await run_in_threadpool(build_connection_tests_response)
+    log_safe(
+        user_id=user.get("id"),
+        action="server_config.read",
+        resource="instance.yaml",
+        params={"view": "connection_tests"},
+    )
+    return response
+
+
+@router.post("/server-config/connection-tests", response_model=ConnectionTestResult, status_code=201)
+async def post_connection_test(body: ConnectionTestRecord, user: dict = Depends(require_admin)) -> ConnectionTestResult:
+    """Record the result of a connection test run from the page (audited as
+    ``connection.test``; the plain result only, never a key)."""
+    from app.api.server_config_overview import record_connection_test
+
+    return await run_in_threadpool(record_connection_test, body, user)
+
+
+@router.get("/server-config/history", response_model=ServerConfigHistoryResponse)
+async def get_server_config_history(
+    area: str | None = Query(None, description="Only changes that touched this area"),
+    limit: int = Query(50, ge=1, le=200),
+    user: dict = Depends(require_admin),
+) -> ServerConfigHistoryResponse:
+    """Plain-language list of recent configuration changes, newest first.
+
+    Read from the audit log: settings saves (with layout labels and readable
+    values, secrets only as "updated") and the secret / connection actions of
+    the hand-built cards.
+    """
+    from app.api.server_config_overview import build_history_response
+
+    response = await run_in_threadpool(build_history_response, area, limit)
+    log_safe(
+        user_id=user.get("id"),
+        action="server_config.read",
+        resource="instance.yaml",
+        params={"view": "history", "area": area},
+    )
+    return response
+
+
 def _write_overlay_sections(config_path: Path, sections: dict[str, dict[str, Any]]) -> None:
     """Deep-merge ``sections`` into the writable overlay file and replace it
     atomically (0600). The caller holds ``_overlay_write_lock`` and has
@@ -7016,7 +7117,7 @@ def _gate_bigquery_data_project(before: dict, prospective: dict, *, leased: bool
     )
 
 
-@router.post("/server-config")
+@router.post("/server-config", response_model=ServerConfigUpdateResponse)
 def update_server_config(
     request: ServerConfigUpdateRequest,
     background: BackgroundTasks,

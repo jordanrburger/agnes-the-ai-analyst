@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import uuid
 
+import pytest
 
 from src.db import get_system_db
 
@@ -96,56 +97,22 @@ class TestPutWritesNewFields:
 
 
 class TestValidation:
-    def test_rejects_too_many_tags(self, seeded_app):
+    @pytest.mark.parametrize(
+        "body",
+        [
+            pytest.param({"tags": [f"tag{i}" for i in range(20)]}, id="too_many_tags"),
+            pytest.param({"tags": ["A" * 100]}, id="too_long_tag"),
+            pytest.param({"long_description": "x" * 5000}, id="too_long_long_description"),
+            pytest.param({"when_to_use": [f"bullet {i}" for i in range(20)]}, id="too_many_when_to_use_bullets"),
+            pytest.param({"when_to_use": ["X" * 500]}, id="too_long_bullet"),
+            pytest.param({"example_questions": [f"q{i}?" for i in range(20)]}, id="too_many_example_questions"),
+        ],
+    )
+    def test_rejects_an_over_cap_field(self, seeded_app, body):
         pid = _create_pkg(seeded_app)
         r = seeded_app["client"].put(
             f"/api/admin/data-packages/{pid}",
-            json={"tags": [f"tag{i}" for i in range(20)]},
-            headers=_auth(seeded_app["admin_token"]),
-        )
-        assert r.status_code == 422
-
-    def test_rejects_too_long_tag(self, seeded_app):
-        pid = _create_pkg(seeded_app)
-        r = seeded_app["client"].put(
-            f"/api/admin/data-packages/{pid}",
-            json={"tags": ["A" * 100]},
-            headers=_auth(seeded_app["admin_token"]),
-        )
-        assert r.status_code == 422
-
-    def test_rejects_too_long_long_description(self, seeded_app):
-        pid = _create_pkg(seeded_app)
-        r = seeded_app["client"].put(
-            f"/api/admin/data-packages/{pid}",
-            json={"long_description": "x" * 5000},
-            headers=_auth(seeded_app["admin_token"]),
-        )
-        assert r.status_code == 422
-
-    def test_rejects_too_many_when_to_use_bullets(self, seeded_app):
-        pid = _create_pkg(seeded_app)
-        r = seeded_app["client"].put(
-            f"/api/admin/data-packages/{pid}",
-            json={"when_to_use": [f"bullet {i}" for i in range(20)]},
-            headers=_auth(seeded_app["admin_token"]),
-        )
-        assert r.status_code == 422
-
-    def test_rejects_too_long_bullet(self, seeded_app):
-        pid = _create_pkg(seeded_app)
-        r = seeded_app["client"].put(
-            f"/api/admin/data-packages/{pid}",
-            json={"when_to_use": ["X" * 500]},
-            headers=_auth(seeded_app["admin_token"]),
-        )
-        assert r.status_code == 422
-
-    def test_rejects_too_many_example_questions(self, seeded_app):
-        pid = _create_pkg(seeded_app)
-        r = seeded_app["client"].put(
-            f"/api/admin/data-packages/{pid}",
-            json={"example_questions": [f"q{i}?" for i in range(20)]},
+            json=body,
             headers=_auth(seeded_app["admin_token"]),
         )
         assert r.status_code == 422

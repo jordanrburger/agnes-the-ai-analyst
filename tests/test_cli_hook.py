@@ -88,11 +88,15 @@ def test_unknown_client_is_rejected():
     assert r.exit_code != 0
 
 
-def test_spawn_detached_without_a_launcher_does_not_raise(monkeypatch):
+def test_spawn_detached_without_a_launcher_does_not_raise(monkeypatch, capsys):
     from cli.commands import hook
 
+    spawned = []
     monkeypatch.setattr(hook, "_agnes_launcher", lambda: None)
+    monkeypatch.setattr(hook.subprocess, "Popen", lambda *a, **kw: spawned.append(a))
     hook._spawn_detached(["agnes", "update", "--quiet"])
+    assert spawned == []
+    assert "agnes launcher not found" in capsys.readouterr().err
 
 
 def test_hook_group_is_hidden_from_top_level_help():

@@ -1140,6 +1140,9 @@ class LiveSession:
     inbound_last_seq: int = 0
     run_for_turn: dict[str, str] = field(default_factory=dict)
     cancel_teardown_pending: bool = False
+    stop_teardown_pending: bool = False
+    stop_strand_warned: bool = False
+    stop_teardown_verified: bool = False
 
     def __post_init__(self) -> None:
         if self.profile == ARTIFACT_COMPANION_SLUG:
@@ -1306,6 +1309,7 @@ def _apply_unpaired_approval(unpaired: dict[str, str], frame: dict) -> None:
 #: cancelled and nothing should be retried.
 CANCEL_LOOKUP_FAILED = "cancel_lookup_failed"
 CANCEL_DELIVERED = "delivered"
+STOP_RECONNECT_CLOSE_CODE = 1012
 CANCEL_TURN_CHANGED = "turn_changed"
 CANCEL_PUBLISHED = "published"
 CANCEL_NO_RUNNER = "no_runner"
@@ -2335,6 +2339,140 @@ class ChatManager:
             return False
         finally:
             inbound.publish_kill_ack(chat_id, op_id, ok=verified is True, reason=reason)
+
+    async def signal_turn_cancel(self, chat_id: str, turn_id: str) -> str:
+        live = self._live.get(chat_id)
+        if live is None or live.handle is None:
+            if live is None:
+                this_gw = routing.this_gateway_id()
+                owner = await asyncio.to_thread(routing.owner_of, chat_id)
+                if owner is not None and owner != this_gw:
+                    await inbound.publish_control(chat_id, "cancel", extra={"turn_id": turn_id, "signal_only": "1"})
+                    return CANCEL_PUBLISHED
+            return CANCEL_NO_RUNNER
+        payload = json.dumps({"type": "cancel", "turn_id": turn_id}) + "\n"
+        async with live._stdin_lock:
+            if turn_id not in live.turns_undone:
+                return CANCEL_TURN_CHANGED
+            live.handle.stdin.write(payload.encode("utf-8"))
+            await live.handle.stdin.drain()
+        return CANCEL_DELIVERED
+
+    @staticmethod
+    async def _within(awaitable: Any, timeout: float) -> bool:
+        task = asyncio.ensure_future(awaitable)
+        try:
+            done, _pending = await asyncio.wait({task}, timeout=timeout)
+        except BaseException:
+            task.cancel()
+            raise
+        if task not in done:
+            task.cancel()
+            task.add_done_callback(lambda t: t.cancelled() or t.exception())
+            return False
+        if task.cancelled():
+            return False
+        if task.exception() is not None:
+            logger.warning("stop teardown: a harvest step failed", exc_info=task.exception())
+            return False
+        return True
+
+    async def _harvest_for_stop(self, chat_id: str, turn_id: str, in_flight: asyncio.Task | None) -> None:
+        deadline = agent_run_cancel.teardown_deadline_seconds()
+        in_flight_budget = max(0.05, deadline * 0.4)
+        final_budget = max(0.05, deadline * 0.1)
+        cancel_budget = max(0.05, deadline * 0.05)
+        if in_flight is not None:
+            await asyncio.wait({in_flight}, timeout=in_flight_budget)
+            if not in_flight.done():
+                logger.warning(
+                    "stop teardown: cancelling the in-flight harvest of %s (turn %s); outputs not yet uploaded are lost",
+                    chat_id,
+                    turn_id,
+                )
+                in_flight.cancel()
+                await asyncio.wait({in_flight}, timeout=cancel_budget)
+        if not await self._within(self.harvest_session_now(chat_id), final_budget):
+            logger.warning("stop teardown: the final harvest of %s (turn %s) did not finish; proceeding", chat_id, turn_id)
+
+    async def _finish_settled_stop_teardown(self, chat_id: str, live: LiveSession) -> None:
+        async with self._get_session_lock(chat_id):
+            if self._live.get(chat_id) is not live or live.state != SessionState.DEAD:
+                return
+            if not live.stop_teardown_pending or not await self._durable.teardown_settled(live):
+                return
+            if await self._durable.stop_unconfirmed(live):
+                if not live.stop_strand_warned:
+                    live.stop_strand_warned = True
+                    logger.warning(
+                        "stop of %s ended without proof that its sandbox stopped; the session stays registered "
+                        "until it is reconnected or this gateway restarts",
+                        chat_id,
+                    )
+                return
+            live.cancel_teardown_pending = False
+            live.stop_teardown_pending = False
+            await self._release_sinks_after_stop(live)
+            await self._kill_locked(chat_id, reason="stop_teardown", sandbox_destroyed=live.stop_teardown_verified)
+
+    async def _release_sinks_after_stop(self, live: LiveSession) -> None:
+        try:
+            await self._broadcast(live, {"type": "done", "completion": COMPLETION_UNVERIFIED})
+        except Exception:
+            logger.warning("stop teardown: the terminal frame for %s could not be sent", live.chat_id, exc_info=True)
+        sinks = [entry.sink for entry in live.sinks]
+        live.sinks = []
+        for sink in sinks:
+            try:
+                await sink.close(code=STOP_RECONNECT_CLOSE_CODE, reason="stop_teardown")
+            except TypeError:
+                await self._safe_close(sink)
+            except Exception:
+                logger.debug("stop teardown: closing a sink of %s failed", live.chat_id, exc_info=True)
+
+    async def stop_turn_teardown(self, chat_id: str, op_id: str = "", *, turn_id: str) -> bool:
+        recovered = False
+        interrupted: BaseException | None = None
+        try:
+            async with self._get_session_lock(chat_id):
+                closed_by_us = chat_id not in self._harvest_closed
+                in_flight = self._close_harvests(chat_id)
+                try:
+                    await self._harvest_for_stop(chat_id, turn_id, in_flight)
+                    live = self._live.get(chat_id)
+                    barrier = live._stdin_lock if live is not None else contextlib.nullcontext()
+                    async with barrier:
+                        try:
+                            recovered = await self._durable.escalate_stop(chat_id, turn_id, live)
+                        except BaseException as exc:
+                            interrupted = exc
+                            logger.warning(
+                                "stop escalation for %s was interrupted; reconciling", chat_id, exc_info=True
+                            )
+                        if not recovered and live is not None and live.stop_teardown_pending:
+                            recovered = await self._durable.stop_confirmed(chat_id, turn_id)
+                    if live is not None and self._live.get(chat_id) is live:
+                        if recovered:
+                            live.cancel_teardown_pending = False
+                            live.stop_teardown_pending = False
+                            await self._release_sinks_after_stop(live)
+                            await self._kill_locked(
+                                chat_id, reason="stop_teardown", sandbox_destroyed=live.stop_teardown_verified
+                            )
+                        elif live.state != SessionState.DEAD:
+                            live.cancel_teardown_pending = False
+                            live.stop_teardown_pending = False
+                finally:
+                    if closed_by_us:
+                        self._harvest_closed.discard(chat_id)
+            if interrupted is not None and not isinstance(interrupted, Exception):
+                raise interrupted
+            return recovered
+        except Exception:
+            logger.exception("stop teardown failed for %s", chat_id)
+            return False
+        finally:
+            inbound.publish_kill_ack(chat_id, op_id, ok=recovered, reason="" if recovered else "stop_not_applied")
 
     async def terminate_unowned_for_cancel(self, chat_id: str, *, turn_id: str | None, run_id: str | None) -> bool:
         async with self._get_session_lock(chat_id):
@@ -5636,6 +5774,10 @@ class ChatManager:
             if frame.get("type") in _RUN_END_FRAME_TYPES:
                 await self._handle_run_end_frame(live, frame)
                 continue
+            if frame.get("type") == "done" and await self._durable.route_late_done(
+                live, frame, self._done_completion(frame)
+            ):
+                continue
             # Arrival mark for the chat.tool_call duration fallback — taken
             # before the fan-out below, so a slow sink on THIS frame never
             # reads as tool time (the producers' own ``emitted_at`` stamps
@@ -6368,14 +6510,18 @@ class ChatManager:
         harvest did. The flag is cleared by `kill()`, by which point the
         session's pump is gone and nothing can schedule another.
         """
+        task = self._close_harvests(session_id)
+        if task is not None:
+            logger.info("quiesce_harvests: waiting for the in-flight harvest of %s", session_id)
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await task
+
+    def _close_harvests(self, session_id: str) -> asyncio.Task | None:
         self._harvest_closed.add(session_id)
         self._harvest_rerun.discard(session_id)
         self._harvest_rerun_turn_ids.pop(session_id, None)
         task = self._harvest_tasks.get(session_id)
-        if task is not None and not task.done():
-            logger.info("quiesce_harvests: waiting for the in-flight harvest of %s", session_id)
-            with contextlib.suppress(asyncio.CancelledError, Exception):
-                await task
+        return task if task is not None and not task.done() else None
 
     async def harvest_session_now(self, session_id: str, *, turn_id: str | None = None) -> HarvestSummary:
         """Serialized entry point for :meth:`_harvest_session_locked` — see
@@ -8023,6 +8169,22 @@ class ChatManager:
         except SourceAccessRefusal:
             return self._private_delegation_denied(chat_id, target_slug, caller_email)
 
+        from app.auth.run_identity import agent_owner_paused
+
+        if agent_owner_paused(target, caller_user_id):
+            write_audit(
+                user_email=caller_email,
+                action="chat.delegation_denied",
+                details={"session_id": chat_id, "target_slug": target_slug, "reason": "agent_owner_deactivated"},
+            )
+            return {
+                "status": "denied",
+                "reason": "agent_owner_deactivated",
+                "agent_slug": target_slug,
+                "answer": None,
+                "message": f"Agent '{target_slug}' is paused: its owner's account is deactivated.",
+            }
+
         from app.api.broker_agent_policy import check_budget
 
         year_month = datetime.now(UTC).strftime("%Y-%m")
@@ -8349,7 +8511,12 @@ class ChatManager:
                             # LiveSession.inbound_task) — stop consuming
                             # instead of racing the pending cancellation.
                             return
-                        if command == "cancel":
+                        if command == "cancel" and entry.get("signal_only") and entry.get("turn_id"):
+                            try:
+                                await self.signal_turn_cancel(chat_id, str(entry["turn_id"]))
+                            except Exception:
+                                logger.exception("inbound consumer: remote stop signal failed for %s", chat_id)
+                        elif command == "cancel":
                             try:
                                 await self.cancel(
                                     chat_id,
@@ -8359,12 +8526,17 @@ class ChatManager:
                             except Exception:
                                 logger.exception("inbound consumer: remote cancel failed for %s", chat_id)
                         elif command == agent_run_cancel.CONTROL_CANCEL_TEARDOWN:
-                            torn_down = await self.cancel_teardown(
-                                chat_id,
-                                str(entry.get("op_id") or ""),
-                                turn_id=entry.get("turn_id") or None,
-                                run_id=entry.get("run_id") or None,
-                            )
+                            if entry.get("chat_turn") and entry.get("turn_id"):
+                                torn_down = await self.stop_turn_teardown(
+                                    chat_id, str(entry.get("op_id") or ""), turn_id=str(entry["turn_id"])
+                                )
+                            else:
+                                torn_down = await self.cancel_teardown(
+                                    chat_id,
+                                    str(entry.get("op_id") or ""),
+                                    turn_id=entry.get("turn_id") or None,
+                                    run_id=entry.get("run_id") or None,
+                                )
                             if torn_down:
                                 return
                         elif command == "approval":
@@ -9313,7 +9485,9 @@ class ChatManager:
         # this session may still hold belong to a runner that is gone.
         self._publish_status(live, outcome="error", state="idle")
 
-    async def _kill_locked(self, chat_id: str, *, reason: str, revoke_preview_tokens: bool = True) -> None:
+    async def _kill_locked(
+        self, chat_id: str, *, reason: str, revoke_preview_tokens: bool = True, sandbox_destroyed: bool = False
+    ) -> None:
         # Spawn-time profile is no longer needed once the session is torn down;
         # drop it so the map doesn't grow unboundedly with studio usage.
         self._session_profiles.pop(chat_id, None)
@@ -9394,7 +9568,7 @@ class ChatManager:
         await self._release_routing_lease(chat_id)
         live.state = SessionState.DEAD
         await self._partial_save(live, reason=reason)
-        if live.handle is not None:
+        if live.handle is not None and not sandbox_destroyed:
             await live.handle.kill()
             if getattr(self._provider, "sandbox_outlives_handle", False) is True:
                 try:
@@ -9971,6 +10145,8 @@ class ChatManager:
 
         for chat_id, live in list(self._live.items()):
             if live.state == SessionState.DEAD and live.cancel_teardown_pending:
+                if live.stop_teardown_pending and await self._durable.teardown_settled(live):
+                    await self._finish_settled_stop_teardown(chat_id, live)
                 continue
             if live.state == SessionState.DEAD:
                 # 3x-crash respawn marks a session DEAD without popping it
@@ -10139,16 +10315,8 @@ class ChatManager:
                         except Exception:
                             logger.debug("destroy sandbox %s failed (already gone?)", session.sandbox_id)
                         self._repo.clear_sandbox_ref(session.id)
-                        # Drop any in-memory entry
                         self._live.pop(session.id, None)
                         self._drop_run_dispatch(session.id)
-                        # This sweep destroys the sandbox directly rather than
-                        # going through kill() (the usual _release_routing_lease
-                        # call site), so without an explicit release here the
-                        # routing lease would only self-heal at its own TTL
-                        # (_ROUTING_LEASE_TTL_SEC, ~180s) instead of freeing
-                        # immediately. Best-effort: a release failure must not
-                        # break the rest of the sweep.
                         try:
                             await self._release_routing_lease(session.id)
                         except Exception:

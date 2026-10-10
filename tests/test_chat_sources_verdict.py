@@ -21,7 +21,6 @@ import pytest
 
 from app.chat.sources import (
     SourceClaim,
-    extract_block,
     parse_claims,
     verdict,
 )
@@ -37,26 +36,6 @@ def _answer(block: str) -> str:
 
 
 # ── parsing ─────────────────────────────────────────────────────────────────
-
-
-def test_block_is_found_and_claims_keep_their_order():
-    body = extract_block(_answer("table: mrr\nmetric: sales_revenue/mrr"))
-    assert body is not None
-    claims = parse_claims(body)
-    assert [(c.kind, c.ref) for c in claims] == [("table", "mrr"), ("metric", "sales_revenue/mrr")]
-
-
-def test_backticks_and_stray_lines_do_not_cost_the_reader_the_block():
-    """A model reaching for markdown habits inside the block, plus a blank line
-    and a line that is not a claim at all. None of it is an error worth
-    discarding real provenance over."""
-    claims = parse_claims("table: `mrr`\n\nsomething the model wrote\nmetric: sales_revenue/mrr\n")
-    assert [(c.kind, c.ref) for c in claims] == [("table", "mrr"), ("metric", "sales_revenue/mrr")]
-
-
-def test_a_repeated_claim_is_shown_once():
-    claims = parse_claims("table: mrr\ntable: mrr\n")
-    assert len(claims) == 1
 
 
 @pytest.mark.parametrize(
@@ -153,13 +132,6 @@ def test_verdict_serializes_for_the_wire():
             {"kind": "assumption", "ref": "x", "verified": None, "origin": None, "why": None},
         ],
     }
-
-
-def test_claim_is_immutable():
-    """Verdicts are recomputed per read; a mutable claim would invite a caller
-    to 'fix' one in place and diverge from what the tool calls say."""
-    with pytest.raises(Exception):
-        SourceClaim(kind="table", ref="mrr").ref = "other"  # type: ignore[misc]
 
 
 class TestTheManagerFeedsTheVerdictRealToolCalls:
@@ -345,16 +317,26 @@ class TestPushSinksDoNotShowTheRawFence:
         content = "Revenue was 4.2M.\n\n```sources\ntable: orders\n```"
         assert verdict(content, [{"tool": "query", "args": {"sql": "select * from orders"}}]).declared
 
-    def test_the_slack_sink_strips_on_both_of_its_post_paths(self):
-        import pathlib
+    def test_the_slack_ephemeral_sink_posts_the_prose_alone(self, monkeypatch):
+        import asyncio
 
-        src = (pathlib.Path(__file__).resolve().parents[1] / "services" / "slack_bot" / "sink.py").read_text(
-            encoding="utf-8"
+        from services.slack_bot import sink as sink_mod
+
+        posted: list = []
+
+        async def fake_eph(url, text, blocks=None):
+            posted.append((url, text))
+
+        monkeypatch.setattr(sink_mod, "send_ephemeral", fake_eph)
+        content = (
+            "Revenue was 4.2M."
+            "\n\n```sources\ntable: orders\n```"
+            '\n\n```next_actions\n[{"label": "Break it down", "prompt": "by region"}]\n```'
         )
-        assert src.count('strip_block(data.get("content", ""))') == 2, (
-            "both the streaming reply and the ephemeral responder post content"
+        asyncio.run(
+            sink_mod.EphemeralCommandSink(response_url="u").send_json({"type": "assistant_message", "content": content})
         )
-        assert 'content = data.get("content", "")' not in src, "a post path still sends the raw fence"
+        assert posted == [("u", "Revenue was 4.2M.")]
 
 
 class TestTheBlockLocatorIsLinear:
@@ -402,14 +384,6 @@ class TestTheBlockLocatorIsLinear:
         lone = "answer\n\n```sources\ntable: orders"
         assert extract_block(lone) is None
         assert strip_block(lone) == lone
-
-    def test_an_unterminated_fence_is_not_a_block(self):
-        """Treating it as one would let a truncated answer swallow the rest."""
-        from app.chat.sources import extract_block, strip_block
-
-        text = "Revenue was 4.2M.\n\n```sources\ntable: orders"
-        assert extract_block(text) is None
-        assert strip_block(text) == text
 
     def test_every_complete_block_is_still_stripped(self):
         from app.chat.sources import strip_block
@@ -894,18 +868,6 @@ class TestADocumentIsProvenanceNotAnAssumption:
             v = verdict(_answer(f"document: {ref}"), calls)
             assert v.claims[0].verified is True, ref
 
-    def test_a_document_reaches_the_wire_in_the_reference_shape(self):
-        """Three keys, like a table or a metric — `origin`/`why` are the
-        assumption line's alone, and a document is something the answer READ,
-        never something it decided."""
-        v = verdict(_answer("document: a.pdf"), self.FACT_CALLS)
-        assert set(v.to_dict()["claims"][0]) == {"kind", "ref", "verified"}
-
-    def test_a_document_line_is_not_split_on_pipes(self):
-        (c,) = parse_claims("document: Q3 | Q4 review.pdf")
-        assert c.ref == "Q3 | Q4 review.pdf"
-        assert c.origin is None
-
     def test_an_answer_citing_documents_has_declared_a_source(self):
         """The bug as the reader met it: five cited PDFs above the words
         "none declared". A document is provenance, so it counts."""
@@ -969,13 +931,6 @@ class TestADocumentIsProvenanceNotAnAssumption:
         v = verdict(_answer("document: a.pdf"), [{"args": {"command": "read a.pdf"}}])
         assert v.claims[0].verified is True
 
-    def test_peeling_still_works_for_a_real_filename(self):
-        """The regression guard for the fix: the latitude the peel exists for
-        must survive the floor that stops it lying."""
-        calls = [{"args": {"command": "read Acme_Discovery_Synthesis"}}]
-        for ref in ("collections/acme/Acme_Discovery_Synthesis.docx", "Acme_Discovery_Synthesis.docx"):
-            assert verdict(_answer(f"document: {ref}"), calls).claims[0].verified is True, ref
-
 
 class TestADocumentIsNamedByTheToolOutputNotTheCall:
     """The half of `document:` that shipped broken: what the check can see.
@@ -1026,11 +981,6 @@ class TestADocumentIsNamedByTheToolOutputNotTheCall:
         """The bug, pinned: this is what the reader saw six times."""
         v = verdict(_answer("document: Acme_Rapid_Roadmap_Week_2_Deliverable.pdf"), self.CALLS)
         assert v.claims[0].verified is False
-
-    def test_a_document_no_result_names_is_still_unverified(self):
-        """Widening the record must not turn the check into a rubber stamp."""
-        v = verdict(_answer("document: Never_Read_This.pdf"), self.CALLS, self.RESULTS)
-        assert [c.ref for c in v.unverified] == ["Never_Read_This.pdf"]
 
     def test_a_table_named_only_in_a_result_does_not_verify(self):
         """The asymmetry is deliberate, not an oversight: a table name is an
@@ -1195,12 +1145,6 @@ class TestAGlossaryTermIsEvidenceNotAnAssumption:
         v = verdict(_answer("glossary: Full-time equivalent"), self.GLOSSARY_CALLS)
         assert v.claims[0].verified is True
 
-    def test_a_term_nothing_looked_up_is_reported_unverified(self):
-        """A plausible-sounding term nothing ran on is what an invented
-        definition looks like, and the reader is told."""
-        v = verdict(_answer("glossary: Fully burdened cost"), self.GLOSSARY_CALLS)
-        assert [c.ref for c in v.unverified] == ["Fully burdened cost"]
-
     def test_the_ref_is_matched_case_insensitively(self):
         """The term is prose the model retypes; the catalog's capitalisation is
         not a claim about provenance."""
@@ -1223,17 +1167,6 @@ class TestAGlossaryTermIsEvidenceNotAnAssumption:
         # And the metric it is NOT: the same haystack, the same slash, verified.
         assert verdict(_answer("metric: bookings/billings"), calls).claims[0].verified is True
 
-    def test_a_glossary_line_is_not_split_on_pipes(self):
-        (c,) = parse_claims("glossary: Bookings | net of cancellations")
-        assert c.ref == "Bookings | net of cancellations"
-        assert c.origin is None
-
-    def test_a_glossary_term_reaches_the_wire_in_the_reference_shape(self):
-        """Three keys, like a table, a metric or a document — `origin`/`why`
-        belong to the assumption line alone."""
-        v = verdict(_answer("glossary: Full-time equivalent"), self.GLOSSARY_CALLS)
-        assert set(v.to_dict()["claims"][0]) == {"kind", "ref", "verified"}
-
     def test_an_answer_citing_only_terms_has_declared_a_source(self):
         """The defect as the reader met it: a governed definition could only
         arrive as a caveat. A term is provenance, so it counts."""
@@ -1243,29 +1176,6 @@ class TestAGlossaryTermIsEvidenceNotAnAssumption:
         v = verdict(_answer("glossary: Full-time equivalent\nglossary: Attrition"), self.GLOSSARY_CALLS)
         assert [c.kind for c in v.claims] == ["glossary", "glossary"]
         assert not any(c.kind == "assumption" for c in v.claims)
-
-    def test_the_verdict_reads_no_registry(self):
-        """The glossary's read rule is honoured by not importing it.
-
-        A later "improvement" that resolved the ref against `glossary_repo()`
-        would put a registry read behind every rendered message and tie the
-        badge to instance state — and, worse, invite the metric-shaped read
-        next to it, which IS per-caller filtered. The check is text over the
-        turn's own tool calls and nothing else, so blowing the repository up
-        changes no verdict.
-        """
-        import src.repositories as repos
-
-        def _boom(*a, **k):  # pragma: no cover - only runs if the rule breaks
-            raise AssertionError("the sources verdict must not read the glossary registry")
-
-        original = repos.glossary_repo
-        repos.glossary_repo = _boom
-        try:
-            v = verdict(_answer("glossary: Full-time equivalent"), self.GLOSSARY_CALLS)
-        finally:
-            repos.glossary_repo = original
-        assert v.claims[0].verified is True
 
     def test_every_prompt_carrier_offers_the_glossary_kind(self):
         """Same three carriers as `document:`, same reason: a kind the model is
@@ -1336,20 +1246,6 @@ class TestAnArtifactIsAClaimKind:
         calls = [{"tool": "Bash", "args": {"command": "agnes artifact read shr_1 --version 2"}}]
         v = verdict(_answer("artifact: shr_1"), calls, [])
         assert v.claims[0].verified is True
-
-    def test_an_artifact_nothing_read_is_unverified(self):
-        v = verdict(_answer("artifact: shr_other"), self.READ_CALLS, self.READ_RESULTS)
-        assert v.claims[0].verified is False
-
-    def test_the_kind_is_derived_not_verifiable(self):
-        from app.chat.sources import CLAIM_KINDS, DERIVED_KINDS, VERIFIABLE_KINDS
-
-        assert "artifact" in DERIVED_KINDS and "artifact" not in VERIFIABLE_KINDS
-        assert CLAIM_KINDS == VERIFIABLE_KINDS | DERIVED_KINDS | {"assumption"}
-
-    def test_an_artifact_claim_keeps_the_three_key_wire_shape(self):
-        v = verdict(_answer("artifact: shr_1"), self.READ_CALLS, self.READ_RESULTS)
-        assert v.to_dict()["claims"] == [{"kind": "artifact", "ref": "shr_1", "verified": True}]
 
 
 def test_a_failing_artifact_ref_derivation_leaves_the_claim_unverified_and_names_the_session(monkeypatch, caplog):

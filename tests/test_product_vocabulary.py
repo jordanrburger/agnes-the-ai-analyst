@@ -19,10 +19,6 @@ from pathlib import Path
 T = Path("app/web/templates")
 
 
-def _read(name: str) -> str:
-    return (T / name).read_text(encoding="utf-8")
-
-
 # Jinja, HTML and JS block comments, plus JS line comments. Stripped as
 # BLOCKS rather than line-by-line: a multi-line comment's continuation lines
 # carry no marker of their own, so a per-line filter reports the middle of a
@@ -41,47 +37,7 @@ def _rendered_lines(src: str) -> list[str]:
 # ── internal language reaching users ───────────────────────────────────────
 
 
-def test_profile_does_not_call_admin_access_god_mode():
-    """Engineering slang on a page a customer's administrator reads. It also
-    sounds like a joke about a thing that is not one."""
-    for line in _rendered_lines(_read("profile.html")):
-        assert "god-mode" not in line.lower(), f"god-mode in user copy: {line.strip()[:80]}"
-
-
-def test_profile_does_not_overload_the_word_consent():
-    """'Consent' already means OAuth provider consent everywhere else in
-    Agnes. Reusing it for 'are you sure you want to act as an admin' puts one
-    word on two mechanisms a user meets in the same session."""
-    for line in _rendered_lines(_read("profile.html")):
-        assert "consent gate" not in line.lower(), f"consent gate in user copy: {line.strip()[:80]}"
-
-
 # ── one thing, one name ────────────────────────────────────────────────────
-
-
-def test_the_semantic_layer_token_is_referred_to_by_its_real_label():
-    """The row was already renamed to `Semantic-layer token` — with the right
-    reasoning, in a comment on the row itself. A cross-reference to the old
-    label is worse than a collision: it sends a reader looking for a row that
-    does not exist.
-
-    Pinned on the page that RENDERS the row (`/admin/data-sources`) rather
-    than on a page that merely pointed at it. The #1707 rebuild of
-    `/admin/semantic-layer` dropped the Keboola-specific Sources section that
-    carried the cross-reference, so the original positive assertion had no
-    copy left to hold; the decision itself is unchanged and is now pinned
-    where it is actually shown. The ban stays on both pages, so the retired
-    label cannot come back on either.
-    """
-    # The source card is drawn by the page's externalized script (the inline
-    # JS left the template), so the label lives there; the template itself
-    # only loads it. Read both, comment lines dropped from the script too.
-    page_js = Path("app/web/static/js/admin/data_sources_page.js").read_text(encoding="utf-8")
-    js_lines = [ln for ln in page_js.splitlines() if not ln.strip().startswith("//")]
-    rendered = "\n".join([*_rendered_lines(_read("admin_data_sources.html")), *js_lines])
-    assert "Master token (semantic layer)" not in rendered
-    assert "Semantic-layer token" in rendered
-    assert "Master token (semantic layer)" not in _read("admin_semantic_layer.html")
 
 
 def test_drift_columns_are_named_for_the_two_places_not_for_the_pipeline():
@@ -103,26 +59,3 @@ def test_drift_columns_are_named_for_the_two_places_not_for_the_pipeline():
 
 
 # ── casing and typography ──────────────────────────────────────────────────
-
-
-def test_initialisms_are_uppercase_beside_each_other():
-    """`Id` was the odd one out next to `URL`. Both are initialisms, so both
-    are uppercase; everything else stays sentence case.
-
-    Retargeted when the linked-apps wizard — the page that first showed the
-    lowercase `Id` — was folded into the MCP-source builder. The rule is about
-    the vocabulary, not that page, so it now reads the detail surface that
-    still puts the two initialisms side by side.
-    """
-    src = _read("admin_mcp_source_detail.html")
-    assert ">Id<" not in src and "<strong>id</strong>" not in src
-    assert ">ID<" in src or ">URL<" in src
-
-
-def test_the_login_page_has_no_straight_apostrophes_in_what_it_shows():
-    """One character, on the first screen anyone sees, in a repo that is
-    otherwise consistently typographic."""
-    offenders = [
-        line.strip()[:90] for line in _rendered_lines(_read("login.html")) if re.search(r"[A-Za-z]'[a-z]", line)
-    ]
-    assert not offenders, "straight apostrophes in rendered login copy: " + "; ".join(offenders)

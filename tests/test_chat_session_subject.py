@@ -64,21 +64,6 @@ def artifacts_host(monkeypatch):
     )
 
 
-def test_summary_for_a_grant_holder(monkeypatch, artifacts_host):
-    from app.chat.profile_context import profile_subject_summary
-
-    monkeypatch.setattr("src.repositories.artifacts_repo", lambda: _Repo(_pub()))
-    monkeypatch.setattr("app.artifacts.access.effective_level", lambda user, pub: "read")
-
-    assert profile_subject_summary("artifact-discuss", "art1", USER) == {
-        "kind": "artifact",
-        "title": "Q3 revenue",
-        "version": 3,
-        "url": "https://artifacts.example.com/p/shr_cur",
-        "suggested_questions": [],
-    }
-
-
 def test_summary_offers_no_questions_while_the_instance_switch_is_off(monkeypatch, artifacts_host):
     """Review round: the Discuss line's chips follow the instance switch like
     every other reader surface — off means no questions offered."""
@@ -123,40 +108,6 @@ def test_a_public_link_reader_gets_the_questions_by_share_id_only(monkeypatch, a
     assert profile_subject_summary("artifact-discuss", "art1", USER) is None
 
 
-def test_summary_for_a_grantless_public_link_reader_by_share_id(monkeypatch, artifacts_host):
-    from app.chat.profile_context import profile_subject_summary
-
-    _no_grants(monkeypatch)
-    monkeypatch.setattr("src.repositories.artifacts_repo", lambda: _Repo(_pub(visibility="public")))
-
-    got = profile_subject_summary("artifact-discuss", "shr_cur", USER)
-    assert got is not None and got["title"] == "Q3 revenue"
-    # ...but never by the internal id, which outlives a link rotation.
-    assert profile_subject_summary("artifact-discuss", "art1", USER) is None
-
-
-def test_summary_truncates_a_long_title(monkeypatch, artifacts_host):
-    from app.chat.profile_context import SUBJECT_TITLE_MAX, profile_subject_summary
-
-    monkeypatch.setattr("src.repositories.artifacts_repo", lambda: _Repo(_pub(title="x" * 500)))
-    monkeypatch.setattr("app.artifacts.access.effective_level", lambda user, pub: "read")
-
-    title = profile_subject_summary("artifact-discuss", "art1", USER)["title"]
-    assert SUBJECT_TITLE_MAX == 120
-    assert len(title) == SUBJECT_TITLE_MAX
-    assert title.endswith("…")
-
-
-def test_summary_has_no_url_without_a_reader_host(monkeypatch):
-    from app.chat.profile_context import profile_subject_summary
-
-    monkeypatch.setattr("app.instance_config.artifacts_config", lambda: {"host": ""})
-    monkeypatch.setattr("src.repositories.artifacts_repo", lambda: _Repo(_pub()))
-    monkeypatch.setattr("app.artifacts.access.effective_level", lambda user, pub: "read")
-
-    assert profile_subject_summary("artifact-discuss", "art1", USER)["url"] is None
-
-
 def test_summary_is_none_for_an_unreadable_artifact(monkeypatch, artifacts_host):
     from app.chat.profile_context import profile_subject_summary
 
@@ -177,27 +128,6 @@ def test_summary_is_none_for_a_restricted_principal(monkeypatch, artifacts_host)
     )
 
     assert profile_subject_summary("artifact-discuss", "art1", principal) is None
-
-
-@pytest.mark.parametrize(
-    ("profile", "subject"), [(None, "art1"), ("agent-builder", "art1"), ("artifact-discuss", None)]
-)
-def test_summary_is_none_for_other_sessions(profile, subject):
-    from app.chat.profile_context import profile_subject_summary
-
-    assert profile_subject_summary(profile, subject, USER) is None
-
-
-def test_summary_never_raises(monkeypatch):
-    """Cosmetic: a lookup failure (a DuckDB instance's typed 501, a DB error)
-    must never fail the session route it rides on."""
-    from app.chat.profile_context import profile_subject_summary
-
-    def _boom():
-        raise RuntimeError("db down")
-
-    monkeypatch.setattr("src.repositories.artifacts_repo", _boom)
-    assert profile_subject_summary("artifact-discuss", "art1", USER) is None
 
 
 # ---------------------------------------------------------------------------

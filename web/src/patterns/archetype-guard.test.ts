@@ -74,7 +74,9 @@ export function archetypeBindings(source: string): Map<string, string> {
     if (
       ts.isImportDeclaration(node) &&
       ts.isStringLiteral(node.moduleSpecifier) &&
-      /(^|\/)patterns(\/index|\/FormPage|\/ProseView)?$/.test(node.moduleSpecifier.text) &&
+      /(^|\/)patterns(\/index|\/FormPage|\/ProseView|\/SettingsOverview|\/SettingsArea)?$/.test(
+        node.moduleSpecifier.text,
+      ) &&
       node.importClause?.namedBindings &&
       ts.isNamedImports(node.importClause.namedBindings)
     )
@@ -109,7 +111,7 @@ describe('archetype guard', () => {
       return ok
         ? []
         : [
-            `${rel}: root is ${tags.join(', ') || 'nothing'} — compose IndexPage/DetailPage imported from patterns (FormPage from patterns/FormPage), and declare no local component of that name (see .claude/rules/frontend-patterns.md)`,
+            `${rel}: root is ${tags.join(', ') || 'nothing'} — compose IndexPage/DetailPage imported from patterns (FormPage from patterns/FormPage, SettingsOverview/SettingsArea from their own files), and declare no local component of that name (see .claude/rules/frontend-patterns.md)`,
           ]
     })
     expect(offenders).toEqual([])

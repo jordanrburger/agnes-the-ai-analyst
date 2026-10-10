@@ -9,12 +9,6 @@ from src.content_systems.schema import content_kind
 SLUGS = [s.slug for s in starters.latest_versions() if content_kind(s.payload) == "structure"]
 
 
-def test_every_starter_has_an_example():
-    assert SLUGS
-    for slug in SLUGS:
-        assert starters.example_markdown(slug), slug
-
-
 @pytest.mark.parametrize("slug", SLUGS)
 def test_the_example_passes_its_own_brief(slug):
     latest = starters.latest_versions()

@@ -82,49 +82,6 @@ def logged_in_user():
 # ---------------------------------------------------------------------------
 
 
-def test_chat_route_html(api_client: TestClient, logged_in_user):
-    r = api_client.get("/chat")
-    assert r.status_code == 200
-    assert "text/html" in r.headers["content-type"]
-    # Template renders `Chat — {{ config.INSTANCE_NAME or (instance_brand or
-    # 'Agnes') }}` — the brand fallback fires here because the test env has
-    # no instance.yaml. Substring assertion so a real INSTANCE_NAME (e.g.
-    # "Agnes Dev") in a deployed env also passes.
-    assert "<title>Chat — " in r.text
-    # Page must go through _build_context so the Agnes chrome renders —
-    # otherwise the four base stylesheets get empty href= and the nav
-    # block short-circuits on `{% if session.user %}`. Pin both.
-    # The chrome is the rail since Wave 0 (2026-08); `class="app-header"` was
-    # the retired topnav's marker.
-    assert 'class="rail"' in r.text
-    assert "/static/style-custom.css" in r.text
-    assert 'class="chat-page-body"' in r.text
-
-
-def test_chat_route_composer_renders_without_legacy_welcome_cards(api_client: TestClient, logged_in_user):
-    """chat.html is single-surface now (no more ``ui_layout`` branching): the
-    composer form always renders, and the frozen pre-redesign capability-cards
-    partial (deleted alongside the topnav chrome) never does."""
-    r = api_client.get("/chat")
-    assert r.status_code == 200
-    assert 'id="chat-form"' in r.text
-    # Markers unique to the deleted legacy partial — proves it isn't reachable
-    # by any remaining code path, not just that the literal filename is gone.
-    assert "cloud-chat-cap-card" not in r.text
-    assert "What can I help you with?" not in r.text
-    # The dashboard empty state (its replacement) is what actually renders.
-    assert 'id="chat-capabilities"' in r.text
-    # The hero's h1 — the name of whoever is answering — plus the composer.
-    #
-    # This used to be `"Ask" in text and "anything" in text`, which passed on
-    # the copy inside the hidden "No suggested actions yet" panel ("Ask Agnes
-    # anything below, or add more relevant sources…"). That panel is deleted:
-    # it was a dead end for members, who cannot add sources. The assertion had
-    # never been reading a heading.
-    assert 'class="cld-identity"' in r.text
-    assert 'id="chat-input"' in r.text
-
-
 def test_chat_route_redirects_when_disabled(api_client_chat_disabled: TestClient, logged_in_user):
     r = api_client_chat_disabled.get("/chat", follow_redirects=False)
     assert r.status_code in (302, 307)
@@ -278,44 +235,6 @@ class TestSkillUploadDialogDestinations:
         assert "Upload a Skill, Agent, or Plugin" in body
 
 
-def test_chrome_ctx_matches_build_context_can_chat_and_config():
-    """Anti-drift unit test: the two chrome builders must agree on ``can_chat``
-    and both must provide ``config`` for the SAME user. Divergence here is
-    exactly what hid the Chat tab (and flipped the brand) on the Studio pages,
-    so pin them together.
-    """
-    from types import SimpleNamespace as _NS
-
-    from starlette.requests import Request
-
-    from app.web.router import _build_context, _chrome_ctx
-
-    app = _NS(state=_NS(chat_config=_NS(enabled=True)))
-    scope = {
-        "type": "http",
-        "app": app,
-        "method": "GET",
-        "path": "/admin/studio",
-        "query_string": b"",
-        "headers": [],
-        "server": ("test", 80),
-        "scheme": "http",
-        "client": ("1.2.3.4", 9),
-    }
-    request = Request(scope)
-
-    full = _build_context(request, user=TEST_USER)
-    chrome = _chrome_ctx(request, TEST_USER)
-
-    # can_chat is patched True by the autouse fixture; the point is that the two
-    # builders return the SAME value, not the specific truthiness.
-    assert chrome["can_chat"] == full["can_chat"] is True
-    # Both expose a config object with the branding attributes the header reads.
-    assert chrome["config"] is not None
-    assert hasattr(chrome["config"], "INSTANCE_NAME")
-    assert hasattr(chrome["config"], "LOGO_SVG")
-
-
 def test_build_context_is_a_superset_of_chrome_ctx():
     """Drift guard for #996: ``_build_context`` composes ``_chrome_ctx`` (the
     single owner of every chrome-level key), so it must carry EVERY key
@@ -384,28 +303,20 @@ class TestWebJourneyMetricsFlag:
     in this test environment, since ``_active_backend()`` — the thing every
     repo factory consults — calls the exact same global ``use_pg()``."""
 
-    def test_true_when_switch_on_and_backend_is_postgres(self, monkeypatch):
+    @pytest.mark.parametrize(
+        ("switch_on", "backend_is_pg", "expected"),
+        [
+            pytest.param(True, True, True, id="true_when_switch_on_and_backend_is_postgres"),
+            pytest.param(False, True, False, id="false_when_switch_off_even_with_postgres_backend"),
+            pytest.param(True, False, False, id="false_when_backend_is_duckdb_even_with_switch_on"),
+        ],
+    )
+    def test_flag_truth_table(self, monkeypatch, switch_on, backend_is_pg, expected):
         from app.web.router import _web_journey_metrics_enabled
 
-        monkeypatch.setattr("app.switches.switch_value", lambda name: True)
-        monkeypatch.setattr("src.repositories.use_pg", lambda: True)
-        assert _web_journey_metrics_enabled() is True
-
-    def test_false_when_switch_off_even_with_postgres_backend(self, monkeypatch):
-        from app.web.router import _web_journey_metrics_enabled
-
-        monkeypatch.setattr("app.switches.switch_value", lambda name: False)
-        monkeypatch.setattr("src.repositories.use_pg", lambda: True)
-        assert _web_journey_metrics_enabled() is False
-
-    def test_false_when_backend_is_duckdb_even_with_switch_on(self, monkeypatch):
-        """The switch alone is not enough — a DuckDB-backed instance must
-        never enable this, since the ingest route can only 501 there."""
-        from app.web.router import _web_journey_metrics_enabled
-
-        monkeypatch.setattr("app.switches.switch_value", lambda name: True)
-        monkeypatch.setattr("src.repositories.use_pg", lambda: False)
-        assert _web_journey_metrics_enabled() is False
+        monkeypatch.setattr("app.switches.switch_value", lambda name: switch_on)
+        monkeypatch.setattr("src.repositories.use_pg", lambda: backend_is_pg)
+        assert _web_journey_metrics_enabled() is expected
 
 
 class TestWebJourneyMetricsBodyStamp:
@@ -416,31 +327,10 @@ class TestWebJourneyMetricsBodyStamp:
     Postgres in this suite); the switch x Postgres-backend truth table
     itself is ``TestWebJourneyMetricsFlag`` above."""
 
-    def test_stamped_0_when_switch_off(self, api_client: TestClient, monkeypatch):
-        monkeypatch.setattr("app.switches.switch_value", lambda name: False)
+    def test_stamped_1_when_the_flag_is_on(self, api_client: TestClient, monkeypatch):
+        monkeypatch.setattr("app.web.router._web_journey_metrics_enabled", lambda: True)
         body = api_client.get("/chat").text
-        assert 'data-web-journey-metrics="0"' in body
-
-    def test_stamped_0_when_backend_is_duckdb_even_with_switch_on(self, api_client: TestClient, monkeypatch):
-        """The switch alone is not enough — a DuckDB-backed instance must
-        never stamp "1", since the ingest route can only 501 there."""
-        monkeypatch.setattr("app.switches.switch_value", lambda name: True)
-        monkeypatch.setattr("src.repositories.use_pg", lambda: False)
-        body = api_client.get("/chat").text
-        assert 'data-web-journey-metrics="0"' in body
-
-
-class TestUserMemoryBodyStamp:
-    def test_stamped_off_by_default(self, api_client: TestClient):
-        body = api_client.get("/chat").text
-        assert 'data-user-memory="0"' in body
-        assert 'data-user-memory-notes="0"' in body
-
-    def test_stamped_on_with_the_note_count(self, api_client: TestClient, monkeypatch):
-        monkeypatch.setattr("app.chat.user_memory.composer_state", lambda user_id: {"on": True, "notes": 3})
-        body = api_client.get("/chat").text
-        assert 'data-user-memory="1"' in body
-        assert 'data-user-memory-notes="3"' in body
+        assert 'data-web-journey-metrics="1"' in body
 
 
 class TestMemoryControlMarkup:

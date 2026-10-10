@@ -8,7 +8,9 @@ export type KindGlyphName =
   | 'agent'
   | 'data'
   | 'library'
+  | 'recipe'
   | 'skill'
+  | 'table'
   | 'flag'
   | 'bulb'
   | 'fallback'
@@ -160,6 +162,34 @@ function LibraryShape({ size }: ShapeProps) {
   )
 }
 
+function RecipeShape({ size }: ShapeProps) {
+  return (
+    <Shape size={size}>
+      <path
+        d="M6 3h9l4 4v14a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1Z"
+        stroke="currentColor"
+        strokeWidth={1.6}
+        strokeLinejoin="round"
+      />
+      <path
+        d="M14 3v4h4M8.5 12h7M8.5 16h7"
+        stroke="currentColor"
+        strokeWidth={1.6}
+        strokeLinecap="round"
+      />
+    </Shape>
+  )
+}
+
+function TableShape({ size }: ShapeProps) {
+  return (
+    <Shape size={size}>
+      <rect x={3.5} y={4.5} width={17} height={15} rx={2} stroke="currentColor" strokeWidth={1.6} />
+      <path d="M3.5 9.5h17M3.5 14.5h17M9.5 9.5v10" stroke="currentColor" strokeWidth={1.6} />
+    </Shape>
+  )
+}
+
 function SkillShape({ size }: ShapeProps) {
   return (
     <Shape size={size}>
@@ -205,7 +235,9 @@ const SHAPE: Record<KindGlyphName, (props: ShapeProps) => ReactElement> = {
   agent: AgentShape,
   data: DataShape,
   library: LibraryShape,
+  recipe: RecipeShape,
   skill: SkillShape,
+  table: TableShape,
   flag: FlagShape,
   bulb: BulbShape,
   fallback: FallbackShape,

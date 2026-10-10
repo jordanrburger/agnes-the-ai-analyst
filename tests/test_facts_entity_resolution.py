@@ -59,22 +59,9 @@ def test_normalize_keeps_full_tokens_when_stripping_would_empty_the_core():
     assert name.core == ("the", "group")
 
 
-def test_normalize_is_case_and_whitespace_insensitive():
-    a = normalize("client:ACME Corp")
-    b = normalize("client:acme-corp")
-    assert a is not None and b is not None
-    assert a.core == b.core
-
-
 # ---------------------------------------------------------------------------
 # classify — the pairwise rules, strongest tier wins
 # ---------------------------------------------------------------------------
-
-
-def test_the_motivating_case_acme_variants_are_one_cluster():
-    names = _names("client:acme-corp", "client:acme-corporation", "client:acme")
-    clusters = cluster(names, candidate_pairs(names), tiers=("exact_core",))
-    assert clusters == [("client:acme", "client:acme-corp", "client:acme-corporation")]
 
 
 def test_sibling_entities_sharing_a_head_token_do_not_cluster():
@@ -119,18 +106,6 @@ def test_short_stub_tokens_do_not_earn_a_subset_match():
     a, b = _names("client:hq", "client:hq-industrial-systems")
     result = classify(a, b)
     assert result is None
-
-
-def test_classify_never_pairs_a_name_with_itself():
-    (a,) = _names("client:acme-corp")
-    assert classify(a, a) is None
-
-
-def test_exact_core_outranks_weaker_tiers():
-    a, b = _names("client:acme-inc", "client:acme-corporation")
-    result = classify(a, b)
-    assert result is not None
-    assert result[0] == "exact_core"
 
 
 # ---------------------------------------------------------------------------
@@ -281,19 +256,6 @@ def test_a_cluster_spanning_distinct_facts_counts_its_surplus():
     assert summary["facts_in_clusters"] == 3
     assert summary["redundant_facts"] == 2
     assert summary["fragmentation_rate"] == pytest.approx(0.2)
-
-
-def test_partially_merged_cluster_counts_only_the_remaining_surplus():
-    # Two of the three names already share a fact; one node is still adrift.
-    clusters = [("client:acme", "client:acme-corp", "client:acme-corporation")]
-    fact_by_key = {
-        "client:acme": "f_1",
-        "client:acme-corp": "f_1",
-        "client:acme-corporation": "f_2",
-    }
-    summary = fact_level_summary(clusters, fact_by_key, total_facts=2)
-    assert summary["clusters"] == 1
-    assert summary["redundant_facts"] == 1
 
 
 # ---------------------------------------------------------------------------

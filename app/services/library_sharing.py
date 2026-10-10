@@ -461,12 +461,16 @@ def unseen_declines(resource_type: str, resource_id: str) -> list[dict[str, Any]
     deciders = users_repo().get_info_by_ids(
         sorted({str(r["decided_by"]) for r in by_group.values() if r.get("decided_by")})
     )
+    from src.repositories import user_groups_repo
+
+    groups = user_groups_repo()
     out = []
     for gid, row in sorted(by_group.items()):
         decider = deciders.get(str(row.get("decided_by") or "")) or {}
         out.append(
             {
                 "group_id": gid,
+                "group_name": "Everyone" if gid == EVERYONE_TARGET_ID else ((groups.get(gid) or {}).get("name") or gid),
                 "decided_by_name": decider.get("name") or decider.get("email"),
                 "decided_at": row["decided_at"].isoformat() if row.get("decided_at") else None,
                 "note": row.get("note"),

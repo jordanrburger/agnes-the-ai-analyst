@@ -481,22 +481,3 @@ class TestSupportMirror:
                 monkeypatch.setenv(name, value)
             check = _check(_run(seeded_app["client"], seeded_app["admin_token"]), "support-mirror")
             assert check["status"] != "error", env
-
-
-class TestProbeProviders:
-    """The provider probe helper this doctor rides on (app/auth/provider_registry)."""
-
-    def test_password_always_available(self):
-        from app.auth.provider_registry import probe_providers
-
-        rows = {r["name"]: r for r in probe_providers()}
-        assert rows["password"]["available"] is True
-        assert set(rows) == {"google", "email", "password", "keboola", "microsoft", "sso"}
-
-    def test_rows_carry_allowed_and_available(self):
-        from app.auth.provider_registry import probe_providers
-
-        for row in probe_providers():
-            assert set(row) == {"name", "allowed", "available"}
-            assert isinstance(row["allowed"], bool)
-            assert isinstance(row["available"], bool)

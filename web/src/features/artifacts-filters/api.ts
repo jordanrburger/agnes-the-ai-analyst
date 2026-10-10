@@ -11,7 +11,6 @@ export const KEYS = {
   all: ['artifacts-filters'] as const,
   list: (query: ListQuery) => ['artifacts-filters', 'list', query] as const,
   facets: (query: FacetQuery) => ['artifacts-filters', 'facets', query] as const,
-  state: ['artifacts-filters', 'state'] as const,
   designSystems: ['artifacts-filters', 'design-systems'] as const,
   contentSystems: ['artifacts-filters', 'content-systems'] as const,
   versions: (id: string) => ['artifacts-filters', 'versions', id] as const,
@@ -132,11 +131,8 @@ export function artifactsFiltersApi(api: ApiClient) {
       ),
     clearPassword: (id: string) =>
       unwrap(api.DELETE('/api/artifacts/{artifact_id}/password', artifactPath(id))),
-    previewState: (): Promise<PreviewState> => unwrap(api.GET('/api/ui-previews/{key}', keyPath)),
     recordVisit: (): Promise<PreviewState> =>
       unwrap(api.POST('/api/ui-previews/{key}/visit', keyPath)),
-    sendFeedback: (body: { vote: -1 | 1; comment?: string | null }) =>
-      unwrap(api.PUT('/api/ui-previews/{key}/feedback', { ...keyPath, body })),
     designSystems: () => unwrap(api.GET('/api/design-systems')),
     contentSystems: () => unwrap(api.GET('/api/content-systems')),
     createDesignSystem: (body: { slug: string; name: string; description?: string | null }) =>

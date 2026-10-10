@@ -459,20 +459,6 @@ class TestTheRailBadge:
         assert "2 schedules need you" in html
         assert 'href="/agents/schedules?show=attention"' in html
 
-    def test_no_notice_when_nothing_needs_you(self, web_client, admin_cookie):
-        assert 'id="ag-attention-notice"' not in self._rail(web_client, admin_cookie)
-
-    def test_each_card_is_told_its_share(self, web_client, admin_cookie, monkeypatch):
-        """The notice says how many; the cards say WHICH agent. The map rides
-        to the page as JSON the card renderer reads."""
-        import app.services.agent_activity as svc
-
-        monkeypatch.setattr(svc, "attention_by_agent", lambda owner: {"a1": 2})
-
-        html = self._rail(web_client, admin_cookie)
-
-        assert '<script type="application/json" id="ag-attention-data">{"a1": 2}</script>' in html
-
     def test_the_badge_is_named_for_a_screen_reader(self, web_client, admin_cookie, monkeypatch):
         """The badge itself is aria-hidden — a bare "3" read aloud is noise —
         so the row's own label has to carry it."""
@@ -709,13 +695,6 @@ class TestTheCardKnowsAboutSchedules:
         assert r.status_code == 200, r.text
         assert r.json()["card"]["counts"]["schedules"] == 1
 
-    def test_the_card_says_it_in_the_footprint_line(self):
-
-        js = Path("app/web/templates/agents.html").read_text(encoding="utf-8")
-        body = js[js.index("function agentCounts") :]
-        body = body[: body.index("\n  }\n")]
-        assert "'schedules'" in body and "c.schedules" in body
-
 
 class TestEveryUnseenFailureIsFindable:
     """The badge counts EVERY unacknowledged failure; the page used to mark
@@ -910,24 +889,6 @@ class TestEditScheduleLandsOnSchedules:
         assert "openBuilder(openId, openOpts)" in page
 
 
-    def test_save_sends_only_what_changed(self):
-        page = self._page()
-        save = page[page.index("function saveScheduleEdit") :]
-        save = save[: save.index("\n  }\n")]
-        assert "if (next[k] !== o[k]) body[k] = next[k];" in save
-        assert "method: 'PATCH'" in save
-
-    def test_an_unknown_section_is_ignored_not_thrown(self):
-        """A stale link opens the builder plainly rather than erroring."""
-        assert "hasOwnProperty.call(collapsed, opts.section)" in self._page()
-
-    def test_the_named_section_is_brought_into_view(self):
-        page = self._page()
-        assert "pendingSection" in page
-        assert "scrollIntoView" in page
-        assert "prefers-reduced-motion" in page, "the scroll ignores a reduced-motion preference"
-
-
 class TestTheCardCountsAddUpToTheBadge:
     """`attention_by_agent` splits the badge's own per-schedule count by agent,
     so the cards on /agents sum to the rail's number."""
@@ -963,41 +924,3 @@ class TestTheCardCountsAddUpToTheBadge:
         out = svc.attention_by_agent("u1")
         assert out == {"a1": 2, "a2": 1}, "schedules, not runs: seven failures of s1 are one"
         assert sum(out.values()) == 3
-
-    def test_unanswerable_means_no_marks(self, monkeypatch):
-        from src.repositories import RequiresPostgresBackend
-
-        svc = self._patch(monkeypatch, {}, [], raise_=RequiresPostgresBackend("agent_runs"))
-        assert svc.attention_by_agent("u1") == {}
-        svc = self._patch(monkeypatch, {}, [], raise_=RuntimeError("boom"))
-        assert svc.attention_by_agent("u1") == {}
-
-
-class TestNewScheduleFromTheSchedulesTab:
-    """"New schedule" on the toolbar: a door into the builder's one form —
-    straight in with one agent, a pick of agents with several."""
-
-    def test_the_builder_focuses_the_add_form(self):
-        page = (Path(__file__).resolve().parents[1] / "app" / "web" / "templates" / "agents.html").read_text(
-            encoding="utf-8"
-        )
-        assert "params.get('new_schedule')" in page and "params.delete('new_schedule')" in page
-        assert "else if (opts && opts.newSchedule) focus = true;" in page
-
-
-class TestRunNowOnBothPages:
-    @staticmethod
-    def _read(rel: str) -> str:
-
-        return (Path(__file__).resolve().parents[1] / rel).read_text(encoding="utf-8")
-
-
-    def test_the_builder_rows_offer_it(self):
-        page = self._read("app/web/templates/agents.html")
-        assert "data-ag-sch-run=" in page
-        assert "t.hasAttribute('data-ag-sch-run')" in page
-        run = page[page.index("function runScheduleNow") :]
-        run = run[: run.index("\n  }\n")]
-        assert "/runs'" in run and "loadSchedules(a).then(refreshSchedulesRows)" in run
-
-

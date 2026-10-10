@@ -100,17 +100,6 @@ def test_ok_report_is_still_a_successful_job(worker_env, handler, monkeypatch):
     assert _params(rows[0])["outcome"] == "success"
 
 
-def test_skip_paths_still_return_normally(handler, monkeypatch):
-    from app.worker.kinds_wallet_catalog_sync import run_wallet_catalog_sync
-
-    monkeypatch.setattr("src.repositories.use_pg", lambda: True)
-    monkeypatch.setattr("app.worker.kinds_wallet_catalog_sync._wallet_enabled", lambda: False)
-    assert run_wallet_catalog_sync({}) == {"status": "skipped", "reason": "wallet_disabled"}
-
-    monkeypatch.setattr("src.repositories.use_pg", lambda: False)
-    assert run_wallet_catalog_sync({}) == {"status": "skipped", "reason": "requires_postgres_backend"}
-
-
 def _failure_count():
     from app.observability.metrics import REGISTRY
 

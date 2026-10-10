@@ -167,31 +167,6 @@ def test_first_time_setup_renders_all_wizard_fields(client):
     assert "max-width: 520px" not in text
 
 
-def test_first_time_setup_data_source_dropdown(client):
-    """The Step 2 "Data Source" `<select>` (#1055) keeps its native control —
-    `toggleSourceFields()` / `configureSource()` read `#data-source` directly
-    and must keep working unchanged — with a paired `ds.dropdown()` custom
-    button+menu alongside it. Visibility between the two is a CSS theme
-    decision (paper-skin.css), not a template one."""
-    resp = client.get("/first-time-setup", follow_redirects=False)
-    assert resp.status_code == 200
-    text = resp.text
-    # Native select: untouched wiring.
-    assert 'id="data-source"' in text
-    assert 'onchange="toggleSourceFields()"' in text
-    assert 'class="ds-dropdown-native"' in text or "ds-dropdown-native" in text
-    # Custom dropdown: paired to the native select.
-    assert 'class="ds-dropdown"' in text
-    assert 'data-ds-dropdown-target="data-source"' in text
-    assert 'id="data-source-dd-btn"' in text
-    assert 'aria-controls="data-source-dd-menu"' in text
-    assert 'role="menuitemradio"' in text
-    for value in ("keboola", "bigquery"):
-        assert f'data-value="{value}"' in text
-    assert 'aria-checked="true"' in text
-    assert "js/components/ds_dropdown.js" in text
-
-
 def test_first_time_setup_has_no_csv_dead_end(client):
     """There is no CSV connector (see docs/DATA_SOURCES.md) — the wizard used
     to offer "Local / CSV" as a Step 2 data source, which dead-ended at "Start

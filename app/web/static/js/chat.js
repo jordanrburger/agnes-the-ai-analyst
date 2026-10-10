@@ -12,12 +12,22 @@ import { applyInlineIcons, iconEl } from "./chat_icons.js";
 import { loadFoldCommentPrefill } from "./chat_fold_comment.js";
 import {
   QUIESCE_COPY,
+  STOP_COPY,
   TURN_COPY,
   TURN_OUTCOME_COPY,
   assistantIdFromFingerprint,
   createTurnStatusWatcher,
   quiesceRetryDelay,
   reconcileStillValid,
+  chooseStopTransport,
+  createStopLine,
+  shouldSendSocketCancel,
+  stopContextHolds,
+  stopEntryFromDecision,
+  wsCloseAction,
+  stopPollDelay,
+  stopTargetIds,
+  stopTargetsFromStatus,
   turnStateReconcileAction,
 } from "./chat_turn_status.js";
 import {
@@ -1076,7 +1086,9 @@ function handleExpiredSession(err) {
     setStatus(
       err.code === "view_as_read_only"
         ? SAY.viewAsReadOnly
-        : "You do not have access to chat — ask an administrator to grant it.",
+        : err.code === "agent_owner_deactivated"
+          ? "This agent is paused: its owner's account is deactivated."
+          : "You do not have access to chat — ask an administrator to grant it.",
       "error",
     );
     return true;
@@ -7324,10 +7336,47 @@ function _applyWatchedTurnState(state, chatId) {
   }
 }
 
+const _durableChats = new Set();
+const _stopLines = new Map();
+
+function _stopLine(chatId) {
+  let line = _stopLines.get(chatId);
+  if (!line) {
+    line = createStopLine();
+    _stopLines.set(chatId, line);
+  }
+  return line;
+}
+
+function _noteStopTurns(chatId, turns) {
+  const copy = _stopLine(chatId).merge(turns);
+  if (copy && chatId === currentChatId) setStatus(copy, "info");
+}
+const _durableResolved = new Set();
+
+function _noteDurable(chatId, status) {
+  if (!status || !status.state) return;
+  _durableResolved.add(chatId);
+  if (status.durable === true) _durableChats.add(chatId);
+  else _durableChats.delete(chatId);
+}
+
+async function _resolveDurable(chatId) {
+  if (_durableResolved.has(chatId)) return _durableChats.has(chatId);
+  try {
+    _noteDurable(chatId, await api(`/api/chat/sessions/${chatId}/status`));
+  } catch (_) {
+    return null;
+  }
+  return _durableChats.has(chatId);
+}
+
 const _turnWatcher = createTurnStatusWatcher({
-  fetchStatus: (chatId, tracked = []) => {
+  fetchStatus: async (chatId, tracked = []) => {
     const query = tracked.length ? `?turn_ids=${encodeURIComponent(tracked.slice(0, 20).join(","))}` : "";
-    return api(`/api/chat/sessions/${chatId}/status${query}`);
+    const status = await api(`/api/chat/sessions/${chatId}/status${query}`);
+    _noteDurable(chatId, status);
+    return status;
   },
   now: () => Date.now(),
   setTimer: (fn, ms) => setTimeout(fn, ms),
@@ -7341,9 +7390,11 @@ const _turnWatcher = createTurnStatusWatcher({
   reconcile: (chatId) => reconcileHistory(chatId),
   onState: _applyWatchedTurnState,
   onTurnOutcome: (turn, chatId) => {
+    if (turn.stop) return;
     const copy = TURN_OUTCOME_COPY[turn.state];
     if (copy && chatId === currentChatId) setStatus(copy, "info");
   },
+  onStopTurns: (turns, chatId) => _noteStopTurns(chatId, turns),
   onRefused: (err) => { handleExpiredSession(err); },
 });
 
@@ -7411,8 +7462,13 @@ function _scheduleQuiesceRetry(chatId, reason) {
 let _submitCounter = 0;
 
 function applyTurnStateFrame(frame, attempt = 0) {
-  const copy = TURN_OUTCOME_COPY[frame.outcome];
-  if (copy && currentChatId) setStatus(copy, "info");
+  if (frame.stop && currentChatId) {
+    _noteStopTurns(currentChatId, [{ turn_id: frame.turn_id, stop: frame.stop, state: frame.outcome }]);
+  } else {
+    const copy = TURN_OUTCOME_COPY[frame.outcome];
+    if (copy && currentChatId) setStatus(copy, "info");
+  }
+  if (frame.stop === "confirmed" && currentChatId) _turnWatcher.untrack(currentChatId, frame.turn_id);
   if (!currentChatId) return;
   const action = turnStateReconcileAction({
     outcome: frame.outcome,
@@ -7458,6 +7514,7 @@ document.addEventListener("visibilitychange", () => _turnWatcher.visibilityChang
  * the pre-conversation hero with a dead id in hand.
  */
 async function openSession(chatId, wsUrlOverride, { restoring = false, reconnecting = false, turnInFlight: turnInFlightHint = null, turnStatus: turnStatusHint = null } = {}) {
+  _stopLines.delete(chatId);
   // Claim this open. Every await below is followed by a check that we are
   // still the newest one; a superseded call returns without touching the
   // transcript, `currentChatId` or `ws`.
@@ -7766,32 +7823,30 @@ async function openSession(chatId, wsUrlOverride, { restoring = false, reconnect
     resetServerReady(chatId);
     // A rejection is not a dropped connection — a new socket would be turned
     // away identically, so skip the retries and say so now.
-    if (WS_CLOSE_REJECTED.has(ev.code)) {
+    const closeAction = wsCloseAction(ev.code, ev.reason, {
+      rejected: WS_CLOSE_REJECTED,
+      shuttingDown: WS_CLOSE_SHUTTING_DOWN,
+      quiesce: QUIESCE_COPY,
+    });
+    if (closeAction === "rejected") {
       _stopTurnWatcher();
       setStatus(WS_RECONNECT_FAILED_COPY, "error");
       return;
     }
-    // The server is draining (see WS_CLOSE_SHUTTING_DOWN's own comment) —
-    // no silent reconnect, and no status pill either: same as every other
-    // recovery here, the failure belongs in the transcript with the draft
-    // it protects, not in a corner nobody is looking at while typing.
-    if (WS_CLOSE_SHUTTING_DOWN.has(ev.code)) {
+    if (closeAction === "shutting_down") {
       _stopTurnWatcher();
       _restoreUndeliveredSubmits(currentChatId);
       return;
     }
-    if (ev.code === 1013 && QUIESCE_COPY[ev.reason]) {
+    if (closeAction === "quiesce_retry") {
       _scheduleQuiesceRetry(chatId, ev.reason);
       return;
     }
-    // Everything below is connection state, which the reader is not asked to
-    // care about: clear the line rather than leave stale text behind.
     setStatus("");
-    // A clean 1000 is this page or the server ending the stream on purpose.
-    // Nothing to recover, nothing to say.
-    if (ev.code === 1000) return;
+    if (closeAction === "final") return;
     _scheduleWsReconnect(chatId);
   };
+  _noteDurable(chatId, turnStatus);
   _turnWatcher.observe(chatId, openGen, turnStatus);
 }
 
@@ -14296,7 +14351,90 @@ document.addEventListener("keydown", (e) => {
   else startNewChatFromGesture();
 });
 
-$("cancel-btn").onclick = () => ws?.send(JSON.stringify({ type: "cancel" }));
+$("cancel-btn").onclick = () => { requestStop(); };
+
+let _stopGeneration = 0;
+
+function _sendSocketCancel(socket = ws) {
+  socket?.send(JSON.stringify({ type: "cancel" }));
+}
+
+async function _stopTargets(chatId) {
+  const known = stopTargetIds({
+    tracked: _turnWatcher.trackedIds(chatId),
+    streamingTurnId: currentAssistantArticle && currentAssistantArticle.dataset ? currentAssistantArticle.dataset.turnId : null,
+    turnInFlight: _turnInFlight,
+  });
+  const query = known.length ? `?turn_ids=${encodeURIComponent(known.join(","))}` : "";
+  const status = await api(`/api/chat/sessions/${chatId}/status${query}`);
+  const untracked = !(status.turns || []).length && status.state === "running";
+  return { ids: stopTargetsFromStatus(known, status.turns, _turnInFlight), untracked };
+}
+
+async function _pollStopConfirmation(chatId, ids, generation, startedAt, attempt = 0) {
+  const delay = stopPollDelay(startedAt, Date.now(), attempt);
+  if (delay === null) return;
+  await new Promise((resolve) => setTimeout(resolve, delay));
+  if (generation !== _stopGeneration || chatId !== currentChatId) return;
+  let status;
+  try {
+    status = await api(`/api/chat/sessions/${chatId}/status?turn_ids=${encodeURIComponent(ids.join(","))}`);
+  } catch (err) {
+    if (err && [401, 403, 404].includes(err.status)) return;
+    return _pollStopConfirmation(chatId, ids, generation, startedAt, attempt + 1);
+  }
+  if (generation !== _stopGeneration || chatId !== currentChatId) return;
+  const turns = Array.isArray(status.turns) ? status.turns : [];
+  _noteStopTurns(chatId, turns.filter((t) => ids.includes(t.turn_id)));
+  for (const turn of turns) {
+    if (ids.includes(turn.turn_id) && turn.stop === "confirmed") _turnWatcher.untrack(chatId, turn.turn_id);
+  }
+  if (!_stopLine(chatId).hasRequested(ids)) return;
+  return _pollStopConfirmation(chatId, ids, generation, startedAt, attempt + 1);
+}
+
+async function requestStop() {
+  const chatId = currentChatId;
+  const clickedSocket = ws;
+  if (!chatId) return;
+  const holds = () => stopContextHolds(chatId, clickedSocket, currentChatId, ws);
+  const durable = await _resolveDurable(chatId);
+  const transport = chooseStopTransport(durable);
+  if (transport === "unknown") {
+    if (chatId === currentChatId) setStatus(STOP_COPY.unknown, "error");
+    return;
+  }
+  if (transport === "socket") {
+    if (shouldSendSocketCancel({ transport, holds: holds() })) _sendSocketCancel(clickedSocket);
+    return;
+  }
+  const generation = ++_stopGeneration;
+  try {
+    const { ids, untracked } = await _stopTargets(chatId);
+    if (!ids.length) {
+      if (shouldSendSocketCancel({ transport, holds: holds(), ids, untracked })) _sendSocketCancel(clickedSocket);
+      return;
+    }
+    const result = await api(`/api/chat/sessions/${chatId}/turns/cancel`, {
+      method: "POST",
+      body: JSON.stringify({ turn_ids: ids }),
+    });
+    if (generation !== _stopGeneration || chatId !== currentChatId) return;
+    const answered = (result.turns || []).filter((t) => t.state !== "not_found");
+    _stopLine(chatId).follow(answered.map((t) => t.turn_id));
+    _noteStopTurns(chatId, answered.map(stopEntryFromDecision).filter(Boolean));
+    if (answered.some((t) => t.state === "requested")) {
+      _pollStopConfirmation(chatId, answered.map((t) => t.turn_id), generation, Date.now());
+    }
+  } catch (err) {
+    if (generation !== _stopGeneration) return;
+    if (err && [401, 403, 404].includes(err.status)) {
+      handleExpiredSession(err);
+      return;
+    }
+    setStatus("Could not send Stop \u2014 try again", "error");
+  }
+}
 
 // ---------- Sidebar mini-mode --------------------------------------------
 // Collapse the sidebar to a 56px rail showing only icons + per-row

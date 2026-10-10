@@ -26,6 +26,7 @@ export const PROPERTIES = [
   'summary',
   'created',
   'marks',
+  'opens',
   'edited',
 ] as const
 export type Property = (typeof PROPERTIES)[number]
@@ -38,11 +39,13 @@ export const PROPERTY_LABELS: Record<Property, string> = {
   made_by: 'Made by',
   access: 'Access',
   created: 'Created',
+  opens: 'Opens',
   edited: 'Edited',
 }
 
 const PROPERTY_HINTS: Partial<Record<Property, string>> = {
   marks: 'New, live data, open comments and link warnings',
+  opens: 'How often it was opened, on artifacts you manage',
 }
 
 export type Layout = 'list' | 'grid'
@@ -57,7 +60,7 @@ export function layoutOf(prefs: DisplayPrefs): Layout {
   return prefs.layout === 'grid' ? 'grid' : 'list'
 }
 
-export const DEFAULT_DISPLAY: DisplayPrefs = { group: 'none', hidden: ['created'] }
+export const DEFAULT_DISPLAY: DisplayPrefs = { group: 'none', hidden: ['created', 'opens'] }
 
 const GROUPINGS: { value: Grouping; label: string }[] = [
   { value: 'none', label: 'No grouping' },
@@ -78,13 +81,20 @@ const GROUP_ITEMS: SelectItem[] = GROUPINGS.map((g) => ({ value: g.value, label:
 
 const STORAGE_KEY = 'agnes.artifacts-filters.display'
 
+const OPT_IN: readonly Property[] = ['opens']
+
+export function storedDisplay(prefs: DisplayPrefs): DisplayPrefs & { shown: Property[] } {
+  return { ...prefs, shown: OPT_IN.filter((p) => !prefs.hidden.includes(p)) }
+}
+
 export function parseDisplay(value: unknown): DisplayPrefs {
   if (!value || typeof value !== 'object') return DEFAULT_DISPLAY
-  const parsed = value as { group?: unknown; hidden?: unknown; layout?: unknown }
+  const parsed = value as { group?: unknown; hidden?: unknown; layout?: unknown; shown?: unknown }
   const group = GROUPINGS.find((g) => g.value === parsed.group)?.value ?? DEFAULT_DISPLAY.group
   const raw = parsed.hidden
+  const shown = Array.isArray(parsed.shown) ? parsed.shown : []
   const hidden = Array.isArray(raw)
-    ? PROPERTIES.filter((p) => raw.includes(p))
+    ? PROPERTIES.filter((p) => raw.includes(p) || (OPT_IN.includes(p) && !shown.includes(p)))
     : DEFAULT_DISPLAY.hidden
   return parsed.layout === 'grid' ? { group, hidden, layout: 'grid' } : { group, hidden }
 }
@@ -104,10 +114,35 @@ export function readDisplay(place = 'all'): DisplayPrefs {
 
 function writeDisplay(place: string, prefs: DisplayPrefs) {
   try {
-    window.localStorage.setItem(storageKey(place), JSON.stringify(prefs))
+    window.localStorage.setItem(storageKey(place), JSON.stringify(storedDisplay(prefs)))
   } catch {
     return
   }
+}
+
+const LAYOUT_KEY = 'agnes.artifacts-filters.layout'
+
+export function readLayout(): Layout {
+  try {
+    return window.localStorage.getItem(LAYOUT_KEY) === 'list' ? 'list' : 'grid'
+  } catch {
+    return 'grid'
+  }
+}
+
+export function useLayout(): [Layout, (next: Layout) => void] {
+  const [layout, setLayout] = useState(readLayout)
+  return [
+    layout,
+    (next) => {
+      setLayout(next)
+      try {
+        window.localStorage.setItem(LAYOUT_KEY, next)
+      } catch {
+        return
+      }
+    },
+  ]
 }
 
 export function useDisplay(place: string): [DisplayPrefs, (next: DisplayPrefs) => void] {
@@ -128,7 +163,6 @@ export function shows(prefs: DisplayPrefs, property: Property): boolean {
 
 export function isDefaultDisplay(prefs: DisplayPrefs): boolean {
   return (
-    layoutOf(prefs) === 'list' &&
     prefs.group === DEFAULT_DISPLAY.group &&
     prefs.hidden.length === DEFAULT_DISPLAY.hidden.length &&
     prefs.hidden.every((p) => DEFAULT_DISPLAY.hidden.includes(p))
@@ -225,20 +259,26 @@ export function groupRows(
 }
 
 function sortsFor(search: FiltersSearch): Sort[] {
-  return search.q ? ['relevance', 'updated', 'created', 'title'] : ['updated', 'created', 'title']
+  return search.q
+    ? ['relevance', 'updated', 'created', 'title', 'opens']
+    : ['updated', 'created', 'title', 'opens']
 }
 
 export function DisplayMenu({
   prefs,
+  layout,
   search,
   compact = false,
   onChange,
+  onLayout,
   onPatch,
 }: {
   prefs: DisplayPrefs
+  layout: Layout
   search: FiltersSearch
   compact?: boolean
   onChange: (next: DisplayPrefs) => void
+  onLayout: (next: Layout) => void
   onPatch: (next: Partial<FiltersSearch>) => void
 }) {
   const sort = sortOf(search)
@@ -295,10 +335,9 @@ export function DisplayMenu({
               type="single"
               size="small"
               aria-labelledby="display-layout"
-              value={layoutOf(prefs)}
+              value={layout}
               onValueChange={(next) => {
-                if (next === 'grid') onChange({ ...prefs, layout: 'grid' })
-                else if (next === 'list') onChange({ group: prefs.group, hidden: prefs.hidden })
+                if (next === 'grid' || next === 'list') onLayout(next)
               }}
             >
               <ToggleGroup.Item value="list" aria-label="List">

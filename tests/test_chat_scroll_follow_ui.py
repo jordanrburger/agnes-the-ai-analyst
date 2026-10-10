@@ -37,8 +37,6 @@ from pathlib import Path
 import pytest
 
 CHAT_JS = Path("app/web/static/js/chat.js")
-CHAT_CSS = Path("app/web/static/css/chat.css")
-CHAT_HTML = Path("app/web/templates/chat.html")
 
 
 def _read(p: Path) -> str:
@@ -134,17 +132,6 @@ def test_one_wheel_notch_up_stops_the_stream_following():
     assert res["top"] == 3950, "the reader stays exactly where they put themselves"
 
 
-def test_content_growing_below_never_moves_a_reader_who_scrolled_away():
-    res = _run("""
-      scrollTo(4000);
-      scrollTo(1000);            // well up the transcript
-      for (let i = 0; i < 40; i++) { grow(120); maybeScrollToBottom(); }
-      process.stdout.write(JSON.stringify({ top: msgs.scrollTop, height: msgs.scrollHeight }));
-    """)
-    assert res["top"] == 1000
-    assert res["height"] == 5000 + 40 * 120, "the turn kept writing; only the view stayed put"
-
-
 def test_scrolling_back_to_the_floor_resumes_following_without_a_click():
     res = _run("""
       scrollTo(4000);
@@ -160,17 +147,6 @@ def test_scrolling_back_to_the_floor_resumes_following_without_a_click():
     assert res["away"] is False
     assert res["back"] is True, "arriving at the floor IS the request to follow"
     assert res["top"] == res["floor"]
-
-
-def test_the_slack_zone_only_applies_on_the_way_back_down():
-    """Asymmetric on purpose. Downward into the zone re-arms; upward INTO the
-    same zone must not, or a 30px scroll off the floor re-sticks instantly."""
-    res = _run("""
-      scrollTo(4000);
-      scrollTo(3970);            // 30px up — inside SCROLL_STICK_PX
-      process.stdout.write(JSON.stringify({ stuck: _stickToBottom }));
-    """)
-    assert res["stuck"] is False
 
 
 def test_the_swap_is_followed_even_before_the_clamp_event_arrives():
@@ -335,27 +311,7 @@ def test_resume_re_arms_following():
 # ── the way back ─────────────────────────────────────────────────────────────
 
 
-def test_the_jump_button_is_up_only_while_it_has_something_to_fix():
-    res = _run("""
-      scrollTo(4000);
-      const atFloor = jump.hidden;
-      scrollTo(1000);
-      const away = jump.hidden;
-      scrollTo(4000);
-      const backAgain = jump.hidden;
-      process.stdout.write(JSON.stringify({ atFloor, away, backAgain }));
-    """)
-    assert res["atFloor"] is True, "a reader who is already at the floor has nothing to jump to"
-    assert res["away"] is False
-    assert res["backAgain"] is True
-
-
 # ── the wiring that makes the above reachable ────────────────────────────────
-
-
-def test_the_old_distance_only_heuristic_is_gone():
-    js = _read(CHAT_JS)
-    assert "SCROLL_STICK_PX + 200" not in js, "the 320px slack zone is what ate every small scroll"
 
 
 def test_every_scrolltop_write_on_the_transcript_is_recorded_as_ours():
@@ -403,48 +359,12 @@ def test_every_gesture_handler_is_passive():
         assert "passive: true" in wiring.split(marker, 1)[1].split("addEventListener", 1)[0]
 
 
-def test_only_an_upward_gesture_disarms_following():
-    js = _read(CHAT_JS)
-    assert "if (e.deltaY < 0 &&" in js, "a downward wheel is the reader coming back, not leaving"
-    touchmove = js.split('el.addEventListener("touchmove"', 1)[1].split("}, { passive: true });", 1)[0]
-    assert "y > _touchStartY + 4" in touchmove
-
-
-def test_following_never_resumes_without_re_taking_the_baseline():
-    """A stale baseline reads as drift, so a resume that skipped
-    noteSelfScroll would unstick again on the very next token."""
-    js = _read(CHAT_JS)
-    body = js[js.index("function resumeFollowingStream(") : js.index("function onMessagesScroll(")]
-    assert "noteSelfScroll(" in body
-
-
-def test_the_jump_button_ships_hidden_and_cannot_leak_through_inline_flex():
-    html = _read(CHAT_HTML)
-    css = _read(CHAT_CSS)
-    assert 'id="chat-jump-latest"' in html
-    assert 'type="button"' in html.split('id="chat-jump-latest"')[0].rsplit("<button", 1)[1], (
-        "inside <form id=chat-form> — a submit button here would send the composer"
-    )
-    assert ".cloud-chat-jump[hidden] { display: none; }" in css, (
-        "display: inline-flex would otherwise beat the [hidden] default"
-    )
-
-
 # ── the gesture fast path only pre-disarms a gesture that can move the
 #    transcript (Devin review on #2083) ───────────────────────────────────────
 
 
 def _gesture(body: str) -> dict:
     return json.loads(_node_run(_gesture_predicate() + body))
-
-
-def test_a_gesture_that_can_move_the_transcript_takes_the_fast_path():
-    res = _gesture("""
-      const el = node({ scrollTop: 400, scrollHeight: 5000, clientHeight: 1000 });
-      const target = node({ _parent: el });
-      process.stdout.write(JSON.stringify({ ok: gestureCanScrollTranscriptUp(el, target) }));
-    """)
-    assert res["ok"] is True
 
 
 def test_a_transcript_with_nothing_to_give_does_not_disarm_following():

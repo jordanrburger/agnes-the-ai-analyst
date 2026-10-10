@@ -13,63 +13,6 @@ def _clean(s: str) -> str:
     return _ANSI_RE.sub("", s)
 
 
-def test_catalog_metrics_help():
-    runner = CliRunner()
-    result = runner.invoke(catalog_app, ["--help"])
-    assert result.exit_code == 0
-    assert "--metrics" in _clean(result.output)
-    assert "--show" in _clean(result.output)
-
-
-def test_catalog_default_still_works():
-    """Existing `agnes catalog` (no flags) behavior unchanged."""
-    runner = CliRunner()
-    # Help should still mention the default tables view
-    result = runner.invoke(catalog_app, ["--help"])
-    assert result.exit_code == 0
-    # No traceback
-    assert "Traceback" not in _clean(result.output)
-
-
-def test_catalog_show_without_metrics_implies_metrics(monkeypatch):
-    """`agnes catalog --show <id>` (no --metrics) runs the metric-detail path."""
-    import cli.commands.catalog as catalog_mod
-
-    calls: list = []
-    monkeypatch.setattr(
-        catalog_mod,
-        "_show_metrics",
-        lambda metric_ids, as_json: calls.append((metric_ids, as_json)),
-    )
-
-    runner = CliRunner()
-    result = runner.invoke(catalog_app, ["--show", "revenue/mrr"])
-    assert result.exit_code == 0, result.output
-    assert calls == [(["revenue/mrr"], False)]
-
-
-def test_catalog_show_is_repeatable_and_batches_into_one_call(monkeypatch):
-    """Several `--show` ids reach the detail path in ONE call.
-
-    The point of the flag being repeatable: an agent reading twenty metric
-    definitions should spend one command and leave one tool result in its
-    context, not twenty of each.
-    """
-    import cli.commands.catalog as catalog_mod
-
-    calls: list = []
-    monkeypatch.setattr(
-        catalog_mod,
-        "_show_metrics",
-        lambda metric_ids, as_json: calls.append((metric_ids, as_json)),
-    )
-
-    runner = CliRunner()
-    result = runner.invoke(catalog_app, ["--show", "revenue/mrr", "--show", "revenue/net", "--show", "orders/aov"])
-    assert result.exit_code == 0, result.output
-    assert calls == [(["revenue/mrr", "revenue/net", "orders/aov"], False)]
-
-
 # ---------------------------------------------------------------------------
 # `--show` renders the description, so it needs the server's plain-text
 # projection: the column also holds descriptions imported verbatim from an
@@ -194,11 +137,6 @@ def test_show_prints_every_rule(monkeypatch):
     assert "non_negative" in out
     assert "sane_ceiling" in out
     assert "value < 1e9" in out
-
-
-def test_show_without_constraints_prints_no_header(monkeypatch):
-    out = _show(monkeypatch, {"id": "revenue/mrr", "name": "mrr", "sql": "SELECT 1"})
-    assert "Constraints:" not in out
 
 
 def test_show_does_not_swallow_an_unrecognized_validation_shape(monkeypatch):

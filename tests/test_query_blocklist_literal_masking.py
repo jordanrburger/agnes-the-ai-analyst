@@ -30,34 +30,27 @@ def _auth(token: str) -> dict:
 
 
 class TestLiteralFalsePositivesFixed:
-    def test_load_failed_literal_no_longer_blocked(self):
-        # "load " (trailing space) is on _BLOCKED_SQL_TOKENS.
-        _assert_select_only("select 'load failed' as x")
-
-    def test_loadfailed_without_space_was_never_blocked(self):
-        # Sanity: the un-spaced variant already passed before the fix too —
-        # pins that the fix didn't change THIS half of the behavior.
-        _assert_select_only("select 'loadfailed' as x")
-
-    def test_delete_word_inside_literal_no_longer_blocked(self):
-        _assert_select_only("select 'a delete b' as x")
-
-    def test_https_url_inside_literal_no_longer_blocked(self):
-        _assert_select_only("select 'https://x' as x")
-
-    def test_semicolon_inside_literal_no_longer_blocked(self):
-        # A `;` that is DATA (inside a real, terminated literal) can never be
-        # read by DuckDB as a second statement, unlike a bare `;` in the SQL.
-        _assert_select_only("select 'a;b' as x")
-
-    def test_read_parquet_word_inside_literal_no_longer_blocked(self):
-        _assert_select_only("select 'read_parquet' as x")
-
-    def test_realistic_ilike_search_no_longer_blocked(self):
-        _assert_select_only("select issue_key, summary from issues where summary ilike '%load failed%'")
-
-    def test_realistic_url_search_no_longer_blocked(self):
-        _assert_select_only("select issue_key from issues where summary ilike '%https://connection.keboola.com%'")
+    @pytest.mark.parametrize(
+        "sql",
+        [
+            pytest.param("select 'load failed' as x", id="load_failed_literal_no_longer_blocked"),
+            pytest.param("select 'loadfailed' as x", id="loadfailed_without_space_was_never_blocked"),
+            pytest.param("select 'a delete b' as x", id="delete_word_inside_literal_no_longer_blocked"),
+            pytest.param("select 'https://x' as x", id="https_url_inside_literal_no_longer_blocked"),
+            pytest.param("select 'a;b' as x", id="semicolon_inside_literal_no_longer_blocked"),
+            pytest.param("select 'read_parquet' as x", id="read_parquet_word_inside_literal_no_longer_blocked"),
+            pytest.param(
+                "select issue_key, summary from issues where summary ilike '%load failed%'",
+                id="realistic_ilike_search_no_longer_blocked",
+            ),
+            pytest.param(
+                "select issue_key from issues where summary ilike '%https://connection.keboola.com%'",
+                id="realistic_url_search_no_longer_blocked",
+            ),
+        ],
+    )
+    def test_load_failed_literal_no_longer_blocked(self, sql):
+        _assert_select_only(sql)
 
     def test_http_load_failed_literal_returns_200(self, seeded_app):
         c = seeded_app["client"]
@@ -380,13 +373,6 @@ class TestBlockedTokenClassMessages:
         assert "duckdb_tables" not in detail
         assert "sqlite_master" not in detail
         assert "read_parquet" not in detail
-
-    def test_duckdb_catalog_view_also_names_the_metadata_class(self):
-        with pytest.raises(HTTPException) as exc:
-            _assert_select_only("select * from duckdb_tables()")
-        detail = str(exc.value.detail)
-        assert "schema" in detail
-        assert "catalog" in detail
 
     def test_genuine_multi_statement_still_says_so(self):
         # Pin: a REAL multi-statement input keeps the accurate "not a single

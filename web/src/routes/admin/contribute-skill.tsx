@@ -127,7 +127,6 @@ function ContributeSkillRoute() {
               action={{
                 label: `Open in ${brand} →`,
                 href: published.detail_url,
-                variant: 'primary',
               }}
             >
               <strong>Published.</strong> &ldquo;{published.skill_name}&rdquo; is now in your

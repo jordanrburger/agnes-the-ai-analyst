@@ -67,7 +67,7 @@ def test_ephemeral_dir_does_not_render_owner_workspace_prompt(tmp_path):
         f"Owner-scoped workspace prompt leaked into co-session CLAUDE.md. Content: {claude_md!r}"
     )
     # Fallback content used
-    assert "Co-drive session" in claude_md or claude_md.strip()
+    assert "Co-drive session" in claude_md
 
     # render_workspace_prompt should NOT have been called for the ephemeral path
     assert render_calls == [], (

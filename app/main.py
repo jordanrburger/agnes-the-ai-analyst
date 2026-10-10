@@ -654,6 +654,7 @@ from app.api.admin_doctor import router as admin_doctor_router
 from app.api.admin_keboola_test import router as admin_keboola_test_router
 from app.api.attachments import router as attachments_router
 from app.api.jira_webhooks import router as jira_webhooks_router
+from app.api.metric_approvals import router as metric_approvals_router
 from app.api.metrics import router as metrics_router
 from app.api.glossary import router as glossary_router
 from app.api.documentation import router as documentation_router
@@ -726,6 +727,7 @@ from app.api.wallet_notice_settings import router as wallet_notice_settings_rout
 from app.api.wallet_purchases import router as wallet_purchases_router
 from app.api.wallet_reports import router as wallet_reports_router
 from app.api.admin_support_secrets import router as admin_support_secrets_router
+from app.api.admin_ai_key import router as admin_ai_key_router
 from app.api.admin_voice_secrets import router as admin_voice_secrets_router
 from app.api.me_phone_numbers import router as me_phone_numbers_router
 from app.api.me_preferences import router as me_preferences_router
@@ -3122,7 +3124,9 @@ def create_app() -> FastAPI:
             raise
 
     # Load .env_overlay (persisted by /api/admin/configure)
-    from app.secrets import _state_dir
+    from app.secrets import _state_dir, remember_server_env
+
+    remember_server_env()
 
     _overlay = _state_dir() / ".env_overlay"
     if _overlay.exists():
@@ -3358,6 +3362,7 @@ def create_app() -> FastAPI:
     app.include_router(attachments_router)
     app.include_router(jira_webhooks_router)
     app.include_router(metrics_router)
+    app.include_router(metric_approvals_router)
     app.include_router(glossary_router)
     app.include_router(documentation_router)
     app.include_router(setup_advanced_router)
@@ -3411,6 +3416,7 @@ def create_app() -> FastAPI:
     app.include_router(wallet_access_router)
     app.include_router(wallet_finance_access_router)
     app.include_router(admin_support_secrets_router)
+    app.include_router(admin_ai_key_router)
     app.include_router(admin_voice_secrets_router)
     app.include_router(me_phone_numbers_router)
     app.include_router(me_preferences_router)

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import BigInteger, CheckConstraint, DateTime, ForeignKey, Index, String, text
+from sqlalchemy import BigInteger, CheckConstraint, DateTime, ForeignKey, Index, Integer, String, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from src.db_pg import Base
@@ -36,6 +36,11 @@ class ChatTurn(Base):
             "seq",
             postgresql_where=text("exec_state IN ('reserved', 'delivered', 'ambiguous')"),
         ),
+        Index(
+            "idx_chat_turns_stop_pending",
+            "stop_signalled_at",
+            postgresql_where=text("stop_requested_at IS NOT NULL AND stop_confirmed_at IS NULL"),
+        ),
     )
 
     chat_id: Mapped[str] = mapped_column(String, ForeignKey("chat_sessions.id", ondelete="CASCADE"), primary_key=True)
@@ -54,3 +59,9 @@ class ChatTurn(Base):
     evidence_source: Mapped[str | None] = mapped_column(String, nullable=True)
     evidence_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=text("now()"), nullable=False)
+    stop_requested_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    stop_requested_by: Mapped[str | None] = mapped_column(String, nullable=True)
+    stop_confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    stop_confirm_source: Mapped[str | None] = mapped_column(String, nullable=True)
+    stop_signalled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    stop_signal_attempts: Mapped[int] = mapped_column(Integer, server_default=text("0"), nullable=False)

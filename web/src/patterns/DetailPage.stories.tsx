@@ -1,10 +1,12 @@
 import { Badge, Button } from '@keboola/design'
 import type { Meta, StoryObj } from '@storybook/react-vite'
+import type { ReactNode } from 'react'
 import { fn } from 'storybook/test'
 import {
   DetailPage,
   FactList,
   IndexBody,
+  PageHeader,
   Note,
   StateView,
   type Column,
@@ -74,12 +76,6 @@ function factSections(pkg: PackageDetail): DetailSection[] {
       body: (
         <FactList
           facts={[
-            { label: 'Owner', value: pkg.owner },
-            {
-              label: 'Status',
-              value: pkg.status,
-              tone: pkg.status === 'draft' ? 'warn' : undefined,
-            },
             { label: 'Created', value: pkg.createdAt },
             { label: 'Updated', value: pkg.updatedAt },
           ]}
@@ -102,6 +98,7 @@ function factSections(pkg: PackageDetail): DetailSection[] {
 interface PackageDetailPageProps {
   query: QueryLike<PackageDetail>
   factsOnly?: boolean
+  withProse?: boolean
   onEdit: () => void
   onAddTable: () => void
 }
@@ -109,6 +106,7 @@ interface PackageDetailPageProps {
 function PackageDetailPage({
   query,
   factsOnly = false,
+  withProse = false,
   onEdit,
   onAddTable,
 }: PackageDetailPageProps) {
@@ -120,20 +118,56 @@ function PackageDetailPage({
         title: pkg.name,
         subtitle: pkg.description,
         back: { href: '#', label: 'All data packages' },
-        actions: (
+        kind: 'data',
+        status: pkg.status === 'draft' ? { label: 'Draft' } : undefined,
+        facts: [
+          { label: 'Tables', value: String(pkg.tables.length) },
+          { label: 'Owner', value: pkg.owner },
+        ],
+        secondaryAction: (
+          <Button asChild variant="outline">
+            <a href="#">Open analyst page</a>
+          </Button>
+        ),
+        primaryAction: (
           <Button type="button" onClick={onEdit}>
             Edit
           </Button>
         ),
+        menu: [
+          { label: 'Copy link', onSelect: () => {} },
+          { label: 'Delete package', onSelect: () => {}, danger: true },
+        ],
       })}
       notes={(pkg) =>
         pkg.status === 'draft' ? (
-          <Note tone="warn" action={{ label: 'Publish', href: '#', variant: 'primary' }}>
+          <Note tone="warn" action={{ label: 'Publish', href: '#' }}>
             This package is a draft. Members of granted groups do not see it until it is published.
           </Note>
         ) : null
       }
-      sections={(pkg) => (factsOnly ? [] : [tablesSection(pkg, onAddTable)])}
+      sections={(pkg) =>
+        factsOnly
+          ? []
+          : [
+              ...(withProse
+                ? [
+                    {
+                      id: 'about',
+                      title: 'About this package',
+                      frame: false,
+                      body: (
+                        <p>
+                          Orders, line items and refunds for the sales team, refreshed nightly. Use
+                          it with Finance ledger when you need recognized revenue.
+                        </p>
+                      ),
+                    },
+                  ]
+                : []),
+              tablesSection(pkg, onAddTable),
+            ]
+      }
       aside={factSections}
       loading={<StateView state="loading" message="Loading data package…" />}
       failed={
@@ -162,6 +196,148 @@ function PackageDetailPage({
   )
 }
 
+const ANATOMY = [
+  ['Back link', 'Names where it goes: the parent ("CRM") or the list ("All data packages").'],
+  [
+    'Identity',
+    'Kind tile, eyebrow naming the entity type (required), title, at most one status badge.',
+  ],
+  [
+    'Actions',
+    'secondaryAction, then primaryAction, then the ⋯ menu. Ask Agnes is always secondary.',
+  ],
+  ['Fact band', 'Three to six facts that answer "can I trust it and does it fit".'],
+  ['Notes', 'At most two: "watch out" (warn) or "do this next" (neutral).'],
+  ['Sections', 'About and fit, contents, how to use it, history, settings, admin last.'],
+  ['Context', 'Belongs to, related, owner, Manage. Side column on admin pages only.'],
+]
+
+const RULES = [
+  [
+    'Every page states its type',
+    'eyebrow is required on a DetailPage header and names the entity type, never a nav category.',
+  ],
+  [
+    'Back names the destination',
+    'The parent entity when there is one, otherwise "All <things>". No "Back to", no ‹.',
+  ],
+  [
+    'Status lives in one place',
+    'status renders one badge beside the title; facts never repeat it.',
+  ],
+  [
+    'One primary, chosen by the job and the state',
+    'If the primary cannot work right now, replace it with the fix or leave it out and say why in a note.',
+  ],
+  ['Two visible actions, then ⋯', 'secondaryAction, primaryAction, menu. Nothing else.'],
+  [
+    'Danger lives in ⋯ or on its row',
+    'Destructive menu items take danger: true and sit last. Never in the header bar, side column or a section header. Never wider than the entity, never against yourself.',
+  ],
+  [
+    'A fact appears once',
+    'Key facts in the band, reference facts in the context area, warnings in one note.',
+  ],
+  [
+    'Notes are for "watch out" and "do this next"',
+    'At most two, each with at most one text-link action.',
+  ],
+  ['Sections follow the decision', 'Titles are nouns for the content. "Actions" is not a section.'],
+  [
+    'Same concept, same word',
+    'Updated, Download locally, query mode values as-is, on analyst and admin views alike.',
+  ],
+  ['Long lists stay usable', 'Search past 10 items, "Show all" past 25, count beside the title.'],
+  [
+    'Empty and broken states are designed',
+    'Empty: what is missing, why, who can fix it. Not found and failed replace the whole page.',
+  ],
+  [
+    'Phone keeps the order',
+    'Identity, subtitle, actions, facts, notes, sections, context. Nothing clips.',
+  ],
+]
+
+const GRAMMAR = [
+  ['Grey band', 'Key facts. One per page.'],
+  ['Amber note', 'Caution. Keeps its border.'],
+  ['Bordered card', 'Data: a table or list of child records. Nothing else.'],
+  ['Grey block', 'Code, SQL, commands.'],
+  ['Open', 'Prose, lists, settings, timelines, related links, empty states.'],
+]
+
+const TYPE = [
+  ['Title', '28/36 semibold, −0.01em; 22/28 on phones.'],
+  ['Eyebrow', '12/16 medium, muted, sentence case.'],
+  ['Subtitle', '15/22, secondary ink, at most 68 characters wide.'],
+  ['Section heading', '18/26 semibold, no icon, no uppercase group label above it.'],
+  ['Table header row', 'White, 12/16 medium, muted, sentence case, hairline below.'],
+  ['Header frame', 'No border, card or hairline; 32px to the first block below.'],
+]
+
+function Block({ id, title, children }: { id: string; title: string; children: ReactNode }) {
+  return (
+    <section className="detail-page__open" aria-labelledby={`${id}-title`}>
+      <div className="detail-page__open-head">
+        <h3 id={`${id}-title`} className="detail-page__open-title">
+          {title}
+        </h3>
+      </div>
+      <div className="detail-page__open-body">{children}</div>
+    </section>
+  )
+}
+
+function List({ items, ordered }: { items: string[][]; ordered?: boolean }) {
+  const rows = items.map(([name, text]) => (
+    <li key={name}>
+      <b>{name}.</b> {text}
+    </li>
+  ))
+  return ordered ? <ol>{rows}</ol> : <ul>{rows}</ul>
+}
+
+function DetailPageRules() {
+  return (
+    <div className="detail-page" data-variant="showcase" style={{ maxWidth: 960 }}>
+      <PageHeader
+        back={{ href: '#', label: 'All data packages' }}
+        eyebrow="Data package"
+        title="CRM"
+        kind="data"
+        status={{ label: 'Not downloaded', hint: 'Download it to query it on your laptop.' }}
+        subtitle="Accounts, contacts, pipeline and signed orders from the company CRM, refreshed nightly."
+        secondaryAction={<Button variant="outline">Ask Agnes</Button>}
+        primaryAction={<Button>Download locally</Button>}
+        menu={[
+          { label: 'Manage in Admin', href: '#manage' },
+          { label: 'Delete package', onSelect: () => {}, danger: true },
+        ]}
+        facts={[
+          { label: 'Tables', value: '6' },
+          { label: 'Size', value: '167.8 MB' },
+          { label: 'Updated', value: 'Today', hint: 'Oct 9, 2026' },
+          { label: 'Owner', value: 'Jane Doe' },
+        ]}
+      />
+      <div className="detail-page__main">
+        <Block id="anatomy" title="Anatomy, in order">
+          <List items={ANATOMY} ordered />
+        </Block>
+        <Block id="rules" title="Rules">
+          <List items={RULES} ordered />
+        </Block>
+        <Block id="grammar" title="Visual grammar">
+          <List items={GRAMMAR} />
+        </Block>
+        <Block id="type" title="Type and frame">
+          <List items={TYPE} />
+        </Block>
+      </div>
+    </div>
+  )
+}
+
 const meta = {
   title: 'Archetypes/DetailPage',
   component: PackageDetailPage,
@@ -182,6 +358,10 @@ export const DraftWithNoteAndEmptySections: Story = {
   args: { query: loaded(PACKAGE_DETAIL_EMPTY) },
 }
 
+export const OpenProseSection: Story = {
+  args: { withProse: true },
+}
+
 export const SingleColumn: Story = {
   args: { factsOnly: true },
 }
@@ -196,4 +376,9 @@ export const NotFound: Story = {
 
 export const Failed: Story = {
   args: { query: failed(SERVER_ERROR) },
+}
+
+export const Rules: Story = {
+  render: () => <DetailPageRules />,
+  parameters: { sheet: true, chrome: undefined },
 }

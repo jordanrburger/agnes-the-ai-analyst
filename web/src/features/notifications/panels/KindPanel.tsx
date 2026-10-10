@@ -1,5 +1,6 @@
 import type { ApiClient } from '../../../api/client'
 import type { NotificationItem } from '../api'
+import { DeclinesPanel } from './DeclinesPanel'
 import { MentionPanel } from './MentionPanel'
 import type { PanelSpec } from './panelFor'
 import { ScheduleAttentionPanel } from './ScheduleAttentionPanel'
@@ -61,6 +62,19 @@ export function KindPanel({
         api={api}
         item={item}
         scheduleId={panel.scheduleId}
+        onOpenPage={onOpenPage}
+        onMarkRead={onMarkRead}
+      />
+    )
+  }
+  if (panel.name === 'declines') {
+    return (
+      <DeclinesPanel
+        key={item.id}
+        api={api}
+        item={item}
+        agentId={panel.agentId}
+        now={now}
         onOpenPage={onOpenPage}
         onMarkRead={onMarkRead}
       />

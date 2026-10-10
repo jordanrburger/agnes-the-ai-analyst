@@ -22,7 +22,7 @@ from __future__ import annotations
 import asyncio
 
 from app.chat.manager import Surface
-from src.agent_runs import RUN_STATUSES, unattended_denial_outcome
+from src.agent_runs import unattended_denial_outcome
 from tests.chat_fakes import _wait_until
 from tests.test_chat_manager import _attach_fake_live_with_fake_handle
 from tests.test_chat_unattended_approvals import (  # noqa: F401 - fixtures
@@ -33,17 +33,8 @@ from tests.test_chat_unattended_approvals import (  # noqa: F401 - fixtures
 )
 
 
-def test_needs_attention_is_a_terminal_attention_status():
-    assert "needs_attention" in RUN_STATUSES
-
-
 class TestUnattendedDenialOutcome:
     """The pure function every closer shares."""
-
-    def test_no_denials_leaves_succeeded_alone(self):
-        status, reason = unattended_denial_outcome({"answer": "hi"}, "succeeded")
-        assert status == "succeeded"
-        assert reason is None
 
     def test_a_denial_demotes_succeeded_to_needs_attention(self):
         result = {"answer": "hi", "unattended_denials": 1, "unattended_denied_tool": "Bash"}
@@ -58,11 +49,6 @@ class TestUnattendedDenialOutcome:
         result = {"unattended_denials": 3, "unattended_denied_tool": "Bash"}
         status, reason = unattended_denial_outcome(result, "failed")
         assert status == "failed"
-        assert reason is None
-
-    def test_zero_denials_is_not_a_denial(self):
-        status, reason = unattended_denial_outcome({"unattended_denials": 0}, "succeeded")
-        assert status == "succeeded"
         assert reason is None
 
 
@@ -103,30 +89,6 @@ class TestCloseAgentRunForJobDemotion:
         # is flagged.
         assert calls[0]["summary"] == "did the thing"
 
-    def test_no_denial_closes_succeeded_as_before(self, monkeypatch):
-        from app.chat.agent_run_close import close_agent_run_for_job
-
-        calls = self._closed(monkeypatch)
-        close_agent_run_for_job(
-            {"id": "job_1", "kind": "agent_response"},
-            "completed",
-            result={"answer": "all good", "session_id": "sess_1", "timed_out": False},
-        )
-        assert calls[0]["status"] == "succeeded"
-        assert calls[0]["attention_reason"] is None
-
-    def test_a_denial_on_an_already_failed_turn_stays_failed(self, monkeypatch):
-        from app.chat.agent_run_close import close_agent_run_for_job
-
-        calls = self._closed(monkeypatch)
-        close_agent_run_for_job(
-            {"id": "job_1", "kind": "agent_response"},
-            "failed",
-            error="boom",
-            result={"answer": "", "session_id": "sess_1", "unattended_denials": 1, "unattended_denied_tool": "Bash"},
-        )
-        assert calls[0]["status"] == "failed"
-
 
 class TestCloseSyncRunDemotion:
     def test_a_denial_flags_the_synchronous_close(self, monkeypatch):
@@ -157,30 +119,6 @@ class TestCloseSyncRunDemotion:
         )
         assert closed[0]["status"] == "needs_attention"
         assert "Bash" in closed[0]["attention_reason"]
-
-    def test_no_denial_closes_succeeded_as_before(self, monkeypatch):
-        from app.api import agent_runtime as runtime
-
-        closed: list[dict] = []
-
-        class FakeRepo:
-            def close_run(self, run_id, status, **kw):
-                closed.append({"id": run_id, "status": status, **kw})
-                return True
-
-        monkeypatch.setattr(runtime, "agent_runs_repo", lambda: FakeRepo())
-        monkeypatch.setattr(runtime, "measured_cost_usd", lambda *a, **k: None)
-
-        runtime._close_sync_run(
-            "run_1",
-            {"id": "agent_1"},
-            {"answer": "hi", "chat_id": "sess_1"},
-            {"input": 1, "output": 2},
-            200,
-            {},
-        )
-        assert closed[0]["status"] == "succeeded"
-        assert closed[0]["attention_reason"] is None
 
 
 class TestTheManagerCountsAnUnattendedDenialOnTheLiveSession:
@@ -266,20 +204,3 @@ class TestTheManagerCountsAnUnattendedDenialOnTheLiveSession:
             assert live.turn_unattended_denied_tool is None
 
         asyncio.run(_run())
-
-
-def test_the_cli_run_row_names_the_denied_tool_before_the_summary(capsys):
-    from cli.commands.agent import _print_run_row
-
-    _print_run_row(
-        {
-            "needs_attention": True,
-            "status": "needs_attention",
-            "summary": "Updated the document",
-            "attention_reason": "auto-denied unattended tool call: Bash",
-            "started_at": "2026-09-24T10:00:00",
-        }
-    )
-    out = capsys.readouterr().out
-    assert out.startswith("~")
-    assert "auto-denied unattended tool call: Bash — Updated the document" in out

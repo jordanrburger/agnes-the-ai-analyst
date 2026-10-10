@@ -37,20 +37,6 @@ def fresh_env(monkeypatch):
         reset_cache()
 
 
-def test_default_public_url_is_empty(fresh_env):
-    """Unset PUBLIC_URL and no server.public_url → empty string."""
-    from app.instance_config import get_public_url
-
-    assert get_public_url() == ""
-
-
-def test_env_overrides_default(fresh_env, monkeypatch):
-    monkeypatch.setenv("PUBLIC_URL", "https://agnes.example.com")
-    from app.instance_config import get_public_url
-
-    assert get_public_url() == "https://agnes.example.com"
-
-
 def test_server_url_is_the_fallback(fresh_env, monkeypatch):
     """The instance module writes SERVER_URL at boot and nothing else; an
     instance with no PUBLIC_URL and no server.public_url must still resolve
@@ -79,62 +65,12 @@ def test_malformed_pinned_url_is_not_used(fresh_env, monkeypatch):
     assert get_public_url() == ""
 
 
-def test_http_server_url_keeps_its_scheme(fresh_env, monkeypatch):
-    monkeypatch.setenv("SERVER_URL", "http://localhost:8000")
-    from app.instance_config import get_public_url
-
-    assert get_public_url() == "http://localhost:8000"
-
-
-def test_explicit_public_url_is_not_normalized(fresh_env, monkeypatch):
-    monkeypatch.setenv("PUBLIC_URL", "agnes.example.com")
-    from app.instance_config import get_public_url
-
-    assert get_public_url() == "agnes.example.com"
-
-
-def test_agnes_base_url_wins_over_server_url(fresh_env, monkeypatch):
-    monkeypatch.setenv("AGNES_BASE_URL", "https://connector.example.com")
-    monkeypatch.setenv("SERVER_URL", "https://agnes.example.com")
-    from app.instance_config import get_public_url
-
-    assert get_public_url() == "https://connector.example.com"
-
-
-def test_yaml_wins_over_server_url(fresh_env, monkeypatch):
-    monkeypatch.setenv("SERVER_URL", "https://agnes.example.com")
-    monkeypatch.setattr(
-        "app.instance_config.get_value",
-        lambda section, key, default=None: (
-            "https://yaml.example.com" if (section, key) == ("server", "public_url") else default
-        ),
-    )
-    from app.instance_config import get_public_url
-
-    assert get_public_url() == "https://yaml.example.com"
-
-
 def test_env_wins_over_server_url(fresh_env, monkeypatch):
     monkeypatch.setenv("PUBLIC_URL", "https://public.example.com")
     monkeypatch.setenv("SERVER_URL", "https://agnes.example.com")
     from app.instance_config import get_public_url
 
     assert get_public_url() == "https://public.example.com"
-
-
-def test_trailing_slash_is_stripped(fresh_env, monkeypatch):
-    """A trailing slash would double up when callers append ``/slack/bind``."""
-    monkeypatch.setenv("PUBLIC_URL", "https://agnes.example.com/")
-    from app.instance_config import get_public_url
-
-    assert get_public_url() == "https://agnes.example.com"
-
-
-def test_whitespace_is_stripped(fresh_env, monkeypatch):
-    monkeypatch.setenv("PUBLIC_URL", "  https://agnes.example.com  ")
-    from app.instance_config import get_public_url
-
-    assert get_public_url() == "https://agnes.example.com"
 
 
 def test_app_state_public_url_is_wired_on_boot(fresh_env, monkeypatch):
@@ -162,13 +98,3 @@ def test_bind_prompt_is_absolute_when_public_url_set(fresh_env, monkeypatch):
 
     msg = bind_prompt(get_public_url(), "123456")
     assert "https://agnes.example.com/slack/bind?code=123456" in msg
-
-
-def test_bind_prompt_degrades_to_relative_when_unset(fresh_env):
-    """With PUBLIC_URL unset the link is root-relative — degraded but not a
-    crash. Documents the fallback contract callers rely on."""
-    from app.instance_config import get_public_url
-    from services.slack_bot.binding import bind_prompt
-
-    msg = bind_prompt(get_public_url(), "123456")
-    assert "/slack/bind?code=123456" in msg

@@ -286,6 +286,7 @@ class ShareUserOut(BaseModel):
 
 class DeclinedShareOut(BaseModel):
     group_id: str
+    group_name: str | None = Field(default=None, description="Display name; `Everyone` for the workspace.")
     decided_by_name: str | None = None
     decided_at: str | None = None
     note: str | None = None
@@ -423,9 +424,6 @@ async def list_share_targets(user: dict = Depends(get_current_user)):
 
 
 def _locked_groups(resource_type: str, group_ids: set[str], user: dict) -> list[dict[str, str]] | None:
-    """Granted groups the caller cannot share into, with their names (agents)."""
-    if resource_type != "agent":
-        return None
     from src.repositories import user_groups_repo
 
     outside = group_ids - shareable_group_ids(user["id"], is_admin=is_user_admin(user["id"]))
@@ -482,6 +480,10 @@ async def mark_share_declines_seen(
         until=payload.until if payload else None,
         group_id=payload.group_id if payload else None,
     )
+    if count and resource_type == "agent":
+        from app.services.agent_share_notify import sync_owner_declines
+
+        sync_owner_declines(resource_id)
     if count:
         log_safe(
             user_id=user["id"],
@@ -1214,6 +1216,10 @@ async def put_share_state(
                 logger.exception("sharing: could not release deferred review for %s", resource_id)
     if result["queued_group_ids"]:
         response.status_code = 202
+    if resource_type == "agent":
+        from app.services.agent_share_notify import sync_owner_declines
+
+        sync_owner_declines(resource_id)
     levels = _artifact_levels(resource_id) if resource_type == "artifact" else None
     users = _share_users(resource_id) if resource_type == "artifact" else None
     if resource_type == "artifact":

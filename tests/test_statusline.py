@@ -38,30 +38,18 @@ def test_statusline_silent_for_non_private(tmp_path, monkeypatch):
     assert "agnes-private" not in result.output
 
 
-def test_statusline_silent_on_malformed_stdin(tmp_path, monkeypatch):
+@pytest.mark.parametrize(
+    "stdin",
+    [
+        pytest.param("not json {", id="malformed"),
+        pytest.param('{"foo": "bar"}', id="missing_session_id"),
+        pytest.param("", id="empty"),
+        pytest.param('["array"]', id="not_object"),
+    ],
+)
+def test_statusline_silent_on_bad_input(tmp_path, monkeypatch, stdin):
     monkeypatch.setenv("AGNES_LOCAL_DIR", str(tmp_path))
-    result = runner.invoke(statusline_app, [], input="not json {")
-    assert result.exit_code == 0
-    assert result.output.strip() == ""
-
-
-def test_statusline_silent_on_missing_session_id(tmp_path, monkeypatch):
-    monkeypatch.setenv("AGNES_LOCAL_DIR", str(tmp_path))
-    result = runner.invoke(statusline_app, [], input='{"foo": "bar"}')
-    assert result.exit_code == 0
-    assert result.output.strip() == ""
-
-
-def test_statusline_silent_on_empty_stdin(tmp_path, monkeypatch):
-    monkeypatch.setenv("AGNES_LOCAL_DIR", str(tmp_path))
-    result = runner.invoke(statusline_app, [], input="")
-    assert result.exit_code == 0
-    assert result.output.strip() == ""
-
-
-def test_statusline_silent_when_payload_not_object(tmp_path, monkeypatch):
-    monkeypatch.setenv("AGNES_LOCAL_DIR", str(tmp_path))
-    result = runner.invoke(statusline_app, [], input='["array"]')
+    result = runner.invoke(statusline_app, [], input=stdin)
     assert result.exit_code == 0
     assert result.output.strip() == ""
 
