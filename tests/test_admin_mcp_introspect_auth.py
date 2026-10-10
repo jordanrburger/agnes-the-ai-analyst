@@ -33,14 +33,14 @@ def _stable_vault_key(monkeypatch):
     _reset_ephemeral_key_for_tests()
 
 
-def _seed_source(source_id: str = "src_probe", *, scope: str = "shared") -> None:
+def _seed_source(source_id: str = "src_probe", *, scope: str = "shared", auth_method: str = "bearer") -> None:
     conn = get_system_db()
     MCPSourceRepository(conn).upsert(
         id=source_id,
         name=f"probe-{source_id}",
         transport="http",
         url="https://upstream.example.com/mcp",
-        auth_method="bearer",
+        auth_method=auth_method,
         scope=scope,
     )
     conn.close()
@@ -182,3 +182,47 @@ def test_classify_proposals_carry_the_upstream_read_only_hint(seeded_app, monkey
     assert r.status_code == 200, r.text
     by_name = {p["name"]: p["read_only"] for p in r.json()["proposals"]}
     assert by_name == {"get_issue": True, "save_comment": False, "search": None}
+
+
+def test_oauth_source_never_proposes_or_accepts_materialize(seeded_app, monkeypatch):
+    from connectors.mcp.client import ToolInfo
+
+    _seed_source("src_oauth", scope="per_user", auth_method="oauth")
+
+    async def fake_list_tools(source, *, caller_user_id=None):
+        return [ToolInfo(name="list_recent_pages", description="Read", input_schema={"type": "object"})]
+
+    monkeypatch.setattr("connectors.mcp.client.list_tools_async", fake_list_tools)
+    headers = {"Authorization": f"Bearer {seeded_app['admin_token']}"}
+    r = seeded_app["client"].post("/api/admin/mcp-sources/src_oauth/classify", headers=headers)
+    assert r.status_code == 200, r.text
+    assert [p["suggested_mode"] for p in r.json()["proposals"]] == ["passthrough"]
+
+    r = seeded_app["client"].post(
+        "/api/admin/mcp-tools",
+        headers=headers,
+        json={
+            "source_id": "src_oauth",
+            "original_name": "list_recent_pages",
+            "exposed_name": "notion_list_recent_pages",
+            "mode": "materialize",
+            "schedule": "0 */6 * * *",
+        },
+    )
+    assert r.status_code == 400
+
+    _seed_source("src_flip", scope="per_user")
+    r = seeded_app["client"].post(
+        "/api/admin/mcp-tools",
+        headers=headers,
+        json={
+            "source_id": "src_flip",
+            "original_name": "list_pages",
+            "exposed_name": "flip_list_pages",
+            "mode": "materialize",
+            "schedule": "0 */6 * * *",
+        },
+    )
+    assert r.status_code == 201, r.text
+    r = seeded_app["client"].put("/api/admin/mcp-sources/src_flip", headers=headers, json={"auth_method": "oauth"})
+    assert r.status_code == 409, r.text

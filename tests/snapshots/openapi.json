@@ -17131,6 +17131,22 @@
             ],
             "title": "Env"
           },
+          "member_access_group_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "minItems": 1,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Give these groups Member Access from the moment the source exists, with write tools off. Omitted on an OAuth source, Everyone gets it.",
+            "title": "Member Access Group Ids"
+          },
           "name": {
             "title": "Name",
             "type": "string"
@@ -71102,7 +71118,7 @@
     },
     "/api/admin/mcp-sources/{source_id}/test": {
       "post": {
-        "description": "Connectivity probe. Returns ``{ok, tool_count, error, checked,\nblocked_reason, last_check}``; HTTP 200 even on connect failure so the UI\ncan render the diagnostic. A test blocked before dialing (``url_policy``,\n``disabled``, ``missing_credential``) records no observation.",
+        "description": "Connectivity probe. Returns ``{ok, tool_count, error, checked,\nblocked_reason, last_check}``; HTTP 200 even on connect failure so the UI\ncan render the diagnostic. A test blocked before dialing (``url_policy``,\n``disabled``, ``missing_credential``, ``credential_unreadable``) records no\nobservation.",
         "operationId": "test_mcp_source_api_admin_mcp_sources__source_id__test_post",
         "parameters": [
           {
@@ -142391,7 +142407,7 @@
     },
     "/profile/sessions/{filename}": {
       "get": {
-        "description": "Download a single jsonl session file owned by the caller.\n\nPath safety: filename is single-component (no separators, no `..`,\nmust end in `.jsonl`); the served path is built under\n`${DATA_DIR}/user_sessions/<current_user.id>/` and must resolve into\nthat directory. Any deviation yields 404 \u2014 never 403, so we don't\nleak the existence of files belonging to other users.",
+        "description": "Download one of the caller's own sessions as JSONL.\n\nAn uploaded session is served from `${DATA_DIR}/user_sessions/<current_user.id>/`.\nA session received over telemetry has no file; with the\n`telemetry_session_download` switch on it is rebuilt from its stored events,\nbut only when the caller owns it. The filename is a single path\ncomponent ending in `.jsonl`; only a name without a leading `.` or a `..`\nis looked up on disk. Anything else, including another person's\nsession, answers 404, never 403, so the existence of other people's\nsessions does not leak.",
         "operationId": "profile_session_download_profile_sessions__filename__get",
         "parameters": [
           {

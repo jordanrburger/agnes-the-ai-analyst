@@ -52,11 +52,15 @@ be, a checklist), a **writing style** says how its sentences are written
 (length limits, rules, words to avoid), and a **design system** says how it
 looks. Document types and writing styles are the two kinds of **content
 system**. Several document types come with {{ brand }} (a design proposal, a
-data report, a findings report, a strategy brief, a living register, a
+data report, a decision report, a findings report, a strategy brief, a living register, a
 runbook, a company strategy, a product feature, an end-to-end test plan and
 more), and so do several writing styles (plain language, simple technical
 English, concise executive and others). Colleagues can publish their own to
 the [Library](/library).
+
+A decision report ends in a recommendation: it states each KPI's status against
+its target, the likely cause of each problem, and one action per problem chosen
+only from a closed list of actions that the author or the company declares.
 
 Ask for one by name in a chat ("write this as a findings report, in plain
 language") or pick it under **Document type** and **Writing style** when you

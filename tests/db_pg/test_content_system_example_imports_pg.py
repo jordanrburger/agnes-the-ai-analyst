@@ -53,7 +53,7 @@ def _row(slug: str) -> dict:
     return content_system_example_imports_repo().get(slug)
 
 
-def test_first_import_publishes_nine_type_examples_and_the_showcase(state_backend, seeded_app_both):
+def test_first_import_publishes_every_type_example_and_the_showcase(state_backend, seeded_app_both):
     _skip_unless_pg(state_backend)
     c, admin = seeded_app_both["client"], _auth(seeded_app_both["admin_token"])
 
@@ -61,7 +61,7 @@ def test_first_import_publishes_nine_type_examples_and_the_showcase(state_backen
     assert r.status_code == 200, r.text
     body = r.json()
     assert sorted(body["imported"]) == _expected_slugs()
-    assert len(body["imported"]) == 10
+    assert len(body["imported"]) == len(_expected_slugs())
     assert body["updated"] == [] and body["skipped"] == [] and body["conflicts"] == []
 
     runbook = c.get(f"/api/artifacts/{_row('runbook')['artifact_id']}", headers=admin).json()
@@ -84,7 +84,7 @@ def test_second_import_skips_everything(state_backend, seeded_app_both):
     assert body["imported"] == [] and body["updated"] == [] and body["conflicts"] == []
     assert sorted(body["skipped"]) == _expected_slugs()
     listed = c.get("/api/artifacts", headers=admin).json()
-    assert len(listed["data"]) == 10
+    assert len(listed["data"]) == len(_expected_slugs())
 
 
 def test_changed_shipped_content_adds_a_version_while_head_is_the_imported_one(
@@ -160,7 +160,7 @@ def test_concurrent_imports_do_not_duplicate(state_backend, seeded_app_both):
     assert not errors, errors
     imported = sorted(slug for body in results for slug in body["imported"])
     assert imported == _expected_slugs()
-    assert len(c.get("/api/artifacts", headers=admin).json()["data"]) == 10
+    assert len(c.get("/api/artifacts", headers=admin).json()["data"]) == len(_expected_slugs())
 
 
 def test_import_writes_audit_rows(state_backend, seeded_app_both):
@@ -171,7 +171,7 @@ def test_import_writes_audit_rows(state_backend, seeded_app_both):
     c.post(ENDPOINT, headers=admin)
 
     created, _ = audit_repo().query(action="artifact.create", limit=500)
-    assert len(created) == 10
+    assert len(created) == len(_expected_slugs())
     summary, _ = audit_repo().query(action="content_system.import_examples", limit=10)
     assert len(summary) == 1
 
@@ -267,8 +267,8 @@ def test_a_crash_after_publishing_is_adopted_on_retry(state_backend, seeded_app_
     body = c.post(ENDPOINT, headers=admin).json()
     assert sorted(body["imported"] + body["skipped"]) == _expected_slugs()
     assert body["conflicts"] == []
-    assert len(c.get("/api/artifacts", headers=admin).json()["data"]) == 10
-    assert len(repo.list()) == 10
+    assert len(c.get("/api/artifacts", headers=admin).json()["data"]) == len(_expected_slugs())
+    assert len(repo.list()) == len(_expected_slugs())
 
 
 def test_a_crash_after_a_new_version_is_healed_on_retry(state_backend, seeded_app_both, monkeypatch):

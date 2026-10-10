@@ -39,6 +39,17 @@
       ]
     },
     {
+      "slug": "decision-report",
+      "title": "Decision report",
+      "latest": 1,
+      "versions": [
+        {
+          "version": 1,
+          "digest": "f6c67c2e45a550d266c3acc785730e1d871a3941f283a74fb0308f4a3f9cfb50"
+        }
+      ]
+    },
+    {
       "slug": "design-proposal",
       "title": "Design proposal",
       "latest": 2,
