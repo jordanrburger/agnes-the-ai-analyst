@@ -329,7 +329,7 @@
     .plugin-detail .use-cases-grid { grid-template-columns: 1fr; }
   }
   .plugin-detail .use-case-card {
-    border: 1px solid var(--border); border-radius: 10px;
+    border: 1px solid var(--border); border-radius: var(--ds-radius-card);
     padding: 14px 16px;
     background: var(--surface-alt);
     display: flex; flex-direction: column; gap: 8px;
@@ -533,7 +533,7 @@
   .plugin-detail .inner-card {
     display: flex; flex-direction: column;
     background: var(--card-bg); border: 1px solid var(--border);
-    border-radius: 10px; overflow: hidden; cursor: pointer;
+    border-radius: var(--ds-radius-card); overflow: hidden; cursor: pointer;
     transition: all 0.15s ease; text-decoration: none; color: inherit;
   }
   .plugin-detail .inner-card:hover {

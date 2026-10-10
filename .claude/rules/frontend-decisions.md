@@ -190,3 +190,30 @@ part of a page, and a page only passes the text screen readers announce.
 **Why:** The shell, the router and every archetype then draw the same frame,
 so the page fills in where it stands instead of the footer showing first.
 **Source:** `web/src/patterns/PageSkeleton.tsx`
+
+### D21: How does a component show hover, selected, focus, disabled, and its corner?
+
+**Answer:** Through the foundation tokens in
+`app/web/static/css/design-tokens.css`, never a literal. Hover is
+`--ds-state-hover` (an ink wash, so it reads on white, canvas or sunken alike;
+`--ds-state-hover-solid` where the cell must be opaque) and pressed is
+`--ds-state-pressed`. Hover is never the blue: a neutral control, row or menu
+item that turns blue on hover reads as selected. Only an element that is
+already blue at rest (an applied filter chip, an accent "add" link) deepens
+its own blue. Selected is the sky accent: `--ds-state-selected-bg`
+with `--ds-state-selected-ink` on nav items and rows, an underline in
+`--ds-state-selected-line` on tabs, and a white chip on a `--ds-surface-sunken`
+track on segmented controls. Focus is `--ds-focus-outline` (inputs may add
+`--ds-focus-halo`), disabled is `--ds-disabled-opacity`, a modal backdrop is
+`--ds-scrim`. Corners come from `--ds-radius-sm` (6), `-md` (8), `-lg` (10:
+buttons, inputs, select lists), `-xl` (16: menus, popovers) and `-2xl` (24:
+modals), plus `--ds-radius-pill` for badges and avatars. **Every card**, on a
+classic page or in React, uses `--ds-radius-card`, which equals the corner the
+`@keboola/design` `Card` renders; never round a card with a literal or another
+step. A card's corner changes for all cards at once, in that one token, and only
+together with the design-system Card. React components get the same values
+from `@keboola/design` through the brand file.
+**Why:** The UI had 23 hand-written radii, cards in ten different corners, ~99
+hover colours and ~32 "selected" treatments; a state written once is a state
+that matches.
+**Source:** `app/web/static/css/design-tokens.css`; reviewed against `REVIEW.md` § 4 (paved paths)

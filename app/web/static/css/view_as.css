@@ -85,7 +85,7 @@
 .view-as-banner__button:focus-visible,
 .identity-watch__button:hover,
 .identity-watch__button:focus-visible {
-  background: var(--ds-surface-dim);
+  background: linear-gradient(var(--ds-state-hover), var(--ds-state-hover)), var(--ds-surface);
 }
 
 /* Give the page back the strip the fixed banner covers. Scoped to the

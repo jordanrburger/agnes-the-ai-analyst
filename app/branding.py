@@ -351,10 +351,6 @@ BRAND_TYPOGRAPHY_TO_CHROME: Final[dict[str, tuple[str, ...]]] = {
     "fontFamily": ("--ds-font", "--font-primary"),
     "fontMono": ("--ds-font-mono", "--font-mono"),
 }
-# Registry radii → style-custom.css's radius scale, one step each; `lg` also
-# sets the legacy `--radius` (what `theme.radius` sets), which most chrome rules
-# read. `--ds-radius-btn` (paper: 9px) is deliberately off-scale and stays out:
-# a brand that wants its buttons rounder says so in `extensions.agnes.tokens`.
 BRAND_RADII_TO_CHROME: Final[dict[str, tuple[str, ...]]] = {
     "sm": ("--radius-sm",),
     "md": ("--radius-md",),
