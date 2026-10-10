@@ -3,8 +3,10 @@ from __future__ import annotations
 import dataclasses
 import hashlib
 import json
+import os
 import random
 import shutil
+import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -13,11 +15,12 @@ import yaml
 
 from scripts.bench_memory import locomo, longmemeval
 from scripts.bench_memory.items import Item
+from scripts.bench_memory.run import latest, read_jsonl
 
 PACKAGE = Path(__file__).parent
 MANIFEST = PACKAGE / "dev_manifest.yaml"
 BASELINE_ARMS = ("a0", "a1", "a2")
-BASELINE_SOURCES = ("answer.py", "scoring.py", "retrieval.py", "items.py", "locomo.py", "longmemeval.py")
+BASELINE_SOURCES = ("answer.py", "scoring.py", "retrieval.py", "items.py", "locomo.py", "longmemeval.py", "dev.py")
 DEV_ROOT = Path(".bench-runs/dev")
 CACHE_ROOT = Path(".bench-runs/baseline-cache")
 
@@ -27,10 +30,12 @@ def load_items(data_dir: Path, manifest_path: Path = MANIFEST) -> list[Item]:
     spec = manifest["locomo"]
     conversation = next(item for item in locomo.load(locomo.download(data_dir)) if item.item_id == spec["conversation"])
     wanted = set(spec["questions"])
+    sessions = conversation.sessions[: int(spec["sessions"])]
+    today = sessions[-1].date.strftime("%d %B %Y")
     trimmed = dataclasses.replace(
         conversation,
-        sessions=conversation.sessions[: int(spec["sessions"])],
-        questions=tuple(q for q in conversation.questions if q.question_id in wanted),
+        sessions=sessions,
+        questions=tuple(dataclasses.replace(q, today=today) for q in conversation.questions if q.question_id in wanted),
     )
     lme_spec = manifest["longmemeval"]
     lme_wanted = set(lme_spec["questions"])
@@ -55,37 +60,59 @@ def baseline_key(manifest_path: Path, answerer_model: str, judge_model: str) -> 
     return hashlib.sha256(json.dumps(material, sort_keys=True).encode()).hexdigest()[:16]
 
 
-def restore_baselines(run_dir: Path, key: str, arms: tuple[str, ...]) -> list[str]:
+def _complete(arm_dir: Path, question_ids: set[str]) -> bool:
+    answered = {r["question_id"] for r in read_jsonl(arm_dir / "answers.jsonl") if not r.get("error")}
+    judged = {
+        r["question_id"]
+        for r in latest(read_jsonl(arm_dir / "judged.jsonl"))
+        if not r.get("error") and r["j"]["label"] != "ERROR"
+    }
+    return question_ids <= answered and question_ids <= judged
+
+
+def restore_baselines(run_dir: Path, key: str, arms: tuple[str, ...], question_ids: set[str]) -> list[str]:
     restored = []
     for arm in arms:
         if arm not in BASELINE_ARMS:
             continue
         cached = CACHE_ROOT / key / arm
-        if not (cached / "judged.jsonl").exists() or (run_dir / arm / "judged.jsonl").exists():
+        if not _complete(cached, question_ids) or (run_dir / arm / "judged.jsonl").exists():
             continue
         shutil.copytree(cached, run_dir / arm, dirs_exist_ok=True)
         restored.append(arm)
     return restored
 
 
-def store_baselines(run_dir: Path, key: str, arms: tuple[str, ...]) -> list[str]:
+def store_baselines(run_dir: Path, key: str, arms: tuple[str, ...], question_ids: set[str]) -> list[str]:
     stored = []
     for arm in arms:
-        if arm not in BASELINE_ARMS or not (run_dir / arm / "judged.jsonl").exists():
+        if arm not in BASELINE_ARMS or not _complete(run_dir / arm, question_ids):
             continue
         target = CACHE_ROOT / key / arm
-        if (target / "judged.jsonl").exists():
+        if _complete(target, question_ids):
             continue
-        target.mkdir(parents=True, exist_ok=True)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        staging = Path(tempfile.mkdtemp(prefix=f".{arm}-", dir=target.parent))
         for name in ("answers.jsonl", "judged.jsonl"):
-            if (run_dir / arm / name).exists():
-                shutil.copy2(run_dir / arm / name, target / name)
+            shutil.copy2(run_dir / arm / name, staging / name)
+        if target.exists():
+            shutil.rmtree(target)
+        os.replace(staging, target)
         stored.append(arm)
     return stored
 
 
 def new_run_dir() -> Path:
-    return DEV_ROOT / datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
+    DEV_ROOT.mkdir(parents=True, exist_ok=True)
+    stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
+    for attempt in range(1, 100):
+        candidate = DEV_ROOT / (stamp if attempt == 1 else f"{stamp}-{attempt}")
+        try:
+            candidate.mkdir()
+        except FileExistsError:
+            continue
+        return candidate
+    raise RuntimeError(f"no free dev run directory for {stamp}")
 
 
 def previous_run(run_dir: Path) -> Path | None:

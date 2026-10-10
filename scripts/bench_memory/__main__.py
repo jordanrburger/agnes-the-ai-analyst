@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import argparse
+import shlex
+import sys
 from pathlib import Path
 
 PHASES = ("download", "ingest", "answer", "judge", "diagnose", "report", "all")
@@ -20,7 +22,13 @@ def _parser() -> argparse.ArgumentParser:
         "--run-dir", type=Path, default=None, help="default: .bench-runs/<tier>; dev: a new .bench-runs/dev/<UTC time>"
     )
     parser.add_argument(
-        "--max-usd", type=float, default=None, help="stop before spending more than this (dev default: 10)"
+        "--max-usd",
+        type=float,
+        default=None,
+        help=(
+            "stop before a call whose estimate would take spend past this (dev default: 10); calls already "
+            "running can still finish above it by what they cost beyond their estimates"
+        ),
     )
     parser.add_argument("--data-dir", type=Path, default=Path(".bench-data"))
     parser.add_argument("--base-url", default="http://127.0.0.1:8765")
@@ -93,9 +101,10 @@ def main() -> None:
         settings.budget = Budget(max_usd, ledger, report.measured_spend(settings, items)["total_usd"])
     else:
         settings.budget = Unlimited()
+    question_ids = {q.question_id for item in items for q in item.questions}
     key = dev.baseline_key(dev.MANIFEST, settings.answerer_model, settings.judge_model) if is_dev else None
     if key:
-        restored = dev.restore_baselines(settings.run_dir, key, arms)
+        restored = dev.restore_baselines(settings.run_dir, key, arms, question_ids)
         if restored:
             print(f"baselines {', '.join(restored)} restored from cache {key}", flush=True)
     stopped = None
@@ -104,17 +113,31 @@ def main() -> None:
     except BudgetExceeded as exc:
         stopped = str(exc)
     if key:
-        dev.store_baselines(settings.run_dir, key, arms)
+        dev.store_baselines(settings.run_dir, key, arms, question_ids)
     path = report.write(settings, items, ledger)
     print(path.read_text())
     print(f"per-question results: {settings.run_dir}/<arm>/judged.jsonl")
     if stopped:
-        print(
-            f"\n{stopped}\nresume with: python -m scripts.bench_memory {args.phase} --tier {args.tier} "
-            f"--run-dir {settings.run_dir} --max-usd <higher>",
-            flush=True,
-        )
+        print(f"\n{stopped}\nresume with: {resume_command(sys.argv[1:], settings.run_dir)}", flush=True)
         raise SystemExit(3)
+
+
+def resume_command(argv: list[str], run_dir: Path) -> str:
+    kept: list[str] = []
+    skip = False
+    for arg in argv:
+        if skip:
+            skip = False
+            continue
+        if arg in ("--run-dir", "--max-usd"):
+            skip = True
+            continue
+        if arg.startswith(("--run-dir=", "--max-usd=")):
+            continue
+        kept.append(arg)
+    return (
+        shlex.join(["python", "-m", "scripts.bench_memory", *kept, "--run-dir", str(run_dir)]) + " --max-usd <higher>"
+    )
 
 
 def _run_phases(phase, settings, items, arms, ledger, ingest, answer, judge, diagnose, report) -> None:

@@ -216,7 +216,11 @@ def _vs_previous(settings: Settings, current_rows: dict[str, list[dict]]) -> dic
         arm: latest([r for r in read_jsonl(previous / arm / "judged.jsonl") if r["j"]["label"] != "ERROR"])
         for arm in NOTEBOOK_ARMS
     }
-    now = {arm: rows for arm, rows in current_rows.items() if arm in NOTEBOOK_ARMS}
+    now = {
+        arm: [r for r in rows if r["j"]["label"] != "ERROR"]
+        for arm, rows in current_rows.items()
+        if arm in NOTEBOOK_ARMS
+    }
     return {"run": previous.name, "arms": dev.deltas(before, now)}
 
 

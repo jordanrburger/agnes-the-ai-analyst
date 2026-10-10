@@ -47,13 +47,17 @@ one before it.
   Every run asks exactly these 31 questions.
 - **Cached baselines.** A0, A1 and A2 do not depend on Agnes's memory code. Their judged results are cached under
   `.bench-runs/baseline-cache/<key>/`, keyed on the manifest, the answerer and judge models, and the source of the
-  answer, judge, retrieval and dataset modules. The first run pays for them; later runs reuse them. A change to any of
-  those inputs makes a new key, so stale baselines are never reused.
+  answer, judge, retrieval, dataset and dev-slice modules. The first run pays for them; later runs reuse them. A change
+  to any of those inputs makes a new key, so stale baselines are never reused. An arm is cached only once every
+  question is answered and judged without an error, so a run stopped by the cap never caches a partial baseline.
 - **Notebook arms only.** Each run ingests `b1` and `b1i` afresh into its own directory, `.bench-runs/dev/<UTC time>/`,
   and answers, judges and diagnoses only those arms.
 - **A spend cap.** `--max-usd` defaults to 10. Before every relay, answer, judge and diagnosis call the harness checks
   what is already spent, what is in flight, and the next call's estimate (relay estimates are learnt from the
-  measured cost). It stops before passing the cap, with exit code 3 and the exact resume command. The report's
+  measured cost). It refuses any call that would take the projected spend past the cap and exits with code 3 and the
+  exact resume command, carrying the run's own arms and models. The cap is on projected spend: a call that costs more
+  than its estimate is only known after it finishes, so the run can end above the cap by that excess on the calls in
+  flight, and it stops at the next call. The report's
   *Measured spend this run* line is taken from the ledger deltas and the priced harness calls, not from estimates.
 - **The change against the previous dev run.** The report pairs this run's notebook-arm answers with the latest
   earlier dev run's, per dataset. It gives the change in points with a 95% bootstrap interval and n, and calls it
