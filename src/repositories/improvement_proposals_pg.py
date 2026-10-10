@@ -21,6 +21,7 @@ STATUS_VERIFIED = "verified"
 STATUS_REJECTED = "rejected"
 STATUS_APPLIED = "applied"
 OPEN_STATUSES = (STATUS_UNVERIFIED, STATUS_VERIFIED)
+_CHUNK = 500
 _EVIDENCE_FIELDS = (
     "source",
     "thread_id",
@@ -159,6 +160,25 @@ class ImprovementProposalsPgRepository:
             added = self._insert_evidence(c, proposal_id, evidence)
             self._refresh_support(c, proposal_id)
             return added
+
+    def delete_evidence_for_threads(self, keys: Sequence[tuple[str, str]]) -> int:
+        wanted = [(source, thread_id) for source, thread_id in dict.fromkeys(keys) if source and thread_id]
+        evidence = self._evidence
+        touched: set[str] = set()
+        deleted = 0
+        with self._engine.begin() as conn:
+            for start in range(0, len(wanted), _CHUNK):
+                chunk = wanted[start : start + _CHUNK]
+                rows = conn.execute(
+                    sa.delete(evidence)
+                    .where(sa.tuple_(evidence.c.source, evidence.c.thread_id).in_(chunk))
+                    .returning(evidence.c.proposal_id)
+                ).all()
+                deleted += len(rows)
+                touched.update(row[0] for row in rows)
+            for proposal_id in sorted(touched):
+                self._refresh_support(conn, proposal_id)
+        return deleted
 
     def handled_statements(self, *, source: str, thread_id: str, include_unconfirmed: bool = True) -> set[str]:
         evidence, proposals = self._evidence, self._proposals
