@@ -2238,9 +2238,10 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
         dom_slugs = {}
     dom_counts: dict[str, int] | None
     try:
+        from app.api.stack_views import domain_item_audience
         from src.corporate_memory.domain_items import counts_by_domain
 
-        dom_counts = counts_by_domain()
+        dom_counts = counts_by_domain(domain_item_audience(auth.user, conn))
     except Exception as e:
         logger.warning("/library: could not count memory-domain items: %s", e)
         dom_counts = None

@@ -2151,25 +2151,6 @@ async def admin_news_editor(
     return templates.TemplateResponse(request, "admin/news_editor.html", ctx)
 
 
-def _resolve_in_stack_is_local(explicit: bool | None) -> bool:
-    """Whether `in_stack` on these cards means "a local copy exists".
-
-    True only under auto-membership, where membership follows from the grant
-    and the subscribe control is left governing the download alone. Under the
-    classic subscribe model the key means membership again, so the wording and
-    the removal semantics keyed off this flag (#1206) must stay off: "Remove
-    local copy" on a control that unsubscribes tells the user they are freeing
-    disk while they are giving up access.
-
-    Callers may pass an explicit value; ``None`` asks the instance.
-    """
-    if explicit is not None:
-        return explicit
-    from app.instance_config import get_stack_auto_membership
-
-    return get_stack_auto_membership()
-
-
 def _facts_repo_if_available() -> Any | None:
     """The facts repo when the ``facts`` feature flag is on AND the active
     backend is Postgres, else ``None`` — the single "is the facts UI even
