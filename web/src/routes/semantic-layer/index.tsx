@@ -14,6 +14,7 @@ import { semanticLayerApi } from '../../features/semantic-layer/api'
 import {
   layerLists,
   matchCounts,
+  catalogHrefFromUrl,
   metricCatalogHref,
   modelMatches,
   termMatches,
@@ -85,16 +86,16 @@ function SemanticLayerRoute() {
   const setSearch = (patch: Partial<LayerSearch>, replace = false) =>
     void navigate({ search: (prev) => validateSearch({ ...prev, ...patch }), replace })
 
-  const catalogHref = metricCatalogHref(data?.facets ?? [], q, selection, search.from_chat)
   const openTab = (next: LayerTab) => {
-    if (next === 'all_metrics') window.location.assign(catalogHref)
+    if (next === 'all_metrics')
+      window.location.assign(metricCatalogHref(data?.facets ?? [], q, selection, search.from_chat))
     else setSearch({ tab: next })
   }
-  const redirectToCatalog = search.tab === 'all_metrics' && data !== undefined
+  const redirectToCatalog = search.tab === 'all_metrics'
 
   useEffect(() => {
-    if (redirectToCatalog) window.location.replace(catalogHref)
-  }, [redirectToCatalog, catalogHref])
+    if (redirectToCatalog) window.location.replace(catalogHrefFromUrl(window.location.search))
+  }, [redirectToCatalog])
 
   const back = search.from_chat
     ? {

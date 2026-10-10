@@ -132,3 +132,16 @@ export function metricCatalogHref(
   const query = params.toString()
   return METRICS_PATH + (query ? `?${query}` : '')
 }
+
+const CATALOG_KEYS = ['q', 'model', 'no_model', 'domain', 'source', 'from_chat']
+
+export function catalogHrefFromUrl(search: string): string {
+  const params = new URLSearchParams()
+  for (const [key, value] of new URLSearchParams(search)) {
+    if (!value || !CATALOG_KEYS.includes(key)) continue
+    if (key === 'model' && value === 'direct') params.append('no_model', 'true')
+    else params.append(key, value)
+  }
+  const query = params.toString()
+  return METRICS_PATH + (query ? `?${query}` : '')
+}
