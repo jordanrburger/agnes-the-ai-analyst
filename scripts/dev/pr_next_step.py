@@ -109,6 +109,7 @@ class State(StrEnum):
     RELEASE_CUT_ARMED = "release-cut-armed"
     RELEASE_CUT_CONFLICTS = "release-cut-conflicts"
     RELEASE_CUT_UNAPPROVED = "release-cut-unapproved"
+    RELEASE_CUT_EJECTED = "release-cut-ejected"
     CI_PENDING = "ci-pending"
     BRIDGE_STALLED = "bridge-stalled"
     AWAITING_APPROVAL = "awaiting-approval"
@@ -333,7 +334,7 @@ RULES: tuple[Rule, ...] = (
     Rule(
         State.RELEASE_CUT_CONFLICTS,
         Verdict.ESCALATE,
-        lambda s, now: s.release_cut and s.mergeable == "CONFLICTING",
+        lambda s, now: s.release_cut and (s.mergeable == "CONFLICTING" or s.ejection == "merge_conflict"),
         "A release cut that conflicts with main is closed and re-dispatched, never resolved by hand. "
         + TELL
         + "'Release cut PR #{n} conflicts with main; close it and re-run daily-cut.yml.'",
@@ -354,6 +355,18 @@ RULES: tuple[Rule, ...] = (
         author_can_clear=False,
     ),
     Rule(
+        State.RELEASE_CUT_UNAPPROVED,
+        Verdict.WAIT,
+        lambda s, now: s.release_cut and s.review_decision != "APPROVED",
+        "A release cut is approved by release-cut-approve.yml, not by the Devin bridge, and its CI stays parked "
+        "until that approval starts it. Wait for it.",
+        deadline=lambda s: s.pushed_at + APPROVAL_TIMEOUT,
+        escalation="Release cut PR #{n} is not approved 30 minutes after its last push. Look at gh run list "
+        "--workflow release-cut-approve.yml --limit 3; without its RELEASE_CUT_APPROVE_TOKEN a person approves "
+        "the cut and starts its CI. " + TELL + "'Release cut PR #{n} needs an approval.'",
+        author_can_clear=False,
+    ),
+    Rule(
         State.STACKED_ARMED,
         Verdict.ACT,
         lambda s, now: s.parent_pr is not None and (s.auto_merge_since is not None or s.queued_since is not None),
@@ -367,6 +380,17 @@ RULES: tuple[Rule, ...] = (
         "Red on your head: {failed}. Read it: gh pr checks {n}, then gh run view <run-id> --log-failed. "
         "Caused by your diff: fix and push. Also red on origin/main: say so in the PR body and re-run once "
         "with gh run rerun <run-id> --failed. Red again: escalate.",
+    ),
+    Rule(
+        State.RELEASE_CUT_EJECTED,
+        Verdict.ESCALATE,
+        lambda s, now: s.release_cut and s.ejection is not None,
+        "The merge queue took release cut #{n} out ({ejection}). Read the merge-group run: gh run list --workflow "
+        "ci.yml --event merge_group --limit 5. A cut goes back in by a person's hand, never by armed auto-merge. "
+        + TELL
+        + "'Release cut PR #{n} left the merge queue ({ejection}); once the cause is understood, queue it again "
+        "with gh pr merge {n} --merge.'",
+        author_can_clear=False,
     ),
     Rule(
         State.QUEUE_EJECTED_CHECKS,
@@ -524,17 +548,6 @@ RULES: tuple[Rule, ...] = (
         "stuck in queued or action_required needs a maintainer. " + TELL + "'CI is stuck on PR #{n}.'",
     ),
     Rule(
-        State.RELEASE_CUT_UNAPPROVED,
-        Verdict.WAIT,
-        lambda s, now: s.release_cut and s.review_decision != "APPROVED",
-        "A release cut is approved by release-cut-approve.yml, not by the Devin bridge. Wait for it.",
-        deadline=lambda s: s.devin_done_at + APPROVAL_TIMEOUT,
-        escalation="Release cut PR #{n} is not approved 30 minutes after Devin finished. Look at gh run list "
-        "--workflow release-cut-approve.yml --limit 3; without its RELEASE_CUT_APPROVE_TOKEN a person approves "
-        "the cut and starts its CI. " + TELL + "'Release cut PR #{n} needs an approval.'",
-        author_can_clear=False,
-    ),
-    Rule(
         State.APPROVAL_NEEDS_HUMAN,
         Verdict.ESCALATE,
         lambda s, now: s.review_decision != "APPROVED" and s.bridge_skips_author,
@@ -679,7 +692,7 @@ query($owner: String!, $name: String!, $number: Int!) {
       number state isDraft closedAt baseRefName headRefName headRefOid mergeable reviewDecision
       author { login __typename }
       authorAssociation
-      labels(first: 50) { nodes { name } }
+      labels(first: 50) { pageInfo { hasNextPage } nodes { name } }
       autoMergeRequest { enabledAt }
       mergeQueueEntry { enqueuedAt }
       reviewThreads(first: 100) {
@@ -774,8 +787,12 @@ def parse_signals(
     threads_page = pr["reviewThreads"]
     commit = pr["commits"]["nodes"][0]["commit"]
     rollup = commit.get("statusCheckRollup") or {"contexts": {"nodes": [], "pageInfo": {"hasNextPage": False}}}
-    if threads_page["pageInfo"]["hasNextPage"] or rollup["contexts"]["pageInfo"]["hasNextPage"]:
-        raise SignalsUnavailable("more than 100 review threads or checks; read them by hand")
+    if (
+        threads_page["pageInfo"]["hasNextPage"]
+        or rollup["contexts"]["pageInfo"]["hasNextPage"]
+        or pr["labels"]["pageInfo"]["hasNextPage"]
+    ):
+        raise SignalsUnavailable("more than 100 review threads or checks, or 50 labels; read them by hand")
     checks, devin = _checks(rollup["contexts"]["nodes"])
     removals = [n for n in pr["timelineItems"]["nodes"] if n]
     last_removal = Removal(removals[-1]["reason"], _ts_required(removals[-1]["createdAt"])) if removals else None

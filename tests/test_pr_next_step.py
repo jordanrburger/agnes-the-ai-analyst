@@ -291,6 +291,29 @@ STATE_CASES = [
         State.RELEASE_CUT_UNAPPROVED,
         Verdict.ESCALATE,
     ),
+    (
+        {
+            "release_cut": True,
+            "review_decision": "REVIEW_REQUIRED",
+            "checks": (Check("test", "ACTION_REQUIRED", None, _at(1)),),
+            "devin_status": None,
+        },
+        10,
+        State.RELEASE_CUT_UNAPPROVED,
+        Verdict.WAIT,
+    ),
+    (
+        {"release_cut": True, "last_removal": Removal("failed_checks", _at(40))},
+        45,
+        State.RELEASE_CUT_EJECTED,
+        Verdict.ESCALATE,
+    ),
+    (
+        {"release_cut": True, "last_removal": Removal("merge_conflict", _at(40))},
+        45,
+        State.RELEASE_CUT_CONFLICTS,
+        Verdict.ESCALATE,
+    ),
     ({"auto_merge_since": _at(21), "queued_since": _at(22)}, 30, State.IN_QUEUE, Verdict.WAIT),
     ({"auto_merge_since": _at(21), "queued_since": _at(22)}, 83, State.IN_QUEUE, Verdict.ESCALATE),
     ({"auto_merge_since": _at(21)}, 30, State.AWAITING_QUEUE, Verdict.WAIT),
@@ -336,9 +359,10 @@ def test_parse_reads_resolver_and_last_reply_of_each_thread():
     assert all(t.opened_by == DEVIN for t in signals.threads)
 
 
-def test_more_than_one_page_of_threads_refuses_to_classify():
+@pytest.mark.parametrize("connection", ["reviewThreads", "labels"])
+def test_more_than_one_page_of_threads_or_labels_refuses_to_classify(connection):
     raw = json.loads((FIXTURES / "pr_3643_graphql.json").read_text())
-    raw["reviewThreads"]["pageInfo"]["hasNextPage"] = True
+    raw[connection]["pageInfo"]["hasNextPage"] = True
     with pytest.raises(SignalsUnavailable):
         parse_signals(raw, pushed_at=PUSHED, bridge_last_success_at=None)
 
@@ -439,7 +463,7 @@ def test_a_release_cut_is_never_told_to_arm_auto_merge():
 
 def test_parse_reads_the_release_cut_label():
     raw = json.loads((FIXTURES / "pr_3643_graphql.json").read_text())
-    raw["labels"] = {"nodes": [{"name": "release-cut"}]}
+    raw["labels"]["nodes"] = [{"name": "release-cut"}]
     assert parse_signals(
         raw, pushed_at=datetime(2026, 10, 8, 10, 46, 51, tzinfo=UTC), bridge_last_success_at=None
     ).release_cut

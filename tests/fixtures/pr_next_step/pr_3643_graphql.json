@@ -12,6 +12,9 @@
  },
  "authorAssociation": "MEMBER",
  "labels": {
+  "pageInfo": {
+   "hasNextPage": false
+  },
   "nodes": []
  },
  "autoMergeRequest": {
