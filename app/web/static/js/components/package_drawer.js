@@ -988,7 +988,7 @@
           ? '<button type="button" class="fbar-filter__btn" id="pdw-filter-btn" aria-haspopup="true" aria-expanded="false">' +
             '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
             '<path d="M4 5h16M7 12h10M10 19h4"></path></svg>Filter' +
-            '<span class="fbar-filter__n" hidden>0</span></button>'
+            '<span class="fbar-filter__n" hidden></span></button>'
           // Disabled rather than absent: the bar keeps its shape, and a
           // visibly unavailable control answers "where is the filter".
           : '<button type="button" class="fbar-filter__btn" id="pdw-filter-btn" disabled aria-disabled="true"' +
