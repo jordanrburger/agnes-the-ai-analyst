@@ -19,7 +19,7 @@ worktree under `.scratch/validation/` (`PROGRESS.md` is the run log); it is not 
 | Personas | 8 licensed users `e2e-p-{full,a-only,direct,link,none,admin,nosso,disabled}`; `p-full`, `p-a-only`, `p-disabled` in the site Members group; `p-full`, `p-disabled` in `e2e-G-proj`. Delegated sign-in (username and password) works, so each persona's real SharePoint access can be checked. |
 | Apps | `sp-crawler`: Graph `Sites.Read.All` (production has the same consent). `sp-loader`: Graph `Sites.FullControl.All`. `research-delta-sprest`: SharePoint API `Sites.Read.All`. `research-delta-lab`: Graph `Sites.FullControl.All`, `Group.Read.All`, `GroupMember.Read.All`, `User.Read.All`. |
 | Agnes | local instance from this branch (`e9492a3dcf`), own Postgres database and data directory, connection `sp-crawler`, scopes `A/`, `B/`, `C/` in `manual` mode, LLM fact extraction with Claude Haiku 4.5 (total LLM cost of the night: under 0.05 USD). |
-| Predicate benchmark | local Postgres 16, a separate database, the real mirror-a shape (973,628 files bound to 467 ACL sets), 2.92 M synthetic chunks. |
+| Predicate benchmark | local Postgres 16, a separate database, the real mirror-a shape (973,628 files bound to 467 ACL sets), 2.92 M and 12.66 M synthetic chunks. |
 
 ## 2. Results
 
@@ -75,7 +75,6 @@ What this means:
 | E3 | Direct vs inherited | 470 roots have direct entries; the drive root has only inherited ones. Key presence of `inheritedFrom` decides, as #3633 found. | ✅ |
 | E2 | Site group members through SharePoint REST, app-only | Graph-only apps get `401`. The SharePoint-API app reads the groups and members. Each member carries `AadObjectId.NameId`, which is the Entra object id (checked). 312 `SharingLinks.*` groups and the Limited Access groups answer `403` (members only), but they never appear as `siteGroup` in `/permissions`, so they do not make ACL sets partial. | ✅ (consent needed) |
 | E8 | Directory reads for membership snapshots | `transitiveMemberOf`, `ownedObjects`, `accountEnabled` and group `transitiveMembers` answer `403` for every app with only `Sites.*`, and `200` for the app that also has `GroupMember.Read.All` and `User.Read.All`. Which of the two is strictly needed was not isolated. | ✅ (consent needed) |
-
 | E11 | A custom permission level without "Open Items" (View Items, Open, View Pages, Browse User Information) given to `p-none` on a fixture file | Graph `/permissions` reports the role as **`restrictedView`**, not `read`; `p-none` can read the item's metadata (`200`) but not its content (`403`). The site's role definitions are readable app-only through SharePoint REST. | ✅ (mapper: only `read`, `write`, `owner` grant) |
 | E12 | "Everyone except external users" granted Read on a fixture file | `siteUser` entry with login `c:0-.f|rolemanager|spo-grid-all-users/<tenant id>`, role `read`; `p-none` (a member) downloads the file. | ✅ (`tenant_members` row) |
 | E13 | Disable `p-disabled` in Entra | Sign-in is refused at once (`AADSTS50057`); Graph still returned `accountEnabled: true` 5 s later (directory replication). Irrelevant for a 3 h snapshot, but a test must wait before checking. | ✅ |
@@ -181,8 +180,8 @@ Delegated content download per persona and file matched the tenant's permissions
 during the experiments. SharePoint search (Graph `/search/query`, delegated) needed more than an hour to index the
 fixture; at about 22:00 UTC, 70 minutes after the upload, **its results equalled the open set for every persona**,
 including the site-group members, with one exception: `p-link`, who had redeemed the organization link of
-`B/linked.docx` about 30 minutes earlier, could open the file but search did not return it. That matches D11
-("hidden, as in SharePoint search"), unless the search index catches up later (re-checked in §2.4 if it does).
+`B/linked.docx` about 30 minutes earlier, could open the file but search did not return it, and still did not 75
+minutes after the redemption. That matches D11 ("hidden, as in SharePoint search").
 
 ## 3. Changes to the design (v6)
 
@@ -198,4 +197,5 @@ including the site-group members, with one exception: `p-link`, who had redeemed
 | Rate limiter in resource units, per app and tenant, with per-sub-request `Retry-After` in `$batch` | §2.3 |
 | Predicate rewritten as readable ACL sets joined through bindings; plan test for a broad and a narrow reader | §2.5 |
 | §1 updated for today's `main`: Folder Reindex merged, corporate memory rebuilt, unattended agent runs act as the owner, no drive id per file, mirrored mode confirmed destructive | code map and §2.6 |
+| An entry Agnes cannot expand grants nobody instead of hiding the whole ACL set (proposed as N9) | §2.3, E10 |
 | New open decisions N1–N9 | §2.4, E10 and the code map |
