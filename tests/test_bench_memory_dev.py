@@ -79,7 +79,7 @@ def test_an_unfinished_baseline_is_neither_cached_nor_restored_and_a_finished_on
         handle.write(json.dumps(_judged("q2", True)) + "\n")
     assert dev.store_baselines(finished, "k", ("a1",), {"q1", "q2"}) == ["a1"]
     assert dev.restore_baselines(tmp_path / "fresh", "k", ("a1",), {"q1", "q2"}) == ["a1"]
-    assert not [p for p in stale.parent.iterdir() if p.name.startswith(".")]
+    assert not [p for p in stale.parent.iterdir() if p.name.startswith(".") and p.name != ".lock"]
 
 
 def test_the_budget_stops_at_the_next_call_once_a_call_costs_more_than_its_estimate() -> None:
@@ -92,24 +92,37 @@ def test_the_budget_stops_at_the_next_call_once_a_call_costs_more_than_its_estim
 
 
 def test_the_resume_command_keeps_the_run_inputs_and_replaces_the_run_dir_and_cap() -> None:
-    from scripts.bench_memory.__main__ import resume_command
+    import shlex
+
+    from scripts.bench_memory.__main__ import _parser, resume_command
 
     command = resume_command(
-        ["all", "--tier", "dev", "--arms", "b1", "--judge-model=judge x", "--max-usd", "4", "--run-dir=old"],
+        [
+            "judge",
+            "--tier",
+            "dev",
+            "--arms",
+            "b1",
+            "--judge-model=judge x",
+            "--rejudge",
+            "--max-usd",
+            "4",
+            "--run-dir=old",
+        ],
         Path(".bench-runs/dev/new"),
     )
-    assert command == (
-        "python -m scripts.bench_memory all --tier dev --arms b1 '--judge-model=judge x' "
-        "--run-dir .bench-runs/dev/new --max-usd <higher>"
-    )
+    args = _parser().parse_args(shlex.split(command.replace("HIGHER_CAP", "20"))[3:])
+    assert (args.phase, args.tier, args.arms, args.judge_model) == ("judge", "dev", "b1", "judge x")
+    assert args.run_dir == Path(".bench-runs/dev/new")
+    assert args.rejudge is False
+    assert args.max_usd == 20.0
 
 
 def test_two_dev_runs_started_in_the_same_second_get_their_own_directories(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.chdir(tmp_path)
-    first, second = dev.new_run_dir(), dev.new_run_dir()
-    assert first != second
-    assert first.is_dir() and second.is_dir()
-    assert sorted([second.name, first.name]) == [first.name, second.name]
+    runs = [dev.new_run_dir() for _ in range(12)]
+    assert len(set(runs)) == 12
+    assert sorted(runs, key=lambda run: run.name) == runs
 
 
 def test_the_trimmed_conversation_is_asked_on_the_date_of_its_last_kept_session(tmp_path: Path, monkeypatch) -> None:

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import queue
 import re
@@ -381,8 +382,15 @@ def _judge_row(extractor: Any, row: dict) -> dict:
     return row | {"j": verdict, "f1": f1}
 
 
+def judge_key(judge_model: str) -> str:
+    material = judge_model + "\n" + Path(scoring.__file__).read_text()
+    return hashlib.sha256(material.encode()).hexdigest()[:12]
+
+
 def judge(settings: Settings, arm: str) -> None:
     from src.observability.llm_context import llm_context
+
+    current_judge = judge_key(settings.judge_model)
 
     rows = sorted(read_jsonl(settings.run_dir / arm / "answers.jsonl"), key=lambda r: r.get("error") is None)
     answers = list({r["question_id"]: r for r in rows}.values())
@@ -396,6 +404,7 @@ def judge(settings: Settings, arm: str) -> None:
         or verdicts[row["question_id"]]["j"]["label"] == "ERROR"
         or verdicts[row["question_id"]]["response"] != row["response"]
         or verdicts[row["question_id"]].get("notebook_id") != row.get("notebook_id")
+        or verdicts[row["question_id"]].get("judge_key", current_judge) != current_judge
     ]
     extractor = _extractor(settings.judge_model)
 
@@ -403,7 +412,7 @@ def judge(settings: Settings, arm: str) -> None:
         estimate = settings.budget.reserve("judge")
         with llm_context(workload="memory_benchmark", purpose=f"judge:{arm}"):
             try:
-                judged = _judge_row(extractor, row)
+                judged = _judge_row(extractor, row) | {"judge_key": current_judge}
             except Exception as exc:  # noqa: BLE001
                 judged = row | {"j": {"correct": False, "label": "ERROR", "reasoning": str(exc)[:300]}, "f1": None}
         settings.budget.settle("judge", estimate)

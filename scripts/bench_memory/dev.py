@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import dataclasses
+import fcntl
 import hashlib
 import json
 import os
@@ -85,20 +86,22 @@ def restore_baselines(run_dir: Path, key: str, arms: tuple[str, ...], question_i
 
 def store_baselines(run_dir: Path, key: str, arms: tuple[str, ...], question_ids: set[str]) -> list[str]:
     stored = []
-    for arm in arms:
-        if arm not in BASELINE_ARMS or not _complete(run_dir / arm, question_ids):
-            continue
-        target = CACHE_ROOT / key / arm
-        if _complete(target, question_ids):
-            continue
-        target.parent.mkdir(parents=True, exist_ok=True)
-        staging = Path(tempfile.mkdtemp(prefix=f".{arm}-", dir=target.parent))
-        for name in ("answers.jsonl", "judged.jsonl"):
-            shutil.copy2(run_dir / arm / name, staging / name)
-        if target.exists():
-            shutil.rmtree(target)
-        os.replace(staging, target)
-        stored.append(arm)
+    (CACHE_ROOT / key).mkdir(parents=True, exist_ok=True)
+    with (CACHE_ROOT / key / ".lock").open("w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        for arm in arms:
+            if arm not in BASELINE_ARMS or not _complete(run_dir / arm, question_ids):
+                continue
+            target = CACHE_ROOT / key / arm
+            if _complete(target, question_ids):
+                continue
+            staging = Path(tempfile.mkdtemp(prefix=f".{arm}-", dir=target.parent))
+            for name in ("answers.jsonl", "judged.jsonl"):
+                shutil.copy2(run_dir / arm / name, staging / name)
+            if target.exists():
+                shutil.rmtree(target)
+            os.replace(staging, target)
+            stored.append(arm)
     return stored
 
 
@@ -106,7 +109,7 @@ def new_run_dir() -> Path:
     DEV_ROOT.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
     for attempt in range(1, 100):
-        candidate = DEV_ROOT / (stamp if attempt == 1 else f"{stamp}-{attempt}")
+        candidate = DEV_ROOT / (stamp if attempt == 1 else f"{stamp}-{attempt:02d}")
         try:
             candidate.mkdir()
         except FileExistsError:

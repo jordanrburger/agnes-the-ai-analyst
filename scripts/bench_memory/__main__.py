@@ -38,7 +38,9 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--pool-size", type=int, default=2, help="bench users, i.e. notebooks ingested in parallel")
     parser.add_argument("--relay-timeout-s", type=float, default=900.0)
     parser.add_argument(
-        "--rejudge", action="store_true", help="judge every answer again, e.g. after changing --judge-model"
+        "--rejudge",
+        action="store_true",
+        help="judge every answer again; a changed --judge-model or judge prompt is re-judged without it",
     )
     return parser
 
@@ -118,25 +120,27 @@ def main() -> None:
     print(path.read_text())
     print(f"per-question results: {settings.run_dir}/<arm>/judged.jsonl")
     if stopped:
-        print(f"\n{stopped}\nresume with: {resume_command(sys.argv[1:], settings.run_dir)}", flush=True)
+        print(
+            f"\n{stopped}\nresume with a cap above ${settings.budget.spent():.2f} in place of HIGHER_CAP:\n"
+            f"{resume_command(sys.argv[1:], settings.run_dir)}",
+            flush=True,
+        )
         raise SystemExit(3)
 
 
 def resume_command(argv: list[str], run_dir: Path) -> str:
+    replaced = ("--run-dir", "--max-usd")
     kept: list[str] = []
     skip = False
     for arg in argv:
         if skip:
             skip = False
-            continue
-        if arg in ("--run-dir", "--max-usd"):
+        elif arg in replaced:
             skip = True
-            continue
-        if arg.startswith(("--run-dir=", "--max-usd=")):
-            continue
-        kept.append(arg)
-    return (
-        shlex.join(["python", "-m", "scripts.bench_memory", *kept, "--run-dir", str(run_dir)]) + " --max-usd <higher>"
+        elif arg != "--rejudge" and not arg.startswith(tuple(f"{flag}=" for flag in replaced)):
+            kept.append(arg)
+    return shlex.join(
+        ["python", "-m", "scripts.bench_memory", *kept, "--run-dir", str(run_dir), "--max-usd", "HIGHER_CAP"]
     )
 
 

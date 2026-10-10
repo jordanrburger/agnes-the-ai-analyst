@@ -55,7 +55,7 @@ one before it.
 - **A spend cap.** `--max-usd` defaults to 10. Before every relay, answer, judge and diagnosis call the harness checks
   what is already spent, what is in flight, and the next call's estimate (relay estimates are learnt from the
   measured cost). It refuses any call that would take the projected spend past the cap and exits with code 3 and the
-  exact resume command, carrying the run's own arms and models. The cap is on projected spend: a call that costs more
+  resume command, carrying the run's own arms and models, with `HIGHER_CAP` to replace by the new cap. The cap is on projected spend: a call that costs more
   than its estimate is only known after it finishes, so the run can end above the cap by that excess on the calls in
   flight, and it stops at the next call. The report's
   *Measured spend this run* line is taken from the ledger deltas and the priced harness calls, not from estimates.
