@@ -81,7 +81,10 @@ no target means no status.
 <agnes-table query="by_country" columns="country,mrr" labels="Country,MRR"></agnes-table>
 ```
 
-`columns` (default: all) picks and orders columns, `labels` renames them.
+`columns` (default: all) picks and orders columns, `labels` renames them,
+`key` optionally names a column whose value identifies each row for Ask
+Agnes (Pick and Region). Every component also marks itself with
+`data-agnes-query` so Ask Agnes knows which query fed it.
 Cells are text; a column of numbers is right-aligned and formatted. The
 table shows the first 200 rows and says so, and says "Truncated" when the
 query result was cut at its row limit.

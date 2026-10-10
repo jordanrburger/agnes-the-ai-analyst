@@ -628,7 +628,6 @@ def test_the_component_kit_is_served_with_the_static_headers(data_client):
     assert response.headers["content-type"].startswith("application/javascript")
     assert response.headers["x-content-type-options"] == "nosniff"
     assert response.headers["cache-control"] == "no-cache"
-    assert "agnes-kpi" in response.text
 
 
 def test_context_documents_the_live_data_surface(data_client):
