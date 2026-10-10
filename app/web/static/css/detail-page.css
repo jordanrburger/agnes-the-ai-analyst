@@ -368,7 +368,8 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
 }
 
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-hero__actions .btn-secondary:hover {
-    background: color-mix(in srgb, var(--ds-primary) 20%, transparent);
+    background: color-mix(in srgb, var(--ds-primary) 16%, transparent);
+    color: var(--ds-primary-dark, var(--ds-primary));
 }
 
 /* Destructive actions commit to danger on hover, not on load — the

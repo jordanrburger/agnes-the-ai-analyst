@@ -56,7 +56,6 @@ const VARIANTS = [
 
 const SIZES = ['small', 'medium', 'large'] as const
 
-// Story-only layout. The page itself never ships these styles.
 const cell: CSSProperties = { padding: '12px 16px 12px 0', verticalAlign: 'middle' }
 const head: CSSProperties = {
   ...cell,
@@ -140,7 +139,6 @@ function Row({ children }: { children: ReactNode }) {
   )
 }
 
-/** Contains a `position: fixed` pattern (dialog, selection bar) inside the story. */
 function Contained({ height, children }: { height: number; children: ReactNode }) {
   return (
     <div

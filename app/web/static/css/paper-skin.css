@@ -84,7 +84,8 @@
 }
 
 :is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .btn-secondary:hover {
-    background: color-mix(in srgb, var(--ds-primary) 20%, transparent);
+    background: color-mix(in srgb, var(--ds-primary) 16%, transparent);
+    color: var(--ds-primary-dark, var(--ds-primary));
 }
 
 :is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .btn-ghost {

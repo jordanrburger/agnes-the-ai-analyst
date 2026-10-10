@@ -111,6 +111,9 @@ describe('design-system baseline', () => {
       ['<Button variant="invisible"> Cancel </Button>', 0],
       ["<Button variant={on ? 'invisible' : 'secondary'}>Cancel</Button>", 1],
       ['<Button variant="danger">Cancel migration</Button>', 0],
+      ['<Button variant={`outline`}>Edit</Button>', 1],
+      ['<Button variant="secondary">{\'Cancel\'}</Button>', 1],
+      ['<Button variant="invisible">{`Cancel`}</Button>', 0],
     ] as const
     const found = await Promise.all(
       cases.map(async ([jsx]) => {

@@ -3520,9 +3520,6 @@ a.slack-badge:hover {
 }
 
 .login-page .btn-secondary {
-    background-color: color-mix(in srgb, var(--ds-primary) 10%, transparent);
-    color: var(--ds-primary);
-    border: 1px solid transparent;
     padding: 14px 28px;
     font-size: var(--text-base);
     font-weight: var(--font-medium);
@@ -3533,10 +3530,6 @@ a.slack-badge:hover {
     justify-content: center;
     transition: all 0.2s ease;
     cursor: pointer;
-}
-
-.login-page .btn-secondary:hover {
-    background-color: color-mix(in srgb, var(--ds-primary) 20%, transparent);
 }
 
 /* Login-card width constraints — provider buttons + inline error banner
@@ -4710,7 +4703,8 @@ a.news-cta:hover { background: #0056A3; }
 .btn-secondary:hover,
 .btn-secondary-v2:hover,
 .modal-btn:not(.primary):not(.danger):hover {
-    background: color-mix(in srgb, var(--ds-primary) 20%, transparent);
+    background: color-mix(in srgb, var(--ds-primary) 16%, transparent);
+    color: var(--ds-primary-dark, var(--ds-primary));
 }
 
 .btn-ghost {

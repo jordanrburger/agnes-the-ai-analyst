@@ -63,13 +63,21 @@ const noLowContrastBadge = {
 
 const DISMISS_LABELS = new Set(['Cancel', 'Keep editing'])
 
+function literalText(node) {
+  if (node.type === 'Literal') return typeof node.value === 'string' ? node.value : null
+  if (node.type === 'TemplateLiteral' && node.expressions.length === 0)
+    return node.quasis[0]?.value.cooked ?? null
+  return null
+}
+
 function buttonLabel(element) {
-  const texts = element.children.filter((child) => child.type === 'JSXText')
-  if (texts.length !== element.children.length) return null
-  return texts
-    .map((child) => child.value)
-    .join('')
-    .trim()
+  const parts = element.children.map((child) => {
+    if (child.type === 'JSXText') return child.value
+    if (child.type === 'JSXExpressionContainer') return literalText(child.expression)
+    return null
+  })
+  if (parts.some((part) => part === null)) return null
+  return parts.join('').trim()
 }
 
 const buttonVariant = {
@@ -90,14 +98,12 @@ const buttonVariant = {
         )
         const values = attribute ? colourResults(attribute.value) : []
         for (const node of values) {
-          if (node.type === 'Literal' && node.value === 'outline')
-            context.report({ node, messageId: 'outline' })
+          if (literalText(node) === 'outline') context.report({ node, messageId: 'outline' })
         }
         const label = buttonLabel(opening.parent)
         if (!label || !DISMISS_LABELS.has(label)) return
         const invisible =
-          values.length > 0 &&
-          values.every((node) => node.type === 'Literal' && node.value === 'invisible')
+          values.length > 0 && values.every((node) => literalText(node) === 'invisible')
         if (!invisible) context.report({ node: opening, messageId: 'dismiss' })
       },
     }
