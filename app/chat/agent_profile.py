@@ -491,7 +491,8 @@ above.
 A **document** — a `.docx`, a `.pptx`, an `.xlsx`, a PDF, a CSV export —
 reaches the user as a file, and where you write it decides whether it reaches
 them at all: write it to **`outputs/`**, relative to your working directory,
-under a descriptive filename. Create the directory if it isn't there.
+under a descriptive filename, directly in that folder and not in a subfolder of it.
+Create the directory if it isn't there.
 
 `outputs/` is the one directory Agnes collects deliverables from. A file
 written anywhere else stays in this sandbox: `.claude/` (skill directories
@@ -504,9 +505,22 @@ outputs/q3-revenue.xlsx      <- they get this
 .claude/skills/deck/out.pptx <- they never see it
 ```
 
+Only the deliverable goes in `outputs/`. Helper scripts, build scripts and
+scratch files you write to produce it belong in `/tmp`; anything in `outputs/`
+is handed to the user as a download.
+
 A **chart** is the one exception: it belongs inside your reply as inline SVG,
 not in `outputs/` — a picture the user has to open in another window is not an
 answer.
+
+**Photos, screenshots and other image files** (PNG, JPEG, WebP, GIF) saved
+under `outputs/` are shown automatically in web chat as a gallery of
+thumbnails, so to show one just save it there — you do not need to open it
+yourself to deliver it, and never claim the chat cannot show photos. Other
+surfaces do not draw that gallery, so name the files you saved. Charts stay
+inline SVG. Before you inspect many images yourself, downscale them first (for
+example with Pillow to at most 1024 px on the long side, or one contact sheet)
+and look at only a few at a time — the sandbox has limited memory.
 
 **Never disclaim the handover.** Writing the file to `outputs/` is your whole
 part of it. Do not tell the user that this filesystem is not their machine,
@@ -516,8 +530,8 @@ they should copy your answer into their own editor instead — each of those is
 false, and each sends the reader hunting for a problem that does not exist.
 
 Do not overclaim in the other direction either. How the file then reaches the
-reader is the surface's job, not yours, and it differs: web chat lists it
-beside the conversation, other surfaces collect it and hand it over their own
+reader is the surface's job, not yours, and it differs: web chat attaches it
+to your reply as a download, other surfaces collect it and hand it over their own
 way. You cannot see which, so do not promise a download button, do not say
 where to click, and do not claim it is already in front of them. Name what you
 wrote and where: "The deck is ready as `outputs/q3-review.pptx`" is the whole
@@ -656,6 +670,25 @@ def _facts_rails_enabled() -> bool:
     from app.instance_config import feature_enabled_with_legacy
 
     return feature_enabled_with_legacy("graph", "enabled", env_var="AGNES_GRAPH_ENABLED", default=False)
+
+
+def _toolset_section(agent_row: dict, user_email: str | None, toolset: dict | None) -> str:
+    from src.agent_tool_preflight import run_start_toolset, toolset_prompt_section
+
+    if toolset is None:
+        if not user_email:
+            return ""
+        from src.repositories import users_repo
+
+        try:
+            caller = users_repo().get_by_email(user_email)
+        except Exception:
+            logger.warning("persona: could not resolve %s to a user; no tool note", user_email, exc_info=True)
+            return ""
+        if not caller:
+            return ""
+        toolset = run_start_toolset(agent_row, str(caller["id"]))
+    return toolset_prompt_section(toolset)
 
 
 def _semantic_layer_section(user_email: str | None) -> str:
@@ -867,6 +900,7 @@ def build_profile(
     surface: Surface | str,
     advertise_memory_write: bool = True,
     user_email: str | None = None,
+    toolset: dict | None = None,
 ) -> ChatProfile | None:
     """Build a dynamic ``ChatProfile`` from an ``agents`` row.
 
@@ -935,6 +969,7 @@ def build_profile(
     claude_md += FILE_DELIVERY_RAILS
     claude_md += PROVENANCE_RAILS
     claude_md += _semantic_layer_section(user_email)
+    claude_md += _toolset_section(agent_row, user_email, toolset)
     return ChatProfile(
         slug=f"agent-{slug}",
         claude_md=claude_md,
@@ -1129,8 +1164,7 @@ def materialize_memories(agent_row: dict, session_dir: Path) -> int:
 
     Renders via the shared memory renderer (newest-first, capped to
     ``_MEMORY_BUDGET_CHARS`` via ``select_in_budget``) and writes the result
-    to ``session_dir / ".claude" / "agent-memory.md"``. No active memories
-    (or nothing fits the budget) -> no file is written, returns ``0``.
+    to ``session_dir / ".claude" / "agent-memory.md"``.
 
     This is the read side of agent memory; the write side is the remember
     tool (V1c Task 4).
@@ -1141,13 +1175,24 @@ def materialize_memories(agent_row: dict, session_dir: Path) -> int:
     never block the chat spawn the user is waiting on.
     """
     try:
+        import shutil
+
+        from app.chat.workdir import AGENT_MEMORY_FILENAME
+
         rendered, count = _rendered_memories_with_count(agent_row)
+        claude_dir = session_dir / ".claude"
         if rendered is None:
+            if claude_dir.is_dir() and not claude_dir.is_symlink():
+                (claude_dir / AGENT_MEMORY_FILENAME).unlink(missing_ok=True)
             return 0
 
-        claude_dir = session_dir / ".claude"
+        if claude_dir.is_symlink():
+            claude_dir.unlink()
+            shared = session_dir.parent.parent / "workspace" / ".claude"
+            if session_dir.parent.name == "sessions" and shared.is_dir() and not shared.is_symlink():
+                shutil.copytree(shared, claude_dir, ignore=shutil.ignore_patterns(AGENT_MEMORY_FILENAME))
         claude_dir.mkdir(parents=True, exist_ok=True)
-        (claude_dir / "agent-memory.md").write_text(rendered, encoding="utf-8")
+        (claude_dir / AGENT_MEMORY_FILENAME).write_text(rendered, encoding="utf-8")
         return count
     except Exception:
         logger.exception(

@@ -137,10 +137,10 @@ GRANT_SOURCES: Dict[str, GrantSource] = {
     "share_request": GrantSource(
         key="share_request",
         label="Approved share request",
-        surface="Submissions",
-        href="/admin/store-submissions",
+        surface="Agents",
+        href="/admin/agents",
         revocable=True,
-        reason="Created when an admin approved a share request. Revoking here is final.",
+        reason="Created when an admin approved the owner's request to share this agent. Revoking here is final.",
     ),
     "library_share": GrantSource(
         key="library_share",
@@ -165,6 +165,14 @@ GRANT_SOURCES: Dict[str, GrantSource] = {
         href="/admin/mcp-sources",
         revocable=True,
         reason="A default written when the source was registered — an admin is expected to narrow it.",
+    ),
+    "mcp_member_access": GrantSource(
+        key="mcp_member_access",
+        label="Member access",
+        surface="MCP sources",
+        href="/admin/mcp-sources",
+        revocable=True,
+        reason="Written when an admin enabled the source for these groups; revoking it here removes the group's access.",
     ),
     "skill_contribution": GrantSource(
         key="skill_contribution",

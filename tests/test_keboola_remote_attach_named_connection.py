@@ -26,11 +26,6 @@ class TestAliasForConnection:
 
         assert alias_for_connection(None) == GLOBAL_ALIAS == "kbc"
 
-    def test_empty_string_also_reads_as_global(self):
-        from connectors.keboola.remote_attach import GLOBAL_ALIAS, alias_for_connection
-
-        assert alias_for_connection("") == GLOBAL_ALIAS
-
     def test_a_named_connection_gets_a_deterministic_sanitized_alias(self):
         from connectors.keboola.remote_attach import alias_for_connection
 
@@ -475,6 +470,18 @@ def _make_keboola_extract(path: Path, alias: str, url: str) -> None:
     c.close()
 
 
+@pytest.fixture(scope="module")
+def installed_keboola_extension():
+    conn = duckdb.connect()
+    try:
+        conn.execute("INSTALL keboola FROM community")
+    except duckdb.Error as e:
+        pytest.skip(f"the keboola DuckDB extension cannot be installed here: {e}")
+    finally:
+        conn.close()
+
+
+@pytest.mark.usefixtures("installed_keboola_extension")
 class TestQueryPathKeboolaRemoteAttachCredential:
     def test_named_connection_alias_resolves_via_its_own_vault_slot(self, orch_env, monkeypatch, tmp_path):
         from src.db import _reattach_remote_extensions

@@ -1,0 +1,86 @@
+import pytest
+
+from app.instance_config import get_memory_config
+
+
+@pytest.fixture(autouse=True)
+def _clear_config_cache():
+    import app.instance_config as ic
+
+    getattr(ic.load_instance_config, "cache_clear", lambda: None)()
+    yield
+    getattr(ic.load_instance_config, "cache_clear", lambda: None)()
+
+
+def _patch_config(monkeypatch, block):
+    import app.instance_config as ic
+
+    def _get_value(*path, default=None):
+        node = {"corporate_memory_v2": block}
+        for key in path:
+            if not isinstance(node, dict) or key not in node:
+                return default
+            node = node[key]
+        return node
+
+    monkeypatch.setattr(ic, "get_value", _get_value)
+
+
+def test_memory_is_off_without_configuration(monkeypatch):
+    _patch_config(monkeypatch, {})
+    assert get_memory_config() is None
+
+
+def test_memory_is_off_when_disabled(monkeypatch):
+    _patch_config(monkeypatch, {"enabled": False})
+    assert get_memory_config() is None
+
+
+def test_memory_is_on_when_enabled(monkeypatch):
+    _patch_config(monkeypatch, {"enabled": True})
+    assert get_memory_config() == {"enabled": True, "approval_policy": "review", "min_distinct_users": 2}
+
+
+def test_a_truthy_string_counts_as_on(monkeypatch):
+    _patch_config(monkeypatch, {"enabled": "true"})
+    assert get_memory_config()["enabled"] is True
+
+
+def test_auto_policy_is_read(monkeypatch):
+    _patch_config(monkeypatch, {"enabled": True, "approval_policy": "auto", "min_distinct_users": 3})
+    config = get_memory_config()
+    assert config["approval_policy"] == "auto"
+    assert config["min_distinct_users"] == 3
+
+
+def test_an_unknown_policy_falls_back_to_review(monkeypatch):
+    _patch_config(monkeypatch, {"enabled": True, "approval_policy": "publish_everything"})
+    assert get_memory_config()["approval_policy"] == "review"
+
+
+@pytest.mark.parametrize(("raw", "expected"), [(0, 1), (500, 50), ("x", 2), (None, 2)])
+def test_min_distinct_users_is_clamped(monkeypatch, raw, expected):
+    _patch_config(monkeypatch, {"enabled": True, "min_distinct_users": raw})
+    assert get_memory_config()["min_distinct_users"] == expected
+
+
+def test_the_policy_keys_are_editable_in_server_config():
+    from app.api.admin import _KNOWN_FIELDS
+
+    fields = _KNOWN_FIELDS["corporate_memory_v2"]
+    assert fields["approval_policy"]["kind"] == "select"
+    assert fields["approval_policy"]["options"] == ["review", "auto"]
+    assert fields["approval_policy"]["default"] == "review"
+    assert fields["min_distinct_users"]["kind"] == "int"
+    assert fields["min_distinct_users"]["default"] == 2
+
+
+def test_the_switch_is_live_and_has_no_environment_variable():
+    from app.switches import get_switch
+
+    switch = get_switch("corporate_memory_v2")
+    assert switch.config_keys == ("corporate_memory_v2", "enabled")
+    assert switch.env_var == ""
+    assert switch.effect == "live"
+    assert switch.default is False
+    assert switch.editable is True

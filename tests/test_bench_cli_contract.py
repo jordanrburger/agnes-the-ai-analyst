@@ -455,9 +455,15 @@ def test_run_without_gold_renders_na_instead_of_a_perfect_score(tmp_path, two_do
     # must render "n/a", never the vacuous `True` that would otherwise read
     # as "checked and passed".
     assert record["arms"]["empty"]["fabrication_trap_passed"] == "n/a"
-    # er_collapse is deliberately NOT masked: it is computed from predicted
-    # entities alone and stays honest with no gold at all.
-    assert record["arms"]["empty"]["er_collapse"] == 1.0
+    for field_name in (
+        "er_collapse",
+        "er_under_merge",
+        "er_over_merge",
+        "er_purity",
+        "er_conflict_rate_per_1000_docs",
+        "er_orphan_rate",
+    ):
+        assert record["arms"]["empty"][field_name] == "n/a"
 
     report_text = (out_dir / "bench.md").read_text(encoding="utf-8")
     assert "no gold" in report_text.lower()
@@ -605,3 +611,70 @@ def test_run_over_corpus_applies_an_arms_corpus_level_finalize(two_doc_corpus):
     assert seen["docs"] == len(docs), "finalize sees the whole corpus"
     assert [n["id"] for r in per_doc for n in r.nodes] == ["n:merged", "n:merged"]
     assert {n["id"] for n in merge(per_doc).nodes} == {"n:merged"}
+
+
+_TRAP = {"canonical_id": "client:corundum-foods", "variant_id": "client:corundum-foods-inc"}
+
+
+def _trap_node(doc_id, node_id, name, quote):
+    return {"id": node_id, "type": "client", "attrs": {"name": name}, "evidence": [{"doc_id": doc_id, "quote": quote}]}
+
+
+def _reviewed_trap_gold(docs_by_name, *, variant_reviewed=True):
+    doc_a, doc_b = docs_by_name["a.md"].doc_id, docs_by_name["b.md"].doc_id
+    canonical = {
+        **_trap_node(doc_a, _TRAP["canonical_id"], "Corundum Foods", "Acme Corp is the client."),
+        "_agreement": ["modelA"],
+        "_reviewed": True,
+    }
+    variant = {
+        **_trap_node(doc_b, _TRAP["variant_id"], "Corundum Foods, Inc.", "Mo Diaz led delivery."),
+        "_agreement": ["modelA"],
+    }
+    if variant_reviewed:
+        variant["_reviewed"] = True
+    planted = {"traps": {"entity_resolution": {**_TRAP, "claim_key": "trap-er-1"}}}
+    return {"nodes": [canonical, variant], "edges": [], "planted_elements": planted}
+
+
+def test_run_credits_a_merge_the_reviewed_gold_marks_as_expected(tmp_path, two_doc_corpus, monkeypatch):
+    corpus, docs_by_name = two_doc_corpus
+    doc_a, doc_b = docs_by_name["a.md"].doc_id, docs_by_name["b.md"].doc_id
+    gold_path = tmp_path / "gold.json"
+    gold_path.write_text(json.dumps(_reviewed_trap_gold(docs_by_name)), encoding="utf-8")
+
+    import scripts.bench_extraction.__main__ as cli
+
+    fake = _FakeArm(
+        "fakemodel",
+        node_by_doc_id={
+            doc_a: _trap_node(doc_a, _TRAP["canonical_id"], "Corundum Foods", "Acme Corp is the client."),
+            doc_b: _trap_node(doc_b, _TRAP["canonical_id"], "Corundum Foods, Inc.", "Mo Diaz led delivery."),
+        },
+    )
+    monkeypatch.setattr(cli, "_resolve_arms", lambda *a, **kw: {"fakemodel": fake})
+
+    out_dir = tmp_path / "out"
+    rc = cli.main(
+        ["run", "--corpus", str(corpus), "--gold", str(gold_path), "--models", "fakemodel", "--out", str(out_dir)]
+    )
+    assert rc == 0
+
+    arm = json.loads((out_dir / "bench.json").read_text(encoding="utf-8"))["arms"]["fakemodel"]
+    assert arm["node_f1_exact"] == 1.0
+    assert arm["node_f1_relaxed"] == 1.0
+    assert arm["er_under_merge"] == 0.0
+    assert arm["er_collapse"] == 1.0
+
+
+def test_score_ready_gold_keeps_a_trap_only_when_both_ids_were_reviewed(two_doc_corpus):
+    import scripts.bench_extraction.__main__ as cli
+
+    _, docs_by_name = two_doc_corpus
+
+    both, _, _ = cli._score_ready_gold(_reviewed_trap_gold(docs_by_name))
+    assert both["planted_elements"]["traps"]["entity_resolution"][0]["variant_id"] == _TRAP["variant_id"]
+
+    rejected, _, unreviewed = cli._score_ready_gold(_reviewed_trap_gold(docs_by_name, variant_reviewed=False))
+    assert unreviewed == 1
+    assert not (rejected.get("planted_elements") or {}).get("traps", {}).get("entity_resolution")

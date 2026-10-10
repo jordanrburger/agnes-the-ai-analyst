@@ -177,8 +177,8 @@ SWITCHES: tuple[Switch, ...] = (
             'entry — the landing target for an external "Load skill to Agnes" button. '
             "Off by default since the admin cleanup: the Library's skill builder "
             "(/library '+ New') is the supported path, and this page duplicated it with "
-            "a worse flow. Its POST handlers are gated with the page, so a stale "
-            "external button gets a redirect home rather than a silent publish."
+            "a worse flow. While it is off, a stale external button lands on the home "
+            "page rather than a publish form."
         ),
     ),
     Switch(
@@ -217,7 +217,7 @@ SWITCHES: tuple[Switch, ...] = (
         editable=True,
         description=(
             'The "Report a problem" rail/user-menu entry, its dialog, /me/issues '
-            "and /admin/issues. Off by default (TCRD-396): the feature shipped ahead "
+            "and /admin/issues. Off by default: the feature shipped ahead "
             "of an agreed support channel and reached every instance, including ones "
             "that already had one, with no way to withhold it. Hides UI only: "
             "/api/issues/* keeps serving, so a report already filed stays visible to "
@@ -225,6 +225,64 @@ SWITCHES: tuple[Switch, ...] = (
             "surface with nothing lost. Still requires a Postgres-backed instance "
             "underneath (issue_reports/issue_comments are a PG-only table pair, A3 "
             "ratchet) — opting in on DuckDB keeps the button hidden."
+        ),
+    ),
+    Switch(
+        name="chat_data_overview",
+        config_keys=("features", "chat_data_overview"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Chat on the kai-agent provider starts each conversation with a data overview "
+            "in its workspace (.claude/rules/agnes_data.md): the caller's tables ordered by "
+            "their own query history, columns for the ones they use, and metric SQL, plus "
+            "the semantic-model files under semantic/<slug>/. The agent is then told to plan "
+            "from that overview and to call catalog/schema only for what it does not show. "
+            "Off: the workspace and the instructions are exactly as before. No effect on the "
+            "docker provider or on a laptop workspace."
+        ),
+    ),
+    Switch(
+        name="chat_user_memory",
+        config_keys=("features", "chat_user_memory"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Web chat on the kai-agent provider remembers its user between conversations: "
+            "the agent can propose a note (a standing preference, what the person works on), "
+            "nothing is saved until the user approves it, and approved notes are loaded into "
+            "every later conversation. Each user can turn it off for themselves or start a "
+            "single conversation without it. Requires a Postgres-backed instance and agent "
+            "profiles; on DuckDB the switch does nothing. Off: saved notes are kept and unused."
+        ),
+    ),
+    Switch(
+        name="chat_durable_turns",
+        config_keys=("features", "chat_durable_turns"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Web chat records each turn and which server may run each conversation, so a "
+            "restart or a lost server ends a running answer as interrupted, with the part "
+            "that was already written, instead of leaving it spinning or running hidden. "
+            "Only one server runs a conversation at a time, and the stopped sandbox is "
+            "verified gone before the conversation takes new input. With this on, a "
+            "deploy ends running answers (the sandbox's process memory and any call in "
+            "flight are lost, nothing is replayed) instead of pausing them. Needs a "
+            "Postgres-backed instance; on DuckDB the switch does nothing. Off: today's "
+            "behaviour. Takes effect for conversations started after the save."
         ),
     ),
     Switch(
@@ -251,6 +309,24 @@ SWITCHES: tuple[Switch, ...] = (
             "where they were. Deliberately NOT covered: the chat's own greeting and "
             "the empty-Stack question that recommends data packages, which answer a "
             "user's question rather than narrating over it."
+        ),
+    ),
+    Switch(
+        name="chat_pdf_conversion",
+        config_keys=("features", "chat_pdf_conversion"),
+        env_var="",
+        kind="bool",
+        default=True,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Fallback for a chat upload the agent cannot read: a Word, PowerPoint, OpenDocument or "
+            "RTF file is rendered to a PDF by a background job, stored next to the original, and its "
+            "text reaches the agent in a following message. The original is never changed and a "
+            "document whose markup is over the size limit is refused, not converted. Requires a "
+            "Postgres-backed instance and LibreOffice in the image. Off: an unreadable upload gets "
+            "the plain note that the document could not be read."
         ),
     ),
     Switch(
@@ -417,12 +493,31 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="chat_foundation_mcp_enabled",
+        config_keys=("chat", "foundation_mcp_enabled"),
+        env_var="",
+        kind="bool",
+        default=True,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Lets the docker chat sandbox reach the HTTP foundation MCP tools "
+            "(`whoami` and the rest) as server `agnes-foundation`. Off: new sessions get "
+            "no `foundation_mcp` ticket and no `agnes-foundation` server, and "
+            "`POST /api/broker/agnes-foundation` answers 404 `foundation_mcp_disabled` "
+            "for sessions already running. The stdio `agnes` server is unaffected. Read "
+            "live by the broker per request and by the chat manager at each session spawn "
+            "— no restart needed."
+        ),
+    ),
+    Switch(
         name="session_analysis",
         config_keys=("session_analysis", "enabled"),
         env_var="AGNES_SESSION_ANALYSIS_ENABLED",
         kind="bool",
         default=False,
-        effect="restart",
+        effect="live",
         category="product",
         editable=True,
         description=(
@@ -436,7 +531,7 @@ SWITCHES: tuple[Switch, ...] = (
         env_var="AGNES_SESSION_ANALYSIS_CLUSTERING_ENABLED",
         kind="bool",
         default=False,
-        effect="restart",
+        effect="live",
         category="product",
         editable=True,
         description=(
@@ -444,6 +539,22 @@ SWITCHES: tuple[Switch, ...] = (
             "/admin/session-analysis). Requires the `agnes[embeddings]` extra — the "
             "`-rich` image — for the embedding model and scikit-learn; it makes no LLM "
             "calls of its own. Needs `session_analysis` on as well."
+        ),
+    ),
+    Switch(
+        name="corporate_memory_v2",
+        config_keys=("corporate_memory_v2", "enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "The rebuilt corporate memory. Session analysis records what users teach, "
+            "correct or find missing as memory signals (GET /api/memory/signals). Adds one "
+            "LLM call per lesson found, not per conversation. Needs `session_analysis` on. "
+            "Postgres-only. While on, the legacy `corporate_memory` settings are hidden."
         ),
     ),
     Switch(
@@ -501,14 +612,32 @@ SWITCHES: tuple[Switch, ...] = (
         editable=False,
         lock_reason=(
             "Artifacts need a dedicated reader host (`artifacts.host`, a DNS name "
-            "under the instance's wildcard) and an object-store bucket "
-            "(`artifacts.object_store.bucket`); flipping the flag without them fails "
-            "startup. Configure both in instance.yaml and restart."
+            "under the instance's wildcard) and an object store: an S3-compatible or GCS "
+            "bucket (`artifacts.object_store.bucket`) or a local directory "
+            "(`artifacts.object_store.backend: local`); flipping the flag without them "
+            "fails startup. Configure both in instance.yaml and restart."
         ),
         description=(
             "Artifacts: self-contained HTML/Markdown documents published at a stable "
             "link on a dedicated host, with versions, comments, Reader/Commenter/Editor roles "
             "and design systems. Off by default."
+        ),
+    ),
+    Switch(
+        name="artifacts_list_preview",
+        config_keys=("features", "artifacts_list_preview"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Offers every user two new artifacts lists to compare, /artifacts-preview (a "
+            "sidebar) and /artifacts-filters (search and filters): a banner on /artifacts "
+            "invites them and each page collects visits and a thumbs vote with an optional, "
+            "admin-visible comment. Off hides the banner, both pages and the feedback API. "
+            "Requires artifacts and the Postgres app-state backend."
         ),
     ),
     Switch(
@@ -634,7 +763,7 @@ SWITCHES: tuple[Switch, ...] = (
         editable=True,
         description=(
             "Accept the MCP bearer token as a ?token= query param on SSE GET, for clients "
-            "that cannot set headers. OFF by default since the #1656 audit follow-up (was "
+            "that cannot set headers. OFF by default since an audit follow-up (was "
             "grandfathered on) — the token lands in every request log when used (CWE-598), "
             "plus browser history and proxy access logs. Turn this on only for a documented "
             "client that genuinely cannot send the Authorization header; every connection "
@@ -790,21 +919,24 @@ SWITCHES: tuple[Switch, ...] = (
         config_keys=("mcp", "source_url_runtime_enforce"),
         env_var="AGNES_MCP_SOURCE_URL_RUNTIME_ENFORCE",
         kind="bool",
-        default=False,
+        default=True,
         effect="live",
         category="operations",
         editable=True,
         description=(
             "Enforce the DNS-free half of the MCP source url policy (scheme + "
-            "literal-IP checks) at the two runtime forward seams too, not only when a "
-            "source is configured (#1216). Off by default: a source that is enabled "
-            "and was registered before this policy existed, or before "
-            "`mcp.source_url_strict` was turned on, keeps forwarding exactly as it "
-            "does today. BEFORE turning this on, review the `url_policy_verdict` "
-            "column on the admin MCP source list (GET /api/admin/mcp-sources or "
-            "`agnes admin mcp source list`) for any `would_refuse` row and fix its "
-            "url first — this switch converts each one from a silent warning into a "
-            "refused call the next time that tool is invoked, with no other notice."
+            "literal-IP checks) every time Agnes dials an http/sse MCP source with a "
+            "credential — tool calls, scheduled materialize, admin introspection and "
+            "an analyst's own connection test — not only when a source is configured. "
+            "On by default. A source whose url the policy refuses (a "
+            "link-local, reserved or unspecified literal IP, cleartext http to a "
+            "public literal IP, a non-http(s) scheme) fails at call time before any "
+            "credential is resolved; private, loopback and hostname urls are not "
+            "affected. Every such row is listed as `would_refuse` in the "
+            "`url_policy_verdict` column of the admin MCP source list (GET "
+            "/api/admin/mcp-sources or `agnes admin mcp source list`) and logged as a "
+            "WARNING at startup. Fix its url; turning this off restores the "
+            "unenforced behaviour."
         ),
     ),
     Switch(
@@ -898,7 +1030,7 @@ SWITCHES: tuple[Switch, ...] = (
         editable=True,
         description=(
             "Cost guardrail (bytes) for `agnes pull`'s auto-snapshot of an "
-            "access-policied `server_only` table (#2536, follow-up to #1979): the "
+            "access-policied `server_only` table: the "
             "first time an analyst has no local copy, `pull` fetches their own "
             "filtered slice via the same mechanism `agnes snapshot create` uses, "
             "gated by this estimate check (mirrors "
@@ -908,6 +1040,57 @@ SWITCHES: tuple[Switch, ...] = (
             "points at `agnes snapshot create <table> --select ... --where ...` "
             "instead. Set 0 to disable auto-snapshot entirely (falls back to the "
             "plain skip)."
+        ),
+    ),
+    Switch(
+        name="wallet",
+        config_keys=("wallet", "enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Agent Wallet: agents pay x402 services from the instance's operating wallet "
+            "within a Spending Mandate a user gives them. Gates only NEW spending "
+            "authority (creating mandates and purchases): reconciliation, finance views, "
+            "freezes and key provisioning keep working when it is off, and the Wallet page "
+            "stays visible to grant holders once a wallet has ever been provisioned. "
+            "Postgres-only (A3 ratchet). Experimental - off by default."
+        ),
+    ),
+    Switch(
+        name="wallet_intent_check",
+        config_keys=("wallet", "intent_check_enabled"),
+        env_var="",
+        kind="bool",
+        default=True,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Before an Agent Wallet purchase is signed, a model compares the purchase "
+            "with the Spending Mandate's task and refuses a mismatch. On by default; "
+            "turn off only where the extra model call is unwanted."
+        ),
+    ),
+    Switch(
+        name="voice_calls",
+        config_keys=("voice", "enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Voice calls to agents: users call an agent from its card on /agents or by "
+            "dialling the agent's phone number, and a speech-to-speech model answers with "
+            "the agent's instructions. Needs the Gemini API key (and the Twilio credentials "
+            "for phone calls) in the voice secrets. Also gates instructions from an artifact: "
+            "binding an agent to an artifact as its instructions. Postgres-only. Experimental - "
+            "off by default."
         ),
     ),
     Switch(
@@ -1030,13 +1213,13 @@ SWITCHES: tuple[Switch, ...] = (
         env_var="AGNES_ACL_SYNC_INTERVAL_HOURS",
         kind="int",
         default=4,
-        effect="restart",
+        effect="live",
         category="product",
         editable=True,
         description=(
             "Hours between SharePoint ACL sync runs (scope + zone root permission "
             "re-reads). The source-side revocation window is at most this long. "
-            "Read by the scheduler sidecar at startup."
+            "The scheduler re-reads it every minute, so a change applies within about a minute."
         ),
     ),
     Switch(
@@ -1076,6 +1259,71 @@ SWITCHES: tuple[Switch, ...] = (
             "cadence. Daily by default so a newly broken-inheritance subtree is "
             "detected within ~a day (MUST NOT posture); raise it if the Graph probe "
             "budget on a very large tenant becomes a problem."
+        ),
+    ),
+    Switch(
+        name="claude_http_mcp",
+        config_keys=("features", "claude_http_mcp"),
+        env_var="AGNES_CLAUDE_HTTP_MCP",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Register the hosted HTTP MCP server (`agnes_server`) in Claude Code next to the "
+            "local stdio server when the CLI converges the user-scope layer. Off: Claude Code "
+            "keeps the local stdio server only, as before. Codex is unaffected by this switch."
+        ),
+    ),
+    Switch(
+        name="agent_job_durable_runs",
+        config_keys=("features", "agent_job_durable_runs"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="operations",
+        editable=True,
+        description=(
+            "Agent runs (the agent API, schedules, webhook triggers, artifact watches) are created as "
+            "durable `agent_run` jobs that the gateway hosting the session completes when the turn ends, "
+            "instead of a worker slot waiting for the answer. Off: every producer uses the existing "
+            "`agent_response` path unchanged. Needs a Postgres-backed instance with chat on; anywhere else "
+            "the producers keep the existing path. Turn on only once every gateway and worker runs a release "
+            "that consumes `agent_run` jobs."
+        ),
+    ),
+    Switch(
+        name="agent_run_cancel",
+        config_keys=("features", "agent_run_cancel"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="operations",
+        editable=True,
+        description=(
+            "Let the person who started an agent run, the agent's owner for runs under the owner's own "
+            "permissions, and an Admin request a stop of the run (`POST /api/v1/agent-runs/{run_id}/cancel`, "
+            "`agnes agent run cancel`, MCP `agent_run_cancel`). A stop is reported confirmed only on evidence. "
+            "Off: the cancel surfaces answer `409 feature_disabled`. Needs a Postgres-backed instance. Turn on "
+            "only once every gateway, API process and worker runs a release that carries the cancellation core."
+        ),
+    ),
+    Switch(
+        name="mcp_fast_start_windows",
+        config_keys=("features", "mcp_fast_start_windows"),
+        env_var="AGNES_MCP_FAST_START_WINDOWS",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Let `agnes mcp` on Windows start the stdio MCP server before the rest of the CLI "
+            "loads (the fast path macOS and Linux always use). Off until verified on Windows: "
+            "the fast path skips the console UTF-8 setup the full CLI performs."
         ),
     ),
 )

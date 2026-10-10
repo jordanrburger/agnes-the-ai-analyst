@@ -20,6 +20,7 @@ from pathlib import Path
 import pytest
 
 from app import documentation
+from app.web.page_registry import routes_document
 from tests.test_web_guide_skill_sync import ALLOWED_EXTRA_PATHS, _admin_nav_paths
 from tests.test_web_nav_user_parity import _user_facing_page_routes
 
@@ -38,6 +39,15 @@ _POSITIONAL_RE = re.compile(
 _PUBLIC_PAGES: dict[str, str] = {
     "/privacy": "app/web/router.py::privacy_page — deliberately unauthenticated privacy statement",
 }
+
+
+def _spa_only_pages() -> set[str]:
+    manifest = routes_document()
+    return {
+        r["path"]
+        for r in manifest["routes"]
+        if r.get("spa") and r.get("legacy") is False and not r.get("admin", True) and "{" not in r["path"]
+    }
 
 
 def _auth(token: str) -> dict:
@@ -66,7 +76,13 @@ def test_the_docs_directory_ships_in_the_image():
 
 @pytest.mark.parametrize("page", documentation.all_pages(), ids=lambda p: p.slug)
 def test_in_app_links_point_at_live_pages(page):
-    live = _user_facing_page_routes() | _admin_nav_paths() | set(ALLOWED_EXTRA_PATHS) | set(_PUBLIC_PAGES)
+    live = (
+        _user_facing_page_routes()
+        | _spa_only_pages()
+        | _admin_nav_paths()
+        | set(ALLOWED_EXTRA_PATHS)
+        | set(_PUBLIC_PAGES)
+    )
     slugs = {p.slug: p for p in documentation.all_pages()}
     for target in _LINK_RE.findall(page.prose()):
         path, _, anchor = target.partition("#")
@@ -167,15 +183,13 @@ def test_an_unreadable_gate_hides_its_page(docs_dir, monkeypatch):
     assert documentation.visible_pages() == []
 
 
-def test_substitute_and_render(docs_dir):
-    _write(docs_dir, "p", body="Use {{brand}} at {{ server_url }}.\n\n## Set up {{ brand }}\n\n<script>x</script>\n")
+def test_substitute(docs_dir):
+    _write(docs_dir, "p", body="Use {{brand}} at {{ server_url }}.\n\n## Set up {{ brand }}\n")
     page = documentation.get_page("p")
     assert page is not None
     md = documentation.substitute(page.body, brand="Acme AI", server_url="https://ai.example.com")
     assert "Use Acme AI at https://ai.example.com." in md
-    html = documentation.render_html(md)
-    assert '<h2 id="set-up-acme-ai">' in html
-    assert "<script>" not in html  # raw HTML is text, never markup
+    assert "## Set up Acme AI" in md
 
 
 def test_links_to_a_hidden_page_become_text(docs_dir, monkeypatch):
@@ -225,7 +239,7 @@ def test_links_to_a_switched_off_product_page_become_text(docs_dir, monkeypatch)
 
 
 def test_gated_paths_are_live_routes_with_known_gates():
-    live = _user_facing_page_routes()
+    live = _user_facing_page_routes() | _spa_only_pages()
     for key, gate in documentation.GATED_PATHS.items():
         assert gate in documentation.FEATURE_GATES, f"{key}: unknown gate {gate!r}"
         assert key.split("#", 1)[0] in live, f"{key} is not a live signed-in page"
@@ -256,42 +270,36 @@ def two_pages(docs_dir, monkeypatch):
 
 def test_web_index_and_page(seeded_app, two_pages):
     client, token = seeded_app["client"], seeded_app["analyst_token"]
-    index = client.get("/documentation", headers=_auth(token))
-    assert index.status_code == 200
-    assert 'href="/documentation/getting-started"' in index.text
-    assert "/documentation/apps" not in index.text  # feature off → not listed
+    for path in ("/documentation", "/documentation?q=first+steps"):
+        index = client.get(path, headers=_auth(token))
+        assert index.status_code == 200
+        assert 'id="agnes-spa"' in index.text and 'id="agnes-bootstrap"' in index.text
+    assert client.get("/_legacy/documentation", headers=_auth(token)).status_code == 404
 
     page = client.get("/documentation/getting-started", headers=_auth(token))
     assert page.status_code == 200
-    assert '<h2 id="first-steps">' in page.text
-    assert 'href="/library"' in page.text
-    assert "{{" not in page.text
+    assert 'id="agnes-spa"' in page.text
 
     assert client.get("/documentation/apps", headers=_auth(token)).status_code == 404
     assert client.get("/documentation/nope", headers=_auth(token)).status_code == 404
-
-
-def test_web_search(seeded_app, two_pages):
-    resp = seeded_app["client"].get("/documentation?q=first+steps", headers=_auth(seeded_app["analyst_token"]))
-    assert resp.status_code == 200
-    assert "1 result" in resp.text and 'href="/documentation/getting-started"' in resp.text
 
 
 def test_documentation_api_stays_its_own_page(seeded_app, two_pages):
     """`/documentation/{slug}` is registered after `/documentation/api`."""
     resp = seeded_app["client"].get("/documentation/api", headers=_auth(seeded_app["analyst_token"]))
     assert resp.status_code == 200
-    assert "docs-shell" not in resp.text
+    assert 'id="agnes-spa"' not in resp.text
 
 
-def test_web_requires_auth(seeded_app, two_pages):
-    resp = seeded_app["client"].get("/documentation", follow_redirects=False)
+@pytest.mark.parametrize("path", ["/documentation", "/documentation/getting-started"])
+def test_web_requires_auth(seeded_app, two_pages, path):
+    resp = seeded_app["client"].get(path, follow_redirects=False)
     assert resp.status_code in (302, 401, 403)
 
 
 def test_account_menu_links_the_documentation(seeded_app):
     resp = seeded_app["client"].get("/how-it-works", headers=_auth(seeded_app["analyst_token"]))
-    assert 'href="/documentation">Documentation</a>' in resp.text
+    assert 'href="/documentation">' in resp.text and "<span>Documentation</span></a>" in resp.text
 
 
 def test_how_it_works_hands_off_to_the_documentation(seeded_app):
@@ -380,3 +388,29 @@ def test_mcp_tools_are_registered():
     from app.api.mcp.foundation_tools import FOUNDATION_TOOL_NAMES
 
     assert {"documentation_search", "documentation_get"} <= set(FOUNDATION_TOOL_NAMES)
+
+
+def test_every_shipped_page_fits_in_one_documentation_list_call():
+    from app.api.documentation import MAX_LIST_LIMIT
+
+    assert len(documentation.all_pages()) <= MAX_LIST_LIMIT, (
+        "the /documentation React index lists pages with one GET /api/documentation call capped at "
+        f"{MAX_LIST_LIMIT}; add pagination to the endpoint before shipping more pages"
+    )
+
+
+def test_purchased_access_page_follows_the_wallet_switch():
+    pages = {p.slug: p for p in documentation.all_pages()}
+    assert pages["purchased-access"].requires == "wallet"
+
+
+@pytest.mark.parametrize(
+    ("voice", "agents", "visible"),
+    [(True, True, True), (True, False, False), (False, True, False)],
+)
+def test_the_voice_calls_gate_needs_the_switch_and_agents(monkeypatch, voice, agents, visible):
+    import app.switches
+
+    monkeypatch.setattr(app.switches, "switch_value", lambda name: voice if name == "voice_calls" else None)
+    monkeypatch.setattr(documentation, "_gate_agent_profiles", lambda: agents)
+    assert documentation.FEATURE_GATES["voice_calls"]() is visible

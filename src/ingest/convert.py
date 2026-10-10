@@ -146,6 +146,7 @@ import threading
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path
+from xml.etree import ElementTree
 
 logger = logging.getLogger(__name__)
 
@@ -182,7 +183,29 @@ DOCLING_SUFFIXES = frozenset({".docx", ".pptx"})
 #: non-archive behind one of these suffixes as prose — ASCII garbage comes
 #: back as UTF-16 mojibake — and a silently indexed wrong document is worse
 #: than a refusal naming the file.
-_OOXML_SUFFIXES = frozenset({".docx", ".pptx", ".xlsx"})
+_OOXML_MUST_BE_ZIP_SUFFIXES = frozenset({".docx", ".pptx", ".xlsx"})
+_OOXML_SPREADSHEET_SUFFIXES = frozenset({".xlsx", ".xlsm", ".xlsb", ".xltx", ".xltm"})
+_OOXML_SUFFIXES = frozenset(
+    {
+        ".docx",
+        ".docm",
+        ".dotx",
+        ".dotm",
+        ".pptx",
+        ".pptm",
+        ".potx",
+        ".potm",
+        ".ppsx",
+        ".ppsm",
+    }
+    | _OOXML_SPREADSHEET_SUFFIXES
+)
+
+_OOXML_MAX_MEMBERS = 20_000
+
+_OOXML_MAX_MARKUP_BYTES = 64 * 1024 * 1024
+
+_OOXML_BINARY_PART_MARKERS = ("/media/", "/embeddings/")
 
 #: Separator written between PDF pages.
 PAGE_BREAK = "\n\n---\n\n"
@@ -407,6 +430,75 @@ DETERMINISTIC_ERROR_CLASSES = frozenset(
         ERROR_CLASS_INGEST_ERROR,
     }
 )
+
+
+def _ooxml_limit(key: str, default: int) -> int:
+    from app.instance_config import get_value
+
+    try:
+        value = int(get_value("extraction", key, default=default))
+    except (TypeError, ValueError):
+        return default
+    return default if value < 0 else value
+
+
+def ooxml_total_limit_mb() -> int:
+    return _ooxml_limit("ooxml_max_uncompressed_mb", 512)
+
+
+def _is_binary_part(member: zipfile.ZipInfo, binary_markers: tuple[str, ...]) -> bool:
+    return any(marker in f"/{member.filename}" for marker in binary_markers)
+
+
+def ooxml_size_violation(
+    members: list[zipfile.ZipInfo], suffix: str, binary_markers: tuple[str, ...] = _OOXML_BINARY_PART_MARKERS
+) -> str | None:
+    if len(members) > _OOXML_MAX_MEMBERS:
+        return f"OOXML archive holds {len(members)} parts, over the {_OOXML_MAX_MEMBERS} limit"
+    total_limit = ooxml_total_limit_mb() * 1024 * 1024
+    total = sum(member.file_size for member in members)
+    if total_limit > 0 and total > total_limit:
+        return (
+            f"OOXML archive expands to {total // (1024 * 1024)} MiB in total, "
+            f"over the {total_limit // (1024 * 1024)} MiB limit"
+        )
+    if suffix in _OOXML_SPREADSHEET_SUFFIXES:
+        return None
+    markup_bytes = sum(member.file_size for member in members if not _is_binary_part(member, binary_markers))
+    if markup_bytes > _OOXML_MAX_MARKUP_BYTES:
+        return (
+            f"OOXML archive expands to {markup_bytes // (1024 * 1024)} MiB of markup, "
+            f"over the {_OOXML_MAX_MARKUP_BYTES // (1024 * 1024)} MiB limit"
+        )
+    return None
+
+
+def oversized_ooxml_reason(path: Path) -> str | None:
+    suffix = path.suffix.lower()
+    if suffix not in _OOXML_SUFFIXES:
+        return None
+    try:
+        with zipfile.ZipFile(path) as archive:
+            members = archive.infolist()
+    except (zipfile.BadZipFile, OSError):
+        return None
+    return ooxml_size_violation(members, suffix)
+
+
+_OPENDOCUMENT_BINARY_PART_MARKERS = ("/Pictures/", "/Thumbnails/")
+
+
+def _refuse_oversized_ooxml(
+    path: Path, filename: str, suffix: str, binary_markers: tuple[str, ...] = _OOXML_BINARY_PART_MARKERS
+) -> None:
+    try:
+        with zipfile.ZipFile(path) as archive:
+            members = archive.infolist()
+    except (zipfile.BadZipFile, OSError) as exc:
+        raise ConversionError(filename, f"unreadable OOXML archive: {exc}") from exc
+    reason = ooxml_size_violation(members, suffix, binary_markers)
+    if reason:
+        raise ConversionError(filename, reason)
 
 
 class ConversionError(RuntimeError):
@@ -967,8 +1059,10 @@ def convert_to_markdown(
     # and neither a LibreOffice resave nor a CSV/PDF rescue rung can make one
     # out of it — so the rescue chain would burn three subprocesses to reach
     # the same answer this line gives for free.
-    if suffix in _OOXML_SUFFIXES and not zipfile.is_zipfile(path):
+    if suffix in _OOXML_MUST_BE_ZIP_SUFFIXES and not zipfile.is_zipfile(path):
         raise ConversionError(filename, f"not an OOXML archive — a '{suffix}' must be a zip package")
+    if suffix in _OOXML_SUFFIXES and zipfile.is_zipfile(path):
+        _refuse_oversized_ooxml(path, filename, suffix)
 
     rescue = ""
     if suffix in PASSTHROUGH_SUFFIXES or (not suffix and declared in _PASSTHROUGH_MIMES):
@@ -1138,6 +1232,29 @@ _LIBREOFFICE_LOCK = threading.Lock()
 #: must not inherit (and race on) the parent's profile.
 _LIBREOFFICE_PROFILES: dict[int, str] = {}
 
+_NETWORK_ISOLATION_PREFIX = ("unshare", "-rn", "--")
+_network_isolation_probe: list[bool] = []
+
+
+def network_isolation_available() -> bool:
+    if not _network_isolation_probe:
+        available = False
+        if shutil.which("unshare") is not None:
+            try:
+                probe = subprocess.run(
+                    [*_NETWORK_ISOLATION_PREFIX, "true"], capture_output=True, timeout=10, check=False
+                )
+                available = probe.returncode == 0
+            except (OSError, subprocess.SubprocessError):
+                available = False
+        if not available:
+            logger.warning(
+                "convert: network isolation for LibreOffice is unavailable on this host; "
+                "only the document-level checks keep conversions from fetching external resources"
+            )
+        _network_isolation_probe.append(available)
+    return _network_isolation_probe[0]
+
 
 def _libreoffice_profile_dir() -> str:
     """A LibreOffice ``UserInstallation`` directory private to this process,
@@ -1171,7 +1288,16 @@ def _libreoffice_exit_error_class(returncode: int) -> str:
     return ERROR_CLASS_LIBREOFFICE_NO_OUTPUT
 
 
-def _run_libreoffice_convert(path: Path, filename: str, target_format: str, *, engine: str) -> Path:
+def _run_libreoffice_convert(
+    path: Path,
+    filename: str,
+    target_format: str,
+    *,
+    engine: str,
+    timeout: float | None = None,
+    isolate_network: bool = False,
+    wait_for_lock: bool = True,
+) -> Path:
     """Shell out to headless LibreOffice (``soffice --headless --convert-to
     <target> --outdir <tmpdir> <file>``) and return the path to the
     converted file, inside a throwaway temp directory.
@@ -1197,6 +1323,7 @@ def _run_libreoffice_convert(path: Path, filename: str, target_format: str, *, e
     if shutil.which("soffice") is None:
         raise MissingConversionDependency(filename, "libreoffice", engine=engine)
 
+    effective_timeout = LIBREOFFICE_TIMEOUT_SECONDS if timeout is None else timeout
     tmpdir = tempfile.mkdtemp(prefix="agnes-libreoffice-")
     try:
         try:
@@ -1207,9 +1334,12 @@ def _run_libreoffice_convert(path: Path, filename: str, target_format: str, *, e
             # parallelism is across worker child processes, so a per-process
             # profile + lock costs nothing there and makes an in-process
             # caller (threads) serialize instead of fail.
-            with _LIBREOFFICE_LOCK:
+            if not _LIBREOFFICE_LOCK.acquire(blocking=wait_for_lock):
+                raise ConversionBusy(filename, "libreoffice is busy with another conversion", engine=engine)
+            try:
                 completed = subprocess.run(
                     [
+                        *(_NETWORK_ISOLATION_PREFIX if isolate_network and network_isolation_available() else ()),
                         "soffice",
                         f"-env:UserInstallation=file://{_libreoffice_profile_dir()}",
                         "--headless",
@@ -1221,13 +1351,15 @@ def _run_libreoffice_convert(path: Path, filename: str, target_format: str, *, e
                         str(path),
                     ],
                     capture_output=True,
-                    timeout=LIBREOFFICE_TIMEOUT_SECONDS,
+                    timeout=effective_timeout,
                     check=False,
                 )
+            finally:
+                _LIBREOFFICE_LOCK.release()
         except subprocess.TimeoutExpired as exc:
             raise ConversionError(
                 filename,
-                f"libreoffice conversion timed out after {LIBREOFFICE_TIMEOUT_SECONDS}s",
+                f"libreoffice conversion timed out after {effective_timeout}s",
                 engine=engine,
                 error_class=ERROR_CLASS_TIMEOUT,
             ) from exc
@@ -1254,7 +1386,14 @@ def _run_libreoffice_convert(path: Path, filename: str, target_format: str, *, e
         raise
 
 
-def convert_office_to_pdf(path: Path, filename: str) -> Path:
+def convert_office_to_pdf(
+    path: Path,
+    filename: str,
+    *,
+    timeout: float | None = None,
+    isolate_network: bool = False,
+    wait_for_lock: bool = True,
+) -> Path:
     """Convert one Office document to PDF with this process's LibreOffice.
 
     The public face of ``_run_libreoffice_convert`` for callers that want the
@@ -1263,7 +1402,15 @@ def convert_office_to_pdf(path: Path, filename: str) -> Path:
     The returned PDF lives in a fresh temp directory the CALLER must remove
     (``shutil.rmtree(result.parent)``).
     """
-    return _run_libreoffice_convert(path, filename, "pdf", engine=ENGINE_DECK_PREVIEW)
+    return _run_libreoffice_convert(
+        path,
+        filename,
+        "pdf",
+        engine=ENGINE_DECK_PREVIEW,
+        timeout=timeout,
+        isolate_network=isolate_network,
+        wait_for_lock=wait_for_lock,
+    )
 
 
 def _convert_legacy_office(path: Path, filename: str, suffix: str, *, max_chars: int) -> tuple[str, str, str]:
@@ -1608,6 +1755,65 @@ def _convert_pdf(path: Path, filename: str, *, source_path: str | None = None) -
 
 
 # ------------------------------------------------------------------ helpers
+
+
+class ExternalReferenceRefused(ConversionError):
+    pass
+
+
+class ConversionBusy(ConversionError):
+    pass
+
+
+_RELATIONSHIPS_MEMBER_MAX_BYTES = 1024 * 1024
+_NON_FETCHED_RELATIONSHIP_TYPES = ("/hyperlink",)
+
+
+EXTERNAL_REFERENCE_SCANNED_SUFFIXES = frozenset({".docx", ".pptx", ".potx"})
+
+
+def is_scanned_for_external_references(path: Path, filename: str) -> bool:
+    if Path(filename).suffix.lower() not in EXTERNAL_REFERENCE_SCANNED_SUFFIXES:
+        return False
+    try:
+        with zipfile.ZipFile(path) as archive:
+            names = set(archive.namelist())
+            return "[Content_Types].xml" in names and "mimetype" not in names
+    except (zipfile.BadZipFile, OSError):
+        return False
+
+
+def refuse_external_references(path: Path, filename: str) -> None:
+    if Path(filename).suffix.lower() not in EXTERNAL_REFERENCE_SCANNED_SUFFIXES:
+        return
+    try:
+        with zipfile.ZipFile(path) as archive:
+            for member in archive.infolist():
+                if not member.filename.lower().endswith(".rels"):
+                    continue
+                if member.file_size > _RELATIONSHIPS_MEMBER_MAX_BYTES:
+                    raise ExternalReferenceRefused(filename, "document relationships are unusually large")
+                root = ElementTree.fromstring(archive.read(member))
+                for relationship in root.iter():
+                    if relationship.tag.rpartition("}")[2] != "Relationship":
+                        continue
+                    if relationship.get("TargetMode", "").lower() != "external":
+                        continue
+                    if relationship.get("Type", "").endswith(_NON_FETCHED_RELATIONSHIP_TYPES):
+                        continue
+                    raise ExternalReferenceRefused(filename, "document links to an external resource")
+    except (zipfile.BadZipFile, ElementTree.ParseError, OSError) as exc:
+        raise ConversionError(filename, f"unreadable OOXML archive: {exc}") from exc
+
+
+def refuse_oversized_office_markup(path: Path, filename: str) -> None:
+    suffix = Path(filename).suffix.lower()
+    if suffix == ".potx":
+        suffix = ".pptx"
+    if suffix in {".docx", ".pptx"}:
+        _refuse_oversized_ooxml(path, filename, suffix)
+    elif zipfile.is_zipfile(path):
+        _refuse_oversized_ooxml(path, filename, ".docx", _OPENDOCUMENT_BINARY_PART_MARKERS)
 
 
 def _file_size(path: Path) -> int:

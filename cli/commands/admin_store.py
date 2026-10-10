@@ -29,6 +29,109 @@ from cli.v2_client import (
 admin_store_app = typer.Typer(help="Admin: bulk Store ops (pull / push / info)")
 
 
+submissions_app = typer.Typer(help="Review queue: list, retry and override store submissions")
+admin_store_app.add_typer(submissions_app, name="submissions")
+
+_OVERRIDE_REASON_MIN = 4
+_OVERRIDE_REASON_MAX = 2000
+
+
+def _override_reason(value: str) -> str:
+    if not _OVERRIDE_REASON_MIN <= len(value) <= _OVERRIDE_REASON_MAX:
+        raise typer.BadParameter(f"must be {_OVERRIDE_REASON_MIN}-{_OVERRIDE_REASON_MAX} characters (got {len(value)})")
+    return value
+
+
+@submissions_app.command("list")
+def submissions_list(
+    status: str | None = typer.Option(
+        None, "--status", help="Comma-separated: blocked_inline, blocked_llm, review_error, pending_llm, ..."
+    ),
+    submitter: str | None = typer.Option(None, "--submitter", help="Submitter user id (exact match)."),
+    type: str | None = typer.Option(None, "--type", help="skill | agent | plugin"),
+    name: str | None = typer.Option(None, "--name", help="Case-insensitive name substring."),
+    version: str | None = typer.Option(None, "--version", help="Case-insensitive version substring."),
+    limit: int = typer.Option(100, "--limit", help="Max rows (server clamps to 1-500)."),
+    skip: int = typer.Option(0, "--skip", help="Rows to skip."),
+    json_out: bool = typer.Option(False, "--json", help="Emit raw JSON."),
+):
+    """List store submissions newest-first (admin only)."""
+    params: dict = {}
+    for key, value in (
+        ("status", status),
+        ("submitter", submitter),
+        ("type", type),
+        ("name", name),
+        ("version", version),
+    ):
+        if value:
+            params[key] = value
+    params["limit"] = limit
+    if skip:
+        params["skip"] = skip
+    try:
+        body = api_get_json("/api/admin/store/submissions", **params)
+    except V2ClientError as e:
+        typer.echo(str(e), err=True)
+        raise typer.Exit(1) from e
+    if json_out:
+        typer.echo(json.dumps(body, indent=2))
+        return
+    items = body.get("items", [])
+    if not items:
+        typer.echo("No submissions match.")
+        return
+    for item in items:
+        typer.echo(
+            f"{item.get('id')}  {item.get('status')}  {item.get('type')}  "
+            f"{item.get('name')}@{item.get('version') or '-'}  {item.get('submitter_email') or '-'}"
+        )
+    typer.echo(f"{len(items)} of {body.get('total', len(items))} shown.")
+
+
+@submissions_app.command("retry")
+def submissions_retry(
+    submission_id: str = typer.Argument(..., help="Submission id."),
+):
+    """Re-queue the LLM review of a submission (admin only).
+
+    Eligible: review_error, blocked_llm, pending_llm, unpublished. Refused with
+    409 review_in_flight while a review is already running.
+    """
+    try:
+        body = api_post_json(f"/api/admin/store/submissions/{submission_id}/retry", {})
+    except V2ClientError as e:
+        typer.echo(str(e), err=True)
+        raise typer.Exit(1) from e
+    typer.echo(f"Retry queued for {submission_id}: status {body.get('status')}.")
+
+
+@submissions_app.command("override")
+def submissions_override(
+    submission_id: str = typer.Argument(..., help="Submission id."),
+    reason: str = typer.Option(
+        ...,
+        "--reason",
+        callback=_override_reason,
+        help="Why the verdict is overridden (4-2000 characters). Recorded in the audit trail.",
+    ),
+):
+    """Force-publish a blocked submission (admin only).
+
+    An override always publishes the submission and notifies the submitter;
+    there is no way to override without publishing.
+    """
+    try:
+        body = api_post_json(
+            f"/api/admin/store/submissions/{submission_id}/override",
+            {"reason": reason},
+        )
+    except V2ClientError as e:
+        typer.echo(str(e), err=True)
+        raise typer.Exit(1) from e
+    typer.echo(f"Overridden and published: submission {submission_id}, entity {body.get('entity_id')}.")
+
+
 @admin_store_app.command("lint-findings")
 def lint_findings(
     include_dismissed: bool = typer.Option(

@@ -52,13 +52,20 @@ untrusted string) to `innerHTML` directly.
 - ❌ `el.innerHTML = marked.parse(x)`, or building HTML by interpolating
   untrusted values into a template string assigned to `innerHTML`.
 
-Two markdown dialects ship, on purpose. Chat surfaces use `renderMarkdownSafe`
-(the full dialect, sanitized after parsing). The issue thread on `/me/issues`
-and `/admin/issues` uses `js/issue_markdown.js`, a smaller dialect that parses
-to an AST and builds nodes with `createElement` — no HTML string, so no
-blocklist to be incomplete — because those bodies include comments synced from
-a customer's own support tracker. Do not add a third: extend one of these, and
-keep `issue_markdown.js` free of `innerHTML`.
+Three markdown renderers ship, on purpose. Chat surfaces use
+`renderMarkdownSafe` (the full dialect, sanitized after parsing). Session
+transcripts and artifact pages use `js/issue_markdown.js`, a smaller dialect
+that parses to an AST and builds nodes with `createElement` (no HTML string,
+so no blocklist to be incomplete). React pages use the design system's
+`Markdown` (react-markdown: React elements, raw HTML escaped, unsafe URL
+schemes dropped). The issue thread on `/me/issues` and `/admin/issues`, whose
+bodies include comments synced from a customer's own support tracker, renders
+through `IssueMarkdown` (`web/src/features/issues/IssueMarkdown.tsx`): the
+design `Markdown` with a single newline as a line break, and diagram fences
+and `icon:` tokens kept as code.
+`web/src/features/issues/IssueMarkdown.test.tsx` pins that dialect. Do not add
+a fourth: extend one of these, keep `issue_markdown.js` free of `innerHTML`,
+and never add `rehype-raw` or `dangerouslySetInnerHTML` to the issue thread.
 
 ## 4. Admin-authored templates — sandbox them (F4)
 
@@ -117,10 +124,11 @@ an unbounded MCP tool-result check once grew the queue past whatever `response_f
 guard held itself to) can otherwise exhaust memory just as effectively as a slow schema can.
 
 Text the model wrote is untrusted too, because whoever writes the prompt steers it: a
-`(.*?)` after an opening delimiter that may never close is quadratic. `_strip_fence` was
-(40,000 spaces after an unclosed fence: 3.6 s, in the API process); it is two `str.find`
-calls now (`app/chat/sources.py::_first_block_span` is the same idea: an anchored search for the
-opener and a `str.find` for the closer).
+`(.*?)` after an opening delimiter that may never close is quadratic. The answer's fence regex was
+(40,000 spaces after an unclosed fence: 3.6 s, in the API process); fences are read by a
+line-anchored scan with no lazy quantifier now (`app/chat/structured_output.py::_fence_blocks`;
+`app/chat/sources.py::_first_block_span` is the same idea: an anchored search for the opener and a
+`str.find` for the closer).
 
 ## 6. Filesystem paths from untrusted names — validate + contain (F6, F15)
 

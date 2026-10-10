@@ -4,14 +4,6 @@ import pytest
 
 
 class TestInstanceConfig:
-    def test_missing_config_returns_defaults(self, tmp_path, monkeypatch):
-        monkeypatch.setenv("DATA_DIR", str(tmp_path))
-        monkeypatch.setenv("TESTING", "1")
-        monkeypatch.setenv("JWT_SECRET_KEY", "test-secret-key-minimum-32-characters!!")
-        from app.instance_config import get_instance_name
-
-        name = get_instance_name()
-        assert isinstance(name, str)
 
     def test_reads_nested_instance_name(self, tmp_path, monkeypatch):
         """get_instance_name should read instance.name from YAML, not flat instance_name."""

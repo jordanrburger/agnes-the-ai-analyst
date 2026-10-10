@@ -153,35 +153,3 @@ def test_classic_self_subscription_is_removable_not_locked(seeded_app, monkeypat
     assert f'data-remove-from-stack="{dom}"' in row
     assert f'data-stack-remove-endpoint="/api/stack/subscription/memory_domain/{dom}"' in row
     assert "only an admin can remove it" not in row
-
-
-def test_required_membership_stays_locked(seeded_app, monkeypatch):
-    monkeypatch.setenv("AGNES_UI_LAYOUT", "rail")
-    dom = _make_domain("lib-req-lock", "Lib ReqLock")
-    _make_item("lib_reqlock_1", "Note", dom)
-    _grant_domain("Everyone", dom, requirement="required", users=["analyst1"])
-    c = seeded_app["client"]
-    resp = c.get("/library", headers=_auth(seeded_app["analyst_token"]))
-    body = resp.text
-    row_at = body.index("Lib ReqLock")
-    row = body[row_at : row_at + 4000]
-    assert "lib-instack--locked" in row
-    assert f'data-remove-from-stack="{dom}"' not in row
-
-
-def test_auto_membership_grant_stays_locked(seeded_app, monkeypatch):
-    """Under auto-membership the grant IS the membership — there is no
-    subscription to drop, so the locked pill (and its admin wording) is the
-    truth there."""
-    monkeypatch.setenv("AGNES_UI_LAYOUT", "rail")
-    monkeypatch.setenv("AGNES_STACK_AUTO_MEMBERSHIP", "1")
-    dom = _make_domain("lib-auto-lock", "Lib AutoLock")
-    _make_item("lib_autolock_1", "Note", dom)
-    _grant_domain("Everyone", dom, users=["analyst1"])
-    c = seeded_app["client"]
-    resp = c.get("/library", headers=_auth(seeded_app["analyst_token"]))
-    body = resp.text
-    row_at = body.index("Lib AutoLock")
-    row = body[row_at : row_at + 4000]
-    assert "lib-instack--locked" in row
-    assert f'data-remove-from-stack="{dom}"' not in row

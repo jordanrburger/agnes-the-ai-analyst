@@ -75,9 +75,11 @@ const $ = (id) =>
   : null;
 const createMessageShell = () => {
   const body = { innerHTML: "" };
+  const label = { textContent: "" };
   const el = {
     classList: { add() {} },
-    querySelector: () => body,
+    querySelector: (sel) => (sel === ".msg-thinking-label" ? label : body),
+    body, label,
     remove() { const i = messages.kids.indexOf(el); if (i >= 0) messages.kids.splice(i, 1); },
   };
   return el;
@@ -124,6 +126,9 @@ const armed = () => timers.filter((t) => !t.cleared && !t.fired).map((t) => t.de
 
 // --- helpers ------------------------------------------------------------
 const iconEl = (name) => ({ name });
+const _toolLabel = (tool) => "label:" + tool;
+const _isPreviewTool = (tool) => tool === "mcp__host__agnes_data_app_preview";
+const labelText = () => (thinkingEl ? thinkingEl.label.textContent : null);
 let _currentTurnToolCards = [];
 const _updateToolGroupSummary = () => {};
 const _endToolGroup = () => {};
@@ -605,4 +610,41 @@ def test_an_unrecoverable_socket_takes_the_signal_down():
     assert "setTurnInFlight(false);" in spent, (
         "a spent reconnect budget must stop the turn reading as running — "
         "no terminal frame can arrive to do it"
+    )
+
+
+def test_the_tool_name_reaches_the_page_as_text_never_as_markup():
+    res = _node(
+        """
+        setTurnInFlight(true, { immediate: true });
+        noteActivityHint({ type: "activity", kind: "tool_input", tool: "<img src=x onerror=alert(1)>" });
+        out({ html: thinkingEl.body.innerHTML, label: labelText() });
+        """
+    )
+    assert "<img" not in res["html"]
+    assert res["label"] == "label:<img src=x onerror=alert(1)>…"
+
+
+def test_every_frame_that_ends_the_gap_drops_the_hint():
+    js = _read()
+    start = js.index("const _HINT_ENDING_FRAME_TYPES = new Set([")
+    listed = js[start : js.index("]);", start)]
+    for ftype in (
+        "token",
+        "tool_call",
+        "tool_result",
+        "assistant_message",
+        "done",
+        "error",
+        "cancelled",
+        "approval_request",
+        "question_request",
+        "confirmation_required",
+    ):
+        assert f'"{ftype}"' in listed, f"{ftype} ends the gap the hint described"
+    assert '"activity"' not in listed
+    body = js[js.index("function handleFrame(frame)") :]
+    head = body[: body.index("switch (frame.type)")]
+    assert "if (_HINT_ENDING_FRAME_TYPES.has(frame.type)) clearActivityHint();" in head, (
+        "dropped BEFORE the switch, so the case that follows paints from a clean state"
     )

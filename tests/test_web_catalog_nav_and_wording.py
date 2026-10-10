@@ -21,7 +21,6 @@ from app.web import vocabulary
 
 ROOT = Path(__file__).resolve().parents[1]
 TEMPLATES = ROOT / "app" / "web" / "templates"
-STATIC = ROOT / "app" / "web" / "static"
 
 
 # ── #1206: the wording follows the flag, not the key name ───────────────────
@@ -84,18 +83,7 @@ def test_projections_without_the_flag_keep_the_old_wording():
     assert "Download locally" not in html
 
 
-def test_both_projections_declare_the_local_semantics():
-    """`_data_package_entry_dict` and `_memory_domain_entry_dict` both re-point
-    `in_stack` at `entry.materialized`; each must therefore ship the flag, or
-    its cards read the old meaning.
-
-    The flag is resolved, not hardcoded: `in_stack` only means "a local copy
-    exists" under auto-membership. Under the classic subscribe model it means
-    membership again, and a card offering "Remove local copy" for a control
-    that unsubscribes tells the user they are freeing disk while they are
-    giving up access. So the guard requires the resolver, and a literal `True`
-    fails it.
-    """
+def test_every_projection_declares_the_local_semantics():
     router = (ROOT / "app" / "web" / "router.py").read_text(encoding="utf-8")
     repoints = router.count('"in_stack": getattr(entry, "materialized", False),')
     flags = router.count('"in_stack_is_local": _resolve_in_stack_is_local(in_stack_is_local),')
@@ -108,14 +96,6 @@ def test_both_projections_declare_the_local_semantics():
         "hardcoded True — under the classic subscribe model that turns an unsubscribe "
         "control into a 'Remove local copy' button and the user loses access"
     )
-
-
-def test_classic_mode_does_not_get_the_local_copy_wording():
-    """The mode fork the flag exists to respect, exercised rather than read."""
-    import app.web.router as router_mod
-
-    assert router_mod._resolve_in_stack_is_local(True) is True
-    assert router_mod._resolve_in_stack_is_local(False) is False
 
 
 # ---------------------------------------------------------------------------

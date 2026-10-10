@@ -129,6 +129,13 @@ def test_list_sessions(api_client: TestClient, logged_in_user):
     assert arr[0]["surface"] == "web"
 
 
+def test_created_session_and_its_list_row_say_whether_memory_is_off(api_client: TestClient, logged_in_user):
+    created = api_client.post("/api/chat/sessions", json={"surface": "web"}).json()
+    assert created["memory_off"] is False
+    rows = api_client.get("/api/chat/sessions").json()
+    assert [row["memory_off"] for row in rows] == [False]
+
+
 def test_create_session_reports_the_agent_it_runs_as(api_client: TestClient, logged_in_user):
     """``agent_id`` on the wire.
 
@@ -422,20 +429,25 @@ def test_reissue_ticket_for_existing_session(api_client: TestClient, logged_in_u
     assert body["ws_url"].startswith(f"/api/chat/sessions/{chat_id}/stream?ticket=")
 
 
-def test_reissue_ticket_404_for_unknown_session(api_client: TestClient, logged_in_user):
-    r = api_client.post("/api/chat/sessions/chat_nonexistent/ticket")
+_SESSION_ROUTES = [
+    pytest.param("post", "ticket", None, id="ticket"),
+    pytest.param("post", "prepare", None, id="prepare"),
+    pytest.param("put", "pin", {"pinned": True}, id="pin"),
+    pytest.param("put", "title", {"title": "hijacked"}, id="rename"),
+]
+
+
+@pytest.mark.parametrize(("method", "route", "body"), _SESSION_ROUTES)
+def test_session_route_404_for_unknown_session(api_client: TestClient, logged_in_user, method, route, body):
+    r = api_client.request(method, f"/api/chat/sessions/chat_nonexistent/{route}", json=body)
     assert r.status_code == 404
 
 
-def test_reissue_ticket_404_for_other_users_session(api_client: TestClient, logged_in_user):
-    """Ticket re-issue is auth-scoped — Alice cannot mint a ticket for Bob's
-    chat. The session_email check inside the handler matches ``get_session``
-    against ``user["email"]`` and 404s on mismatch (same shape as the
-    messages endpoint, so we don't disclose existence)."""
-    created = api_client.post("/api/chat/sessions", json={"surface": "web"}).json()
-    chat_id = created["id"]
+@pytest.mark.parametrize(("method", "route", "body"), _SESSION_ROUTES)
+def test_session_route_404_for_other_users_session(api_client: TestClient, logged_in_user, method, route, body):
+    chat_id = api_client.post("/api/chat/sessions", json={"surface": "web"}).json()["id"]
+    before = api_client.get("/api/chat/sessions").json()[0]
 
-    # Re-override auth as a DIFFERENT user; ticket endpoint must refuse.
     app = api_client.app
     app.dependency_overrides[get_current_user] = lambda: {
         "id": "user2",
@@ -443,11 +455,15 @@ def test_reissue_ticket_404_for_other_users_session(api_client: TestClient, logg
         "is_admin": False,
     }
     try:
-        r = api_client.post(f"/api/chat/sessions/{chat_id}/ticket")
+        r = api_client.request(method, f"/api/chat/sessions/{chat_id}/{route}", json=body)
         assert r.status_code == 404
     finally:
-        # Restore Alice for any subsequent tests sharing the fixture.
         app.dependency_overrides[get_current_user] = lambda: TEST_USER
+
+    after = api_client.get("/api/chat/sessions").json()[0]
+    assert after["id"] == chat_id
+    assert after["pinned"] is False
+    assert after["title"] == before["title"]
 
 
 def test_prepare_session_starts_a_prewarm(api_client: TestClient, logged_in_user):
@@ -467,31 +483,6 @@ def test_prepare_session_starts_a_prewarm(api_client: TestClient, logged_in_user
     again = api_client.post(f"/api/chat/sessions/{chat_id}/prepare")
     assert again.status_code == 202
     assert again.json() == {"started": False}
-
-
-def test_prepare_session_404_for_unknown_session(api_client: TestClient, logged_in_user):
-    r = api_client.post("/api/chat/sessions/chat_nonexistent/prepare")
-    assert r.status_code == 404
-
-
-def test_prepare_session_404_for_other_users_session(api_client: TestClient, logged_in_user):
-    """Pre-warming spends real resources against a session, so it is scoped the
-    same way ticket re-issue is — and 404s rather than 403s, so it discloses no
-    more about Bob's chats than the messages endpoint does."""
-    created = api_client.post("/api/chat/sessions", json={"surface": "web"}).json()
-    chat_id = created["id"]
-
-    app = api_client.app
-    app.dependency_overrides[get_current_user] = lambda: {
-        "id": "user2",
-        "email": "bob@test.com",
-        "is_admin": False,
-    }
-    try:
-        r = api_client.post(f"/api/chat/sessions/{chat_id}/prepare")
-        assert r.status_code == 404
-    finally:
-        app.dependency_overrides[get_current_user] = lambda: TEST_USER
 
 
 # ---------------------------------------------------------------------------
@@ -844,7 +835,7 @@ def _attachable_world(monkeypatch, readable: bool):
     monkeypatch.setattr("src.repositories.artifacts_repo", lambda: _Artifacts())
     monkeypatch.setattr("src.repositories.users_repo", lambda: _Users())
     monkeypatch.setattr("app.artifacts.access.effective_level", lambda user, pub: "read" if readable else None)
-    monkeypatch.setattr("app.instance_config.artifacts_config", lambda: {"external_access": "allow"})
+    monkeypatch.setattr("app.instance_config.artifacts_config", lambda: {"enabled": True, "external_access": "allow"})
 
 
 def test_ws_stream_attaches_artifacts_on_a_plain_session(fake_provider_client: TestClient, monkeypatch):
@@ -934,6 +925,7 @@ def test_ws_stream_answers_a_typed_501_frame_for_artifacts_on_the_duckdb_backend
     closed the conversation. Answered instead as an `error` naming the
     submit (`requires_postgres_backend`, `persisted: false`) plus a nack;
     the socket stays, a plain frame still goes through."""
+    monkeypatch.setenv("AGNES_ARTIFACTS_ENABLED", "1")
     app = fake_provider_client.app
     mgr = app.state.chat_manager
     created = fake_provider_client.post("/api/chat/sessions", json={"surface": "web"}).json()
@@ -1504,32 +1496,6 @@ def test_pinned_sessions_lead_the_list(api_client: TestClient, logged_in_user):
     assert [s["id"] for s in api_client.get("/api/chat/sessions").json()] == [second, first, third]
 
 
-def test_pin_404_for_unknown_session(api_client: TestClient, logged_in_user):
-    r = api_client.put("/api/chat/sessions/chat_nonexistent/pin", json={"pinned": True})
-    assert r.status_code == 404
-
-
-def test_pin_404_for_other_users_session(api_client: TestClient, logged_in_user):
-    """Pinning is auth-scoped — Alice cannot pin Bob's chat, and the refusal is
-    a 404 (not 403) so the endpoint can't be used to probe for session ids."""
-    chat_id = api_client.post("/api/chat/sessions", json={"surface": "web"}).json()["id"]
-
-    app = api_client.app
-    app.dependency_overrides[get_current_user] = lambda: {
-        "id": "user2",
-        "email": "bob@test.com",
-        "is_admin": False,
-    }
-    try:
-        r = api_client.put(f"/api/chat/sessions/{chat_id}/pin", json={"pinned": True})
-        assert r.status_code == 404
-    finally:
-        app.dependency_overrides[get_current_user] = lambda: TEST_USER
-
-    # And Alice's own pin state is untouched by the refused call.
-    assert api_client.get("/api/chat/sessions").json()[0]["pinned"] is False
-
-
 # ---------------------------------------------------------------------------
 # Rename — PUT /sessions/{id}/title (the row menu's Rename action)
 # ---------------------------------------------------------------------------
@@ -1601,31 +1567,6 @@ def test_rename_preserves_pin_state(api_client: TestClient, logged_in_user):
     api_client.put(f"/api/chat/sessions/{chat_id}/title", json={"title": "still pinned"})
     row = api_client.get("/api/chat/sessions").json()[0]
     assert (row["title"], row["pinned"]) == ("still pinned", True)
-
-
-def test_rename_404_for_unknown_session(api_client: TestClient, logged_in_user):
-    r = api_client.put("/api/chat/sessions/chat_nonexistent/title", json={"title": "nope"})
-    assert r.status_code == 404
-
-
-def test_rename_404_for_other_users_session(api_client: TestClient, logged_in_user):
-    """Auth-scoped like the sibling routes — 404 (not 403) so the endpoint can't
-    be used to probe for other users' session ids."""
-    chat_id = api_client.post("/api/chat/sessions", json={"surface": "web"}).json()["id"]
-
-    app = api_client.app
-    app.dependency_overrides[get_current_user] = lambda: {
-        "id": "user2",
-        "email": "bob@test.com",
-        "is_admin": False,
-    }
-    try:
-        r = api_client.put(f"/api/chat/sessions/{chat_id}/title", json={"title": "hijacked"})
-        assert r.status_code == 404
-    finally:
-        app.dependency_overrides[get_current_user] = lambda: TEST_USER
-
-    assert api_client.get("/api/chat/sessions").json()[0]["title"] != "hijacked"
 
 
 def test_chat_requires_rbac_grant():
@@ -2293,44 +2234,40 @@ def test_builder_lookup_answers_an_array(api_client: TestClient, logged_in_user)
 
 
 def test_a_restored_builder_turn_shows_what_the_owner_typed():
-    """The page appends to what it SENDS — the opening directive, the
-    hand-edit note, the resumed-conversation relay — so the stored message
-    carries more than the owner's sentence. A restore must not read that back
-    to them as their own words; the relay can carry the whole configuration
-    (Devin Review, #2736). Pinned here because a template has no test of its
-    own: the helper's rule is reimplemented and checked against the markers
-    the page itself declares.
-    """
     import re
+    import shutil
+    import subprocess
     from pathlib import Path
 
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node not available")
     page = (Path(__file__).resolve().parents[1] / "app" / "web" / "templates" / "agents.html").read_text(
         encoding="utf-8"
     )
-    helper = page[page.index("function ownWords(text) {") :][:700]
-    assert "text.indexOf(mark)" in helper, "cut at the marker, not a regex — values carry parentheses"
-    assert "cut === -1 || i < cut" in helper, "the FIRST marker wins; a turn can carry two"
-
-    marks = ["\n\n(Builder:"]
-    for const in ("HAND_EDIT_NOTE", "RESUMED_NOTE"):
-        m = re.search(const + r" = '([^']+)'", page)
-        assert m, f"{const} must be a literal the strip can build on"
-        assert const in helper, f"{const} must be one of the markers"
-        marks.append("\n\n(" + m.group(1))
-
-    def own_words(text: str) -> str:
-        hits = [i for i in (text.find(k) for k in marks) if i != -1]
-        return (text if not hits else text[: min(hits)]).strip()
+    consts = [
+        re.search(r"var " + name + r" = '[^']+';", page).group(0)
+        for name in ("ATTACHED_MARK", "HAND_EDIT_NOTE", "RESUMED_NOTE")
+    ]
+    helper_start = page.index("function ownWords(text) {")
+    helper = page[helper_start : page.index("\n  }\n", helper_start) + 4]
 
     typed = "Potřebuji agenta na denní pozdrav"
-    assert own_words(typed + marks[0] + " call the tool first.)") == typed
-    # A relay whose values carry parentheses of their own, and a turn carrying
-    # both a note and the directive.
-    assert own_words(typed + marks[1] + ': role → "Answers (finance) questions")' + marks[0] + " …)") == typed
-    assert own_words(typed + marks[2] + ': tone → "friendly")') == typed
-    # ...and a message that merely mentions the words is left alone.
     plain = "Jak Builder: funguje, a co Edited by hand since your last reply?"
-    assert own_words(plain) == plain
+    script = f"""{chr(10).join(consts)}
+{helper}
+const typed = {json.dumps(typed)};
+console.log(JSON.stringify([
+  ownWords(typed + '\\n\\n(Builder: call the tool first.)'),
+  ownWords(typed + '\\n\\n(' + HAND_EDIT_NOTE + ': role → "Answers (finance) questions")\\n\\n(Builder: …)'),
+  ownWords(typed + '\\n\\n(' + RESUMED_NOTE + ': tone → "friendly")'),
+  ownWords(typed + ATTACHED_MARK + ': notes.md)'),
+  ownWords({json.dumps(plain)}),
+]));
+"""
+    out = subprocess.run([node, "-"], input=script, capture_output=True, text=True, check=False)
+    assert out.returncode == 0, out.stderr
+    assert json.loads(out.stdout.strip().splitlines()[-1]) == [typed, typed, typed, typed, plain]
 
 
 def test_ws_stream_closes_4409_when_a_companion_cannot_be_made_live(fake_provider_client: TestClient, monkeypatch):
@@ -2527,21 +2464,77 @@ def test_the_paged_transcript_carries_artifact_sources_but_no_conversation_strip
     assert "artifacts" not in row
 
 
-def test_the_sessions_own_subject_is_listed_as_discussed(monkeypatch):
+def test_files_by_turn_drops_helper_scripts_beside_a_deliverable(monkeypatch):
     from types import SimpleNamespace
 
-    from app.api.chat import _artifact_subject_ref, _message_rows
+    import app.api.chat as chat_api
 
-    monkeypatch.setattr("app.chat.artifact_sources.resolve_artifact", _fake_resolve)
-    session = SimpleNamespace(profile="artifact-discuss", profile_subject_id="shr_1")
-    assert _artifact_subject_ref(session) == "shr_1"
-    assert _artifact_subject_ref(SimpleNamespace(profile=None, profile_subject_id="shr_1")) is None
-
-    m = SimpleNamespace(
-        id="m1", role="assistant", content="hi", tool_calls=None, parts=None, sender_email=None, created_at=None
+    rows = [
+        {"filename": "report.docx", "size_bytes": 42, "turn_id": "t1"},
+        {"filename": "build.py", "size_bytes": 5, "turn_id": "t1"},
+        {"filename": "scrape.py", "size_bytes": 9, "turn_id": "t2"},
+    ]
+    monkeypatch.setattr(
+        "app.api.chat_session_files.agent_artifacts_repo",
+        lambda: SimpleNamespace(list_for_session=lambda chat_id: rows),
     )
-    (row,) = _message_rows([m], TEST_USER, subject_ref="shr_1")
-    assert [(a["artifact_id"], a["roles"], a["version"]) for a in row["artifacts"]] == [("art1", ["discussed"], 2)]
+
+    by_turn = chat_api._files_by_turn("c1")
+
+    assert [f["name"] for f in by_turn["t1"]] == ["report.docx"]
+    assert [f["name"] for f in by_turn["t2"]] == ["scrape.py"]
+
+
+def test_files_by_turn_gives_a_resaved_name_to_its_newest_turn_only(monkeypatch):
+    from types import SimpleNamespace
+
+    import app.api.chat as chat_api
+
+    rows = [
+        {"filename": "report.docx", "size_bytes": 10, "turn_id": "t1"},
+        {"filename": "chart.png", "size_bytes": 7, "turn_id": "t1"},
+        {"filename": "report.docx", "size_bytes": 20, "turn_id": "t3"},
+    ]
+    monkeypatch.setattr(
+        "app.api.chat_session_files.agent_artifacts_repo",
+        lambda: SimpleNamespace(list_for_session=lambda chat_id: rows),
+    )
+
+    by_turn = chat_api._files_by_turn("c1")
+
+    assert [f["name"] for f in by_turn["t1"]] == ["chart.png"]
+    assert [(f["name"], f["size_bytes"]) for f in by_turn["t3"]] == [("report.docx", 20)]
+
+
+def test_files_by_turn_keeps_the_chip_when_the_newest_harvest_row_has_no_turn(monkeypatch):
+    from types import SimpleNamespace
+
+    import app.api.chat as chat_api
+
+    rows = [
+        {"filename": "report.docx", "size_bytes": 10, "turn_id": "t1"},
+        {"filename": "report.docx", "size_bytes": 20, "turn_id": None},
+    ]
+    monkeypatch.setattr(
+        "app.api.chat_session_files.agent_artifacts_repo",
+        lambda: SimpleNamespace(list_for_session=lambda chat_id: rows),
+    )
+
+    by_turn = chat_api._files_by_turn("c1")
+
+    assert [f["name"] for f in by_turn["t1"]] == ["report.docx"]
+
+
+def test_get_messages_carries_a_files_list_on_every_assistant_row(api_client: TestClient, logged_in_user):
+    c = api_client.post("/api/chat/sessions", json={"surface": "web"}).json()
+    api_client.app.state.chat_repo.append_message(session_id=c["id"], role="user", content="make me a doc")
+    api_client.app.state.chat_repo.append_message(session_id=c["id"], role="assistant", content="here it is")
+
+    r = api_client.get(f"/api/chat/sessions/{c['id']}/messages")
+    assert r.status_code == 200
+    rows = r.json()
+    assert "files" not in rows[0]
+    assert rows[1]["files"] == []
 
 
 def test_a_reload_resolves_each_artifact_once_per_request(api_client: TestClient, logged_in_user, monkeypatch):
@@ -2657,3 +2650,133 @@ def test_a_declared_artifact_the_reader_cannot_open_never_reaches_the_transcript
     assert "art_secret" not in json.dumps(row["sources"]), "an artifact the reader cannot open is never named"
     assert [(cl["ref"], cl.get("title")) for cl in row["sources"]["claims"]] == [("art1", "Infra cost")]
     assert row["artifacts"] == [], "the strip is stamped even when nothing was touched"
+
+
+def _spy_on_create_session(api_client, monkeypatch) -> dict:
+    seen: dict = {}
+    mgr = api_client.app.state.chat_manager
+    real = mgr.create_session
+
+    async def spy(**kwargs):
+        seen.update(kwargs)
+        kwargs.pop("memory_off", None)
+        return await real(**kwargs)
+
+    monkeypatch.setattr(mgr, "create_session", spy)
+    return seen
+
+
+def test_create_session_passes_memory_off_only_when_the_feature_is_available(
+    api_client: TestClient, logged_in_user, monkeypatch
+):
+    import app.api.chat as chat_mod
+
+    seen = _spy_on_create_session(api_client, monkeypatch)
+
+    monkeypatch.setattr(chat_mod, "chat_user_memory_available", lambda: True)
+    assert api_client.post("/api/chat/sessions", json={"surface": "web", "memory_off": True}).status_code == 201
+    assert seen["memory_off"] is True
+
+    monkeypatch.setattr(chat_mod, "chat_user_memory_available", lambda: False)
+    assert api_client.post("/api/chat/sessions", json={"surface": "web", "memory_off": True}).status_code == 201
+    assert seen["memory_off"] is False
+
+    assert api_client.post("/api/chat/sessions", json={"surface": "web"}).status_code == 201
+    assert seen["memory_off"] is False
+
+
+def test_the_frozen_backend_refuses_to_store_memory_off():
+    import duckdb
+
+    from app.chat.persistence import ChatRepository
+    from app.chat.types import Surface
+    from src.db import _ensure_schema
+    from src.repository_errors import RequiresPostgresBackend
+
+    conn = duckdb.connect(":memory:")
+    _ensure_schema(conn)
+    repo = ChatRepository(conn)
+
+    assert repo.create_session(user_email="a@example.com", surface=Surface.WEB).memory_off in (None, False)
+    with pytest.raises(RequiresPostgresBackend):
+        repo.create_session(user_email="a@example.com", surface=Surface.WEB, memory_off=True)
+
+
+@pytest.fixture
+def carried_uploads(tmp_path, monkeypatch):
+    import src.repositories as repos_module
+    from tests.test_chat_uploads_attach_endpoint import _FakeChatUploadsRepo, _write_upload
+
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+    monkeypatch.setenv("DATA_DIR", str(data_dir))
+    repo = _FakeChatUploadsRepo()
+    monkeypatch.setattr(repos_module, "chat_uploads_repo", lambda: repo)
+
+    def stored(owner_email: str, filename: str, chat_id: str = "older_chat"):
+        _write_upload(data_dir, owner_email, filename, b"x" * 2048)
+        return repo.record_upload(owner_email=owner_email, chat_id=chat_id, filename=filename)
+
+    return repo, stored
+
+
+def _session_count(api_client) -> int:
+    return len(api_client.get("/api/chat/sessions").json())
+
+
+def test_create_session_attaches_the_callers_uploads_before_it_answers(api_client, carried_uploads):
+    repo, stored = carried_uploads
+    big = stored(TEST_USER["email"], "big.csv")
+
+    r = api_client.post("/api/chat/sessions", json={"surface": "web", "attach_upload_ids": [big.id]})
+
+    assert r.status_code == 201, r.text
+    created = r.json()
+    assert created["attached_upload_ids"] == [big.id]
+    assert created["id"] in repo.get(big.id).visible_chat_ids
+
+
+def test_create_session_without_uploads_attaches_nothing(api_client, carried_uploads):
+    repo, stored = carried_uploads
+    other = stored(TEST_USER["email"], "other.csv")
+
+    r = api_client.post("/api/chat/sessions", json={"surface": "web"})
+
+    assert r.status_code == 201
+    assert r.json()["attached_upload_ids"] == []
+    assert repo.get(other.id).visible_chat_ids == ["older_chat"]
+
+
+def test_create_session_refuses_another_users_upload_and_creates_nothing(api_client, carried_uploads):
+    repo, stored = carried_uploads
+    foreign = stored("bob@test.com", "secret.csv")
+    before = _session_count(api_client)
+
+    r = api_client.post("/api/chat/sessions", json={"surface": "web", "attach_upload_ids": [foreign.id]})
+
+    assert r.status_code == 404
+    assert _session_count(api_client) == before
+    assert repo.get(foreign.id).visible_chat_ids == ["older_chat"]
+
+
+def test_create_session_refuses_an_upload_whose_file_is_gone(api_client, carried_uploads):
+    repo, _ = carried_uploads
+    ghost = repo.record_upload(owner_email=TEST_USER["email"], chat_id="older_chat", filename="gone.csv")
+    before = _session_count(api_client)
+
+    r = api_client.post("/api/chat/sessions", json={"surface": "web", "attach_upload_ids": [ghost.id]})
+
+    assert r.status_code == 404
+    assert _session_count(api_client) == before
+
+
+def test_create_session_refuses_two_uploads_with_the_same_name(api_client, carried_uploads):
+    _, stored = carried_uploads
+    first = stored(TEST_USER["email"], "data.csv", chat_id="chat_a")
+    second = stored(TEST_USER["email"], "data.csv", chat_id="chat_b")
+    before = _session_count(api_client)
+
+    r = api_client.post("/api/chat/sessions", json={"surface": "web", "attach_upload_ids": [first.id, second.id]})
+
+    assert r.status_code == 409
+    assert _session_count(api_client) == before

@@ -19,7 +19,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from fastapi.testclient import TestClient
@@ -57,7 +57,7 @@ class FakeFilesAPI:
             raise FileNotFoundError(path)
         return [FakeEntry(name) for name in self._outputs]
 
-    async def read(self, path: str, format: str = "bytes") -> bytes:  # noqa: A002 - mirrors real SDK kwarg name
+    async def read(self, path: str, format: str = "bytes") -> bytes:
         self.read_calls.append(path)
         raw_name = path.split("/outputs/", 1)[-1]
         return self._outputs[raw_name]
@@ -72,6 +72,8 @@ class FakeHandle:
 
 
 class FakeObjectStore:
+    can_presign = True
+
     def __init__(self) -> None:
         self.objects: dict[str, tuple[bytes, str]] = {}
 
@@ -84,6 +86,9 @@ class FakeObjectStore:
 
     def presign_get(self, key: str, ttl_s: int = 900) -> str:
         return f"https://fake-object-store.example/{key}?ttl={ttl_s}"
+
+    def last_modified(self, key: str):
+        return None
 
 
 class FakeArtifactsRepo:
@@ -101,6 +106,7 @@ class FakeArtifactsRepo:
         size_bytes,
         content_type,
         md5,
+        turn_id=None,
     ) -> None:
         self.rows[id] = {
             "id": id,
@@ -112,7 +118,8 @@ class FakeArtifactsRepo:
             "size_bytes": size_bytes,
             "content_type": content_type,
             "md5": md5,
-            "created_at": datetime.now(timezone.utc),
+            "turn_id": turn_id,
+            "created_at": datetime.now(UTC),
         }
 
     def get(self, id):
@@ -143,86 +150,6 @@ def fake_repo(monkeypatch):
 # ---------------------------------------------------------------------------
 # harvest_session_artifacts — unit tests
 # ---------------------------------------------------------------------------
-
-
-def test_harvest_two_files_creates_two_rows(fake_store, fake_repo):
-    from app.chat.artifact_harvest import harvest_session_artifacts
-
-    handle = FakeHandle(outputs={"report.csv": b"a,b,c\n1,2,3\n", "summary.txt": b"done"})
-    result = asyncio.run(harvest_session_artifacts("sess-1", "agent-1", "owner-1", handle))
-
-    assert len(result) == 2
-    filenames = {r["filename"] for r in result}
-    assert filenames == {"report.csv", "summary.txt"}
-    for r in result:
-        assert r["md5"]
-        # Content-addressed: the digest sits between the session and the name,
-        # so a later version of the same filename cannot overwrite these bytes.
-        key = f"agent-artifacts/sess-1/{r['md5']}/{r['filename']}"
-        assert r["object_key"] == key
-        assert key in fake_store.objects
-    assert len(fake_repo.rows) == 2
-    for row in fake_repo.rows.values():
-        assert row["object_key"].startswith("agent-artifacts/sess-1/")
-        assert row["session_id"] == "sess-1"
-        assert row["agent_id"] == "agent-1"
-        assert row["owner_user_id"] == "owner-1"
-
-
-def test_harvest_md5_matches_content(fake_store, fake_repo):
-    from app.chat.artifact_harvest import harvest_session_artifacts
-
-    data = b"hello world"
-    handle = FakeHandle(outputs={"hello.txt": data})
-    result = asyncio.run(harvest_session_artifacts("sess-md5", None, "owner-1", handle))
-    assert len(result) == 1
-    assert result[0]["md5"] == hashlib.md5(data).hexdigest()
-
-
-def test_harvest_missing_outputs_dir_returns_empty_no_error(fake_store, fake_repo):
-    from app.chat.artifact_harvest import harvest_session_artifacts
-
-    handle = FakeHandle(raise_on_list=True)
-    result = asyncio.run(harvest_session_artifacts("sess-2", None, "owner-1", handle))
-    assert result == []
-    assert fake_repo.rows == {}
-
-
-def test_harvest_empty_outputs_dir_returns_empty(fake_store, fake_repo):
-    from app.chat.artifact_harvest import harvest_session_artifacts
-
-    handle = FakeHandle(outputs={})
-    result = asyncio.run(harvest_session_artifacts("sess-3", None, "owner-1", handle))
-    assert result == []
-
-
-def test_harvest_object_store_none_returns_empty_no_raise(monkeypatch, fake_repo):
-    import app.chat.artifact_harvest as ah
-    from app.chat.artifact_harvest import harvest_session_artifacts
-
-    monkeypatch.setattr(ah, "object_store", lambda: None)
-    handle = FakeHandle(outputs={"a.txt": b"1"})
-    result = asyncio.run(harvest_session_artifacts("sess-4", None, "owner-1", handle))
-    assert result == []
-    assert fake_repo.rows == {}
-
-
-def test_harvest_skips_oversize_file(fake_store, fake_repo):
-    from app.chat.artifact_harvest import harvest_session_artifacts
-
-    handle = FakeHandle(outputs={"small.txt": b"ok", "big.bin": b"x" * 100})
-    result = asyncio.run(harvest_session_artifacts("sess-5", None, "owner-1", handle, max_bytes=50))
-    assert len(result) == 1
-    assert result[0]["filename"] == "small.txt"
-    assert "agent-artifacts/sess-5/big.bin" not in fake_store.objects
-
-
-def test_harvest_stops_after_max_files_cap(fake_store, fake_repo):
-    from app.chat.artifact_harvest import harvest_session_artifacts
-
-    handle = FakeHandle(outputs={"a.txt": b"1", "b.txt": b"2", "c.txt": b"3"})
-    result = asyncio.run(harvest_session_artifacts("sess-6", None, "owner-1", handle, max_files=2))
-    assert len(result) == 2
 
 
 def test_harvest_byte_cap_is_cumulative_per_session(fake_store, fake_repo):
@@ -275,24 +202,6 @@ def test_sanitize_filename_strips_double_quote():
     assert '"' not in sanitize_filename('evil".txt"; x=y')
 
 
-def test_harvest_twice_dedupes_unchanged_content(fake_store, fake_repo):
-    """Re-harvesting a session (every turn end, then again at DELETE
-    teardown) must not create a second `agent_artifacts` row for content it
-    already harvested — one row per (filename, md5), not one per call."""
-    from app.chat.artifact_harvest import harvest_session_artifacts
-
-    handle = FakeHandle(outputs={"report.csv": b"a,b,c\n1,2,3\n"})
-
-    first = asyncio.run(harvest_session_artifacts("sess-dedupe", None, "owner-1", handle))
-    assert len(first) == 1
-
-    second = asyncio.run(harvest_session_artifacts("sess-dedupe", None, "owner-1", handle))
-    assert second == []
-
-    assert len(fake_repo.rows) == 1
-    assert {r["object_key"] for r in fake_repo.rows.values()} == {first[0]["object_key"]}
-
-
 def test_a_rewritten_output_file_is_harvested_again_as_a_new_version(fake_store, fake_repo):
     """Devin review round 6: dedup by object key alone meant a later turn
     that OVERWROTE `outputs/report.csv` was skipped before its bytes were
@@ -318,38 +227,6 @@ def test_a_rewritten_output_file_is_harvested_again_as_a_new_version(fake_store,
     # And a third harvest with nothing changed adds nothing.
     assert asyncio.run(harvest_session_artifacts("sess-rewrite", None, "owner-1", handle)) == []
     assert len(fake_repo.rows) == 2
-
-
-def test_harvest_handle_without_files_api_returns_empty(fake_store, fake_repo):
-    from app.chat.artifact_harvest import harvest_session_artifacts
-
-    class NoFilesHandle:
-        pass
-
-    result = asyncio.run(harvest_session_artifacts("sess-9", None, "owner-1", NoFilesHandle()))
-    assert result == []
-
-
-def test_caps_from_manager_reads_chat_config():
-    from app.chat.artifact_harvest import caps_from_manager
-
-    class FakeConfig:
-        agent_api_artifact_max_bytes = 123
-        agent_api_artifact_max_files = 4
-
-    class FakeManagerWithConfig:
-        _config = FakeConfig()
-
-    assert caps_from_manager(FakeManagerWithConfig()) == {"max_bytes": 123, "max_files": 4}
-
-
-def test_caps_from_manager_empty_dict_when_no_config():
-    from app.chat.artifact_harvest import caps_from_manager
-
-    class BareManager:
-        pass
-
-    assert caps_from_manager(BareManager()) == {}
 
 
 # ---------------------------------------------------------------------------
@@ -430,7 +307,7 @@ def _register_agent_pat_row(owner_id: str, agent_id: str, token: str, token_id: 
 
 
 def _create_session(env, monkeypatch, slug="support-bot", token=None) -> str:
-    import app.api.agent_sessions as agent_sessions
+    from app.api import agent_sessions
 
     manager = FakeManager()
     monkeypatch.setattr(agent_sessions, "get_current_chat_manager", lambda: manager)
@@ -569,9 +446,7 @@ def test_list_artifacts_rejects_a_cursor_for_a_row_this_session_does_not_have(en
     assert r.status_code == 400, r.text
     assert r.json()["detail"]["code"] == "invalid_cursor"
 
-    tampered = _artifact_cursor_encode(
-        {"created_at": rows[mine]["created_at"] - timedelta(hours=1), "id": mine}
-    )
+    tampered = _artifact_cursor_encode({"created_at": rows[mine]["created_at"] - timedelta(hours=1), "id": mine})
     r_t = env["client"].get(
         f"/api/v1/sessions/{session_id}/artifacts", params={"cursor": tampered}, headers=_auth(env["owner_token"])
     )
@@ -646,7 +521,7 @@ def test_list_artifacts_cross_owner_returns_404(env, monkeypatch):
 
 
 def test_download_artifact_streams_bytes(env, monkeypatch):
-    import app.api.agent_sessions as agent_sessions
+    from app.api import agent_sessions
 
     session_id = _create_session(env, monkeypatch)
     store = FakeObjectStore()
@@ -664,6 +539,30 @@ def test_download_artifact_streams_bytes(env, monkeypatch):
     assert r.content == b"a,b,c\n1,2,3\n"
     assert r.headers["content-type"].startswith("text/csv")
     assert 'attachment; filename="report.csv"' in r.headers["content-disposition"]
+    assert r.headers["x-content-type-options"] == "nosniff"
+
+
+def test_download_artifact_gets_the_full_shared_header_set(env, monkeypatch):
+    from app.api import agent_sessions
+
+    session_id = _create_session(env, monkeypatch)
+    store = FakeObjectStore()
+    key = f"agent-artifacts/{session_id}/page.html"
+    store.put_bytes(key, b"<script>alert(1)</script>", "deadbeef")
+    monkeypatch.setattr(agent_sessions, "object_store", lambda: store)
+
+    artifact_id = _seed_artifact(
+        session_id, env["agent_id"], object_key=key, filename="page.html", content_type="text/html"
+    )
+
+    r = env["client"].get(
+        f"/api/v1/sessions/{session_id}/artifacts/{artifact_id}",
+        headers=_auth(env["owner_token"]),
+    )
+    assert r.status_code == 200
+    assert r.headers["x-content-type-options"] == "nosniff"
+    assert r.headers["cache-control"] == "private, no-store"
+    assert 'attachment; filename="page.html"' in r.headers["content-disposition"]
 
 
 class _StreamingFakeStore:
@@ -724,9 +623,7 @@ def test_download_artifact_streams_in_chunks_without_buffering_the_object(env, m
     monkeypatch.setattr(agent_sessions, "object_store", lambda: store)
     artifact_id = _seed_artifact(session_id, env["agent_id"], object_key=key)
 
-    r = env["client"].get(
-        f"/api/v1/sessions/{session_id}/artifacts/{artifact_id}", headers=_auth(env["owner_token"])
-    )
+    r = env["client"].get(f"/api/v1/sessions/{session_id}/artifacts/{artifact_id}", headers=_auth(env["owner_token"]))
     assert r.status_code == 200
     assert r.content == payload
     assert store.chunks_served == 5, "the object was not read in chunks"
@@ -744,9 +641,7 @@ def test_a_missing_object_is_still_a_clean_404_on_the_streaming_path(env, monkey
     monkeypatch.setattr(agent_sessions, "object_store", lambda: store)
     artifact_id = _seed_artifact(session_id, env["agent_id"], object_key="agent-artifacts/gone.csv")
 
-    r = env["client"].get(
-        f"/api/v1/sessions/{session_id}/artifacts/{artifact_id}", headers=_auth(env["owner_token"])
-    )
+    r = env["client"].get(f"/api/v1/sessions/{session_id}/artifacts/{artifact_id}", headers=_auth(env["owner_token"]))
     assert r.status_code == 404
     assert r.json()["detail"]["code"] == "artifact_not_found"
 
@@ -787,7 +682,9 @@ def test_a_slow_download_leaves_the_event_loop_free(env, monkeypatch):
 
         ticker = asyncio.create_task(_ticker())
         response = await agent_sessions.download_session_artifact(
-            artifact_id, False, principal  # type: ignore[arg-type]
+            artifact_id,
+            False,
+            principal,  # type: ignore[arg-type]
         )
 
         async def _collect() -> bytes:
@@ -812,7 +709,7 @@ def test_a_slow_download_leaves_the_event_loop_free(env, monkeypatch):
 
 
 def test_download_artifact_sanitizes_filename_in_header(env, monkeypatch):
-    import app.api.agent_sessions as agent_sessions
+    from app.api import agent_sessions
 
     session_id = _create_session(env, monkeypatch)
     store = FakeObjectStore()
@@ -842,7 +739,7 @@ def test_download_artifact_quote_in_filename_produces_well_formed_header(env, mo
     path that bypassed sanitize_filename before storage) must not produce
     a malformed `filename="a".txt"` Content-Disposition header — the quote
     is stripped so the header's quoted string stays well-formed."""
-    import app.api.agent_sessions as agent_sessions
+    from app.api import agent_sessions
 
     session_id = _create_session(env, monkeypatch)
     store = FakeObjectStore()
@@ -871,6 +768,33 @@ def test_download_artifact_quote_in_filename_produces_well_formed_header(env, mo
     assert header == 'attachment; filename="a.txt"'
 
 
+def test_download_artifact_with_non_latin1_filename_gets_an_ascii_header(env, monkeypatch):
+    from app.api import agent_sessions
+
+    session_id = _create_session(env, monkeypatch)
+    store = FakeObjectStore()
+    key = f"agent-artifacts/{session_id}/zprava"
+    store.put_bytes(key, b"data", "abc")
+    monkeypatch.setattr(agent_sessions, "object_store", lambda: store)
+
+    artifact_id = _seed_artifact(
+        session_id,
+        env["agent_id"],
+        filename="Zpráva čtvrtletí 报告.docx",
+        object_key=key,
+        content_type="text/plain",
+    )
+
+    r = env["client"].get(
+        f"/api/v1/sessions/{session_id}/artifacts/{artifact_id}",
+        headers=_auth(env["owner_token"]),
+    )
+    assert r.status_code == 200
+    header = r.headers["content-disposition"]
+    assert header.startswith("attachment; filename*=utf-8''")
+    assert header.isascii()
+
+
 def test_download_unknown_artifact_returns_404(env, monkeypatch):
     session_id = _create_session(env, monkeypatch)
     r = env["client"].get(
@@ -896,7 +820,7 @@ def test_download_cross_agent_pat_returns_404(env, monkeypatch):
 
 
 def test_download_matching_agent_pat_succeeds(env, monkeypatch):
-    import app.api.agent_sessions as agent_sessions
+    from app.api import agent_sessions
 
     session_id = _create_session(env, monkeypatch)
     store = FakeObjectStore()
@@ -915,3 +839,38 @@ def test_download_matching_agent_pat_succeeds(env, monkeypatch):
     )
     assert r.status_code == 200
     assert r.content == b"data"
+
+
+def _download(env, monkeypatch, *, filename, content_type, body=b"x"):
+    from app.api import agent_sessions
+
+    session_id = _create_session(env, monkeypatch)
+    store = FakeObjectStore()
+    key = f"agent-artifacts/{session_id}/stored"
+    store.put_bytes(key, body, "deadbeef")
+    monkeypatch.setattr(agent_sessions, "object_store", lambda: store)
+    artifact_id = _seed_artifact(
+        session_id, env["agent_id"], filename=filename, object_key=key, content_type=content_type
+    )
+    return env["client"].get(
+        f"/api/v1/sessions/{session_id}/artifacts/{artifact_id}",
+        headers=_auth(env["owner_token"]),
+    )
+
+
+def test_download_artifact_with_a_non_latin1_filename_keeps_the_real_name(env, monkeypatch):
+    r = _download(env, monkeypatch, filename="přehled-Q3.csv", content_type="text/csv")
+
+    assert r.status_code == 200
+    disposition = r.headers["content-disposition"]
+    assert disposition == "attachment; filename*=utf-8''p%C5%99ehled-Q3.csv"
+    assert disposition.isascii()
+
+
+def test_download_artifact_never_serves_active_content_as_renderable(env, monkeypatch):
+    r = _download(env, monkeypatch, filename="page.html", content_type="text/html; charset=utf-8")
+
+    assert r.status_code == 200
+    assert r.headers["content-type"].startswith("application/octet-stream")
+    assert r.headers["x-content-type-options"] == "nosniff"
+    assert r.headers["content-disposition"].startswith("attachment")

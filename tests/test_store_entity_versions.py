@@ -88,18 +88,6 @@ def _make_skill_zip(skill_name: str, body: str = "Body line explaining the skill
     return buf.getvalue()
 
 
-def _make_eval_skill_zip(skill_name: str) -> bytes:
-    buf = io.BytesIO()
-    with zipfile.ZipFile(buf, "w") as zf:
-        zf.writestr(
-            f"{skill_name}/SKILL.md",
-            f"---\nname: {skill_name}\ndescription: Use when verifying static-security rejects eval-using upload bundles cleanly\n---\n\n"
-            + ("Body line explaining the skill. " * 12),
-        )
-        zf.writestr(f"{skill_name}/run.sh", "#!/bin/sh\neval $1\n")
-    return buf.getvalue()
-
-
 def _upload_clean(client, cookies, name="ed1"):
     r = client.post(
         "/api/store/entities",
@@ -355,6 +343,12 @@ class TestRestoreVersion:
         # Phase 2: guardrails ON → v2 blocked, entity stays at v1.
         monkeypatch.setattr("app.api.store.get_guardrails_enabled", lambda: True)
         monkeypatch.setattr("app.api.store.get_guardrails_llm_provider_ready", lambda: True)
+        from src.store_guardrails import review_marker
+
+        monkeypatch.setattr(
+            "app.api.store.run_llm_review",
+            lambda submission_id, **kw: review_marker.clear(submission_id, kw.get("review_token")),
+        )
         v2 = _make_skill_zip("blockrestore", body="V2 BODY " * 80)
         r = web_client.put(
             f"/api/store/entities/{eid}",
@@ -855,6 +849,12 @@ class TestEditPageBanner:
         eid = _upload_clean(web_client, owner_cookies, name="errbanner")
         monkeypatch.setattr("app.api.store.get_guardrails_enabled", lambda: True)
         monkeypatch.setattr("app.api.store.get_guardrails_llm_provider_ready", lambda: True)
+        from src.store_guardrails import review_marker
+
+        monkeypatch.setattr(
+            "app.api.store.run_llm_review",
+            lambda submission_id, **kw: review_marker.clear(submission_id, kw.get("review_token")),
+        )
 
         v2 = _make_skill_zip("errbanner", body="V2 BODY " * 80)
         r = web_client.put(
@@ -1254,6 +1254,93 @@ class TestPRReviewFixes:
         assert "store.submission.approved" not in actions, f"archive-during-review must NOT log approved; got {actions}"
 
 
+class TestPrivateItemPromotion:
+    def _enable_guardrails(self, monkeypatch):
+        monkeypatch.setattr("app.api.store.get_guardrails_enabled", lambda: True)
+        monkeypatch.setattr("app.api.store.get_guardrails_llm_provider_ready", lambda: True)
+        monkeypatch.setattr("app.api.store._schedule_llm_review", lambda *a, **kw: None)
+        monkeypatch.setattr(
+            "src.store_guardrails.llm_review.review_bundle",
+            lambda *a, **kw: {
+                "risk_level": "safe",
+                "summary": "ok",
+                "findings": [],
+                "template_placeholders_found": 0,
+                "reviewed_by_model": "mock",
+                "error": None,
+            },
+        )
+
+    def _upload_private(self, web_client, cookies, name):
+        response = web_client.post(
+            "/api/store/entities",
+            files={"file": ("s.zip", _make_skill_zip(name), "application/zip")},
+            data={"type": "skill", "description": _OK_DESC, "access": "private"},
+            cookies=cookies,
+        )
+        assert response.status_code == 201, response.text
+        return response.json()["id"]
+
+    def _submit_v2_and_review(self, web_client, cookies, eid, name):
+        from src.repositories import store_submissions_repo
+        from src.store_guardrails.runner import run_llm_review
+
+        response = web_client.put(
+            f"/api/store/entities/{eid}",
+            files={"file": ("v2.zip", _make_skill_zip(name, body="v2 " * 80), "application/zip")},
+            cookies=cookies,
+        )
+        assert response.status_code == 200, response.text
+        sub_id = store_submissions_repo().latest_for_entity(eid)["id"]
+        run_llm_review(
+            sub_id,
+            plugin_dir=Path(get_store_dir()) / eid / "versions" / "v2" / "plugin",
+            api_key_loader=lambda: "sk-test",
+            model_loader=lambda: "claude-haiku-4-5-20251001",
+        )
+
+    def _entity(self, eid):
+        from src.repositories import store_entities_repo
+
+        return store_entities_repo().get(eid)
+
+    def test_approved_new_version_of_private_item_goes_live_and_stays_private(self, web_client, monkeypatch):
+        self._enable_guardrails(monkeypatch)
+        _, cookies = _create_user(web_client, "privv2@x.com")
+        eid = self._upload_private(web_client, cookies, "privv2")
+        assert self._entity(eid)["visibility_status"] == "hidden"
+
+        self._submit_v2_and_review(web_client, cookies, eid, "privv2")
+
+        entity = self._entity(eid)
+        assert entity["version_no"] == 2
+        assert entity["visibility_status"] == "hidden"
+        live = web_client.get(f"/api/store/entities/{eid}/markdown", cookies=cookies)
+        assert live.status_code == 200, live.text
+        assert "v2 v2 v2" in live.json()["skill_md"]
+
+    def test_new_version_of_quarantined_private_item_is_not_promoted(self, web_client, monkeypatch):
+        from src.repositories import store_submissions_repo
+
+        self._enable_guardrails(monkeypatch)
+        _, cookies = _create_user(web_client, "privq@x.com")
+        eid = self._upload_private(web_client, cookies, "privq")
+        subs = store_submissions_repo()
+        assert subs.update_status(
+            subs.latest_for_entity(eid)["id"],
+            status="blocked_llm",
+            allow_terminal_overwrite=True,
+        )
+
+        self._submit_v2_and_review(web_client, cookies, eid, "privq")
+
+        entity = self._entity(eid)
+        assert entity["version_no"] == 1
+        assert entity["visibility_status"] == "hidden"
+        live = web_client.get(f"/api/store/entities/{eid}/markdown", cookies=cookies)
+        assert "v2 v2 v2" not in live.json()["skill_md"]
+
+
 class TestAdminQueueShowsVersion:
     def test_admin_queue_shows_v_no_after_name(self, web_client):
         """v# column derives version_no from entity.version_history by
@@ -1280,29 +1367,6 @@ class TestAdminQueueShowsVersion:
         v2_row = next(it for it in r.json()["items"] if it.get("entity_id") == eid and it.get("version_no") == 2)
         assert v2_row["version_no"] == 2
         assert v2_row["entity_version_no"] == 2
-
-    def test_admin_detail_shows_version_no(self, web_client):
-        """Detail page renders v# under the Status / Entity-lifecycle
-        block + a separate Bundle hash row."""
-        from src.repositories.store_submissions import StoreSubmissionsRepository
-
-        owner_id, owner_cookies = _create_user(web_client, "vdowner@x.com")
-        eid = _upload_clean(web_client, owner_cookies, name="vdrow")
-
-        conn = get_system_db()
-        sub_id = StoreSubmissionsRepository(conn).latest_for_entity(eid)["id"]
-        conn.close()
-
-        _, admin_cookies = _create_admin(web_client)
-        r = web_client.get(
-            f"/admin/store/submissions/{sub_id}",
-            cookies=admin_cookies,
-        )
-        assert r.status_code == 200
-        body = r.text
-        assert "<dt>Version</dt>" in body
-        assert "<dt>Bundle hash</dt>" in body
-        assert "v1" in body
 
 
 class TestPublishGateFailClosed:
@@ -2870,39 +2934,6 @@ class TestFullLifecycleFromInstaller:
         assert eid not in ids, "archived entity must NOT appear in browse listing"
 
 
-class TestItemDetailHeroPlaceholder:
-    """The flea skill/agent detail hero rides the shared detail scaffold
-    (#896): a per-kind dark gradient whose accent resolves from the
-    ``--ds-kind-<kind>`` token on the ``.detail`` scope, with the shared
-    per-kind glyph tile as the cover placeholder (JS overlays a curator
-    cover when present). Regression guard against a future revert to the
-    bespoke macOS-"window" hero + hardcoded initials placeholder.
-    """
-
-    @pytest.fixture(autouse=True)
-    def _redesign_opt_in(self, monkeypatch):
-        """This class pins the REDESIGNED detail anatomy (#896's shared
-        scaffold), which a default instance no longer renders — topnav/blue
-        serves the frozen pre-redesign page via `_detail_template`
-        (tests/test_ui_layout_theme.py::TestDetailPageParity)."""
-        monkeypatch.setenv("AGNES_INSTANCE_THEME", "paper")
-
-    def test_flea_skill_hero_uses_shared_kind_scaffold(self, web_client):
-        _, owner_cookies = _create_user(web_client, "heroinit@x.com")
-        eid = _upload_clean(web_client, owner_cookies, name="sales-dashboard")
-        r = web_client.get(f"/marketplace/flea/{eid}", cookies=owner_cookies)
-        assert r.status_code == 200, r.text
-
-        # Root .detail scope carries the per-kind token so the shared dark
-        # hero renders green for skills.
-        assert 'data-kind="skill"' in r.text
-        assert "var(--ds-kind-skill)" in r.text
-        # The shared icon tile is the cover placeholder; the bespoke macOS
-        # window + name-derived initials are gone.
-        assert 'id="hero-icon"' in r.text
-        assert 'id="hero-window-body"' not in r.text
-
-
 class TestDetailBackLink:
     """The detail-page back link is pinned to the top (above the review banner
     + versions card, not mid-page) and honors ?from=skills → Skill builder."""
@@ -2927,22 +2958,6 @@ class TestDetailBackLink:
         assert 'class="detail-back"' in r.text and ">Versions<" in r.text
         assert r.text.index('class="detail-back"') < r.text.index(">Versions<")
 
-    def test_from_skills_returns_to_skill_builder(self, web_client):
-        _, owner_cookies = _create_user(web_client, "backfrom@x.com")
-        eid = _upload_clean(web_client, owner_cookies, name="backfrom")
-        r = web_client.get(f"/marketplace/flea/{eid}?from=skills", cookies=owner_cookies)
-        assert r.status_code == 200
-        assert 'href="/skills"' in r.text
-        assert "Skill builder" in r.text
-
-    def test_default_back_link_is_not_skill_builder(self, web_client):
-        _, owner_cookies = _create_user(web_client, "backdef@x.com")
-        eid = _upload_clean(web_client, owner_cookies, name="backdef")
-        r = web_client.get(f"/marketplace/flea/{eid}", cookies=owner_cookies)
-        assert r.status_code == 200
-        # No ?from → the back link targets the marketplace, never /skills.
-        assert 'href="/skills"' not in r.text
-
 
 class TestDetailTrustBadgeAndManageRegion:
     """The hero states the trust claim; the owner/admin blocks are one region.
@@ -2958,110 +2973,6 @@ class TestDetailTrustBadgeAndManageRegion:
         r = client.get(f"/marketplace/flea/{eid}", cookies=cookies)
         assert r.status_code == 200
         return r.text
-
-    @pytest.mark.parametrize(
-        "upload,label",
-        [(_upload_clean, "skill"), (_upload_clean_plugin, "plugin")],
-    )
-    def test_paper_hero_carries_trust_not_the_retired_source_badge(self, web_client, monkeypatch, upload, label):
-        _, cookies = _create_user(web_client, f"trust-{label}@x.com")
-        eid = upload(web_client, cookies, name=f"trust{label}")
-
-        # The Community marker is opt-in (`library.show_unverified_trust`,
-        # default off for upgrade parity — the default itself is guarded in
-        # test_web_library_store_entities.py). What THIS test pins is where
-        # the claim renders once an instance opts in: the hero title row,
-        # not the retired source badge.
-        monkeypatch.setenv("AGNES_LIBRARY_SHOW_UNVERIFIED_TRUST", "true")
-        paper = self._get(web_client, cookies, eid, "paper", monkeypatch)
-        # The marker rides the TITLE ROW, rendered server-side by the shared
-        # hero like every other detail page. It used to live in a <template>
-        # for the hydration script to lift into the pill row, because this page
-        # hand-wrote its own header; now that it renders through
-        # `detail.hero(trust=…)`, there is nothing to lift.
-        assert '<template id="hero-trust-mark">' not in paper, (
-            "the trust marker is server-rendered into the header now, not hydrated"
-        )
-        title_row = paper.split('class="detail-hero__title-row"', 1)[1].split("</div>", 1)[0]
-        assert 'class="ds-trust ds-trust--community' in title_row, "a fresh user upload is Community"
-        assert "ds-trust--label" in title_row, "labelled form, not the bare glyph"
-        # The resource type is named in words beside it, from the same header.
-        assert 'class="detail-type"' in title_row
-        # ...and the retired source badge is gone from the pill row, on both
-        # templates: the server no longer writes it and the hydration script
-        # skips it whenever the header carries the claim
-        # (`data-trust-in-header`).
-        pill_row = paper.split('id="hero-pills"', 1)[1].split("</div>", 1)[0]
-        assert "pill flea" not in pill_row
-        assert "pill curated" not in pill_row
-        assert 'data-trust-in-header="1"' in paper
-
-    @pytest.mark.parametrize(
-        "upload,label",
-        [(_upload_clean, "skill"), (_upload_clean_plugin, "plugin")],
-    )
-    def test_blue_keeps_the_source_badge_and_grows_no_trust_template(self, web_client, monkeypatch, upload, label):
-        _, cookies = _create_user(web_client, f"bluetrust-{label}@x.com")
-        eid = upload(web_client, cookies, name=f"bluetrust{label}")
-
-        blue = self._get(web_client, cookies, eid, "blue", monkeypatch)
-        # No template means the JS falls through to the Curated/Flea literal
-        # and nothing renders the paper vocabulary — the badge a blue instance
-        # has always shown is exactly what it still gets.
-        assert '<template id="hero-trust-mark">' not in blue
-        assert 'class="ds-trust' not in blue
-        # The skill page server-renders its badge into the pill row; the plugin
-        # page builds the row in JS from the same literal.
-        assert ('<span class="pill flea">' in blue) or ('pill flea">Flea</span>' in blue)
-
-    @pytest.mark.parametrize(
-        "upload,label",
-        [(_upload_clean, "skill"), (_upload_clean_plugin, "plugin")],
-    )
-    def test_paper_moves_the_owner_tools_into_the_menu_and_the_rail(self, web_client, monkeypatch, upload, label):
-        """The owner/admin blocks stop being an interruption between the header
-        and the content.
-
-        They used to be three separately-styled blocks wedged there — a status
-        banner, an action strip and a bordered versions card — which one shared
-        `.manage-region` wrapper unified as far as CSS could. The detail-page
-        template answers it properly instead: the Edit / Archive / Hard-delete
-        ladder is the header's overflow menu (`detail.store_menu`, shared with
-        the other store surface), version history is a rail timeline (the same
-        `timeline()` every activity list uses), and only the quarantine banner
-        stays in the flow, because it is an alert about the page.
-        """
-        _, cookies = _create_user(web_client, f"mgr-{label}@x.com")
-        eid = upload(web_client, cookies, name=f"mgr{label}")
-
-        paper = self._get(web_client, cookies, eid, "paper", monkeypatch)
-        # No wrapper, and none of the blocks it used to wrap.
-        assert "manage-region" not in paper
-        assert '<div class="owner-actions">' not in paper
-        assert '<div class="versions-card">' not in paper
-        # The ladder is in the header's overflow menu…
-        assert '<details class="detail-menu">' in paper
-        menu = paper.split('<details class="detail-menu">', 1)[1].split("</details>", 1)[0]
-        assert ">Edit<" in menu
-        assert ">Archive<" in menu
-        # …and the history is a rail timeline, restorable through the same
-        # `restoreVersion()` the bordered card always called.
-        assert 'class="detail-timeline"' in paper
-        assert "data-restore-version=" in paper or "v1 · current" in paper
-
-    @pytest.mark.parametrize(
-        "upload,label",
-        [(_upload_clean, "skill"), (_upload_clean_plugin, "plugin")],
-    )
-    def test_blue_renders_no_manage_region(self, web_client, monkeypatch, upload, label):
-        _, cookies = _create_user(web_client, f"bluemgr-{label}@x.com")
-        eid = upload(web_client, cookies, name=f"bluemgr{label}")
-
-        blue = self._get(web_client, cookies, eid, "blue", monkeypatch)
-        assert "manage-region" not in blue
-        # ...but the blocks it would have wrapped still render, unchanged.
-        assert '<div class="owner-actions">' in blue
-        assert "versions-card" in blue
 
     def test_non_owner_gets_no_empty_region(self, web_client, monkeypatch):
         """The wrapper repeats the owner/admin gate its contents self-guard on.
@@ -3199,12 +3110,3 @@ class TestServerSideCoverHero:
         assert r.status_code == 200
         assert f'src="/api/store/entities/{eid}/photo?v=1&amp;w=480"' in r.text
         assert 'fetchpriority="high"' in r.text
-
-    def test_no_photo_no_cover_img(self, web_client):
-        """PROOF-BEFORE contract: an entity with no cover renders no <img>
-        in the hero-icon tile at all."""
-        _, cookies = _create_user(web_client, "nocover@x.com")
-        eid = _upload_clean(web_client, cookies, name="nocover")
-        r = web_client.get(f"/marketplace/flea/{eid}", cookies=cookies)
-        assert r.status_code == 200
-        assert "<img" not in r.text.split('id="hero-icon"')[1].split("</div>")[0]

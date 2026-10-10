@@ -6,6 +6,8 @@ from __future__ import annotations
 
 import json
 
+import pytest
+
 
 def test_get_db_state_default_duckdb(seeded_app, monkeypatch):
     """Fresh-install default: backend=duckdb, no url, only side_car reachable."""
@@ -595,22 +597,20 @@ def test_normalize_pg_url_case_insensitive_host_and_db():
     assert _normalize_pg_url("postgresql+psycopg://x:y@Host/Agnes") == ("host", 5432, "agnes")
 
 
-def test_normalize_pg_url_ignores_credentials():
-    """User/password are irrelevant to whether two URLs point at the
-    same physical DB."""
+@pytest.mark.parametrize(
+    ("left", "right"),
+    [
+        pytest.param(
+            "postgresql+psycopg://reader:r@host:5432/agnes",
+            "postgresql+psycopg://writer:w@host:5432/agnes",
+            id="credentials",
+        ),
+        pytest.param("postgresql://x:y@host/agnes", "postgresql+psycopg://x:y@host/agnes", id="driver"),
+    ],
+)
+def test_normalize_pg_url_equivalences(left, right):
     from app.api.db_state import _normalize_pg_url
-    a = _normalize_pg_url("postgresql+psycopg://reader:r@host:5432/agnes")
-    b = _normalize_pg_url("postgresql+psycopg://writer:w@host:5432/agnes")
-    assert a == b
-
-
-def test_normalize_pg_url_ignores_driver_choice():
-    """``postgresql://`` and ``postgresql+psycopg://`` are the same
-    target — driver picks the client library, not the DB."""
-    from app.api.db_state import _normalize_pg_url
-    a = _normalize_pg_url("postgresql://x:y@host/agnes")
-    b = _normalize_pg_url("postgresql+psycopg://x:y@host/agnes")
-    assert a == b
+    assert _normalize_pg_url(left) == _normalize_pg_url(right)
 
 
 def test_urls_alias_default_port_omission():
@@ -623,20 +623,24 @@ def test_urls_alias_default_port_omission():
     assert _urls_alias(a, b) is True  # alias check catches it
 
 
-def test_urls_alias_different_database_returns_false():
-    """Two PGs on same host different DB are NOT aliases."""
+@pytest.mark.parametrize(
+    ("left", "right"),
+    [
+        pytest.param(
+            "postgresql+psycopg://x:y@host:5432/agnes",
+            "postgresql+psycopg://x:y@host:5432/different-db",
+            id="database",
+        ),
+        pytest.param(
+            "postgresql+psycopg://x:y@host-a:5432/agnes",
+            "postgresql+psycopg://x:y@host-b:5432/agnes",
+            id="host",
+        ),
+    ],
+)
+def test_urls_alias_is_false_for_a_different_target(left, right):
     from app.api.db_state import _urls_alias
-    a = "postgresql+psycopg://x:y@host:5432/agnes"
-    b = "postgresql+psycopg://x:y@host:5432/different-db"
-    assert _urls_alias(a, b) is False
-
-
-def test_urls_alias_different_host_returns_false():
-    """Different hosts → different DBs."""
-    from app.api.db_state import _urls_alias
-    a = "postgresql+psycopg://x:y@host-a:5432/agnes"
-    b = "postgresql+psycopg://x:y@host-b:5432/agnes"
-    assert _urls_alias(a, b) is False
+    assert _urls_alias(left, right) is False
 
 
 # ---------------------------------------------------------------------------
@@ -1067,8 +1071,15 @@ def test_migrate_rejects_non_postgres_cloud_url_scheme(bogus_url, seeded_app, mo
     assert resp.status_code == 400, resp.text
 
 
-def test_migrate_rejects_empty_cloud_url(seeded_app, monkeypatch):
-    """H3 — empty string triggers the existing 'required' check (400)."""
+@pytest.mark.parametrize(
+    ("cloud_url", "detail_word"),
+    [
+        pytest.param("", None, id="empty"),
+        pytest.param("postgresql+psycopg://x:y@/agnes", "host", id="missing_host"),
+        pytest.param("postgresql+psycopg://x:y@host", "database", id="missing_database"),
+    ],
+)
+def test_migrate_rejects_an_incomplete_cloud_url(cloud_url, detail_word, seeded_app, monkeypatch):
     data_dir = seeded_app["env"]["data_dir"]
     _patch_state_paths(monkeypatch, data_dir)
 
@@ -1076,42 +1087,12 @@ def test_migrate_rejects_empty_cloud_url(seeded_app, monkeypatch):
     token = seeded_app["admin_token"]
     resp = client.post(
         "/api/admin/db/migrate",
-        json={"target": "cloud", "cloud_url": ""},
+        json={"target": "cloud", "cloud_url": cloud_url},
         headers={"Authorization": f"Bearer {token}"},
     )
     assert resp.status_code == 400, resp.text
-
-
-def test_migrate_rejects_cloud_url_missing_host(seeded_app, monkeypatch):
-    """H3 — postgresql+psycopg://x:y@/agnes has no host."""
-    data_dir = seeded_app["env"]["data_dir"]
-    _patch_state_paths(monkeypatch, data_dir)
-
-    client = seeded_app["client"]
-    token = seeded_app["admin_token"]
-    resp = client.post(
-        "/api/admin/db/migrate",
-        json={"target": "cloud", "cloud_url": "postgresql+psycopg://x:y@/agnes"},
-        headers={"Authorization": f"Bearer {token}"},
-    )
-    assert resp.status_code == 400, resp.text
-    assert "host" in resp.json()["detail"].lower()
-
-
-def test_migrate_rejects_cloud_url_missing_database(seeded_app, monkeypatch):
-    """H3 — postgresql+psycopg://x:y@host (no DB path) is incomplete."""
-    data_dir = seeded_app["env"]["data_dir"]
-    _patch_state_paths(monkeypatch, data_dir)
-
-    client = seeded_app["client"]
-    token = seeded_app["admin_token"]
-    resp = client.post(
-        "/api/admin/db/migrate",
-        json={"target": "cloud", "cloud_url": "postgresql+psycopg://x:y@host"},
-        headers={"Authorization": f"Bearer {token}"},
-    )
-    assert resp.status_code == 400, resp.text
-    assert "database" in resp.json()["detail"].lower()
+    if detail_word is not None:
+        assert detail_word in resp.json()["detail"].lower()
 
 
 def test_migrate_accepts_valid_cloud_url(seeded_app, monkeypatch):
@@ -1371,3 +1352,146 @@ def test_get_db_state_applier_tick_none_when_missing(seeded_app, monkeypatch):
     assert resp.status_code == 200, resp.text
     body = resp.json()
     assert body["applier_last_tick_age_s"] is None
+
+
+def test_get_db_state_response_model_matches_untyped_dict(seeded_app, monkeypatch):
+    from app.api.db_state import DbStateResponse
+
+    data_dir = seeded_app["env"]["data_dir"]
+    monkeypatch.setattr(
+        "src.db_state_machine._OVERLAY_PATH",
+        data_dir / "state" / "instance.yaml",
+    )
+
+    old_dict = {
+        "backend": "duckdb",
+        "url_redacted": None,
+        "allowed_transitions": ["side_car", "cloud", "duckdb_quack"],
+        "current_job_id": None,
+        "applier_last_tick_age_s": None,
+    }
+    typed = DbStateResponse.model_validate(old_dict)
+    assert typed.model_dump(exclude_unset=True) == old_dict
+
+    client = seeded_app["client"]
+    token = seeded_app["admin_token"]
+    resp = client.get(
+        "/api/admin/db/state",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert resp.status_code == 200, resp.text
+    assert resp.json() == old_dict
+
+
+def test_post_migrate_response_model_matches_untyped_dict(seeded_app, monkeypatch):
+    from app.api.db_state import MigrateResponse
+
+    data_dir = seeded_app["env"]["data_dir"]
+    _patch_state_paths(monkeypatch, data_dir)
+    monkeypatch.setenv("POSTGRES_PASSWORD", "test-pw")
+
+    client = seeded_app["client"]
+    token = seeded_app["admin_token"]
+    resp = client.post(
+        "/api/admin/db/migrate",
+        json={"target": "side_car"},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert resp.status_code == 202, resp.text
+    body = resp.json()
+    old_dict = {"job_id": body["job_id"], "status": "pending"}
+    typed = MigrateResponse.model_validate(old_dict)
+    assert typed.model_dump() == old_dict
+    assert body == old_dict
+
+
+def test_get_job_response_model_matches_untyped_dict(seeded_app, monkeypatch):
+    from app.api.db_state import DbJobStatus
+
+    data_dir = seeded_app["env"]["data_dir"]
+    _patch_state_paths(monkeypatch, data_dir)
+
+    old_dict = {
+        "schema_version": 1, "job_id": "abc", "status": "success",
+        "source_backend": "duckdb", "target_backend": "side_car",
+        "started_at": "2026-05-27T16:00:00+00:00",
+        "completed_at": "2026-05-27T16:02:00+00:00",
+        "current_step": "flip_backend", "progress_pct": 100,
+        "summary": {"tables_migrated": 28, "rows_total": 1234},
+        "error": None,
+    }
+    typed = DbJobStatus.model_validate(old_dict)
+    assert typed.model_dump(exclude_unset=True) == old_dict
+
+    jobs_dir = data_dir / "state" / "db-jobs"
+    jobs_dir.mkdir(parents=True, exist_ok=True)
+    (jobs_dir / "abc.json").write_text(json.dumps(old_dict))
+
+    client = seeded_app["client"]
+    token = seeded_app["admin_token"]
+    resp = client.get(
+        "/api/admin/db/job/abc",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert resp.status_code == 200, resp.text
+    assert resp.json() == old_dict
+
+
+def test_get_job_redacts_pinned_ip_url_fields(seeded_app, monkeypatch):
+    data_dir = seeded_app["env"]["data_dir"]
+    _patch_state_paths(monkeypatch, data_dir)
+
+    jobs_dir = data_dir / "state" / "db-jobs"
+    jobs_dir.mkdir(parents=True, exist_ok=True)
+    job_id = "job-pinned-ip-redact"
+    (jobs_dir / f"{job_id}.json").write_text(json.dumps({
+        "job_id": job_id,
+        "status": "pending",
+        "source_backend": "duckdb",
+        "target_backend": "cloud",
+        "target_url": "postgresql+psycopg://agnes:supersecret@cloud.example.com:5432/agnes",
+        "target_url_pinned_ip": "postgresql+psycopg://agnes:supersecret@8.8.8.8:5432/agnes",
+        "queued_at": "2026-05-27T16:00:00+00:00",
+    }))
+
+    client = seeded_app["client"]
+    token = seeded_app["admin_token"]
+    resp = client.get(
+        f"/api/admin/db/job/{job_id}",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert "supersecret" not in body["target_url_pinned_ip"]
+    assert "8.8.8.8" in body["target_url_pinned_ip"]
+
+
+def test_post_cancel_response_model_matches_untyped_dict(seeded_app, monkeypatch):
+    from app.api.db_state import CancelResponse
+
+    data_dir = seeded_app["env"]["data_dir"]
+    _patch_state_paths(monkeypatch, data_dir)
+
+    jobs_dir = data_dir / "state" / "db-jobs"
+    jobs_dir.mkdir(parents=True, exist_ok=True)
+    job_id = "job-cancel-pin"
+    (jobs_dir / f"{job_id}.json").write_text(json.dumps({
+        "schema_version": 1, "job_id": job_id, "status": "running",
+        "source_backend": "duckdb", "target_backend": "side_car",
+        "started_at": "2026-05-27T16:00:00+00:00", "completed_at": None,
+        "current_step": "data_copy", "progress_pct": 50,
+        "summary": None, "error": None,
+    }))
+
+    old_dict = {"cancelled": True}
+    typed = CancelResponse.model_validate(old_dict)
+    assert typed.model_dump() == old_dict
+
+    client = seeded_app["client"]
+    token = seeded_app["admin_token"]
+    resp = client.post(
+        f"/api/admin/db/cancel/{job_id}",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert resp.status_code == 200, resp.text
+    assert resp.json() == old_dict

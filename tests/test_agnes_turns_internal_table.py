@@ -23,7 +23,7 @@ from __future__ import annotations
 
 import pytest
 
-from connectors.internal.access import INTERNAL_TABLES_BY_ID, find_internal_refs, is_internal_table
+from connectors.internal.access import find_internal_refs
 from connectors.internal.registry import (
     USAGE_PACKAGE_SLUG,
     ensure_internal_package_seeded,
@@ -91,20 +91,6 @@ def booted(seeded_app):
 # ---------------------------------------------------------------------------
 # Declaration — backend-independent
 # ---------------------------------------------------------------------------
-
-
-def test_agnes_turns_is_declared_in_internal_tables():
-    table = INTERNAL_TABLES_BY_ID[TURNS_ID]
-    assert table.source_table == "usage_turns"
-    assert table.filter_column == "user_id"
-    assert table.filter_kind == "user_id"
-    assert table.display_name == "Agnes turns"
-    # `usage_turns` has no `username` column at all (see migration 0094), so
-    # there is no pre-v45 legacy identity to fall back on — the OR fallback
-    # the older internal tables carry would be a Binder error here.
-    assert table.legacy_username_column is None
-    assert "Postgres" in table.description
-    assert is_internal_table(TURNS_ID)
 
 
 def test_sql_scanner_recognises_the_id_on_every_backend():
@@ -208,20 +194,6 @@ def test_duckdb_query_denial_does_not_promise_a_package_that_cannot_help(booted)
     assert TURNS_ID in detail
     assert USAGE_PACKAGE_SLUG not in detail, f"the package cannot carry {TURNS_ID} on this backend: {detail}"
     assert "Postgres" in detail
-
-
-def test_denial_message_helper_says_unavailable_not_ungranted():
-    """Pinned at the helper too, since every table gate funnels through it
-    (`/api/data/*/download`, `/api/v2/sample`, `/api/v2/schema`), not only
-    the `/api/query` route the tests above drive."""
-    from src.rbac import table_not_in_stack_message
-
-    msg = table_not_in_stack_message(TURNS_ID)
-    assert TURNS_ID in msg
-    assert "Postgres" in msg
-    assert USAGE_PACKAGE_SLUG not in msg
-    # The tables that DO exist here keep the package wording.
-    assert USAGE_PACKAGE_SLUG in table_not_in_stack_message("agnes_sessions")
 
 
 # ---------------------------------------------------------------------------

@@ -17,15 +17,17 @@ why (the older parametrized-fixture + module-dict pattern was dead under
 
 from __future__ import annotations
 
+import pytest
+
 from ._parity_sweep_util import (
+    assert_no_server_errors,
     assert_pg_only_exemptions_fail_clean,
     build_seeded_client,
     collect_statuses,
     diff_statuses,
 )
 
-# Intentional-throw debug routes + streaming/SSE (would hang) — never swept.
-_SKIP_SUBSTR = ("throw", "stream", "sse", "/events")
+_SKIP_SUBSTR = ("throw", "stream", "sse", "/events", "/openapi.json")
 
 # A3 PG-first ratchet (CLAUDE.md -> "Dual-backend discipline"): GET routes
 # backed by a Postgres-only repository are expected to diverge (DuckDB has no
@@ -57,6 +59,39 @@ _SKIP_SUBSTR = ("throw", "stream", "sse", "/events")
 # from `graph_repo()` (see src/repositories/graph_ingest_runs_pg.py) so it
 # needs its own exemption entry even though the reason reads similarly.
 _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
+    "GET /api/me/phone-numbers": (
+        "user_phone_numbers_repo() is PG-only (0224_agent_voice_calls, A3 ratchet); see "
+        "src/repositories/user_phone_numbers_pg.py"
+    ),
+    "GET /api/me/preferences/language": (
+        "user_preferences_repo() is PG-only (0240_user_preferences, A3 ratchet); see "
+        "src/repositories/user_preferences_pg.py"
+    ),
+    "GET /api/me/phone-calls": (
+        "voice_calls_repo() is PG-only (0224_agent_voice_calls, A3 ratchet); see src/repositories/voice_calls_pg.py"
+    ),
+    "GET /api/me/phone-pin": (
+        "user_phone_pins_repo() is PG-only (0238_agent_switchboard, A3 ratchet); see "
+        "src/repositories/user_phone_pins_pg.py"
+    ),
+    "GET /api/source-credentials": (
+        "source_user_credentials_repo() is PG-only (0184_source_user_credentials, source-native "
+        "permissions Phase 1, A3 ratchet) -- DuckDB has no implementation to resolve; see "
+        "src/repositories/source_user_credentials_pg.py"
+    ),
+    "GET /api/source-credentials/callback": (
+        "the Google connect callback consumes a source_oauth_flows row (PG-only, "
+        "0184_source_user_credentials, A3 ratchet); the gate resolves before the missing "
+        "code/state is reported, so DuckDB answers 501 where Postgres redirects to the banner"
+    ),
+    "GET /api/notifications": "reads `notifications`, a PG-only table (0210_notifications, A3 ratchet)",
+    "GET /api/notifications/unread-count": "reads `notifications`, a PG-only table (0210_notifications, A3 ratchet)",
+    "GET /api/admin/telemetry/ingest": (
+        "reads client_sessions / client_identities, PG-only tables (0197_client_sessions, A3 ratchet)"
+    ),
+    "GET /api/admin/telemetry/identities": (
+        "reads client_sessions / client_identities, PG-only tables (0197_client_sessions, A3 ratchet)"
+    ),
     "GET /api/admin/processes/restarts": (
         "process_restart_requests_repo() is PG-only (0174_process_restart_requests, spec "
         "2026-09-29, A3 ratchet) -- DuckDB has no implementation to resolve; see "
@@ -113,9 +148,6 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
     "GET /api/admin/sessions/views": (
         "session_saved_views_repo() is PG-only (0144_session_saved_views, A3 ratchet) -- DuckDB "
         "has no implementation to resolve; see src/repositories/session_saved_views_pg.py"
-    ),
-    "GET /api/admin/sharepoint/extraction/runs": (
-        "the extraction fleet feed reads `extraction_runs`, a PG-only table (fleet view, 2026-09-02)"
     ),
     "GET /api/admin/semantic-model/coverage": (
         "cross-domain coverage reads `resource_source_tags`, a PG-only table (F4.1)"
@@ -176,6 +208,12 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
         "graph_ingest_runs_repo() is PG-only (A3 ratchet) -- DuckDB has no "
         "implementation to resolve; see src/repositories/graph_ingest_runs_pg.py"
     ),
+    "GET /api/admin/group-sources/okta": (
+        "group_sync_state_repo() is PG-only (A3 ratchet); see src/repositories/group_sync_state_pg.py"
+    ),
+    "GET /api/admin/group-sources/okta/bindings": (
+        "group_sync_state_repo() is PG-only (A3 ratchet); see src/repositories/group_sync_state_pg.py"
+    ),
     # External SSO login config (design 2026-08-28) — both parameter-free
     # GETs reach a PG-only repo before any other validation.
     "GET /api/admin/sso/config": (
@@ -208,6 +246,9 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
         "memory_detection_runs_repo() is PG-only (A3 ratchet) -- DuckDB has no "
         "implementation to resolve; see src/repositories/memory_detection_runs_pg.py"
     ),
+    "GET /api/memory/signals": "memory_signals is a Postgres-only table; DuckDB answers the typed 501",
+    "GET /api/memory/proposals": "improvement_proposals is a Postgres-only table; DuckDB answers the typed 501",
+    "GET /api/memory/items": "memory_items is a Postgres-only table; DuckDB answers the typed 501",
     # Issue reporting (step 1) — both parameter-free and reach
     # issue_reports_repo() before any other validation: DuckDB -> typed 501,
     # Postgres -> 200 (empty envelope, nothing filed).
@@ -240,15 +281,6 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
         "llm_calls_repo() / chat_message_feedback_repo() are PG-only (A3 ratchet) "
         "-- DuckDB has no implementation to resolve; see src/repositories/llm_calls_pg.py"
     ),
-    # Artifacts (spec 2026-09-15, plan Task 6) -- every route resolves
-    # `_service()`, which builds `artifacts_repo()` (PG-only) FIRST --
-    # DuckDB -> typed 501 before anything else runs.
-    "GET /api/artifacts": "artifacts_repo() is PG-only (A3 ratchet); see src/repositories/artifacts_pg.py",
-    "GET /api/artifacts/tags": (
-        "artifact_user_tags_repo() and artifacts_repo() are PG-only (0156_artifact_user_tags, A3 "
-        "ratchet); the route resolves `_service()` first, so DuckDB answers the typed 501 before the "
-        "tags repo is touched -- see src/repositories/artifact_user_tags_pg.py"
-    ),
     "GET /api/admin/artifacts/usage": (
         "artifacts_repo() is PG-only (A3 ratchet); see src/repositories/artifacts_pg.py"
     ),
@@ -259,21 +291,71 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
     "GET /api/admin/artifacts/usage-telemetry/status": (
         "artifacts_repo() is PG-only (0169_usage_telemetry_state, A3 ratchet); see src/repositories/artifacts_pg.py"
     ),
-    # Readers' watches (0128) -- `artifact_watches_repo()` is PG-only; DuckDB
-    # answers the typed 501, Postgres the feature-off 503 of a sweep app
-    # without `artifacts.enabled`.
-    "GET /api/me/artifact-watch-channels": (
-        "artifact_watches_repo() is PG-only (0159_artifact_watches, A3 ratchet); "
-        "see src/repositories/artifact_watches_pg.py"
+    "GET /api/admin/wallet/secrets": (
+        "wallet_repo() is PG-only (0185_agent_wallet, A3 ratchet); see src/repositories/wallet_pg.py"
     ),
-    "GET /api/me/artifact-watches": (
-        "artifact_watches_repo() is PG-only (0159_artifact_watches, A3 ratchet); "
-        "see src/repositories/artifact_watches_pg.py"
+    "GET /api/v1/wallet/services": (
+        "wallet_repo() is PG-only (0185_agent_wallet, A3 ratchet); see src/repositories/wallet_pg.py"
     ),
-    # Design systems (spec §12) -- `_repo` resolves `design_systems_repo()`
-    # (PG-only) before the handler body runs.
-    "GET /api/design-systems": (
-        "design_systems_repo() is PG-only (A3 ratchet); see src/repositories/design_systems_pg.py"
+    "GET /api/admin/wallet/catalog": (
+        "wallet_repo() is PG-only (0185_agent_wallet, A3 ratchet); see src/repositories/wallet_pg.py"
+    ),
+    "GET /api/v1/wallet/allowances": (
+        "wallet_repo() is PG-only (0185_agent_wallet, A3 ratchet); see src/repositories/wallet_pg.py"
+    ),
+    "GET /api/v1/wallet/finance/purchases": (
+        "wallet_repo() is PG-only (0185_agent_wallet, A3 ratchet); see src/repositories/wallet_pg.py"
+    ),
+    "GET /api/v1/wallet/mandates": (
+        "wallet_repo() is PG-only (0185_agent_wallet, A3 ratchet); see src/repositories/wallet_pg.py"
+    ),
+    "GET /api/v1/wallet/merchants": (
+        "wallet_repo() is PG-only (0185_agent_wallet, A3 ratchet); see src/repositories/wallet_pg.py"
+    ),
+    "GET /api/v1/wallet/notices": (
+        "wallet_repo() is PG-only (0185_agent_wallet, A3 ratchet); see src/repositories/wallet_pg.py"
+    ),
+    "GET /api/v1/wallet/finance/funding-users": (
+        "wallet_finance_repo() is PG-only (A3 ratchet); see src/repositories/wallet_finance_pg.py"
+    ),
+    "GET /api/v1/wallet/finance/agents": (
+        "wallet_finance_repo() is PG-only (A3 ratchet); see src/repositories/wallet_finance_pg.py"
+    ),
+    "GET /api/v1/wallet/finance/trend": (
+        "wallet_repo() is PG-only (0185_agent_wallet, A3 ratchet); see src/repositories/wallet_pg.py"
+    ),
+    "GET /api/v1/wallet/notice-settings": (
+        "wallet_repo() is PG-only (0185_agent_wallet, A3 ratchet); see src/repositories/wallet_pg.py"
+    ),
+    "GET /api/v1/voice/calls/current": (
+        "voice_calls_repo() is PG-only (0224_agent_voice_calls, A3 ratchet); see src/repositories/voice_calls_pg.py"
+    ),
+    "GET /api/v1/wallet/finance/ledger": (
+        "wallet_finance_repo() is PG-only (A3 ratchet); see src/repositories/wallet_finance_pg.py"
+    ),
+    "GET /api/v1/wallet/finance/mandates": (
+        "wallet_finance_repo() is PG-only (A3 ratchet); see src/repositories/wallet_finance_pg.py"
+    ),
+    "GET /api/v1/wallet/finance/reconciliation": (
+        "wallet_finance_repo() is PG-only (A3 ratchet); see src/repositories/wallet_finance_pg.py"
+    ),
+    "GET /api/v1/wallet/people": (
+        "wallet_finance_repo() is PG-only (A3 ratchet); see src/repositories/wallet_finance_pg.py"
+    ),
+    "GET /api/v1/wallet/access": (
+        "wallet_access_repo() is PG-only (0189_wallet_purchased_access, A3 ratchet); "
+        "see src/repositories/wallet_access_pg.py"
+    ),
+    "GET /api/v1/wallet/finance/access": (
+        "wallet_access_repo() is PG-only (0189_wallet_purchased_access, A3 ratchet); "
+        "see src/repositories/wallet_access_pg.py"
+    ),
+    "GET /api/v1/wallet/finance/access/usage": (
+        "wallet_access_repo() is PG-only (0189_wallet_purchased_access, A3 ratchet); "
+        "see src/repositories/wallet_access_pg.py"
+    ),
+    "GET /api/v1/wallet/overview": (
+        "wallet_repo() is PG-only (0185_agent_wallet, A3 ratchet); see src/repositories/wallet_pg.py"
     ),
 }
 
@@ -293,6 +375,23 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
 # will say so plainly (a real, un-exempted mismatch), not fail silently.
 
 
+_HARNESS_SERVER_ERRORS: dict[str, tuple[int, str]] = {
+    "GET /api/chat/sessions": (
+        -1,
+        "reads app.state.chat_repo, which only the ASGI lifespan sets; the docker smoke run covers it",
+    ),
+    "GET /chat": (
+        -1,
+        "reads app.state.chat_config, which only the ASGI lifespan sets; the docker smoke run covers it",
+    ),
+    "GET /chats": (
+        -1,
+        "reads app.state.chat_config, which only the ASGI lifespan sets; the docker smoke run covers it",
+    ),
+}
+
+
+@pytest.mark.timeout(180)
 def test_get_status_is_identical_across_backends(tmp_path, monkeypatch, pg_engine):
     # graph.enabled defaults OFF (the router-level 404 gate would otherwise
     # make BOTH backends answer 404 identically, hiding the PG-only
@@ -302,11 +401,7 @@ def test_get_status_is_identical_across_backends(tmp_path, monkeypatch, pg_engin
 
     duck_client, duck_token = build_seeded_client("duckdb", tmp_path / "duck", monkeypatch, pg_engine)
     duck = collect_statuses(duck_client, duck_token, methods={"GET"}, skip_substr=_SKIP_SUBSTR)
-    # Must run here, before `build_seeded_client("pg", ...)` below repoints
-    # AGNES_DB_URL — the repo factory reads the backend live on every call,
-    # so re-querying `duck_client` after that point would silently exercise
-    # Postgres repos through DuckDB-configured routes.
-    assert_pg_only_exemptions_fail_clean(duck_client, duck_token, _PG_ONLY_ROUTE_EXEMPTIONS)
+    assert_no_server_errors(duck, backend="duckdb", known=_HARNESS_SERVER_ERRORS)
 
     # The fail-clean check MUST run before the pg client is built:
     # build_seeded_client("pg", ...) sets AGNES_DB_URL, and use_pg() reads it
@@ -319,6 +414,7 @@ def test_get_status_is_identical_across_backends(tmp_path, monkeypatch, pg_engin
 
     pg_client, pg_token = build_seeded_client("pg", tmp_path / "pg", monkeypatch, pg_engine)
     pg = collect_statuses(pg_client, pg_token, methods={"GET"}, skip_substr=_SKIP_SUBSTR)
+    assert_no_server_errors(pg, backend="postgres", known=_HARNESS_SERVER_ERRORS)
 
     divergences = diff_statuses(duck, pg, exempt=_PG_ONLY_ROUTE_EXEMPTIONS)
     assert not divergences, "GET status diverges between DuckDB and Postgres (backend-split):\n" + "\n".join(

@@ -55,9 +55,9 @@ def _server_url(request: Request) -> str:
     the user cannot open. An operator-pinned origin wins, then
     ``server.public_url``; the request's own host is the last resort."""
     from app.auth.public_url import pinned_public_base_url
-    from app.instance_config import get_public_url
+    from app.instance_config import absolute_http_origin, get_public_url
 
-    return pinned_public_base_url() or get_public_url() or str(request.base_url).rstrip("/")
+    return absolute_http_origin(pinned_public_base_url()) or get_public_url() or str(request.base_url).rstrip("/")
 
 
 def _entry(page: documentation.DocPage, request: Request, **extra) -> dict:
@@ -74,11 +74,14 @@ def _entry(page: documentation.DocPage, request: Request, **extra) -> dict:
     }
 
 
+MAX_LIST_LIMIT = 100
+
+
 @router.get("/api/documentation", response_model=DocumentationList)
 async def list_documentation(
     request: Request,
     q: str | None = Query(None, description="Search terms; omit to list every page"),
-    limit: int = Query(50, ge=1, le=100),
+    limit: int = Query(50, ge=1, le=MAX_LIST_LIMIT),
     user: dict = Depends(get_current_user),
 ):
     """The documentation pages on this instance, in index order — or, with

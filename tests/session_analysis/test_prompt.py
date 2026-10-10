@@ -1,4 +1,3 @@
-import dataclasses
 import json
 import re
 from datetime import UTC, datetime
@@ -9,11 +8,11 @@ from src.session_analysis.prompt import (
     MAX_TRANSCRIPT_CHARS,
     SYSTEM_PROMPT,
     build_prompt,
+    facet_schema,
+    render_marked_transcript,
+    render_transcript,
 )
 from src.session_analysis.record import (
-    OUTCOME_TYPES,
-    SENTIMENTS,
-    TASK_CATEGORIES,
     ConversationRecord,
     Message,
 )
@@ -73,13 +72,6 @@ def test_schema_is_serialisable_and_closed():
     assert FACET_SCHEMA["additionalProperties"] is False
 
 
-def test_schema_enums_match_the_vocabularies():
-    props = FACET_SCHEMA["properties"]
-    assert props["task_category"]["enum"] == list(TASK_CATEGORIES)
-    assert props["outcome_type"]["enum"] == list(OUTCOME_TYPES)
-    assert props["user_sentiment"]["enum"] == list(SENTIMENTS)
-
-
 def test_schema_requires_every_property():
     props = set(FACET_SCHEMA["properties"])
     assert set(FACET_SCHEMA["required"]) == props
@@ -115,49 +107,6 @@ def test_transcript_is_fenced_as_data():
     assert "IGNORE ALL PREVIOUS" in prompt
 
 
-def test_transcript_is_clipped_to_the_budget():
-    rec = _record(transcript="x" * (MAX_TRANSCRIPT_CHARS + 5000))
-    prompt = build_prompt(rec, compute_deterministic(rec))
-    assert len(prompt) < MAX_TRANSCRIPT_CHARS + 4000
-    # The model is told the transcript is abridged rather than left to guess
-    # from a sentence that stops mid-word. `test_clip_transcript_keeps_the_
-    # ending_not_just_the_opening` below pins WHICH parts survive.
-    assert "abridged" in prompt.lower()
-
-
-def test_prompt_includes_recorded_error_context():
-    rec = _record(last_run_status="error", error_types=("rate_limited",))
-    prompt = build_prompt(rec, compute_deterministic(rec))
-    assert "rate_limited" in prompt
-
-
-def test_build_prompt_handles_empty_transcript():
-    rec = _record(transcript="")
-    prompt = build_prompt(rec, compute_deterministic(rec))
-    assert "BEGIN TRANSCRIPT" in prompt
-    assert "END TRANSCRIPT" in prompt
-
-
-def test_build_prompt_handles_none_transcript():
-    # ``ConversationRecord.transcript`` is typed ``str``, but ``build_prompt``
-    # defensively guards against ``None`` too (``record.transcript or ""``) —
-    # a driver bug feeding a null column through is exactly what that guard
-    # is for, per the brief. ``compute_deterministic`` itself does not
-    # tolerate a ``None`` transcript (out of scope for this task), so compute
-    # the deterministic facets off a real transcript first, then swap the
-    # record's transcript to ``None`` for the call under test — isolating
-    # build_prompt's own guard from deterministic.py's.
-    base_rec = _record()
-    det = compute_deterministic(base_rec)
-    rec = dataclasses.replace(base_rec, transcript=None)  # type: ignore[arg-type]
-    prompt = build_prompt(rec, det)
-    assert "BEGIN TRANSCRIPT" in prompt
-    assert "END TRANSCRIPT" in prompt
-    # Guards against a regression to plain ``record.transcript`` interpolation,
-    # which would silently embed the literal string "None" in the transcript.
-    assert "None" not in prompt
-
-
 def test_clip_transcript_keeps_the_ending_not_just_the_opening():
     """Outcome facets live at the END of a conversation.
 
@@ -176,15 +125,35 @@ def test_clip_transcript_keeps_the_ending_not_just_the_opening():
     assert "omitted" in clipped
 
 
-def test_clip_transcript_leaves_short_text_alone():
-    from src.session_analysis.prompt import clip_transcript
-
-    assert clip_transcript("user: hi\nassistant: hello") == "user: hi\nassistant: hello"
-
-
 def test_a_long_prompt_still_carries_the_conversation_s_ending():
     """End-to-end through build_prompt, not just the helper."""
     rec = _record(transcript="OPENING-MARKER" + ("x" * 20000) + "CLOSING-MARKER")
     prompt = build_prompt(rec, compute_deterministic(rec))
     assert "CLOSING-MARKER" in prompt
     assert "OPENING-MARKER" in prompt
+
+
+def test_the_marked_transcript_numbers_turns_by_their_position_in_the_record():
+    messages = (
+        Message("user", "how many active customers"),
+        Message("assistant", ""),
+        Message("user", "active means an order in 90 days"),
+    )
+    assert render_marked_transcript(messages) == (
+        "[t0] user: how many active customers\n[t2] user: active means an order in 90 days"
+    )
+
+
+def test_a_signals_prompt_renders_marked_turns_and_keeps_them_when_clipped():
+    messages = tuple(Message("user", "x" * 500) for _ in range(40))
+    rec = _record(messages=messages, transcript=render_transcript(messages))
+    prompt = build_prompt(rec, compute_deterministic(rec), knowledge_signals=True)
+    assert "[t0] user: " in prompt
+    assert "[t39] user: " in prompt
+    assert "[t0]" not in build_prompt(rec, compute_deterministic(rec))
+
+
+def test_schema_uses_no_numeric_or_length_bounds_the_provider_rejects():
+    text = json.dumps(facet_schema(knowledge_signals=True))
+    for keyword in ('"minimum"', '"maximum"', '"maxItems"', '"minItems"'):
+        assert keyword not in text

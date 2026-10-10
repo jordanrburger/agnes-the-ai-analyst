@@ -23,12 +23,6 @@ def compose_pg() -> dict:
 
 
 class TestDocsHonesty:
-    """A1: this overlay is the default for new installs, not an opt-in
-    extra. Pins the header comment + config/.env.template against drifting
-    back to "postgres is optional" framing (docs/QUICKSTART.md and
-    docs/DEPLOYMENT.md carry the same claim; tests/test_quickstart_pg_default.py
-    covers those)."""
-
     def test_header_frames_postgres_as_the_default(self):
         header = Path("docker-compose.postgres.yml").read_text()
         assert "default for new installs" in header, (

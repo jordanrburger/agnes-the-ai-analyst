@@ -34,6 +34,7 @@ from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
+from urllib.parse import quote
 
 import duckdb
 from fastapi import (
@@ -44,6 +45,7 @@ from fastapi import (
     Form,
     HTTPException,
     Query,
+    Request,
     UploadFile,
 )
 from fastapi.concurrency import run_in_threadpool
@@ -57,14 +59,23 @@ from app.auth.access import (
     required_store_entity_ids,
 )
 from app.auth.dependencies import _get_db, get_current_user
+from app.auth.human_witnessed import deny_non_human
+from app.auth.session_principal import PRINCIPAL_TYPES
+from app.chat.session_principal_guard import refuse_principal_read
 from app.instance_config import (
     get_guardrails_enabled,
     get_guardrails_llm_provider_ready,
+    get_guardrails_min_body_chars,
+    get_guardrails_min_command_description_chars,
+    get_guardrails_min_description_chars,
+    get_guardrails_min_distinct_words,
     get_guardrails_review_model,
 )
+from app.services.admin_queue_notify import refreshes_admin_queue
 from app.services.journey import mark_journey
 from app.utils import get_store_dir
 from src.audit_helpers import log_safe
+from src.content_systems.schema import content_kind, selection_description
 from src.db import get_system_db
 from src.images.variants import ALLOWED_WIDTHS, coerce_width, variant_path
 from src.repositories import (
@@ -81,7 +92,13 @@ from src.repositories.store_submissions import (
     UNPUBLISHED_SUBMISSION_STATUS,
 )
 from src.store_categories import STORE_CATEGORIES, normalize_category
-from src.store_guardrails import InlineResult, run_inline_checks, run_llm_review
+from src.store_guardrails import (
+    InlineResult,
+    content_system_check,
+    review_marker,
+    run_inline_checks,
+    run_llm_review,
+)
 from src.store_guardrails._frontmatter import match_frontmatter
 from src.store_guardrails.runner import (
     default_api_key_loader,
@@ -130,6 +147,36 @@ MAX_ZIP_UNCOMPRESSED = 200 * 1024 * 1024  # 200 MB
 # thousands of tiny files and exhaust inodes / stall extraction on the data
 # volume. Generous: real skill/agent/plugin trees are well under a thousand.
 MAX_ZIP_ENTRIES = 2000
+
+
+def _owner_name_conflict(existing: dict) -> HTTPException:
+    name = existing.get("name") or ""
+    entity_id = existing["id"]
+    status = existing.get("visibility_status") or "approved"
+    entity_type = existing.get("type") or "item"
+    owner_can_delete = not (
+        status not in ("approved", "archived")
+        and entity_has_adverse_verdict(entity_id)
+        and not is_own_unflagged_private(existing, existing.get("owner_user_id") or "")
+    )
+    way_forward = (
+        f"`agnes store status {entity_id}` shows its review state; deleting it frees the name."
+        if owner_can_delete
+        else f"`agnes store status {entity_id}` shows its review state; you cannot delete it, "
+        "so update it or ask an admin to remove it."
+    )
+    return HTTPException(
+        status_code=409,
+        detail={
+            "code": "conflict_owner_name",
+            "message": f"You already have a {entity_type} named '{name}' (id {entity_id}, status {status}).",
+            "entity_id": entity_id,
+            "name": name,
+            "type": entity_type,
+            "status": status,
+            "hint": f"Pick a different name, or work on the existing {entity_type} ({entity_id}) instead. {way_forward}",
+        },
+    )
 
 
 def _suffixed_already_taken(
@@ -538,6 +585,7 @@ def _schedule_llm_review(
     # Capture at schedule time (sync context) — ContextVar doesn't propagate
     # into background tasks, so we read it here and pass as a kwarg.
     precheck_verdict = _precheck_verdict_ctx.get()
+    review_token = review_marker.mark_scheduled_best_effort(submission_id)
     background_tasks.add_task(
         run_llm_review,
         submission_id,
@@ -546,6 +594,7 @@ def _schedule_llm_review(
         api_key_loader=default_api_key_loader,
         model_loader=default_model_loader,
         precheck_verdict=precheck_verdict,
+        review_token=review_token,
     )
 
 
@@ -562,6 +611,38 @@ def _categories_for_user(conn: duckdb.DuckDBPyConnection, user_id: str) -> list[
 
 def _entity_dir(entity_id: str) -> Path:
     return get_store_dir() / entity_id
+
+
+def _refuse_content_system_from_agent(
+    user: Any, request: Request, *, uploaded: Path | None = None, entity_id: str | None = None
+) -> None:
+    involved = (uploaded is not None and content_system_check.carries_payload(uploaded)) or (
+        entity_id is not None and content_system_check.carries_payload(_entity_dir(entity_id))
+    )
+    if involved:
+        deny_non_human(user, request, what="Publishing a content system")
+
+
+def _require_valid_content_system_upload(extracted_root: Path) -> None:
+    issues = content_system_check.inspect_upload(extracted_root)
+    if issues:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "code": "content_system_invalid",
+                "message": issues[0]["hint"],
+                "issues": issues,
+            },
+        )
+
+
+def _require_stable_content_kind(previous_root: Path, incoming_root: Path) -> None:
+    issue = content_system_check.kind_change_issue(previous_root, incoming_root)
+    if issue:
+        raise HTTPException(
+            status_code=422,
+            detail={"code": "content_system_kind_changed", "message": issue["hint"], "issues": [issue]},
+        )
 
 
 def release_deferred_review(entity_id: str, background_tasks) -> bool:
@@ -1079,7 +1160,7 @@ async def _stream_to_temp(
         tmp.flush()
     except HTTPException:
         raise
-    except Exception:
+    except BaseException:
         tmp.close()
         Path(tmp.name).unlink(missing_ok=True)
         raise
@@ -1673,6 +1754,24 @@ async def my_categories(
     return _categories_for_user(conn, user["id"])
 
 
+class GuardrailThresholds(BaseModel):
+    min_description_chars: int
+    min_command_description_chars: int
+    min_distinct_words: int
+    min_body_chars: int
+
+
+@router.get("/guardrails", response_model=GuardrailThresholds)
+async def guardrail_thresholds(user: dict = Depends(get_current_user)) -> GuardrailThresholds:
+    """The content guardrail's length and word-count floors a submission must clear."""
+    return GuardrailThresholds(
+        min_description_chars=get_guardrails_min_description_chars(),
+        min_command_description_chars=get_guardrails_min_command_description_chars(),
+        min_distinct_words=get_guardrails_min_distinct_words(),
+        min_body_chars=get_guardrails_min_body_chars(),
+    )
+
+
 class OwnerOption(BaseModel):
     user_id: str
     display_name: str
@@ -1864,6 +1963,8 @@ def _enforce_visibility(entity: dict, user: dict, conn) -> None:
     """
     if entity.get("visibility_status") == "approved":
         return
+    if isinstance(user, PRINCIPAL_TYPES):
+        raise HTTPException(status_code=404, detail="entity_not_found")
     if entity.get("owner_user_id") == user.get("id"):
         return
     if is_user_admin(user["id"], conn):
@@ -1904,6 +2005,12 @@ async def get_entity(
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
+    if isinstance(user, PRINCIPAL_TYPES):
+        entity = store_entities_repo().get(entity_id)
+        if not entity:
+            raise HTTPException(status_code=404, detail="entity_not_found")
+        _enforce_visibility(entity, user, conn)
+        refuse_principal_read(user)
     payload = entity_detail_payload(entity_id, user, conn)
     if payload is None:
         raise HTTPException(status_code=404, detail="entity_not_found")
@@ -1948,6 +2055,9 @@ async def get_entity_markdown(
     entity = store_entities_repo().get(entity_id)
     if not entity:
         raise HTTPException(status_code=404, detail="entity_not_found")
+    if isinstance(user, PRINCIPAL_TYPES):
+        _enforce_visibility(entity, user, conn)
+        refuse_principal_read(user)
     if entity["owner_user_id"] != user["id"] and not is_user_admin(user["id"], conn):
         raise HTTPException(status_code=404, detail="entity_not_found")
 
@@ -2033,6 +2143,50 @@ _STATUS_HINTS: dict = {
 }
 
 
+def _status_text(value: Any) -> str:
+    return value if isinstance(value, str) else ""
+
+
+def _status_findings(raw: Any) -> list[dict[str, str]]:
+    if not isinstance(raw, list):
+        return []
+    findings: list[dict[str, str]] = []
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        findings.append(
+            {
+                "severity": _status_text(item.get("severity")),
+                "category": _status_text(item.get("category")),
+                "file": _status_text(item.get("file")),
+                "message": _status_text(item.get("explanation") or item.get("message") or item.get("reason")),
+                "fix_hint": _status_text(item.get("fix_hint")),
+            }
+        )
+    return findings
+
+
+def _status_content_quality(raw: Any) -> dict[str, Any] | None:
+    if not isinstance(raw, dict):
+        return None
+    issues: list[dict[str, str]] = []
+    raw_issues = raw.get("issues")
+    for item in raw_issues if isinstance(raw_issues, list) else []:
+        if not isinstance(item, dict):
+            continue
+        issues.append(
+            {
+                "file": _status_text(item.get("file")),
+                "field": _status_text(item.get("field")),
+                "issue": _status_text(item.get("issue")),
+                "hint": _status_text(item.get("hint")),
+            }
+        )
+    raw_verdict = raw.get("verdict")
+    verdict = raw_verdict if isinstance(raw_verdict, str) and raw_verdict in {"pass", "fail"} else "unknown"
+    return {"verdict": verdict, "issues": issues}
+
+
 @router.get("/entities/{entity_id}/status")
 async def get_entity_status(
     entity_id: str,
@@ -2068,6 +2222,10 @@ async def get_entity_status(
             "error": findings.get("error") if isinstance(findings, dict) else None,
             "risk_level": findings.get("risk_level") if isinstance(findings, dict) else None,
             "summary": findings.get("summary") if isinstance(findings, dict) else None,
+            "findings": _status_findings(findings.get("findings") if isinstance(findings, dict) else None),
+            "content_quality": _status_content_quality(
+                findings.get("content_quality") if isinstance(findings, dict) else None
+            ),
             "created_at": _to_iso(sub.get("created_at")),
             "updated_at": _to_iso(sub.get("updated_at")),
         }
@@ -2558,6 +2716,7 @@ class CreateFromMarkdownBody(BaseModel):
 async def create_entity_from_markdown(
     body: CreateFromMarkdownBody,
     background_tasks: BackgroundTasks,
+    request: Request,
     user: dict = Depends(get_current_user),  # no resource gate: store is open-to-authed, enforced downstream
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
@@ -2702,6 +2861,7 @@ async def create_entity_from_markdown(
     try:
         created = await create_entity(
             background_tasks,
+            request,
             file=upload,
             type=body.type,
             name=name,
@@ -2741,6 +2901,7 @@ async def update_entity_from_markdown(
     entity_id: str,
     body: UpdateFromMarkdownBody,
     background_tasks: BackgroundTasks,
+    request: Request,
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
@@ -2806,6 +2967,7 @@ async def update_entity_from_markdown(
     return await update_entity(
         entity_id,
         background_tasks,
+        request,
         file=upload,
         name=name,
         type=None,  # locked server-side; sending it can only earn a 400
@@ -3032,6 +3194,136 @@ def _compose_components_scratch(
     )
 
 
+class ContentSystemCreateBody(BaseModel):
+    """Publish a content system: the payload only, never a SKILL.md."""
+
+    payload: dict[str, Any]
+    category: str | None = None
+    access: Literal["private", "everyone"] = "everyone"
+    publisher_kind: Literal["user", "organization"] = "user"
+
+
+class ContentSystemUpdateBody(BaseModel):
+    """Publish a new version of a content system from its payload."""
+
+    payload: dict[str, Any]
+    category: str | None = None
+
+
+def _content_system_upload(raw: dict[str, Any]) -> tuple[dict, UploadFile]:
+    from src.content_systems.render import STORE_SKILL_HEADER, render_skill_md
+    from src.content_systems.schema import PayloadError, canonical_json, validate_payload
+
+    try:
+        payload = validate_payload(raw)
+        skill_md = render_skill_md(payload, STORE_SKILL_HEADER)
+    except PayloadError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail={"code": "content_system_invalid", "findings": exc.findings},
+        ) from exc
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=413,
+            detail={"code": "content_system_too_large", "message": str(exc)},
+        ) from exc
+    name = payload["skill"]["name"]
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr(f"{name}/SKILL.md", skill_md)
+        zf.writestr(f"{name}/{content_system_check.PAYLOAD_FILE}", canonical_json(payload))
+    buf.seek(0)
+    return payload, UploadFile(file=buf, filename=f"{name}.zip")
+
+
+@router.post("/entities/content-system", response_model=StoreEntityResponse, status_code=201)
+async def create_content_system(
+    body: ContentSystemCreateBody,
+    background_tasks: BackgroundTasks,
+    request: Request,
+    user: dict = Depends(get_current_user),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+):
+    """Publish a content system as a Store skill.
+
+    The caller sends the ``content-system.json`` payload; the server renders
+    the skill's ``SKILL.md`` from it and runs the same Store pipeline as any
+    other skill. Refused from inside an agent session.
+    """
+    deny_non_human(user, request, what="Publishing a content system")
+    payload, upload = _content_system_upload(body.payload)
+    return await create_entity(
+        background_tasks,
+        request,
+        file=upload,
+        type="skill",
+        name=payload["skill"]["name"],
+        description=selection_description(
+            payload["skill"]["title"], payload["skill"]["description"], style=content_kind(payload) == "style"
+        ),
+        category=body.category,
+        video_url=None,
+        title=payload["skill"]["title"],
+        tagline=None,
+        photo=None,
+        docs=[],
+        access=body.access,
+        publisher_kind=body.publisher_kind,
+        user=user,
+        conn=conn,
+    )
+
+
+@router.put("/entities/{entity_id}/content-system", response_model=StoreEntityResponse)
+async def update_content_system(
+    entity_id: str,
+    body: ContentSystemUpdateBody,
+    background_tasks: BackgroundTasks,
+    request: Request,
+    user: dict = Depends(get_current_user),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+):
+    """Publish a new version of a content system from its payload.
+
+    The skill name stays the one it was published with. Refused from inside
+    an agent session.
+    """
+    deny_non_human(user, request, what="Publishing a content system")
+    entity = store_entities_repo().get(entity_id)
+    if not entity:
+        raise HTTPException(status_code=404, detail="entity_not_found")
+    if entity["owner_user_id"] != user["id"] and not is_user_admin(user["id"], conn):
+        raise HTTPException(status_code=404, detail="entity_not_found")
+    if entity.get("type") != "skill" or not content_system_check.carries_payload(_entity_dir(entity_id)):
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "not_a_content_system",
+                "message": "This Store item is not a content system. Publish a new one instead.",
+            },
+        )
+    payload, upload = _content_system_upload(body.payload)
+    return await update_entity(
+        entity_id,
+        background_tasks,
+        request,
+        file=upload,
+        name=payload["skill"]["name"],
+        type=None,
+        description=selection_description(
+            payload["skill"]["title"], payload["skill"]["description"], style=content_kind(payload) == "style"
+        ),
+        category=body.category,
+        video_url=None,
+        title=payload["skill"]["title"],
+        tagline=None,
+        photo=None,
+        access=None,
+        user=user,
+        conn=conn,
+    )
+
+
 # No single ``response_model``: the create path answers with a
 # StoreEntityResponse (201) and ``dry_run`` with a PreviewResponse (200), the
 # same split ``/entities/from-markdown`` has. The declared 201 is the create
@@ -3040,6 +3332,7 @@ def _compose_components_scratch(
 async def create_entity_from_components(
     body: CreateFromComponentsBody,
     background_tasks: BackgroundTasks,
+    request: Request,
     user: dict = Depends(get_current_user),  # no resource gate: store is open-to-authed, enforced downstream
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
@@ -3111,6 +3404,7 @@ async def create_entity_from_components(
     upload = UploadFile(file=buf, filename=f"{name}.zip")
     return await create_entity(
         background_tasks,
+        request,
         file=upload,
         type="plugin",
         name=name,
@@ -3131,6 +3425,7 @@ async def create_entity_from_components(
 @router.post("/entities", response_model=StoreEntityResponse, status_code=201)
 async def create_entity(
     background_tasks: BackgroundTasks,
+    request: Request,
     file: UploadFile = File(...),
     type: str = Form(...),
     name: str | None = Form(None),
@@ -3253,6 +3548,8 @@ async def create_entity(
         await _intake_bundle_to_scratch(file, type, scratch)
 
         meta = _validate_and_extract_metadata(type, scratch)
+        _refuse_content_system_from_agent(user, request, uploaded=scratch)
+        _require_valid_content_system_upload(scratch)
         final_name = (name or meta.get("name") or "").strip()
         if not final_name:
             raise HTTPException(status_code=400, detail="missing_name")
@@ -3277,8 +3574,9 @@ async def create_entity(
         # Skip archived rows: archive renames the row to free the slot,
         # so a same-name re-upload after archive succeeds. Active rows
         # (approved / pending / hidden) still 409 on collision.
-        if repo.get_by_owner_and_name(user["id"], final_name, exclude_archived=True):
-            raise HTTPException(status_code=409, detail="conflict_owner_name")
+        conflicting = repo.get_by_owner_and_name(user["id"], final_name, exclude_archived=True)
+        if conflicting:
+            raise _owner_name_conflict(conflicting)
 
         entity_id = uuid.uuid4().hex
         suffixed = suffixed_name(final_name, username)
@@ -3469,6 +3767,7 @@ async def create_entity(
 async def update_entity(
     entity_id: str,
     background_tasks: BackgroundTasks,
+    request: Request,
     file: UploadFile | None = File(None),
     name: str | None = Form(None),
     type: str | None = Form(None),
@@ -3526,6 +3825,7 @@ async def update_entity(
         return await _update_entity_locked(
             entity_id=entity_id,
             background_tasks=background_tasks,
+            request=request,
             file=file,
             name=name,
             type=type,
@@ -3545,6 +3845,7 @@ async def _update_entity_locked(
     *,
     entity_id: str,
     background_tasks: BackgroundTasks,
+    request: Request,
     file: UploadFile | None,
     name: str | None,
     type: str | None,
@@ -3641,6 +3942,20 @@ async def _update_entity_locked(
             detail={
                 "code": "type_locked",
                 "message": "Cannot change a flea entity's type. Upload a new entity instead.",
+            },
+        )
+
+    _refuse_content_system_from_agent(user, request, entity_id=entity_id)
+    if (
+        name is not None
+        and name.strip() != entity["name"]
+        and content_system_check.carries_payload(_entity_dir(entity_id))
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "content_system_rename_refused",
+                "message": "A content system keeps the name it was published with. Publish a new one instead.",
             },
         )
 
@@ -3755,12 +4070,13 @@ async def _update_entity_locked(
         if not _NAME_RE.match(new_name):
             raise HTTPException(status_code=400, detail="invalid_name_format")
         # Same-owner conflict (skip archived which already freed slot).
-        if repo.get_by_owner_and_name(
+        conflicting = repo.get_by_owner_and_name(
             entity["owner_user_id"],
             new_name,
             exclude_archived=True,
-        ):
-            raise HTTPException(status_code=409, detail="conflict_owner_name")
+        )
+        if conflicting:
+            raise _owner_name_conflict(conflicting)
         # Cross-owner suffix — must be globally unique post-rename.
         new_suffixed = suffixed_name(new_name, entity["owner_username"])
         if _suffixed_already_taken(
@@ -3801,6 +4117,9 @@ async def _update_entity_locked(
             await _intake_bundle_to_scratch(file, entity["type"], scratch)
 
             _validate_and_extract_metadata(entity["type"], scratch)
+            _refuse_content_system_from_agent(user, request, uploaded=scratch)
+            _require_valid_content_system_upload(scratch)
+            _require_stable_content_kind(_entity_dir(entity_id) / "plugin", scratch)
             # v49 phase-3: read the stored synthetic_name. Entity row was
             # loaded before any rename — `synthetic_name` is the OLD value
             # baked-tree code expects (rename, when present, is applied
@@ -4119,6 +4438,7 @@ async def restore_version(
     entity_id: str,
     version_no: int,
     background_tasks: BackgroundTasks,
+    request: Request,
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
@@ -4145,6 +4465,7 @@ async def restore_version(
             entity_id=entity_id,
             version_no=version_no,
             background_tasks=background_tasks,
+            request=request,
             user=user,
             conn=conn,
         )
@@ -4155,6 +4476,7 @@ async def _restore_version_locked(
     entity_id: str,
     version_no: int,
     background_tasks: BackgroundTasks,
+    request: Request,
     user: dict,
     conn: duckdb.DuckDBPyConnection,
 ):
@@ -4164,6 +4486,7 @@ async def _restore_version_locked(
         raise HTTPException(status_code=404, detail="entity_not_found")
     if entity["owner_user_id"] != user["id"] and not is_user_admin(user["id"], conn):
         raise HTTPException(status_code=403, detail="not_owner")
+    _refuse_content_system_from_agent(user, request, entity_id=entity_id)
 
     # Block while pending — same gate as PUT. Gate on submission
     # status directly so v2+ deferred-promotion edits don't slip
@@ -4226,6 +4549,7 @@ async def _restore_version_locked(
                 "version_no": version_no,
             },
         )
+    _require_stable_content_kind(_entity_dir(entity_id) / "plugin", source_dir)
 
     # Copy source → new version dir, run guardrails, swap live.
     # Derive from max(version_history.n) so deferred-promotion blocked
@@ -4466,7 +4790,30 @@ def _notify_author(entity: dict, payload: dict) -> None:
         logger.warning("verification notification dropped for entity %s", entity.get("id"))
 
 
-def _notify_submitter(sub: dict, *, decision: str, note: str | None = None) -> None:
+_VERIFICATION_BODIES: dict[str, str] = {
+    "verified": "Verified",
+    "changes_requested": "Changes requested",
+    "none": "Verification removed",
+}
+
+_SUBMISSION_BODIES: dict[str, str] = {
+    "approved": "Approved",
+    "overridden": "Approved by an admin",
+    "blocked_llm": "Blocked by AI review",
+    "deleted": "Removed by an admin",
+}
+
+
+def _submission_body(decision: str, actor: dict | None) -> str:
+    from src.notification_wording import person_name
+
+    if decision in ("overridden", "deleted") and actor:
+        verb = "Approved by" if decision == "overridden" else "Removed by"
+        return f"{verb} {person_name(actor, 'an admin')}"
+    return _SUBMISSION_BODIES.get(decision, "Reviewed")
+
+
+def _notify_submitter(sub: dict, *, decision: str, note: str | None = None, actor: dict | None = None) -> None:
     """Tell a submitter their flea-market submission reached a terminal
     decision (approved / overridden / blocked / deleted).
 
@@ -4485,6 +4832,8 @@ def _notify_submitter(sub: dict, *, decision: str, note: str | None = None) -> N
     submitter_id = sub.get("submitter_id")
     if not submitter_id:
         return
+    name = " ".join(str(sub.get("name") or "Your submission").split())
+    entity_id = str(sub.get("entity_id") or "")
     try:
         from app.notifications import publish_notification
 
@@ -4499,6 +4848,14 @@ def _notify_submitter(sub: dict, *, decision: str, note: str | None = None) -> N
                 "version": sub.get("version"),
                 "decision": decision,
                 "note": note,
+                "title": name,
+                "body": _submission_body(decision, actor),
+                "url": f"/marketplace/flea/{quote(entity_id, safe='')}"
+                if entity_id and decision != "deleted"
+                else None,
+                "event_key": f"store_submission:{sub.get('id')}:{decision}",
+                "target_type": "store_submission",
+                "target_id": sub.get("id"),
             },
         )
     except Exception:
@@ -4561,6 +4918,7 @@ async def set_entity_publisher(
 
 
 @router.put("/entities/{entity_id}/verification", response_model=StoreEntityResponse)
+@refreshes_admin_queue
 async def set_entity_verification(
     entity_id: str,
     payload: VerificationUpdateRequest,
@@ -4592,7 +4950,9 @@ async def set_entity_verification(
         entity_id,
         {"from": entity.get("verification_state"), "to": payload.verification_state},
     )
-    _notify_author(
+    entity_name = " ".join(str(entity.get("title") or entity.get("name") or "Your item").split())
+    await run_in_threadpool(
+        _notify_author,
         entity,
         {
             "kind": "store_verification",
@@ -4600,6 +4960,12 @@ async def set_entity_verification(
             "entity_name": entity.get("title") or entity.get("name"),
             "verification_state": payload.verification_state,
             "note": payload.note,
+            "title": entity_name,
+            "body": _VERIFICATION_BODIES[payload.verification_state],
+            "url": f"/marketplace/flea/{quote(entity_id, safe='')}",
+            "event_key": f"store_verification:{entity_id}:{payload.verification_state}:{datetime.now(UTC).isoformat()}",
+            "target_type": "store_entity",
+            "target_id": entity_id,
         },
     )
     _invalidate_etag()
@@ -5319,6 +5685,47 @@ async def export_bundle(
     )
 
 
+def _require_valid_imported_content_systems(entity_id: str, src_dir: Path, type_: str) -> None:
+    trees = [src_dir / "plugin", *sorted((src_dir / "versions").glob("v*/plugin"))]
+    for tree in trees:
+        result = content_system_check.check(tree, type_)
+        if result["issues"]:
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "code": "content_system_invalid",
+                    "entity_id": entity_id,
+                    "tree": tree.relative_to(src_dir).as_posix(),
+                    "issues": result["issues"],
+                },
+            )
+
+
+def _require_single_imported_content_kind(entity_id: str, src_dir: Path, existing_dir: Path | None) -> None:
+    def version_number(tree: Path) -> int:
+        digits = tree.parent.name[1:]
+        return int(digits) if digits.isdigit() else 0
+
+    history = sorted((src_dir / "versions").glob("v*/plugin"), key=version_number)
+    trees = [*history, src_dir / "plugin"]
+    if existing_dir is not None and existing_dir.exists():
+        trees.insert(0, existing_dir / "plugin")
+    established: str | None = None
+    for tree in trees:
+        kind = content_system_check.payload_kind(tree)
+        if established is None:
+            established = kind
+        elif kind != established:
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "code": "content_system_kind_changed",
+                    "entity_id": entity_id,
+                    "message": "A content system keeps one kind across all its versions; this bundle changes it.",
+                },
+            )
+
+
 def _import_one_entry(
     conn: duckdb.DuckDBPyConnection,
     entry: dict,
@@ -5398,7 +5805,9 @@ def _import_one_entry(
             status_code=422,
             detail=f"manifest entry {entity_id!r} has no entities/<id>/ directory in the bundle",
         )
+    _require_valid_imported_content_systems(entity_id, src_dir, str(entry.get("type") or ""))
     target_dir = _entity_dir(entity_id)
+    _require_single_imported_content_kind(entity_id, src_dir, target_dir if existing else None)
     if existing and target_dir.exists():
         shutil.rmtree(target_dir)
     target_dir.mkdir(parents=True, exist_ok=True)

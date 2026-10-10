@@ -15,14 +15,19 @@ Commands:
 from __future__ import annotations
 
 import json as json_lib
+import time
 from pathlib import Path
+from typing import NoReturn
 
 import typer
 
+from cli.api_paths import encode_segment
+from cli.query_hints import collection_file_not_found_hint
 from cli.v2_client import (
     V2ClientError,
     api_delete,
     api_get_json,
+    api_get_stream,
     api_patch_json,
     api_post_json,
     api_post_multipart,
@@ -497,6 +502,56 @@ def cat_file(
         typer.echo(f"\n[truncated] Printed {printed} characters from offset {offset}. {hint}", err=True)
 
 
+@collections_app.command("download")
+def download_file(
+    collection_id: str = typer.Argument(..., help="Collection id (col_...)"),
+    file_id: str = typer.Argument(..., help="File id (cf_...) from `collections show`"),
+    out: Path | None = typer.Option(
+        None,
+        "--out",
+        help="Where to save: a file path, or a directory (default: the file's own name in the current directory)",
+    ),
+    force: bool = typer.Option(False, "--force", help="Overwrite an existing local file"),
+    as_json: bool = typer.Option(False, "--json", help="Emit the saved path and size as JSON"),
+):
+    """Save one file's original bytes to disk (requires access to the collection).
+
+    `cat` prints the text Agnes extracted; this writes the file exactly as it
+    was uploaded — a docx, xlsx, pptx, csv, zip, eml or any other format —
+    streaming to disk without holding it in memory.
+    """
+    base = f"/api/collections/{encode_segment(collection_id)}/files/{encode_segment(file_id)}"
+
+    def _fail(exc: V2ClientError) -> NoReturn:
+        typer.echo(str(exc), err=True)
+        if exc.status_code == 404:
+            typer.echo(collection_file_not_found_hint(collection_id), err=True)
+        raise typer.Exit(1)
+
+    dest = out
+    if dest is None or dest.is_dir():
+        try:
+            filename = api_get_json(f"{base}/preview", limit=1).get("filename") or file_id
+        except V2ClientError as exc:
+            _fail(exc)
+        name = Path(str(filename).replace("\\", "/")).name or file_id
+        dest = (dest or Path()) / name
+    if dest.exists() and not force:
+        typer.echo(f"'{dest}' already exists. Use --force to overwrite or --out to pick another path.", err=True)
+        raise typer.Exit(1)
+    try:
+        written = api_get_stream(f"{base}/raw", str(dest), overwrite=force)
+    except FileExistsError:
+        typer.echo(f"'{dest}' already exists. Use --force to overwrite or --out to pick another path.", err=True)
+        raise typer.Exit(1) from None
+    except V2ClientError as exc:
+        _fail(exc)
+    if as_json:
+        typer.echo(json_lib.dumps({"path": str(dest), "size_bytes": written}, indent=2))
+    else:
+        typer.echo(f"Downloaded {written:,} bytes to {dest}")
+
+
 @collections_app.command("reingest")
 def reingest_file(
     collection_id: str = typer.Argument(..., help="Collection id (col_...)"),
@@ -509,6 +564,94 @@ def reingest_file(
         typer.echo(str(exc), err=True)
         raise typer.Exit(1)
     typer.echo(f"reingest queued: {out.get('file_id', file_id)} status={out.get('processing_status', '?')}")
+
+
+_REINDEX_POLL_S = 3.0
+_REINDEX_WAIT_S = 20 * 60
+_REINDEX_SIZE_NOTES = {
+    "notice": "Reindexing it may take several minutes. A subfolder is faster.",
+    "warning": "Reindexing it may take hours. Reindex a subfolder instead if you can.",
+}
+
+
+def _reindex_status_line(status: dict) -> str:
+    counts = status.get("counts") or {}
+    line = f"{status['job_id']}  {status['state']}  {status.get('path', '')}"
+    if counts:
+        line += (
+            f"  indexed={counts['files_indexed']} unchanged={counts['files_unchanged']}"
+            f" removed={counts['files_removed']} failed={counts['files_failed']}"
+        )
+    if status.get("error"):
+        line += f"  error={status['error']}"
+    if status.get("up_to_date_as_of"):
+        line += f"  up_to_date_as_of={status['up_to_date_as_of']}"
+    return line
+
+
+@collections_app.command("reindex-folder")
+def reindex_folder(
+    collection_id: str = typer.Argument(..., help="Collection id (col_...)"),
+    path: str = typer.Argument(
+        "", help="Folder path inside the SharePoint library (e.g. Projects/Aurora), or a SharePoint link to the folder"
+    ),
+    job: str = typer.Option("", "--job", help="Show (or --wait for) an earlier reindex instead of starting one"),
+    wait: bool = typer.Option(False, "--wait", help="Wait until the reindex has finished"),
+    yes: bool = typer.Option(False, "--yes", help="Start even when the folder holds more than 5,000 files"),
+    as_json: bool = typer.Option(False, "--json", help="Print the API response as JSON"),
+):
+    """Reindex one SharePoint folder of a collection now, apart from the background sync (any reader of the collection)."""
+    base = f"/api/collections/{encode_segment(collection_id)}/folder-reindex"
+    if not job and not path:
+        typer.echo("Give a folder path to reindex, or --job <id> to follow an earlier reindex.", err=True)
+        raise typer.Exit(2)
+    try:
+        if not job:
+            target = {"link": path} if path.startswith("https://") else {"path": path}
+            queued = api_post_json(base, {**target, "confirm_large": yes})
+            job = queued["job_id"]
+            if not as_json:
+                typer.echo(f"reindex queued: {job}  about {queued['files_in_folder']:,} file(s) in {queued['path']}")
+                if queued.get("size_level"):
+                    typer.echo(_REINDEX_SIZE_NOTES[queued["size_level"]])
+        status = api_get_json(f"{base}/{encode_segment(job)}")
+        deadline = time.monotonic() + _REINDEX_WAIT_S
+        while wait and status["state"] in ("queued", "running") and time.monotonic() < deadline:
+            time.sleep(_REINDEX_POLL_S)
+            status = api_get_json(f"{base}/{encode_segment(job)}")
+    except V2ClientError as exc:
+        body = exc.body if isinstance(exc.body, dict) else {}
+        if exc.status_code == 409 and body.get("error") == "folder_is_large":
+            if as_json:
+                typer.echo(json_lib.dumps(body, indent=2))
+                raise typer.Exit(1) from None
+            typer.echo(
+                f"{body['path']} holds about {body['files_in_folder']:,} files. "
+                f"{_REINDEX_SIZE_NOTES[body['size_level']]} Nothing was started; add --yes to start it anyway.",
+                err=True,
+            )
+            raise typer.Exit(1) from None
+        typer.echo(str(exc), err=True)
+        if "folder_not_reindexable" in str(exc):
+            typer.echo(
+                "Use a folder path the collection shows in its file paths "
+                f"(`agnes collections show {collection_id}`), inside a part you can read.",
+                err=True,
+            )
+        raise typer.Exit(1) from None
+    if as_json:
+        typer.echo(json_lib.dumps(status, indent=2))
+    else:
+        typer.echo(_reindex_status_line(status))
+    if status["state"] == "failed":
+        raise typer.Exit(1)
+    if wait and status["state"] in ("queued", "running"):
+        typer.echo(
+            f"Still {status['state']} after {_REINDEX_WAIT_S // 60} minutes; "
+            f"follow it with `agnes collections reindex-folder {collection_id} --job {job} --wait`.",
+            err=True,
+        )
+        raise typer.Exit(1)
 
 
 # ---------------------------------------------------------------------------

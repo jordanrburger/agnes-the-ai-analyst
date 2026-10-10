@@ -384,7 +384,7 @@ final class ChatsBrowseModelTests: XCTestCase {
       "Sales Agent")
     XCTAssertEqual(
       ChatsBrowseModel.agentLabel(for: ConversationRow(id: "b", agentID: nil), agents: agents),
-      Vocabulary.chatsDefaultAgent)
+      Vocabulary.chatsDefaultAgent(brandShort: Vocabulary.brandDefaultName))
     XCTAssertEqual(
       ChatsBrowseModel.agentLabel(for: ConversationRow(id: "c", agentID: "ag_unknown"), agents: agents),
       "ag_unknown")

@@ -1,5 +1,11 @@
 import { Table } from '@keboola/design'
-import { useEffect, useRef, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react'
+import {
+  useEffect,
+  useRef,
+  useState,
+  type MouseEvent as ReactMouseEvent,
+  type ReactNode,
+} from 'react'
 import { StateView, type ViewState } from './StateView'
 
 /* app/web/static/js/table_scroll_cue.js binds every `.data-table-wrap` it can
@@ -53,6 +59,7 @@ export interface IndexBodyProps<T> {
   /** Classes for one record's `<tr>` or card `<article>`, e.g. a revoked
       token's tint. Added to the pattern's own class, never replacing it. */
   rowClassName?: (row: T) => string | undefined
+  selectedKey?: string | null
   pinnedActions?: boolean
   tableClassName?: 'data-table' | 'ds-table'
   /** Page classes added to the table's, e.g. `adp-table`. */
@@ -65,6 +72,45 @@ export interface IndexBodyProps<T> {
   view?: IndexView
   card?: (row: T) => ReactNode
   onRowActivate?: (row: T) => void
+  groups?: IndexGroup<T>[]
+}
+
+export interface IndexGroup<T> {
+  key: string
+  label: ReactNode
+  /** Replaces the row count beside the label ("3 requests"). */
+  countLabel?: ReactNode
+  rows: T[]
+}
+
+function GroupToggle({
+  label,
+  count,
+  countLabel,
+  open,
+  onToggle,
+}: {
+  label: ReactNode
+  count: number
+  countLabel?: ReactNode
+  open: boolean
+  onToggle: () => void
+}) {
+  return (
+    <button type="button" className="fbar-grouptoggle" aria-expanded={open} onClick={onToggle}>
+      <svg className="fbar-group__caret" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+        <path
+          d="m6 9 6 6 6-6"
+          stroke="currentColor"
+          strokeWidth="2"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      </svg>
+      <span className="fbar-group__title">{label}</span>
+      <span className="fbar-group__n">{countLabel ?? count}</span>
+    </button>
+  )
 }
 
 const ROW_ACTIVATE_EXEMPT_SELECTOR = [
@@ -153,6 +199,7 @@ export function IndexBody<T>({
   messages,
   rowActions,
   rowClassName,
+  selectedKey,
   pinnedActions,
   tableClassName = 'data-table',
   tableExtraClassName,
@@ -161,14 +208,70 @@ export function IndexBody<T>({
   view = 'table',
   card,
   onRowActivate,
+  groups,
 }: IndexBodyProps<T>) {
   const rowActivation = useRowActivation(onRowActivate)
+  const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set())
+  const toggleGroup = (key: string) =>
+    setCollapsed((prev) => {
+      const next = new Set(prev)
+      if (next.has(key)) next.delete(key)
+      else next.add(key)
+      return next
+    })
   useEffect(() => {
     window.AgnesTableScrollCue?.scan()
   }, [view])
   const colSpan = columns.length + (rowActions ? 1 : 0)
   const messageKey = state === 'ready' ? undefined : MESSAGE_BY_STATE[state]
   const message = messageKey ? messages[messageKey] : undefined
+  const renderCard = (row: T, keyPrefix = '') => (
+    <article
+      className={[
+        'index-card',
+        onRowActivate && 'index-card--activatable',
+        selectedKey === rowKey(row) && 'is-selected',
+        rowClassName?.(row),
+      ]
+        .filter(Boolean)
+        .join(' ')}
+      key={keyPrefix + rowKey(row)}
+      {...rowActivation(row)}
+    >
+      <div className="index-card__body">{card?.(row)}</div>
+      {rowActions && (
+        <div className="index-card__actions" data-row-actions>
+          {rowActions(row)}
+        </div>
+      )}
+    </article>
+  )
+  const renderRow = (row: T, keyPrefix = '') => (
+    <Table.Row
+      key={keyPrefix + rowKey(row)}
+      className={
+        [
+          onRowActivate && 'index-row--activatable',
+          selectedKey === rowKey(row) && 'is-selected',
+          rowClassName?.(row),
+        ]
+          .filter(Boolean)
+          .join(' ') || undefined
+      }
+      {...rowActivation(row)}
+    >
+      {columns.map((col) => (
+        <Table.Cell key={col.id} className={col.className}>
+          {col.cell(row)}
+        </Table.Cell>
+      ))}
+      {rowActions && (
+        <Table.Cell className={actionsColumn?.className ?? 'num'} data-row-actions>
+          {rowActions(row)}
+        </Table.Cell>
+      )}
+    </Table.Row>
+  )
   if (view === 'cards' && card) {
     // `footer` follows the grid exactly as it follows the table: after the
     // state message or the rows, in every state.
@@ -176,29 +279,33 @@ export function IndexBody<T>({
       <>
         {state !== 'ready' ? (
           message !== undefined && <StateView state={state} message={message} />
-        ) : (
-          <div className="index-cards">
-            {(rows ?? []).map((row) => (
-              <article
-                className={[
-                  'index-card',
-                  onRowActivate && 'index-card--activatable',
-                  rowClassName?.(row),
-                ]
-                  .filter(Boolean)
-                  .join(' ')}
-                key={rowKey(row)}
-                {...rowActivation(row)}
+        ) : groups ? (
+          groups.map((group) => {
+            const open = !collapsed.has(group.key)
+            return (
+              <section
+                className={open ? 'fbar-cardsec' : 'fbar-cardsec is-collapsed'}
+                key={group.key}
               >
-                <div className="index-card__body">{card(row)}</div>
-                {rowActions && (
-                  <div className="index-card__actions" data-row-actions>
-                    {rowActions(row)}
+                <div className="fbar-cardsec__head">
+                  <GroupToggle
+                    label={group.label}
+                    count={group.rows.length}
+                    countLabel={group.countLabel}
+                    open={open}
+                    onToggle={() => toggleGroup(group.key)}
+                  />
+                </div>
+                {open && (
+                  <div className="index-cards">
+                    {group.rows.map((row) => renderCard(row, `${group.key}:`))}
                   </div>
                 )}
-              </article>
-            ))}
-          </div>
+              </section>
+            )
+          })
+        ) : (
+          <div className="index-cards">{(rows ?? []).map((row) => renderCard(row))}</div>
         )}
         {footer}
       </>
@@ -247,30 +354,31 @@ export function IndexBody<T>({
           {state !== 'ready' && message !== undefined && (
             <StateView state={state} message={message} asRow={{ colSpan }} />
           )}
-          {state === 'ready' &&
-            (rows ?? []).map((row) => (
-              <Table.Row
-                key={rowKey(row)}
-                className={
-                  [onRowActivate && 'index-row--activatable', rowClassName?.(row)]
-                    .filter(Boolean)
-                    .join(' ') || undefined
-                }
-                {...rowActivation(row)}
-              >
-                {columns.map((col) => (
-                  <Table.Cell key={col.id} className={col.className}>
-                    {col.cell(row)}
-                  </Table.Cell>
-                ))}
-                {rowActions && (
-                  <Table.Cell className={actionsColumn?.className ?? 'num'} data-row-actions>
-                    {rowActions(row)}
-                  </Table.Cell>
-                )}
-              </Table.Row>
-            ))}
+          {state === 'ready' && !groups && (rows ?? []).map((row) => renderRow(row))}
         </Table.Body>
+        {state === 'ready' &&
+          groups?.map((group) => {
+            const open = !collapsed.has(group.key)
+            return (
+              <Table.Body
+                key={group.key}
+                className={open ? 'fbar-group' : 'fbar-group is-collapsed'}
+              >
+                <tr className="fbar-grouprow">
+                  <td colSpan={colSpan}>
+                    <GroupToggle
+                      label={group.label}
+                      count={group.rows.length}
+                      countLabel={group.countLabel}
+                      open={open}
+                      onToggle={() => toggleGroup(group.key)}
+                    />
+                  </td>
+                </tr>
+                {open && group.rows.map((row) => renderRow(row, `${group.key}:`))}
+              </Table.Body>
+            )
+          })}
       </table>
       {footer}
     </div>

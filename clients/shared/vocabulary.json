@@ -39,12 +39,36 @@
         "selector": "#new-chat"
       }
     },
+    "rail.search": {
+      "text": "Search",
+      "vars": [],
+      "web": {
+        "file": "app/web/templates/_app_rail.html",
+        "selector": "#rail-search-trigger .rail-i-label"
+      }
+    },
+    "rail.chats_heading": {
+      "text": "Chats",
+      "vars": [],
+      "web": {
+        "file": "app/web/templates/_app_rail.html",
+        "selector": "#rail-chats .rail-chatsec-title"
+      }
+    },
+    "rail.view_all": {
+      "text": "View all",
+      "vars": [],
+      "web": {
+        "file": "app/web/templates/_app_rail.html",
+        "selector": ".rail-history-all"
+      }
+    },
     "rail.view_all_chats": {
       "text": "View all chats",
       "vars": [],
       "web": {
         "file": "app/web/templates/_app_rail.html",
-        "selector": ".rail-history-all"
+        "selector": ".rail-history-foot span"
       }
     },
     "rail.chats": {
@@ -71,9 +95,9 @@
         "selector": "#cloud-chat-failed-state"
       }
     },
-    "rail.search_placeholder": {
-      "text": "Search data, knowledge, documents\u2026",
-      "vars": [],
+    "search.placeholder": {
+      "text": "Search or ask {brand}\u2026",
+      "vars": ["brand"],
       "web": {
         "file": "app/web/templates/_app_rail.html",
         "selector": "#global-search"
@@ -102,7 +126,7 @@
       ],
       "web": {
         "file": "app/web/templates/_app_rail.html",
-        "selector": "a[href='/how-it-works#connect'] .rail-i-label"
+        "selector": "#railHelpPanel a[href='/how-it-works#connect']"
       }
     },
     "rail.getting_started": {
@@ -119,14 +143,6 @@
       "web": {
         "file": "app/web/templates/_app_rail.html",
         "selector": "#rail-toggle"
-      }
-    },
-    "rail.admin_tag": {
-      "text": "Admin",
-      "vars": [],
-      "web": {
-        "file": "app/web/templates/_app_rail.html",
-        "selector": ".rail-user-role"
       }
     },
     "menu.profile": {
@@ -702,7 +718,7 @@
       }
     },
     "search.no_results": {
-      "text": "No results.",
+      "text": "No matches.",
       "vars": [],
       "web": {
         "file": "app/web/static/js/global_search.js",
@@ -710,8 +726,8 @@
         "js": true
       }
     },
-    "search.failed": {
-      "text": "Search failed. Try again.",
+    "search.partial_failure": {
+      "text": "Some results could not be loaded. Try again.",
       "vars": [],
       "web": {
         "file": "app/web/static/js/global_search.js",
@@ -847,8 +863,9 @@
       "text": "Tables in this package",
       "vars": [],
       "web": {
-        "file": "app/web/templates/catalog_package_detail.html",
-        "selector": ".detail-section__title"
+        "file": "web/src/features/catalog-package-detail/sections.tsx",
+        "selector": null,
+        "js": true
       }
     },
     "chats.default_agent": {
@@ -927,8 +944,8 @@
         "selector": "#chat-data-submit"
       }
     },
-    "search.group_table": {
-      "text": "Tables",
+    "search.searching": {
+      "text": "Searching\u2026",
       "vars": [],
       "web": {
         "file": "app/web/static/js/global_search.js",
@@ -936,8 +953,16 @@
         "js": true
       }
     },
-    "search.group_metric": {
-      "text": "Metrics",
+    "search.ask": {
+      "text": "Ask {brand_short}",
+      "vars": ["brand_short"],
+      "web": {
+        "file": "app/web/templates/_app_rail.html",
+        "selector": "#agnes-search"
+      }
+    },
+    "search.group_go_to": {
+      "text": "Go to",
       "vars": [],
       "web": {
         "file": "app/web/static/js/global_search.js",
@@ -945,8 +970,8 @@
         "js": true
       }
     },
-    "search.group_glossary": {
-      "text": "Glossary",
+    "search.group_pages": {
+      "text": "Pages",
       "vars": [],
       "web": {
         "file": "app/web/static/js/global_search.js",
@@ -954,8 +979,8 @@
         "js": true
       }
     },
-    "search.group_plugin": {
-      "text": "Plugins",
+    "search.group_chats": {
+      "text": "Chats",
       "vars": [],
       "web": {
         "file": "app/web/static/js/global_search.js",
@@ -963,8 +988,8 @@
         "js": true
       }
     },
-    "search.group_knowledge": {
-      "text": "Knowledge",
+    "search.group_agents": {
+      "text": "Agents",
       "vars": [],
       "web": {
         "file": "app/web/static/js/global_search.js",
@@ -972,8 +997,26 @@
         "js": true
       }
     },
-    "search.group_chunk": {
-      "text": "Documents",
+    "search.group_artifacts": {
+      "text": "Artifacts",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/global_search.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "search.group_library": {
+      "text": "Library",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/global_search.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "search.group_data": {
+      "text": "Data and knowledge",
       "vars": [],
       "web": {
         "file": "app/web/static/js/global_search.js",
@@ -983,6 +1026,16 @@
     }
   },
   "desktop_only": {
+    "rail.admin_tag": {
+      "text": "Admin",
+      "vars": [],
+      "rationale": "The desktop's account block tags an admin; the web sidebar's account row no longer shows a role badge (it truncated the name), and the account menu header still names the role."
+    },
+    "desktop.agents_lede": {
+      "text": "An agent is a narrower version of the chat in your sidebar: one role, only the data you give it, only the tools you enable \u2014 and never more than you can reach yourself. Build one here and try it in Preview before you mark it ready.",
+      "vars": [],
+      "rationale": "The web's agents.lede closes by pointing at the Schedules page, which the desktop app has no screen for; this is the same sentence without that pointer."
+    },
     "desktop.settings": {
       "text": "Desktop settings\u2026",
       "vars": [],
@@ -1192,6 +1245,46 @@
       "text": "Loading\u2026",
       "vars": [],
       "rationale": "Generic in-flight state for a native list."
+    },
+    "rail.search_placeholder": {
+      "text": "Search data, knowledge, documents\u2026",
+      "vars": [],
+      "rationale": "The desktop's rail search field searches tables, knowledge and documents only; the web's search (search.placeholder) also finds pages and chats and offers to ask."
+    },
+    "search.failed": {
+      "text": "Search failed. Try again.",
+      "vars": [],
+      "rationale": "The desktop's search popover has one source, so a failure is the whole search; the web's search keeps page and chat matches when only its server part fails (search.partial_failure)."
+    },
+    "search.group_table": {
+      "text": "Tables",
+      "vars": [],
+      "rationale": "The desktop's search popover groups knowledge results by kind; the web's search puts them under one Data and knowledge group (search.group_data)."
+    },
+    "search.group_metric": {
+      "text": "Metrics",
+      "vars": [],
+      "rationale": "The desktop's search popover groups knowledge results by kind; the web's search puts them under one Data and knowledge group (search.group_data)."
+    },
+    "search.group_glossary": {
+      "text": "Glossary",
+      "vars": [],
+      "rationale": "The desktop's search popover groups knowledge results by kind; the web's search puts them under one Data and knowledge group (search.group_data)."
+    },
+    "search.group_plugin": {
+      "text": "Plugins",
+      "vars": [],
+      "rationale": "The desktop's search popover groups knowledge results by kind; the web's search puts them under one Data and knowledge group (search.group_data)."
+    },
+    "search.group_knowledge": {
+      "text": "Knowledge",
+      "vars": [],
+      "rationale": "The desktop's search popover groups knowledge results by kind; the web's search puts them under one Data and knowledge group (search.group_data)."
+    },
+    "search.group_chunk": {
+      "text": "Documents",
+      "vars": [],
+      "rationale": "The desktop's search popover groups knowledge results by kind; the web's search puts them under one Data and knowledge group (search.group_data)."
     },
     "rail.pinned": {
       "text": "Pinned",

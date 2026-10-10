@@ -23,13 +23,53 @@ from typing import Any
 
 logger = logging.getLogger(__name__)
 
-#: The verb a notification uses for each asking status — the same words the
-#: Needs-you panel says.
-_VERB = {
-    "failed": "failed",
-    "needs_input": "is asking you something",
-    "needs_attention": "had a tool call refused",
+
+def _inbox_body(run: dict[str, Any]) -> str:
+    status = str(run.get("status"))
+    if status == "needs_input":
+        return "Asking you a question"
+    if status == "needs_attention":
+        return "Tool call refused"
+    reason = _failure_reason(run.get("error_code"))
+    return f"Run failed: {reason}" if reason else "Run failed"
+
+
+FAILURE_REASONS: dict[str, str] = {
+    "run_budget_exhausted": "run budget used up",
+    "budget_exhausted": "budget used up",
+    "daily_budget": "daily budget used up",
+    "max_session_tokens": "conversation too long",
+    "rate_limit": "model was busy",
+    "server_restarting": "Agnes was restarting",
+    "subprocess_crashed": "sandbox stopped",
+    "turn_idle_timeout": "timed out",
+    "human_input_timeout": "timed out",
+    "start_deadline_passed": "never started",
+    "wait_exhausted": "timed out",
+    "engine_approval_failed": "approval not delivered",
+    "mandate_refused": "tool call refused",
+    "misconfigured": "misconfigured",
 }
+
+
+def _failure_reason(code: Any) -> str | None:
+    return FAILURE_REASONS.get(str(code or "").strip().lower())
+
+
+ATTENTION_KIND = "agent_schedule_attention"
+SCHEDULE_TARGET = "agent_schedule"
+
+
+def resolve_schedule_attention(
+    schedule_id: str | None, resolution: str, *, owner_id: str | None = None, by_user_id: str | None = None
+) -> None:
+    from app.notifications import resolve_target_notifications
+
+    if schedule_id is None and owner_id is None:
+        return
+    resolve_target_notifications(
+        ATTENTION_KIND, SCHEDULE_TARGET, schedule_id, resolution, user_id=owner_id, by_user_id=by_user_id
+    )
 
 
 def notify_for_job(job_id: str) -> bool:
@@ -42,6 +82,31 @@ def notify_for_job(job_id: str) -> bool:
     except Exception:
         logger.warning("could not notify about the run of job %s (non-fatal)", job_id, exc_info=True)
         return False
+
+
+def resolve_if_settled(
+    schedule_id: str | None, owner_id: str | None, resolution: str, *, by_user_id: str | None = None
+) -> None:
+    try:
+        from src.repositories import agent_runs_repo
+
+        if not schedule_id or not owner_id:
+            return
+        if agent_runs_repo().count_attention_by_schedule(owner_id).get(schedule_id, 0) == 0:
+            resolve_schedule_attention(schedule_id, resolution, owner_id=owner_id, by_user_id=by_user_id)
+    except Exception:
+        logger.warning("could not resolve attention for schedule %s (non-fatal)", schedule_id, exc_info=True)
+
+
+def resolve_after_success(job_id: str) -> None:
+    try:
+        from src.repositories import agent_runs_repo
+
+        run = agent_runs_repo().get_by_job_id(job_id)
+        if run and run.get("trigger_kind") == "schedule":
+            resolve_if_settled(run.get("trigger_ref"), run.get("owner_user_id"), "A later run succeeded")
+    except Exception:
+        logger.warning("could not resolve attention after the run of job %s (non-fatal)", job_id, exc_info=True)
 
 
 def notify_if_new_problem(run: dict[str, Any] | None) -> bool:
@@ -64,7 +129,7 @@ def notify_if_new_problem(run: dict[str, Any] | None) -> bool:
             # more: the owner was already told about this schedule.
             return False
         schedule = agent_schedules_repo().get(schedule_id) or {}
-        name = schedule.get("name") or "A schedule"
+        name = schedule.get("name") or "Schedule"
         detail = run.get("error_message") or run.get("attention_reason") or ""
         from app.notifications import publish_notification
 
@@ -72,12 +137,16 @@ def notify_if_new_problem(run: dict[str, Any] | None) -> bool:
             owner,
             {
                 "kind": "agent_schedule_attention",
-                "title": f"{name} {_VERB.get(str(run.get('status')), 'needs you')}",
+                "title": " ".join(str(name).split()),
+                "body": _inbox_body(run),
                 "message": str(detail).splitlines()[0][:200] if detail else "Open Schedules to see what happened.",
                 "url": "/agents/schedules?show=attention",
                 "schedule_id": schedule_id,
                 "run_id": run.get("id"),
                 "agent_id": run.get("agent_id"),
+                "event_key": f"agent_run:{run.get('id')}:attention",
+                "target_type": SCHEDULE_TARGET,
+                "target_id": schedule_id,
             },
         )
         return True

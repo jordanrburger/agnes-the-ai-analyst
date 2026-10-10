@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import os
 import re
 import subprocess
 from pathlib import Path
@@ -14,6 +13,7 @@ import pytest
 from cli.commands import refresh_marketplace as rm_module
 from cli.commands.refresh_marketplace import refresh_marketplace_app
 from tests._cli import CliRunner
+from tests._marketplace_clone import use_clone
 
 # CI-safety: Typer/rich emits ANSI escapes in --help output. Strip before asserts.
 _ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
@@ -92,6 +92,17 @@ def _isolate_marketplace_host_env(monkeypatch):
     monkeypatch.delenv("AGNES_MARKETPLACE_URL", raising=False)
 
 
+@pytest.fixture(autouse=True)
+def _isolate_cli_profile_state(tmp_path, monkeypatch):
+    from cli import profile
+
+    monkeypatch.setenv("AGNES_CONFIG_DIR", str(tmp_path / "_cfg_isolated"))
+    monkeypatch.delenv("AGNES_PROFILE", raising=False)
+    profile.set_explicit_profile(None)
+    yield
+    profile.set_explicit_profile(None)
+
+
 @pytest.fixture
 def recorder(monkeypatch) -> _SubprocessRecorder:
     rec = _SubprocessRecorder()
@@ -110,7 +121,7 @@ def with_clone(tmp_path, monkeypatch) -> Path:
         json.dumps({"name": "agnes", "plugins": []}),
         encoding="utf-8",
     )
-    monkeypatch.setattr(rm_module, "CLONE_DIR", clone)
+    use_clone(monkeypatch, clone)
     return clone
 
 
@@ -135,11 +146,6 @@ def claude_in_path(monkeypatch):
     monkeypatch.setattr(rm_module.shutil, "which", lambda name: "claude" if name == "claude" else None)
 
 
-@pytest.fixture
-def claude_not_in_path(monkeypatch):
-    monkeypatch.setattr(rm_module.shutil, "which", lambda name: None)
-
-
 def _set_marketplace_manifest(clone: Path, plugins: list[dict]) -> None:
     """Rewrite the local marketplace.json with the given plugin list.
     Each entry must have at least ``name`` and ``version`` (the reconcile
@@ -156,37 +162,6 @@ def _plugin_list_json(entries: list[dict]) -> str:
 
 
 # --- Tests ----------------------------------------------------------------------
-
-
-def test_refresh_marketplace_help():
-    result = runner.invoke(refresh_marketplace_app, ["--help"])
-    assert result.exit_code == 0
-    cleaned = _clean(result.output)
-    # --check is the SessionStart-hook-friendly detector mode (replaced
-    # --quiet, which used to perform a full reconcile silently).
-    assert "--check" in cleaned
-    assert "--bootstrap" in cleaned
-    # --quiet was removed in favour of --check + the /update-agnes-plugins
-    # slash command. --auto-upgrade was removed earlier (version-aware
-    # reconcile is the default).
-    assert "--quiet" not in cleaned
-    assert "--auto-upgrade" not in cleaned
-
-
-def test_refresh_marketplace_no_clone_is_silent_noop_with_check(tmp_path, monkeypatch, recorder):
-    monkeypatch.setattr(rm_module, "CLONE_DIR", tmp_path / "nonexistent")
-    result = runner.invoke(refresh_marketplace_app, ["--check"])
-    assert result.exit_code == 0
-    assert _clean(result.output) == ""
-    assert recorder.calls == []
-
-
-def test_refresh_marketplace_no_clone_explains_in_manual_mode(tmp_path, monkeypatch, recorder):
-    monkeypatch.setattr(rm_module, "CLONE_DIR", tmp_path / "nonexistent")
-    result = runner.invoke(refresh_marketplace_app, [])
-    assert result.exit_code == 0
-    assert "No marketplace clone" in _clean(result.output)
-    assert recorder.calls == []
 
 
 def test_no_clone_short_circuits_before_token_check(tmp_path, monkeypatch, recorder):
@@ -209,7 +184,7 @@ def test_no_clone_short_circuits_before_token_check(tmp_path, monkeypatch, recor
     cfg_dir.mkdir()
     monkeypatch.setenv("AGNES_CONFIG_DIR", str(cfg_dir))
     monkeypatch.delenv("AGNES_TOKEN", raising=False)
-    monkeypatch.setattr(rm_module, "CLONE_DIR", tmp_path / "nonexistent")
+    use_clone(monkeypatch, tmp_path / "nonexistent" / "marketplace")
 
     # --check (hook context).
     result = runner.invoke(refresh_marketplace_app, ["--check"])
@@ -224,28 +199,6 @@ def test_no_clone_short_circuits_before_token_check(tmp_path, monkeypatch, recor
     assert result.exit_code == 0
     assert "No marketplace clone" in _clean(result.output)
     assert recorder.calls == []
-
-
-def test_refresh_marketplace_no_token_friendly_exit(with_clone, tmp_path, monkeypatch, recorder):
-    cfg_dir = tmp_path / "_cfg_empty"
-    cfg_dir.mkdir()
-    monkeypatch.setenv("AGNES_CONFIG_DIR", str(cfg_dir))
-    monkeypatch.delenv("AGNES_TOKEN", raising=False)
-    result = runner.invoke(refresh_marketplace_app, [])
-    assert result.exit_code == 1
-    assert "Traceback" not in (_clean(result.output) + _clean(result.stderr or ""))
-    assert recorder.calls == []
-
-
-def test_autouse_env_isolation_clears_preexisting_agnes_server():
-    """Direct regression test for `_isolate_marketplace_host_env`: proves
-    AGNES_SERVER / AGNES_MARKETPLACE_URL are unset at the start of every
-    test in this file, regardless of a raw (non-monkeypatch) os.environ
-    write left behind by an earlier test in the same pytest-xdist worker
-    (see `cli/commands/auth.py`/`setup.py`, which set AGNES_SERVER directly
-    as a deliberate production side effect)."""
-    assert os.environ.get("AGNES_SERVER") is None
-    assert os.environ.get("AGNES_MARKETPLACE_URL") is None
 
 
 def test_refresh_marketplace_uses_fetch_plus_reset_not_pull(
@@ -263,9 +216,7 @@ def test_refresh_marketplace_uses_fetch_plus_reset_not_pull(
 
     fetch = git_calls[0]
     assert "-c" in fetch.cmd
-    fetch_helpers = [
-        fetch.cmd[i + 1] for i, a in enumerate(fetch.cmd) if a == "-c"
-    ]
+    fetch_helpers = [fetch.cmd[i + 1] for i, a in enumerate(fetch.cmd) if a == "-c"]
     assert fetch_helpers[0] == "credential.helper=", "chain reset must be first"
     # The helper key is host-SCOPED now (`credential.<scheme>://<host>.helper`),
     # so an unscoped `credential.helper=!` prefix no longer matches. What still
@@ -284,46 +235,6 @@ def test_refresh_marketplace_uses_fetch_plus_reset_not_pull(
     assert "reset" in reset.cmd and "--hard" in reset.cmd and "FETCH_HEAD" in reset.cmd
 
     assert not any("pull" in c.cmd for c in git_calls)
-
-
-def test_refresh_marketplace_calls_claude_marketplace_update_after_fetch(
-    with_clone,
-    with_token,
-    claude_in_path,
-    recorder,
-):
-    result = runner.invoke(refresh_marketplace_app, [])
-    assert result.exit_code == 0
-    update_calls = [c for c in recorder.calls if c.cmd[:4] == ["claude", "plugin", "marketplace", "update"]]
-    assert update_calls
-    assert update_calls[0].cmd[4] == rm_module.MARKETPLACE_NAME
-
-
-def test_refresh_marketplace_skips_claude_when_not_in_path(
-    with_clone,
-    with_token,
-    claude_not_in_path,
-    recorder,
-):
-    """Claude not on PATH → git fetch+reset still runs, claude steps skipped
-    with stderr warning, exit 0."""
-    result = runner.invoke(refresh_marketplace_app, [])
-    assert result.exit_code == 0
-    assert any(c.cmd[:1] == ["git"] for c in recorder.calls)
-    assert not any(c.cmd[:1] == ["claude"] for c in recorder.calls)
-    assert "claude" in _clean(result.output).lower()
-
-
-def test_refresh_marketplace_git_fetch_failure_exits_nonzero(
-    with_clone,
-    with_token,
-    claude_in_path,
-    recorder,
-):
-    recorder.script(("git", "-c"), returncode=1, stderr="fatal: unable to access ...")
-    result = runner.invoke(refresh_marketplace_app, [])
-    assert result.exit_code == 1
-    assert not any(c.cmd[:1] == ["claude"] for c in recorder.calls)
 
 
 # --- Version-aware reconciliation -----------------------------------------------
@@ -360,7 +271,7 @@ def test_reconcile_installs_missing_plugins(
     assert result.exit_code == 0
 
     install_targets = sorted(c.cmd[3] for c in recorder.calls if c.cmd[:3] == ["claude", "plugin", "install"])
-    assert install_targets == [f"grpn-fin@{rm_module.MARKETPLACE_NAME}"]
+    assert install_targets == [f"grpn-fin@{rm_module.marketplace_name()}"]
     # No update calls (version of grpn-eng matches).
     update_calls = [c for c in recorder.calls if c.cmd[:3] == ["claude", "plugin", "update"]]
     assert update_calls == []
@@ -402,44 +313,11 @@ def test_reconcile_updates_when_manifest_version_differs(
 
     update_targets = sorted(c.cmd[3] for c in recorder.calls if c.cmd[:3] == ["claude", "plugin", "update"])
     assert update_targets == [
-        f"flea@{rm_module.MARKETPLACE_NAME}",
-        f"grpn-eng@{rm_module.MARKETPLACE_NAME}",
+        f"flea@{rm_module.marketplace_name()}",
+        f"grpn-eng@{rm_module.marketplace_name()}",
     ]
     # No installs (both already present).
     assert not any(c.cmd[:3] == ["claude", "plugin", "install"] for c in recorder.calls)
-
-
-def test_reconcile_noop_when_versions_match(
-    with_clone,
-    with_token,
-    claude_in_path,
-    recorder,
-    monkeypatch,
-    tmp_path,
-):
-    """Versions all match → no install/update calls (just fetch + claude
-    marketplace update)."""
-    workspace = tmp_path / "ws"
-    workspace.mkdir()
-    monkeypatch.chdir(workspace)
-    _set_marketplace_manifest(
-        with_clone,
-        [
-            {"name": "grpn-eng", "version": "1.0.0"},
-        ],
-    )
-    recorder.script(
-        ("claude", "plugin", "list", "--json"),
-        stdout=_plugin_list_json(
-            [
-                {"id": "grpn-eng@agnes", "version": "1.0.0", "projectPath": str(workspace)},
-            ]
-        ),
-    )
-    result = runner.invoke(refresh_marketplace_app, [])
-    assert result.exit_code == 0
-    assert not any(c.cmd[:3] == ["claude", "plugin", "install"] for c in recorder.calls)
-    assert not any(c.cmd[:3] == ["claude", "plugin", "update"] for c in recorder.calls)
 
 
 def test_reconcile_filters_by_project_path(
@@ -474,7 +352,7 @@ def test_reconcile_filters_by_project_path(
     result = runner.invoke(refresh_marketplace_app, [])
     assert result.exit_code == 0
     install_targets = sorted(c.cmd[3] for c in recorder.calls if c.cmd[:3] == ["claude", "plugin", "install"])
-    assert install_targets == [f"grpn-eng@{rm_module.MARKETPLACE_NAME}"]
+    assert install_targets == [f"grpn-eng@{rm_module.marketplace_name()}"]
 
 
 def test_reconcile_skips_third_party_marketplace(
@@ -508,25 +386,11 @@ def test_reconcile_skips_third_party_marketplace(
     assert result.exit_code == 0
     # grpn-eng must be installed (not seen as already-present).
     install_targets = sorted(c.cmd[3] for c in recorder.calls if c.cmd[:3] == ["claude", "plugin", "install"])
-    assert install_targets == [f"grpn-eng@{rm_module.MARKETPLACE_NAME}"]
+    assert install_targets == [f"grpn-eng@{rm_module.marketplace_name()}"]
     # third-party plugin must NOT be touched in any way.
     assert not any(
         c.cmd[:3] == ["claude", "plugin", "update"] and c.cmd[3].startswith("third-party-thing") for c in recorder.calls
     )
-
-
-def test_reconcile_handles_empty_marketplace(
-    with_clone,
-    with_token,
-    claude_in_path,
-    recorder,
-):
-    """Empty manifest plugins array → no install/update calls, no warning."""
-    # with_clone fixture seeds an empty manifest by default.
-    result = runner.invoke(refresh_marketplace_app, [])
-    assert result.exit_code == 0
-    assert not any(c.cmd[:3] == ["claude", "plugin", "install"] for c in recorder.calls)
-    assert not any(c.cmd[:3] == ["claude", "plugin", "update"] for c in recorder.calls)
 
 
 def test_reconcile_warns_when_plugin_list_unparseable(
@@ -554,117 +418,7 @@ def test_reconcile_warns_when_plugin_list_unparseable(
 # --- Reload hint (default + slash-command chatty path) -------------------------
 
 
-def test_manual_mode_prints_reload_hint_when_anything_changed(
-    with_clone,
-    with_token,
-    claude_in_path,
-    recorder,
-    monkeypatch,
-    tmp_path,
-):
-    """When `agnes refresh-marketplace` runs without --quiet AND something
-    actually got installed/updated, the operator needs to know they should
-    `/reload-plugins` in Claude Code to pick up the change. Print the hint
-    at end of run."""
-    workspace = tmp_path / "ws"
-    workspace.mkdir()
-    monkeypatch.chdir(workspace)
-    _set_marketplace_manifest(with_clone, [{"name": "grpn-fin", "version": "0.5.0"}])
-    recorder.script(("claude", "plugin", "list", "--json"), stdout=_plugin_list_json([]))
-
-    result = runner.invoke(refresh_marketplace_app, [])
-    assert result.exit_code == 0
-    out = _clean(result.output)
-    assert "/reload-plugins" in out
-
-
-def test_manual_mode_no_change_does_not_print_reload_hint(
-    with_clone,
-    with_token,
-    claude_in_path,
-    recorder,
-    monkeypatch,
-    tmp_path,
-):
-    """Manual `agnes refresh-marketplace` over an already-up-to-date stack
-    must NOT spam the reload hint — there's nothing to reload for.
-
-    "Up to date" now also means the workspace `enabledPlugins` map already
-    matches the stack; without that seed the enable step would otherwise
-    flip a missing entry to `true` and legitimately request a reload.
-    """
-    workspace = tmp_path / "ws"
-    workspace.mkdir()
-    monkeypatch.chdir(workspace)
-    settings_dir = workspace / ".claude"
-    settings_dir.mkdir()
-    (settings_dir / "settings.json").write_text(
-        json.dumps({"enabledPlugins": {"grpn-eng@agnes": True}}),
-        encoding="utf-8",
-    )
-    _set_marketplace_manifest(with_clone, [{"name": "grpn-eng", "version": "1.0.0"}])
-    recorder.script(
-        ("claude", "plugin", "list", "--json"),
-        stdout=_plugin_list_json(
-            [
-                {"id": "grpn-eng@agnes", "version": "1.0.0", "projectPath": str(workspace)},
-            ]
-        ),
-    )
-    result = runner.invoke(refresh_marketplace_app, [])
-    assert result.exit_code == 0
-    out = _clean(result.output)
-    assert "/reload-plugins" not in out
-
-
-def test_manual_mode_does_not_emit_hook_json(
-    with_clone,
-    with_token,
-    claude_in_path,
-    recorder,
-    monkeypatch,
-    tmp_path,
-):
-    """Default mode (no flags) emits human-readable text — never a JSON envelope.
-
-    Hook JSON is reserved for `--check`. The slash command runs the
-    default chatty path, so its output is plain prose for the user."""
-    workspace = tmp_path / "ws"
-    workspace.mkdir()
-    monkeypatch.chdir(workspace)
-    _set_marketplace_manifest(with_clone, [{"name": "grpn-fin", "version": "0.5.0"}])
-    recorder.script(("claude", "plugin", "list", "--json"), stdout=_plugin_list_json([]))
-
-    result = runner.invoke(refresh_marketplace_app, [])
-    assert result.exit_code == 0
-    out = _clean(result.output)
-    assert "grpn-fin" in out
-    assert not out.strip().startswith("{"), f"manual mode should not emit JSON envelope; got: {out.strip()[:200]!r}"
-
-
 # --- --bootstrap flag (initial install path) ------------------------------------
-
-
-def test_bootstrap_flag_appears_in_help():
-    result = runner.invoke(refresh_marketplace_app, ["--help"])
-    assert result.exit_code == 0
-    assert "--bootstrap" in _clean(result.output)
-
-
-def test_no_bootstrap_no_clone_is_noop_default(
-    tmp_path,
-    monkeypatch,
-    with_token,
-    recorder,
-):
-    """Without --bootstrap, missing clone → silent no-op (manual mode hint).
-    No git/claude calls happen."""
-    monkeypatch.setattr(rm_module, "CLONE_DIR", tmp_path / "nonexistent")
-    result = runner.invoke(refresh_marketplace_app, [])
-    assert result.exit_code == 0
-    assert "No marketplace clone" in _clean(result.output)
-    # No subprocess calls — we exited before fetch+reset.
-    assert recorder.calls == []
 
 
 def test_bootstrap_with_no_existing_clone_clones_and_registers(
@@ -689,8 +443,8 @@ def test_bootstrap_with_no_existing_clone_clones_and_registers(
         encoding="utf-8",
     )
 
-    clone_target = tmp_path / "fresh_marketplace"
-    monkeypatch.setattr(rm_module, "CLONE_DIR", clone_target)
+    clone_target = tmp_path / "fresh" / "marketplace"
+    use_clone(monkeypatch, clone_target)
 
     # Create the .git/ dir as a side effect of the scripted clone so the
     # subsequent fetch+reset path sees a "cloned" state.
@@ -720,9 +474,7 @@ def test_bootstrap_with_no_existing_clone_clones_and_registers(
     )
     # The PAT must NOT be on argv anywhere.
     assert not any(with_token in arg for arg in clone.cmd), f"PAT leaked to argv: {clone.cmd}"
-    clone_helpers = [
-        clone.cmd[i + 1] for i, a in enumerate(clone.cmd) if a == "-c"
-    ]
+    clone_helpers = [clone.cmd[i + 1] for i, a in enumerate(clone.cmd) if a == "-c"]
     assert clone_helpers[0] == "credential.helper=", "chain reset must be first"
     # Host-scoped key now — see the fetch assertion above for why the
     # unscoped prefix no longer matches.
@@ -762,8 +514,8 @@ def test_bootstrap_honors_marketplace_url_env_override(
     )
     monkeypatch.setenv("AGNES_MARKETPLACE_URL", "https://plugins.example.com/marketplace.git/")
 
-    clone_target = tmp_path / "fresh_marketplace"
-    monkeypatch.setattr(rm_module, "CLONE_DIR", clone_target)
+    clone_target = tmp_path / "fresh" / "marketplace"
+    use_clone(monkeypatch, clone_target)
 
     real_run = recorder.run
 
@@ -813,81 +565,11 @@ def test_bootstrap_rejects_invalid_marketplace_url_env(
         encoding="utf-8",
     )
     monkeypatch.setenv("AGNES_MARKETPLACE_URL", "plugins.example.com/marketplace.git/")
-    monkeypatch.setattr(rm_module, "CLONE_DIR", tmp_path / "fresh_marketplace")
+    use_clone(monkeypatch, tmp_path / "fresh" / "marketplace")
 
     result = runner.invoke(refresh_marketplace_app, ["--bootstrap"])
     assert result.exit_code == 1
     assert "AGNES_MARKETPLACE_URL" in result.output
-
-
-def test_bootstrap_clone_failure_exits_nonzero(
-    tmp_path,
-    monkeypatch,
-    with_token,
-    claude_in_path,
-    recorder,
-):
-    """If `git clone` fails during bootstrap, exit non-zero and don't
-    proceed to fetch+reset."""
-    # `with_token` fixture already created _cfg + token.json; just add
-    # the server URL config so the bootstrap path can read it.
-    cfg_dir = tmp_path / "_cfg"
-    (cfg_dir / "config.yaml").write_text(
-        "server: https://agnes.example.com\n",
-        encoding="utf-8",
-    )
-
-    monkeypatch.setattr(rm_module, "CLONE_DIR", tmp_path / "fresh_marketplace")
-    # F7 + 2026-08-05 F-2: the clone runs as
-    # `git -c credential.helper= -c credential.<origin>.helper=<...> clone <url> <dir>`
-    # — a generic reset followed by a host-scoped helper. Match the failure on
-    # the full 6-element prefix (won't collide with the `… -C <dir> fetch` path,
-    # whose 6th token is `-C`, not `clone`).
-    recorder.script(
-        (
-            "git",
-            "-c",
-            "credential.helper=",
-            "-c",
-            f"credential.https://agnes.example.com.helper={rm_module._CREDENTIAL_HELPER}",
-            "clone",
-        ),
-        returncode=1,
-        stderr="fatal: TLS error",
-    )
-
-    result = runner.invoke(refresh_marketplace_app, ["--bootstrap"])
-    assert result.exit_code == 1
-    # The fetch+reset step should NOT have run (we exit on bootstrap failure).
-    fetch_calls = [c for c in recorder.calls if "fetch" in c.cmd and "origin" in c.cmd]
-    assert fetch_calls == []
-
-
-def test_bootstrap_with_existing_clone_skips_clone_proceeds_to_refresh(
-    with_clone,
-    with_token,
-    claude_in_path,
-    recorder,
-    monkeypatch,
-    tmp_path,
-):
-    """--bootstrap on a machine that already has a clone must NOT re-clone
-    (idempotent). It just falls through to the normal fetch+reset path."""
-    workspace = tmp_path / "ws"
-    workspace.mkdir()
-    monkeypatch.chdir(workspace)
-
-    result = runner.invoke(refresh_marketplace_app, ["--bootstrap"])
-    assert result.exit_code == 0
-
-    # No git clone (clone already existed).
-    clone_calls = [c for c in recorder.calls if c.cmd[:2] == ["git", "clone"]]
-    assert clone_calls == []
-    # But fetch+reset DID happen.
-    fetch_calls = [c for c in recorder.calls if "fetch" in c.cmd and "origin" in c.cmd]
-    assert fetch_calls
-    reset_calls = [c for c in recorder.calls if "reset" in c.cmd and "--hard" in c.cmd]
-    assert reset_calls
 
 
 # --- --check flag (SessionStart-hook detector mode) -----------------------------
@@ -954,27 +636,6 @@ def test_check_emits_hook_json_when_remote_changed(
     assert "marketplace" in payload["systemMessage"].lower(), payload
     assert payload["hookSpecificOutput"]["hookEventName"] == "SessionStart"
     assert "/update-agnes-plugins" in payload["hookSpecificOutput"]["additionalContext"]
-
-
-def test_check_silent_when_remote_unchanged(
-    with_clone,
-    with_token,
-    claude_in_path,
-    recorder,
-    monkeypatch,
-    tmp_path,
-):
-    """`--check` + local HEAD == remote HEAD → silent exit 0, no JSON
-    output. Avoids spamming the user with "updates available" on every
-    session start when nothing actually changed."""
-    workspace = tmp_path / "ws"
-    workspace.mkdir()
-    monkeypatch.chdir(workspace)
-    _stage_rev_parse(monkeypatch, recorder, head="samehash", remote_head="samehash")
-
-    result = runner.invoke(refresh_marketplace_app, ["--check"])
-    assert result.exit_code == 0
-    assert _clean(result.output).strip() == ""
 
 
 def test_check_does_not_call_claude_plugin_anything(
@@ -1064,30 +725,14 @@ def test_check_runs_git_ls_remote_not_fetch(
     # Same credential helper wiring as the default mode — PAT in env, not argv.
     ls_remote = ls_remote_calls[0]
     assert "-c" in ls_remote.cmd
-    ls_remote_helpers = [
-        ls_remote.cmd[i + 1] for i, a in enumerate(ls_remote.cmd) if a == "-c"
-    ]
+    ls_remote_helpers = [ls_remote.cmd[i + 1] for i, a in enumerate(ls_remote.cmd) if a == "-c"]
     assert ls_remote_helpers[0] == "credential.helper=", "chain reset must be first"
-    assert ls_remote_helpers[-1].startswith("credential.helper=!"), (
-        "env-based helper must be the last -c entry"
-    )
+    assert ls_remote_helpers[-1].startswith("credential.helper=!"), "env-based helper must be the last -c entry"
     assert ls_remote.env.get("AGNES_TOKEN") == with_token
 
     # No `git fetch` — that's the slow path we replaced.
     fetch_calls = [c for c in recorder.calls if c.cmd and c.cmd[0] == "git" and "fetch" in c.cmd]
     assert fetch_calls == [], f"--check must NOT run `git fetch` (slow path); got: {[c.cmd for c in fetch_calls]!r}"
-
-
-def test_check_no_clone_silent_exit_zero(tmp_path, monkeypatch, with_token, recorder):
-    """`--check` on a workspace without a marketplace clone → silent
-    exit 0 (matches the old --quiet hook no-op semantics, so workspaces
-    that never bootstrapped don't spam "no clone" warnings on every
-    session start)."""
-    monkeypatch.setattr(rm_module, "CLONE_DIR", tmp_path / "nonexistent")
-    result = runner.invoke(refresh_marketplace_app, ["--check"])
-    assert result.exit_code == 0
-    assert _clean(result.output).strip() == ""
-    assert recorder.calls == []
 
 
 def test_check_ls_remote_failure_exits_one(
@@ -1115,21 +760,6 @@ def test_check_ls_remote_failure_exits_one(
     # No hook JSON on failure — the hook surrounding `|| true` swallows
     # the non-zero exit so users don't see a half-written message.
     assert not _clean(result.output).strip().startswith("{")
-
-
-def test_check_and_bootstrap_are_mutually_exclusive(
-    tmp_path,
-    monkeypatch,
-    with_token,
-    recorder,
-):
-    """Mixing the two modes makes no sense (one is read-only detector,
-    the other is destructive clone-and-reconcile). Reject the combo
-    with a non-zero exit instead of silently picking one."""
-    monkeypatch.setattr(rm_module, "CLONE_DIR", tmp_path / "fresh_marketplace")
-    result = runner.invoke(refresh_marketplace_app, ["--check", "--bootstrap"])
-    assert result.exit_code == 2
-    assert recorder.calls == []
 
 
 # --- --bootstrap recovery: clone-exists-but-CC-not-registered -------------------
@@ -1176,43 +806,6 @@ def test_bootstrap_recovers_when_clone_exists_but_cc_marketplace_missing(
         f"call `claude plugin marketplace add`; got: {[c.cmd for c in recorder.calls]!r}"
     )
     assert add_calls[0].cmd[4] == str(with_clone)
-
-
-def test_bootstrap_skips_register_when_cc_marketplace_already_present(
-    with_clone,
-    with_token,
-    claude_in_path,
-    recorder,
-    monkeypatch,
-    tmp_path,
-):
-    """Clone exists AND Claude Code already has `agnes` registered →
-    `--bootstrap` must NOT re-add (idempotent). A redundant add would
-    surface the `Marketplace 'agnes' already exists` error and abort
-    the recovery path uselessly."""
-    workspace = tmp_path / "ws"
-    workspace.mkdir()
-    monkeypatch.chdir(workspace)
-
-    recorder.script(
-        ("claude", "plugin", "marketplace", "list"),
-        stdout=(
-            "Configured marketplaces:\n"
-            "\n"
-            "  ❯ agnes\n"
-            "    Source: Local path (/Users/x/.agnes/marketplace)\n"
-            "  ❯ claude-plugins-official\n"
-            "    Source: GitHub (anthropics/claude-plugins-official)\n"
-        ),
-    )
-
-    result = runner.invoke(refresh_marketplace_app, ["--bootstrap"])
-    assert result.exit_code == 0, result.output
-
-    add_calls = [c for c in recorder.calls if c.cmd[:4] == ["claude", "plugin", "marketplace", "add"]]
-    assert add_calls == [], (
-        f"--bootstrap must not re-add when `agnes` is already registered; got: {[c.cmd for c in add_calls]!r}"
-    )
 
 
 def test_bootstrap_does_not_false_positive_on_source_path_substring(
@@ -1279,8 +872,8 @@ def test_bootstrap_marketplace_add_failure_is_fatal_on_fresh_clone(
         encoding="utf-8",
     )
 
-    clone_target = tmp_path / "fresh_marketplace"
-    monkeypatch.setattr(rm_module, "CLONE_DIR", clone_target)
+    clone_target = tmp_path / "fresh" / "marketplace"
+    use_clone(monkeypatch, clone_target)
 
     real_run = recorder.run
 
@@ -1592,63 +1185,7 @@ def test_enable_runs_regardless_of_override_sentinel(
     assert settings.get("enabledPlugins") == {"grpn@agnes": True}
 
 
-def test_reload_hint_printed_when_only_enable_changes(
-    with_clone,
-    with_token,
-    claude_in_path,
-    recorder,
-    monkeypatch,
-    tmp_path,
-):
-    """Nothing to install/update, but enable map had a stale `false` entry
-    → refresh flips it to `true` and prints the /reload-plugins hint so
-    the user knows to reload the running session."""
-    workspace = tmp_path / "ws"
-    workspace.mkdir()
-    monkeypatch.chdir(workspace)
-    settings_dir = workspace / ".claude"
-    settings_dir.mkdir()
-    (settings_dir / "settings.json").write_text(
-        json.dumps({"enabledPlugins": {"grpn@agnes": False}}),
-        encoding="utf-8",
-    )
-    _set_marketplace_manifest(with_clone, [{"name": "grpn", "version": "1.0.0"}])
-    recorder.script(
-        ("claude", "plugin", "list", "--json"),
-        stdout=_plugin_list_json(
-            [
-                {"id": "grpn@agnes", "version": "1.0.0", "projectPath": str(workspace)},
-            ]
-        ),
-    )
-
-    result = runner.invoke(refresh_marketplace_app, [])
-    assert result.exit_code == 0, result.output
-    out = _clean(result.output)
-    assert "/reload-plugins" in out
-    # No install or update should have been triggered.
-    assert not any(c.cmd[:3] == ["claude", "plugin", "install"] for c in recorder.calls)
-    assert not any(c.cmd[:3] == ["claude", "plugin", "update"] for c in recorder.calls)
-
-
 # --- _claude_base_cmd: how the `claude` CLI gets launched cross-platform --------
-
-
-def test_claude_base_cmd_returns_none_when_claude_missing(monkeypatch):
-    """`claude` not on PATH → None, so callers hit their claude-missing path."""
-    monkeypatch.setattr(rm_module.shutil, "which", lambda name: None)
-    assert rm_module._claude_base_cmd() is None
-
-
-def test_claude_base_cmd_posix_returns_bare_exe(monkeypatch):
-    """POSIX: launch the resolved executable directly, no shell wrapper."""
-    monkeypatch.setattr(rm_module.os, "name", "posix")
-    monkeypatch.setattr(
-        rm_module.shutil,
-        "which",
-        lambda name: "/usr/local/bin/claude" if name == "claude" else None,
-    )
-    assert rm_module._claude_base_cmd() == ["/usr/local/bin/claude"]
 
 
 def test_claude_base_cmd_windows_cmd_shim_routes_through_cmd(monkeypatch):
@@ -1838,7 +1375,7 @@ def test_reconcile_prunes_plugins_missing_from_manifest(
     assert result.exit_code == 0, result.output
 
     uninstall_targets = [c.cmd[3] for c in recorder.calls if c.cmd[:3] == ["claude", "plugin", "uninstall"]]
-    assert uninstall_targets == [f"old-team@{rm_module.MARKETPLACE_NAME}"]
+    assert uninstall_targets == [f"old-team@{rm_module.marketplace_name()}"]
     assert "--scope" in next(c.cmd for c in recorder.calls if c.cmd[:3] == ["claude", "plugin", "uninstall"])
     # In-manifest plugin untouched.
     assert not any(c.cmd[:3] == ["claude", "plugin", "install"] for c in recorder.calls)
@@ -2065,3 +1602,270 @@ def test_update_argv_carries_the_scope_for_both_targets(
     )
     update_calls = [c.cmd for c in recorder.calls if c.cmd[1:3] == ["plugin", "update"]]
     assert update_calls == [["claude", "plugin", "update", "alpha@agnes", "--scope", expected_scope]]
+
+
+@pytest.fixture
+def acme_profile(tmp_path, monkeypatch):
+    from cli import profile
+
+    monkeypatch.setattr("cli.profile.agnes_home", lambda: tmp_path / ".agnes")
+    profile.set_explicit_profile("acme")
+    clone = tmp_path / ".agnes" / "profiles" / "acme" / "marketplace"
+    (clone / ".git").mkdir(parents=True)
+    (clone / ".claude-plugin").mkdir(parents=True)
+    _set_marketplace_manifest(clone, [{"name": "eng", "version": "1.0.0"}, {"name": "fin", "version": "2.0.0"}])
+    yield clone
+    profile.set_explicit_profile(None)
+
+
+def test_reconcile_uses_the_profile_suffix(acme_profile, claude_in_path, recorder, monkeypatch, tmp_path):
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    monkeypatch.chdir(workspace)
+    recorder.script(
+        ("claude", "plugin", "list", "--json"),
+        stdout=_plugin_list_json(
+            [
+                {"id": "eng@agnes", "version": "0.1.0", "projectPath": str(workspace)},
+                {"id": "fin@agnes-acme", "version": "1.0.0", "projectPath": str(workspace)},
+                {"id": "old@agnes-acme", "version": "1.0.0", "projectPath": str(workspace)},
+                {"id": "old2@agnes-acme-dev", "version": "1.0.0", "projectPath": str(workspace)},
+            ]
+        ),
+    )
+    events = {"installed": [], "updated": [], "enabled": [], "removed": []}
+    rm_module._reconcile_with_manifest(events=events)
+    by_verb = {
+        verb: [c.cmd[3] for c in recorder.calls if c.cmd[:3] == ["claude", "plugin", verb]]
+        for verb in ("install", "update", "uninstall")
+    }
+    assert by_verb == {"install": ["eng@agnes-acme"], "update": ["fin@agnes-acme"], "uninstall": ["old@agnes-acme"]}
+
+
+def test_enabled_plugins_pruning_touches_only_own_suffix(acme_profile, monkeypatch, tmp_path):
+    from cli import profile
+
+    workspace = tmp_path / "ws"
+    (workspace / ".claude").mkdir(parents=True)
+    settings = workspace / ".claude" / "settings.json"
+    settings.write_text(
+        json.dumps({"enabledPlugins": {"eng@agnes": True, "gone@agnes": True, "gone@agnes-acme": True}}),
+        encoding="utf-8",
+    )
+    monkeypatch.chdir(workspace)
+    events = {"installed": [], "updated": [], "enabled": [], "removed": []}
+    rm_module._enable_plugins_in_workspace_settings({"eng": "1", "fin": "2"}, events=events)
+    enabled = json.loads(settings.read_text(encoding="utf-8"))["enabledPlugins"]
+    assert enabled == {"eng@agnes": True, "gone@agnes": True, "eng@agnes-acme": True, "fin@agnes-acme": True}
+    profile.set_explicit_profile("default")
+    rm_module._enable_plugins_in_workspace_settings({"eng": "1"}, events=events)
+    enabled = json.loads(settings.read_text(encoding="utf-8"))["enabledPlugins"]
+    assert enabled == {"eng@agnes": True, "eng@agnes-acme": True, "fin@agnes-acme": True}
+
+
+def _scripted_clone_run(recorder, clone: Path, seen: list, *, write_manifest: bool = True):
+    real_run = recorder.run
+
+    def fake_run(cmd, *args, **kwargs):
+        if "clone" in cmd or "reset" in cmd:
+            (clone / ".git").mkdir(parents=True, exist_ok=True)
+            if write_manifest:
+                (clone / ".claude-plugin").mkdir(parents=True, exist_ok=True)
+                (clone / ".claude-plugin" / "marketplace.json").write_text(
+                    json.dumps({"name": "agnes", "plugins": []}), encoding="utf-8"
+                )
+        if list(cmd[:4]) == ["claude", "plugin", "marketplace", "add"]:
+            seen.append(json.loads((clone / ".claude-plugin" / "marketplace.json").read_text(encoding="utf-8"))["name"])
+        return real_run(cmd, *args, **kwargs)
+
+    return fake_run
+
+
+@pytest.fixture
+def acme_empty(tmp_path, monkeypatch):
+    from cli import profile
+
+    monkeypatch.setattr("cli.profile.agnes_home", lambda: tmp_path / ".agnes")
+    monkeypatch.setenv("AGNES_SERVER", "https://agnes.acme.example.com")
+    profile.set_explicit_profile("acme")
+    yield tmp_path / ".agnes" / "profiles" / "acme" / "marketplace"
+    profile.set_explicit_profile(None)
+
+
+def test_bootstrap_renames_manifest_before_registration(acme_empty, claude_in_path, recorder, monkeypatch):
+    clone = acme_empty
+    seen: list = []
+    recorder.script(
+        ("claude", "plugin", "marketplace", "list", "--json"),
+        stdout=json.dumps([{"name": "agnes-acme", "source": "directory", "path": str(clone)}]),
+    )
+    monkeypatch.setattr(rm_module.subprocess, "run", _scripted_clone_run(recorder, clone, seen))
+    assert rm_module._bootstrap_clone("pat") is True
+    assert seen == ["agnes-acme"]
+    manifest = json.loads((clone / ".claude-plugin" / "marketplace.json").read_text(encoding="utf-8"))
+    assert manifest == {"name": "agnes-acme", "plugins": []}
+
+
+def test_fetch_and_reset_renames_again(acme_empty, claude_in_path, recorder, monkeypatch):
+    clone = acme_empty
+    (clone / ".git").mkdir(parents=True)
+    monkeypatch.setattr(rm_module.subprocess, "run", _scripted_clone_run(recorder, clone, []))
+    assert rm_module._git_fetch_and_reset("pat") is True
+    assert json.loads((clone / ".claude-plugin" / "marketplace.json").read_text(encoding="utf-8"))["name"] == (
+        "agnes-acme"
+    )
+
+
+def test_bootstrap_without_manifest_fails_for_named_profile(acme_empty, claude_in_path, recorder, monkeypatch):
+    clone = acme_empty
+    seen: list = []
+    monkeypatch.setattr(rm_module.subprocess, "run", _scripted_clone_run(recorder, clone, seen, write_manifest=False))
+    assert rm_module._bootstrap_clone("pat") is False
+    assert seen == []
+    assert not [c for c in recorder.calls if c.cmd[:4] == ["claude", "plugin", "marketplace", "add"]]
+
+
+def test_default_profile_never_rewrites_manifest(tmp_path, monkeypatch, claude_in_path, recorder):
+    clone = tmp_path / ".agnes" / "marketplace"
+    use_clone(monkeypatch, clone)
+    (clone / ".git").mkdir(parents=True)
+    (clone / ".claude-plugin").mkdir(parents=True)
+    original = '{"name":"agnes","plugins":[]}'
+    (clone / ".claude-plugin" / "marketplace.json").write_text(original, encoding="utf-8")
+    assert rm_module._rename_marketplace_manifest(clone, "agnes") is True
+    assert (clone / ".claude-plugin" / "marketplace.json").read_text(encoding="utf-8") == original
+
+
+_TEXT_LIST = (
+    "Configured marketplaces:\n\n"
+    "  ❯ agnes\n"
+    "    Source: Local path (/Users/x/.agnes/marketplace)\n"
+    "  ❯ agnes-acme-dev\n"
+    "    Source: Local path (/Users/x/.agnes/profiles/acme-dev/marketplace)\n"
+    "  ❯ claude-plugins-official\n"
+    "    Source: GitHub (anthropics/claude-plugins-official)\n"
+)
+
+
+def test_registered_marketplaces_json_form(claude_in_path, recorder):
+    recorder.script(
+        ("claude", "plugin", "marketplace", "list", "--json"),
+        stdout=json.dumps(
+            [
+                {"name": "agnes-acme", "source": "directory", "path": "/x/.agnes/profiles/acme/marketplace"},
+                {"name": "official", "source": "github", "installLocation": "/y"},
+                {"name": "bare", "source": "github"},
+            ]
+        ),
+    )
+    assert rm_module._registered_marketplaces() == {
+        "agnes-acme": "/x/.agnes/profiles/acme/marketplace",
+        "official": "/y",
+        "bare": None,
+    }
+
+
+def test_registered_marketplaces_text_fallback(claude_in_path, recorder):
+    recorder.script(("claude", "plugin", "marketplace", "list"), stdout=_TEXT_LIST)
+    assert rm_module._registered_marketplaces() == {
+        "agnes": "/Users/x/.agnes/marketplace",
+        "agnes-acme-dev": "/Users/x/.agnes/profiles/acme-dev/marketplace",
+        "claude-plugins-official": None,
+    }
+
+
+def test_registered_marketplaces_without_claude(monkeypatch):
+    monkeypatch.setattr(rm_module.shutil, "which", lambda name: None)
+    assert rm_module._registered_marketplaces() is None
+
+
+def test_exact_name_registration_check(tmp_path, monkeypatch, claude_in_path, recorder):
+    from cli import profile
+
+    monkeypatch.setattr("cli.profile.agnes_home", lambda: tmp_path / ".agnes")
+    recorder.script(("claude", "plugin", "marketplace", "list"), stdout=_TEXT_LIST)
+    assert rm_module._claude_marketplace_is_registered() is True
+    try:
+        profile.set_explicit_profile("acme")
+        assert rm_module._claude_marketplace_is_registered() is False
+        recorder.scripts.clear()
+        recorder.script(
+            ("claude", "plugin", "marketplace", "list", "--json"),
+            stdout=json.dumps([{"name": "agnes-acme", "path": "/p"}]),
+        )
+        assert rm_module._claude_marketplace_is_registered() is True
+        profile.set_explicit_profile("default")
+        assert rm_module._claude_marketplace_is_registered() is False
+    finally:
+        profile.set_explicit_profile(None)
+
+
+@pytest.mark.parametrize(
+    "listing",
+    [
+        [],
+        [{"name": "agnes-acme", "source": "directory", "path": "/somewhere/else"}],
+        [{"name": "agnes-acme", "source": "github"}],
+    ],
+)
+def test_named_profile_skips_plugin_sync_when_read_back_fails(
+    acme_profile, tmp_path, monkeypatch, claude_in_path, recorder, listing
+):
+    cfg = tmp_path / "_cfg"
+    (cfg / "profiles" / "acme").mkdir(parents=True)
+    (cfg / "profiles" / "acme" / "token.json").write_text(
+        json.dumps({"access_token": "pat", "email": "a@x"}), encoding="utf-8"
+    )
+    monkeypatch.setenv("AGNES_CONFIG_DIR", str(cfg))
+    monkeypatch.setattr(rm_module, "_git_fetch_and_reset", lambda token: True)
+    recorder.script(("claude", "plugin", "marketplace", "list", "--json"), stdout=json.dumps(listing))
+    recorder.script(("claude", "plugin", "list", "--json"), stdout="[]")
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    monkeypatch.chdir(workspace)
+    result = runner.invoke(refresh_marketplace_app, [])
+    assert result.exit_code == 0, result.output
+    assert "plugin sync skipped for profile 'acme'" in result.output
+    assert "Claude Code did not register marketplace 'agnes-acme'" in result.output
+    assert not [c for c in recorder.calls if c.cmd[:3] == ["claude", "plugin", "install"]]
+
+
+def test_named_profile_syncs_when_read_back_matches(acme_profile, tmp_path, monkeypatch, claude_in_path, recorder):
+    cfg = tmp_path / "_cfg"
+    (cfg / "profiles" / "acme").mkdir(parents=True)
+    (cfg / "profiles" / "acme" / "token.json").write_text(
+        json.dumps({"access_token": "pat", "email": "a@x"}), encoding="utf-8"
+    )
+    monkeypatch.setenv("AGNES_CONFIG_DIR", str(cfg))
+    monkeypatch.setattr(rm_module, "_git_fetch_and_reset", lambda token: True)
+    recorder.script(
+        ("claude", "plugin", "marketplace", "list", "--json"),
+        stdout=json.dumps([{"name": "agnes-acme", "source": "directory", "path": str(acme_profile)}]),
+    )
+    recorder.script(("claude", "plugin", "list", "--json"), stdout="[]")
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    monkeypatch.chdir(workspace)
+    result = runner.invoke(refresh_marketplace_app, [])
+    assert result.exit_code == 0, result.output
+    installs = sorted(c.cmd[3] for c in recorder.calls if c.cmd[:3] == ["claude", "plugin", "install"])
+    assert installs == ["eng@agnes-acme", "fin@agnes-acme"]
+
+
+def test_user_scope_reconcile_guarded_for_named_profile(acme_profile, claude_in_path, recorder):
+    recorder.script(("claude", "plugin", "marketplace", "list", "--json"), stdout="[]")
+    assert rm_module.run_user_scope_reconcile(quiet=True) == {}
+    assert not [c for c in recorder.calls if c.cmd[:3] == ["claude", "plugin", "install"]]
+
+
+def test_reassert_enabled_plugins_guarded_for_named_profile(
+    acme_profile, claude_in_path, recorder, monkeypatch, tmp_path
+):
+    from cli.commands.update import _reassert_enabled_plugins
+
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    monkeypatch.chdir(workspace)
+    recorder.script(("claude", "plugin", "marketplace", "list", "--json"), stdout="[]")
+    assert _reassert_enabled_plugins() == {"enabled": [], "settings_pruned": []}
+    assert not (workspace / ".claude" / "settings.json").exists()

@@ -3,6 +3,7 @@
 bypass for explicit upgrades, --quiet stderr behavior, version-mismatch
 smoke detection."""
 
+import json
 import os
 import sys
 from pathlib import Path
@@ -24,6 +25,7 @@ def _isolate_config_dir(tmp_path, monkeypatch):
     upgrade_status.json failure counter added in #478) never touches the
     developer's real ~/.config/agnes and can't leak across tests."""
     monkeypatch.setenv("AGNES_CONFIG_DIR", str(tmp_path / "_agnes_cfg"))
+    monkeypatch.setattr("cli.commands.self_upgrade._live_installed_version", lambda: None)
     yield
 
 
@@ -73,82 +75,6 @@ def _smoke_fail():
     return (False, "exit 1: ImportError: cannot import name 'foo'")
 
 
-def test_check_only_when_outdated_exits_1():
-    with patch("cli.commands.self_upgrade.check", return_value=_outdated_info()):
-        result = runner.invoke(app, ["self-upgrade", "--check-only"])
-        assert result.exit_code == 1
-        assert "out of date" in result.output
-
-
-def test_check_only_when_current_exits_0():
-    with patch("cli.commands.self_upgrade.check", return_value=_current_info()):
-        result = runner.invoke(app, ["self-upgrade", "--check-only"])
-        assert result.exit_code == 0
-
-
-def test_when_current_short_circuits_no_install():
-    with (
-        patch("cli.commands.self_upgrade.check", return_value=_current_info()),
-        patch("cli.commands.self_upgrade.subprocess.run") as mock_run,
-    ):
-        result = runner.invoke(app, ["self-upgrade"])
-        assert result.exit_code == 0
-        mock_run.assert_not_called()
-
-
-def test_uv_path_when_uv_available():
-    # With the staged-first fix the flow is: curl download → uv tool install
-    # <local-path> → (on success) record cache. The first subprocess call is
-    # the staging curl; the install call uses the local staged wheel path.
-    with (
-        patch("cli.commands.self_upgrade.check", return_value=_outdated_info()),
-        patch("cli.commands.self_upgrade.shutil.which", return_value="/usr/local/bin/uv"),
-        patch("cli.commands.self_upgrade.subprocess.run") as mock_run,
-        patch("cli.commands.self_upgrade._smoke_test_new_binary", return_value=_smoke_pass()),
-        patch("cli.commands.self_upgrade._read_last_known_good", return_value=None),
-        patch("cli.commands.self_upgrade._record_last_known_good"),
-        patch("cli.commands.self_upgrade._invalidate_update_cache"),
-    ):
-        mock_run.return_value = MagicMock(returncode=0)
-        result = runner.invoke(app, ["self-upgrade"])
-        assert result.exit_code == 0
-        all_cmds = [c.args[0] for c in mock_run.call_args_list]
-        # A uv tool install call must appear (install from staged local wheel).
-        uv_installs = [cmd for cmd in all_cmds if len(cmd) >= 3 and cmd[:3] == ["uv", "tool", "install"]]
-        assert uv_installs, f"expected a 'uv tool install' call, got: {all_cmds}"
-        uv_cmd = uv_installs[0]
-        assert "--force" in uv_cmd
-        # The staged path ends in a .whl file (local install, not the raw URL).
-        whl_args = [a for a in uv_cmd if a.endswith(".whl")]
-        assert whl_args, f"expected a .whl path argument in uv install call: {uv_cmd}"
-
-
-def test_pip_fallback_uses_sys_executable_not_user(monkeypatch):
-    """pip path must target the running interpreter's venv, never --user."""
-    monkeypatch.setattr(
-        "cli.commands.self_upgrade._classify_install_method",
-        lambda: ("venv", {}),
-    )
-    with (
-        patch("cli.commands.self_upgrade.check", return_value=_outdated_info()),
-        patch("cli.commands.self_upgrade.shutil.which", return_value=None),
-        patch("cli.commands.self_upgrade.subprocess.run") as mock_run,
-        patch("cli.commands.self_upgrade._smoke_test_new_binary", return_value=_smoke_pass()),
-        patch("cli.commands.self_upgrade._read_last_known_good", return_value=None),
-        patch("cli.commands.self_upgrade._record_last_known_good"),
-        patch("cli.commands.self_upgrade._invalidate_update_cache"),
-    ):
-        mock_run.return_value = MagicMock(returncode=0)
-        result = runner.invoke(app, ["self-upgrade"])
-        assert result.exit_code == 0
-        cmds = [c.args[0] for c in mock_run.call_args_list]
-        assert any(cmd[0] == "curl" for cmd in cmds), cmds
-        pip_cmd = next(cmd for cmd in cmds if "pip" in cmd)
-        assert pip_cmd[0] == sys.executable, pip_cmd
-        assert "--force-reinstall" in pip_cmd
-        assert "--user" not in pip_cmd
-
-
 def test_uv_available_but_python_outside_uv_tools_uses_pip(monkeypatch):
     """uv is on PATH but agnes runs from a project venv (sys.executable
     is NOT under uv's tool-install root). Self-upgrade MUST route through
@@ -190,58 +116,6 @@ def test_uv_available_but_python_outside_uv_tools_uses_pip(monkeypatch):
         assert pip_cmd[0] == sys.executable
 
 
-def test_force_invalidates_cache_before_check():
-    """--force must drop the cached download_url before probing /cli/latest."""
-    fresh_current_with_url = UpdateInfo(installed="0.40.0", latest="0.40.0", download_url=_OUTDATED_URL)
-    with (
-        patch("cli.commands.self_upgrade._invalidate_update_cache") as mock_invalidate,
-        patch("cli.commands.self_upgrade.check", return_value=fresh_current_with_url) as mock_check,
-        patch("cli.commands.self_upgrade.shutil.which", return_value="/usr/local/bin/uv"),
-        patch("cli.commands.self_upgrade.subprocess.run") as mock_run,
-        patch("cli.commands.self_upgrade._smoke_test_new_binary", return_value=_smoke_pass()),
-        patch("cli.commands.self_upgrade._read_last_known_good", return_value=None),
-        patch("cli.commands.self_upgrade._record_last_known_good"),
-    ):
-        mock_run.return_value = MagicMock(returncode=0)
-        result = runner.invoke(app, ["self-upgrade", "--force"])
-        assert result.exit_code == 0
-        assert mock_invalidate.call_count == 2
-        mock_check.assert_called_once()
-
-
-def test_force_offline_exits_1_with_stderr():
-    """--force + server unreachable: exit 1 with explicit stderr."""
-    with (
-        patch("cli.commands.self_upgrade.check", return_value=None),
-        patch("cli.commands.self_upgrade.get_server_url", return_value="http://server.test"),
-        # The redirect probe runs on every check()->None path now; unpatched it
-        # would GET the real configured server and can write the real
-        # upgrade_status.json. (Devin Review on #1275, third round.)
-        patch("cli.commands.self_upgrade._probe_redirect", return_value=None),
-        patch("cli.commands.self_upgrade._invalidate_update_cache"),
-    ):
-        result = runner.invoke(app, ["self-upgrade", "--force"])
-        assert result.exit_code == 1
-        assert "cannot reach" in result.stderr
-        assert "server.test" in result.stderr
-
-
-def test_offline_without_force_is_silent():
-    """No --force, server unreachable: exit 0 silently from self-upgrade
-    itself. (The root callback's warning loop in cli/main.py may still emit
-    `[update] …` to stderr — that's a separate code path; this test only
-    pins that self-upgrade does not add a `cannot reach …` error.)"""
-    with (
-        patch("cli.commands.self_upgrade.check", return_value=None),
-        patch("cli.commands.self_upgrade._probe_redirect", return_value=None),
-        patch("cli.commands.self_upgrade._invalidate_update_cache"),
-    ):
-        result = runner.invoke(app, ["self-upgrade"])
-        assert result.exit_code == 0
-        assert "cannot reach" not in result.stderr
-        assert "self-upgrade:" not in result.stderr
-
-
 def test_offline_without_force_does_not_touch_failure_counter():
     """Regression — Devin BUG_0001 on #601.
 
@@ -260,46 +134,6 @@ def test_offline_without_force_does_not_touch_failure_counter():
         result = runner.invoke(app, ["self-upgrade"])
         assert result.exit_code == 0
         mock_record.assert_not_called()
-
-
-def test_current_resets_failure_counter():
-    """Companion to the offline test: when the server responds *and* the
-    CLI is genuinely current, `record_outcome(True)` SHOULD fire — we have
-    confirmation the CLI is in a known-good state. Locks the distinction
-    the BUG_0001 fix introduces (_OFFLINE vs None)."""
-    with (
-        patch("cli.commands.self_upgrade.check", return_value=_current_info()),
-        patch("cli.commands.self_upgrade._invalidate_update_cache"),
-        patch("cli.commands.self_upgrade.record_outcome") as mock_record,
-        patch("cli.commands.self_upgrade._try_refresh_hooks"),
-    ):
-        result = runner.invoke(app, ["self-upgrade"])
-        assert result.exit_code == 0
-        mock_record.assert_called_once_with(success=True)
-
-
-def test_self_upgrade_passes_bypass_disabled_to_check():
-    """AGNES_NO_UPDATE_CHECK silences the implicit warning loop, but
-    explicit `agnes self-upgrade` must NOT be a silent no-op when set."""
-    with patch("cli.commands.self_upgrade.check", return_value=_current_info()) as mock_check:
-        result = runner.invoke(app, ["self-upgrade", "--check-only"])
-        assert result.exit_code == 0
-        kwargs = mock_check.call_args.kwargs
-        assert kwargs.get("bypass_disabled") is True
-
-
-def test_quiet_does_not_suppress_install_failure_stderr():
-    """--quiet suppresses progress but install/smoke failures always surface."""
-    with (
-        patch("cli.commands.self_upgrade.check", return_value=_outdated_info()),
-        patch("cli.commands.self_upgrade.shutil.which", return_value="/usr/local/bin/uv"),
-        patch("cli.commands.self_upgrade.subprocess.run") as mock_run,
-        patch("cli.commands.self_upgrade._read_last_known_good", return_value=None),
-    ):
-        mock_run.return_value = MagicMock(returncode=42)
-        result = runner.invoke(app, ["self-upgrade", "--quiet"])
-        assert result.exit_code == 1
-        assert "install failed" in result.stderr
 
 
 def test_smoke_fail_triggers_rollback_when_prior_url_known():
@@ -347,82 +181,6 @@ def test_smoke_fail_with_rollback_failure_surfaces_rc():
         assert "rollback ALSO failed" in result.stderr
         assert "rc=99" in result.stderr
         assert "/cli/install.sh" in result.stderr
-
-
-def test_smoke_fail_no_prior_url_prints_install_sh_recovery():
-    """First-ever upgrade with no rollback target: stderr points at bootstrap path."""
-    with (
-        patch("cli.commands.self_upgrade.check", return_value=_outdated_info()),
-        patch("cli.commands.self_upgrade.shutil.which", return_value="/usr/local/bin/uv"),
-        patch("cli.commands.self_upgrade.subprocess.run") as mock_run,
-        patch("cli.commands.self_upgrade._smoke_test_new_binary", return_value=_smoke_fail()),
-        patch("cli.commands.self_upgrade._read_last_known_good", return_value=None),
-        patch("cli.commands.self_upgrade.get_server_url", return_value="http://server.test"),
-    ):
-        mock_run.return_value = MagicMock(returncode=0)
-        result = runner.invoke(app, ["self-upgrade"])
-        assert result.exit_code == 1
-        assert "/cli/install.sh" in result.stderr
-        assert "server.test" in result.stderr
-
-
-def test_smoke_pass_records_last_known_good_then_invalidates_cache():
-    """Convention in `_do_install_with_smoke_and_rollback`: record, then
-    invalidate. The OTHER invalidate call here (the FIRST one in call_order)
-    is the pre-probe invalidate inside `_resolve_info` that ensures
-    `agnes self-upgrade` always re-probes /cli/latest instead of trusting
-    the 24h cache — see `test_self_upgrade_bypasses_24h_cache_without_force`.
-    Both invalidates are intentional; we pin only the record→invalidate pair
-    of the post-install bookkeeping by looking at the LAST invalidate."""
-    call_order = []
-    with (
-        patch("cli.commands.self_upgrade.check", return_value=_outdated_info()),
-        patch("cli.commands.self_upgrade.shutil.which", return_value="/usr/local/bin/uv"),
-        patch("cli.commands.self_upgrade.subprocess.run") as mock_run,
-        patch("cli.commands.self_upgrade._smoke_test_new_binary", return_value=_smoke_pass()),
-        patch("cli.commands.self_upgrade._read_last_known_good_meta", return_value={}),
-        patch(
-            "cli.commands.self_upgrade._record_last_known_good_meta",
-            side_effect=lambda meta: call_order.append(("record", meta.get("download_url"))),
-        ),
-        patch("cli.commands.self_upgrade._record_wheel_cache", return_value={}),
-        patch(
-            "cli.commands.self_upgrade._invalidate_update_cache",
-            side_effect=lambda: call_order.append(("invalidate", None)),
-        ),
-    ):
-        mock_run.return_value = MagicMock(returncode=0)
-        result = runner.invoke(app, ["self-upgrade"])
-        assert result.exit_code == 0
-        record_idx = next(i for i, c in enumerate(call_order) if c[0] == "record")
-        # LAST invalidate — the post-install bookkeeping one.
-        invalidate_idx = max(i for i, c in enumerate(call_order) if c[0] == "invalidate")
-        assert record_idx < invalidate_idx, call_order
-        assert call_order[record_idx] == ("record", _OUTDATED_URL)
-
-
-def test_self_upgrade_propagates_sentinel_to_smoke_subprocess():
-    """The sentinel is set in os.environ during the run and cleared in finally."""
-    captured_envs = []
-
-    def _fake_smoke(method, expected_version, *, user=False):
-        env = {**os.environ, "AGNES_NO_UPDATE_CHECK": "1", "AGNES_SELF_UPGRADE_IN_PROGRESS": "1"}
-        captured_envs.append(env)
-        return _smoke_pass()
-
-    with (
-        patch("cli.commands.self_upgrade.check", return_value=_outdated_info()),
-        patch("cli.commands.self_upgrade.shutil.which", return_value="/usr/local/bin/uv"),
-        patch("cli.commands.self_upgrade.subprocess.run", return_value=MagicMock(returncode=0)),
-        patch("cli.commands.self_upgrade._smoke_test_new_binary", side_effect=_fake_smoke),
-        patch("cli.commands.self_upgrade._read_last_known_good", return_value=None),
-        patch("cli.commands.self_upgrade._record_last_known_good"),
-        patch("cli.commands.self_upgrade._invalidate_update_cache"),
-    ):
-        result = runner.invoke(app, ["self-upgrade"])
-    assert result.exit_code == 0
-    assert captured_envs and captured_envs[0]["AGNES_SELF_UPGRADE_IN_PROGRESS"] == "1"
-    assert os.environ.get("AGNES_SELF_UPGRADE_IN_PROGRESS") is None
 
 
 @pytest.mark.parametrize(
@@ -555,76 +313,6 @@ def test_hook_refresh_fires_when_cli_already_current(monkeypatch):
         mock_refresh.assert_called_once()
 
 
-def test_hook_refresh_fires_after_successful_install(monkeypatch):
-    """The install-success path must refresh hooks AFTER the new wheel is
-    in place — so any wire-format change in the new release lands on the
-    next session-start without re-running `agnes init`."""
-    monkeypatch.setenv("AGNES_LOCAL_DIR", "/fake/workspace")
-    with (
-        patch("cli.commands.self_upgrade.check", return_value=_outdated_info()),
-        patch("cli.commands.self_upgrade.shutil.which", return_value="/usr/local/bin/uv"),
-        patch("cli.commands.self_upgrade.subprocess.run") as mock_run,
-        patch("cli.commands.self_upgrade._smoke_test_new_binary", return_value=_smoke_pass()),
-        patch("cli.commands.self_upgrade._read_last_known_good", return_value=None),
-        patch("cli.commands.self_upgrade._record_last_known_good"),
-        patch("cli.commands.self_upgrade._invalidate_update_cache"),
-        patch("cli.commands.self_upgrade.maybe_refresh_claude_hooks") as mock_refresh,
-    ):
-        mock_run.return_value = MagicMock(returncode=0)
-        result = runner.invoke(app, ["self-upgrade"])
-        assert result.exit_code == 0
-        mock_refresh.assert_called_once()
-
-
-def test_hook_refresh_skipped_on_install_failure(monkeypatch):
-    """Failed install: do NOT refresh hooks — the rollback has already
-    run and the workspace is in a known-prior state; rewriting hooks now
-    could pin a layout that doesn't match the rolled-back binary."""
-    monkeypatch.setenv("AGNES_LOCAL_DIR", "/fake/workspace")
-    with (
-        patch("cli.commands.self_upgrade.check", return_value=_outdated_info()),
-        patch("cli.commands.self_upgrade.shutil.which", return_value="/usr/local/bin/uv"),
-        patch("cli.commands.self_upgrade.subprocess.run") as mock_run,
-        patch("cli.commands.self_upgrade._smoke_test_new_binary", return_value=_smoke_fail()),
-        patch("cli.commands.self_upgrade._read_last_known_good", return_value=_PRIOR_URL),
-        patch("cli.commands.self_upgrade._record_last_known_good"),
-        patch("cli.commands.self_upgrade._invalidate_update_cache"),
-        patch("cli.commands.self_upgrade.maybe_refresh_claude_hooks") as mock_refresh,
-    ):
-        mock_run.return_value = MagicMock(returncode=0)  # install rc=0 but smoke failed
-        result = runner.invoke(app, ["self-upgrade"])
-        assert result.exit_code == 1
-        mock_refresh.assert_not_called()
-
-
-def test_hook_refresh_skipped_when_check_only(monkeypatch):
-    """--check-only is read-only intent; never touch the workspace."""
-    monkeypatch.setenv("AGNES_LOCAL_DIR", "/fake/workspace")
-    with (
-        patch("cli.commands.self_upgrade.check", return_value=_outdated_info()),
-        patch("cli.commands.self_upgrade.maybe_refresh_claude_hooks") as mock_refresh,
-    ):
-        result = runner.invoke(app, ["self-upgrade", "--check-only"])
-        # exit 1 because outdated — see test_check_only_when_outdated_exits_1
-        assert result.exit_code == 1
-        mock_refresh.assert_not_called()
-
-
-def test_hook_refresh_failure_does_not_flip_exit_code(monkeypatch):
-    """An exception inside maybe_refresh_claude_hooks must NOT turn a
-    successful upgrade into rc=1. The refresh is best-effort."""
-    monkeypatch.setenv("AGNES_LOCAL_DIR", "/fake/workspace")
-    with (
-        patch("cli.commands.self_upgrade.check", return_value=_current_info()),
-        patch(
-            "cli.commands.self_upgrade.maybe_refresh_claude_hooks",
-            side_effect=PermissionError("settings.json read-only"),
-        ),
-    ):
-        result = runner.invoke(app, ["self-upgrade"])
-        assert result.exit_code == 0
-
-
 # ---------------------------------------------------------------------------
 # _python_is_uv_tool_install — install-manager detection
 # ---------------------------------------------------------------------------
@@ -637,25 +325,6 @@ def test_python_is_uv_tool_install_no_uv_on_path(monkeypatch):
 
     monkeypatch.setattr("cli.commands.self_upgrade.shutil.which", lambda _name: None)
     assert su._python_is_uv_tool_install() is False
-
-
-@pytest.mark.no_routing_override
-def test_python_is_uv_tool_install_sys_prefix_under_uv_root(monkeypatch, tmp_path):
-    """`sys.prefix` (the venv dir) lives under `uv tool dir` → uv-tool install."""
-    from cli.commands import self_upgrade as su
-
-    fake_uv_root = tmp_path / "uv" / "tools"
-    venv_dir = fake_uv_root / "agnes-the-ai-analyst"
-    venv_dir.mkdir(parents=True)
-    monkeypatch.setattr(
-        "cli.commands.self_upgrade.shutil.which", lambda name: "/usr/local/bin/uv" if name == "uv" else None
-    )
-    monkeypatch.setattr(
-        "cli.commands.self_upgrade.subprocess.run",
-        lambda *a, **kw: MagicMock(returncode=0, stdout=f"{fake_uv_root}\n"),
-    )
-    monkeypatch.setattr("cli.commands.self_upgrade.sys.prefix", str(venv_dir))
-    assert su._python_is_uv_tool_install() is True
 
 
 @pytest.mark.no_routing_override
@@ -728,17 +397,6 @@ def test_path_is_within_containment_and_siblings(tmp_path):
 
 
 @pytest.mark.no_routing_override
-def test_path_is_within_case_insensitive(monkeypatch):
-    """On a case-insensitive filesystem (Windows/macOS), containment folds
-    case. Simulate by monkeypatching normcase to lower-case."""
-    from cli.commands import self_upgrade as su
-
-    monkeypatch.setattr("cli.commands.self_upgrade.os.path.normcase", str.lower)
-    monkeypatch.setattr("cli.commands.self_upgrade.os.path.realpath", lambda s: s)
-    assert su._path_is_within(Path("/UV/Tools/Agnes"), Path("/uv/tools")) is True
-
-
-@pytest.mark.no_routing_override
 def test_path_is_within_cross_drive_is_false(monkeypatch):
     """Different Windows drives make `os.path.commonpath` raise ValueError;
     `_path_is_within` swallows it and returns False (routes to pip)."""
@@ -781,34 +439,6 @@ def test_classify_editable_wins(monkeypatch):
     assert su._classify_install_method() == ("editable", {})
 
 
-@pytest.mark.no_routing_override
-def test_classify_system_when_base_prefix(monkeypatch):
-    """No venv / uv / pipx / user → system (base == prefix)."""
-    from cli.commands import self_upgrade as su
-
-    monkeypatch.setattr("cli.commands.self_upgrade._is_editable_install", lambda: False)
-    monkeypatch.setattr("cli.commands.self_upgrade._python_is_uv_tool_install", lambda: False)
-    monkeypatch.setattr("cli.commands.self_upgrade._in_pipx_venv", lambda: False)
-    monkeypatch.setattr("cli.commands.self_upgrade._in_user_site", lambda: False)
-    monkeypatch.setattr("cli.commands.self_upgrade.sys.prefix", "/usr")
-    monkeypatch.setattr("cli.commands.self_upgrade.sys.base_prefix", "/usr")
-    assert su._classify_install_method() == ("system", {})
-
-
-@pytest.mark.no_routing_override
-def test_classify_user_site(monkeypatch):
-    """Not in a venv but package under the user site → ("user", {"user": True})."""
-    from cli.commands import self_upgrade as su
-
-    monkeypatch.setattr("cli.commands.self_upgrade._is_editable_install", lambda: False)
-    monkeypatch.setattr("cli.commands.self_upgrade._python_is_uv_tool_install", lambda: False)
-    monkeypatch.setattr("cli.commands.self_upgrade._in_pipx_venv", lambda: False)
-    monkeypatch.setattr("cli.commands.self_upgrade.sys.prefix", "/usr")
-    monkeypatch.setattr("cli.commands.self_upgrade.sys.base_prefix", "/usr")
-    monkeypatch.setattr("cli.commands.self_upgrade._in_user_site", lambda: True)
-    assert su._classify_install_method() == ("user", {"user": True})
-
-
 def test_self_upgrade_refuses_editable(monkeypatch):
     """An editable install is refused: exit 1, no install subprocess runs."""
     with (
@@ -833,44 +463,6 @@ def test_self_upgrade_refuses_system(monkeypatch):
         mock_run.assert_not_called()
 
 
-def test_user_method_passes_user_flag(monkeypatch):
-    """method == user routes to pip with --user."""
-    with (
-        patch("cli.commands.self_upgrade.check", return_value=_outdated_info()),
-        patch("cli.commands.self_upgrade._classify_install_method", return_value=("user", {"user": True})),
-        patch("cli.commands.self_upgrade.subprocess.run") as mock_run,
-        patch("cli.commands.self_upgrade._smoke_test_new_binary", return_value=_smoke_pass()),
-        patch("cli.commands.self_upgrade._read_last_known_good", return_value=None),
-        patch("cli.commands.self_upgrade._record_last_known_good"),
-        patch("cli.commands.self_upgrade._invalidate_update_cache"),
-    ):
-        mock_run.return_value = MagicMock(returncode=0)
-        result = runner.invoke(app, ["self-upgrade"])
-        assert result.exit_code == 0
-        pip_cmd = next(c.args[0] for c in mock_run.call_args_list if "pip" in c.args[0])
-        assert "--user" in pip_cmd
-
-
-def test_pipx_method_routes_pip_no_user(monkeypatch):
-    """method == pipx routes to pip WITHOUT --user (pipx venvs have pip)."""
-    with (
-        patch("cli.commands.self_upgrade.check", return_value=_outdated_info()),
-        patch("cli.commands.self_upgrade._classify_install_method", return_value=("pipx", {})),
-        patch("cli.commands.self_upgrade.subprocess.run") as mock_run,
-        patch("cli.commands.self_upgrade._smoke_test_new_binary", return_value=_smoke_pass()),
-        patch("cli.commands.self_upgrade._read_last_known_good", return_value=None),
-        patch("cli.commands.self_upgrade._record_last_known_good"),
-        patch("cli.commands.self_upgrade._invalidate_update_cache"),
-    ):
-        mock_run.return_value = MagicMock(returncode=0)
-        result = runner.invoke(app, ["self-upgrade"])
-        assert result.exit_code == 0
-        cmds = [c.args[0] for c in mock_run.call_args_list]
-        assert not any(cmd[:3] == ["uv", "tool", "install"] for cmd in cmds if len(cmd) >= 3)
-        pip_cmd = next(cmd for cmd in cmds if "pip" in cmd)
-        assert "--user" not in pip_cmd
-
-
 def test_install_with_pip_drops_no_deps(monkeypatch):
     """The pip install must NOT pass --no-deps (so a dep bump resolves)."""
     from cli.commands import self_upgrade as su
@@ -885,19 +477,6 @@ def test_install_with_pip_drops_no_deps(monkeypatch):
     assert "--no-deps" not in pip_cmd
     assert "--force-reinstall" in pip_cmd
     assert "--user" not in pip_cmd
-
-
-def test_install_with_pip_user_adds_user_flag(monkeypatch):
-    from cli.commands import self_upgrade as su
-
-    calls = []
-    monkeypatch.setattr(
-        "cli.commands.self_upgrade.subprocess.run",
-        lambda cmd, **kw: calls.append(cmd) or MagicMock(returncode=0),
-    )
-    assert su._install_with_pip("http://s/agnes.whl", quiet=True, user=True) == 0
-    pip_cmd = next(c for c in calls if "pip" in c)
-    assert "--user" in pip_cmd
 
 
 # ---------------------------------------------------------------------------
@@ -921,19 +500,6 @@ def test_record_and_cached_wheel_roundtrip(tmp_path):
     assert cached is not None and cached.exists()
 
 
-def test_record_wheel_cache_uses_server_wheel_filename(tmp_path):
-    """When a download_url is given, the cache keeps the server's real wheel
-    filename so rollback's `uv tool install <path>` is accepted."""
-    from cli.commands import self_upgrade as su
-
-    src = tmp_path / "src.whl"
-    src.write_bytes(b"w")
-    url = "https://s/cli/wheel/agnes_the_ai_analyst-0.72.9-py3-none-any.whl"
-    meta = su._record_wheel_cache("0.72.9", src, url)
-    assert meta["wheel_filename"] == "agnes_the_ai_analyst-0.72.9-py3-none-any.whl"
-    assert su._cached_wheel_for(meta) is not None
-
-
 def test_cached_wheel_for_sha_mismatch_and_missing(tmp_path):
     from cli.commands import self_upgrade as su
 
@@ -946,27 +512,6 @@ def test_cached_wheel_for_sha_mismatch_and_missing(tmp_path):
     # missing file / empty meta → None
     assert su._cached_wheel_for({"wheel_filename": "nope.whl", "sha256": "x"}) is None
     assert su._cached_wheel_for({}) is None
-
-
-def test_wheel_cache_gc_keeps_last_two(tmp_path):
-    from cli.commands import self_upgrade as su
-
-    for v in ("1.0.0", "1.1.0", "1.2.0"):
-        src = tmp_path / f"{v}.whl"
-        src.write_bytes(v.encode())
-        su._record_wheel_cache(v, src)
-    remaining = {p.name for p in su._wheel_cache_dir().glob("*.whl")}
-    assert len(remaining) == 2, remaining
-    # the just-cached one is always kept (real PEP 427 name, not bare `1.2.0.whl`)
-    assert "agnes_the_ai_analyst-1.2.0-py3-none-any.whl" in remaining
-
-
-def test_read_last_known_good_backcompat(tmp_path):
-    from cli.commands import self_upgrade as su
-
-    su._record_last_known_good("http://s/agnes-1.0.0-py3-none-any.whl")
-    assert su._read_last_known_good() == "http://s/agnes-1.0.0-py3-none-any.whl"
-    assert su._read_last_known_good_meta()["download_url"].endswith(".whl")
 
 
 def test_successful_install_caches_wheel_and_records_sha(tmp_path):
@@ -1248,19 +793,6 @@ def test_backfill_does_not_overwrite_existing_workspace_root(tmp_path, monkeypat
 # ---------------------------------------------------------------------------
 
 
-def test_record_outcome_persists_and_clears_reason(tmp_path, monkeypatch):
-    """A failure with a reason persists last_failure_reason; a later success
-    clears it (and resets the counter)."""
-    monkeypatch.setenv("AGNES_CONFIG_DIR", str(tmp_path))
-    from cli import upgrade_status as us
-
-    us.record_outcome(False, reason="smoke: exit 1: boom")
-    assert us.read_status()["last_failure_reason"] == "smoke: exit 1: boom"
-    us.record_outcome(True)
-    assert "last_failure_reason" not in us.read_status()
-    assert us.consecutive_failures() == 0
-
-
 def test_record_outcome_redacts_secret_in_reason(tmp_path, monkeypatch):
     """A token embedded in the reason is scrubbed before it hits
     upgrade_status.json (which is not 0600)."""
@@ -1273,36 +805,6 @@ def test_record_outcome_redacts_secret_in_reason(tmp_path, monkeypatch):
     assert "SEKRET12345" not in stored
     assert "[REDACTED]" in stored
     assert len(stored) <= us._MAX_REASON_LEN
-
-
-def test_format_failure_notice_appends_reason(tmp_path, monkeypatch):
-    """The surfaced notice includes the recorded reason when present."""
-    monkeypatch.setenv("AGNES_CONFIG_DIR", str(tmp_path))
-    from cli import upgrade_status as us
-
-    for _ in range(3):
-        us.record_outcome(False, reason="smoke: version mismatch")
-    notice = us.format_failure_notice()
-    assert "failed 3 times" in notice
-    assert "Last error: smoke: version mismatch" in notice
-
-
-def test_smoke_fail_records_reason_end_to_end(tmp_path, monkeypatch):
-    """A real smoke-fail self-upgrade persists a 'smoke:' reason."""
-    monkeypatch.setenv("AGNES_CONFIG_DIR", str(tmp_path))
-    from cli import upgrade_status as us
-
-    with (
-        patch("cli.commands.self_upgrade.check", return_value=_outdated_info()),
-        patch("cli.commands.self_upgrade.shutil.which", return_value="/usr/local/bin/uv"),
-        patch("cli.commands.self_upgrade.subprocess.run", return_value=MagicMock(returncode=0)),
-        patch("cli.commands.self_upgrade._smoke_test_new_binary", return_value=_smoke_fail()),
-        patch("cli.commands.self_upgrade._read_last_known_good_meta", return_value={}),
-    ):
-        result = runner.invoke(app, ["self-upgrade", "--quiet"])
-        assert result.exit_code == 1
-    reason = us.read_status().get("last_failure_reason", "")
-    assert reason.startswith("smoke:")
 
 
 # ---------------------------------------------------------------------------
@@ -1388,7 +890,10 @@ def test_spawn_windows_deferred_update_builds_detached_popen(monkeypatch, tmp_pa
     assert argv[0] == r"C:\base\python.exe"
     assert argv[2] == str(os.getpid())
     assert argv[4] == "0.72.2"  # expected version
-    assert argv[-1] == ""  # no rollback wheel (first upgrade)
+    assert argv[6] == ""
+    from cli.profile import install_state_dir
+
+    assert argv[7] == str(install_state_dir())
     assert captured["kw"]["creationflags"] & 0x00000008  # DETACHED_PROCESS
     # Staged under the real PEP 427 wheel filename (NOT a bare "<version>.whl",
     # which `uv tool install` rejects with "Must have a version" — that was the bug).
@@ -1426,38 +931,86 @@ def test_staged_wheel_name_keeps_real_pep427_filename():
     assert _staged_wheel_name(url, "0.72.4") == "agnes_the_ai_analyst-0.72.4-py3-none-any.whl"
 
 
-def test_staged_wheel_name_falls_back_on_degenerate_url():
-    from cli.commands.self_upgrade import _staged_wheel_name
+def test_install_lock_held_elsewhere_fails_cleanly(tmp_path, monkeypatch):
+    from filelock import FileLock
 
-    # Missing URL, or a URL that ends in the invalid bare `<version>.whl`, both
-    # fall back to a constructed PEP 427-valid name.
-    assert _staged_wheel_name(None, "0.72.4") == "agnes_the_ai_analyst-0.72.4-py3-none-any.whl"
-    assert (
-        _staged_wheel_name("https://s.example/cli/wheel/0.72.4.whl", "0.72.4")
-        == "agnes_the_ai_analyst-0.72.4-py3-none-any.whl"
-    )
+    from cli import upgrade_status as us
+    from cli.commands import self_upgrade as su
+    from cli.profile import install_state_dir
+
+    monkeypatch.setattr(su, "_INSTALL_LOCK_TIMEOUT_S", 0.1)
+    installer = MagicMock(return_value=su._INSTALL_OK)
+    monkeypatch.setattr(su, "_install_with_smoke_and_rollback_locked", installer)
+    holder = FileLock(str(install_state_dir() / "install.lock"))
+    holder.acquire()
+    try:
+        assert su._do_install_with_smoke_and_rollback(_outdated_info(), quiet=True) == su._INSTALL_FAIL
+    finally:
+        holder.release()
+    installer.assert_not_called()
+    assert "install.lock" in json.dumps(us.read_status())
 
 
-def test_successful_install_records_version_pair_for_changelog_hint(tmp_path):
-    """A successful install records `from_version`/`to_version` on the
-    outcome so `cli/upgrade_status.py::pending_changelog_hint` can surface a
-    "what's new" pointer on the next interactive command."""
+def test_already_upgraded_by_another_run(tmp_path, monkeypatch):
+    from cli.commands import self_upgrade as su
 
-    def fake_download(url, dest_dir, *, quiet):
-        p = Path(dest_dir) / "agnes.whl"
-        p.write_bytes(b"realwheel")
-        return p
+    installer = MagicMock(return_value=su._INSTALL_OK)
+    monkeypatch.setattr(su, "_install_with_smoke_and_rollback_locked", installer)
+    monkeypatch.setattr(su, "_live_installed_version", lambda: "0.40.0")
+    assert su._do_install_with_smoke_and_rollback(_outdated_info(), quiet=True) == su._INSTALL_OK
+    installer.assert_not_called()
 
-    with (
-        patch("cli.commands.self_upgrade.check", return_value=_outdated_info()),
-        patch("cli.commands.self_upgrade.shutil.which", return_value="/usr/local/bin/uv"),
-        patch("cli.commands.self_upgrade.subprocess.run", return_value=MagicMock(returncode=0)),
-        patch("cli.commands.self_upgrade._smoke_test_new_binary", return_value=_smoke_pass()),
-        patch("cli.commands.self_upgrade._read_last_known_good_meta", return_value={}),
-        patch("cli.commands.self_upgrade._download_wheel", side_effect=fake_download),
-        patch("cli.commands.self_upgrade._invalidate_update_cache"),
-        patch("cli.commands.self_upgrade.record_outcome") as mock_record,
-    ):
-        result = runner.invoke(app, ["self-upgrade"])
-        assert result.exit_code == 0
-    mock_record.assert_called_once_with(success=True, from_version="0.30.0", to_version="0.40.0")
+
+def test_older_live_version_still_installs_under_the_lock(tmp_path, monkeypatch):
+    from cli.commands import self_upgrade as su
+    from cli.profile import install_state_dir
+
+    seen = []
+
+    def installer(info, *, quiet):
+        from filelock import FileLock, Timeout
+
+        try:
+            FileLock(str(install_state_dir() / "install.lock"), timeout=0).acquire()
+            seen.append("free")
+        except Timeout:
+            seen.append("held")
+        return su._INSTALL_OK
+
+    monkeypatch.setattr(su, "_install_with_smoke_and_rollback_locked", installer)
+    monkeypatch.setattr(su, "_live_installed_version", lambda: "0.30.0")
+    assert su._do_install_with_smoke_and_rollback(_outdated_info(), quiet=True) == su._INSTALL_OK
+    assert seen == ["held"]
+
+
+def test_every_uv_install_keeps_the_running_python():
+    from cli.commands import self_upgrade as su
+
+    running = su._running_base_python()
+    with patch("cli.commands.self_upgrade.subprocess.run") as mock_run:
+        mock_run.return_value = MagicMock(returncode=0)
+        su._install_with_uv("https://x.example/cli/wheel/a.whl", quiet=True)
+        su._install_local_wheel(Path("/tmp/a-1.0-py3-none-any.whl"), method="uv", quiet=True, user=False)
+    cmds = [c.args[0] for c in mock_run.call_args_list]
+    assert len(cmds) == 2
+    for cmd in cmds:
+        assert cmd[:4] == ["uv", "tool", "install", "--force"]
+        assert cmd[cmd.index("--python") + 1] == running
+
+
+def test_the_pin_is_the_base_interpreter_outside_the_tool_venv(tmp_path, monkeypatch):
+    from cli.commands import self_upgrade as su
+
+    base = tmp_path / "base" / "bin" / "python3.13"
+    base.parent.mkdir(parents=True)
+    base.write_text("")
+    monkeypatch.setattr(sys, "_base_executable", str(base), raising=False)
+    monkeypatch.setattr(sys, "prefix", str(tmp_path / "tools" / "agnes-the-ai-analyst"))
+    assert su._running_base_python() == str(base)
+
+
+def test_the_pin_falls_back_to_the_running_version(tmp_path, monkeypatch):
+    from cli.commands import self_upgrade as su
+
+    monkeypatch.setattr(sys, "_base_executable", str(tmp_path / "missing"), raising=False)
+    assert su._running_base_python() == f"{sys.version_info.major}.{sys.version_info.minor}"

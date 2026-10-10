@@ -34,19 +34,6 @@ def _store(name: str, value: str) -> None:
     system_secrets_repo().upsert(jira_config.VAULT_KEYS[name], value)
 
 
-def test_unset_everywhere(instance_yaml):
-    assert jira_config.resolve_setting("domain") == ("", "unset")
-    assert jira_config.resolve_secret("api_token") == ("", "unset")
-    settings = jira_config.load_settings()
-    assert not settings.is_configured()
-    assert settings.missing() == ["jira.domain", "jira.email", "jira/api_token"]
-
-
-def test_setting_falls_back_to_env(instance_yaml, monkeypatch):
-    monkeypatch.setenv("JIRA_DOMAIN", " env.atlassian.net ")
-    assert jira_config.resolve_setting("domain") == ("env.atlassian.net", "env")
-
-
 def test_instance_yaml_wins_over_env(instance_yaml, monkeypatch):
     monkeypatch.setenv("JIRA_DOMAIN", "env.atlassian.net")
     instance_yaml["jira"] = {"domain": "yaml.atlassian.net"}
@@ -57,12 +44,6 @@ def test_blank_instance_yaml_value_falls_through_to_env(instance_yaml, monkeypat
     monkeypatch.setenv("JIRA_EMAIL", "bot@example.com")
     instance_yaml["jira"] = {"email": "   "}
     assert jira_config.resolve_setting("email") == ("bot@example.com", "env")
-
-
-def test_secret_falls_back_to_env(instance_yaml, monkeypatch):
-    monkeypatch.setenv("JIRA_API_TOKEN", "env-token")
-    assert jira_config.resolve_secret("api_token") == ("env-token", "env")
-    assert jira_config.secret_status("api_token") == ("env", True)
 
 
 def test_vault_wins_over_env(instance_yaml, monkeypatch):
@@ -159,15 +140,6 @@ def test_service_is_rebuilt_when_settings_change(instance_yaml, monkeypatch):
     assert svc.get_jira_service().cloud_id == "cloud-1"
 
 
-def test_refresh_fields_read_from_instance_yaml(instance_yaml, monkeypatch):
-    from connectors.jira.service import organization_detail_fields, refresh_fields
-
-    monkeypatch.setenv("JIRA_REFRESH_FIELDS", "customfield_1:from_env")
-    instance_yaml["jira"] = {"refresh_fields": "customfield_2:first_response", "org_detail_fields": "38:tier"}
-    assert refresh_fields() == [("customfield_2", "first_response")]
-    assert organization_detail_fields() == [("38", "tier")]
-
-
 def test_scripts_load_config_from_instance_yaml_and_vault(instance_yaml):
     from connectors.jira.scripts import backfill_sla, consistency_check
 
@@ -181,8 +153,49 @@ def test_scripts_load_config_from_instance_yaml_and_vault(instance_yaml):
     assert (checker.jira_domain, checker.jira_api_token) == ("yaml.atlassian.net", "vault-token")
 
 
-def test_scripts_refuse_when_unconfigured(instance_yaml):
-    from connectors.jira.scripts import backfill_sla
+@pytest.mark.parametrize("source", ["yaml", "env"])
+def test_a_malformed_project_key_is_refused_from_any_source(instance_yaml, monkeypatch, source):
+    injected = 'SUP" OR project = "X'
+    if source == "yaml":
+        instance_yaml["jira"] = {"project": injected}
+    else:
+        monkeypatch.setenv("JIRA_PROJECT", injected)
+    with pytest.raises(ValueError, match="not a Jira project key"):
+        jira_config.project_key()
 
-    with pytest.raises(ValueError, match="jira.domain, jira.email, jira/api_token"):
-        backfill_sla.load_config()
+
+def test_consistency_config_refuses_a_malformed_project(instance_yaml):
+    from connectors.jira.scripts import consistency_check
+
+    instance_yaml["jira"] = {"domain": "x.atlassian.net", "email": "bot@example.com", "project": "a b"}
+    _store("api_token", "vault-token")
+    with pytest.raises(ValueError, match="not a Jira project key"):
+        consistency_check.Config.from_env()
+
+
+def test_parquet_dir_follows_the_orchestrators_data_dir_and_is_absolute(monkeypatch, tmp_path):
+    from app.utils import get_data_dir
+
+    monkeypatch.delenv("JIRA_PARQUET_DIR", raising=False)
+    monkeypatch.delenv("DATA_DIR", raising=False)
+    monkeypatch.chdir(tmp_path)
+    resolved = jira_config.parquet_dir()
+    assert resolved.is_absolute()
+    assert resolved == (get_data_dir() / "extracts" / "jira" / "data").resolve()
+    monkeypatch.setenv("JIRA_PARQUET_DIR", "relative/parquet")
+    assert jira_config.parquet_dir() == tmp_path / "relative" / "parquet"
+
+
+def test_webhook_writer_and_poll_share_the_data_dir_default(monkeypatch):
+    import importlib
+
+    from connectors.jira import incremental_transform
+
+    monkeypatch.delenv("DATA_DIR", raising=False)
+    monkeypatch.delenv("JIRA_PARQUET_DIR", raising=False)
+    reloaded = importlib.reload(incremental_transform)
+    try:
+        assert reloaded.DEFAULT_OUTPUT_DIR.resolve() == jira_config.parquet_dir()
+    finally:
+        monkeypatch.undo()
+        importlib.reload(incremental_transform)

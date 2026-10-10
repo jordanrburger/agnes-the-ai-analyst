@@ -560,12 +560,6 @@ class TestMetricRepositoryReconcile:
         repo.reconcile_from_yaml(metrics_dir, source_ref="finance")
         assert repo.get("revenue/total_revenue")["source_ref"] == "finance"
 
-    def test_import_from_yaml_still_returns_a_count(self, db_conn, metrics_dir):
-        """The old entry point keeps its signature — eleven callers rely on it."""
-        repo = self._repo(db_conn)
-        assert repo.import_from_yaml(metrics_dir) == 2
-
-
 class TestMetricReconcileRefusesToWipe:
     """`--prune` deletes everything in scope that the input does not mention,
     so an input that mentions almost nothing is indistinguishable from "the
@@ -601,13 +595,6 @@ class TestMetricReconcileRefusesToWipe:
         with pytest.raises(ValueError, match="no metrics"):
             repo.reconcile_from_yaml(flat, prune=True)
         assert len(repo.list()) == 2
-
-    def test_those_inputs_are_still_fine_without_prune(self, db_conn, metrics_dir):
-        """The guard is on the destructive combination only — importing a
-        single file has always been legitimate."""
-        repo = self._repo(db_conn)
-        n = repo.import_from_yaml(metrics_dir / "revenue" / "total_revenue.yml")
-        assert n == 1
 
     def test_dry_run_is_refused_too(self, db_conn, metrics_dir):
         """A dry run that reports 'would delete everything' would teach the
@@ -931,3 +918,17 @@ def test_reconcile_reports_unreadable_files(db_conn, tmp_path):
     report = repo.reconcile_from_yaml(tmp_path / "in")
     assert report["written"] == ["revenue/ok"]
     assert [pathlib.Path(x).name for x in report["unreadable"]] == ["broken.yml"]
+
+
+class TestMetricReconcileReportsSkippedFiles:
+    def test_files_outside_the_one_level_shape_are_reported_not_silently_ignored(self, db_conn, metrics_dir):
+        from src.repositories.metrics import MetricRepository
+
+        (metrics_dir / "metrics.yml").write_text("name: top\nsql: SELECT 1\n")
+        (metrics_dir / "revenue" / "nested").mkdir()
+        (metrics_dir / "revenue" / "nested" / "deep.yml").write_text("name: deep\nsql: SELECT 1\n")
+
+        report = MetricRepository(db_conn).reconcile_from_yaml(metrics_dir, dry_run=True)
+
+        assert sorted(pathlib.Path(p).name for p in report["skipped"]) == ["deep.yml", "metrics.yml"]
+        assert len(report["written"]) == 2

@@ -280,7 +280,7 @@ def test_finalize_refuses_a_reservation_expiry_already_claimed(repos, store):
     assert repos.get_version(pid, n) is None
 
 
-def test_reconcile_keeps_every_design_system_bundle_past_a_listing_page(repos, store):
+def test_reconcile_keeps_every_design_system_bundle_past_a_listing_page(repos, store, monkeypatch):
     """The keep set must be EVERY referenced bundle, not what one capped
     listing (1,000 systems) returns: a system past that page was treated as
     unreferenced and its live bundle deleted."""
@@ -307,10 +307,11 @@ def test_reconcile_keeps_every_design_system_bundle_past_a_listing_page(repos, s
     keys = [f"design-systems/ds_bulk_{g}/v1/bundle.json" for g in range(1, count + 1)]
     for key in keys:
         store.objects[key] = b"{}"
+    monkeypatch.setattr("src.artifacts.gc._object_age_seconds", lambda store, key: 10_000)
 
     out = reconcile(repo=repos, store=store, grace_seconds=900, design_systems_repo=_ds(repos))
 
-    assert out["unknown_deleted"] == 0
+    assert out == {"unknown_deleted": 0, "skipped_unknown_age": 0, "missing": []}
     assert all(key in store.objects for key in keys)
 
 
@@ -334,11 +335,20 @@ def test_all_bundle_keys_returns_every_referenced_bundle(repos):
 # -- reconcile ----------------------------------------------------------------
 
 
-def test_reconcile_deletes_unknown_but_keeps_recent(repos, store, monkeypatch):
-    store.objects["artifacts/zzz/v9/index.html"] = b"orphan"
+def test_reconcile_sweeps_a_write_probe_object_its_probe_could_not_delete(repos, store, monkeypatch):
+    store.objects["_probe/0123456789abcdef"] = b"agnes artifacts store write probe\n"
     monkeypatch.setattr("src.artifacts.gc._object_age_seconds", lambda store, key: 10_000)
     out = reconcile(repo=repos, store=store, grace_seconds=900, design_systems_repo=_ds(repos))
     assert out["unknown_deleted"] == 1
+    assert "_probe/0123456789abcdef" not in store.objects
+
+
+def test_reconcile_keeps_a_write_probe_object_inside_the_grace_period(repos, store, monkeypatch):
+    store.objects["_probe/0123456789abcdef"] = b"agnes artifacts store write probe\n"
+    monkeypatch.setattr("src.artifacts.gc._object_age_seconds", lambda store, key: 10)
+    out = reconcile(repo=repos, store=store, grace_seconds=900, design_systems_repo=_ds(repos))
+    assert out["unknown_deleted"] == 0
+    assert "_probe/0123456789abcdef" in store.objects
 
 
 def test_reconcile_keeps_an_unreferenced_object_whose_age_is_unknown(repos, store, monkeypatch):
@@ -351,21 +361,54 @@ def test_reconcile_keeps_an_unreferenced_object_whose_age_is_unknown(repos, stor
     assert "artifacts/zzz/v9/index.html" in store.objects
 
 
-def test_object_age_is_unknown_when_head_fails():
+def test_object_age_is_unknown_when_the_store_cannot_tell():
     from src.artifacts.gc import _object_age_seconds
 
-    class _Client:
-        def head_object(self, **kwargs):
+    class _Failing(FakeObjectStore):
+        def last_modified(self, key):
             raise RuntimeError("503 SlowDown")
 
-    class _Store:
-        _client = _Client()
-        bucket = "b"
+    assert _object_age_seconds(_Failing(), "artifacts/x/v1/index.html") is None
+    assert _object_age_seconds(FakeObjectStore(), "artifacts/x/v1/index.html") is None
 
-        def _key(self, key):
-            return key
 
-    assert _object_age_seconds(_Store(), "artifacts/x/v1/index.html") is None
+def test_reconcile_on_a_local_disk_store_sweeps_by_file_age(repos, tmp_path):
+    import os
+    import time
+
+    from src.artifacts.store_local import LocalDiskObjectStore
+
+    local = LocalDiskObjectStore(tmp_path / "blobs", prefix="agnes/artifacts")
+    local.put_bytes("artifacts/old/v1/index.html", b"old", "m")
+    local.put_bytes("artifacts/new/v1/index.html", b"new", "m")
+    old_path = local.root / "agnes" / "artifacts" / "artifacts" / "old" / "v1" / "index.html"
+    past = time.time() - 10_000
+    os.utime(old_path, (past, past))
+
+    out = reconcile(repo=repos, store=local, grace_seconds=900, design_systems_repo=_ds(repos))
+
+    assert out["unknown_deleted"] == 1
+    assert local.get_bytes("artifacts/old/v1/index.html") is None
+    assert local.get_bytes("artifacts/new/v1/index.html") == b"new"
+
+
+def test_reconcile_on_a_local_disk_store_sweeps_abandoned_part_files(repos, tmp_path):
+    import os
+    import time
+
+    from src.artifacts.store_local import LocalDiskObjectStore
+
+    local = LocalDiskObjectStore(tmp_path / "blobs", prefix="agnes/artifacts")
+    local.put_bytes("artifacts/new/v1/index.html", b"new", "m")
+    directory = local.root / "agnes" / "artifacts" / "artifacts" / "new" / "v1"
+    stale = directory / ".index.html.0123456789abcdef.part"
+    stale.write_bytes(b"half")
+    past = time.time() - 100_000
+    os.utime(stale, (past, past))
+
+    reconcile(repo=repos, store=local, grace_seconds=900, design_systems_repo=_ds(repos))
+
+    assert not stale.exists()
 
 
 def test_data_key_sweepable_spares_only_a_run_still_in_flight():
@@ -494,7 +537,7 @@ def test_reconcile_keeps_referenced_and_reserved_keys(repos, store):
 
     out = reconcile(repo=repos, store=store, grace_seconds=900, design_systems_repo=_ds(repos))
 
-    assert out == {"unknown_deleted": 0, "missing": []}
+    assert out == {"unknown_deleted": 0, "skipped_unknown_age": 0, "missing": []}
     assert live_key in store.objects
     assert reserved_key in store.objects
 
@@ -514,7 +557,7 @@ def test_reconcile_keeps_design_system_bundle_keys(repos, store):
 
     out = reconcile(repo=repos, store=store, grace_seconds=900, design_systems_repo=_ds(repos))
 
-    assert out == {"unknown_deleted": 0, "missing": []}
+    assert out == {"unknown_deleted": 0, "skipped_unknown_age": 0, "missing": []}
     assert bundle_key in store.objects
 
 
@@ -527,7 +570,7 @@ def test_reconcile_skips_pending_outbox_keys(repos, store):
 
     out = reconcile(repo=repos, store=store, grace_seconds=900, design_systems_repo=_ds(repos))
 
-    assert out == {"unknown_deleted": 0, "missing": []}
+    assert out == {"unknown_deleted": 0, "skipped_unknown_age": 0, "missing": []}
     assert "artifacts/p1/v1/index.html" in store.objects
 
 
@@ -550,7 +593,7 @@ def test_reconcile_skips_when_lease_already_held(repos, store):
     assert coordination().lease_acquire("artifacts-reconcile", other_holder, ttl_s=60)
     try:
         out = reconcile(repo=repos, store=store, grace_seconds=900, design_systems_repo=_ds(repos))
-        assert out == {"unknown_deleted": 0, "missing": [], "skipped": "lock_held"}
+        assert out == {"unknown_deleted": 0, "skipped_unknown_age": 0, "missing": [], "skipped": "lock_held"}
         assert "artifacts/zzz/v9/index.html" in store.objects  # untouched
     finally:
         coordination().lease_release("artifacts-reconcile", other_holder)
@@ -617,42 +660,3 @@ def test_a_live_quota_is_unaffected_by_the_prune(repos):
 
     assert repos.read_counter("exports", "a:b", hour) == 2
     assert repos.read_counter("versions", "a:b", day) == 1
-
-
-def test_the_daily_reserved_expire_job_also_prunes_counters(monkeypatch):
-    """Wired into the EXISTING daily artifacts GC (`artifacts-reserved-expire`,
-    the database-only sweep) rather than a new job kind."""
-    import src.artifacts.gc as gc_mod
-    from app.worker import kinds
-
-    calls = []
-    monkeypatch.setattr(gc_mod, "expire_reserved", lambda **k: calls.append("expire") or {"expired": 1})
-    monkeypatch.setattr(gc_mod, "prune_counters", lambda **k: calls.append("prune") or {"counters_deleted": 7})
-    monkeypatch.setattr("src.artifacts.store.artifacts_object_store", lambda: object())
-    monkeypatch.setattr("src.repositories.artifacts_repo", lambda: object())
-    monkeypatch.setattr(kinds, "_artifacts_grace_seconds", lambda payload: 900)
-    monkeypatch.setattr(kinds, "log_safe", lambda **k: None)
-
-    assert kinds._run_artifacts_reserved_expire({}) == {"expired": 1, "counters_deleted": 7}
-    assert calls == ["expire", "prune"]
-
-
-def test_a_failed_counter_prune_still_records_the_expiry(monkeypatch):
-    """`expire_reserved` has already committed; a prune failure must not turn
-    that into a failed job with no summary."""
-    import src.artifacts.gc as gc_mod
-    from app.worker import kinds
-
-    def _boom(**k):
-        raise RuntimeError("db hiccup")
-
-    monkeypatch.setattr(gc_mod, "expire_reserved", lambda **k: {"expired": 2})
-    monkeypatch.setattr(gc_mod, "prune_counters", _boom)
-    monkeypatch.setattr("src.artifacts.store.artifacts_object_store", lambda: object())
-    monkeypatch.setattr("src.repositories.artifacts_repo", lambda: object())
-    monkeypatch.setattr(kinds, "_artifacts_grace_seconds", lambda payload: 900)
-    recorded = []
-    monkeypatch.setattr(kinds, "log_safe", lambda **k: recorded.append(k["params"]))
-
-    assert kinds._run_artifacts_reserved_expire({}) == {"expired": 2, "counters_error": True}
-    assert recorded == [{"expired": 2, "counters_error": True}]

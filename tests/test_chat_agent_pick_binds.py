@@ -28,11 +28,13 @@ CHAT = Path("app/web/static/js/chat.js")
 #: Every function under test, plus the two resolvers they lean on.
 _SLICES = (
     "function _agentById(id) {",
+    "function _agentPostKey(a) {",
     "function _namedAgentForSession() {",
     "function _selectedAgent() {",
     "function _pendingPickChangesAgent() {",
     "async function _releaseSwappedEmptySession(confirmedEmpty) {",
-    "async function ensureWsReady(swapAgent = false, releaseLeaving = false) {",
+    "function _readyUploadIds(attachments) {",
+    "async function ensureWsReady(swapAgent = false, releaseLeaving = false, attachments = []) {",
 )
 
 AGENTS = [
@@ -65,7 +67,7 @@ def _run(state: dict) -> dict:
             # The only network call the sliced functions make is the archive
             # PUT that releases the session a swap abandons.
             "async function api(path, opts) { calls.released.push(path); }",
-            f"const _agentsCache = {json.dumps(AGENTS)};",
+            f"const _agentsCache = {json.dumps(AGENTS)}; const _runnableAgents = []; const _knownAgents = [];",
             *[f"let {k} = {json.dumps(v)};" for k, v in state.items()],
             # A socket exists exactly when a session does — `openSession` is the
             # only thing that opens one. Modelled rather than fixed because the
@@ -77,6 +79,8 @@ def _run(state: dict) -> dict:
             # scenarios have an upload racing the send, so it always reads
             # as "nothing in flight".
             "let _pendingUploadChatId = null;",
+            "const _artifactBound = typeof ARTIFACT_BOUND !== 'undefined' && ARTIFACT_BOUND;",
+            "function _boundDiscussMeta() { return _artifactBound ? {artifact_chat: {bound: true}} : null; }",
             "async function newChat(slug) {",
             "  calls.newChat.push(slug === undefined ? null : slug);",
             "  currentChatId = 'session-new'; _currentAgentId = "
@@ -238,7 +242,7 @@ class TestTheOrderIsTheContract:
         capture = body.index("const releaseLeaving = swapAgent && _sessionEmptyConfirmed;")
         mark = body.index("_markConversationStarted()")
         assert capture < mark, "the emptiness proof is read after the line that resets it"
-        assert "ensureWsReady(swapAgent, releaseLeaving)" in body
+        assert "ensureWsReady(swapAgent, releaseLeaving, pendingAttachments)" in body
 
     def test_the_decision_is_passed_in_rather_than_remade(self):
         """`ensureWsReady` must not re-derive it: by the time it runs, the flag
@@ -286,3 +290,10 @@ class TestTheSwapReleasesTheSessionItLeaves:
         out = _run(_landing())
         assert out["newChat"] == []
         assert out["released"] == []
+
+
+class TestAnArtifactBoundConversationIgnoresThePicker:
+    def test_a_pick_cannot_swap_an_artifact_bound_session(self):
+        calls = _run(_landing(ARTIFACT_BOUND=True, **_picked("revenue", "a-rev")))
+        assert calls["newChat"] == []
+        assert calls["boundTo"] == "a-default"

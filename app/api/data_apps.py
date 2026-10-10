@@ -49,6 +49,7 @@ import hashlib
 import hmac
 import json
 import logging
+import math
 import os
 import re as _re
 import shutil
@@ -76,6 +77,7 @@ from app.auth.data_app_viewer import can_view_data_app, derive_viewer_secret
 from app.auth.dependencies import (
     _get_db,
     get_current_user,
+    is_chat_session_credential,
     reject_keboola_header_credential,
     revocable_credential_id,
 )
@@ -91,7 +93,11 @@ from src.data_apps.description import effective_description
 from src.data_apps.external_url import is_safe_external_url
 from src.data_apps.git_repos import fast_forward_live, init_app_repo, resolve_ref
 from src.data_apps.identity import data_identity_of
-from src.data_apps.packages import broad_share_risk, declared_package_ids_of
+from src.data_apps.packages import (
+    broad_share_confirmation_detail,
+    broad_share_risk,
+    declared_package_ids_of,
+)
 from src.data_apps.runner_client import RunnerClient, RunnerError, RunnerUnavailable, up_timeout
 from src.data_apps.spec import (
     AGNES_INTERNAL_URL,
@@ -202,6 +208,7 @@ _CONFIG_DEFAULTS = {
     # entirely. A plain config key, not a switches.py entry — it's a
     # three-way mode, not a feature flag (see `_deploy_check_mode`).
     "deploy_checks": "warn",
+    "deploy_wait_seconds": 30,
     # App-owned tables (data-apps write-back path, task C) — flat integer
     # caps read by `src.data_apps.tables_service.TableLimits.from_config`.
     # Plain ints, not switches — see `config/instance.yaml.example`'s
@@ -318,7 +325,7 @@ def op_lease_ttl_s() -> float:
     Read at acquire time (not import time) so an operator's
     `APPS_RUNNER_UP_TIMEOUT` is honored without a code change.
     """
-    return up_timeout() + _OP_LEASE_MARGIN_S
+    return up_timeout() + _DEPLOY_WAIT_MAX_S + _OP_LEASE_MARGIN_S
 
 
 def _op_lease_name(slug: str) -> str:
@@ -394,6 +401,49 @@ def _deploy_check_mode() -> str:
     disabling the scan on a typo."""
     mode = _effective_config().get("deploy_checks", "warn")
     return mode if mode in ("warn", "block", "off") else "warn"
+
+
+_DEPLOY_WAIT_MAX_S = 120.0
+_DEPLOY_WAIT_DEFAULT_S = 30.0
+_DEPLOY_POLL_INTERVAL_S = 1.0
+_DEPLOY_DEAD_GRACE_S = 5.0
+
+
+def _deploy_wait_seconds() -> float:
+    raw = _effective_config().get("deploy_wait_seconds", _DEPLOY_WAIT_DEFAULT_S)
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        return _DEPLOY_WAIT_DEFAULT_S
+    if not math.isfinite(value):
+        return _DEPLOY_WAIT_DEFAULT_S
+    return max(0.0, min(value, _DEPLOY_WAIT_MAX_S))
+
+
+def _await_container_ready(slug: str, budget_s: float) -> str:
+    if budget_s <= 0:
+        return "starting"
+    deadline = time.monotonic() + budget_s
+    dead_grace = min(_DEPLOY_DEAD_GRACE_S, budget_s / 2)
+    dead_since: float | None = None
+    while True:
+        try:
+            status = _runner().status(slug)
+        except (RunnerUnavailable, RunnerError):
+            status = None
+        if status is not None and status.get("ready"):
+            return "ready"
+        if status is not None and status.get("container") in ("stopped", "absent"):
+            now = time.monotonic()
+            dead_since = now if dead_since is None else dead_since
+            if now - dead_since >= dead_grace:
+                return "failed"
+        else:
+            dead_since = None
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return "starting"
+        time.sleep(min(_DEPLOY_POLL_INTERVAL_S, remaining))
 
 
 def same_origin_serving_allowed() -> bool:
@@ -600,11 +650,21 @@ def _app_url(slug: str, cfg: dict) -> str:
 REACHABLE_STATES: frozenset[str] = frozenset({"running", "sleeping", "deploying"})
 
 
+_STATE_LABELS: dict[str, str] = {
+    "created": "not deployed",
+}
+
+
+def state_label(state: str | None) -> str:
+    return _STATE_LABELS.get(state or "", state or "")
+
+
 def _serialize(row: dict, cfg: dict | None = None) -> dict:
     cfg = cfg if cfg is not None else _effective_config()
     out = {k: v for k, v in row.items() if k not in ("secrets_enc", "service_token_id")}
     kind = "linked" if row.get("repo_mode") == "linked" else "hosted"
     out["kind"] = kind
+    out["state_label"] = state_label(row.get("state"))
     # A linked app opens at its external URL (Agnes doesn't proxy it); a hosted
     # app opens at the reverse-proxy path. `effective_description` lets the admin
     # override the synced description without the next sync clobbering it.
@@ -1043,6 +1103,13 @@ def _mint_git_credential(row: dict, *, parent_token_id: str | None = None) -> st
     return _clone_url_with_credential(base, jwt_token, slug)
 
 
+def _git_url_for_caller(row: dict, request: Request) -> str:
+    if is_chat_session_credential(request):
+        _require_owner_can_author(row)
+        return f"$AGNES_SERVER_BASE/data-apps.git/{row['slug']}"
+    return _mint_git_credential(row, parent_token_id=revocable_credential_id(request))
+
+
 def _clone_url_with_credential(base: str, jwt_token: str, slug: str) -> str:
     """`<scheme>://agnes:<jwt>@<host>/data-apps.git/<slug>`.
 
@@ -1115,7 +1182,18 @@ class SlugNotCookieSafeError(ValueError):
 _PREVIEW_TOKEN_TTL_S = 1800
 
 
-def _mint_preview_token(row: dict, requester: dict, *, ttl_s: int = _PREVIEW_TOKEN_TTL_S) -> tuple[str, str]:
+def _preview_claims(slug: str, chat_session_id: str | None) -> dict[str, str]:
+    from app.auth.session_binding import CARRIED_SESSION_CLAIM
+
+    claims = {"scope": f"{DATA_APP_PREVIEW_SCOPE_PREFIX}{slug}"}
+    if chat_session_id:
+        claims[CARRIED_SESSION_CLAIM] = chat_session_id
+    return claims
+
+
+def _mint_preview_token(
+    row: dict, requester: dict, *, ttl_s: int = _PREVIEW_TOKEN_TTL_S, chat_session_id: str | None = None
+) -> tuple[str, str]:
     """Mint a short-TTL `data-app-preview:<slug>` scoped token for the
     ``requester`` (the RBAC-approved caller who asked for the grant — owner,
     Admin, or a granted viewer, NOT necessarily the app owner) and return
@@ -1161,7 +1239,7 @@ def _mint_preview_token(row: dict, requester: dict, *, ttl_s: int = _PREVIEW_TOK
         token_id=token_id,
         typ="pat",
         expires_delta=ttl,
-        extra_claims={"scope": f"{DATA_APP_PREVIEW_SCOPE_PREFIX}{slug}"},
+        extra_claims=_preview_claims(slug, chat_session_id),
     )
     access_token_repo().create(
         id=token_id,
@@ -1538,6 +1616,7 @@ class DataAppSerialized(BaseModel):
     url: str
     effective_description: str
     reachable: bool
+    state_label: str
 
 
 class DataAppOut(DataAppSerialized):
@@ -1579,7 +1658,9 @@ class DataAppPatchOut(DataAppSerialized):
 class DataAppDeployOut(BaseModel):
     """Body of `POST /api/data-apps/{slug}/deploy`."""
 
-    state: Literal["running"]
+    state: Literal["running", "deploying"]
+    state_label: str
+    ready: bool
     deployed_sha: str
     tables: dict[str, Any]
     deploy_check: dict[str, Any] | None = None
@@ -1701,7 +1782,13 @@ async def _redeploy_for_data_identity_locked(row: dict) -> dict:
         # running the old mode IS the failure here, so record it.
         repo.set_state(row["id"], "error", f"data_identity redeploy failed: {exc}")
         return {"triggered": True, "ok": False, "detail": str(exc)}
-    repo.set_state(row["id"], "running")
+    repo.set_state(row["id"], "deploying", "starting")
+    readiness = await run_in_threadpool(_await_container_ready, row["slug"], _deploy_wait_seconds())
+    if readiness == "failed":
+        repo.set_state(row["id"], "error", "container exited during redeploy")
+        return {"triggered": True, "ok": False, "detail": "app_failed_to_start"}
+    if readiness == "ready":
+        repo.set_state(row["id"], "running")
     return {"triggered": True, "ok": True}
 
 
@@ -1820,6 +1907,7 @@ async def patch_data_app(
             if not use_pg():
                 raise RequiresPostgresBackend("data_app.data_package_ids")
 
+        confirmed_risks: dict[str, Any] = {}
         if payload.data_identity is not None or payload.data_package_ids is not None:
             # Re-check the exact risks `_guard_data_app_broad_share`
             # (`app/api/sharing.py`) guards at share-time: setting EITHER field
@@ -1829,7 +1917,7 @@ async def patch_data_app(
             # field was set — states the sharing endpoint never sees again
             # (issue #2554 — the sharing-time-only check has this exact gap).
             from app.services.library_sharing import current_share_group_ids
-            from src.data_apps.packages import missing_package_grants
+            from src.data_apps.packages import missing_package_grants, packages_with_row_policy
 
             previous_package_ids = declared_package_ids_of(row)
             effective_identity = payload.data_identity if payload.data_identity is not None else previous_identity
@@ -1849,24 +1937,35 @@ async def patch_data_app(
                 else []
             )
             mutation_widens_owner_risk = identity_newly_becomes_owner or bool(newly_added_package_ids)
-            if (
-                mutation_widens_owner_risk
-                and not payload.confirm_broad_share
-                and broad_share_risk(effective_package_ids, effective_identity, share_group_ids)
+            linked_app = row.get("repo_mode") == "linked"
+            if mutation_widens_owner_risk and broad_share_risk(
+                effective_package_ids, effective_identity, share_group_ids
             ):
-                raise HTTPException(
-                    status_code=409,
-                    detail={
-                        "error": "broad_share_needs_confirmation",
-                        "data_package_ids": effective_package_ids,
-                        "hint": (
+                if not payload.confirm_broad_share:
+                    if linked_app:
+                        lead = (
+                            "This app is already shared broadly, and this update declares data "
+                            f"package(s) {', '.join(effective_package_ids)}."
+                        )
+                    else:
+                        lead = (
                             "This app is already shared broadly, and this update would leave it in "
                             "'owner' data identity with data packages declared: every viewer will see "
                             f"the OWNER's own row-level slice of {', '.join(effective_package_ids)}, not "
-                            "their own. Resend with confirm_broad_share=true to proceed anyway."
+                            "their own."
+                        )
+                    raise HTTPException(
+                        status_code=409,
+                        detail=broad_share_confirmation_detail(
+                            effective_package_ids,
+                            lead,
+                            " Resend with confirm_broad_share=true to proceed anyway.",
+                            linked=linked_app,
                         ),
-                    },
-                )
+                    )
+                confirmed_risks["rls_package_ids"] = packages_with_row_policy(effective_package_ids)
+                confirmed_risks["data_package_ids"] = effective_package_ids
+                confirmed_risks["group_ids"] = share_group_ids
             # The missing-grant check is identity-independent (an app queries
             # real package tables in either mode) and only cares about PACKAGES
             # newly declared by this mutation, not the full resulting list — a
@@ -1876,6 +1975,10 @@ async def patch_data_app(
             # #2599, round 5).
             if newly_added_package_ids:
                 missing = missing_package_grants(newly_added_package_ids, share_group_ids)
+                if payload.confirm_broad_share and missing:
+                    confirmed_risks["missing_package_grants"] = sorted(missing)
+                    confirmed_risks["data_package_ids"] = effective_package_ids
+                    confirmed_risks["group_ids"] = share_group_ids
                 if not payload.confirm_broad_share and missing:
                     raise HTTPException(
                         status_code=409,
@@ -1927,6 +2030,20 @@ async def patch_data_app(
                 "data_app.set_data_package_ids",
                 f"data_app:{slug}",
                 {"count": len(payload.data_package_ids)},
+            )
+
+        if confirmed_risks:
+            _audit(
+                conn,
+                user["id"],
+                "data_app.broad_share_confirmed",
+                f"data_app:{slug}",
+                {
+                    "data_package_ids": confirmed_risks["data_package_ids"],
+                    "group_ids": confirmed_risks["group_ids"],
+                    "rls_package_ids": confirmed_risks.get("rls_package_ids", []),
+                    "missing_package_grants": confirmed_risks.get("missing_package_grants", []),
+                },
             )
     finally:
         if op_lease_holder is not None:
@@ -2141,6 +2258,7 @@ async def get_data_app(slug: str, user: dict = Depends(get_current_user)):
     dependencies=[Depends(reject_keboola_header_credential)],
     response_model=DataAppDeployOut,
     response_model_exclude_unset=True,
+    responses={202: {"model": DataAppDeployOut}},
 )
 async def deploy_data_app(
     slug: str,
@@ -2289,13 +2407,32 @@ async def deploy_data_app(
             raise _runner_http_error(exc)
 
         repo.record_deploy(row["id"], sha)
-        repo.set_state(row["id"], "running")
+        repo.set_state(row["id"], "deploying", "starting")
+        readiness = await run_in_threadpool(_await_container_ready, slug, _deploy_wait_seconds())
+        if readiness == "failed":
+            repo.set_state(row["id"], "error", "container exited during deploy")
+            _audit(conn, user["id"], "data_app.deploy", f"data_app:{slug}", {"sha": sha, "outcome": "failed"})
+            raise HTTPException(
+                status_code=502,
+                detail={"error": "app_failed_to_start", "state": "error", "deployed_sha": sha},
+            )
+        if readiness == "ready":
+            repo.set_state(row["id"], "running")
         _audit(conn, user["id"], "data_app.deploy", f"data_app:{slug}", {"sha": sha})
 
-        result: dict = {"state": "running", "deployed_sha": sha, "tables": tables_result}
+        state = "running" if readiness == "ready" else "deploying"
+        result: dict = {
+            "state": state,
+            "state_label": state_label(state),
+            "ready": readiness == "ready",
+            "deployed_sha": sha,
+            "tables": tables_result,
+        }
         if deploy_check_result is not None:
             result["deploy_check"] = deploy_check_result
-        return result
+        if readiness == "ready":
+            return result
+        return JSONResponse(result, status_code=202)
     finally:
         release_op_lease(slug, holder)
 
@@ -2308,6 +2445,10 @@ async def mint_git_credential(
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
     """Mint the app owner's 24-hour `data-app-git:<slug>` push credential.
+
+    A chat-session caller gets the credential-free relay URL
+    (`$AGNES_SERVER_BASE/data-apps.git/<slug>`) and nothing is minted, so no
+    push token reaches the conversation transcript.
 
     Deliberately gated by `get_current_user`, NOT `require_session_token`:
     `agnes app git-credential` authenticates with the PAT `agnes login` wrote
@@ -2334,7 +2475,7 @@ async def mint_git_credential(
     # to callers who would otherwise get a plain 403 (Devin Review on #1116).
     _reject_linked(row)
     try:
-        url = await run_in_threadpool(_mint_git_credential, row, parent_token_id=revocable_credential_id(request))
+        url = await run_in_threadpool(_git_url_for_caller, row, request)
     except OwnerNotFoundError:
         raise HTTPException(status_code=500, detail="owner_not_found")
     _audit(conn, user["id"], "data_app.git_credential", f"data_app:{slug}", {})
@@ -2344,6 +2485,7 @@ async def mint_git_credential(
 @router.post("/{slug}/preview-grant", dependencies=[Depends(reject_keboola_header_credential)])
 async def create_preview_grant(
     slug: str,
+    request: Request,
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
@@ -2364,8 +2506,15 @@ async def create_preview_grant(
     if not _can_view(user, row):
         raise HTTPException(status_code=403, detail="forbidden")
     _reject_linked(row)
+    from app.auth.data_app_viewer import refuse_viewer_data_for_a_refused_session
+    from app.auth.session_binding import request_chat_session_id
+    from src.data_apps.identity import viewer_mode
+
+    chat_session_id = request_chat_session_id(request, user)
+    if viewer_mode(row):
+        refuse_viewer_data_for_a_refused_session(chat_session_id, user)
     try:
-        _token, cookie = _mint_preview_token(row, user)
+        _token, cookie = _mint_preview_token(row, user, chat_session_id=chat_session_id)
     except SlugNotCookieSafeError:
         # The mint's own header-safety refusal (slug unsafe in a cookie name)
         # is deliberate and side-effect-free — surface it as a clean 400, not
@@ -2469,9 +2618,7 @@ async def create_draft(
         # own credential, exactly as `mint_git_credential` does it: this route
         # hands back the same 24-hour token and must not be the one surface
         # that forgets the binding.
-        git_url = await run_in_threadpool(
-            _mint_git_credential, parent, parent_token_id=revocable_credential_id(request)
-        )
+        git_url = await run_in_threadpool(_git_url_for_caller, parent, request)
     except OwnerNotFoundError:
         # Same rollback contract as the two failure paths above — a failed
         # create-draft call must never leave the row or the branch behind,

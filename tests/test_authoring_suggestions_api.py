@@ -332,3 +332,28 @@ def test_a_blank_name_or_slug_is_refused_rather_than_created(seeded_app):
         )
         assert r.status_code == 400, r.text
         assert r.json()["detail"]["kind"] == "invalid_payload"
+
+
+def test_list_domains_returns_summaries(seeded_app):
+    c = seeded_app["client"]
+    r = c.get("/api/studio/domains", headers=_auth(seeded_app["analyst_token"]))
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert {"slug", "title", "subtitle"} <= set(body[0])
+    slugs = {d["slug"] for d in body}
+    assert "data-package" in slugs
+    assert not any("endpoint" in d or "fields" in d for d in body)
+
+
+def test_list_domains_requires_auth(seeded_app):
+    c = seeded_app["client"]
+    r = c.get("/api/studio/domains")
+    assert r.status_code == 401
+
+
+def test_list_domains_403s_when_studio_disabled(seeded_app, monkeypatch):
+    monkeypatch.setenv("AGNES_STUDIO_ENABLED", "0")
+    c = seeded_app["client"]
+    r = c.get("/api/studio/domains", headers=_auth(seeded_app["analyst_token"]))
+    assert r.status_code == 403
+    assert r.json()["detail"]["kind"] == "studio_disabled"

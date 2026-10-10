@@ -38,3 +38,15 @@ def deny_principal(user) -> None:
 
     if active_ticket() is not None:
         raise HTTPException(status_code=403, detail="not available in view-as")
+
+
+def refuse_principal_read(user) -> None:
+    if isinstance(user, PRINCIPAL_TYPES):
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "error": "unsupported_action",
+                "reason": "interactive_session_required",
+                "message": "This read needs an interactive user session; it is not available to an agent run.",
+            },
+        )

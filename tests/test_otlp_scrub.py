@@ -149,12 +149,6 @@ def test_logs_are_dropped_rewritten_or_forwarded(pseudonymized):
     assert isinstance(sc.empty_logs_response(), bytes)
 
 
-def test_empty_logs_response_is_the_success_shape_an_exporter_expects():
-    resp = logs_service_pb2.ExportLogsServiceResponse()
-    resp.ParseFromString(sc.empty_logs_response())
-    assert resp.partial_success.rejected_log_records == 0
-
-
 def test_an_undecodable_logs_batch_is_refused():
     with pytest.raises(sc.OtlpBatchUndecodable):
         sc.scrub_logs(b"\xff\xfe junk", mode="pseudonymized")

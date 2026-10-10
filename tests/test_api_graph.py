@@ -28,129 +28,90 @@ def _headers(app):
     return {"Authorization": f"Bearer {app['admin_token']}"}
 
 
-# ---------------------------------------------------------------------------
-# feature flag gate — the whole router disappears when off.
-# ---------------------------------------------------------------------------
+_ROUTES = {
+    "search": ("POST", "/api/graph/search", {}),
+    "neighbors": ("POST", "/api/graph/neighbors", {"subject_id": "f_x"}),
+    "claims": ("GET", "/api/graph/f_x/claims", None),
+    "type_map": ("GET", "/api/graph/type-map", None),
+    "facets": ("GET", "/api/graph/facets", None),
+    "edges": ("POST", "/api/graph/edges", {"edge_type": "owned_by"}),
+}
 
 
-def test_search_404s_when_flag_off(seeded_app):
-    r = seeded_app["client"].post("/api/graph/search", json={}, headers=_headers(seeded_app))
+def _call(app, method, path, body, headers=None):
+    return app["client"].request(method, path, json=body, headers=headers)
+
+
+@pytest.mark.parametrize("route", ["search", "neighbors", "claims", "type_map", "facets", "edges"])
+def test_graph_route_404s_when_flag_off(seeded_app, route):
+    r = _call(seeded_app, *_ROUTES[route], headers=_headers(seeded_app))
     assert r.status_code == 404
 
 
-def test_neighbors_404s_when_flag_off(seeded_app):
-    r = seeded_app["client"].post("/api/graph/neighbors", json={"subject_id": "f_x"}, headers=_headers(seeded_app))
-    assert r.status_code == 404
-
-
-def test_claims_404s_when_flag_off(seeded_app):
-    r = seeded_app["client"].get("/api/graph/f_x/claims", headers=_headers(seeded_app))
-    assert r.status_code == 404
-
-
-# ---------------------------------------------------------------------------
-# auth — any authenticated caller, no admin gate (enforcement is repo-side).
-# ---------------------------------------------------------------------------
-
-
-def test_search_requires_authentication(graph_client):
-    r = graph_client["client"].post("/api/graph/search", json={})
+@pytest.mark.parametrize("route", ["search", "type_map", "facets", "edges"])
+def test_graph_route_requires_authentication(graph_client, route):
+    r = _call(graph_client, *_ROUTES[route])
     assert r.status_code == 401
 
 
-# ---------------------------------------------------------------------------
-# PG-only fail-clean on DuckDB.
-# ---------------------------------------------------------------------------
-
-
-def test_search_fails_clean_on_duckdb(graph_client):
-    r = graph_client["client"].post("/api/graph/search", json={}, headers=_headers(graph_client))
+@pytest.mark.parametrize("route", ["search", "claims", "neighbors", "type_map", "facets", "edges"])
+def test_graph_route_fails_clean_on_duckdb(graph_client, route):
+    r = _call(graph_client, *_ROUTES[route], headers=_headers(graph_client))
     assert r.status_code == 501, r.text
     body = r.json()
     assert body["error"] == "requires_postgres_backend"
     assert body["feature"] == "graph"
 
 
-def test_claims_fails_clean_on_duckdb(graph_client):
-    r = graph_client["client"].get("/api/graph/f_doesnotmatter/claims", headers=_headers(graph_client))
-    assert r.status_code == 501, r.text
-    assert r.json()["error"] == "requires_postgres_backend"
-
-
-def test_neighbors_fails_clean_on_duckdb(graph_client):
-    r = graph_client["client"].post("/api/graph/neighbors", json={"subject_id": "f_x"}, headers=_headers(graph_client))
-    assert r.status_code == 501, r.text
-    assert r.json()["error"] == "requires_postgres_backend"
-
-
-# ---------------------------------------------------------------------------
-# request validation caps (spec §12: limit<=100, depth<=1(max 2), fanout<=100,
-# limit<=500) — 422 beyond, before the request ever reaches the repository.
-# ---------------------------------------------------------------------------
-
-
-def test_search_limit_over_100_is_422(graph_client):
-    r = graph_client["client"].post("/api/graph/search", json={"limit": 101}, headers=_headers(graph_client))
-    assert r.status_code == 422
-
-
-def test_search_limit_zero_is_422(graph_client):
-    r = graph_client["client"].post("/api/graph/search", json={"limit": 0}, headers=_headers(graph_client))
-    assert r.status_code == 422
-
-
-def test_neighbors_requires_subject_id(graph_client):
-    r = graph_client["client"].post("/api/graph/neighbors", json={}, headers=_headers(graph_client))
-    assert r.status_code == 422
-
-
-def test_neighbors_depth_over_2_is_422(graph_client):
-    r = graph_client["client"].post(
-        "/api/graph/neighbors",
-        json={"subject_id": "f_x", "depth": 3},
-        headers=_headers(graph_client),
-    )
-    assert r.status_code == 422
-
-
-def test_neighbors_fanout_over_100_is_422(graph_client):
-    r = graph_client["client"].post(
-        "/api/graph/neighbors",
-        json={"subject_id": "f_x", "fanout": 101},
-        headers=_headers(graph_client),
-    )
-    assert r.status_code == 422
-
-
-def test_neighbors_limit_over_500_is_422(graph_client):
-    r = graph_client["client"].post(
-        "/api/graph/neighbors",
-        json={"subject_id": "f_x", "limit": 501},
-        headers=_headers(graph_client),
-    )
-    assert r.status_code == 422
-
-
-# ---------------------------------------------------------------------------
-# extra='forbid' (TCRD follow-up): an unknown request field must 422, never
-# be silently swallowed by pydantic's default extra='ignore' and degrade a
-# filtered search into an unfiltered, id-ordered dump. This is a stopgap for
-# EVERY field name typo, not just the `q` free-text one added alongside it.
-# ---------------------------------------------------------------------------
-
-
-def test_search_unknown_field_is_422_not_silently_ignored(graph_client):
-    r = graph_client["client"].post(
-        "/api/graph/search", json={"type": "person", "bogus": "nope"}, headers=_headers(graph_client)
-    )
-    assert r.status_code == 422
-
-
-def test_neighbors_unknown_field_is_422_not_silently_ignored(graph_client):
-    r = graph_client["client"].post(
-        "/api/graph/neighbors", json={"subject_id": "f_x", "bogus": "nope"}, headers=_headers(graph_client)
-    )
-    assert r.status_code == 422
+@pytest.mark.parametrize(
+    ("method", "path", "body"),
+    [
+        pytest.param("POST", "/api/graph/search", {"limit": 101}, id="search_limit_over_100"),
+        pytest.param("POST", "/api/graph/search", {"limit": 0}, id="search_limit_zero"),
+        pytest.param("POST", "/api/graph/neighbors", {}, id="neighbors_requires_subject_id"),
+        pytest.param("POST", "/api/graph/neighbors", {"subject_id": "f_x", "depth": 3}, id="neighbors_depth_over_2"),
+        pytest.param(
+            "POST", "/api/graph/neighbors", {"subject_id": "f_x", "fanout": 101}, id="neighbors_fanout_over_100"
+        ),
+        pytest.param(
+            "POST", "/api/graph/neighbors", {"subject_id": "f_x", "limit": 501}, id="neighbors_limit_over_500"
+        ),
+        pytest.param("POST", "/api/graph/search", {"type": "person", "bogus": "nope"}, id="search_unknown_field"),
+        pytest.param(
+            "POST", "/api/graph/neighbors", {"subject_id": "f_x", "bogus": "nope"}, id="neighbors_unknown_field"
+        ),
+        pytest.param(
+            "GET",
+            "/api/graph/facets?types=" + ",".join(f"t{i}" for i in range(13)),
+            None,
+            id="facets_rejects_an_absurd_type_list",
+        ),
+        pytest.param("POST", "/api/graph/edges", {}, id="edges_requires_edge_type"),
+        pytest.param("POST", "/api/graph/edges", {"edge_type": "owned_by", "limit": 101}, id="edges_limit_over_100"),
+        pytest.param(
+            "POST", "/api/graph/edges", {"edge_type": "owned_by", "include_claims": 4}, id="edges_include_claims_over_3"
+        ),
+        pytest.param(
+            "POST",
+            "/api/graph/edges",
+            {"edge_type": "owned_by", "extend_edge_type": "in_industry", "extend_from": "middle"},
+            id="edges_extend_from_must_name_an_endpoint",
+        ),
+        pytest.param("POST", "/api/graph/edges", {"edge_type": "owned_by", "bogus": 1}, id="edges_unknown_field"),
+        pytest.param(
+            "POST",
+            "/api/graph/neighbors",
+            {"subject_id": "f_x", "include_claims": 4},
+            id="neighbors_include_claims_over_3",
+        ),
+        pytest.param("POST", "/api/graph/search", {"include_claims": 4}, id="search_include_claims_over_3"),
+        pytest.param("GET", "/api/graph/f_x/claims?limit=201", None, id="claims_limit_over_200"),
+        pytest.param("GET", "/api/graph/f_x/claims?limit=0", None, id="claims_limit_zero"),
+    ],
+)
+def test_graph_request_validation_is_422(graph_client, method, path, body):
+    r = _call(graph_client, method, path, body, headers=_headers(graph_client))
+    assert r.status_code == 422, r.text
 
 
 def test_search_accepts_q_field(graph_client):
@@ -160,119 +121,6 @@ def test_search_accepts_q_field(graph_client):
         "/api/graph/search", json={"type": "person", "q": "Alice"}, headers=_headers(graph_client)
     )
     assert r.status_code == 501, r.text
-
-
-# ---------------------------------------------------------------------------
-# type map — same three HTTP-level contracts as the rest of the router.
-# (Counting/visibility depth lives in tests/db_pg/test_graph_read_pg.py.)
-# ---------------------------------------------------------------------------
-
-
-def test_type_map_404s_when_flag_off(seeded_app):
-    r = seeded_app["client"].get("/api/graph/type-map", headers=_headers(seeded_app))
-    assert r.status_code == 404
-
-
-def test_type_map_requires_authentication(graph_client):
-    r = graph_client["client"].get("/api/graph/type-map")
-    assert r.status_code == 401
-
-
-def test_type_map_fails_clean_on_duckdb(graph_client):
-    r = graph_client["client"].get("/api/graph/type-map", headers=_headers(graph_client))
-    assert r.status_code == 501, r.text
-    body = r.json()
-    assert body["error"] == "requires_postgres_backend"
-    assert body["feature"] == "graph"
-
-
-def test_facets_404s_when_flag_off(seeded_app):
-    r = seeded_app["client"].get("/api/graph/facets", headers=_headers(seeded_app))
-    assert r.status_code == 404
-
-
-def test_facets_requires_authentication(graph_client):
-    r = graph_client["client"].get("/api/graph/facets")
-    assert r.status_code == 401
-
-
-def test_facets_rejects_an_absurd_type_list_before_touching_the_repo(graph_client):
-    """Validation runs ahead of the PG-only repo, so this 422s on DuckDB too
-    rather than reaching the 501."""
-    many = ",".join(f"t{i}" for i in range(13))
-    r = graph_client["client"].get(f"/api/graph/facets?types={many}", headers=_headers(graph_client))
-    assert r.status_code == 422, r.text
-
-
-def test_facets_fails_clean_on_duckdb(graph_client):
-    r = graph_client["client"].get("/api/graph/facets", headers=_headers(graph_client))
-    assert r.status_code == 501, r.text
-    assert r.json()["error"] == "requires_postgres_backend"
-
-
-# ---------------------------------------------------------------------------
-# edges (TCRD-295) — the relationship-shaped read; same three HTTP-level
-# contracts as its siblings, plus the new request caps. Visibility depth lives
-# in tests/db_pg/test_graph_edges_pg.py.
-# ---------------------------------------------------------------------------
-
-
-def test_edges_404s_when_flag_off(seeded_app):
-    r = seeded_app["client"].post("/api/graph/edges", json={"edge_type": "owned_by"}, headers=_headers(seeded_app))
-    assert r.status_code == 404
-
-
-def test_edges_requires_authentication(graph_client):
-    r = graph_client["client"].post("/api/graph/edges", json={"edge_type": "owned_by"})
-    assert r.status_code == 401
-
-
-def test_edges_fails_clean_on_duckdb(graph_client):
-    r = graph_client["client"].post("/api/graph/edges", json={"edge_type": "owned_by"}, headers=_headers(graph_client))
-    assert r.status_code == 501, r.text
-    assert r.json()["error"] == "requires_postgres_backend"
-
-
-def test_edges_requires_edge_type(graph_client):
-    r = graph_client["client"].post("/api/graph/edges", json={}, headers=_headers(graph_client))
-    assert r.status_code == 422
-
-
-def test_edges_limit_over_100_is_422(graph_client):
-    r = graph_client["client"].post(
-        "/api/graph/edges", json={"edge_type": "owned_by", "limit": 101}, headers=_headers(graph_client)
-    )
-    assert r.status_code == 422
-
-
-def test_edges_include_claims_over_3_is_422(graph_client):
-    r = graph_client["client"].post(
-        "/api/graph/edges", json={"edge_type": "owned_by", "include_claims": 4}, headers=_headers(graph_client)
-    )
-    assert r.status_code == 422
-
-
-def test_edges_extend_from_must_name_an_endpoint(graph_client):
-    r = graph_client["client"].post(
-        "/api/graph/edges",
-        json={"edge_type": "owned_by", "extend_edge_type": "in_industry", "extend_from": "middle"},
-        headers=_headers(graph_client),
-    )
-    assert r.status_code == 422
-
-
-def test_edges_unknown_field_is_422_not_silently_ignored(graph_client):
-    r = graph_client["client"].post(
-        "/api/graph/edges", json={"edge_type": "owned_by", "bogus": 1}, headers=_headers(graph_client)
-    )
-    assert r.status_code == 422
-
-
-def test_neighbors_include_claims_over_3_is_422(graph_client):
-    r = graph_client["client"].post(
-        "/api/graph/neighbors", json={"subject_id": "f_x", "include_claims": 4}, headers=_headers(graph_client)
-    )
-    assert r.status_code == 422
 
 
 def test_search_statement_timeout_is_a_typed_hinted_error(seeded_app, monkeypatch):
@@ -299,18 +147,3 @@ def test_search_statement_timeout_is_a_typed_hinted_error(seeded_app, monkeypatc
     detail = r.json()["detail"]
     assert detail["reason"] == "facts_search_timeout"
     assert "Narrow `q`" in detail["hint"]
-
-
-def test_search_include_claims_over_3_is_422(graph_client):
-    r = graph_client["client"].post("/api/graph/search", json={"include_claims": 4}, headers=_headers(graph_client))
-    assert r.status_code == 422
-
-
-def test_claims_limit_over_200_is_422(graph_client):
-    r = graph_client["client"].get("/api/graph/f_x/claims?limit=201", headers=_headers(graph_client))
-    assert r.status_code == 422
-
-
-def test_claims_limit_zero_is_422(graph_client):
-    r = graph_client["client"].get("/api/graph/f_x/claims?limit=0", headers=_headers(graph_client))
-    assert r.status_code == 422

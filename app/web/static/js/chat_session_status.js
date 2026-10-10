@@ -256,13 +256,7 @@
     if (session && session.status) record(chatId, session.status);
     const status = statusByChat.get(chatId) || null;
     const indicator = deriveIndicator(status, seen[chatId] || null);
-    let dot = null;
-    for (const child of li.children) {
-      if (child.classList && child.classList.contains("cloud-chat-list-status")) {
-        dot = child;
-        break;
-      }
-    }
+    let dot = li.querySelector(".cloud-chat-list-status");
     if (!indicator) {
       if (dot) dot.remove();
       return;
@@ -275,14 +269,27 @@
       // Right after the label, i.e. before the surface/paused/pin badges and
       // the row menu: the state of the conversation reads with its name, and
       // the badges keep their order relative to each other.
-      if (label && label.parentNode === li) label.after(dot);
+      if (label) label.after(dot);
       else li.appendChild(dot);
     }
     dot.dataset.state = indicator;
-    // The indicator carries its own label; the ROW's aria-label ("Open …")
-    // is deliberately untouched, so the list still reads as a list of
-    // conversations rather than of states.
     dot.setAttribute("aria-label", INDICATOR_LABEL[indicator] || "");
+    dot.title = INDICATOR_LABEL[indicator] || "";
+    syncChatsBadge();
+  }
+
+  function syncChatsBadge() {
+    const n = attentionCount(statusByChat);
+    for (const id of ["nav-chats", "rail-chats-toggle"]) {
+      const el = document.getElementById(id);
+      if (!el) continue;
+      if (n > 0) el.dataset.attention = String(n);
+      else delete el.dataset.attention;
+    }
+    const toggle = document.getElementById("rail-chats-toggle");
+    if (!toggle) return;
+    if (n > 0) toggle.setAttribute("aria-label", "Chats, " + n + (n === 1 ? " needs" : " need") + " you");
+    else toggle.removeAttribute("aria-label");
   }
 
   function redecorate(chatId) {
@@ -290,6 +297,7 @@
   }
 
   function syncTitle() {
+    syncChatsBadge();
     const n = attentionCount(statusByChat);
     document.title = n > 0 ? "(" + n + ") " + originalTitle : originalTitle;
   }
@@ -615,6 +623,10 @@
         hardRejects = 0;
         startPing();
         hydrate();
+        return;
+      }
+      if (frame.type === "voice_call") {
+        window.dispatchEvent(new CustomEvent("agnes:voice-call", { detail: frame }));
         return;
       }
       if (frame.type === "session_status" && frame.chat_id) apply(frame.chat_id, frame);

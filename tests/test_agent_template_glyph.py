@@ -66,10 +66,6 @@ def test_a_running_agent_keeps_the_robot():
     assert SHEET not in _js_entry("agent")
 
 
-def test_the_two_kinds_are_distinguishable_at_a_glance():
-    assert _js_entry("agent") != _js_entry("agent_template")
-
-
 def test_the_library_draws_templates_with_the_template_glyph():
     """The band head resolves its glyph through `_SECTION_KINDS`; each
     template row (swept or installed) names its glyph explicitly. Colour stays

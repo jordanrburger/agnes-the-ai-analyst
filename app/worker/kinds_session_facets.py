@@ -57,16 +57,23 @@ from dataclasses import fields
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from app.instance_config import get_session_analysis_config
+from app.instance_config import get_memory_config, get_session_analysis_config
 from connectors.llm.exceptions import LLMRateLimitError, LLMTimeoutError
+from src.corporate_memory.capture import CaptureStatus, capture_memory_signals, pending_captures, retry_capture
 from src.observability.llm_context import current_llm_context, llm_context
 from src.repositories import chat_message_feedback_repo, export_watermarks_repo, session_facets_repo
 from src.repository_errors import RequiresPostgresBackend
 from src.session_analysis.extract import FacetExtractionError, extract_facets
 from src.session_analysis.llm_model import extractor_model
-from src.session_analysis.prompt import clip_transcript
+from src.session_analysis.prompt import render_transcript
 from src.session_analysis.reconcile import reconcile_recorded_feedback
-from src.session_analysis.record import PROMPT_VERSION, ConversationRecord, Message, already_extracted
+from src.session_analysis.record import (
+    PROMPT_VERSION,
+    ConversationRecord,
+    Message,
+    already_extracted,
+    facets_prompt_version,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -87,6 +94,10 @@ logger = logging.getLogger(__name__)
 #: generation's row is simply left behind, which is a few bytes and an
 #: audit trail of when each generation started.
 WATERMARK_NAME = f"session_facets:v{PROMPT_VERSION}"
+
+
+def walk_watermark_name(version: int) -> str:
+    return f"session_facets:v{version}"
 
 #: The late-feedback sweep's own watermark (issue #2542). A thumbs-up/down is
 #: reconciliation Rule 1 — the highest-precedence signal there is — but it
@@ -166,15 +177,6 @@ def _is_transient(exc: BaseException) -> bool:
     return isinstance(getattr(exc, "__cause__", None), _TRANSIENT_LLM_ERRORS)
 
 
-#: Wall-clock budget for one tick. The LIGHT lane lease is 300s and the
-#: worker heartbeats, so overrunning is survivable rather than fatal — but
-#: this module makes one blocking network call per conversation and the
-#: per-run cap can be 500 of them. Two prior incidents in this codebase come
-#: from exactly that shape (see the budget notes in
-#: ``services/session_pipeline/runner.py`` and
-#: ``services/session_processors/verification.py``), so the tick stops on
-#: time and the watermark simply does not advance. The next tick re-fetches
-#: the same page, finds the completed ones cached, and finishes the rest.
 TICK_BUDGET_SECONDS = 240
 
 #: Below this many remaining seconds, a conversation is not even started —
@@ -338,7 +340,7 @@ def record_from_conversation(conv: dict) -> ConversationRecord:
         for m in raw_messages
         if isinstance(m, dict)
     )
-    transcript = clip_transcript("\n".join(f"{m.role}: {m.content}" for m in messages if m.content))
+    transcript = render_transcript(messages)
 
     # ``tool_name``, not ``name`` — the exported ``tool_calls_json`` entry
     # shape (``src/conversation_export.py::_tool_calls_from_parts``) is
@@ -420,6 +422,7 @@ def record_from_conversation(conv: dict) -> ConversationRecord:
         total_cost=conv.get("total_cost"),
         primary_model=conv.get("primary_model"),
         external_outcome_rating=_external_outcome_rating(conv.get("feedback_json")),
+        user_id=str(conv["user_id"]) if conv.get("user_id") else None,
     )
 
 
@@ -427,7 +430,7 @@ def _skipped(reason: str) -> dict:
     return {"status": "skipped", "reason": reason, "processed": 0}
 
 
-def _resolve_ai_config(model: str | None) -> dict | None:
+def resolve_ai_config(model: str | None) -> dict | None:
     """The ``ai:`` config to hand ``create_extractor_from_env_or_config``.
 
     Mirrors ``services/session_processors/facets.py::build_facets_processor``
@@ -470,6 +473,9 @@ def run_session_facets(payload: dict) -> dict:
         return _skipped("session_analysis disabled")
     if "chat" not in cfg["corpora"]:
         return _skipped("chat corpus not enabled")
+    knowledge_signals = get_memory_config() is not None
+    version = facets_prompt_version(knowledge_signals=knowledge_signals)
+    walk_name = walk_watermark_name(version)
 
     try:
         facets_repo = session_facets_repo()
@@ -480,7 +486,7 @@ def run_session_facets(payload: dict) -> dict:
 
     from connectors.llm import create_extractor_from_env_or_config
 
-    ai_config = _resolve_ai_config(cfg["model"])
+    ai_config = resolve_ai_config(cfg["model"])
     # Tolerated, not fatal. Reconciling late feedback reads and writes
     # Postgres and makes no model call at all, so an instance that has facet
     # rows and has since lost its provider credentials must still apply a new
@@ -517,7 +523,7 @@ def run_session_facets(payload: dict) -> dict:
     from src.conversation_export import encode_cursor
 
     cached = facets_repo.get_cache_keys("chat")
-    watermark = watermarks.get(WATERMARK_NAME)
+    watermark = watermarks.get(walk_name)
     if watermark is None:
         since = _EPOCH
         start_cursor = None
@@ -591,7 +597,8 @@ def run_session_facets(payload: dict) -> dict:
     # `already_extracted` compares the version with >= rather than ==. See
     # its docstring: exact-tuple equality made an old worker re-extract (and
     # pay for) conversations a newer one had already done, every tick.
-    candidates = [r for r in page if not already_extracted(cached.get(r.thread_id), r.conversation_end)]
+    candidates = [r for r in page if not already_extracted(cached.get(r.thread_id), r.conversation_end, version)]
+    retry_refs = _pending_capture_refs(page, {r.thread_id for r in candidates}) if knowledge_signals else {}
 
     deadline = time.monotonic() + TICK_BUDGET_SECONDS
     processed = 0
@@ -620,7 +627,9 @@ def run_session_facets(payload: dict) -> dict:
         if remaining < MIN_CALL_TIMEOUT_SECONDS:
             return None
         try:
-            result = extract_facets(record, extractor, model=model, timeout_s=remaining)
+            result = extract_facets(
+                record, extractor, model=model, timeout_s=remaining, knowledge_signals=knowledge_signals
+            )
         except FacetExtractionError as exc:
             # One bad conversation must not abort the tick. Whether it should
             # also hold the watermark depends on whether it can ever succeed.
@@ -638,7 +647,8 @@ def run_session_facets(payload: dict) -> dict:
         # channel, and the shared `Facets` dataclass should not grow a
         # chat-only field.
         row["feedback_seen_at"] = feedback_seen.get(record.thread_id)
-        if not facets_repo.upsert(row):
+        stored = facets_repo.upsert(row)
+        if not stored:
             # A concurrent job already stored a NEWER extraction of this same
             # conversation. Not an error and not a retry: the stored row is
             # the current one, so this conversation is handled either way.
@@ -646,7 +656,25 @@ def run_session_facets(payload: dict) -> dict:
                 "session-facets: kept a newer stored row for chat/%s, discarding this one",
                 record.thread_id,
             )
+        else:
+            try:
+                status = capture_memory_signals(result, extractor, model=model, deadline=deadline)
+            except Exception:
+                logger.exception("memory-signals: capture failed for chat/%s", record.thread_id)
+                status = None
+            if status is CaptureStatus.PENDING:
+                return None
         return True
+
+    def _retry(record):
+        if deadline - time.monotonic() < MIN_CALL_TIMEOUT_SECONDS:
+            return None
+        try:
+            status = retry_capture(record, retry_refs[record.thread_id], extractor, model=model, deadline=deadline)
+        except Exception:
+            logger.exception("memory-signals: capture retry failed for chat/%s", record.thread_id)
+            return _RECAPTURED
+        return None if status is CaptureStatus.PENDING else _RECAPTURED
 
     # Carry the worker's LLM-call labels into the pool threads. The runtime
     # binds `job_id` (and friends) before calling this handler, and
@@ -664,11 +692,15 @@ def run_session_facets(payload: dict) -> dict:
 
     def _one_in_context(record):
         with llm_context(**parent_labels):
-            return _one(record)
+            return _retry(record) if record.thread_id in retry_refs else _one(record)
 
+    recaptured = 0
+    work = candidates + [r for r in page if r.thread_id in retry_refs]
     with ThreadPoolExecutor(max_workers=cfg["max_concurrent"]) as pool:
-        for outcome in pool.map(_one_in_context, candidates):
-            if outcome is None:
+        for outcome in pool.map(_one_in_context, work):
+            if outcome is _RECAPTURED:
+                recaptured += 1
+            elif outcome is None:
                 # Either the budget ran out before this record started, or it
                 # failed transiently. Both mean "come back to this page".
                 transient_failures += 1
@@ -708,9 +740,9 @@ def run_session_facets(payload: dict) -> dict:
         # cursor across everything between them. `export_watermarks_repo.get`
         # says the same thing from the other side — "a bare timestamp is not
         # a safe resume point on its own".
-        current = watermarks.get(WATERMARK_NAME)
+        current = watermarks.get(walk_name)
         if current is None or last_key >= tuple(current):
-            watermarks.set(WATERMARK_NAME, last_key[0], last_key[1])
+            watermarks.set(walk_name, last_key[0], last_key[1])
         else:
             logger.info(
                 "session-facets: watermark already at %s, not rewinding to %s",
@@ -729,8 +761,26 @@ def run_session_facets(payload: dict) -> dict:
         "processed": processed,
         "failed": failed,
         "skipped_cached": len(page) - len(candidates),
+        "signals_recaptured": recaptured,
         "budget_exhausted": exhausted,
         "feedback_refreshed": refreshed,
+    }
+
+
+_RECAPTURED = "recaptured"
+
+
+def _pending_capture_refs(page: list[ConversationRecord], candidate_ids: set[str]) -> dict[str, list[dict]]:
+    cached_ids = [r.thread_id for r in page if r.thread_id not in candidate_ids]
+    try:
+        pending = pending_captures("chat", cached_ids)
+    except Exception:
+        logger.exception("memory-signals: could not read pending captures for the chat page")
+        return {}
+    return {
+        r.thread_id: pending[r.thread_id][1]
+        for r in page
+        if r.thread_id in pending and r.thread_id not in candidate_ids and pending[r.thread_id][0] == r.conversation_end
     }
 
 
@@ -1080,6 +1130,7 @@ def _iter_chat_conversations(
 __all__ = [
     "FEEDBACK_WATERMARK_NAME",
     "WATERMARK_NAME",
+    "walk_watermark_name",
     "record_from_conversation",
     "run_session_facets",
 ]

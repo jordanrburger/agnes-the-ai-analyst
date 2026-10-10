@@ -49,9 +49,11 @@ class ResourceType(StrEnum):
     SEMANTIC_MODEL = "semantic_model"
     MEMORY_DOMAIN = "memory_domain"
     MEMORY_ITEM = "memory_item"
+    MEMORY_DOMAIN_CURATION = "memory_domain_curation"
     RECIPE = "recipe"
     CHAT = "chat"
     SLACK_CHANNEL = "slack_channel"
+    WALLET = "wallet"
     COLLECTION = "collection"
     KNOWLEDGE_DIGEST = "knowledge_digest"
     DATA_APP = "data_app"
@@ -470,6 +472,30 @@ def _memory_domain_blocks() -> list[Block]:
     ]
 
 
+def _memory_domain_curation_blocks() -> list[Block]:
+    from src.repositories import memory_domains_repo
+
+    rows = memory_domains_repo().list(limit=_GRANT_PROJECTION_LIMIT)
+    if not rows:
+        return []
+    return [
+        {
+            "id": "memory_domain_curation",
+            "name": "Memory domain curation",
+            "items": [
+                {
+                    "resource_id": r["id"],
+                    "name": f"Curate {r['name']}",
+                    "category": "memory_domain_curation",
+                    "description": "Decide memory proposals and retire items in this domain.",
+                    "slug": r.get("slug"),
+                }
+                for r in rows
+            ],
+        }
+    ]
+
+
 # ---------------------------------------------------------------------------
 # Memory item projection — per-group item-level Required override (v49)
 # ---------------------------------------------------------------------------
@@ -579,6 +605,35 @@ def _chat_blocks() -> list[Block]:
                     "name": "Cloud chat",
                     "description": ("Access to the cloud-hosted Claude chat (the /chat web UI and the Slack DM bot)."),
                 }
+            ],
+        }
+    ]
+
+
+def _wallet_blocks() -> list[Block]:
+    return [
+        {
+            "id": "agent_wallet",
+            "name": "Agent Wallet",
+            "items": [
+                {
+                    "resource_id": "default",
+                    "name": "Agent Wallet",
+                    "description": "Manage the Agent Wallet: spending allowances, merchants, freezes and its key.",
+                },
+                {
+                    "resource_id": "finance-read",
+                    "name": "Agent Wallet finance reader",
+                    "description": "Read and export Agent Wallet records; no controls",
+                },
+                {
+                    "resource_id": "finance-investigate",
+                    "name": "Agent Wallet investigator",
+                    "description": (
+                        "Read and export Agent Wallet records and acknowledge or resolve its notices; "
+                        "no spending controls"
+                    ),
+                },
             ],
         }
     ]
@@ -784,10 +839,7 @@ def _agent_blocks() -> list[Block]:
 
     Agents are assistants a user composes in the Agent builder (v103). One
     synthetic block ``"Agents"`` holds all live (non-soft-deleted) agents; the
-    ``resource_id`` is ``agents.id``. Unlike most resource types, agent grants
-    are usually written by the OWNER through the Library's Share action rather
-    than by an admin here — this projection exists so an admin can still see
-    and correct them.
+    ``resource_id`` is ``agents.id``.
     """
     from src.repositories import agents_repo
 
@@ -1049,8 +1101,9 @@ def _mcp_source_blocks() -> list[Block]:
     ``mcp_sources.id``.
     """
     from src.repositories import mcp_sources_repo
+    from src.wallet.access_classify import without_purchased
 
-    rows = mcp_sources_repo().list_all()
+    rows = without_purchased(mcp_sources_repo().list_all())
     if not rows:
         return []
     return [
@@ -1250,6 +1303,20 @@ RESOURCE_TYPES: dict[ResourceType, ResourceTypeSpec] = {
         id_format="<knowledge_item_id>",
         list_blocks=_memory_item_blocks,
     ),
+    ResourceType.MEMORY_DOMAIN_CURATION: ResourceTypeSpec(
+        key=ResourceType.MEMORY_DOMAIN_CURATION,
+        family=ResourceFamily.KNOWLEDGE,
+        display_name="Memory domain curation",
+        description=(
+            "Who may decide corporate-memory proposals and retire items in a domain without "
+            "being an admin. The holder reads every proposal and item touching the domain, "
+            "including other users' verbatim conversation quotes and user and thread ids in "
+            "proposal evidence, and items whose audience is a group they are not in. With no "
+            "grant only admins decide."
+        ),
+        id_format="<memory_domain_id>",
+        list_blocks=_memory_domain_curation_blocks,
+    ),
     ResourceType.RECIPE: ResourceTypeSpec(
         key=ResourceType.RECIPE,
         family=ResourceFamily.KNOWLEDGE,
@@ -1272,6 +1339,18 @@ RESOURCE_TYPES: dict[ResourceType, ResourceTypeSpec] = {
         ),
         id_format="chat",
         list_blocks=_chat_blocks,
+    ),
+    ResourceType.WALLET: ResourceTypeSpec(
+        key=ResourceType.WALLET,
+        family=ResourceFamily.SURFACE,
+        display_name="Agent Wallet",
+        description=(
+            "Who may manage the Agent Wallet beyond admins: allowances, "
+            "merchant status and freezes, investigate its notices, or only "
+            "read and export its records. With no grant only admins may."
+        ),
+        id_format="default | finance-investigate | finance-read",
+        list_blocks=_wallet_blocks,
     ),
     ResourceType.DATA_APP_AUTHORING: ResourceTypeSpec(
         key=ResourceType.DATA_APP_AUTHORING,
@@ -1348,8 +1427,9 @@ RESOURCE_TYPES: dict[ResourceType, ResourceTypeSpec] = {
         display_name="Agents",
         description=(
             "An assistant composed in the Agent builder. Grant a group access "
-            "so its members can use the agent. Owners normally write these "
-            "grants themselves via the Library's Share action."
+            "so its members can use the agent, on its owner's access. Owners "
+            "share their own agents from the Agents page; each new group waits "
+            "for an admin's approval on Content → Agents."
         ),
         id_format="<agent_id>",
         list_blocks=_agent_blocks,

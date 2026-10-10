@@ -1,15 +1,18 @@
 """`agnes admin metrics {import,export,validate}` — lifted from cli/commands/metrics.py.
 
 Write paths to metric definitions live under `admin` because they mutate the
-server-side metric registry (DuckDB direct, no API). Read paths (list/show)
-live in `agnes catalog --metrics`.
+server-side metric registry. Read paths (list/show) live in `agnes catalog --metrics`.
 """
 
+import json as json_lib
 from pathlib import Path
 from typing import Optional
 
 import typer
 
+from cli.client import api_delete, api_get, api_post, api_put, error_detail
+from cli.config import get_token, resolve_server_url
+from src.metric_yaml import SINGLE_FILE_PRUNE_REFUSAL, discover_metric_files
 from src.repositories import (
     metric_repo,
     table_registry_repo,
@@ -17,6 +20,9 @@ from src.repositories import (
 )
 
 admin_metrics_app = typer.Typer(help="Admin: metric definition management")
+
+
+IMPORT_SCOPES = ("auto", "local", "server")
 
 
 @admin_metrics_app.command("import")
@@ -37,21 +43,53 @@ def import_metrics(
         "--dry-run",
         help="Report what would be added, updated and deleted. Writes nothing.",
     ),
+    scope: str = typer.Option(
+        "auto",
+        "--scope",
+        help=(
+            "Where the import runs: server = through the API of the configured instance, "
+            "local = straight into this host's database (server host only), "
+            "auto = server when a server and token are configured, otherwise local."
+        ),
+    ),
 ):
-    """Import metric definitions from YAML into DuckDB (direct, no API).
+    """Import metric definitions from YAML, through the API or straight into the database.
 
-    Upsert-only by default, so the registry can grow but never shrink. Add
-    ``--prune`` to make it MATCH the directory — scoped to the rows this
-    importer wrote, so a metric authored in the UI or created by another
-    connector is out of reach by construction. Run ``--dry-run`` first: a
-    rename is indistinguishable from delete + create at the id level.
+    Reads `<dir>/<category>/<name>.yml` (one level deep); a metric with no
+    `category:` of its own takes its directory name. Files outside that shape
+    are listed on stderr as skipped. Upsert-only by default, so the registry
+    can grow but never shrink. Add ``--prune`` to make it MATCH the directory
+    — scoped to the rows this importer wrote, so a metric authored in the UI
+    or created by another connector is out of reach by construction. Run
+    ``--dry-run`` first: a rename is indistinguishable from delete + create at
+    the id level.
     """
-    from src.db import get_system_db
+    if scope not in IMPORT_SCOPES:
+        typer.echo(f"--scope must be one of: {', '.join(IMPORT_SCOPES)}", err=True)
+        raise typer.Exit(2)
 
     import_path = Path(path)
     if not import_path.exists():
         typer.echo(f"Path not found: {path}", err=True)
         raise typer.Exit(1)
+
+    configured = bool(resolve_server_url() and get_token())
+    if scope == "server" and not configured:
+        typer.echo(
+            "No server and token configured for --scope server. Run `agnes auth login --server <url>` first.",
+            err=True,
+        )
+        raise typer.Exit(1)
+
+    if scope == "server" or (scope == "auto" and configured):
+        report = _import_through_api(import_path, source_ref=source_ref, prune=prune, dry_run=dry_run)
+    else:
+        report = _import_directly(import_path, source_ref=source_ref, prune=prune, dry_run=dry_run)
+    _echo_report(report, path=path, dry_run=dry_run, prune=prune)
+
+
+def _import_directly(import_path: Path, *, source_ref: str | None, prune: bool, dry_run: bool) -> dict:
+    from src.db import get_system_db
 
     # Repo work routes through the factory (PG or DuckDB); the system DuckDB
     # must never be opened on a Postgres instance (get_system_db raises there).
@@ -59,7 +97,7 @@ def import_metrics(
     try:
         repo = metric_repo()
         try:
-            report = repo.reconcile_from_yaml(
+            return repo.reconcile_from_yaml(
                 import_path,
                 source_ref=source_ref,
                 prune=prune,
@@ -72,10 +110,72 @@ def import_metrics(
             # away from the safe form.
             typer.echo(f"Error: {e}", err=True)
             raise typer.Exit(1)
-        _echo_report(report, path=path, dry_run=dry_run, prune=prune)
     finally:
         if conn is not None:
             conn.close()
+
+
+def _empty_report(*, skipped: list[str], unreadable: list[str]) -> dict:
+    return {
+        "added": [],
+        "updated": [],
+        "adopted": [],
+        "written": [],
+        "deleted": [],
+        "unreadable": unreadable,
+        "skipped": skipped,
+    }
+
+
+def _import_through_api(import_path: Path, *, source_ref: str | None, prune: bool, dry_run: bool) -> dict:
+    found, skipped_paths = discover_metric_files(import_path)
+    skipped = [str(p) for p in skipped_paths]
+    if prune and import_path.is_file():
+        typer.echo(f"Error: {SINGLE_FILE_PRUNE_REFUSAL}", err=True)
+        raise typer.Exit(1)
+
+    root = import_path if import_path.is_dir() else import_path.resolve().parent
+    files = []
+    unreadable: list[str] = []
+    for file_path in found:
+        relative = file_path.relative_to(root) if import_path.is_dir() else Path(root.name) / file_path.name
+        try:
+            content = file_path.read_bytes()
+        except OSError:
+            unreadable.append(str(file_path))
+            continue
+        files.append(("file", (relative.as_posix(), content, "application/x-yaml")))
+
+    if prune and unreadable:
+        typer.echo(
+            f"Error: refusing to prune: {len(unreadable)} file(s) could not be read ({', '.join(unreadable[:5])}). "
+            "A half-written export is indistinguishable from one that dropped those metrics.",
+            err=True,
+        )
+        raise typer.Exit(1)
+    if prune and not files:
+        typer.echo(
+            f"Error: refusing to prune: no metrics found under {import_path} — expected "
+            "<dir>/<category>/<name>.yml files. Pruning on an empty read would delete every metric "
+            "this importer previously wrote.",
+            err=True,
+        )
+        raise typer.Exit(1)
+    if not files:
+        return _empty_report(skipped=skipped, unreadable=unreadable)
+
+    data = {"mode": "directory", "dry_run": str(dry_run).lower(), "prune": str(prune).lower()}
+    if source_ref:
+        data["source_ref"] = source_ref
+    resp = api_post("/api/admin/metrics/import", files=files, data=data, timeout=600)
+    if resp.status_code != 200:
+        typer.echo(f"Error: {error_detail(resp)}", err=True)
+        raise typer.Exit(1)
+    report = resp.json()
+    report["written"] = [*report["added"], *report["updated"], *report["adopted"]]
+    report["unreadable"] = unreadable + report.get("unreadable", [])
+    report["skipped"] = skipped + report.get("skipped", [])
+    return report
 
 
 def _echo_report(report: dict, *, path: str, dry_run: bool, prune: bool) -> None:
@@ -93,6 +193,8 @@ def _echo_report(report: dict, *, path: str, dry_run: bool, prune: bool) -> None
         typer.echo(f"  {'would take over' if dry_run else 'took over'} {metric_id} (was owned by another source)")
     for bad in report.get("unreadable", []):
         typer.echo(f"  skipped {bad} (no metric could be parsed from it)", err=True)
+    for ignored in report.get("skipped", []):
+        typer.echo(f"  skipped {ignored} (not at <dir>/<category>/<name>.yml, so not read)", err=True)
     for metric_id in report["deleted"]:
         typer.echo(f"  {'would delete' if dry_run else 'deleted'} {metric_id}")
     if not prune:
@@ -192,3 +294,95 @@ def validate_metrics():
     finally:
         if conn is not None:
             conn.close()
+
+
+def _fail(resp) -> None:
+    typer.echo(f"Error ({resp.status_code}): {error_detail(resp)}", err=True)
+    raise typer.Exit(1)
+
+
+@admin_metrics_app.command("owner")
+def metric_owner(
+    metric_id: str = typer.Argument(..., help="Metric id, e.g. revenue/mrr"),
+    owner: str | None = typer.Argument(None, help="Owner email or user id"),
+    remove: bool = typer.Option(False, "--remove", help="Remove the owner instead of assigning one"),
+):
+    """Assign (or with --remove, clear) the owner of a metric. The owner can approve it."""
+    if remove == (owner is not None):
+        typer.echo("Error: give an owner email, or --remove without one.", err=True)
+        raise typer.Exit(2)
+    if remove:
+        resp = api_delete(f"/api/admin/metric-owners/{metric_id}")
+        if resp.status_code != 204:
+            _fail(resp)
+        typer.echo(f"Removed the owner of {metric_id}.")
+        return
+    resp = api_put(f"/api/admin/metric-owners/{metric_id}", json={"owner": owner})
+    if resp.status_code != 200:
+        _fail(resp)
+    data = resp.json()
+    typer.echo(f"{metric_id} is now owned by {data['owner'].get('email') or data['owner']['user_id']}.")
+
+
+@admin_metrics_app.command("approval-preview")
+def metric_approval_preview(
+    metric_id: str = typer.Argument(..., help="Metric id, e.g. revenue/mrr"),
+    as_json: bool = typer.Option(False, "--json", help="Print the full preview as JSON"),
+):
+    """Show the contract prefilled from the metric and the hash to approve against."""
+    resp = api_get(f"/api/metric-approvals/{metric_id}/preview")
+    if resp.status_code != 200:
+        _fail(resp)
+    data = resp.json()
+    if as_json:
+        typer.echo(json_lib.dumps(data, indent=2, default=str))
+        return
+    typer.echo(f"Metric:                 {data['metric_id']}")
+    owner = data.get("owner")
+    typer.echo(f"Owner:                  {(owner or {}).get('email') or 'none (assign one first)'}")
+    typer.echo(f"Definition hash:        {data['definition_hash']}")
+    typer.echo(f"Metric-only hash:       {data['metric_definition_hash']}")
+    typer.echo(f"Eligible as prefilled:  {'yes' if data['eligible'] else 'no'}")
+    for finding in data["findings"]:
+        typer.echo(f"  - {finding['path']}: {finding['message']} ({finding['code']})")
+    typer.echo("Contract:")
+    typer.echo(json_lib.dumps(data["contract"], indent=2))
+    typer.echo("Canonical SQL:")
+    typer.echo(f"  {data.get('canonical_sql')}")
+    for warning in data["warnings"]:
+        typer.echo(f"Warning: {warning}")
+
+
+@admin_metrics_app.command("approve")
+def metric_approve(
+    metric_id: str = typer.Argument(..., help="Metric id, e.g. revenue/mrr"),
+    contract: Path = typer.Option(..., "--contract", help="JSON file holding the approval contract"),
+    max_age: int = typer.Option(..., "--max-age", help="Maximum age of a number, in seconds (at least 60)"),
+    expected_hash: str = typer.Option(..., "--expected-hash", help="definition_hash from `approval-preview`"),
+):
+    """Approve a metric under a contract (metric owner or admin)."""
+    try:
+        contract_body = json_lib.loads(contract.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        typer.echo(f"Error: cannot read the contract file: {e}", err=True)
+        raise typer.Exit(2)
+    resp = api_put(
+        f"/api/metric-approvals/{metric_id}",
+        json={"contract": contract_body, "max_age_s": max_age, "expected_definition_hash": expected_hash},
+    )
+    if resp.status_code != 200:
+        _fail(resp)
+    data = resp.json()
+    typer.echo(f"{metric_id} is {data['state']} (approval {data['approval_id']}).")
+
+
+@admin_metrics_app.command("revoke")
+def metric_revoke(
+    metric_id: str = typer.Argument(..., help="Metric id, e.g. revenue/mrr"),
+    reason: str = typer.Option(..., "--reason", help="Why the approval is withdrawn"),
+):
+    """Revoke the approval of a metric (metric owner or admin)."""
+    resp = api_post(f"/api/metric-approvals/{metric_id}/revoke", json={"reason": reason})
+    if resp.status_code != 200:
+        _fail(resp)
+    typer.echo(f"Revoked the approval of {metric_id}.")

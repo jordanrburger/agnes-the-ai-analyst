@@ -470,7 +470,7 @@ whether it is **honored** (mirrored into an Agnes group) or **unhonored**
 | Entra security/M365 group | yes | Transitive membership (`transitiveMembers`), keyed `entra:<object-id>` — the SAME key the Microsoft login-time group sync uses for the same group (`src.entra_identity.entra_group_name`), so the two writers converge on one row. |
 | Direct user role assignment | yes | Resolvable `email`/`mail`/`userPrincipalName`, matched case-insensitively. |
 | `siteUser` | yes, if resolvable | `email`/`mail`, or the claims `loginName`'s trailing segment (`i:0#.f\|membership\|user@example.com`) when they're absent. A Windows-claims login name (`i:0#.w\|domain\user`) has no email and stays unhonored (`kind: "site_user_no_email"`). |
-| SharePoint site group (Owners/Members/Visitors, custom) | only if mapped | Not enumerable through the app-only Graph surface the connector uses. `config.acl_site_group_map` (`{"<displayName>": [agnes_group_id, ...]}`) grants the mapped Agnes group(s) directly — their OWN membership is never read from Graph, so keeping it in sync with the real site group stays the admin's job. `PATCH …/connections/{id}/acl-site-group-map` (`agnes admin sharepoint acl map-site-group <id> --site-group "<name>" --group <agnes_group_id> [--unmap]`, read-modify-write so mapping a second site group never clobbers the first), or the source card's Access panel → **Map site groups…** form. An unmapped one is `kind: "site_group"` in the run's `unhonored` list. |
+| SharePoint site group (Owners/Members/Visitors, custom) | only if mapped | Not enumerable through the app-only Graph surface the connector uses. `config.acl_site_group_map` (`{"<displayName>": [agnes_group_id, ...]}`) grants the mapped Agnes group(s) directly — their OWN membership is never read from Graph, so keeping it in sync with the real site group stays the admin's job. `PATCH …/connections/{id}/acl-site-group-map` (`agnes admin sharepoint acl map-site-group <id> --site-group "<name>" --group <agnes_group_id> [--unmap]`, read-modify-write so mapping a second site group never clobbers the first), or the source card's Access panel → **Map site groups…** form. An unmapped one is `kind: "site_group"` in the run's `unhonored` list. Deleting an Agnes group removes its id from every connection's map (audited as `sharepoint_connection.acl_site_group_map_scrubbed`); should a stale id survive, the sync skips it with a warning and `--unmap` drops the entry. |
 | Sharing link ("specific people" / "people in your org"), anonymous link, external/guest (`#EXT#`), application principal, email-less user | no | Always fail-closed, no mapping mechanism. |
 
 **Roles are not read.** Every honored principal gets read access
@@ -516,6 +516,8 @@ A group is one object with two sides — an audience, and a bundle of what that 
   - **Who it reaches** — a member count stated as its consequence, avatars, and one search box that both adds someone and answers "is Maria in this group?". **Show all N** expands the full roster with each member's source (`added by admin` / `synced from Google` / `system-managed`) and a Remove button on admin-added rows only.
   - **What it can use** — the grant matrix, by resource type, with a filter matching name, `resource_id`, block, category and description. Backed by `/api/admin/access-overview` + `/api/admin/grants`.
 
+**Waiting shares.** An agent share an owner asked for is not a grant until an admin approves it, so Access shows it separately: a "N waiting" chip on the group row, a "Waiting for approval" section first in the opened group, and the same rows under the agent in the By resource view. **Review →** opens the Requests tab's review panel in a drawer; the drawer closes after a decision and Access updates in place. Requests for deleted agents or for a group that already holds the agent are not listed, and a group whose only entry is a waiting share stays in the list while the Agent kind filter is on. Postgres backend only.
+
 The second lens, **Simulate a person** (`/admin/access?lens=simulate`), walks one person's membership → grant → tier and names what is *not* shared with them.
 
 #### View a page as them (read-only)
@@ -548,6 +550,7 @@ The one editor rule has two deliberate exceptions, both *transposes* rather than
 ```bash
 agnes admin add-user alice@example.com --name "Alice" --invite
 agnes admin reset-password alice@example.com   # setup link for an existing account
+agnes admin set-name alice@example.com "Alice Novak"   # change the display name; `agnes auth set-name` renames yourself
 
 agnes admin group list
 agnes admin group create Engineering --description "Eng team"
@@ -739,6 +742,8 @@ Schema v49 (unified Browse + My Stack for Data Packages and Memory):
   - `MEMORY_ITEM` — per-group item-level Required override. Default for an item comes from `knowledge_items.is_required` flag; a `MEMORY_ITEM` grant flips that for the specified group.
 - `MEMORY_DOMAIN` grants migrated from slug strings to `memory_domains.id` references. Orphan grants (pointing at non-existent domains) preserved for admin cleanup.
 - Marketplace plugins: v49 originally left them out (`marketplace_plugins.is_system` was the only mandatory path), but the tier now applies to `marketplace_plugin` grants too — `resolve_user_marketplace` serves `granted ∩ (subscribed ∪ required)`, so a required grant puts the plugin in every group member's served set without a subscription row (unsubscribe/uninstall return 409). There is no longer a second mandatory path: `marketplace_plugins.is_system` was the *global* (all-users) flag beside this *group-scoped* tier, and since `0098` "all users" is the same tier at `scope='everyone'`. The column survives, dead and unread, until the contract half of the expand/contract pair drops it in a later release.
+
+**Memory domain curation** (`memory_domain_curation`, one grant per domain id): lets a group decide corporate-memory proposals and retire items in that domain without being an admin (rebuild spec §5.5, decision 3). It also exposes content: the holder reads every proposal and item that touches the domain, including other users' verbatim conversation quotes and their user and thread ids in proposal evidence, and items whose audience is a group the holder is not in — grant it only to people trusted with that. A curator rejects a proposal only when every domain on it is one they curate, and approves it only when they also curate every domain an edit sets and every current domain of each item the approval changes or retires; a proposal or item with no domain is admins-only. It is one of the withheld types (`SCOPE_WITHHELD_TYPES`) — it cannot be granted to everyone, only to a group.
 
 Effective Required = OR across grants. Any grant with `requirement='required'` wins for the user.
 

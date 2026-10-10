@@ -66,20 +66,30 @@ class TestRowWinsOverInstanceConfig:
         assert bq.projects.data == "solo-project"
         assert bq.projects.billing == "solo-project"
 
-
-class TestZeroArgFallbackIsByteCompatible:
-    def test_no_row_falls_back_to_instance_config(self, bq_env, monkeypatch):
+    def test_row_without_billing_project_bills_the_configured_billing_project(self, bq_env, monkeypatch):
         def fake_get_value(*keys, default=""):
             return {
-                ("data_source", "bigquery", "project"): "yaml-only-project",
+                ("data_source", "bigquery", "project"): "yaml-project",
+                ("data_source", "bigquery", "billing_project"): "yaml-billing",
             }.get(keys, default)
 
         monkeypatch.setattr("app.instance_config.get_value", fake_get_value)
 
+        from src.repositories import source_connections_repo
+
+        source_connections_repo().create(
+            id="bq-row3",
+            name="bigquery",
+            source_type="bigquery",
+            config={"project": "row-project"},
+            is_default=True,
+        )
+
         from connectors.bigquery.access import get_bq_access
 
         bq = get_bq_access()
-        assert bq.projects.data == "yaml-only-project"
+        assert bq.projects.data == "row-project"
+        assert bq.projects.billing == "yaml-billing"
 
 
 class TestCacheInvalidatesOnRowUpdate:

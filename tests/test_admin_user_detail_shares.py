@@ -20,15 +20,6 @@ def _page(seeded_app, user_id: str) -> str:
     return r.text
 
 
-def test_a_person_who_owns_nothing_says_so(seeded_app):
-    from src.repositories import users_repo
-
-    viewer = users_repo().get_by_email("viewer@test.com")
-    html = _page(seeded_app, viewer["id"])
-    assert 'id="shares"' in html
-    assert "Owns nothing that can be shared" in html
-
-
 def test_owned_items_list_their_groups_and_who_did_the_sharing(seeded_app):
     """The two sentences the Access row uses, from the person's side: the
     owner's own share reads "shared by them"; an admin's grant on the

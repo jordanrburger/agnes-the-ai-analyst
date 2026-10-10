@@ -9,7 +9,10 @@ order: 30
 
 Open [New chat](/chat) and type your question. Press **Enter** to send and
 **Shift+Enter** for a new line. While {{ brand }} is working you can follow
-each step it takes; press **Stop** to end a turn early.
+each step it takes; press **Stop** to end a turn early. When a step takes a
+while to start, the waiting dots carry a short word saying what {{ brand }} is
+doing: **Getting the agent ready…** while the agent starts up, **Thinking…**,
+or the kind of step it is preparing.
 
 A few things on the new-chat page are worth knowing:
 
@@ -34,8 +37,16 @@ A few things on the new-chat page are worth knowing:
   [Agents](/documentation/agents).
 - **Skills and commands.** Type `/` at the start of the message box to see
   the skills and commands available to you, then keep typing to filter.
-- **Jumping between conversations.** On the chat page, press **Ctrl+K**
-  (**Cmd+K** on a Mac) to search your conversations and open one.
+- **Jumping between conversations.** Press **Ctrl+K** (**Cmd+K** on a Mac)
+  on any page, or choose **Search** in the navigation, and type part of a
+  conversation's title to open it.
+- **Single-key shortcuts.** With the message box empty, press **Esc** to
+  leave it; the next key can then be **N** to start a new chat or **/** to
+  go back to the message box. Each **Esc** allows one shortcut, and any
+  other key, a click or moving to another field cancels it, so typing while
+  the message box is not selected never starts a new chat or opens the
+  skills list. That text is not captured either: click the message box, or
+  press **Esc** and then **/**, before you type.
 
 ### Commands {{ brand }} will not run
 
@@ -70,8 +81,8 @@ a short line on what changes (a version built on an older number, or a
 document pinned to an earlier version, is said too). A version that adds,
 removes or changes the document's live-data queries says so by query name
 (a changed row limit or description counts, and is named) and lists their
-SQL, description and row limit, and one that changes or clears the design system says
-that; when the current version's queries cannot be checked, the card asks
+SQL, description and row limit, and the card says whether the version keeps,
+replaces or removes the design system and which content system it follows; when the current version's queries cannot be checked, the card asks
 you to review them before allowing. An HTML version's Markdown source, the
 version's listing summary and keywords, and anything else the write sets
 are shown too, so nothing is hidden in the raw call. A document you cannot
@@ -86,6 +97,22 @@ Once it is, the result carries a link to where the comment or version
 landed: in a conversation opened from the artifact, {{ brand }} answers
 with it; in any other chat you find it in the tool's result in the
 conversation.
+
+Every other artifact action reads the same way: sharing or unsharing,
+moving to the trash or deleting permanently, changing settings or the link
+password, choosing which version readers see, sending updates to another
+service, decisions, access requests, watches and design systems. The card
+names the action and the document in one sentence — "{{ brand }} wants to
+**share** *Q3 review* with dana@example.com as Editor" — and lists each
+setting the action changes in plain words, naming people, decisions and
+addresses where you are allowed to see them. It warns you first when the
+action cannot be undone, opens the document to more people (anyone with the
+link, or everyone signed in), or sends information to an address outside
+{{ brand }}, and it tells you when the action will fail even if you allow
+it, so you can deny it and ask again. A link password is never shown; the
+card says one is set. The raw call stays behind **Technical details**.
+The same card appears in the preview conversation when you build an
+[agent](/documentation/agents).
 
 If your connection drops while you send, the message is marked **Not sent**
 with a **Resend** button, so nothing you typed is lost. A message
@@ -107,6 +134,63 @@ are typing is also kept if you reload the page in the same browser tab, until
 the message has actually gone out; opening a link that starts the chat with a
 question puts that question in the box instead.
 
+### If you reload while an answer is being written
+
+An answer is saved only when it is finished, so a page you reload mid-answer
+shows your question with nothing after it. {{ brand }} checks whether the
+answer is still running and says so: the working indicator while it is, or
+"This answer may still be running" when it can only infer that from your last
+question. If it cannot tell, the page says it cannot confirm. This check is a
+best effort, not a guarantee: a stalled or lost answer is never reported as
+finished, so the message can stay up until you send something new or the answer
+appears. When the answer lands, the page loads it by itself, and the check
+pauses while the tab is in the background.
+
+### If the server restarts while an answer is being written
+
+When your administrator has turned on durable answers, an answer that is being
+written when {{ brand }} restarts, or when the server running it is lost, ends
+as interrupted. You keep the part that had been written, and the conversation
+shows it marked as interrupted. Your question is not sent again by itself, so
+ask it again if you still need the answer. Work the answer had already done in
+files is kept; what was only in the assistant's memory, or a step still in
+progress, is lost. For a short moment after the restart the page says
+"Finishing the interrupted answer…" while {{ brand }} makes sure the old
+answer has really stopped, and then lets you continue. Only one server runs a
+conversation at a time, so a page that reaches the wrong server waits and
+retries for up to two minutes before it asks you to reload.
+
+### Stopping an answer
+
+Press **Stop** while an answer is being written. When your administrator has
+turned on durable answers, Stop also works after you reload the page or lose the
+connection. {{ brand }} first says "Stop requested" and keeps checking; it says
+"Stopped" only once it has proof the answer is no longer running. If the answer
+had already finished by then, the page says "Stopped — the answer had already
+finished" and keeps the answer. Questions you had sent that were waiting behind
+the stopped answer are marked "Not answered — send again". If {{ brand }} cannot
+get that proof after several tries, the page says "Stop not confirmed" and the
+answer may still be running; it never claims the answer stopped. Proof that
+arrives later still turns it into "Stopped". In a terminal, `agnes chat stop <conversation id>` does the same.
+
+### If you send messages very quickly
+
+Sending several messages within a few seconds trips a short burst limit.
+{{ brand }} asks you to wait, says how many seconds, and keeps the
+conversation as it was; the message you sent was not lost, send it again after
+the wait. A script reading the conversation through the API gets the same
+wait as `retry_after_seconds` on the `RUN_ERROR` event (code `rate_limited`).
+
+### If an answer is paused to prevent runaway spend
+
+An answer that uses an unusually large amount of AI in one go — many tool
+calls, several background tasks running at once — is paused partway through
+as a safety measure. It is not a limit anyone set and has nothing to do with
+your budget. {{ brand }} says the answer was paused, and anything it had
+started in the background is stopped too. Press **Continue**, or send
+"continue" from Slack, to pick up where it left off; the background tasks do
+not restart on their own, so ask again for any you still need.
+
 ### If you hit your conversation limit
 
 Each instance limits how many conversations you can have running at the same
@@ -115,6 +199,18 @@ it — one that has finished, or is waiting on your answer to a question,
 does not hold a slot even if you leave it open in a tab. If you reach the
 limit, {{ brand }} tells you and lets you either wait for one of your running
 conversations to finish or delete one to free a slot.
+
+The limit is yours, not the conversation's: web chat, Slack, `agnes chat`,
+`agnes agent ask` and the agent API all count against the same number, so a
+script that drives several agents in parallel shares it with the chat you
+have open in the browser. `agnes status` shows where you stand
+(`Conversations: 2/5 running`), and so does `GET /api/me` (`conversations:
+{running, limit}`). A refused start answers `429 concurrency_cap` with `open`
+and `cap` and the ids of the conversations holding the slots; the CLI prints
+the same numbers. There is no fixed wait to retry after — a slot opens when
+one of those conversations finishes its turn or is deleted — so a script
+should start conversations one at a time and retry a refused start with a
+backoff, not a fixed delay.
 
 ## The chats list
 
@@ -134,7 +230,10 @@ up.
 
 **Archive versus delete.** Archive puts a conversation away: it leaves the
 active list, and you can bring it back with **Restore** from the archived
-view. Delete removes it for good. When in doubt, archive.
+view. Delete removes it for good: the conversation, its messages, the
+transcript copy an administrator could open, and what was derived from it.
+Only token and cost totals stay, with nothing linking them to you or to the
+conversation. When in doubt, archive.
 
 Labels on a row tell you more about it:
 
@@ -148,13 +247,20 @@ Labels on a row tell you more about it:
 A conversation keeps its title automatically once it gets going; rename it
 to something you will recognize later.
 
+Your pinned and most recent conversations are also listed in the navigation
+on every page. Each one is a link: Cmd-click (Ctrl-click on Windows and Linux)
+or middle-click opens it in a new tab, and right-clicking shows your browser's
+link options, such as opening it in a new window or copying the link. A copied
+link opens that conversation for you; anyone else needs it to be shared with
+them first.
+
 ## Attaching files
 
 Click **+** next to the message box to add a file:
 
 | Option | What to use it for | Limits |
 |---|---|---|
-| Data file | Spreadsheets and data exports for {{ brand }} to analyze: CSV, Parquet, Excel. Tick **Save as queryable table** to let {{ brand }} query it like a table. | 20 MB |
+| Data file | Spreadsheets and data exports for {{ brand }} to analyze: CSV, Parquet, Excel. Tick **Save as queryable table** to let {{ brand }} query it like a table; that works for CSV, Parquet and `.xlsx`, not for old `.xls` files (save those as `.xlsx` or CSV first). | 20 MB |
 | Image / Document | Screenshots, PDFs, Word, PowerPoint, text and Markdown files. | 20 MB |
 | Skill / Agent / Plugin | A packaged skill, agent or plugin (ZIP or `.skill`). It goes to your [Library](/library), private to you unless you choose to share it. | 50 MB |
 | Previous upload | Reuse a file you already uploaded in another conversation. | — |
@@ -163,6 +269,10 @@ Click **+** next to the message box to add a file:
 You can also **paste** a file (a screenshot from your clipboard, for
 example) or **drag** one onto the conversation. It appears as a chip above
 the message box and is sent along with your next message.
+After you send, the conversation shows the file as a chip with your question,
+and the file appears in the **Files** panel straight away, even if the panel is
+already open. **Show original text** under the message reveals what was sent
+to {{ brand }}.
 
 **Attaching an artifact.** Choose **Artifact** and pick from the list of
 artifacts you can open (the same ones as at [Artifacts](/artifacts)); the
@@ -183,8 +293,47 @@ Good to know:
   is listed under `uploads/` in that conversation's **Files** panel. To use
   it in another conversation, pick it from **Previous upload** instead of
   uploading it again.
+- A file you attach before sending your first message stays on the message
+  when you start a new chat from that empty conversation, and when you switch
+  agent before sending. It is only left behind if you open a conversation that
+  already exists.
+- A large PDF, Word or PowerPoint file attached to a conversation that is
+  already running reaches the assistant as its extracted text rather than the
+  original file. Images, charts and layout in the document are not included,
+  and the assistant says so. Start a new conversation if you need it to see
+  the original. A document with no readable text (a scan, a password-protected
+  or damaged file) cannot be delivered this way, and the assistant is told
+  why. When several large documents arrive in one message, the extra ones
+  reach the assistant with a later message.
+- A Word, PowerPoint, OpenDocument or RTF file of more than about 640 KiB that
+  you send in the middle of a conversation, and that cannot be read directly or
+  has a format with no text reader (`.doc`, `.ppt`, `.odt`, `.odp`, `.rtf`,
+  `.potx`), is converted to PDF by {{ brand }} in the background; smaller
+  files are sent to the assistant as they are. Your original is never changed.
+  The assistant receives the text of the PDF with your next message once the
+  conversion has finished, so send another message when the file in your sent
+  message says Converted to PDF. That label, and the one in the attachment
+  picker, shows the state of each file: Converting to PDF, Converted to PDF, or a
+  note that the conversion failed, was refused or is unavailable. A document whose contents expand to an unusually large size, or
+  that links to pictures or files stored elsewhere, is refused, and Excel files
+  are not converted. On a server that cannot run the conversion without network
+  access, `.doc`, `.ppt`, `.odt`, `.odp` and `.rtf` files show as unavailable and
+  are tried again later; ask your administrator. When conversion does not
+  happen, the assistant is told the file could not be read. An administrator can
+  turn the conversion off or change its limits in server configuration.
+- Two conversations can each have their own file with the same name, for
+  example `data.csv`. Each conversation reads its own, and adding a file in
+  one never changes the other's. Adding a file with the same name to the
+  same conversation again replaces that conversation's file. If you pick a
+  **Previous upload** whose name a conversation already uses for a different
+  file, it is not added; upload it again under another name to keep both.
 - Some formats are not accepted — for example HEIC photos from a phone or
   Outlook `.msg` files. Save them as JPG or PDF first.
+- A document or image you attach is also saved to your [Library](/library)
+  so it outlives the conversation. Legacy Word `.doc` files and `.svg`
+  images stay with the conversation only; when that happens the upload tells
+  you, and saving as `.docx` or exporting a PNG gives you a copy that is
+  searchable too.
 - A file you attach is only for your conversation. It does not change the
   data your organization shares in the Library.
 
@@ -199,9 +348,23 @@ Ask for the form you need and {{ brand }} delivers it in one of these ways:
   PDFs appear as a file chip under the answer that made them, with
   **Download** and **Save to Library** (so you keep it after the
   conversation). When you come back to a conversation, the chips return on
-  the answers that name their files. Every file of the conversation, named or
-  not, is in the **Files** panel, opened with the **Files** button at the top
-  of the conversation, where you can **Preview** a file too.
+  the answer that made each file. Helper scripts an agent leaves next to a
+  document do not get a chip, and {{ brand }} asks the assistant to save
+  deliverables directly in `outputs/`: a file in a subfolder of it is not listed
+  and cannot be restored once the session has ended. Every file of the conversation, scripts
+  included, is in the **Files** panel, opened with the **Files** button at the top
+  of the conversation. On a phone, tap the "N files" link under the
+  conversation title, or **Session files** in the ⋮ menu. Click a file's name
+  to preview it. Each file has a **Download** button, and its **⋮** menu shows
+  the full name with **Preview**, **Download**, **Save to Library** (**Open in
+  Library** once saved) and, for HTML and Markdown files, **Publish as
+  artifact**.
+- **As pictures:** when {{ brand }} saves PNG, JPEG, WebP or GIF images,
+  they appear as a gallery of thumbnails above the file chips of that answer
+  (twelve at first, then **+N more**). Click a thumbnail to open the full
+  image. A thumbnail that fails to load says so and can be retried by clicking
+  it; an animated GIF shows **Animated** and opens in the preview instead.
+  The thumbnails are reduced copies; **Download** gives you the original.
 - **As slides:** a PowerPoint deck opens by itself in a pane next to the
   conversation, showing the slides. Click a slide to enlarge it, use the
   arrow keys to page, and **Present** for full screen; Esc steps back. If
@@ -276,7 +439,13 @@ you found:
   conversation copies the whole thing — your questions, the answers and the
   steps {{ brand }} took — as text you can paste into an email, a document
   or a ticket. This is also the most useful thing to send someone who is
-  helping you with a wrong or confusing answer.
+  helping you with a wrong or confusing answer. On a phone it's in the
+  conversation's ⋮ menu. Each step appears where it happened in the answer,
+  with what it was given and what came back (or the error it hit); a very
+  long result is shortened and says how long it was. `agnes chat transcript
+  <id>` prints the same. Token, cookie, API-key and payment values in the
+  request and response headers of a step are masked in the copied text, as
+  they are on screen; what is stored for the conversation is unchanged.
 - **Share the result, not the chat.** Save a file to your
   [Library](/library) and share it from there (see
   [Finding and adding data](/documentation/finding-data)), or publish it as

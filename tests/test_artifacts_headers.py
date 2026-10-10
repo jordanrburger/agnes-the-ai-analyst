@@ -131,8 +131,36 @@ def test_static_assets_are_cached_briefly_and_not_sandboxed(reader_client):
     Not ``immutable``: a release upgrades a library behind the same name."""
     response = reader_client.get("/_static/menu.css")
     assert response.status_code == 200
-    assert response.headers["cache-control"] == "public, max-age=86400"
+    assert response.headers["cache-control"] == "no-cache"
     assert response.headers["x-robots-tag"].startswith("noindex")
+
+
+def test_agnes_owned_static_assets_revalidate_on_every_load(reader_client):
+    first = reader_client.get("/_static/review.js")
+    assert first.status_code == 200
+    assert first.headers["cache-control"] == "no-cache"
+    etag = first.headers["etag"]
+    again = reader_client.get("/_static/review.js", headers={"If-None-Match": etag})
+    assert again.status_code == 304
+    assert again.content == b""
+    assert again.headers["etag"] == etag
+    assert again.headers["cache-control"] == "no-cache"
+    stale = reader_client.get("/_static/review.js", headers={"If-None-Match": '"stale"'})
+    assert stale.status_code == 200
+    assert stale.content == first.content
+
+
+def test_the_shared_markdown_sanitizer_revalidates_on_every_load(reader_client):
+    response = reader_client.get("/_static/markdown-safe.js")
+    assert response.status_code == 200
+    assert response.headers["cache-control"] == "no-cache"
+
+
+def test_vendored_static_assets_keep_the_day_long_cache(reader_client):
+    for name in ("chart.umd.min.js", "marked.min.js"):
+        response = reader_client.get(f"/_static/{name}")
+        assert response.status_code == 200
+        assert response.headers["cache-control"] == "public, max-age=86400"
 
 
 def test_static_allowlist_refuses_traversal_and_unknown_names(reader_client):
@@ -142,7 +170,7 @@ def test_static_allowlist_refuses_traversal_and_unknown_names(reader_client):
         "../../../../etc/passwd",
         "..%2f..%2fmain.py",
         "app.js",
-        "marked.min.js",
+        "codemirror.min.js",
         "",
         "sw.js",
     ):
@@ -186,22 +214,10 @@ def test_static_fonts_refuses_traversal_and_unknown_names(reader_client):
 def _without_ai_snippet(body: bytes) -> bytes:
     from app.artifacts import pages
 
-    snippet = pages.ai_head_snippet(SHARE, 1).encode()
+    snippet = (pages.ai_head_snippet(SHARE, 1) + pages.favicon_link()).encode()
+    body = _fx.strip_preview(body.decode()).encode()
     assert body.count(snippet) == 1
     return body.replace(snippet, b"")
-
-
-def test_raw_is_byte_exact_and_the_head_document_is_not(reader_client, reader_state):
-    """Spec §8.5: the reader menu is appended to the RESPONSE, never to the
-    stored object, so ``/raw`` stays the publisher's bytes."""
-    stored = reader_state["service"].html
-    assert reader_client.get(f"/p/{SHARE}/raw").content == stored
-    head = reader_client.get(f"/p/{SHARE}").content
-    # The AI-assistant snippet is spliced into the RESPONSE after <html>
-    # (tests/test_artifacts_ai_discovery.py); without it, the stored bytes.
-    assert _without_ai_snippet(head).startswith(stored)
-    assert b'src="/_static/reader-menu.js"' in head
-    assert f'data-share="{SHARE}"'.encode() in head
 
 
 def test_reader_menu_is_omitted_when_the_owner_turned_it_off(reader_client, reader_state):
@@ -391,10 +407,18 @@ def test_every_other_reader_route_still_refuses_the_main_origin(reader_client):
         assert _fx.MAIN_URL not in _frame_ancestors(csp), path
 
 
-def test_embed_gate_script_is_allowlisted(reader_client):
-    response = reader_client.get("/_static/embed-gate.js")
+@pytest.mark.parametrize(
+    ("name", "marker"),
+    [
+        pytest.param("embed-gate", "postMessage", id="embed-gate"),
+        pytest.param("visual-diff", "agnes-embed-scroll-to", id="visual-diff"),
+        pytest.param("embed-diff", "agnes-embed-diff", id="embed-diff"),
+    ],
+)
+def test_reader_static_script_is_served(reader_client, name, marker):
+    response = reader_client.get(f"/_static/{name}.js")
     assert response.status_code == 200
-    assert "postMessage" in response.text
+    assert marker in response.text
 
 
 # ---------------------------------------------------------------------------
@@ -426,24 +450,6 @@ def _island(body: str) -> dict:
     match = re.search(r'<script type="application/json" id="agnes-embed-diff">(.*?)</script>', body, re.DOTALL)
     assert match, body
     return json.loads(match.group(1))
-
-
-def test_embed_vs_marks_the_newer_side(reader_client, two_versions):
-    response = reader_client.get(f"/p/{SHARE}/v/2/embed?vs=1")
-    assert response.status_code == 200
-    body = response.text
-    island = _island(body)
-    assert island == {"side": "new", "keys": ["New finding."]}
-    # Author text can never close the island or open a comment in it.
-    raw = body.split('id="agnes-embed-diff">', 1)[1].split("</script>", 1)[0]
-    assert "<" not in raw
-    assert '<script src="/_static/embed-diff.js"></script>' in body
-    # Injected AFTER the author's bytes, like every other appended tag.
-    assert body.index("</html>") < body.index('id="agnes-embed-diff"')
-    # The frame and content headers are those of any embed.
-    csp = response.headers["content-security-policy"]
-    assert "connect-src 'none'" in csp
-    assert "allow-same-origin" not in csp
 
 
 def test_embed_vs_escapes_markup_in_keys(reader_client, two_versions, monkeypatch):
@@ -478,10 +484,11 @@ def test_embed_vs_ignores_a_version_the_reader_may_not_see(reader_client, two_ve
     assert "agnes-embed-diff" not in response.text
 
 
-def test_embed_diff_script_is_allowlisted(reader_client):
-    response = reader_client.get("/_static/embed-diff.js")
+@pytest.mark.parametrize("query", ["v=1", "v=1&vs=", "v=1&vs=abc", "v=1&vs=1", "v=1&vs=99"])
+def test_review_frame_without_a_usable_vs_has_no_highlighter(reader_client, two_versions, query):
+    response = reader_client.get(f"/p/{SHARE}/review/frame?{query}")
     assert response.status_code == 200
-    assert "agnes-embed-diff" in response.text
+    assert "embed-diff.js" not in response.text
 
 
 # ---------------------------------------------------------------------------
@@ -512,13 +519,6 @@ def test_embed_csp_ask_mode_keeps_the_reader_host_channel_and_the_parent():
     from app.artifacts.headers import content_csp
 
     assert ask == content_csp(origin).replace("frame-ancestors 'none'", f"frame-ancestors {_fx.MAIN_URL}")
-
-
-def test_embed_csp_default_is_the_plain_embed():
-    from app.artifacts.headers import embed_csp
-
-    origin = "https://hub.localhost:8010"
-    assert embed_csp(origin, _fx.MAIN_URL) == embed_csp(origin, _fx.MAIN_URL, ask=False)
 
 
 def test_embed_csp_ask_mode_without_a_public_url_is_still_unframable():

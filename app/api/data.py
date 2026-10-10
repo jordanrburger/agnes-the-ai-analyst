@@ -9,9 +9,9 @@ from pathlib import Path
 
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
-from fastapi.responses import FileResponse
 
 from app.auth.dependencies import _get_db, get_current_user
+from app.file_response import DisconnectAwareFileResponse
 from app.utils import get_data_dir as _get_data_dir
 from src.audit_helpers import client_kind_from_user, identity_for_audit
 from src.identifier_validation import _SAFE_QUOTED_IDENTIFIER
@@ -118,7 +118,7 @@ def _serve_part_self_describing(file_path: Path, etag: str, *, is_range_request:
     same staleness exposure; closing it needs a different mechanism.
     """
     if is_range_request or file_path.stat().st_size > _SELF_DESCRIBING_MAX_BYTES:
-        return FileResponse(
+        return DisconnectAwareFileResponse(
             path=file_path,
             filename=file_path.name,
             media_type="application/octet-stream",
@@ -191,6 +191,20 @@ def _distribution_refusal(table_id: str) -> HTTPException | None:
     row = repo.get(table_id) or repo.get_by_name(table_id)
     if row is None:
         return None
+    from src.source_access import modes
+    from src.source_access.refusals import is_materialized_bigquery, materialized_bigquery_refusal
+
+    if is_materialized_bigquery(row) and modes.effective_enforcement_mode(row) == "passthrough":
+        return HTTPException(
+            status_code=403, detail=materialized_bigquery_refusal(table=str(row.get("id") or table_id)).to_detail()
+        )
+    from src.source_access.refusals import stored_materialized_refusal
+    from src.source_access.stored_results import materialized_withheld
+
+    if materialized_withheld(row):
+        return HTTPException(
+            status_code=403, detail=stored_materialized_refusal(table=str(row.get("id") or table_id)).to_detail()
+        )
     if row.get("server_only"):
         return HTTPException(
             status_code=403,
@@ -426,7 +440,7 @@ async def download_table(
             file_path, etag, is_range_request=bool(request.headers.get("range"))
         )
 
-    return FileResponse(
+    return DisconnectAwareFileResponse(
         path=file_path,
         filename=f"{table_id}.parquet",
         media_type="application/octet-stream",

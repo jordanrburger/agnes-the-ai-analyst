@@ -64,6 +64,17 @@ somewhere else.
 Afterwards, restart Claude Code in the workspace folder. Your plugins, hooks
 and tools only load in a new session.
 
+You can also sign in with a personal access token instead of the browser.
+Create one on [your profile](/me/profile): the page shows the token once,
+together with the command to run:
+
+```bash
+agnes auth import-token --server {{ server_url }}
+```
+
+The command asks for the token and does not show it as you paste it, so it
+never lands in your shell history.
+
 ## Everyday commands
 
 | Command | What it does |
@@ -96,6 +107,65 @@ agnes docs show troubleshooting  # read one page
 
 The slug is the last part of the page address. This page's slug, for
 example, is `cli-and-claude-code`.
+
+## Working with more than one instance
+
+If you use more than one {{ brand }} instance — say, your company's and a
+client's — one CLI can serve them all. Each instance gets a *CLI profile*: its
+own sign-in, its own workspace folder, and its own plugins. The setup you
+already have is the `default` profile and keeps working as it is.
+
+Inside a workspace, every `agnes` command talks to the instance that workspace
+was set up for, so you and Claude Code never mix two instances by accident. If
+a command would use one instance's workspace while signed in to another, the
+CLI stops and tells you how to run it correctly.
+
+### Technical detail: profiles
+
+```bash
+agnes --profile acme auth login --server https://agnes.acme.example.com
+cd ~/work/acme && agnes --profile acme init --server-url https://agnes.acme.example.com
+agnes profile list          # every profile, its server and sign-in
+agnes profile show          # which profile this command runs as, and why
+agnes --profile acme pull   # name a profile explicitly from anywhere
+```
+
+Outside a workspace the CLI uses the `AGNES_PROFILE` environment variable,
+else `default`; `--profile` overrides both. To install the CLI straight into a
+profile:
+
+```bash
+curl -fsSL {{ server_url }}/cli/install.sh | AGNES_PROFILE=acme bash
+```
+
+The installer never re-points a profile that already belongs to another
+server. If the profile it would write to points elsewhere, it leaves that
+configuration as it is and prints the command to install into a second
+profile instead. A configuration it cannot read is also left untouched.
+
+`agnes profile remove acme` signs the profile out on its server and deletes its
+CLI state; the workspace folder stays on disk.
+
+Things to know when you use several instances:
+
+- **Start Claude Code in the workspace folder itself**, not in one of its
+  subfolders: Claude Code reads the workspace's settings, and with them its
+  automatic updates, only from the folder it was started in.
+- **Moved a workspace folder?** Run `agnes --profile <name> init` in its new
+  place. A workspace is tied to the folder it was set up in, so after a move
+  the CLI refuses to use it until you set it up again. The same refusal
+  appears for a folder you copied or downloaded from someone else; run the
+  command there only if you trust that folder.
+- **Data tools inside another instance's workspace.** If you turned on
+  `agnes global enable`, the data tools named `agnes` follow the workspace you
+  are in. Where an instance also offers its hosted data tools, they appear as
+  `agnes_server` and always reach your `default` instance. Each extra instance
+  with `agnes global enable` has its own `agnes-<name>` tools, plus
+  `agnes_server-<name>` where that instance offers them, and those always
+  reach that instance.
+- **Codex** gets plugins for every instance, but its {{ brand }} setup in
+  every folder (`agnes global enable --client codex`) works for the `default`
+  instance only.
 
 ## Querying data well
 
@@ -160,6 +230,37 @@ server-side: `agnes query --remote "SELECT COUNT(*) FROM web_sessions"`.
 Very expensive remote queries are stopped by a cost limit. If you hit it,
 narrow the `--where` or switch to a snapshot.
 
+A query that runs on BigQuery is refused with `bq_sql_read_differently` when
+BigQuery would read one of its strings or comments differently than
+{{ brand }}'s access checks do. The usual causes are a backslash inside a
+quoted string, a `#` comment, or a `/* */` comment nested in another. Remove
+the backslash, use `--` for comments, and don't nest comments or put quote
+and comment marks inside one another. The same applies to
+`agnes snapshot create --from-query`.
+
+### When a query is refused
+
+Before a query runs on the server (in the chat, through the connector, or
+with `agnes query` when it runs server-side), {{ brand }} reads it to check
+every table and function it uses against your access. A query it cannot
+check is refused, and the message says why. What to do instead:
+
+- **`PIVOT` or `UNPIVOT` statements** can't be checked. Rewrite the pivot as
+  an aggregate with one `CASE WHEN` per column and a `GROUP BY`, for example
+  `SUM(CASE WHEN month = 1 THEN amount END) AS jan … GROUP BY customer`.
+- **Very long statements** (over the inspection limit, 256 KiB unless an
+  admin changed it) are refused. Split the work into several smaller
+  queries.
+- **Functions that aren't on the allowlist** are refused. Query the
+  registered tables by name. Functions that read files, change settings or
+  inspect the database engine aren't available.
+- **File paths** such as `'data/export.parquet'` are refused. Ask an admin
+  to register the data as a table, then query it by name.
+- **Catalog listings** (`information_schema`, `SHOW TABLES` in any form) are
+  refused. Use `agnes catalog` to see what you can query and `agnes schema
+  <table>` for its columns. In the chat or a connected tool, ask for the
+  catalog instead.
+
 **Use the official metric definitions.** Before calculating a business
 metric, look it up with `agnes catalog --metrics` and use its SQL. Don't
 invent your own formula. See
@@ -194,6 +295,9 @@ kept.
 
 - **Something seems broken or out of date?** Run `agnes update`. It is the
   standard repair command and is safe to run as often as you like.
+- **Does a command say the CLI can no longer upgrade itself?** It is
+  older than version 1.0.0 and needs one reinstall; see
+  [The CLI is too old to upgrade itself](/documentation/troubleshooting#the-cli-is-too-old-to-upgrade-itself).
 - **Token expired?** Run `agnes auth login` to get a new one, or repeat
   step 1 on [How it works](/how-it-works#cli).
 - **Were you just given access to something that doesn't show up?** Run
@@ -202,6 +306,23 @@ kept.
   your next request; run `agnes auth refresh-groups` first if you can't wait.
 - **Want {{ brand }} in all your projects, not just this one?**
   `agnes global enable` makes your skills and data tools available in every
-  folder on this computer.
+  folder on this computer. The data tools let your assistant do what the
+  commands above do without a terminal: query, pull, and work with snapshots
+  (estimate, create, list, drop) and see how much disk they use.
+- **Using Codex as well, or instead?** `agnes global enable --client codex`
+  sets Codex up the same way: your plugins, the data tools and the
+  {{ brand }} instructions in every folder. Restart Codex afterwards and run
+  `/hooks` once to review the two session hooks it installs. Two options are
+  remembered: `--cli-access` lets `agnes` commands run from inside Codex in
+  any folder (`--no-cli-access` takes that permission back), and
+  `--mcp-required` makes Codex refuse to start a session without the data
+  tools. `agnes global status` shows what is installed for each tool, and
+  `agnes global disable --client codex` removes all of it.
+  Codex sessions that ran in a workspace set up for Codex are uploaded by
+  `agnes push` like Claude Code's; see
+  [Privacy and your data](/documentation/privacy-and-your-data) for what that
+  covers and how to keep a session off the record.
+  The whole Codex setup is on
+  [Using {{ brand }} from Codex](/documentation/using-agnes-from-codex).
 
 More fixes are in [Troubleshooting and getting help](/documentation/troubleshooting).

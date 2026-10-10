@@ -17,6 +17,7 @@ Postgres.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterator
 from typing import Any
 
@@ -134,6 +135,13 @@ class _FakeEngine:
         return _Ctx()
 
 
+_PREVIEW_META = re.compile(r"<meta (?:property|name)=\"(?:og|twitter):[^\"]*\" content=\"[^\"]*\">\n")
+
+
+def strip_preview(text: str) -> str:
+    return _PREVIEW_META.sub("", text)
+
+
 class FakeService:
     """The three service calls the reader host makes, plus the store."""
 
@@ -151,6 +159,7 @@ class FakeService:
         #: service call DOES is tested against Postgres).
         self.threads: list[dict] = []
         self.comment_calls: list[tuple[str, dict]] = []
+        self.limits = {"form_response_max_bytes": 32768}
 
     def read_html(self, artifact_id: str, number: int | None = None) -> Iterator[bytes]:
         chunks = [self.html[i : i + 8] for i in range(0, len(self.html), 8)]
@@ -181,6 +190,9 @@ class FakeService:
 
     def reader_urls(self, artifact: dict) -> dict:
         return {"url": f"{BASE_URL}/p/{artifact['share_id']}"}
+
+    def cover_row(self, artifact: dict) -> dict:
+        return {**artifact, "head_cover_key": None, "head_cover_sha256": None, "head_summary": None, "owner_name": None}
 
     # -- comments ---------------------------------------------------
     def list_comments(self, **kwargs) -> dict:
@@ -219,8 +231,12 @@ class FakeService:
 
 class _FakeStore:
     bucket = "test-bucket"
+    can_presign = True
 
     def get_bytes(self, key: str) -> bytes | None:
+        return None
+
+    def last_modified(self, key: str) -> None:
         return None
 
 

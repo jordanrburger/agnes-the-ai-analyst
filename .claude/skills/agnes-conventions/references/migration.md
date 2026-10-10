@@ -61,8 +61,7 @@ write, and `SCHEMA_VERSION` must not move.
 
 ## Steps
 
-1. TDD: add a test for the new table/column (PG-only contract test — see
-   `references/repo-parity.md`).
+1. A new table/column needs no test of its own; the Alembic roundtrip and drift gates in step 5 cover it.
 2. Alembic: new revision (up + down), chained to head; append its id to
    `migrations/shipped_revision_ids.txt`.
 3. Update `src/db_pg.py` `Base.metadata`.

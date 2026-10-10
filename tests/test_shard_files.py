@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from scripts.ci.shard_files import discover, file_weights, main, pack
+from scripts.ci.shard_files import discover, file_weights, main, pack, restrict, weights_for
 
 
 def _touch(root: Path, *relative: str) -> None:
@@ -31,6 +31,10 @@ class TestDiscovery:
             "tests/.hidden/test_dot.py",
         )
         assert discover(["tests"], ["tests/db_pg"]) == ["tests/test_kept.py"]
+
+    def test_a_base_directory_yields_paths_relative_to_it(self, tmp_path):
+        _touch(tmp_path, "tests/test_a.py", "tests/db_pg/test_pg.py")
+        assert discover(["tests"], ["tests/db_pg"], tmp_path) == ["tests/test_a.py"]
 
 
 class TestPacking:
@@ -72,6 +76,19 @@ class TestPacking:
         }
 
 
+class TestRestriction:
+    def test_weights_keep_the_whole_suite_median_for_a_restricted_subset(self, tmp_path):
+        _touch(tmp_path, "tests/test_a.py", "tests/test_b.py", "tests/test_c.py", "tests/test_new.py")
+        durations = {"tests/test_a.py::t": 1.0, "tests/test_b.py::t": 5.0, "tests/test_c.py::t": 9.0}
+        weights = restrict(weights_for(["tests"], [], durations, tmp_path), ["tests/test_a.py", "tests/test_new.py"])
+        assert weights == {"tests/test_a.py": 1.0, "tests/test_new.py": 5.0}
+
+    def test_a_listed_path_outside_the_suite_is_dropped(self):
+        assert restrict({"tests/test_a.py": 1.0}, ["tests/test_a.py", "app/tests/test_x.py"]) == {
+            "tests/test_a.py": 1.0
+        }
+
+
 class TestCli:
     def test_it_prints_one_shards_paths_one_per_line(self, tmp_path, monkeypatch, capsys):
         monkeypatch.chdir(tmp_path)
@@ -82,6 +99,18 @@ class TestCli:
             assert main(["--splits", "2", "--group", str(group), "--durations", "durations.json", "tests"]) == 0
             outputs.append(capsys.readouterr().out)
         assert sorted(outputs) == ["tests/test_a.py\n", "tests/test_b.py\n"]
+
+    def test_only_restricts_the_shards_to_the_listed_files(self, tmp_path, monkeypatch, capsys):
+        monkeypatch.chdir(tmp_path)
+        _touch(tmp_path, "tests/test_a.py", "tests/test_b.py", "tests/test_c.py")
+        (tmp_path / "durations.json").write_text(json.dumps({"tests/test_a.py::t": 5.0, "tests/test_b.py::t": 1.0}))
+        (tmp_path / "only.txt").write_text("tests/test_a.py\ntests/test_c.py\n")
+        outputs = []
+        for group in (1, 2):
+            argv = ["--splits", "2", "--group", str(group), "--durations", "durations.json", "--only", "only.txt"]
+            assert main([*argv, "tests"]) == 0
+            outputs.append(capsys.readouterr().out)
+        assert sorted(outputs) == ["tests/test_a.py\n", "tests/test_c.py\n"]
 
     def test_a_group_outside_the_split_is_refused(self, tmp_path, monkeypatch):
         monkeypatch.chdir(tmp_path)

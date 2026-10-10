@@ -143,16 +143,16 @@ cut. If a cut PR conflicts with `main`, close it and re-dispatch
 After the cut PR is merged to `main`, two things happen on their own and
 neither needs a step from you. `release.yml`'s ordinary push-to-main build
 publishes `:stable` / `:stable-YYYY.MM.N`. And `tag-release.yml` triggers on
-the same push: its `detect` job sees `pyproject.toml`'s version changed in
-that commit, so it creates the `vX.Y.Z` tag, publishes the GitHub Release with
-the CHANGELOG section as its body, and pushes `server.json` to the MCP
-registry. It tags `github.sha`, not main's HEAD, so a PR merging right after
-the cut cannot divert it.
+the same push: its `detect` job finds the commit in that push whose
+`pyproject.toml` version changed, so it creates the `vX.Y.Z` tag, publishes the
+GitHub Release with the CHANGELOG section as its body, and pushes `server.json`
+to the MCP registry. It tags that commit, not main's HEAD, so a PR merged in
+the same merge-queue push or right after the cut cannot divert it.
 
 Dispatch by hand ONLY to repair a run that failed:
 
 ```
-gh workflow run tag-release.yml -f tag=vX.Y.Z
+gh workflow run tag-release.yml -f tag=vX.Y.Z -f target=<cut merge commit>
 ```
 
 Check before you do — `gh run list --workflow=tag-release.yml --limit 3`.
@@ -191,10 +191,13 @@ need their own bump.
 
 ## Tests before push
 
-Run `.venv/bin/pytest tests/ connectors/ --lane fast --tb=short -n auto -q`
-(2:57) before every push, after `--lane impacted` for what the diff touches.
-CI runs the full suite on the push — running it locally too is what makes a
-merge cycle take hours. Failures in code you touched: fix before pushing.
+Run `.venv/bin/pytest tests/ connectors/ --lane smoke --tb=short -n 4 -q`
+before every push, plus `--lane impacted` or the test files you changed by path
+when you want the tests your diff touches.
+CI runs the smoke set and the impacted lane (or a stratified sample) on the PR
+and the full suite in the merge queue — running a broad suite
+locally too is what makes a merge cycle take hours, and the root `conftest.py`
+stops one unless `--broad-local` is passed. Failures in code you touched: fix before pushing.
 Failures unrelated: confirm they reproduce on a clean branch, note in the PR
 body, do not block.
 

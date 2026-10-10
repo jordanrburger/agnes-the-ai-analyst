@@ -442,6 +442,16 @@
     line-height: 1;
 }
 .sl-item.is-open .sl-row__chev { transform: rotate(90deg); }
+@media (max-width: 560px) {
+    .sl-row { flex-wrap: wrap; row-gap: 0; }
+    .sl-row::before { content: ""; order: 2; flex: 0 0 8px; }
+    .sl-row:has(> .sl-row__letter)::before { flex-basis: 22px; }
+    .sl-row::after { content: ""; order: 1; flex: 0 0 100%; }
+    .sl-row__right { display: contents; }
+    .sl-row__right > :not(.sl-row__chev) { order: 3; margin-top: 4px; }
+    .sl-row__prov { white-space: normal; min-width: 0; overflow-wrap: anywhere; }
+    .sl-row__name { overflow-wrap: anywhere; }
+}
 
 /* ── Detail panel ────────────────────────────────────────────────────── */
 .sl-detail {
@@ -843,6 +853,7 @@
             {% if m.model_href %}
             <p class="sl-detail__model-link"><a href="{{ m.model_href }}">Open in the model &rarr;</a></p>
             {% endif %}
+            <p class="sl-detail__model-link"><a href="{{ m.catalog_href }}">Review approval</a></p>
             {% if m.filters %}<p><strong>Filters</strong></p><ul>{% for f in m.filters %}<li><code>{{ f }}</code></li>{% endfor %}</ul>{% endif %}
             {% if m.notes %}<p><strong>Notes:</strong></p><ul>{% for n in m.notes %}<li>{{ n }}</li>{% endfor %}</ul>{% endif %}
             {% if m.validation %}<p><strong>Validation:</strong> <code>{{ m.validation }}</code></p>{% endif %}
@@ -1220,6 +1231,16 @@
         document.querySelectorAll('.sl-bucket').forEach(b => {
             b.hidden = b.dataset.bucket !== tab;
         });
+        revealActiveTab(seg);
+    }
+
+    function revealActiveTab(seg) {
+        const strip = document.getElementById('sl-tabs');
+        if (!seg || !strip) return;
+        const s = strip.getBoundingClientRect();
+        const r = seg.getBoundingClientRect();
+        if (r.right > s.right) strip.scrollLeft += r.right - s.right;
+        else if (r.left < s.left) strip.scrollLeft -= s.left - r.left;
     }
 
     // What each tab WOULD hold under the current search and filters — counted

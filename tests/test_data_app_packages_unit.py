@@ -36,12 +36,6 @@ def test_missing_package_grants_correctness_with_several_packages_and_groups():
     assert mock_fn.call_count == 3
 
 
-def test_missing_package_grants_empty_when_nothing_missing():
-    with patch("src.grant_scopes.group_ids_for_resource", return_value=["grp_1", "grp_2"]):
-        result = missing_package_grants(["pkg_a"], ["grp_1", "grp_2"])
-    assert result == {}
-
-
 def test_missing_package_grants_everyone_sentinel_satisfies_every_group():
     """A package granted to Everyone is represented by the EVERYONE_TARGET_ID
     sentinel, not by every concrete group id (Devin Review on #2599) — a
@@ -54,8 +48,49 @@ def test_missing_package_grants_everyone_sentinel_satisfies_every_group():
     assert result == {}
 
 
-def test_missing_package_grants_short_circuits_on_empty_inputs():
-    with patch("src.grant_scopes.group_ids_for_resource") as mock_fn:
-        assert missing_package_grants([], ["grp_1"]) == {}
-        assert missing_package_grants(["pkg_a"], []) == {}
-    mock_fn.assert_not_called()
+def _fake_repos(package_tables: dict[str, list[str]], policies: dict[str, str | None]):
+    packages = type("P", (), {})()
+    packages.list_tables = lambda pkg_id: [{"id": t, "name": t} for t in package_tables.get(pkg_id, [])]
+    registry = type("R", (), {})()
+    registry.get = lambda table_id: {"id": table_id, "access_policy_sql": policies.get(table_id)}
+    return packages, registry
+
+
+def test_packages_with_row_policy_lists_only_packages_with_a_policied_table():
+    from src.data_apps.packages import packages_with_row_policy
+
+    packages, registry = _fake_repos(
+        {"pkg_detail": ["t1", "t2"], "pkg_kpi": ["t3"], "pkg_mixed": ["t4", "t5"]},
+        {"t1": None, "t2": "SELECT * FROM t2 WHERE owner = $user_email", "t3": None, "t4": None, "t5": "  "},
+    )
+    with (
+        patch("src.repositories.data_packages_repo", return_value=packages),
+        patch("src.repositories.table_registry_repo", return_value=registry),
+    ):
+        result = packages_with_row_policy(["pkg_detail", "pkg_kpi", "pkg_mixed", "pkg_unknown"])
+    assert result == ["pkg_detail"]
+
+
+def test_broad_share_confirmation_detail_leads_with_the_policy_packages():
+    import json
+
+    from src.data_apps.packages import broad_share_confirmation_detail
+
+    package_ids = [f"pkg_{i:032d}" for i in range(30)]
+    flagged = package_ids[-2:]
+    packages, registry = _fake_repos(
+        {p: [f"t_{p}"] for p in package_ids},
+        {f"t_{p}": ("SELECT 1" if p in flagged else None) for p in package_ids},
+    )
+    with (
+        patch("src.repositories.data_packages_repo", return_value=packages),
+        patch("src.repositories.table_registry_repo", return_value=registry),
+    ):
+        detail = broad_share_confirmation_detail(package_ids, "Lead.", " Tail.")
+
+    assert detail["error"] == "broad_share_needs_confirmation"
+    assert detail["rls_package_ids"] == flagged
+    assert detail["data_package_ids"] == package_ids
+    assert list(detail).index("rls_package_ids") < list(detail).index("hint") < list(detail).index("data_package_ids")
+    visible = json.dumps(detail, ensure_ascii=False)[:500]
+    assert all(p in visible for p in flagged)

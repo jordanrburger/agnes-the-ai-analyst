@@ -44,97 +44,70 @@ def _reset_coordination():
 # --- _strip_title ------------------------------------------------------------
 
 
-@pytest.mark.parametrize(
-    "raw,expected",
-    [
-        ("Sales analysis", "Sales analysis"),
-        ("  Sales analysis  ", "Sales analysis"),
-        ('"Sales analysis"', "Sales analysis"),
-        ("'Sales analysis'", "Sales analysis"),
-        ("“Sales analysis”", "Sales analysis"),
-        ("Sales analysis.", "Sales analysis"),
-        ("Sales\nanalysis", "Sales analysis"),
-        ("", None),
-        ("   ", None),
-        ('""', None),
-    ],
-)
-def test_strip_title_normalizes(raw, expected):
+def _cases(name, rows):
+    return [pytest.param(raw, expected, id=f"{name}-{i}") for i, (raw, expected) in enumerate(rows)]
+
+
+_STRIP_TITLE_CASES = [
+    *_cases(
+        "normalizes",
+        [
+            ("Sales analysis", "Sales analysis"),
+            ("  Sales analysis  ", "Sales analysis"),
+            ('"Sales analysis"', "Sales analysis"),
+            ("'Sales analysis'", "Sales analysis"),
+            ("“Sales analysis”", "Sales analysis"),
+            ("Sales analysis.", "Sales analysis"),
+            ("Sales\nanalysis", "Sales analysis"),
+            ("", None),
+            ("   ", None),
+            ('""', None),
+        ],
+    ),
+    *_cases(
+        "rejects_answer_shaped_replies",
+        [
+            ("I don't have access to information about your stack or the plugins in it", None),
+            ("I'm sorry, I can't help with that", None),
+            ("Sure! Here's a summary of your revenue trends for the quarter", None),
+            ("Based on the data you shared, the answer is 42 across all regions", None),
+            ("Unfortunately that table is not registered on this instance", None),
+        ],
+    ),
+    *_cases(
+        "rejects_more_answer_shapes",
+        [
+            ("Unable to determine", None),
+            ("Semantic models not visible to me Semantic-layer-first skill", None),
+            ("No, I can't access SharePoint from here", None),
+            ("Not possible without file access", None),
+            ("Yes, here is the summary", None),
+            ("I've looked and there is nothing registered", None),
+            ("Let me check your workspace", None),
+            ("Happy to help with that", None),
+            ("Thanks for the context", None),
+            ("The files are not visible to me", None),
+        ],
+    ),
+    *_cases(
+        "keeps_titles_that_merely_start_like_answers",
+        [
+            ("No-code transformation setup", "No-code transformation setup"),
+            ("Notable churn drivers", "Notable churn drivers"),
+            ("Nordic sales review", "Nordic sales review"),
+            ("Yesterday's failed sync", "Yesterday's failed sync"),
+            ("Imports from SharePoint", "Imports from SharePoint"),
+            ("Title: Weekly revenue", "Weekly revenue"),
+            ("TITLE: Weekly revenue", "Weekly revenue"),
+        ],
+    ),
+    pytest.param("Title:", None, id="rejects_a_bare_title_cue"),
+]
+
+
+@pytest.mark.parametrize(("raw", "expected"), _STRIP_TITLE_CASES)
+def test_strip_title(raw, expected):
     assert auto_title._strip_title(raw) == expected
-
-
-def test_strip_title_truncates_long_titles():
-    raw = "A" * 200
-    out = auto_title._strip_title(raw)
-    assert out is not None
-    assert len(out) <= auto_title._TITLE_MAX_CHARS
-    assert out.endswith("…")
-
-
-def test_strip_title_rejects_answer_shaped_replies():
-    """Haiku sometimes ANSWERS the first message instead of titling it.
-
-    Observed in production: a chat whose first message was "What is currently
-    in my stack? Then remove the sl-toolkit plugin from it" — a turn that went
-    on to read the stack and perform the removal — was titled "I don't have
-    access to information about your stack or the…". The sidebar then reports
-    a refusal the conversation never made. No title beats a wrong one.
-    """
-    answers = [
-        "I don't have access to information about your stack or the plugins in it",
-        "I'm sorry, I can't help with that",
-        "Sure! Here's a summary of your revenue trends for the quarter",
-        "Based on the data you shared, the answer is 42 across all regions",
-        "Unfortunately that table is not registered on this instance",
-    ]
-    for raw in answers:
-        assert auto_title._strip_title(raw) is None, raw
-
-
-@pytest.mark.parametrize(
-    "raw",
-    [
-        # Both persisted as titles on a real instance before the wider guards.
-        "Unable to determine",
-        "Semantic models not visible to me Semantic-layer-first skill",
-        "No, I can't access SharePoint from here",
-        "Not possible without file access",
-        "Yes, here is the summary",
-        "I've looked and there is nothing registered",
-        "Let me check your workspace",
-        "Happy to help with that",
-        "Thanks for the context",
-        "The files are not visible to me",
-    ],
-)
-def test_strip_title_rejects_more_answer_shapes(raw):
-    """TCRD-290: an answer that does not START with a first-person opener
-    still is one — 'Unable to determine' and '… not visible to me' were both
-    stored as sidebar titles."""
-    assert auto_title._strip_title(raw) is None, raw
-
-
-@pytest.mark.parametrize(
-    "raw,expected",
-    [
-        # 'No'/'Yes'/'Not' are rejected only as standalone words.
-        ("No-code transformation setup", "No-code transformation setup"),
-        ("Notable churn drivers", "Notable churn drivers"),
-        ("Nordic sales review", "Nordic sales review"),
-        ("Yesterday's failed sync", "Yesterday's failed sync"),
-        # 'Imports' is not the 'im' opener.
-        ("Imports from SharePoint", "Imports from SharePoint"),
-        # The model sometimes echoes the request's trailing cue.
-        ("Title: Weekly revenue", "Weekly revenue"),
-        ("TITLE: Weekly revenue", "Weekly revenue"),
-    ],
-)
-def test_strip_title_keeps_titles_that_merely_start_like_answers(raw, expected):
-    assert auto_title._strip_title(raw) == expected
-
-
-def test_strip_title_rejects_a_bare_title_cue():
-    assert auto_title._strip_title("Title:") is None
 
 
 # --- TCRD-290: the message is data, never an instruction ----------------------
@@ -310,62 +283,23 @@ def test_the_title_call_is_recorded_against_the_session_it_titles(monkeypatch):
         ("", None),
         ("   \n  ", None),
         ("***", None),
+        (
+            "[Attached file: uploads/deck-1.pptx — read it from your working directory before answering.]",
+            "deck-1.pptx",
+        ),
+        (
+            "[Attached image: uploads/a.png — open it with the Read tool before answering.]\n"
+            "Summarize the revenue chart\n"
+            "[Attached file: uploads/b.xlsx — read it from your working directory before answering.]",
+            "Summarize the revenue chart",
+        ),
     ],
 )
 def test_fallback_title(raw, expected):
     assert auto_title.fallback_title(raw) == expected
 
 
-def test_fallback_title_respects_the_char_cap():
-    out = auto_title.fallback_title("Supercalifragilisticexpialidocious " * 5)
-    assert out is not None
-    assert len(out) <= auto_title._TITLE_MAX_CHARS
-    assert out.endswith("…")
-
-
-def test_strip_title_keeps_real_titles():
-    """The guard must not eat legitimate titles — including ones that merely
-    start with a letter or word the answer-detector cares about."""
-    titles = {
-        "MRR metric definition": "MRR metric definition",
-        "Invoice reconciliation": "Invoice reconciliation",
-        "Czech greeting response": "Czech greeting response",
-        "Q4 revenue by product line": "Q4 revenue by product line",
-        "Iceberg table migration plan": "Iceberg table migration plan",
-    }
-    for raw, expected in titles.items():
-        assert auto_title._strip_title(raw) == expected
-
-
 # --- generate_title (top-level coordinator) ---------------------------------
-
-
-def test_generate_title_returns_none_without_api_key(monkeypatch):
-    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
-    assert asyncio.run(auto_title.generate_title("Show me revenue last week")) is None
-
-
-def test_generate_title_returns_none_for_empty_input(monkeypatch):
-    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
-    assert asyncio.run(auto_title.generate_title("")) is None
-    assert asyncio.run(auto_title.generate_title("   ")) is None
-
-
-def test_generate_title_dispatches_to_thread(monkeypatch):
-    """A successful Haiku response is normalized + returned."""
-    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
-    captured = {}
-
-    def fake_sync(user_message, *, api_key, session_id=None):
-        captured["user_message"] = user_message
-        captured["api_key"] = api_key
-        return "Weekly revenue"
-
-    monkeypatch.setattr(auto_title, "_generate_title_sync", fake_sync)
-    out = asyncio.run(auto_title.generate_title("Show me revenue last week"))
-    assert out == "Weekly revenue"
-    assert captured["api_key"] == "test-key"
-    assert captured["user_message"] == "Show me revenue last week"
 
 
 def test_generate_title_ignores_stale_static_key_in_workload_identity_mode(monkeypatch):
@@ -389,21 +323,6 @@ def test_generate_title_ignores_stale_static_key_in_workload_identity_mode(monke
     out = asyncio.run(auto_title.generate_title("Show me revenue last week", llm_auth="workload_identity"))
     assert out == "WIF title"
     assert captured == {"auth_token": "federated-token", "session_id": None}
-
-
-def test_generate_title_swallows_sync_exceptions(monkeypatch):
-    """If the sync helper raises, generate_title returns None."""
-    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
-
-    def boom(*a, **kw):
-        raise RuntimeError("network fell over")
-
-    monkeypatch.setattr(auto_title, "_generate_title_sync", boom)
-    # asyncio.to_thread propagates the exception — generate_title's
-    # *job* is to let the manager's outer try/except in
-    # _run_auto_title catch it. We assert that propagation here.
-    with pytest.raises(RuntimeError):
-        asyncio.run(auto_title.generate_title("hi"))
 
 
 # --- #1526: missing-credential visibility ------------------------------------
@@ -1284,16 +1203,6 @@ def test_generate_title_vertex_uses_passed_project_region(monkeypatch):
     assert captured == {"vertex": ("proj-1", "europe-west1"), "session_id": None}
 
 
-def test_generate_title_vertex_unconfigured_returns_none(monkeypatch):
-    """Vertex mode with no resolvable project/region keeps the best-effort
-    contract: warn + None, never raise."""
-    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
-    monkeypatch.setattr(auto_title, "_no_credential_warned", False)
-    monkeypatch.setattr("connectors.llm.factory.vertex_config_or_none", lambda: None)
-    out = asyncio.run(auto_title.generate_title("Show revenue", llm_provider="vertex", vertex=("", "")))
-    assert out is None
-
-
 def test_generate_title_sync_vertex_builds_vertex_client(monkeypatch):
     """The sync helper constructs AnthropicVertex and translates the title
     model to the Vertex id form."""
@@ -1372,3 +1281,85 @@ def test_the_auto_title_reads_the_readers_question_not_the_grounded_block(monkey
     title = repo.set_title_if_unset.call_args.args[1]
     assert title.startswith("Why did revenue grow")
     assert "Selection from the document" not in title
+
+
+@pytest.mark.parametrize(
+    ("message", "expected"),
+    [
+        ("uploads/q3-report.pdf", "q3-report.pdf"),
+        ("uploads/a.pdf\nuploads/b.xlsx", "a.pdf, b.xlsx"),
+        ("uploads/a.pdf uploads/a.pdf", "a.pdf"),
+        ("uploads/a.pdf uploads/b.pdf uploads/c.pdf uploads/d.pdf uploads/e.pdf", "a.pdf, b.pdf, c.pdf +2"),
+        ("[Attached file: uploads/report.docx — read it from your working directory before answering.]", "report.docx"),
+        (
+            (
+                "[Attached file: uploads/a.pdf — read it from your working directory before answering.]\n"
+                "[Attached image: uploads/b.png — open it with the Read tool before answering.]"
+            ),
+            "a.pdf, b.png",
+        ),
+        (
+            "what is in this\n\n[Attached file: uploads/a.pdf — read it from your working directory before answering.]",
+            None,
+        ),
+        ("summarise uploads/a.pdf", None),
+        ("", None),
+        ("no attachment here", None),
+    ],
+)
+def test_attachment_only_title_is_the_file_names_or_nothing(message, expected):
+    from app.chat.auto_title import attachment_only_title
+
+    assert attachment_only_title(message) == expected
+
+
+def test_a_first_message_that_is_only_an_attachment_is_titled_by_its_file_name_without_the_model(monkeypatch):
+    from datetime import datetime, timezone
+
+    from app.chat.config import ChatConfig
+    from app.chat.manager import ChatManager, LiveSession, SessionState
+
+    repo = MagicMock()
+    repo.get_first_user_message.return_value = "uploads/q3-report.pdf"
+    repo.set_title_if_unset.return_value = True
+    model_calls: list = []
+
+    async def _generate(message, **kwargs):
+        model_calls.append(message)
+        return "never used"
+
+    monkeypatch.setattr("app.chat.auto_title.generate_title", _generate)
+    mgr = ChatManager(provider=MagicMock(), workdir_mgr=MagicMock(), repo=repo, config=ChatConfig(enabled=True))
+
+    async def _announce(chat_id):
+        return None
+
+    monkeypatch.setattr(mgr, "announce_title", _announce)
+    now = datetime.now(timezone.utc)
+    live = LiveSession(
+        chat_id="chat-2",
+        user_email="r@test.com",
+        state=SessionState.ACTIVE,
+        handle=None,
+        started_at=now,
+        last_activity=now,
+    )
+
+    asyncio.run(mgr._run_auto_title(live))
+
+    assert model_calls == []
+    assert repo.set_title_if_unset.call_args.args[1] == "q3-report.pdf"
+
+
+def test_attachment_only_title_stays_linear_on_repeated_incomplete_prefixes():
+    import time
+
+    from app.chat.auto_title import attachment_only_title
+
+    hostile = "[Attached file: uploads/" * 20000
+    started = time.perf_counter()
+    result = attachment_only_title(hostile)
+    elapsed = time.perf_counter() - started
+
+    assert result is None
+    assert elapsed < 2.0

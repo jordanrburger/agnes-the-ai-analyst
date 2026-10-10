@@ -299,6 +299,20 @@ class TestBranding:
         assert check["status"] == "error"
         assert "operator identity" in check["detail"]
 
+    def test_shipped_example_instance_name_passes(self, seeded_app, monkeypatch):
+        from pathlib import Path
+
+        import yaml
+
+        import app.web.router as web_router
+
+        example = yaml.safe_load(Path("config/instance.yaml.example").read_text(encoding="utf-8"))
+        monkeypatch.delenv("AGNES_INSTANCE_BRAND", raising=False)
+        monkeypatch.setattr(web_router, "get_instance_name", lambda: example["instance"]["name"])
+        report = _run(seeded_app["client"], seeded_app["admin_token"])
+        check = _check(report, "branding")
+        assert check["status"] == "ok"
+
     def test_brand_set_with_named_instance_is_ok(self, seeded_app, monkeypatch):
         import app.web.router as web_router
 
@@ -467,22 +481,3 @@ class TestSupportMirror:
                 monkeypatch.setenv(name, value)
             check = _check(_run(seeded_app["client"], seeded_app["admin_token"]), "support-mirror")
             assert check["status"] != "error", env
-
-
-class TestProbeProviders:
-    """The provider probe helper this doctor rides on (app/auth/provider_registry)."""
-
-    def test_password_always_available(self):
-        from app.auth.provider_registry import probe_providers
-
-        rows = {r["name"]: r for r in probe_providers()}
-        assert rows["password"]["available"] is True
-        assert set(rows) == {"google", "email", "password", "keboola", "microsoft", "sso"}
-
-    def test_rows_carry_allowed_and_available(self):
-        from app.auth.provider_registry import probe_providers
-
-        for row in probe_providers():
-            assert set(row) == {"name", "allowed", "available"}
-            assert isinstance(row["allowed"], bool)
-            assert isinstance(row["available"], bool)

@@ -18,6 +18,9 @@ on:
     - cron: "0 2 * * 0"  # Weekly, Sunday 02:00 UTC
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   regenerate:
     runs-on: ubuntu-latest
@@ -34,7 +37,7 @@ jobs:
           python-version: "3.13"
 
       - name: Install uv
-        uses: astral-sh/setup-uv@bec219d24cd3e171d82865faccec33120bb574f4 # v10.1.0
+        uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
         with:
           enable-cache: true
           prune-cache: true
@@ -45,6 +48,23 @@ jobs:
         # SharePoint conversion child seven times — durations recorded from a
         # code path CI never takes.
         run: scripts/ci/install-from-lock.sh dev server extraction
+
+      - name: Install Chromium
+        run: python -m playwright install --with-deps chromium
+
+      - name: Count the tests each pass collects
+        id: collected
+        run: |
+          main=$(pytest tests/ connectors/ --ignore=tests/db_pg --collect-only -q \
+            -o cache_dir="$RUNNER_TEMP/cache-collect-main" | grep -c '::')
+          pg=$(pytest tests/db_pg/ --collect-only -q \
+            -o cache_dir="$RUNNER_TEMP/cache-collect-pg" | grep -c '::')
+          echo "collected $main main and $pg db_pg tests; floors at ${MIN_MEASURED_PERCENT}%"
+          echo "main_floor=$(( main * MIN_MEASURED_PERCENT / 100 ))" >> "$GITHUB_OUTPUT"
+          echo "pg_floor=$(( pg * MIN_MEASURED_PERCENT / 100 ))" >> "$GITHUB_OUTPUT"
+        env:
+          TESTING: "1"
+          MIN_MEASURED_PERCENT: "95"
 
       - name: Measure the shards' suite (tests/ + connectors/, no db_pg)
         # `-n logical` is not a detail — it is the whole point of the file.
@@ -92,13 +112,6 @@ jobs:
         # entries for tests that no longer exist (`--store-durations` only ever
         # merges, so the file had grown to 36 896 entries / 3.1 MB with nothing
         # ever removed). See the script's docstring.
-        #
-        # One `--min-measured` per `--measured`, in the same order: both pytest
-        # commands run under `|| true`, so a floor on their COMBINED count could
-        # not tell "both passes ran" from "the 32k pass ran and the 4k one died
-        # after one test" — and pruning would then read every unmeasured db_pg
-        # test as deleted. Floors sit well under the real counts (~32k / ~4k);
-        # they catch a collapse, not ordinary drift.
         run: |
           python3 scripts/ci/merge_test_durations.py \
             --measured "$RUNNER_TEMP/measured-main.json" \
@@ -106,8 +119,11 @@ jobs:
             --cache-dir "$RUNNER_TEMP/cache-main" \
             --cache-dir "$RUNNER_TEMP/cache-pg" \
             --into .test_durations \
-            --min-measured 25000 \
-            --min-measured 3000
+            --min-measured "$MAIN_FLOOR" \
+            --min-measured "$PG_FLOOR"
+        env:
+          MAIN_FLOOR: ${{ steps.collected.outputs.main_floor }}
+          PG_FLOOR: ${{ steps.collected.outputs.pg_floor }}
 
       - name: Open PR if durations changed
         run: |

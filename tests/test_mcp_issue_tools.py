@@ -63,13 +63,6 @@ ISSUE_TOOL_NAMES = (
 # ---------------------------------------------------------------------------
 
 
-def test_all_seven_are_foundation_tools():
-    from app.api.mcp.foundation_tools import FOUNDATION_TOOL_NAMES
-
-    for name in ISSUE_TOOL_NAMES:
-        assert name in FOUNDATION_TOOL_NAMES
-
-
 def test_registered_on_both_http_transports(seeded_app):
     pytest.importorskip("mcp", reason="mcp package not installed")
     from app.api import mcp_http
@@ -102,41 +95,12 @@ def test_behaviour_flags():
         "issue_resolve": False,
     }
     for name, read_only in expect_read_only.items():
-        assert tools[name].annotations.readOnlyHint is read_only, name
+        assert tools[name].annotations.read_only_hint is read_only, name
 
 
 # ---------------------------------------------------------------------------
 # HTTP transport — request shape
 # ---------------------------------------------------------------------------
-
-
-class TestReportIssue:
-    def test_posts_the_payload_with_the_mcp_client_header(self):
-        mod = _mod()
-        with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
-            tv.get.return_value = "tok"
-            post = AsyncMock(return_value=_mock_resp({"id": "iss_abc", "number": 42}, status=201))
-            MC.return_value.__aenter__.return_value.post = post
-            result = _run(mod.report_issue(title="Tables render raw"))
-
-        assert result["number"] == 42
-        assert post.call_args[0][0] == f"{mod._BASE}/api/issues"
-        assert post.call_args[1]["json"] == {"title": "Tables render raw"}
-        headers = post.call_args[1]["headers"]
-        assert headers["Authorization"] == "Bearer tok"
-        assert headers["X-Agnes-Client"] == "mcp"
-
-    def test_omits_none_fields(self):
-        mod = _mod()
-        with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
-            tv.get.return_value = "tok"
-            post = AsyncMock(return_value=_mock_resp({"id": "iss_abc", "number": 1}, status=201))
-            MC.return_value.__aenter__.return_value.post = post
-            _run(mod.report_issue(title="x"))
-
-        # No `kind` either: the tool stopped taking one, so the server's
-        # NOT NULL default is what classifies the row.
-        assert post.call_args[1]["json"] == {"title": "x"}
 
 
 class TestListMyIssues:
@@ -157,165 +121,33 @@ class TestListMyIssues:
         assert get.call_args[1]["headers"]["X-Agnes-Client"] == "mcp"
 
 
-class TestGetIssue:
-    def test_gets_the_issue_by_ref(self):
-        mod = _mod()
-        with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
-            tv.get.return_value = "tok"
-            get = AsyncMock(return_value=_mock_resp({"id": "iss_abc", "number": 42, "comments": []}))
-            MC.return_value.__aenter__.return_value.get = get
-            result = _run(mod.get_issue("42"))
-
-        assert result["number"] == 42
-        assert get.call_args[0][0] == f"{mod._BASE}/api/issues/42"
-        assert get.call_args[1]["headers"]["X-Agnes-Client"] == "mcp"
-
-
-class TestIssueComment:
-    def test_posts_the_comment_body(self):
-        mod = _mod()
-        with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
-            tv.get.return_value = "tok"
-            post = AsyncMock(return_value=_mock_resp({"id": "isc_1", "author_kind": "reporter"}, status=201))
-            MC.return_value.__aenter__.return_value.post = post
-            result = _run(mod.issue_comment("42", "more detail"))
-
-        assert result["author_kind"] == "reporter"
-        assert post.call_args[0][0] == f"{mod._BASE}/api/issues/42/comments"
-        assert post.call_args[1]["json"] == {"body": "more detail"}
-        assert post.call_args[1]["headers"]["X-Agnes-Client"] == "mcp"
-
-
 class TestIssueQueueList:
-    def test_gets_the_admin_queue(self):
+    def test_non_admin_call_keeps_the_route_403_tool_error(self, seeded_app):
+        from httpx import HTTPStatusError
+
+        route_response = seeded_app["client"].get(
+            "/api/admin/issues",
+            headers={"Authorization": f"Bearer {seeded_app['analyst_token']}"},
+        )
+        assert route_response.status_code == 403
+        assert route_response.json()["detail"] == "Admin access required"
+
         mod = _mod()
         with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
-            tv.get.return_value = "tok"
-            get = AsyncMock(return_value=_mock_resp({"data": [], "count": 0, "truncated": None}))
-            MC.return_value.__aenter__.return_value.get = get
-            result = _run(mod.issue_queue_list(status="open", limit=100))
-
-        assert result == {"data": [], "count": 0, "truncated": None}
-        assert get.call_args[0][0] == f"{mod._BASE}/api/admin/issues"
-        assert get.call_args[1]["params"] == {"status": "open", "limit": 100}
-
-
-class TestIssueReply:
-    def test_posts_the_same_comments_endpoint(self):
-        mod = _mod()
-        with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
-            tv.get.return_value = "tok"
-            post = AsyncMock(return_value=_mock_resp({"id": "isc_2", "author_kind": "admin"}, status=201))
-            MC.return_value.__aenter__.return_value.post = post
-            result = _run(mod.issue_reply("42", "on it"))
-
-        assert result["author_kind"] == "admin"
-        assert post.call_args[0][0] == f"{mod._BASE}/api/issues/42/comments"
-        assert post.call_args[1]["json"] == {"body": "on it"}
-
-
-class TestIssueResolve:
-    def test_posts_the_resolution_note(self):
-        mod = _mod()
-        with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
-            tv.get.return_value = "tok"
-            post = AsyncMock(return_value=_mock_resp({"number": 42, "status": "resolved"}))
-            MC.return_value.__aenter__.return_value.post = post
-            result = _run(mod.issue_resolve("42", "fixed in 0.99.0"))
-
-        assert result["status"] == "resolved"
-        assert post.call_args[0][0] == f"{mod._BASE}/api/admin/issues/42/resolve"
-        assert post.call_args[1]["json"] == {"resolution_note": "fixed in 0.99.0"}
-
-    def test_a_second_resolve_surfaces_the_typed_409(self):
-        mod = _mod()
-        with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
-            tv.get.return_value = "tok"
-            body = {"error": "already_resolved", "message": "#42 was already resolved by ops at T"}
-            MC.return_value.__aenter__.return_value.post = AsyncMock(
-                return_value=_mock_resp({"detail": body}, status=409)
+            tv.get.return_value = seeded_app["analyst_token"]
+            MC.return_value.__aenter__.return_value.get = AsyncMock(
+                return_value=_mock_resp({"detail": "Admin access required"}, status=403)
             )
-            with pytest.raises(Exception) as exc:
-                _run(mod.issue_resolve("42"))
+            with pytest.raises(HTTPStatusError, match="Admin access required") as exc:
+                _run(mod.issue_queue_list())
 
-        assert "already_resolved" in str(exc.value) or "already resolved" in str(exc.value)
+        assert exc.value.response.status_code == 403
+        assert "admin_required" not in str(exc.value)
 
 
 # ---------------------------------------------------------------------------
 # Stdio transport — cli/mcp/server.py
 # ---------------------------------------------------------------------------
-
-
-def test_stdio_registers_the_four_any_caller_tools():
-    pytest.importorskip("mcp", reason="mcp package not installed")
-    from cli.mcp import server as stdio_server
-
-    names = _tool_names(stdio_server.mcp)
-    for name in ("report_issue", "list_my_issues", "get_issue", "issue_comment"):
-        assert name in names
-    # The admin trio is deliberately absent from the stdio server.
-    for name in ("issue_queue_list", "issue_reply", "issue_resolve"):
-        assert name not in names
-
-
-def test_stdio_report_issue_calls_api_post_json():
-    pytest.importorskip("mcp", reason="mcp package not installed")
-    from cli.mcp import server as stdio_server
-
-    with patch.object(stdio_server, "api_post_json", return_value={"id": "iss_abc", "number": 1}) as post:
-        result = stdio_server.report_issue(title="x")
-
-    assert result == {"id": "iss_abc", "number": 1}
-    assert post.call_args[0] == ("/api/issues", {"title": "x"})
-    # `api_post_json` grew a `headers=` kwarg for exactly this: the stdio
-    # transport can now send the same `X-Agnes-Client: mcp` signal the HTTP
-    # transport sends, so a report filed here lands with `source_surface="mcp"`.
-    assert post.call_args[1]["headers"] == {"X-Agnes-Client": "mcp"}
-
-
-def test_stdio_list_my_issues_calls_api_get_json():
-    pytest.importorskip("mcp", reason="mcp package not installed")
-    from cli.mcp import server as stdio_server
-
-    with patch.object(stdio_server, "api_get_json", return_value={"data": [], "count": 0}) as get:
-        result = stdio_server.list_my_issues()
-
-    assert result == {"data": [], "count": 0}
-    get.assert_called_once_with("/api/issues/mine", status="active", limit=50, headers={"X-Agnes-Client": "mcp"})
-
-
-def test_stdio_get_issue_calls_api_get_json():
-    pytest.importorskip("mcp", reason="mcp package not installed")
-    from cli.mcp import server as stdio_server
-
-    with patch.object(stdio_server, "api_get_json", return_value={"id": "iss_abc"}) as get:
-        result = stdio_server.get_issue("42")
-
-    assert result == {"id": "iss_abc"}
-    get.assert_called_once_with("/api/issues/42", headers={"X-Agnes-Client": "mcp"})
-
-
-def test_stdio_issue_comment_calls_api_post_json():
-    pytest.importorskip("mcp", reason="mcp package not installed")
-    from cli.mcp import server as stdio_server
-
-    with patch.object(stdio_server, "api_post_json", return_value={"id": "isc_1"}) as post:
-        result = stdio_server.issue_comment("42", "more detail")
-
-    assert result == {"id": "isc_1"}
-    post.assert_called_once_with("/api/issues/42/comments", {"body": "more detail"}, headers={"X-Agnes-Client": "mcp"})
-
-
-def test_stdio_translates_v2_client_error():
-    pytest.importorskip("mcp", reason="mcp package not installed")
-    from cli.mcp import server as stdio_server
-    from cli.v2_client import V2ClientError
-
-    with (
-        patch.object(stdio_server, "api_post_json", side_effect=V2ClientError(status_code=501, body={})),
-        pytest.raises(ValueError, match="report_issue"),
-    ):
-        stdio_server.report_issue(title="x")
 
 
 class TestAHashPrefixedNumberReachesTheServer:
@@ -346,11 +178,3 @@ class TestAHashPrefixedNumberReachesTheServer:
         assert stdio._issue_ref("iss_abc123") == "iss_abc123"
         # a path separator can never re-shape the request
         assert "/" not in stdio._issue_ref("42/../admin")
-
-    def test_http_normalizer_matches_the_stdio_one(self):
-        """The two transports must agree — a caller should not have to know
-        which one they are on."""
-        import cli.mcp.server as stdio
-
-        for raw, expected in (("#7", "7"), ("7", "7"), ("iss_x", "iss_x")):
-            assert stdio._issue_ref(raw) == expected

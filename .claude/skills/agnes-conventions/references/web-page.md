@@ -61,11 +61,13 @@ Use canonical classes (`.btn`, `.btn-primary`, `.search-input`, `.data-table`,
 
 ## Steps
 
-1. TDD: a route test asserting 200 + the page renders a key element; the
-   design-system contract test will also run against the new template.
-2. Create the template (extend `base_page.html`) + the route.
-3. Green both.
-4. **Wire an inbound link — a route is not a shipped page.** Pick one:
+1. Create the template (extend `base_page.html`) + the route.
+2. Open the page locally; the design-system contract test
+   (`tests/test_design_system_contract.py`) reads its template, and the route
+   parity sweep (`tests/db_pg/test_get_status_parity_sweep.py`) and the docker
+   smoke route sweep (`scripts/smoke_route_sweep.py`) refuse a raw 500 — no
+   page test of its own.
+3. **Wire an inbound link — a route is not a shipped page.** Pick one:
    admin page → register it in `app/web/admin_nav.py`, the single inventory
    for the `/admin` sidebar (`_admin_tabs.html` / `_admin_nav.html`) — the
    rail itself carries just one plain `Admin` link to `/admin`
@@ -74,9 +76,7 @@ Use canonical classes (`.btn`, `.btn-primary`, `.search-input`, `.data-table`,
    `require_admin`, template-rendering route has no entry there; per-user
    page → the user dropdown in `_app_rail.html` (`.app-user-menu`); a
    fallback/secondary surface → a contextual link from the page that owns
-   the job. Add a Cmd/Ctrl-K entry in `_app_scripts.html` too, and a guard
-   test pinning the link (`tests/test_web_nav_agents.py`,
-   `tests/test_web_nav_me_connections.py`) — three pages have shipped
+   the job. Add a Cmd/Ctrl-K entry in `_app_scripts.html` too — three pages have shipped
    URL-only so far, each found by audit rather than by a user.
 
 ## Anchors
@@ -88,7 +88,7 @@ Use canonical classes (`.btn`, `.btn-primary`, `.search-input`, `.data-table`,
 
 ## SPA page (React, web/)
 
-Use this branch ONLY when the page's `web/spa-routes.json` entry exists (or you
+Use this branch ONLY when the page's `route` record (`web/pages/<page>.json`) exists (or you
 are adding one). Otherwise the Jinja recipe above applies unchanged.
 
 - The shell (`app/web/spa.py`) owns auth, flags, chrome, CSRF and the bootstrap
@@ -107,22 +107,24 @@ are adding one). Otherwise the Jinja recipe above applies unchanged.
   from today's patterns are listed in #3132.
 - Page-specific parts (columns, API calls) live under
   `web/src/features/<page>/`; `web/src/features/knowledge-digests/` is the
-  worked example. The page's extracted stylesheet
-  (`app/web/static/css/<page>.css`, listed in the route entry's
-  `stylesheets`) stays subject to `tests/test_design_system_contract.py`.
+  worked example of the composition, but it predates the design-system
+  guard: its native `<button>`/`<select>` and its `stylesheets` are frozen in
+  `web/design-system-baseline.json`, not the pattern to copy. A new feature
+  uses `@keboola/design` components and adds no `stylesheets` entry (ESLint +
+  `web/src/design-system-baseline.test.ts`).
 - Data goes through `web/src/api/client.ts` (typed by `schema.d.ts`). A route
   without a `response_model` types as `unknown`: add the model server-side
   first, never cast around it.
 - A flipped page keeps its Jinja twin at `/_legacy<path>` until its template
   is deleted, and the structure, a11y and pixel gates diff the two — land a
   flip only with `frontend-gates` green. The flip also adds a
-  `web/mirrors.json` entry (both heads and every shared file);
+  `mirror` record in `web/pages/<page>.json` (both heads and every shared file);
   `tests/test_frontend_mirrors.py` fails without it, and a `PostToolUse` hook
   names the twin whenever you edit one of those files.
 - A brand-new page (no Jinja rendering ever) is React with
   `"spa": true, "legacy": false`: no twin, no mirror entry. A feature on a page
   still on Jinja stays in Jinja. Rules: `docs/frontend-spa.md` → *Building a
   new feature while the migration is running*.
-- Anchors: `app/web/spa.py`, `web/spa-routes.json`,
-  `web/src/routes/__root.tsx`, `web/src/patterns/`, `web/mirrors.json`,
+- Anchors: `app/web/spa.py`, `web/pages/`,
+  `web/src/routes/__root.tsx`, `web/src/patterns/`, the `mirror` and `staged` records in `web/pages/`,
   `docs/frontend-spa.md`.

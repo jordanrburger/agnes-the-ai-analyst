@@ -8,14 +8,18 @@ the comment text rendered, and keeps the raw arguments behind a "Technical
 details" disclosure. The ARGUMENTS stay the truth of what will run; this
 module only derives labels from them plus what the server can vouch for.
 
-Exactly three tools get a preview — ``artifact_comment``,
+Three tools get the full write preview here — ``artifact_comment``,
 ``artifact_comment_reply``, ``artifact_update`` — the writes whose whole
 decision is "is this text right" (for a version: the text, plus what it
-does to live data and the design system, both published with it). Every other ``artifact_*`` call (share,
-unshare, password, rotate link, trash, purge, delete a version, settings)
-keeps the engine's own reason and its visible arguments: the recipients,
-the level and the confirm flags ARE the decision there, and the push sinks
-(Slack, AG-UI) post the reason verbatim.
+does to live data and the design system, both published with it). Every
+other artifact tool that can ask for approval (share, unshare, password,
+rotate link, trash, purge, delete a version, settings, webhooks, design
+systems, …) gets the lighter ``action`` preview built in
+:mod:`app.chat.approval_actions` (TEAG-374): a plain sentence plus one
+labelled fact per argument — the recipients, the level and the confirm
+flags ARE the decision there, so each is said in words, never dropped. The
+reason the push sinks (Slack, AG-UI) post verbatim becomes a FIXED line,
+never anything model- or registry-derived.
 
 What the server vouches for is the artifact's identity: the title, the
 reader link and the version numbers come from the registry, resolved for
@@ -160,6 +164,11 @@ PREVIEWED_ARGUMENTS: dict[str, frozenset[str]] = {
             "title",
             "note",
             "design_system",
+            "clear_design_system",
+            "content_system",
+            "clear_content_system",
+            "writing_style",
+            "clear_writing_style",
             "queries",
             "summary",
             "keywords",
@@ -218,15 +227,30 @@ def _engine_name_is_ambiguous(name: str) -> bool:
         return True
 
 
-def artifact_write_kind(tool: str | None, *, engine: bool = False) -> str | None:
-    """``comment`` / ``reply`` / ``version`` for exactly the three previewed
-    tools, ``None`` for anything else (see the module docstring)."""
+def previewable_name(tool: str | None, *, engine: bool = False) -> bool:
+    """Whether ``tool`` NAMES a previewed artifact tool — a pure name check,
+    safe on the event loop. :func:`artifact_write_kind` adds the engine's
+    passthrough-ambiguity rule, which reads the registry, so it belongs in
+    the worker thread."""
+    from app.chat.approval_actions import ACTIONS
+
     name = bare_tool_name(tool, engine=engine)
-    if name is None or name not in _KINDS:
+    return name is not None and (name in _KINDS or name in ACTIONS)
+
+
+def artifact_write_kind(tool: str | None, *, engine: bool = False) -> str | None:
+    """``comment`` / ``reply`` / ``version`` for the three previewed writes,
+    ``action`` for every other artifact tool in
+    :data:`app.chat.approval_actions.ACTIONS`, ``None`` for anything else
+    (see the module docstring)."""
+    from app.chat.approval_actions import ACTIONS
+
+    name = bare_tool_name(tool, engine=engine)
+    if name is None or (name not in _KINDS and name not in ACTIONS):
         return None
     if engine and _engine_name_is_ambiguous(name):
         return None
-    return _KINDS[name]
+    return _KINDS.get(name, "action")
 
 
 def _text(value: Any, limit: int) -> tuple[str | None, bool]:
@@ -655,7 +679,7 @@ def _reply_refusals(body: Any) -> list[str]:
 
 
 def _version_dry_run(
-    payload: dict, *, remote_allowed: bool, latest_version: int | None
+    payload: dict, *, remote_allowed: bool, latest_version: int | None, viewer: str | None = None
 ) -> tuple[dict | None, list[str]]:
     """``(normalised input as the write stores it, refusals)`` for ``POST
     …/versions``: the route's request model first, then the service's own
@@ -683,6 +707,9 @@ def _version_dry_run(
         latest_version=latest_version,
         design_system_ref=payload.get("design_system"),
         design_systems=_design_systems() if payload.get("design_system") is not None else None,
+        content_system_ref=payload.get("content_system"),
+        content_system_viewer=viewer,
+        writing_style_ref=payload.get("writing_style"),
     )
     return (checked if isinstance(checked, dict) else None), list(dict.fromkeys(out))
 
@@ -711,21 +738,107 @@ def _inherited_bundle(base_row: dict | None) -> tuple[list[dict] | None, list[st
     return [q.as_dict() for q in manifest.queries], []
 
 
-def _design_system(args: dict, artifact: dict | None) -> dict | None:
-    """The design-system reference the version declares against the
-    artifact's current one. A version is branded only by what it itself
-    declares — publishing without ``design_system`` CLEARS the artifact's
-    reference — so "omitted" over a branded artifact is a change and is
-    said. ``changed`` is ``None`` when the artifact cannot be opened (its
-    reference is registry data); ``None`` altogether when neither side has
-    one."""
-    ref = args.get("design_system")
-    new = ref.strip() if isinstance(ref, str) and ref.strip() else None
+def _design_system(
+    args: dict, artifact: dict | None, base_row: dict | None, *, base_read: bool = True
+) -> tuple[dict | None, list[str]]:
+    from src.artifacts.errors import ArtifactError
+    from src.artifacts.service import ArtifactsService, RefChange
+
+    try:
+        change = RefChange.from_tool_args(args.get("design_system"), args.get("clear_design_system") is True)
+    except ValueError as exc:
+        return None, [str(exc)]
+    base = str(base_row["design_system_ref"]) if base_row and base_row.get("design_system_ref") else None
     current = artifact.get("design_system_ref") if artifact else None
     current = str(current) if current else None
-    if new is None and current is None:
-        return None
-    return {"new": new, "current": current, "changed": (new != current) if artifact else None}
+    refusals: list[str] = []
+    verified = True
+    if (
+        change.kind == "clear"
+        or change.kind == "replace"
+        and not (isinstance(change.value, str) and change.value.strip())
+    ):
+        new = None
+    elif change.kind == "omitted" and not base_read:
+        new, verified = None, False
+    else:
+        repo = _design_systems() if (change.kind == "replace" or base) else None
+        verified = repo is not None or (change.kind == "omitted" and base is None)
+        fallback = change.value.strip() if change.kind == "replace" else base
+        try:
+            new, _state = ArtifactsService.resolve_design_system_ref(change, base_row, repo)
+        except ArtifactError as exc:
+            new = fallback
+            if change.kind == "omitted":
+                refusals.append(_plain_refusal(exc.message))
+        except Exception:
+            logger.debug("artifact approval preview: design system check failed", exc_info=True)
+            new, verified = fallback, False
+    if new is None and current is None and base is None:
+        return None, refusals
+    view = {
+        "change": "cleared" if change.kind == "clear" else ("replaced" if change.kind == "replace" else "inherited"),
+        "new": new,
+        "base": base,
+        "current": current,
+        "changed": (new != current) if artifact else None,
+        "verified": verified,
+    }
+    return view, refusals
+
+
+def _content_system(
+    args: dict,
+    artifact: dict | None,
+    base_row: dict | None,
+    viewer: str | None,
+    *,
+    base_read: bool = True,
+    field: str = "content_system",
+) -> tuple[dict | None, list[str]]:
+    from src.artifacts.errors import ArtifactError
+    from src.artifacts.service import ArtifactsService, RefChange
+
+    resolver = (
+        ArtifactsService.resolve_writing_style_ref
+        if field == "writing_style"
+        else ArtifactsService.resolve_content_system_ref
+    )
+    try:
+        change = RefChange.from_tool_args(args.get(field), args.get(f"clear_{field}") is True, field)
+    except ValueError as exc:
+        return None, [str(exc)]
+    ref_column = f"{field}_ref"
+    base = str(base_row[ref_column]) if base_row and base_row.get(ref_column) else None
+    current = artifact.get(ref_column) if artifact else None
+    current = str(current) if current else None
+    refusals: list[str] = []
+    verified = True
+    if change.kind == "clear":
+        new = None
+    elif change.kind == "omitted" and not base_read:
+        new, verified = None, False
+    else:
+        fallback = str(change.value).strip() if change.kind == "replace" else base
+        try:
+            new, _digest = resolver(change, base_row, viewer)
+        except ArtifactError as exc:
+            new = fallback
+            refusals.append(_plain_refusal(exc.message))
+        except Exception:
+            logger.debug("artifact approval preview: content system check failed", exc_info=True)
+            new, verified = fallback, False
+    if new is None and current is None and base is None:
+        return None, refusals
+    view = {
+        "change": "cleared" if change.kind == "clear" else ("replaced" if change.kind == "replace" else "inherited"),
+        "new": new,
+        "base": base,
+        "current": current,
+        "changed": (new != current) if artifact else None,
+        "verified": verified,
+    }
+    return view, refusals
 
 
 def build_artifact_preview(tool: str | None, arguments: dict | None, user: Any, *, engine: bool = False) -> dict | None:
@@ -735,6 +848,10 @@ def build_artifact_preview(tool: str | None, arguments: dict | None, user: Any, 
     kind = artifact_write_kind(tool, engine=engine)
     if kind is None:
         return None
+    if kind == "action":
+        from app.chat.approval_actions import build_action_preview
+
+        return build_action_preview(bare_tool_name(tool, engine=engine) or "", arguments, user)
     args = arguments if isinstance(arguments, dict) else {}
     artifact, level = _resolve_artifact(args.get("artifact_id"), user)
     readable = artifact is not None
@@ -779,6 +896,8 @@ def build_artifact_preview(tool: str | None, arguments: dict | None, user: Any, 
         "change": None,
         "live_data": None,
         "design_system": None,
+        "content_system": None,
+        "writing_style": None,
         "require_head": False,
         "extra": _extra_arguments(args, kind),
         # Arguments the TOOL drops before the write (the card previews the
@@ -892,9 +1011,15 @@ def build_artifact_preview(tool: str | None, arguments: dict | None, user: Any, 
         from app.api.mcp.foundation_tools import _artifact_summary_payload
 
         full = dict(payload)
-        for key in ("base_version", "title", "note", "design_system", "queries"):
+        for key in ("base_version", "title", "note", "design_system", "content_system", "writing_style", "queries"):
             if args.get(key) is not None:
                 full[key] = args[key]
+        if args.get("clear_design_system") is True:
+            full["design_system"] = None
+        if args.get("clear_content_system") is True:
+            full["content_system"] = None
+        if args.get("clear_writing_style") is True:
+            full["writing_style"] = None
         _artifact_summary_payload(full, args.get("summary"), args.get("keywords"))
         preview["require_head"] = args.get("require_head") is True
         if preview["require_head"]:
@@ -906,6 +1031,7 @@ def build_artifact_preview(tool: str | None, arguments: dict | None, user: Any, 
             full,
             remote_allowed=bool(artifact.get("remote_allowed")) if artifact else False,
             latest_version=_latest_version(artifact) if preview["require_head"] else None,
+            viewer=_viewer(user),
         )
         head_row = _head_version_row(str(artifact["id"]), head) if artifact else None
         explicit_title = args.get("title") if isinstance(args.get("title"), str) and args["title"].strip() else None
@@ -941,16 +1067,40 @@ def build_artifact_preview(tool: str | None, arguments: dict | None, user: Any, 
         # forward (#3020) — shown, from the same service rule, so the card
         # never says "no live data" about a version that keeps it.
         inherited_from = None
-        if checked is not None and submitted is None and artifact:
-            base_number = preview["base_version"] if preview["base_version"] is not None else head
+        base_number = preview["base_version"] if preview["base_version"] is not None else head
+        base_row = None
+        if artifact:
             base_row = head_row if base_number == head else _head_version_row(str(artifact["id"]), base_number)
+        if checked is not None and submitted is None and artifact:
             inherited, inherited_refusals = _inherited_bundle(base_row)
             if inherited is not None:
                 submitted, inherited_from = inherited, base_number
             preview["refusals"] = list(dict.fromkeys(preview["refusals"] + inherited_refusals))
         preview["live_data"] = _live_data(submitted, invalid, head_row, readable, inherited_from)
-        preview["design_system"] = _design_system(args, artifact)
+        preview["design_system"], design_refusals = _design_system(
+            args, artifact, base_row, base_read=base_row is not None or base_number is None
+        )
+        preview["refusals"] = list(dict.fromkeys(preview["refusals"] + design_refusals))
+        preview["content_system"], content_refusals = _content_system(
+            args, artifact, base_row, _viewer(user), base_read=base_row is not None or base_number is None
+        )
+        preview["refusals"] = list(dict.fromkeys(preview["refusals"] + content_refusals))
+        preview["writing_style"], style_refusals = _content_system(
+            args,
+            artifact,
+            base_row,
+            _viewer(user),
+            base_read=base_row is not None or base_number is None,
+            field="writing_style",
+        )
+        preview["refusals"] = list(dict.fromkeys(preview["refusals"] + style_refusals))
     return preview
+
+
+def _viewer(user: Any) -> str | None:
+    from src.artifacts.service import ArtifactsService
+
+    return ArtifactsService.content_system_viewer(user)
 
 
 def _arguments_of(frame: dict) -> dict | None:
@@ -1001,13 +1151,16 @@ def attach_artifact_preview(frame: dict, user: Any, *, engine: bool = False) -> 
     ``arguments`` either way. Mutates in place; any other tool keeps its
     reason and its visible ``command``. ``engine`` selects the kai engine's
     tool naming."""
+    from app.chat.approval_actions import ACTION_APPROVAL_REASON, mask_secret_arguments
+
     arguments = _arguments_of(frame)
     frame.pop("arguments", None)
+    mask_secret_arguments(frame, bare_tool_name(frame.get("tool"), engine=engine))
     preview = build_artifact_preview(frame.get("tool"), arguments, user, engine=engine)
     if preview is None:
         return
     frame["preview"] = preview
-    frame["reason"] = ARTIFACT_APPROVAL_REASON
+    frame["reason"] = ACTION_APPROVAL_REASON if preview["kind"] == "action" else ARTIFACT_APPROVAL_REASON
 
 
 __all__ = [
@@ -1027,4 +1180,5 @@ __all__ = [
     "build_artifact_preview",
     "lookup_principal",
     "preview_limits",
+    "previewable_name",
 ]

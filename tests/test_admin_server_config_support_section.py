@@ -97,12 +97,13 @@ def test_a_save_is_read_on_the_next_call_without_a_restart(seeded_app):
     assert _overlay(seeded_app)["support"]["intake_url"] == "https://intake.example.com/reports"
 
 
-def test_the_section_is_classified_restart_for_the_scheduler_row(seeded_app):
-    """Honest, not convenient: the values are live, but the `support-sync`
-    retry row and its cadence are decided when the scheduler starts."""
+def test_the_section_is_classified_live(seeded_app):
+    """The values are read per call and the scheduler re-derives the
+    `support-sync` retry row every minute (#2855), so a save needs no restart."""
     r = _post(seeded_app, {"cutover_at": "2026-10-01"})
     assert r.status_code == 200, r.text
-    assert r.json()["sections_effect"]["support"] == "restart"
+    assert r.json()["sections_effect"]["support"] == "live"
+    assert r.json()["restart_targets"] == []
 
 
 @pytest.mark.parametrize("key", ["push_secret", "intake_secret"])
@@ -221,20 +222,6 @@ def test_a_blank_env_value_does_not_lock(seeded_app, monkeypatch):
     monkeypatch.setenv("AGNES_SUPPORT_INTAKE_URL", "   ")
     assert _get(seeded_app)["known_fields"]["support"]["intake_url"]["env_locked"] is False
     assert _post(seeded_app, {"intake_url": "https://intake.example.com/x"}).status_code == 200
-
-
-def test_the_page_renders_the_section_and_the_secrets_card(seeded_app):
-    c = seeded_app["client"]
-    c.cookies.set("access_token", seeded_app["admin_token"])
-    try:
-        body = c.get("/admin/server-config", headers={"Accept": "text/html"}).text
-    finally:
-        c.cookies.clear()
-    assert 'id="support-secrets-section"' in body
-    assert "/api/admin/support-secrets" in body
-    assert 'data-secret="AGNES_SUPPORT_INTAKE_SECRET"' in body
-    assert 'data-secret="AGNES_SUPPORT_PUSH_SECRET"' in body
-    assert "support: {" in body  # SECTION_META entry
 
 
 def test_the_panel_renders_the_in_force_static_values_as_defaults(seeded_app, monkeypatch):

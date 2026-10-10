@@ -22,7 +22,16 @@ from typing import Any, Protocol
 class QueryRunner(Protocol):
     """What :class:`src.artifacts.live_data.LiveDataService` needs from a runner."""
 
-    def run(self, sql: str, *, user: dict, max_rows: int, timeout_s: int) -> Any:  # pragma: no cover - protocol
+    def run(
+        self,
+        sql: str,
+        *,
+        user: dict,
+        max_rows: int,
+        timeout_s: int,
+        shared_identity: bool = False,
+        http_request: Any = None,
+    ) -> Any:  # pragma: no cover - protocol
         ...
 
 
@@ -37,7 +46,23 @@ class CatalogRunner:
     and resolves the dict per mode.
     """
 
-    def run(self, sql: str, *, user: dict, max_rows: int, timeout_s: int):
+    def run(
+        self,
+        sql: str,
+        *,
+        user: dict,
+        max_rows: int,
+        timeout_s: int,
+        shared_identity: bool = False,
+        http_request: Any = None,
+    ):
         from app.api.query import run_catalog_query
 
-        return run_catalog_query(sql, user=user, max_rows=max_rows, timeout_s=timeout_s)
+        return run_catalog_query(
+            sql,
+            user=user,
+            max_rows=max_rows,
+            timeout_s=timeout_s,
+            shared_identity=shared_identity,
+            http_request=http_request,
+        )

@@ -126,6 +126,8 @@
     const titleInput = $("pub-new-title-input");
     const visibilitySelect = $("pub-new-visibility");
     const designSystemSelect = $("pub-new-design-system");
+    const contentSystemSelect = $("pub-new-content-system");
+    const writingStyleSelect = $("pub-new-writing-style");
 
     // The mode switch is `ds.tabs(kind='button')` — the design system's own
     // tab strip, so "which half of this form am I filling in" looks the same
@@ -158,6 +160,11 @@
     }
 
     if (openBtn) openBtn.addEventListener("click", function () { reset(); openModal(modal); fileInput.focus(); });
+    if (new URLSearchParams(window.location.search).get("new") === "1") {
+      reset();
+      openModal(modal);
+      fileInput.focus();
+    }
     if (cancelBtn) cancelBtn.addEventListener("click", function () { closeModal(modal); });
     modal.addEventListener("click", function (e) { if (e.target === modal) closeModal(modal); });
     if (uploadModeBtn) uploadModeBtn.addEventListener("click", function () { setMode("upload"); });
@@ -187,6 +194,8 @@
         visibility: visibilitySelect.value,
         design_system: designSystemSelect.value || null,
       };
+      if (contentSystemSelect && contentSystemSelect.value) payload.content_system = contentSystemSelect.value;
+      if (writingStyleSelect && writingStyleSelect.value) payload.writing_style = writingStyleSelect.value;
       try {
         const uploading = uploadModeBtn.getAttribute("aria-selected") === "true";
         if (uploading) {
@@ -242,7 +251,7 @@
       setBusy(submitBtn, false, "Create");
     }
 
-    if (openBtn) openBtn.addEventListener("click", function () { reset(); openModal(modal); slugInput.focus(); });
+    if (openBtn) openBtn.addEventListener("click", function () { reset(); openModal(modal); const aiCopy = $("ds-new-ai-copy"); if (aiCopy) aiCopy.focus(); });
     if (cancelBtn) cancelBtn.addEventListener("click", function () { closeModal(modal); });
     modal.addEventListener("click", function (e) { if (e.target === modal) closeModal(modal); });
 
@@ -284,9 +293,15 @@
         }
         const body = await res.json();
         const added = (body.imported || []).length;
-        toast("success", added
-          ? "Imported " + added + " design system" + (added === 1 ? "" : "s")
-          : "Every starter design system was already here");
+        const upgraded = (body.upgraded || []).length;
+        const conflicts = (body.conflicts || []).length;
+        const parts = [];
+        if (added) parts.push("imported " + added);
+        if (upgraded) parts.push("updated " + upgraded);
+        if (conflicts) parts.push(conflicts + " left alone because they were changed");
+        toast("success", parts.length
+          ? "Starter design systems: " + parts.join(", ")
+          : "Every starter design system was already current");
         window.location.reload();
       } catch (e) {
         await window.alertModal("Could not import the starter design systems: " + (e && e.message ? e.message : e));
@@ -500,7 +515,7 @@
     // name/actions row is scrolled out of view.
     (function stickyBar() {
       const bar = $("pd-stickybar");
-      const heroBar = document.querySelector(".detail-hero__bar");
+      const heroBar = document.querySelector(".detail-hero__title-row");
       if (!bar || !heroBar || !("IntersectionObserver" in window)) return;
       new IntersectionObserver(function (entries) {
         const hidden = !entries[0].isIntersecting;
@@ -994,6 +1009,7 @@
       const options = $("pd-access-add-options");
       const commentsOpenBox = $("pd-access-comments-open");
       const commentsVisibleBox = $("pd-access-comments-visible");
+      const formResponsesBox = $("pd-access-form-responses");
       const saveBtn = $("pd-access-save");
       const errEl = $("pd-access-err");
       const dirtyEl = $("pd-access-dirty");
@@ -1005,10 +1021,12 @@
       const peopleAddInput = $("pd-people-add-input");
       const peopleAddBtn = $("pd-people-add");
       const peopleOptions = $("pd-people-add-options");
+      const peopleErrEl = $("pd-people-err");
       const initial = {
         reach: panel.dataset.reach,
         commentsOpen: commentsOpenBox ? commentsOpenBox.checked : null,
         commentsVisible: commentsVisibleBox ? commentsVisibleBox.checked : null,
+        formResponses: formResponsesBox ? formResponsesBox.checked : null,
       };
       const LEVELS = ["read", "contribute", "manage"];
       // The same words the server-rendered rows use (artifact_detail.html
@@ -1111,7 +1129,7 @@
         tr.dataset.accessGroup = target.id;
         tr.dataset.accessName = target.name;
         const name = cell(String(target.name));
-        name.appendChild(el("span", "pd-sub", "added — saved with Save access"));
+        name.appendChild(el("span", "pd-sub", "added — not saved yet, click Save access"));
         tr.appendChild(name);
         tr.appendChild(cell("—", "num pd-access__members"));
         const wrap = el("span", "fbar-select");
@@ -1163,7 +1181,7 @@
           markDirty();
         });
       });
-      [commentsOpenBox, commentsVisibleBox].forEach(function (box) { if (box) box.addEventListener("change", markDirty); });
+      [commentsOpenBox, commentsVisibleBox, formResponsesBox].forEach(function (box) { if (box) box.addEventListener("change", markDirty); });
 
       // The refusal a reader of this page can act on, in words — the codes
       // the sharing/settings APIs answer with (`audience_exceeded` is a 409
@@ -1220,7 +1238,7 @@
         return peopleTbody ? Array.prototype.slice.call(peopleTbody.querySelectorAll("tr[data-people-user]")) : [];
       }
       function syncPeopleEmpty() { if (peopleEmptyRow) peopleEmptyRow.hidden = peopleRows().length > 0; }
-      function onPeopleChanged() { peopleDirty = true; markDirty(); syncPeopleEmpty(); }
+      function onPeopleChanged() { peopleDirty = true; markDirty(); syncPeopleEmpty(); refreshPeopleOptions(); }
       function wirePersonRow(tr) {
         const sel = tr.querySelector("[data-people-level]");
         if (sel) sel.addEventListener("change", onPeopleChanged);
@@ -1243,11 +1261,24 @@
       });
 
       function personLabel(p) { return p.name ? p.name + " <" + p.email + ">" : p.email; }
+      function presentPeople() {
+        return new Set(peopleRows().map(function (tr) { return tr.dataset.peopleUser; }));
+      }
+      function listedEmail(query) {
+        const q = query.trim().toLowerCase();
+        const match = peopleRows().map(function (tr) { return tr.dataset.peopleEmail || ""; }).filter(function (email) {
+          const e = email.toLowerCase();
+          return e && (q === e || q.endsWith("<" + e + ">"));
+        });
+        return match.length ? match[0] : null;
+      }
 
       function refreshPeopleOptions() {
         if (!peopleOptions) return;
         peopleOptions.replaceChildren();
+        const present = presentPeople();
         peopleResults.forEach(function (p) {
+          if (present.has(p.user_id)) return;
           const opt = document.createElement("option");
           opt.value = personLabel(p);
           peopleOptions.appendChild(opt);
@@ -1263,13 +1294,14 @@
       if (peopleAddInput) peopleAddInput.addEventListener("input", function () {
         const q = peopleAddInput.value.trim();
         if (peopleDebounce) window.clearTimeout(peopleDebounce);
-        if (q.length < 2) { peopleResults = []; refreshPeopleOptions(); clearErr(errEl); return; }
+        if (q.length < 2) { peopleResults = []; refreshPeopleOptions(); clearErr(peopleErrEl); return; }
+        if (findPerson(q)) { clearErr(peopleErrEl); return; }
         peopleDebounce = window.setTimeout(function () {
           fetch("/api/artifacts/people?q=" + encodeURIComponent(q) + "&limit=10", { credentials: "same-origin" })
             .then(function (r) {
               if (peopleAddInput.value.trim() !== q) return null;  // superseded by a later query
               if (r.status === 429) {
-                showErr(errEl, "Too many searches, try again in a minute.");
+                showErr(peopleErrEl, "Too many searches, try again in a minute.");
                 return [];
               }
               return r.ok ? r.json() : { data: [] };
@@ -1287,7 +1319,7 @@
       function findPerson(query) {
         const q = query.trim();
         if (!q) return null;
-        const present = new Set(peopleRows().map(function (tr) { return tr.dataset.peopleUser; }));
+        const present = presentPeople();
         const open = peopleResults.filter(function (p) { return !present.has(p.user_id); });
         const exact = open.filter(function (p) { return personLabel(p) === q || p.email.toLowerCase() === q.toLowerCase(); });
         return exact.length ? exact[0] : null;
@@ -1299,8 +1331,8 @@
         tr.dataset.peopleUser = target.user_id;
         tr.dataset.peopleEmail = target.email;
         const name = cell(String(target.name || target.email), "pd-people-name");
-        if (target.name) name.appendChild(el("span", "pd-sub", target.email + " — added, saved with Save access"));
-        else name.appendChild(el("span", "pd-sub", "added — saved with Save access"));
+        if (target.name) name.appendChild(el("span", "pd-sub", target.email + " — added, not saved yet, click Save access"));
+        else name.appendChild(el("span", "pd-sub", "added — not saved yet, click Save access"));
         tr.appendChild(name);
         const wrap = el("span", "fbar-select");
         const sel = document.createElement("select");
@@ -1327,11 +1359,16 @@
         const typed = peopleAddInput.value.trim();
         if (!typed) { peopleAddInput.focus(); return; }
         const target = findPerson(typed);
-        if (!target) {
-          showErr(errEl, "No person matches “" + typed + "”. Type at least 2 characters and pick one from the list.");
+        const listed = target ? null : listedEmail(typed);
+        if (listed) {
+          showErr(peopleErrEl, listed + " already has access to this artifact.");
           return;
         }
-        clearErr(errEl);
+        if (!target) {
+          showErr(peopleErrEl, "No person matches “" + typed + "”. Type at least 2 characters and pick one from the list.");
+          return;
+        }
+        clearErr(peopleErrEl);
         const tr = newPersonRow(target);
         peopleTbody.insertBefore(tr, peopleEmptyRow);
         wirePersonRow(tr);
@@ -1369,6 +1406,7 @@
           const rules = {};
           if (commentsOpenBox && commentsOpenBox.checked !== initial.commentsOpen) rules.comments_open = commentsOpenBox.checked;
           if (commentsVisibleBox && commentsVisibleBox.checked !== initial.commentsVisible) rules.comments_visible = commentsVisibleBox.checked;
+          if (formResponsesBox && formResponsesBox.checked !== initial.formResponses) rules.form_responses = formResponsesBox.checked;
           if (Object.keys(rules).length) {
             const res = await patchJSON(base, rules);
             if (!res.ok) { fail("the comment settings", await refusal(res, "Request failed")); return; }

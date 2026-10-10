@@ -933,3 +933,165 @@ def test_patch_package_ids_serializes_on_the_same_op_lease_as_identity(tmp_path,
     )
     assert r.status_code == 200, r.text
     assert r.json()["data_package_ids"] == ["pkg_aaa"]
+
+
+def _package_with_table(slug: str, table_id: str, policy_sql: str | None) -> str:
+    from src.repositories import data_packages_repo, table_registry_repo
+
+    table_registry_repo().register(id=table_id, name=table_id, source_type="local", query_mode="local")
+    if policy_sql is not None:
+        table_registry_repo().set_access_policy(table_id, policy_sql, None, "test")
+    pkg_id = _create_package(slug)
+    data_packages_repo().add_table(pkg_id, table_id, added_by="test")
+    return pkg_id
+
+
+def test_broad_share_confirmation_names_packages_with_row_policy(tmp_path, monkeypatch, pg_engine):
+    client, _admin = _client("pg", tmp_path, monkeypatch, pg_engine)
+    owner_token, _ = _owner()
+    from src.repositories import data_apps_repo
+
+    detail_pkg = _package_with_table("rls-detail-pkg", "rls_detail_tbl", "SELECT * FROM rls_detail_tbl")
+    kpi_pkg = _package_with_table("rls-kpi-pkg", "rls_kpi_tbl", None)
+    data_apps_repo().create(slug="rls-share", name="Rls Share", owner_user_id="owner1")
+    data_apps_repo().set_data_package_ids("rls-share", [detail_pkg, kpi_pkg])
+    gid = _group_with_member("owner1", "rls-share-grp")
+
+    r = client.put("/api/sharing/data_app/rls-share", json={"group_ids": [gid]}, headers=_auth(owner_token))
+    assert r.status_code == 409, r.text
+    detail = r.json()["detail"]
+    assert detail["error"] == "broad_share_needs_confirmation"
+    assert detail["rls_package_ids"] == [detail_pkg]
+    assert detail_pkg in detail["hint"]
+    assert "Access policies (row filters or column masks)" in detail["hint"]
+
+
+def test_broad_share_confirmation_without_row_policy_keeps_the_generic_hint(tmp_path, monkeypatch, pg_engine):
+    client, _admin = _client("pg", tmp_path, monkeypatch, pg_engine)
+    owner_token, _ = _owner()
+    from src.repositories import data_apps_repo
+
+    kpi_pkg = _package_with_table("plain-kpi-pkg", "plain_kpi_tbl", None)
+    data_apps_repo().create(slug="plain-share", name="Plain Share", owner_user_id="owner1")
+    data_apps_repo().set_data_package_ids("plain-share", [kpi_pkg])
+    gid = _group_with_member("owner1", "plain-share-grp")
+
+    r = client.put("/api/sharing/data_app/plain-share", json={"group_ids": [gid]}, headers=_auth(owner_token))
+    assert r.status_code == 409, r.text
+    detail = r.json()["detail"]
+    assert detail["rls_package_ids"] == []
+    assert "Access policies (row filters or column masks)" not in detail["hint"]
+
+
+def test_patch_confirmation_names_packages_with_row_policy(tmp_path, monkeypatch, pg_engine):
+    client, _admin = _client("pg", tmp_path, monkeypatch, pg_engine)
+    owner_token, _ = _owner()
+    from src.repositories import data_apps_repo
+
+    detail_pkg = _package_with_table("rls-patch-pkg", "rls_patch_tbl", "SELECT * FROM rls_patch_tbl")
+    data_apps_repo().create(slug="rls-patch", name="Rls Patch", owner_user_id="owner1", repo_mode="linked")
+    gid = _group_with_member("owner1", "rls-patch-grp")
+    r = client.put("/api/sharing/data_app/rls-patch", json={"group_ids": [gid]}, headers=_auth(owner_token))
+    assert r.status_code == 200, r.text
+
+    r = client.patch(
+        "/api/data-apps/rls-patch",
+        json={"data_package_ids": [detail_pkg]},
+        headers=_auth(owner_token),
+    )
+    assert r.status_code == 409, r.text
+    detail = r.json()["detail"]
+    assert detail["error"] == "broad_share_needs_confirmation"
+    assert detail["rls_package_ids"] == [detail_pkg]
+
+
+def test_linked_app_share_hint_does_not_recommend_viewer_identity(tmp_path, monkeypatch, pg_engine):
+    client, _admin = _client("pg", tmp_path, monkeypatch, pg_engine)
+    owner_token, _ = _owner()
+    from src.repositories import data_apps_repo
+
+    detail_pkg = _package_with_table("rls-linked-pkg", "rls_linked_tbl", "SELECT * FROM rls_linked_tbl")
+    data_apps_repo().create(slug="rls-linked", name="Rls Linked", owner_user_id="owner1", repo_mode="linked")
+    data_apps_repo().set_data_package_ids("rls-linked", [detail_pkg])
+    gid = _group_with_member("owner1", "rls-linked-grp")
+
+    r = client.put("/api/sharing/data_app/rls-linked", json={"group_ids": [gid]}, headers=_auth(owner_token))
+    assert r.status_code == 409, r.text
+    detail = r.json()["detail"]
+    assert detail["rls_package_ids"] == [detail_pkg]
+    assert "data_identity='viewer'" not in detail["hint"]
+    assert "Agnes does not run this app" in detail["hint"]
+
+
+def _confirmation_audits(resource: str) -> list[dict]:
+    from src.repositories import audit_repo
+
+    rows, _ = audit_repo().query(action="data_app.broad_share_confirmed", resource=resource, limit=50)
+    return rows
+
+
+def test_confirmed_broad_share_is_audited_with_the_policy_packages(tmp_path, monkeypatch, pg_engine):
+    client, _admin = _client("pg", tmp_path, monkeypatch, pg_engine)
+    owner_token, _ = _owner()
+    from src.repositories import data_apps_repo
+
+    detail_pkg = _package_with_table("rls-audit-pkg", "rls_audit_tbl", "SELECT * FROM rls_audit_tbl")
+    data_apps_repo().create(slug="rls-audit", name="Rls Audit", owner_user_id="owner1")
+    data_apps_repo().set_data_package_ids("rls-audit", [detail_pkg])
+    gid = _group_with_member("owner1", "rls-audit-grp")
+
+    r = client.put(
+        "/api/sharing/data_app/rls-audit",
+        json={"group_ids": [gid], "confirm_broad_share": True},
+        headers=_auth(owner_token),
+    )
+    assert r.status_code == 200, r.text
+
+    confirmed = _confirmation_audits("data_app:rls-audit")
+    assert len(confirmed) == 1
+    params = confirmed[0]["params"]
+    if isinstance(params, str):
+        import json
+
+        params = json.loads(params)
+    assert params["rls_package_ids"] == [detail_pkg]
+    assert params["group_ids"] == [gid]
+
+
+def test_confirmed_share_without_any_risk_writes_no_confirmation_audit(tmp_path, monkeypatch, pg_engine):
+    client, _admin = _client("pg", tmp_path, monkeypatch, pg_engine)
+    owner_token, _ = _owner()
+    from src.repositories import data_apps_repo
+
+    data_apps_repo().create(slug="calm-audit", name="Calm Audit", owner_user_id="owner1")
+    gid = _group_with_member("owner1", "calm-audit-grp")
+
+    r = client.put(
+        "/api/sharing/data_app/calm-audit",
+        json={"group_ids": [gid], "confirm_broad_share": True},
+        headers=_auth(owner_token),
+    )
+    assert r.status_code == 200, r.text
+    assert _confirmation_audits("data_app:calm-audit") == []
+
+
+def test_a_confirmed_everyone_share_with_no_carrier_group_writes_no_false_audit(tmp_path, monkeypatch, pg_engine):
+    client, _admin = _client("pg", tmp_path, monkeypatch, pg_engine)
+    owner_token, _ = _owner()
+    from app.services import library_sharing
+    from src.grant_scopes import EVERYONE_TARGET_ID
+    from src.repositories import data_apps_repo
+
+    detail_pkg = _package_with_table("rls-no-carrier-pkg", "rls_no_carrier_tbl", "SELECT * FROM rls_no_carrier_tbl")
+    data_apps_repo().create(slug="rls-no-carrier", name="Rls No Carrier", owner_user_id="owner1")
+    data_apps_repo().set_data_package_ids("rls-no-carrier", [detail_pkg])
+    monkeypatch.setattr(library_sharing, "carrier_group_id", lambda: None)
+
+    r = client.put(
+        "/api/sharing/data_app/rls-no-carrier",
+        json={"group_ids": [EVERYONE_TARGET_ID], "confirm_broad_share": True},
+        headers=_auth(owner_token),
+    )
+    assert r.status_code == 200, r.text
+    assert r.json()["group_ids"] == []
+    assert _confirmation_audits("data_app:rls-no-carrier") == []

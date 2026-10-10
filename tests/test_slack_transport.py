@@ -197,11 +197,24 @@ def test_get_slack_transport_unknown_value_falls_back_http(monkeypatch):
     assert ic.get_slack_transport() == "http"
 
 
+def _stub_socket_mode_response(monkeypatch):
+    import sys
+    import types
+
+    response = types.ModuleType("slack_sdk.socket_mode.response")
+    response.SocketModeResponse = lambda envelope_id, payload=None: types.SimpleNamespace(
+        envelope_id=envelope_id, payload=payload
+    )
+    monkeypatch.setitem(sys.modules, "slack_sdk", types.ModuleType("slack_sdk"))
+    monkeypatch.setitem(sys.modules, "slack_sdk.socket_mode", types.ModuleType("slack_sdk.socket_mode"))
+    monkeypatch.setitem(sys.modules, "slack_sdk.socket_mode.response", response)
+
+
 def test_socket_dispatcher_acks_envelope_before_scheduling(monkeypatch):
     """_on_request must call send_socket_mode_response(envelope_id) BEFORE
     it schedules the dispatch, and dispatch_event must receive the exact
     payload["event"] dict (byte-identical to the HTTP extraction)."""
-    pytest.importorskip("slack_sdk")  # optional 'slack-socket' extra; _on_request imports SocketModeResponse
+    _stub_socket_mode_response(monkeypatch)
     from services.slack_bot.socket_mode_client import SocketModeDispatcher
 
     order: list[str] = []
@@ -253,7 +266,7 @@ def test_socket_dispatcher_acks_envelope_before_scheduling(monkeypatch):
 def test_socket_dispatcher_ignores_non_event_callback(monkeypatch):
     """A non-event_callback payload (e.g. a hello) is still acked but not
     dispatched (slash/interactivity routing is a later phase)."""
-    pytest.importorskip("slack_sdk")  # optional 'slack-socket' extra; _on_request imports SocketModeResponse
+    _stub_socket_mode_response(monkeypatch)
     from services.slack_bot.socket_mode_client import SocketModeDispatcher
 
     acked: list[str] = []
@@ -464,7 +477,7 @@ def test_socket_dispatcher_routes_slash_commands(monkeypatch):
     ephemeral payload, mirroring the HTTP endpoint's sync ack body) and the
     raw payload dict — same fields as the HTTP form body — is handed to
     dispatch_command verbatim."""
-    pytest.importorskip("slack_sdk")
+    _stub_socket_mode_response(monkeypatch)
     from services.slack_bot.socket_mode_client import SocketModeDispatcher
 
     order: list[str] = []
@@ -518,7 +531,7 @@ def test_socket_dispatcher_routes_slash_commands(monkeypatch):
 def test_socket_dispatcher_slash_help_answers_in_ack(monkeypatch):
     """`/agnes` with empty/help text is answered synchronously inside the
     ack payload (mirrors the HTTP endpoint) — no dispatch is scheduled."""
-    pytest.importorskip("slack_sdk")
+    _stub_socket_mode_response(monkeypatch)
     from services.slack_bot.commands import _help_body
     from services.slack_bot.socket_mode_client import SocketModeDispatcher
 

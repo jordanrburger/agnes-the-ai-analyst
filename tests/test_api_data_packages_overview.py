@@ -1,11 +1,10 @@
 """``GET /api/admin/data-packages/overview`` — the typed read model behind the
 admin index of every Data Package and Memory Domain.
 
-`app.services.data_packages_overview` is the ONE computation both this route
-and the Jinja handler `admin_data_packages` (`app/web/router.py`) render from.
+`app.services.data_packages_overview` is the ONE computation behind this route.
 The tests below pin the JSON contract, that the literal `/overview` segment
-never shadows (or is shadowed by) `/{pkg_id}`, and that the two surfaces agree
-on the same rows rather than merely both existing.
+never shadows (or is shadowed by) `/{pkg_id}`, and that the canonical page path
+serves the React shell.
 """
 
 from __future__ import annotations
@@ -78,13 +77,6 @@ class TestContract:
         assert pkg["description"] == "0 tables. Keep a local copy so `agnes pull` syncs the data to your workspace."
         assert pkg["category"] is None
 
-    def test_description_helpers_fall_back_to_the_card_sentence(self):
-        from app.services.data_packages_overview import domain_description, package_description
-
-        assert domain_description(None, "Sales") == "Curated knowledge for the Sales domain."
-        assert domain_description("Own text", "Sales") == "Own text"
-        assert package_description("", 1).startswith("1 table. ")
-
     def test_table_count_and_source_types(self, seeded_app):
         from src.repositories import data_packages_repo
 
@@ -117,6 +109,27 @@ class TestContract:
                 "requirement": "required",
             }
         ]
+
+    def test_an_ungranted_package_has_no_sharing_rows(self, seeded_app):
+        pkg_id = _mk_pkg()
+        pkg = next(p for p in _overview(seeded_app)["packages"] if p["id"] == pkg_id)
+        assert pkg["sharing"] == []
+
+    def test_a_mixed_tier_package_lists_both_requirements(self, seeded_app):
+        from src.repositories import resource_grants_repo, user_groups_repo
+
+        pkg_id = _mk_pkg()
+        groups = user_groups_repo()
+        grants = resource_grants_repo()
+        for name, requirement in (("Everyone", "available"), ("Admin", "required")):
+            grants.create(
+                group_id=groups.get_by_name(name)["id"],
+                resource_type="data_package",
+                resource_id=pkg_id,
+                requirement=requirement,
+            )
+        pkg = next(p for p in _overview(seeded_app)["packages"] if p["id"] == pkg_id)
+        assert {row["requirement"] for row in pkg["sharing"]} == {"available", "required"}
 
     def test_packages_sort_by_name(self, seeded_app):
         _mk_pkg(name="Zeta")
@@ -199,19 +212,7 @@ class TestRouting:
         assert r.json()["id"] == pkg_id
 
 
-class TestParityWithTheJinjaPage:
-    def test_page_and_api_agree(self, seeded_app):
-        """The Jinja twin renders from the same model: every package and
-        domain the API returns has its row on the page, with the same
-        drilldown, and the tray states the same count."""
-        _mk_pkg(name="Parity Pkg")
-        _register_table("parity_loose")
-        body = _overview(seeded_app)
-        html = seeded_app["client"].get("/_legacy/admin/data-packages", headers=_auth(seeded_app["admin_token"])).text
-        for p in body["packages"]:
-            assert f'data-pkg-id="{p["id"]}"' in html
-            assert f'href="{p["drilldown_url"]}"' in html
-        for d in body["domains"]:
-            assert f'data-domain-id="{d["id"]}"' in html
-        n = len(body["unpackaged_tables"])
-        assert f"{n} table{'' if n == 1 else 's'} in no package" in html
+class TestPage:
+    def test_a_non_admin_is_refused(self, seeded_app):
+        r = seeded_app["client"].get("/admin/data-packages", headers=_auth(seeded_app["analyst_token"]))
+        assert r.status_code == 403

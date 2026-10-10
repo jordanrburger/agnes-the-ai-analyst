@@ -103,6 +103,30 @@ Claude Code session.
 If `agnes` isn't found at all, add `~/.local/bin` to your `PATH` or reinstall
 it using [How it works](/how-it-works#cli).
 
+## The CLI is too old to upgrade itself
+
+A CLI older than version 1.0.0 cannot recognise newer versions on the server,
+so `agnes update` and `agnes self-upgrade` say it is up to date when it is
+not. {{ brand }} refuses most requests from such a CLI. `agnes query`, for
+example, fails with a message saying the CLI can no longer upgrade itself.
+Some commands only report "426 Upgrade Required", and a few keep working,
+so check `agnes --version` whenever a command fails unexpectedly.
+
+Reinstall the CLI once. Your sign-in, settings and workspace stay as they
+are. On macOS or Linux:
+
+```bash
+curl -fsSL {{ server_url }}/cli/install.sh | bash
+```
+
+On Windows, repeat the CLI step of the guided setup on
+[How it works](/how-it-works#cli).
+
+Then run `agnes --version`. If it still shows the old version, an older copy
+installed with pip or pipx comes first on your `PATH`. Remove it with
+`pipx uninstall agnes-the-ai-analyst` or `pip uninstall agnes-the-ai-analyst`
+and check again. From then on the CLI upgrades itself.
+
 ## Data looks stale, or the CLI won't sync
 
 - Run `agnes status` to see when your data last synced, then `agnes pull` to
@@ -116,6 +140,28 @@ it using [How it works](/how-it-works#cli).
   the server side. Tell an admin which table is affected and when you expected
   it to update.
 
+## A file I just added to SharePoint is not in {{ brand }} yet
+
+Files from SharePoint arrive with a background sync, which can lag behind or
+get stuck. You can bring one folder up to date yourself: open its collection
+in the [Library](/library), search for the folder's path, check **Files up to
+date as of**, and click **Reindex folder**. The steps are in
+[Bringing a SharePoint folder up to date](/documentation/finding-data#bringing-a-sharepoint-folder-up-to-date).
+If the date stays old for every folder, tell an admin: the background sync
+itself has stopped.
+
+## The CLI says the server is upgrading
+
+{{ brand }} is restarting, usually for an upgrade, and is back within a minute
+or two. When the server says it is upgrading, commands that only read wait
+for it on their own, for up to two minutes. Everything else reports the
+problem straight away: a command that submits or changes something cannot
+tell whether it went through, so check before you run it again; file and
+data downloads stop and can simply be re-run; and your AI tool's {{ brand }}
+connection returns the error so the tool can retry. If the message says the
+server is "temporarily unavailable" rather than upgrading, nothing waits —
+try again in a minute, and tell an admin if it persists.
+
 ## My AI tool can't connect
 
 See the troubleshooting section of
@@ -127,7 +173,7 @@ trouble?** section on [How it works](/how-it-works#reference) lists more.
 ## Reporting a problem
 
 If your instance has issue reports turned on, you'll find **Report a
-problem** in the **Help** menu (the **Help** row in the navigation, or press
+problem** in the **Help** menu (the **?** button beside your account, or press
 `?`). It opens a short form:
 
 - **Title:** one line saying what's wrong.
@@ -142,7 +188,25 @@ have to describe them. On some instances the button opens your organization's
 own reporting form instead, and it collects the same details.
 
 To follow up, open [My reports](/me/issues). It shows each report's status,
-any replies and the full comment thread, where you can add more details.
+any replies and the full comment thread, where you can add more details and attach up to five
+files to a comment: browse for them, drop them anywhere on the comment box
+(the text you are writing included), or paste a screenshot.
+A comment can be formatted: select some text and a toolbar offers bold,
+italic, code, links, headings, lists, quotes and code blocks; Cmd/Ctrl+B and I
+work too, as does Markdown you type (`**bold**`, `- ` for a list). The box shows
+the formatting as you write, and Cmd/Ctrl+Enter sends the comment. A comment
+holds up to 8,000 characters; the counter under the box shows how many are
+used, and a longer comment cannot be sent.
+While a report is open and the page is in front, it checks for new replies
+every 10 seconds, so you need not reload, and a comment you are still writing
+stays put. Each file can be up to 50 MB. A file over 3.5 MB reaches support as a
+download link instead of an attachment: the link works for 30 days and needs
+no sign-in, so anyone who has it can download the file in that time. An
+instance with no public https address set takes files up to 3.5 MB only.
+When support replies, you also get a notification in your [Inbox](/inbox) that
+opens the report.
+Once support closes a report for good, it takes no more comments: report a
+new problem instead, from the link on that report.
 
 From the CLI:
 

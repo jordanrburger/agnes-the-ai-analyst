@@ -32,14 +32,18 @@ import logging
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.auth.access import require_admin
+from app.services.admin_queue_notify import refreshes_admin_queue
+from app.services.agent_share_notify import notify_agent_shared_with_you, notify_decision
+from src.grant_scopes import EVERYONE, carrier_group_id
 from src.repositories import (
     agents_repo,
     audit_repo,
     resource_grants_repo,
     share_requests_repo,
+    user_group_members_repo,
     user_groups_repo,
     users_repo,
 )
@@ -61,6 +65,7 @@ _DECISION_TO_STATUS = {"approve": "approved", "reject": "rejected"}
 
 class ShareRequestDecisionRequest(BaseModel):
     decision: str
+    note: Optional[str] = Field(default=None, max_length=500)
 
 
 class ShareRequestItem(BaseModel):
@@ -76,6 +81,7 @@ class ShareRequestItem(BaseModel):
     requested_group_name: str
     requested_by: str
     requested_by_email: str
+    requested_by_name: Optional[str] = None
     status: str
     decided_by: Optional[str] = None
     decided_by_email: Optional[str] = None
@@ -125,6 +131,7 @@ def _serialize(row: Dict[str, Any]) -> Dict[str, Any]:
         "requested_group_name": (group or {}).get("name") or row["requested_group_id"],
         "requested_by": row["requested_by"],
         "requested_by_email": (requester or {}).get("email") or row["requested_by"],
+        "requested_by_name": (requester or {}).get("name") or None,
         "status": row["status"],
         "decided_by": row.get("decided_by"),
         "decided_by_email": (decider or {}).get("email") if decider else None,
@@ -137,23 +144,27 @@ def _serialize(row: Dict[str, Any]) -> Dict[str, Any]:
 @router.get("", response_model=ShareRequestsListResponse)
 async def list_share_requests(
     status: Optional[str] = None,
+    resource_type: Optional[str] = None,
+    resource_id: Optional[str] = None,
     limit: int = 100,
     skip: int = 0,
     user: dict = Depends(require_admin),
 ):
-    """Comma-separated ``status`` (``pending``/``approved``/``rejected``),
+    """Comma-separated ``status`` (``pending``/``approved``/``rejected``/``withdrawn``),
     e.g. ``?status=pending``. Omitted returns every decision, newest first —
     the queue is also the audit trail of past approve/reject calls."""
     statuses: Optional[List[str]] = None
     if status:
         statuses = [s.strip() for s in status.split(",") if s.strip()]
-        invalid = [s for s in statuses if s not in ("pending", "approved", "rejected")]
+        invalid = [s for s in statuses if s not in ("pending", "approved", "rejected", "withdrawn")]
         if invalid:
             raise HTTPException(status_code=400, detail=f"invalid_status: {invalid}")
     limit = max(1, min(int(limit), 500))
     skip = max(0, int(skip))
 
-    items, total = share_requests_repo().list_for_admin(status=statuses, limit=limit, skip=skip)
+    items, total = share_requests_repo().list_for_admin(
+        status=statuses, resource_type=resource_type, resource_id=resource_id, limit=limit, skip=skip
+    )
     return {
         "data": [_serialize(r) for r in items],
         "total": total,
@@ -162,8 +173,46 @@ async def list_share_requests(
     }
 
 
-def _decide(request_id: str, *, decision: str, user: dict) -> Dict[str, Any]:
-    row = share_requests_repo().decide(request_id, status=decision, decided_by=user["id"])
+def _stale_reason(req: Dict[str, Any]) -> Optional[str]:
+    """Why an approve can no longer land, or ``None`` when it still can.
+
+    A request can sit in the queue for days; the world moves on. Plain
+    English on purpose: the admin UI shows this string as-is. No trailing
+    period, the UI appends its own sentence after it.
+    """
+    if req["resource_type"] != "agent":
+        return None
+    agent = agents_repo().get_by_id(req["resource_id"])
+    if not agent or agent.get("deleted_at"):
+        return "This agent has been deleted, so it can no longer be shared. Decline the request instead"
+    if agent.get("owner_user_id") != req["requested_by"]:
+        return "The person who asked no longer owns this agent. Decline the request, the new owner can ask again"
+    owner = users_repo().get_by_id(agent["owner_user_id"])
+    if owner is None:
+        return "This agent has no owner, so it can't answer anyone. Give it a new owner first"
+    if owner.get("active") is False:
+        who = owner.get("name") or owner.get("email") or "The owner"
+        return f"{who}'s account is deactivated, so the agent can't answer anyone. Give it a new owner first"
+    group_id = req["requested_group_id"]
+    if group_id != carrier_group_id():
+        if user_groups_repo().get(group_id) is None:
+            return "This group no longer exists. Decline the request instead"
+        if not user_group_members_repo().has_membership(req["requested_by"], group_id):
+            return "The person who asked is no longer a member of this group. Decline the request, or add them to the group first"
+    return None
+
+
+def _decide(request_id: str, *, decision: str, user: dict, note: Optional[str] = None) -> Dict[str, Any]:
+    if decision == "approved":
+        # Re-check BEFORE flipping the row, so a refusal leaves the request
+        # pending (the admin can still decline it). Missing/already-decided
+        # requests fall through to decide()'s 404 below.
+        pending = share_requests_repo().get(request_id)
+        if pending is not None and pending["status"] == "pending":
+            reason = _stale_reason(pending)
+            if reason:
+                raise HTTPException(status_code=409, detail=reason)
+    row = share_requests_repo().decide(request_id, status=decision, decided_by=user["id"], note=note)
     if row is None:
         raise HTTPException(status_code=404, detail="share_request_not_found_or_already_decided")
 
@@ -177,6 +226,7 @@ def _decide(request_id: str, *, decision: str, user: dict) -> Dict[str, Any]:
             row["resource_id"],
             assigned_by=user["id"],
             source=GRANT_SOURCE,
+            scope=EVERYONE if row["requested_group_id"] == carrier_group_id() else None,
         )
 
     _audit(
@@ -188,12 +238,19 @@ def _decide(request_id: str, *, decision: str, user: dict) -> Dict[str, Any]:
             "resource_id": row["resource_id"],
             "requested_group_id": row["requested_group_id"],
             "requested_by": row["requested_by"],
+            "note": row.get("note"),
         },
     )
+    notify_decision(row)
+    if decision == "approved" and row["resource_type"] == "agent":
+        notify_agent_shared_with_you(
+            row["resource_id"], row["requested_group_id"], actor_id=user["id"], from_request=True
+        )
     return _serialize(row)
 
 
 @router.patch("/{request_id}", response_model=ShareRequestItem)
+@refreshes_admin_queue
 async def decide_share_request(
     request_id: str,
     payload: ShareRequestDecisionRequest,
@@ -204,4 +261,5 @@ async def decide_share_request(
             status_code=400,
             detail=f"invalid_decision: must be one of {sorted(_DECISIONS)}, got {payload.decision!r}",
         )
-    return _decide(request_id, decision=_DECISION_TO_STATUS[payload.decision], user=user)
+    note = (payload.note or "").strip() or None
+    return _decide(request_id, decision=_DECISION_TO_STATUS[payload.decision], user=user, note=note)

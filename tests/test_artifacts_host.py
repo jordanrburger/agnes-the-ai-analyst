@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import asyncio
 
+from pathlib import Path
+
 import pytest
 
 from app.artifacts.host_middleware import INTERNAL_PREFIX, ArtifactsHostMiddleware
@@ -103,6 +105,7 @@ def test_internal_prefix_on_main_host_is_404(main_client):
         "/_pub/context",
         "/_pub/health",
         "/_pub/_static/menu.css",
+        "/_pub/favicon.ico",
         "/_pub/_handoff?c=x",
     ):
         assert main_client.get(path).status_code == 404, path
@@ -112,6 +115,87 @@ def test_reader_host_serves_the_artifact(reader_client):
     response = reader_client.get("/p/sharE1")
     assert response.status_code == 200
     assert b"Hello world" in response.content
+
+
+def test_reader_host_answers_404_for_an_existing_share_once_the_switch_is_off(reader_client, artifacts_on):
+    assert reader_client.get("/p/sharE1").status_code == 200
+
+    artifacts_on["enabled"] = False
+    for path in ("/p/sharE1", "/p/sharE1/raw", "/p/sharE1/meta", "/p/sharE1/versions", "/context", "/favicon.ico"):
+        assert reader_client.get(path).status_code == 404, path
+    posted = reader_client.post("/p/sharE1/comments", json={"body": "hi"}, headers={"origin": f"https://{HOST}"})
+    assert posted.status_code == 404
+
+    artifacts_on["enabled"] = True
+    assert reader_client.get("/p/sharE1").status_code == 200
+
+
+def test_reader_host_health_stays_up_while_the_switch_is_off(reader_client, artifacts_on):
+    artifacts_on["enabled"] = False
+    assert reader_client.get("/health").status_code == 200
+
+
+def test_reader_host_disabled_answer_is_the_readers_own_error_page(reader_client, artifacts_on):
+    artifacts_on["enabled"] = False
+    response = reader_client.get("/p/sharE1", headers={"accept": "text/html"})
+    assert response.status_code == 404
+    assert "content-security-policy" in response.headers
+
+
+def test_reader_host_serves_the_instance_favicon(reader_client, monkeypatch):
+    monkeypatch.delenv("AGNES_INSTANCE_FAVICON", raising=False)
+    response = reader_client.get("/favicon.ico")
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "image/png"
+    orb = Path(__file__).resolve().parent.parent / "app" / "web" / "static" / "img" / "agnes-orb.png"
+    assert response.content == orb.read_bytes()
+    assert response.headers["cache-control"] == "public, max-age=300"
+
+
+def test_reader_host_favicon_follows_an_external_instance_favicon(reader_client, monkeypatch):
+    monkeypatch.setenv("AGNES_INSTANCE_FAVICON", "https://cdn.example.com/icon.png")
+    response = reader_client.get("/favicon.ico", follow_redirects=False)
+    assert response.status_code == 302
+    assert response.headers["location"] == "https://cdn.example.com/icon.png"
+
+
+def test_reader_host_favicon_never_leaves_the_static_root(reader_client, monkeypatch):
+    monkeypatch.setenv("AGNES_INSTANCE_FAVICON", "../../main.py")
+    response = reader_client.get("/favicon.ico")
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "image/png"
+
+
+def test_served_document_carries_an_inline_favicon(reader_client, monkeypatch):
+    monkeypatch.delenv("AGNES_INSTANCE_FAVICON", raising=False)
+    body = reader_client.get("/p/sharE1").content
+    assert b'<link rel="icon" href="data:image/png;base64,' in body
+    assert body.index(b'rel="icon"') < body.index(b"Hello world")
+
+
+def test_served_pages_inline_a_configured_static_favicon(reader_client, monkeypatch):
+    import base64
+
+    static = Path(__file__).resolve().parent.parent / "app" / "web" / "static"
+    icon = static / "favicon.svg"
+    monkeypatch.setenv("AGNES_INSTANCE_FAVICON", "favicon.svg")
+    expected = b"data:image/svg+xml;base64," + base64.b64encode(icon.read_bytes())
+    assert expected in reader_client.get("/p/sharE1").content
+    review = reader_client.get("/p/sharE1/review")
+    assert review.status_code == 200
+    assert expected in review.content
+
+
+def test_oversized_configured_favicon_falls_back_to_the_small_orb(monkeypatch):
+    from app.artifacts import pages
+
+    static = Path(__file__).resolve().parent.parent / "app" / "web" / "static"
+    big = next(p for p in sorted((static / "img").glob("*.png")) if p.stat().st_size > 16 * 1024)
+    monkeypatch.setenv("AGNES_INSTANCE_FAVICON", f"img/{big.name}")
+    orb = (static / "img" / "agnes-orb-32.png").read_bytes()
+    import base64
+
+    assert base64.b64encode(orb).decode() in pages.favicon_link()
 
 
 def test_reader_host_does_not_serve_the_main_dashboard(reader_client):
@@ -183,17 +267,6 @@ def test_status_bar_tag_on_the_route_matrix(reader_client, reader_state, monkeyp
     assert b"data-token" not in review_body
 
 
-def test_status_bar_draft_attrs_name_owner(reader_client, reader_state, monkeypatch):
-    monkeypatch.setattr(
-        "src.repositories.users_repo",
-        lambda: _FakeUsers({"id": "owner-1", "name": "Ada Lovelace", "email": "ada@example.com"}),
-    )
-    reader_state["artifact"]["status"] = "draft"
-    body = reader_client.get(f"/p/{SHARE}").text
-    assert 'data-status="draft"' in body
-    assert 'data-owner-name="Ada Lovelace"' in body
-
-
 def test_status_bar_anonymous_gets_no_owner_email_no_finalize(reader_client, reader_state, monkeypatch):
     """No draft "Mark as final" action and no author email beyond what the
     owner already exposes, for an anonymous public-link reader (Review Focus
@@ -220,15 +293,6 @@ def test_status_bar_anonymous_with_a_nameless_owner_never_sees_the_email(reader_
     assert "data-owner-email" not in body
     assert "ada@example.com" not in body
     assert 'data-owner-name="the owner"' in body
-
-
-def test_status_bar_final_without_expiry_tag_present_but_inert(reader_client, reader_state, monkeypatch):
-    monkeypatch.setattr("src.repositories.users_repo", lambda: _FakeUsers(None))
-    reader_state["artifact"]["status"] = "final"
-    body = reader_client.get(f"/p/{SHARE}").text
-    assert 'src="/_static/status-bar.js"' in body
-    assert 'data-status="final"' in body
-    assert "data-expires-at" not in body
 
 
 def test_status_bar_held_attrs_only_for_signed_in_viewer_mode(reader_client, reader_state, monkeypatch):

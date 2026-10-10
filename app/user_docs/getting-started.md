@@ -33,7 +33,7 @@ A few things make it different from a general-purpose chatbot:
 ### 1. Sign in
 
 Open your organization's {{ brand }} address and sign in with the method
-your organization set up — for example your work Google or Microsoft
+your organization set up — for example your work Google, Microsoft or Okta
 account, or a link sent to your email. If you are not sure which to use, ask
 whoever invited you.
 
@@ -96,15 +96,62 @@ its address.
 |---|---|
 | [New chat](/chat) | Start a conversation with {{ brand }}. |
 | [Chats](/chats) | Every conversation you have had: search, pin, rename, archive or delete them. |
+| [Artifacts](/artifacts) | Pages, dashboards and documents published from {{ brand }} at a stable link you can share. Only shown when your instance has artifacts turned on. |
 | [Library](/library) | Everything you can use or already use — data packages, documents and files, knowledge, skills and plugins, and what others have shared with you — and the place to add more. Some instances split this into separate Marketplace, Data packages and Memory pages; the Library still links to them. |
 | [Definitions](/semantic-layer) | Your organization's official metric definitions and glossary of business terms. |
 | [Agents](/agents) | Build named, focused assistants over the data and knowledge you have. Only shown when your instance has agents turned on. |
 | [How {{ brand }} works](/how-it-works) | A tour of the product, plus step-by-step setup for connecting your own AI tools and the command-line tool. |
 | [What's new](/whats-new) | What changed in the version your instance runs. |
 
+You can shrink the navigation to a column of icons with the **Collapse
+navigation** button, or `Ctrl+\` (`Cmd+\` on a Mac), and bring it back the same
+way. Collapsed, it stays narrow, and pointing at an icon shows its name and its
+keyboard shortcut. On a phone or tablet the navigation is a bar with New chat,
+Search and a menu button; the menu opens over the page and
+holds everything else, Help and your account included.
+
+Your conversations are listed in the navigation too, pinned ones first, with a
+thin line between them and the most recent ones. Up to twenty are listed;
+**View all**, beside the **Chats** heading, opens every conversation. Choose
+the heading to fold the list away, and again to bring it back; the navigation
+remembers which you chose.
+
+Press `Ctrl+Shift+O` (`Shift+Cmd+O` on a Mac) on any page to start a new chat,
+even while you are typing. **Keyboard shortcuts** in the Help menu lists every
+shortcut.
+
+### Search
+
+Choose **Search** in the navigation, or press **Ctrl+K** (**Cmd+K** on a
+Mac) anywhere, to find a page, a conversation, an artifact, an agent,
+something in your Library, or a table, metric or document. Use the arrow keys
+to pick a result and **Enter** to open it. The top row always offers to ask
+{{ brand }} what you typed in a new chat; **Enter** picks it when what you type
+reads like a question and nothing matches it by name. Before you
+type anything, it suggests a few questions to ask {{ brand }} about the page you
+are on, such as how agents work when you are on Agents. Choosing one starts a
+new chat with the question filled in, ready to send.
+
+Admins also find every admin page here, so you can jump straight to, say,
+**Tokens** without opening the admin menu first.
+
+### Admin
+
+If you are an admin, the **Admin** row in the navigation, or **Admin** at the
+top of your account menu, switches the
+navigation to the admin pages: an overview of what needs your attention, then
+people, data, access and the rest of the instance settings. **API docs**
+opens the API guide and reference in a new tab. **Exit admin** at the top
+returns you to the page you came from. On a computer the admin navigation
+always stays at full width so every section and page keeps its name; if you
+collapsed the navigation, it is collapsed again when you exit admin. A number
+beside an admin page, such as Submissions or Corporate memory, counts the items
+waiting for an admin's decision there, and a closed section shows the total of
+its pages.
+
 ### The Help menu
 
-The **Help** row in the navigation opens a menu with everything for getting
+The **Help** button (**?**) beside your account opens a menu with everything for getting
 unstuck. Press `?` anywhere to open it (except while you
 are typing):
 
@@ -113,7 +160,11 @@ are typing):
   [Troubleshooting and getting help](/documentation/troubleshooting).
 - [How {{ brand }} works](/how-it-works) and [Documentation](/documentation)
   — the product tour and this user guide.
+- **Take {{ brand }} to your tools** — the steps for connecting an AI tool
+  you already use, in [How {{ brand }} works](/how-it-works#connect).
 - **What's new**, and **News** if your instance has news turned on.
+- **Keyboard shortcuts** — the shortcuts for Search, a new chat, collapsing
+  the navigation and opening Help.
 - **Start over onboarding** — or, for an admin whose instance is not set up
   yet, **Show setup steps**.
 
@@ -122,15 +173,28 @@ are typing):
 Your account menu (your name or picture) holds your personal pages:
 
 - [Profile](/me/profile) — your details, the groups you belong to, and your
-  access tokens for connecting other tools.
+  access tokens for connecting other tools. Your display name — the name
+  other people see next to your work — is edited there, or from the
+  terminal with `agnes auth set-name "Your Name"`. Your email address stays
+  the same, and signing in again does not undo the change.
 - [My connections](/me/connections) — your own connections to data sources
   and tools.
 - [Activity center](/me/activity) — your recent sessions, usage and data
-  access.
+  access. A model {{ brand }} has no price for (for example a Codex model) shows
+  its cost as "unknown (no price table)", and a total that includes one reads
+  "$X + unknown" — never as $0.
 - [Change password](/auth/password/change) — only if your instance uses
   password sign-in.
 - **My watches**, if your instance has artifacts turned on.
+- **My reports**, if your instance has issue reporting turned on — the
+  problems you reported. It is also in the Help menu.
 - **Logout**.
+
+The menu also has a **Theme** switch: light, dark, or the system setting.
+Until you pick one, {{ brand }} follows your operating system, so a computer
+set to dark mode gets the dark theme. The exception is an instance your
+admin has set to dark: it starts dark whatever your operating system says.
+Your choice is remembered in this browser.
 
 ## Tips for your first week
 

@@ -2,8 +2,7 @@
 
 Signals ride the deployment's own log pipeline by default — there is no
 separate telemetry sink to configure. An OTLP trace export is opt-in through
-``observability.otlp.endpoint`` and the ``otlp/headers`` vault row, with the
-standard ``OTEL_EXPORTER_OTLP_*`` variables as a deprecated fallback
+``observability.otlp.endpoint`` and the ``otlp/headers`` vault row
 (``src/observability/otel.py``).
 See ``docs/observability.md``.
 

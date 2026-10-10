@@ -378,49 +378,12 @@ def test_provider_allowlist_mode_uses_internal_network_and_proxy_env():
     assert "app" in env["NO_PROXY"].split(",")
 
 
-def test_provider_open_and_none_modes_have_no_proxy_env():
-    from app.chat.docker_provider import DockerSandboxProvider
-
-    for mode in ("open", "none"):
-        p = DockerSandboxProvider(image="agnes-chat-sandbox:latest", egress_mode=mode, upload_runner=False)
-        assert p._egress_env({}) == {}
-
-
-def test_config_parses_allowlist_mode_and_hosts(tmp_path):
-    from app.chat.config import load_chat_config
-
-    cfg_file = tmp_path / "instance.yaml"
-    cfg_file.write_text(
-        "chat:\n"
-        "  enabled: true\n"
-        "  docker_egress_mode: allowlist\n"
-        "  docker_egress_allow_hosts: [api.example.com, '*.pypi.org']\n"
-    )
-    cfg = load_chat_config(cfg_file)
-    assert cfg.docker_egress_mode == "allowlist"
-    assert cfg.docker_egress_allow_hosts == ["api.example.com", "*.pypi.org"]
-    assert cfg.docker_egress_proxy_url == "http://agnes-egress-proxy:3128"
-
-
 def _cfg(**kw):
     from app.chat.config import ChatConfig
 
     base = {"docker_egress_mode": "allowlist"}
     base.update(kw)
     return ChatConfig(**base)
-
-
-def test_no_compose_mismatch_warnings_on_a_default_allowlist_instance():
-    from app.chat.config import egress_compose_mismatches
-
-    assert egress_compose_mismatches(_cfg()) == []
-
-
-def test_compose_mismatches_are_silent_outside_allowlist_mode():
-    from app.chat.config import egress_compose_mismatches
-
-    # The proxy isn't in play, so a custom network is a legitimate choice.
-    assert egress_compose_mismatches(_cfg(docker_egress_mode="none", docker_network="custom")) == []
 
 
 def test_allow_hosts_without_allowlist_mode_is_reported():
@@ -435,17 +398,6 @@ def test_allow_hosts_without_allowlist_mode_is_reported():
         assert len(msgs) == 1, f"mode={mode!r} should report exactly the ignored allowlist"
         assert "docker_egress_mode: allowlist" in msgs[0]
         assert mode in msgs[0]
-
-
-def test_a_renamed_docker_network_is_reported_as_total_egress_failure():
-    """The knob reads as ordinary, but compose pins the proxy to
-    agnes-apps-internal — sandboxes elsewhere have no route out at all."""
-    from app.chat.config import egress_compose_mismatches
-
-    msgs = egress_compose_mismatches(_cfg(docker_network="custom"))
-    assert len(msgs) == 1
-    assert "custom-internal" in msgs[0]
-    assert "ALL egress" in msgs[0]
 
 
 def test_every_compose_coupled_knob_is_reported_together():

@@ -242,6 +242,7 @@ def _strip_title(raw: str) -> Optional[str]:
 # message often starts with — stripped from the fallback title's source line.
 # Digits are deliberately NOT in the class: "2024 revenue by region" must keep
 # its year.
+_ATTACHMENT_LINE = re.compile(r"^\s*\[Attached (?:image|file): uploads/([^\]\n]+)\]\s*$")
 _LEADING_MARKUP = re.compile(r"^[\s#>*\-•`]+")
 # Bold and code markers anywhere in the line ("**Draft** the section").
 # Single "*" and underscores stay: ``count(*)`` and ``orders_2024`` are
@@ -261,6 +262,30 @@ _FIRST_SENTENCE = re.compile(
 )
 
 
+_UPLOAD_REFERENCE = re.compile(r"(?<![\w/])uploads/([A-Za-z0-9][A-Za-z0-9._\-]{0,199})")
+_WORD_CHARACTER = re.compile(r"\w")
+_COMPOSED_ATTACHMENT_LINE = re.compile(
+    r"\[Attached (?:image|file): (uploads/[^\]\n]{1,200}?) — "
+    r"(?:open it with the Read tool|read it from your working directory) before answering\.\]"
+)
+
+
+def attachment_only_title(user_message: str) -> Optional[str]:
+    user_message = _COMPOSED_ATTACHMENT_LINE.sub(r"\1", user_message or "")
+    references = _UPLOAD_REFERENCE.findall(user_message)
+    if not references:
+        return None
+    if _WORD_CHARACTER.search(_UPLOAD_REFERENCE.sub("", user_message)):
+        return None
+    names = list(dict.fromkeys(references))
+    title = ", ".join(names[:3])
+    if len(names) > 3:
+        title += f" +{len(names) - 3}"
+    if len(title) > _TITLE_MAX_CHARS:
+        title = title[: _TITLE_MAX_CHARS - 1].rstrip() + "…"
+    return title
+
+
 def fallback_title(user_message: str) -> Optional[str]:
     """Deterministic title cut from the user's own first message.
 
@@ -276,11 +301,18 @@ def fallback_title(user_message: str) -> Optional[str]:
     if not user_message:
         return None
     line = ""
+    attached_name = ""
     for raw_line in user_message.splitlines():
+        attached = _ATTACHMENT_LINE.match(raw_line)
+        if attached:
+            attached_name = attached_name or attached.group(1).split(" — ")[0].strip()
+            continue
         candidate = _INLINE_MARKUP.sub("", _LEADING_MARKUP.sub("", raw_line)).strip()
         if candidate:
             line = candidate
             break
+    if not line:
+        line = attached_name
     if not line:
         return None
     sentence = _FIRST_SENTENCE.match(line)
@@ -329,9 +361,10 @@ def _generate_title_sync(
     model = _TITLE_MODEL
     try:
         if vertex is not None:
-            from connectors.llm.vertex_provider import to_vertex_model_id
+            from connectors.llm.vertex_provider import to_vertex_model_id, vertex_region_for_model
 
-            client = anthropic.AnthropicVertex(project_id=vertex[0], region=vertex[1], timeout=8.0)
+            region = vertex_region_for_model(_TITLE_MODEL, vertex[1])
+            client = anthropic.AnthropicVertex(project_id=vertex[0], region=region, timeout=8.0)
             model = to_vertex_model_id(_TITLE_MODEL)
         elif auth_token:
             client = anthropic.Anthropic(

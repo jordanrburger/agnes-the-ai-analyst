@@ -1018,15 +1018,9 @@
     font-size: 11px; color: var(--ds-text-muted);
   }
 
-  /* Specificity note: the winning rule is `[data-theme="paper"] .data-table
-     th` in paper-skin.css — an attribute selector, so a plain class chain
-     cannot reach it. Scoped on `[data-theme]` (any theme, not just paper) so
-     this holds in every palette. The column header must NOT land on
-     11px/700: that is the family label's treatment, and the two reading as
-     one level is the collision this pass exists to remove. */
   [data-theme] table.ax-rows thead th {
-    font-size: 10px; font-weight: 600; letter-spacing: .1em;
-    text-transform: uppercase; color: var(--ds-text-muted);
+    font-size: 12px; font-weight: 500;
+    color: var(--ds-text-muted);
     padding-bottom: 6px; white-space: nowrap;
   }
   .ax-rows td { vertical-align: middle; }
@@ -1727,6 +1721,16 @@
   /* Granted to nobody is a state worth seeing from the closed row, so it is
      said in the row's own meta rather than needing the row opened. */
   .ax-gs--bb.is-nobody .ax-gs__reach { color: var(--ds-accent-warn-ink, #92590a); }
+  .ax-gs__wait {
+    flex: none; font-size: 11.5px; font-weight: 600; white-space: nowrap;
+    padding: 1px 8px; border-radius: var(--ds-radius-pill);
+    background: var(--ds-accent-warn-bg); color: var(--ds-accent-warn-ink);
+  }
+  .ax-nobody .ax-gs__wait { margin: 0 6px; }
+  button.ax-gs__wait { border: 0; font-family: inherit; line-height: inherit; cursor: pointer; }
+  button.ax-gs__wait:hover { filter: brightness(.96); text-decoration: underline; }
+  button.ax-gs__wait:focus-visible { outline: 2px solid var(--ds-primary); outline-offset: 2px; }
+  .ax-chip--inline { font-size: 11px; padding: 1px 8px; vertical-align: 1px; }
 
   /* A bundle's rows name AUDIENCES, so the kind column has nothing to put in
      it — the kind belongs to the bundle, and is in its row above. */
@@ -2275,21 +2279,6 @@
   .ax-onebar .fbar__search input:focus { background: var(--ds-surface); border-color: var(--ds-primary); }
   .ax-onebar .fbar__search svg { left: 9px; width: 15px; height: 15px; }
 
-  .ax-onebar .fbar-filter__btn {
-    height: 32px; padding: 0 9px; font-size: 12.5px; font-weight: 500;
-    color: var(--ds-text-secondary); background: transparent; border-color: transparent;
-  }
-  .ax-onebar .fbar-filter__btn:hover {
-    color: var(--ds-text-primary);
-    background: color-mix(in srgb, var(--ds-text-primary) 5%, transparent);
-    border-color: transparent;
-  }
-  .ax-onebar .fbar-filter__btn.is-on {
-    color: var(--ds-primary); background: var(--ds-primary-light); border-color: transparent;
-  }
-  .ax-onebar .fbar-filter__btn svg { width: 14px; height: 14px; }
-  .ax-onebar .fbar-filter__n { min-width: 16px; height: 16px; font-size: 10.5px; }
-
   /* Band and column header to the Library's measurements: a 41px band, and a
      header that is filled, 10.5px/700, on the same 16px gutter as its rows. */
   .ax-fam__hd .fbar-grouptoggle { padding: 10px 16px; }
@@ -2305,7 +2294,7 @@
   .ax-table .ax-add { padding-left: 16px; padding-right: 16px; }
 
   /* ── The three ways to add, one look ─────────────────────────────────
-     "New group", "Add to this group" and "Share with another group" are the
+     "New group", "Grant access" and "Share with another group" are the
      same gesture at three levels of the tree, so they get one treatment with
      three labels rather than three near-misses of each other.
 
@@ -2603,6 +2592,7 @@
     line-height: 1.35;
   }
   .ax-r__nm--g { display: flex; align-items: center; gap: 8px; }
+  .ax-r--waiting .ax-r__nm--g { flex-wrap: wrap; row-gap: 4px; min-width: 0; }
   .ax-r__nm--g .ds-kindtag--glyph { width: 22px; height: 22px; }
   .ax-r__nm--g .ds-kindtag--glyph svg { width: 13px; height: 13px; }
 
@@ -2743,6 +2733,8 @@
     .ax-gs__counts { width: 100%; margin-left: 0; }
     .ax-gs__line { flex-wrap: wrap; }
     .ax-gs__line .ax-g__name, .ax-gs__reach { white-space: normal; }
+    .ax-gs__wait { flex: 0 1 auto; white-space: normal; }
+    .ax-gs__hd > .ax-gs__id { flex: 1 1 0; min-width: 0; }
     .ax-grow { margin-left: auto; }
   }
   @media (max-width: 900px) {
@@ -2751,10 +2743,6 @@
       grid-column: 2 / -1;
       margin-top: 4px;
       font-size: 12px;
-    }
-    .ax-r__rd::before {
-      content: "They will see: ";
-      color: var(--ds-text-muted);
     }
   }
 </style>
@@ -3143,6 +3131,9 @@
 </div>
 
 <div class="ax-toast flash" id="ax-toast" role="status" aria-live="polite"></div>
+
+<div data-agnes-island="share-request-review" data-agnes-spa-portal class="tailwindcss-preflight"></div>
+{{ spa_island_tags('src/islands/share-request-review/main.tsx') }}
 
 {# The create / rename flow. #}
 <script src="{{ static_url('js/components/group_drawer.js') }}"></script>

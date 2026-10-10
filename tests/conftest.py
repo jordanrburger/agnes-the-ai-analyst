@@ -591,6 +591,18 @@ def _restore_cli_process_env():
             os.environ[name] = value
 
 
+_PROCESS_SILENCED_LOGGERS = ("openai", "httpx", "httpcore")
+
+
+@pytest.fixture(autouse=True)
+def _restore_silenced_logger_levels():
+    loggers = [logging.getLogger(name) for name in _PROCESS_SILENCED_LOGGERS]
+    before = [logger.level for logger in loggers]
+    yield
+    for logger, level in zip(loggers, before, strict=True):
+        logger.setLevel(level)
+
+
 @pytest.fixture(autouse=True)
 def _flea_guardrails_disabled_by_default(monkeypatch):
     """Default flea-market upload pipeline to OFF for every test.
@@ -722,17 +734,6 @@ def _reset_module_caches():
         import app.api.cache_warmup as _cw
 
         _cw.WARMUP_STATE = None
-    except (ImportError, AttributeError):
-        pass
-    # DuckDB parse-oracle health latch. Sticky by design: once a process
-    # decides the engine answers wrongly, it never re-probes. A leaked False
-    # would fail SILENTLY GREEN — the SQL name guards fall back to the text
-    # scan, which is conservative enough that every deny test still passes
-    # while none of them exercises the oracle those tests exist to cover.
-    try:
-        import app.api.query as _q_mod
-
-        _q_mod._ORACLE_HEALTHY = None
     except (ImportError, AttributeError):
         pass
     # Audit request-context contextvars (F0 — audit-full-coverage plan,

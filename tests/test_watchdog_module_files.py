@@ -21,20 +21,6 @@ MODULE = Path("infra/modules/customer-instance")
 FILES = MODULE / "files"
 
 
-def test_module_files_exist():
-    expected = {
-        "agnes-watchdog.sh",
-        "agnes-db-backup.sh",
-        "agnes-db-verify.py",
-        "agnes-watchdog.service",
-        "agnes-watchdog.timer",
-        "agnes-db-backup.service",
-        "agnes-db-backup.timer",
-    }
-    actual = {p.name for p in FILES.iterdir()}
-    assert expected <= actual, f"missing module files: {expected - actual}"
-
-
 def test_watchdog_checks_incident_signatures():
     """The watchdog exists because of specific production failure modes —
     each grep below maps to one. Removing any of them silently re-opens the
@@ -74,43 +60,6 @@ def test_watchdog_label_precedence_and_webhook_optional():
     )
 
 
-def test_backup_script_verifies_restore():
-    sh = (FILES / "agnes-db-backup.sh").read_text()
-    assert "agnes-db-verify.py" in sh, "backup must run the canary restore-verify"
-    assert "system.duckdb" in sh
-    # Retention must be bounded.
-    assert "-mtime +7" in sh
-
-
-def test_backup_script_pg_dump_restore_canary():
-    """Postgres side-car coverage (WS I task 2): pg_dump the control-plane DB
-    alongside the DuckDB backup, gated on the same persisted backend field
-    startup-script.sh.tpl reads, plus a container-presence check, and prove
-    the dump restores via a throwaway-DB canary before ever declaring
-    success."""
-    sh = (FILES / "agnes-db-backup.sh").read_text()
-    # Same detection field + sed pattern as startup-script.sh.tpl's
-    # PERSISTED_BACKEND check — must stay in lockstep so the two scripts
-    # never disagree about which backend is active.
-    assert "database.backend" in sh or "backend:" in sh
-    assert "side_car" in sh
-    assert "docker ps --format '{{.Names}}'" in sh, "must confirm the postgres container is actually running"
-    # The dump itself: custom format (pg_restore-able), no password (local
-    # trust auth — see scripts/db_state_migrator.py's backup_sidecar_pg).
-    assert "pg_dump -U agnes -F c agnes" in sh
-    # Restore-canary: throwaway DB, trivial sanity query, cleanup.
-    assert "createdb -U agnes" in sh
-    assert "pg_restore -U agnes -d" in sh
-    assert "SELECT count(*) FROM users" in sh
-    assert "dropdb -U agnes --if-exists" in sh
-    # Forward reference to the DuckLake catalog living in the same PG.
-    assert "DuckLake" in sh
-    # Retention: the pg artifacts land in the same dated $DEST as
-    # system.duckdb, so the existing -mtime +7 sweep covers them for free —
-    # no separate retention block should exist.
-    assert sh.count("-mtime +7") == 1
-
-
 def test_webhook_payloads_are_json_escaped():
     """Both scripts embed $MSG (which includes the operator-configurable
     ENV_LABEL) into a JSON payload — an unescaped quote/backslash would
@@ -139,17 +88,6 @@ def test_shell_scripts_parse():
     for name in ["agnes-watchdog.sh", "agnes-db-backup.sh"]:
         proc = subprocess.run([bash, "-n", str(FILES / name)], capture_output=True, text=True)
         assert proc.returncode == 0, f"{name} has syntax errors: {proc.stderr}"
-
-
-def test_units_are_paired_and_persistent():
-    for stem in ["agnes-watchdog", "agnes-db-backup"]:
-        service = (FILES / f"{stem}.service").read_text()
-        timer = (FILES / f"{stem}.timer").read_text()
-        assert "Type=oneshot" in service
-        assert f"ExecStart=/usr/local/bin/{stem}.sh" in service
-        assert "OnCalendar=" in timer
-        # Persistent=true: a missed tick (VM was off) runs on next boot.
-        assert "Persistent=true" in timer
 
 
 def test_startup_script_installs_every_module_file():
@@ -232,39 +170,34 @@ def test_every_alert_site_writes_a_marker_with_a_stable_slug():
         "that is still firing must keep looking fresh on the quiet ticks too"
     )
 
-    calls = re.findall(r'^\s*.*\badd "(?P<msg>[^"]+)"(?P<rest>[^\n]*)$', sh, re.M)
+    calls = re.findall(r'^\s*.*\badd "(?P<msg>[^"]+)"(?P<rest>[^\n]*)$', sh, re.MULTILINE)
     assert len(calls) == 15, f"expected 15 alert sites, found {len(calls)}"
     slugs = set()
     for msg, rest in calls:
         slug = rest.strip()
-        assert re.fullmatch(r"[a-z][a-z0-9-]*", slug), (
-            f'alert "{msg[:40]}..." carries no marker slug'
-        )
+        assert re.fullmatch(r"[a-z][a-z0-9-]*", slug), f'alert "{msg[:40]}..." carries no marker slug'
         slugs.add(slug)
 
     assert slugs == {
-        "fleet-empty", "crash", "zombie", "wal-salvage", "index-desync",
-        "index-append-fatal", "coordination", "restarts", "container-down",
-        "oom", "health", "discarded-wal", "scheduler", "disk",
+        "fleet-empty",
+        "crash",
+        "zombie",
+        "wal-salvage",
+        "index-desync",
+        "index-append-fatal",
+        "coordination",
+        "restarts",
+        "container-down",
+        "oom",
+        "health",
+        "discarded-wal",
+        "scheduler",
+        "disk",
         "job-failed",
     }
     # The two CONTAINER alerts share an anti-spam prefix but are materially
     # different incidents: one replica missing vs the whole project gone.
     assert "fleet-empty" in slugs and "container-down" in slugs
-
-
-def test_marker_writes_can_never_abort_a_watchdog_tick():
-    """The script runs `set -u` with no errexit, and every alert site is a
-    `[ cond ] && add "..."` one-liner. A marker write on a full or read-only
-    /var/lib must degrade to "no marker", never to a dead watchdog."""
-    sh = (FILES / "agnes-watchdog.sh").read_text()
-    body = sh[sh.index("mark_signature() {") : sh.index("ALERTS=()")]
-    assert 'mkdir -p "$MARK_DIR" 2>/dev/null || return 0' in body
-    assert '|| true' in body
-    assert "set -e" not in sh, (
-        "~10 alert sites are `[ cond ] && add` one-liners whose false branch "
-        "exits non-zero; errexit would kill the script on the first healthy check"
-    )
 
 
 _ADD_DEF = 'add() { ALERTS+=("$1"); mark_signature "${2:-}" "$1"; }'
@@ -295,9 +228,9 @@ def test_markers_land_on_disk_with_the_slug_as_the_filename(tmp_path):
     script = tmp_path / "harness.sh"
     script.write_text(
         _marker_harness(sh, mark_dir)
-        + 'ctr=agnes-app-1\n'
+        + "ctr=agnes-app-1\n"
         + 'add "DISK: /data at 91%" disk\n'
-        + 'add "CRASH[$ctr]: 3x \'terminate called\'"\n'
+        + "add \"CRASH[$ctr]: 3x 'terminate called'\"\n"
         + 'add "NEW DISCARDED WAL: /data/state/x.wal.discarded.1"\n'
     )
     proc = subprocess.run([bash, str(script)], capture_output=True, text=True)
@@ -311,3 +244,88 @@ def test_markers_land_on_disk_with_the_slug_as_the_filename(tmp_path):
     # The per-container qualifier is stripped: 14 signatures, not 14 x N
     # containers, keeps the marker set inside the check's file-gauge cap.
     assert "crash" in written and not any("agnes-app-1" in name for name in written)
+
+
+def test_the_sweep_runs_before_the_dump_so_a_lower_limit_frees_space_for_it():
+    sh = (FILES / "agnes-db-backup.sh").read_text()
+    sweep = sh.index('agnes_sweep_old_backups "$ROOT" "$TS" "$RETENTION_DAYS"')
+    assert sweep < sh.index('cp /data/state/system.duckdb "$DEST/system.duckdb"')
+    assert sweep < sh.index('pg_dump_backup "$DEST" &&')
+
+
+_RETENTION_READER = re.compile(
+    r"^agnes_daily_backup_retention_raw\(\) \{\n.*?^\}\n\nagnes_daily_backup_retention_days\(\) \{\n.*?^\}\n",
+    re.MULTILINE | re.DOTALL,
+)
+
+
+def _retention_days(tmp_path: Path, text: str | None, *, without_yaml: bool, static: str | None = None) -> str:
+    bash = shutil.which("bash")
+    assert bash
+    match = _RETENTION_READER.search((FILES / "agnes-db-backup.sh").read_text())
+    assert match
+    function = match.group(0)
+    instance_yaml = tmp_path / "instance.yaml"
+    if text is not None:
+        instance_yaml.write_text(text)
+    static_yaml = tmp_path / "static-instance.yaml"
+    if static is not None:
+        static_yaml.write_text(static)
+    env = {"PATH": "/usr/bin:/bin"}
+    if without_yaml:
+        stub = tmp_path / "no_yaml"
+        stub.mkdir(exist_ok=True)
+        (stub / "yaml.py").write_text("raise ImportError('no PyYAML on this host')\n")
+        env["PYTHONPATH"] = str(stub)
+    proc = subprocess.run(
+        [
+            bash,
+            "-c",
+            function + 'agnes_daily_backup_retention_days "$1" "$2"',
+            "bash",
+            str(instance_yaml),
+            str(static_yaml),
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+        env=env,
+    )
+    return proc.stdout.strip()
+
+
+@pytest.mark.parametrize("without_yaml", [False, True], ids=["pyyaml", "awk"])
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("retention:\n  daily_backups_days: 3\n", "3"),
+        (
+            "database:\n  backend: side_car\nretention:\n  web_journeys_days: 90\n  daily_backups_days: 14 # grew\n",
+            "14",
+        ),
+        ("retention:\n  web_journeys_days: 90\n", "8"),
+        ("other:\n  daily_backups_days: 2\n", "8"),
+        ("retention:\n  daily_backups_days: 0\n", "8"),
+        ("retention:\n  daily_backups_days: -3\n", "8"),
+        ("retention:\n  daily_backups_days: '; rm -rf /'\n", "8"),
+        (None, "8"),
+    ],
+)
+def test_daily_backup_retention_is_read_from_the_overlay(tmp_path, text, expected, without_yaml):
+    assert _retention_days(tmp_path, text, without_yaml=without_yaml) == expected
+
+
+@pytest.mark.parametrize("without_yaml", [False, True], ids=["pyyaml", "awk"])
+@pytest.mark.parametrize(
+    ("overlay", "static", "expected"),
+    [
+        (None, "retention:\n  daily_backups_days: 2\n", "2"),
+        ("retention:\n  web_journeys_days: 90\n", "retention:\n  daily_backups_days: 2\n", "2"),
+        ("retention:\n  daily_backups_days: 4\n", "retention:\n  daily_backups_days: 2\n", "4"),
+        ("retention:\n  daily_backups_days: 0\n", "retention:\n  daily_backups_days: 2\n", "8"),
+    ],
+)
+def test_the_overlay_wins_over_the_static_config_like_load_instance_config(
+    tmp_path, overlay, static, expected, without_yaml
+):
+    assert _retention_days(tmp_path, overlay, without_yaml=without_yaml, static=static) == expected

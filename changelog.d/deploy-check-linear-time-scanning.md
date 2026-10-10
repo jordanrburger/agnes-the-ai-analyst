@@ -1,3 +1,0 @@
-### Fixed
-
-- **Pushing a data app with certain file contents could stall every request this server was handling for several seconds.** The deploy-time exposure scan (`data_apps.deploy_checks`) matched five of its patterns with regexes that were quadratic or cubic on a long run of whitespace, or on many repetitions of an opener like `fastify.register(` with no closing `)` — a single ~250 KB pushed file could take over ten seconds to scan, and Python's `re` holds the GIL for the whole match, so the scan (which runs inline on the deploy request) blocked every other request the process was serving too. All five now run in linear time, and every file the scan used to flag — or pass — still gets exactly the same result.

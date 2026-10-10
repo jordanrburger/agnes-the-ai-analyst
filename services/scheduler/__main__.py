@@ -34,6 +34,7 @@ import socket
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
@@ -68,19 +69,25 @@ _LAST_RUN_PATH = Path(os.environ.get("DATA_DIR", "/data")) / "state" / "schedule
 _last_run_lock = threading.Lock()
 
 
-def _load_last_run(job_names: set[str]) -> dict[str, "str | None"]:
+def _load_last_run(job_names: set[str], keep_others: bool = False) -> dict[str, "str | None"]:
     """Seed last_run from the durable file, keyed to the current job set.
 
     Only keys still present in ``job_names`` are carried over (a renamed or
     removed job's stale entry is dropped); jobs with no persisted entry start
     at ``None`` (== "never ran, due now"), preserving first-boot behavior.
+
+    ``keep_others`` also carries the persisted entries of names outside
+    ``job_names``. The startup call sets it: a row that is not configured at
+    start can appear later (runtime reconcile), and ``_persist_last_run``
+    writes this dict back whole, so dropping its entry here would erase the
+    row's last run the first time any job finishes.
     """
     seeded: dict[str, str | None] = {name: None for name in job_names}
     try:
         if _LAST_RUN_PATH.exists():
             stored = json.loads(_LAST_RUN_PATH.read_text())
             for name, ts in stored.items():
-                if name in seeded and isinstance(ts, str):
+                if isinstance(ts, str) and (keep_others or name in seeded):
                     seeded[name] = ts
             logger.info(
                 "scheduler: restored last_run for %d/%d jobs from %s",
@@ -155,25 +162,8 @@ _DEFAULTS = {
     "SCHEDULER_HEALTH_CHECK_INTERVAL": 5 * 60,
     "SCHEDULER_SCRIPT_RUN_INTERVAL": 1 * 60,
     "SCHEDULER_TICK_SECONDS": 30,
-    # LLM pipeline cadences (#176, #179 review). Defaults preserve the
-    # 10m / 15m / 17m coprime offset so the three jobs don't fire on the
-    # same tick and stack their API + DB load. The verification-detector
-    # default (900s) is also the source of truth for the health-check
-    # staleness grace window in app/api/health.py — single env var drives
-    # both, so an operator changing the cadence moves both.
     "SCHEDULER_SESSION_COLLECTOR_INTERVAL": 10 * 60,
-    # Drives the verification session-processor cadence AND the
-    # health-check staleness grace window in app/api/health.py
-    # (single env var → both, so an operator changing the cadence moves
-    # both). Name retained post session-pipeline refactor for operator
-    # compatibility — existing docker-compose env files keep working.
-    # SCHEDULER_VERIFICATION_SCHEDULE (see _verification_schedule()) can
-    # override the interval-derived cadence with a fixed schedule string
-    # (e.g. "daily 04:15") — when set, bump this interval to match the real
-    # cadence too, so the health-check grace window stays calibrated.
-    "SCHEDULER_VERIFICATION_DETECTOR_INTERVAL": 15 * 60,
     "SCHEDULER_USAGE_PROCESSOR_INTERVAL": 10 * 60,
-    "SCHEDULER_CORPORATE_MEMORY_INTERVAL": 17 * 60,
     # Conversation facet extraction (design 2026-09-14), BOTH corpora: the
     # `session-processor:facets` row (analyst JSONL) and the `session-facets`
     # enqueue row (chat). Hourly, an order of magnitude slower than the
@@ -186,11 +176,6 @@ _DEFAULTS = {
     # Both rows are omitted entirely when session_analysis is off or the
     # corpus is excluded; see `_session_facets_schedule`.
     "SCHEDULER_SESSION_FACETS_INTERVAL": 60 * 60,
-    # next-action-mining (spec 2026-09-16 §3): daily. Deterministic and
-    # LLM-free, so cadence is about freshness, not cost; deliberately NOT in
-    # the smallest min() below, same judgement as SESSION_FACETS. Omitted on
-    # a DuckDB-backed instance; see `_next_action_mining_schedule`.
-    "SCHEDULER_NEXT_ACTION_MINING_INTERVAL": 24 * 60 * 60,
     # Conversation-topic clustering (design 2026-09-16), assign-tick cadence.
     # Only ONE scheduler row (`session-topics-assign`) — the fit is
     # job-chained off the assign tick, not cron'd (see
@@ -351,9 +336,8 @@ def _iw_sync_schedule() -> Optional[str]:
     Any non-empty value that fails ``is_valid_schedule`` falls back to the
     default — defensive, matching ``_seconds_to_schedule``'s posture — so a
     typo in the env / YAML never produces a schedule string ``is_table_due``
-    would silently ignore. ``build_jobs`` runs once at container start, so a
-    UI edit to ``sync_schedule`` takes effect only on the next scheduler
-    restart.
+    would silently ignore. The scheduler re-derives its rows every minute
+    (:func:`reconcile_tick`), so an edit applies within about a minute.
     """
     from src.scheduler import is_valid_schedule
 
@@ -572,24 +556,22 @@ def _session_facets_schedule(corpus: str) -> "str | None":
     return _seconds_to_schedule(int(cfg["interval_minutes"]) * 60)
 
 
-def _next_action_mining_schedule() -> "str | None":
-    """Daily enqueue row for ``next-action-mining`` — Postgres only, because
-    the job reads a Postgres-only signal and writes a Postgres-only table; on
-    DuckDB the row is OMITTED rather than enqueued-and-no-oped."""
+def _corporate_memory_improve_schedule() -> "str | None":
     try:
+        from app.instance_config import get_memory_config
         from src.repositories import use_pg
 
-        if not use_pg():
+        if not use_pg() or get_memory_config() is None:
             return None
     except Exception:
-        logger.exception("scheduler: could not tell the app-state backend; no next-action-mining row")
+        logger.exception("scheduler: could not read corporate memory config; no corporate-memory-improve row")
         return None
-    return _seconds_to_schedule(_read_positive_int("SCHEDULER_NEXT_ACTION_MINING_INTERVAL"))
+    return _seconds_to_schedule(3600)
 
 
 def _artifacts_expiry_reminders_schedule() -> "str | None":
     """``every 15m`` for ``artifacts-expiry-reminders`` on Postgres, else
-    ``None`` (omitted, same discipline as :func:`_next_action_mining_schedule`).
+    ``None`` (omitted on DuckDB).
     A fixed cadence: it bounds how late a reminder may be, and is not an
     operator knob."""
     try:
@@ -601,6 +583,69 @@ def _artifacts_expiry_reminders_schedule() -> "str | None":
         logger.exception("scheduler: could not tell the app-state backend; no artifacts-expiry-reminders row")
         return None
     return "every 15m"
+
+
+def _wallet_reconcile_schedule() -> "str | None":
+    try:
+        from src.repositories import use_pg
+
+        if not use_pg():
+            return None
+    except Exception:
+        logger.exception("scheduler: could not tell the app-state backend; no wallet-reconcile row")
+        return None
+    return "every 1m"
+
+
+def _admin_queue_notifications_schedule() -> "str | None":
+    try:
+        from src.repositories import use_pg
+
+        if not use_pg():
+            return None
+    except Exception:
+        logger.exception("scheduler: could not tell the app-state backend; no admin-queue-notifications row")
+        return None
+    return "every 5m"
+
+
+def _agent_job_deliveries_schedule() -> "str | None":
+    try:
+        from src.repositories import use_pg
+
+        if not use_pg():
+            return None
+    except Exception:
+        logger.exception("scheduler: could not tell the app-state backend; no agent-job-deliveries row")
+        return None
+    return "every 1m"
+
+
+def _voice_call_sweep_schedule() -> "str | None":
+    try:
+        from src.repositories import use_pg
+
+        if not use_pg():
+            return None
+    except Exception:
+        logger.exception("scheduler: could not tell the app-state backend; no voice-call-sweep row")
+        return None
+    return "every 1m"
+
+
+def _wallet_catalog_sync_schedule() -> "str | None":
+    try:
+        from app.switches import switch_value
+        from src.repositories import use_pg
+
+        if not use_pg() or not switch_value("wallet"):
+            return None
+    except Exception:
+        logger.exception("scheduler: could not read the wallet switch; no wallet-catalog-sync row")
+        return None
+    from src.wallet import catalog
+
+    return f"every {int(catalog.CATALOG_SYNC_INTERVAL.total_seconds() // 3600)}h"
 
 
 def _artifacts_usage_telemetry_schedules() -> "tuple[str, str] | None":
@@ -719,44 +764,6 @@ def _subscription_renewal_schedule() -> Optional[str]:
     return _SUBSCRIPTION_RENEWAL_SCHEDULE_DEFAULT
 
 
-def _verification_schedule(verify_seconds: int) -> str:
-    """Resolve the verification-detector processor's cadence.
-
-    Read order:
-      1. ``SCHEDULER_VERIFICATION_SCHEDULE`` env override (validated via
-         ``is_valid_schedule``) — e.g. ``"daily 04:15"`` to pin the LLM-heavy
-         verification pass to a fixed off-peak time instead of firing every
-         N minutes/hours. Useful on instances where daytime CPU contention
-         with request-serving matters more than near-real-time verification
-         freshness.
-      2. Interval-derived ``"every Nm"``/``"every Nh"`` from
-         ``SCHEDULER_VERIFICATION_DETECTOR_INTERVAL`` (existing default
-         behavior, unchanged for instances that don't set the override).
-
-    An invalid override falls back to the interval-derived schedule rather
-    than crashing the scheduler on a typo.
-
-    IMPORTANT: the health check's staleness grace window
-    (``app/api/health.py::_verification_detector_grace_seconds``) reads
-    ``SCHEDULER_VERIFICATION_DETECTOR_INTERVAL`` directly and independently
-    of this override — an operator who pins a daily schedule here should
-    also set ``SCHEDULER_VERIFICATION_DETECTOR_INTERVAL=86400`` so the grace
-    window (2x the cadence) stays calibrated to the real ~24h gap between
-    runs instead of false-positiving a "stuck pipeline" warning every day.
-    """
-    from src.scheduler import is_valid_schedule
-
-    raw = os.environ.get("SCHEDULER_VERIFICATION_SCHEDULE", "").strip()
-    if raw:
-        if is_valid_schedule(raw):
-            return raw
-        logger.warning(
-            "scheduler: invalid SCHEDULER_VERIFICATION_SCHEDULE %r — falling back to interval-derived schedule",
-            raw,
-        )
-    return _seconds_to_schedule(verify_seconds)
-
-
 def resolved_tick_seconds() -> int:
     """Read + validate SCHEDULER_TICK_SECONDS in isolation (test helper)."""
     return _read_positive_int("SCHEDULER_TICK_SECONDS")
@@ -834,7 +841,6 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
     "data-refresh": {"kind": "data-refresh", "idempotency_key": "sync"},
     "marketplaces": {"kind": "marketplaces-sync", "idempotency_key": "marketplaces-sync"},
     "session-collector": {"kind": "session-collector", "idempotency_key": "session-collector"},
-    "corporate-memory": {"kind": "corporate-memory", "idempotency_key": "corporate-memory"},
     # wave-2G Task 5: DuckLake merge/expire/cleanup/VACUUM maintenance pass.
     # The handler itself (app/worker/kinds.py::_run_ducklake_maintenance)
     # no-ops when analytics.backend != "ducklake", so this row is enqueued
@@ -887,11 +893,9 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
         "kind": "session-facets",
         "idempotency_key": "session-facets",
     },
-    # next-action-mining (spec 2026-09-16 §3): registered on Postgres only —
-    # the job reads a Postgres-only signal and writes a Postgres-only table.
-    "next-action-mining": {
-        "kind": "next-action-mining",
-        "idempotency_key": "next-action-mining",
+    "corporate-memory-improve": {
+        "kind": "corporate-memory-improve",
+        "idempotency_key": "corporate-memory-improve",
     },
     # design 2026-09-16: conversation-topic clustering, assign half. The
     # handler (app/worker/kinds_session_topics.py::run_assign) no-ops when
@@ -909,6 +913,30 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
     "artifacts-expiry-reminders": {
         "kind": "artifacts-expiry-reminders",
         "idempotency_key": "artifacts-expiry-reminders",
+    },
+    "wallet-reconcile": {
+        "kind": "wallet-reconcile",
+        "idempotency_key": "wallet-reconcile",
+    },
+    "admin-queue-notifications": {
+        "kind": "admin-queue-notifications",
+        "idempotency_key": "admin-queue-notifications",
+    },
+    "wallet-catalog-sync": {
+        "kind": "wallet-catalog-sync",
+        "idempotency_key": "wallet-catalog-sync",
+    },
+    "agent-job-deliveries": {
+        "kind": "agent-job-deliveries",
+        "idempotency_key": "agent-job-deliveries",
+    },
+    "agent-job-sweep": {
+        "kind": "agent-job-sweep",
+        "idempotency_key": "agent-job-sweep",
+    },
+    "voice-call-sweep": {
+        "kind": "voice-call-sweep",
+        "idempotency_key": "voice-call-sweep",
     },
     # Workspace usage telemetry (spec 2026-09-26 §2). Postgres only — the
     # outbox is a Postgres-only table; both handlers no-op while
@@ -946,9 +974,7 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
     health = _read_positive_int("SCHEDULER_HEALTH_CHECK_INTERVAL")
     scripts = _read_positive_int("SCHEDULER_SCRIPT_RUN_INTERVAL")
     sess = _read_positive_int("SCHEDULER_SESSION_COLLECTOR_INTERVAL")
-    verify = _read_positive_int("SCHEDULER_VERIFICATION_DETECTOR_INTERVAL")
     usage = _read_positive_int("SCHEDULER_USAGE_PROCESSOR_INTERVAL")
-    corpmem = _read_positive_int("SCHEDULER_CORPORATE_MEMORY_INTERVAL")
     bqmeta = _read_positive_int("SCHEDULER_BQ_METADATA_REFRESH_INTERVAL")
     semsrc = _read_positive_int("SCHEDULER_SEMANTIC_SOURCES_REFRESH_INTERVAL")
     usageprune = _read_positive_int("SCHEDULER_USAGE_PRUNE_INTERVAL")
@@ -963,9 +989,7 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
         health,
         scripts,
         sess,
-        verify,
         usage,
-        corpmem,
         bqmeta,
         semsrc,
         usageprune,
@@ -1018,13 +1042,6 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
             _ENQUEUE_TIMEOUT_SEC,
             _ENQUEUE_BODIES["jira-org-refresh"],
         ),
-        # LLM pipeline (#176, #179 review). Cadences are deliberately offset
-        # (10m / 15m / 17m by default — all coprime modulo the 30s tick) so
-        # the three LLM-driven jobs don't fire on the same tick and stack
-        # their API + DB load. Driven by env so an operator can throttle
-        # without a code change; the verification-detector cadence is the
-        # single source of truth for the health-check staleness grace
-        # window in app/api/health.py (which uses 2x the cadence).
         (
             "session-collector",
             _seconds_to_schedule(sess),
@@ -1038,26 +1055,11 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
         # Adding a third processor in the future is one line here + one entry
         # in services/session_processors/__init__.py registry.
         (
-            "session-processor:verification",
-            _verification_schedule(verify),
-            "/api/admin/run-session-processor?processor=verification",
-            "POST",
-            900,
-        ),
-        (
             "session-processor:usage",
             _seconds_to_schedule(usage),
             "/api/admin/run-session-processor?processor=usage",
             "POST",
             300,
-        ),
-        (
-            "corporate-memory",
-            _seconds_to_schedule(corpmem),
-            "/api/jobs",
-            "POST",
-            _ENQUEUE_TIMEOUT_SEC,
-            _ENQUEUE_BODIES["corporate-memory"],
         ),
         # v30: TTL purge of blocked-bundle bytes. Cheap (just rmtree
         # + UPDATE), runs once daily at 04:00 UTC so the spike is
@@ -1395,18 +1397,17 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
                 _ENQUEUE_BODIES["session-facets"],
             )
         )
-    # next-action-mining (spec 2026-09-16 §3) — daily; Postgres only, see
-    # `_next_action_mining_schedule`.
-    mining_sched = _next_action_mining_schedule()
-    if mining_sched is not None:
+
+    improve_sched = _corporate_memory_improve_schedule()
+    if improve_sched is not None:
         jobs.append(
             (
-                "next-action-mining",
-                mining_sched,
+                "corporate-memory-improve",
+                improve_sched,
                 "/api/jobs",
                 "POST",
                 _ENQUEUE_TIMEOUT_SEC,
-                _ENQUEUE_BODIES["next-action-mining"],
+                _ENQUEUE_BODIES["corporate-memory-improve"],
             )
         )
 
@@ -1443,6 +1444,83 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
             )
         )
 
+    wallet_sched = _wallet_reconcile_schedule()
+    if wallet_sched is not None:
+        jobs.append(
+            (
+                "wallet-reconcile",
+                wallet_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["wallet-reconcile"],
+            )
+        )
+
+    admin_queue_sched = _admin_queue_notifications_schedule()
+    if admin_queue_sched is not None:
+        jobs.append(
+            (
+                "admin-queue-notifications",
+                admin_queue_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["admin-queue-notifications"],
+            )
+        )
+
+    deliveries_sched = _agent_job_deliveries_schedule()
+    if deliveries_sched is not None:
+        jobs.append(
+            (
+                "agent-job-deliveries",
+                deliveries_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["agent-job-deliveries"],
+            )
+        )
+
+    if deliveries_sched is not None:
+        jobs.append(
+            (
+                "agent-job-sweep",
+                deliveries_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["agent-job-sweep"],
+            )
+        )
+
+    voice_sweep_sched = _voice_call_sweep_schedule()
+    if voice_sweep_sched is not None:
+        jobs.append(
+            (
+                "voice-call-sweep",
+                voice_sweep_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["voice-call-sweep"],
+            )
+        )
+
+    catalog_sched = _wallet_catalog_sync_schedule()
+    if catalog_sched is not None:
+        jobs.append(
+            (
+                "wallet-catalog-sync",
+                catalog_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["wallet-catalog-sync"],
+            )
+        )
+
     # Workspace usage telemetry (spec 2026-09-26 §2) — Postgres only, see
     # `_artifacts_usage_telemetry_schedules`.
     telemetry_scheds = _artifacts_usage_telemetry_schedules()
@@ -1451,6 +1529,137 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
             jobs.append((name, sched, "/api/jobs", "POST", _ENQUEUE_TIMEOUT_SEC, _ENQUEUE_BODIES[name]))
 
     return jobs
+
+
+# --- Runtime reconcile (#2855) -------------------------------------------------
+#
+# ``build_jobs()`` used to run once at start, so a row whose presence or
+# cadence comes from runtime-editable config (``support-sync``, the
+# ``session_analysis`` rows) was frozen until the next restart. The loop now
+# re-derives the rows every RECONCILE_INTERVAL_SECONDS and applies the diff to
+# the live list. Adding a row and changing its schedule take effect on the next
+# reconcile; removing one waits for two consecutive absences, because several
+# row helpers read the vault or the database and report a transient failure as
+# "not configured" (``_support_sync_schedule`` returns None on any exception),
+# which must not unregister a retry row for a blip.
+
+#: How often the loop re-derives the job rows. A constant, not a setting: it is
+#: only the latency between an admin save and the row appearing.
+RECONCILE_INTERVAL_SECONDS = 60
+#: Consecutive reconciles a row must be absent from before it is dropped.
+_REMOVE_AFTER_MISSES = 2
+#: Extra pool workers over the job count at start, for rows added later.
+_RECONCILE_WORKER_HEADROOM = 8
+
+
+@dataclass
+class ReconcileResult:
+    added: list[str] = field(default_factory=list)
+    removed: list[str] = field(default_factory=list)
+    updated: list[str] = field(default_factory=list)
+
+    def __bool__(self) -> bool:
+        return bool(self.added or self.removed or self.updated)
+
+
+class _LogOnce(logging.Filter):
+    """Drop a record already emitted through this filter.
+
+    Row helpers log a warning for a bad config value on every call; called once
+    a minute that would fill the log with the same line.
+    """
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._seen: set[tuple[int, str]] = set()
+        self._thread = threading.get_ident()
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        # Pool workers log through this same logger while a reconcile runs;
+        # only the thread that built the rows is subject to the dedup.
+        if record.thread != self._thread:
+            return True
+        key = (record.levelno, record.getMessage())
+        if key in self._seen:
+            return False
+        self._seen.add(key)
+        return True
+
+
+@dataclass
+class _ReconcileState:
+    #: job name -> consecutive reconciles it has been absent from build_jobs()
+    misses: dict[str, int] = field(default_factory=dict)
+    log_once: _LogOnce = field(default_factory=_LogOnce)
+
+
+def reconcile_jobs(
+    jobs: list,
+    fresh: list,
+    misses: dict[str, int],
+    last_run: dict[str, "str | None"],
+) -> ReconcileResult:
+    """Apply ``fresh`` (a new ``build_jobs()``) to ``jobs`` in place.
+
+    Only the main loop thread reads ``jobs``, so mutating it between ticks is
+    safe. ``last_run`` keeps the entry of a removed row (its cadence survives a
+    quick re-enable); a row seen for the first time is seeded from the durable
+    file, and is due at once when it has never run.
+    """
+    result = ReconcileResult()
+    fresh_by_name = {row[0]: row for row in fresh}
+    live_names = {row[0] for row in jobs}
+
+    for i, row in enumerate(list(jobs)):
+        new = fresh_by_name.get(row[0])
+        if new is None:
+            misses[row[0]] = misses.get(row[0], 0) + 1
+            continue
+        misses.pop(row[0], None)
+        if new != row:
+            jobs[i] = new
+            result.updated.append(row[0])
+
+    for name in [n for n, count in misses.items() if count >= _REMOVE_AFTER_MISSES]:
+        jobs[:] = [row for row in jobs if row[0] != name]
+        del misses[name]
+        result.removed.append(name)
+
+    new_names = [row[0] for row in fresh if row[0] not in live_names]
+    if new_names:
+        unseen = {n for n in new_names if n not in last_run}
+        if unseen:
+            last_run.update(_load_last_run(unseen))
+        for row in fresh:
+            if row[0] in new_names:
+                jobs.append(row)
+                result.added.append(row[0])
+    return result
+
+
+def reconcile_tick(jobs: list, last_run: dict[str, "str | None"], state: _ReconcileState) -> ReconcileResult:
+    """One reconcile: rebuild the rows and apply the diff, never raising.
+
+    A failed ``build_jobs()`` leaves the list as it is and does not count as a
+    miss; the failure is logged once per distinct message.
+    """
+    logger.addFilter(state.log_once)
+    try:
+        try:
+            fresh = build_jobs()
+        except Exception:
+            logger.warning("scheduler: could not re-derive the job rows; keeping the current ones", exc_info=True)
+            return ReconcileResult()
+        result = reconcile_jobs(jobs, fresh, state.misses, last_run)
+    finally:
+        logger.removeFilter(state.log_once)
+    for name in result.added:
+        logger.info("scheduler: job added at runtime: %s", name)
+    for name in result.updated:
+        logger.info("scheduler: job schedule changed at runtime: %s", name)
+    for name in result.removed:
+        logger.info("scheduler: job removed at runtime: %s", name)
+    return result
 
 
 _running = True
@@ -1684,7 +1893,12 @@ def run():
     restart_baseline = _restart_baseline()
     restart_backoff = 0
 
-    jobs = build_jobs()
+    reconcile_state = _ReconcileState()
+    logger.addFilter(reconcile_state.log_once)
+    try:
+        jobs = build_jobs()
+    finally:
+        logger.removeFilter(reconcile_state.log_once)
     tick = resolved_tick_seconds()
     grace = resolved_startup_grace_seconds()
     bqmeta_offset = resolved_bq_metadata_initial_offset_seconds()
@@ -1710,7 +1924,7 @@ def run():
         logger.info("Scheduler shutdown during startup grace; exiting.")
         return
 
-    last_run: dict[str, str | None] = _load_last_run({name for name, *_ in jobs})
+    last_run: dict[str, str | None] = _load_last_run({name for name, *_ in jobs}, keep_others=True)
 
     # Suppress the first ``bq-metadata-refresh`` fire by pretending the
     # job ran ``bqmeta_offset`` seconds ago at startup. ``is_table_due``
@@ -1740,11 +1954,12 @@ def run():
     in_flight: set[str] = set()
     in_flight_started: dict[str, str] = {}
     in_flight_lock = threading.Lock()
-    executor = ThreadPoolExecutor(max_workers=max(4, len(jobs)))
+    executor = ThreadPoolExecutor(max_workers=max(4, len(jobs)) + _RECONCILE_WORKER_HEADROOM)
 
+    next_reconcile = time.monotonic() + RECONCILE_INTERVAL_SECONDS
     while _running:
         now_iso = datetime.now(timezone.utc).isoformat()
-        for job in jobs:
+        for job in list(jobs):
             # Most rows are a 5-tuple; the four enqueue-migrated jobs
             # (see _ENQUEUE_BODIES) carry a 6th json_body element.
             name, schedule, endpoint, method, timeout_sec = job[:5]
@@ -1785,6 +2000,9 @@ def run():
                 _restart_requested = True
                 _running = False
                 break
+        if time.monotonic() >= next_reconcile:
+            next_reconcile = time.monotonic() + RECONCILE_INTERVAL_SECONDS
+            reconcile_tick(jobs, last_run, reconcile_state)
         time.sleep(tick)
 
     if _restart_requested:

@@ -222,6 +222,7 @@ class AgentArtifact(Base):
     created_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), server_default=text("CURRENT_TIMESTAMP"), nullable=True
     )
+    turn_id: Mapped[str | None] = mapped_column(String, nullable=True)
 
 
 class AgentMemory(Base):
@@ -242,6 +243,9 @@ class AgentMemory(Base):
     #: frozen DuckDB backend has no matching columns and drops both values.
     source_turn_id: Mapped[str | None] = mapped_column(String, nullable=True)
     source_message_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    origin: Mapped[str | None] = mapped_column(String, nullable=True)
+    reason: Mapped[str | None] = mapped_column(String, nullable=True)
+    replaces_id: Mapped[str | None] = mapped_column(String, nullable=True)
     status: Mapped[str] = mapped_column(String, server_default=text("'pending'"), nullable=False)
     created_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), server_default=text("CURRENT_TIMESTAMP"), nullable=True
@@ -343,6 +347,17 @@ class AgentRun(Base):
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     duration_ms: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    turn_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    dispatched_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    cancel_requested_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    cancel_requested_by: Mapped[str | None] = mapped_column(String, nullable=True)
+    cancel_signalled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    cancel_signal_attempts: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
+    cancel_confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    completion_verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    compactions: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    end_detail: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    scrubbed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     __table_args__ = (
         Index("ix_agent_runs_agent_started", "agent_id", "started_at"),
@@ -354,4 +369,9 @@ class AgentRun(Base):
         # the one table in this feature with no natural ceiling.
         Index("ix_agent_runs_trigger", "trigger_kind", "trigger_ref", "started_at"),
         Index("ix_agent_runs_session", "session_id"),
+        Index(
+            "ix_agent_runs_cancel_unconfirmed",
+            "cancel_signalled_at",
+            postgresql_where=text("cancel_requested_at IS NOT NULL AND cancel_confirmed_at IS NULL"),
+        ),
     )

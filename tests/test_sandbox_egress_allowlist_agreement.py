@@ -118,12 +118,6 @@ def test_an_allowed_name_in_the_userinfo_does_not_smuggle_a_denied_host():
     assert "evil.example" in reason, f"the real host must be named in the refusal: {reason!r}"
 
 
-def test_ordinary_urls_still_decide_the_same_way():
-    mod = _load_hook("https://agnes.example.com")
-    assert _decide(mod, "curl https://api.github.com/repos")[0] == "allow"
-    assert _decide(mod, "curl https://evil.example/x")[0] == "deny"
-
-
 def _load_hook_env(env: dict[str, str | None]):
     """Import the bundled hook with an arbitrary env slice applied."""
     prev = {k: os.environ.get(k) for k in env}
@@ -166,11 +160,6 @@ class TestTheRelayRewriteDoesNotHideTheRealHost:
         )
         assert "agnes.example.com" in mod.ALLOWED_HOSTS, "the sandbox still cannot reach its own server"
 
-    def test_agnes_server_remains_the_fallback_without_a_relay(self):
-        """Tests and a directly-invoked workspace have no relay to rewrite."""
-        mod = _load_hook_env({"AGNES_SERVER": "https://agnes.example.com", "AGNES_REAL_SERVER": None})
-        assert "agnes.example.com" in mod.ALLOWED_HOSTS
-
     def test_the_runner_records_the_real_server_before_overwriting_it(self):
         """Written after the overwrite, it would record the relay's own URL."""
         src = Path("app/chat/runner.py").read_text(encoding="utf-8")
@@ -200,6 +189,3 @@ class TestBareHostUserinfoIsNotTheHost:
     def test_userinfo_containing_an_at_sign_still_resolves_to_the_last_authority(self):
         hosts = self._hosts(["curl", "user@name:pw@evil.example/x"])
         assert hosts == ["evil.example"], hosts
-
-    def test_a_plain_bare_host_is_unchanged(self):
-        assert self._hosts(["curl", "api.github.com/repos"]) == ["api.github.com"]

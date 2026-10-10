@@ -32,15 +32,15 @@ the four connector helpers (introspect/classify/test/materialize).
 from __future__ import annotations
 
 import asyncio
-import base64
 import logging
-import re
+import os
 import uuid
+from pathlib import Path
 from typing import Any
 
 import duckdb
-from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, Field, field_validator, model_validator
+from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from sqlalchemy import exc as sa_exc
 
 from app.auth.access import require_admin
@@ -50,8 +50,11 @@ from app.secrets_vault import (
     can_store_secrets,
 )
 from connectors.mcp import classifier as mcp_classifier
+from src import mcp_source_health
+from src.audit_helpers import log_safe
 from src.identifier_validation import is_safe_identifier
-from src.mcp_tool_shape import is_write_shaped, required_arguments, tool_name
+from src.mcp_tool_shape import input_schema_problem, is_write_shaped, required_arguments, tool_name
+from src.redaction import redact_secret
 
 # ``connectors.mcp.extractor`` (pulls in pandas) and ``connectors.mcp.client``
 # (pulls in the full ``mcp`` SDK) are import-time heavy — ~280ms / ~190ms
@@ -93,6 +96,7 @@ router = APIRouter(prefix="/api/admin", tags=["admin-mcp"])
 # ---------------------------------------------------------------------------
 
 _VALID_TRANSPORTS = ("stdio", "http", "sse")
+_CATALOG_ICON_DIR = Path(__file__).resolve().parents[1] / "web" / "static" / "icons" / "mcp"
 _VALID_MODES = (MATERIALIZE, PASSTHROUGH)
 
 
@@ -152,6 +156,68 @@ def _validate_auth_method(v: str | None) -> str | None:
 #: ever sees it. The rule itself lives with the repository that enforces it —
 #: it was a second copy here until it drifted (Devin Review on #1124).
 _validate_oauth_scope_coupling = validate_oauth_scope_coupling
+
+
+class MCPCatalogEntryResponse(BaseModel):
+    """One catalog entry (``src/mcp_catalog_data.json``) merged with live
+    connection state — the shape ``GET /mcp-catalog`` returns per entry."""
+
+    slug: str
+    name: str
+    description: str
+    category: str
+    endpoint: str
+    transport: str
+    auth_type: str
+    docs_url: str
+    verified_note: str | None = None
+    has_icon: bool
+    connected: bool
+    connected_source_id: str | None = None
+    connected_enabled: bool | None = None
+
+
+class MCPCatalogResponse(BaseModel):
+    entries: list[MCPCatalogEntryResponse]
+
+
+class MCPSourceCreated(BaseModel):
+    id: str
+
+
+class IntrospectedTool(BaseModel):
+    name: str
+    description: str | None = None
+    input_schema: dict[str, Any] | None = None
+    read_only: bool | None = None
+
+
+class MCPSourceIntrospection(BaseModel):
+    tools: list[IntrospectedTool]
+
+
+class MCPSourceGrantResult(BaseModel):
+    granted: int
+    already_granted: int
+    total: int
+    admin_only: int
+    skipped_disabled: int
+
+
+class MCPOAuthClient(BaseModel):
+    source_id: str
+    issuer: str | None = None
+    client_id: str | None = None
+    has_client_secret: bool = False
+    authorization_endpoint: str | None = None
+    token_endpoint: str | None = None
+    scopes: str | None = None
+    created_at: str | None = None
+    updated_at: str | None = None
+
+
+class MCPToolCreated(BaseModel):
+    tool_id: str
 
 
 class CreateMCPSourceRequest(BaseModel):
@@ -299,6 +365,14 @@ class MaterializeRequest(BaseModel):
 # ---------------------------------------------------------------------------
 
 
+def _validate_input_schema(v: dict[str, Any] | None) -> dict[str, Any] | None:
+    if v is not None:
+        problem = input_schema_problem(v)
+        if problem:
+            raise ValueError(problem)
+    return v
+
+
 class CreateToolRequest(BaseModel):
     tool_id: str | None = None  # auto-generated when omitted
     source_id: str
@@ -318,6 +392,11 @@ class CreateToolRequest(BaseModel):
     @classmethod
     def _check_mode(cls, v: str) -> str:
         return _validate_mode(v)
+
+    @field_validator("input_schema")
+    @classmethod
+    def _check_input_schema(cls, v: dict[str, Any] | None) -> dict[str, Any] | None:
+        return _validate_input_schema(v)
 
 
 class UpdateToolRequest(BaseModel):
@@ -343,6 +422,11 @@ class UpdateToolRequest(BaseModel):
             raise ValueError("source_id must be a non-empty string when provided")
         return v
 
+    @field_validator("input_schema")
+    @classmethod
+    def _check_input_schema(cls, v: dict[str, Any] | None) -> dict[str, Any] | None:
+        return _validate_input_schema(v)
+
     @field_validator("mode")
     @classmethod
     def _check_mode(cls, v: str | None) -> str | None:
@@ -361,6 +445,15 @@ class AddGrantRequest(BaseModel):
     # every write tool of an upstream in one action is too coarse an act to
     # be one flag away).
     allow_mutating: bool | None = None
+
+
+class ToolGrantResponse(BaseModel):
+    group_id: str
+    allow_mutating: bool
+
+
+class ToolGrantsListResponse(BaseModel):
+    grants: list[ToolGrantResponse]
 
 
 # ---------------------------------------------------------------------------
@@ -463,7 +556,7 @@ def _audit(
             params=params,
             params_before=params_before,
         )
-    except Exception:
+    except Exception:  # noqa: BLE001
         logger.warning("audit log failed for %s/%s", action, resource)
 
 
@@ -492,16 +585,11 @@ def _url_policy_report(row: dict[str, Any]) -> dict[str, Any] | None:
     policy applies: the secret rides the subprocess environment and ``url``
     is inert documentation nothing ever dials.
     """
-    if (row.get("transport") or "") not in ("http", "sse"):
-        return None
-    from app.instance_config import get_mcp_source_url_strict, get_ssrf_allowed_hosts
-    from src.net.mcp_source_url import check_source_url_dns_free
+    from app.api.mcp_policy import source_url_policy_verdict
 
-    verdict = check_source_url_dns_free(
-        row.get("url") or "",
-        strict=get_mcp_source_url_strict(),
-        allowed_hosts=get_ssrf_allowed_hosts(),
-    )
+    verdict = source_url_policy_verdict(row)
+    if verdict is None:
+        return None
     return {
         "verdict": "ok" if verdict.ok else "would_refuse",
         "reasons": [verdict.reason] if verdict.reason else [],
@@ -513,6 +601,46 @@ class UrlPolicyVerdict(BaseModel):
 
     verdict: str
     reasons: list[str] = []
+
+
+class MCPSourceLastCheckError(BaseModel):
+    """The most recent failed check, kept after a later success."""
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    at: str | None = None
+    phase: str | None = None
+    error_class: str | None = Field(default=None, alias="class")
+    http_status: int | None = None
+    message: str | None = None
+
+
+class MCPSourceLastCheck(BaseModel):
+    """What the latest real call to the source observed. ``available`` is false
+    when the instance cannot keep this record (it needs Postgres)."""
+
+    available: bool = False
+    checked_at: str | None = None
+    outcome: str | None = None
+    ok_at: str | None = None
+    error: MCPSourceLastCheckError | None = None
+
+
+class MCPSourceFunder(BaseModel):
+    """The user whose wallet paid for a purchased source."""
+
+    id: str
+    display: str | None = None
+
+
+class MCPSourceCreator(BaseModel):
+    """Who created the source: a user, an agent (with its funder) or Agnes itself."""
+
+    kind: str
+    id: str
+    display: str | None = None
+    label: str | None = None
+    funded_by: MCPSourceFunder | None = None
 
 
 class MCPSourceSummary(BaseModel):
@@ -534,19 +662,54 @@ class MCPSourceSummary(BaseModel):
     scope: str = "shared"
     connect_hint: str | None = None
     has_vault_secret: bool = False
+    has_env_secret: bool = False
     vault_secret_updated_at: str | None = None
     url_policy_verdict: UrlPolicyVerdict | None = None
     tool_count: int = 0
+    enabled_tool_count: int = 0
+    has_credential: bool = False
     created_at: str | None = None
     updated_at: str | None = None
+    purchased_access_id: str | None = None
+    editable: bool = True
+    possible_duplicate: bool = False
+    catalog_slug: str | None = None
+    catalog_icon_name: str | None = None
+    last_check: MCPSourceLastCheck = Field(default_factory=MCPSourceLastCheck)
+    created_by: MCPSourceCreator | None = None
+
+
+def _env_secret_present(row: dict[str, Any]) -> bool:
+    secret_env = row.get("auth_secret_env")
+    return bool(secret_env) and bool(os.environ.get(secret_env))
+
+
+def _has_credential(row: dict[str, Any], *, vault_secret_usable: bool) -> bool:
+    if vault_secret_usable:
+        return True
+    return _env_secret_present(row)
+
+
+def _vault_flags(secrets: Any, source_id: str) -> dict[str, bool]:
+    usable = secrets.get(source_id) is not None
+    return {
+        "has_vault_secret": usable or secrets.has(source_id),
+        "vault_secret_usable": usable,
+    }
 
 
 def _serialize_source(
     row: dict[str, Any],
     *,
     has_vault_secret: bool = False,
+    vault_secret_usable: bool = False,
     vault_secret_updated_at: str | None = None,
     tool_count: int = 0,
+    enabled_tool_count: int = 0,
+    possible_duplicate: bool = False,
+    catalog_match: dict[str, Any] | None = None,
+    purchased_access_id: str | None = None,
+    health: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Project a ``mcp_sources`` row to the API shape (timestamps as ISO).
 
@@ -575,11 +738,21 @@ def _serialize_source(
         "scope": row.get("scope") or "shared",
         "connect_hint": row.get("connect_hint"),
         "has_vault_secret": has_vault_secret,
+        "has_env_secret": _env_secret_present(row),
         "vault_secret_updated_at": vault_secret_updated_at,
-        "url_policy_verdict": _url_policy_report(row),
         "tool_count": tool_count,
+        "enabled_tool_count": enabled_tool_count,
+        "has_credential": _has_credential(row, vault_secret_usable=vault_secret_usable),
+        "possible_duplicate": possible_duplicate,
+        "catalog_slug": catalog_match["slug"] if catalog_match else None,
+        "catalog_icon_name": catalog_match["name"] if catalog_match else None,
+        "url_policy_verdict": _url_policy_report(row),
         "created_at": row["created_at"].isoformat() if row.get("created_at") else None,
         "updated_at": row["updated_at"].isoformat() if row.get("updated_at") else None,
+        "purchased_access_id": purchased_access_id,
+        "editable": purchased_access_id is None,
+        "last_check": (health or {}).get("last_check") or {"available": False},
+        "created_by": (health or {}).get("created_by"),
     }
 
 
@@ -634,6 +807,107 @@ def _serialize_tool(row: dict[str, Any]) -> dict[str, Any]:
         "created_at": row["created_at"].isoformat() if row.get("created_at") else None,
         "updated_at": row["updated_at"].isoformat() if row.get("updated_at") else None,
     }
+
+
+class MCPToolSummary(BaseModel):
+    """``_serialize_tool``'s shape — the tool list and update ``response_model``."""
+
+    tool_id: str
+    source_id: str | None = None
+    original_name: str | None = None
+    exposed_name: str | None = None
+    mode: str | None = None
+    table_id: str | None = None
+    input_schema: dict[str, Any] | None = None
+    description: str | None = None
+    mutating: bool = False
+    pii_fields: list[str] = []
+    rate_limit_pm: int | None = None
+    schedule: str | None = None
+    projection_map: dict[str, str] | None = None
+    enabled: bool = True
+    created_at: str | None = None
+    updated_at: str | None = None
+
+
+class PerUserSecretCoverage(BaseModel):
+    """One analyst who connected their own credential — identity and time only."""
+
+    user_id: str
+    email: str | None = None
+    name: str | None = None
+    updated_at: str | None = None
+
+
+class MCPConnectResult(BaseModel):
+    """The outcome of an OAuth connect round trip that redirected back to the
+    detail page: ``error`` is the readable message for ``?connect_error=``,
+    ``connected`` is true only when the caller now holds a token."""
+
+    connected: bool = False
+    error: str = ""
+
+
+class MCPSourceDetail(MCPSourceSummary):
+    """``get_mcp_source``'s shape: the summary plus tools, per-user coverage,
+    the OAuth client registration and the source-level grants."""
+
+    tools: list[MCPToolSummary] = []
+    per_user_secrets: list[PerUserSecretCoverage] = []
+    oauth_client: MCPOAuthClient | None = None
+    grants: list[str] = []
+    partial_grants: list[str] = []
+    connect_result: MCPConnectResult | None = None
+
+
+class MCPToolProposal(BaseModel):
+    """One introspected tool with the classifier's suggested mode."""
+
+    name: str
+    suggested_mode: str
+    reason: str | None = None
+    description: str | None = None
+    input_schema: dict[str, Any] | None = None
+    read_only: bool | None = None
+
+
+class MCPClassifyResponse(BaseModel):
+    proposals: list[MCPToolProposal] = []
+
+
+class MaterializedTable(BaseModel):
+    table: str
+    rows: int = 0
+    size_bytes: int | None = None
+    empty_upstream: bool = False
+
+
+class MaterializeError(BaseModel):
+    tool: str | None = None
+    error: str | None = None
+    code: str | None = None
+
+
+class LinkedProjectionSummary(BaseModel):
+    created: int = 0
+    updated: int = 0
+    hidden: int = 0
+    skipped: int = 0
+    columns: list[str] = []
+    projection_map: dict[str, str] | None = None
+
+
+class MCPMaterializeResult(BaseModel):
+    """The extractor's run summary, plus the linked-app projection when one ran."""
+
+    source_id: str | None = None
+    source_name: str | None = None
+    extract_duckdb: str | None = None
+    tables: list[MaterializedTable] = []
+    carried_forward: list[str] = []
+    errors: list[MaterializeError] = []
+    note: str | None = None
+    linked_projection: LinkedProjectionSummary | None = None
 
 
 def _per_user_secret_coverage(source_id: str) -> list[dict[str, Any]]:
@@ -781,14 +1055,14 @@ def _probe_caller_user_id(src: dict[str, Any], user: dict) -> str | None:
     try:
         if per_user_secrets_repo().get(src["id"], user["id"]):
             return user["id"]
-    except Exception:  # vault/db unavailable — keep the legacy path
+    except Exception:  # noqa: BLE001, S110
         pass
     try:
         from src.repositories import mcp_user_oauth_tokens_repo
 
         if mcp_user_oauth_tokens_repo().has(src["id"], user["id"]):
             return user["id"]
-    except Exception:  # vault/db unavailable — keep the legacy path
+    except Exception:  # noqa: BLE001, S110
         pass
     return None
 
@@ -886,7 +1160,21 @@ async def _check_source_url_or_400(row: dict) -> str:
     return verdict.warning
 
 
-@router.post("/mcp-sources", status_code=201)
+def _mutable_source(source_id: str, user: dict = Depends(require_admin)) -> None:
+    from app.api.mcp_policy import refuse_purchased_access_source
+
+    refuse_purchased_access_source(source_id, user_id=user.get("id"), surface="admin_mcp_source")
+
+
+def _mutable_tool(tool_id: str, user: dict = Depends(require_admin)) -> None:
+    from app.api.mcp_policy import refuse_purchased_access_source
+
+    tool = tool_registry_repo().get(tool_id)
+    if tool is not None:
+        refuse_purchased_access_source(tool.get("source_id"), user_id=user.get("id"), surface="admin_mcp_tool")
+
+
+@router.post("/mcp-sources", status_code=201, response_model=MCPSourceCreated)
 async def create_mcp_source(
     payload: CreateMCPSourceRequest,
     user: dict = Depends(require_admin),
@@ -931,6 +1219,7 @@ async def create_mcp_source(
     except (duckdb.ConstraintException, sa_exc.IntegrityError):
         # Same duplicate name, same 409, either backend — see update_mcp_source.
         raise HTTPException(status_code=409, detail="name_exists")
+    mcp_source_health.record_creator(source_id, "user", user["id"])
     # TCRD-236: a freshly registered source defaults to visible-to-everyone —
     # "works like today" — under the new ResourceType.MCP_SOURCE gate; an
     # admin narrows it afterwards on /admin/access. Best-effort: a failure
@@ -955,37 +1244,93 @@ async def create_mcp_source(
     return {"id": source_id}
 
 
+@router.get("/mcp-catalog", response_model=MCPCatalogResponse)
+async def list_mcp_catalog(
+    user: dict = Depends(require_admin),
+):
+    """The one-click catalog merged with live connection state."""
+    from src import mcp_catalog
+
+    sources = mcp_sources_repo().list_all()
+    by_normalized_url: dict[str, dict[str, Any]] = {}
+    for s in sources:
+        if s.get("transport") == "stdio":
+            continue
+        norm = mcp_catalog.normalize_endpoint(s.get("url"))
+        if norm and norm not in by_normalized_url:
+            by_normalized_url[norm] = s
+
+    entries = []
+    for entry in mcp_catalog.load_catalog():
+        norm = mcp_catalog.normalize_endpoint(entry["endpoint"])
+        matched = by_normalized_url.get(norm)
+        entries.append(
+            {
+                **entry,
+                "has_icon": (_CATALOG_ICON_DIR / f"{entry['slug']}.svg").is_file(),
+                "connected": matched is not None,
+                "connected_source_id": matched["id"] if matched else None,
+                "connected_enabled": bool(matched.get("enabled")) if matched else None,
+            }
+        )
+    return {"entries": entries}
+
+
 @router.get("/mcp-sources", response_model=list[MCPSourceSummary])
 async def list_mcp_sources(
     enabled_only: bool = False,
     user: dict = Depends(require_admin),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
+    from collections import Counter
+
+    from src import mcp_catalog
+
     repo = mcp_sources_repo()
     rows = repo.list_all(enabled_only=enabled_only)
     secrets = shared_secrets_repo()
-    # One query across every tool, grouped in Python — not one `list_for_source`
-    # call per row, which would turn a list endpoint into an N+1.
     tool_counts: dict[str, int] = {}
+    enabled_tool_counts: dict[str, int] = {}
     for t in tool_registry_repo().list_all():
         tool_counts[t["source_id"]] = tool_counts.get(t["source_id"], 0) + 1
+        if t.get("enabled", True):
+            enabled_tool_counts[t["source_id"]] = enabled_tool_counts.get(t["source_id"], 0) + 1
+    from src.wallet.access_classify import purchased_access_by_source
+
+    purchased = purchased_access_by_source()
+    normalized_urls = [mcp_catalog.normalize_endpoint(r.get("url")) for r in rows]
+    dup_counts = Counter(u for u in (mcp_catalog.normalize_endpoint(r.get("url")) for r in repo.list_all()) if u)
+    health = mcp_source_health.health_fields([r["id"] for r in rows])
     return [
-        _serialize_source(r, has_vault_secret=secrets.has(r["id"]), tool_count=tool_counts.get(r["id"], 0))
-        for r in rows
+        _serialize_source(
+            r,
+            **_vault_flags(secrets, r["id"]),
+            tool_count=tool_counts.get(r["id"], 0),
+            enabled_tool_count=enabled_tool_counts.get(r["id"], 0),
+            possible_duplicate=dup_counts.get(normalized_urls[i], 0) > 1,
+            catalog_match=mcp_catalog.match_catalog_entry(r.get("url")),
+            purchased_access_id=purchased.get(r["id"]),
+            health=health.get(r["id"]),
+        )
+        for i, r in enumerate(rows)
     ]
 
 
-@router.get("/mcp-sources/{source_id}")
+@router.get("/mcp-sources/{source_id}", response_model=MCPSourceDetail)
 async def get_mcp_source(
     source_id: str,
     user: dict = Depends(require_admin),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+    connect_error: str | None = Query(None),
+    connected: str | None = Query(None),
 ):
     """Detail view — includes the list of tools registered against this
     source, the shared vault secret's last-rotated timestamp
     (``vault_secret_updated_at``), and per-user secret coverage
     (``per_user_secrets`` — who has connected their own credential, and
     when; never the secret value)."""
+    from src import mcp_catalog
+
     repo = mcp_sources_repo()
     src = repo.get(source_id)
     if not src:
@@ -993,14 +1338,36 @@ async def get_mcp_source(
     tools_repo = tool_registry_repo()
     tools = tools_repo.list_for_source(source_id)
     secrets = shared_secrets_repo()
+    from src.wallet.access_classify import purchased_access_by_source
+
+    this_normalized = mcp_catalog.normalize_endpoint(src.get("url"))
+    possible_duplicate = False
+    if this_normalized:
+        possible_duplicate = any(
+            r["id"] != source_id and mcp_catalog.normalize_endpoint(r.get("url")) == this_normalized
+            for r in repo.list_all()
+        )
     out = _serialize_source(
         src,
-        has_vault_secret=secrets.has(source_id),
+        **_vault_flags(secrets, source_id),
         vault_secret_updated_at=secrets.get_updated_at(source_id),
         tool_count=len(tools),
+        enabled_tool_count=sum(1 for t in tools if t.get("enabled", True)),
+        possible_duplicate=possible_duplicate,
+        catalog_match=mcp_catalog.match_catalog_entry(src.get("url")),
+        purchased_access_id=purchased_access_by_source().get(source_id),
+        health=mcp_source_health.health_fields([source_id])[source_id],
     )
     out["tools"] = [_serialize_tool(t) for t in tools]
     out["per_user_secrets"] = _per_user_secret_coverage(source_id)
+    if connect_error or connected:
+        from app.api.mcp_oauth_connect import admin_connect_error_message
+        from src.repositories import mcp_user_oauth_tokens_repo
+
+        out["connect_result"] = {
+            "error": admin_connect_error_message(connect_error or ""),
+            "connected": bool(connected) and mcp_user_oauth_tokens_repo().get(source_id, user["id"]) is not None,
+        }
     # Whether an OAuth client is already registered for this source — the
     # detail page's register-vs-connect gate reads this instead of making a
     # second round trip. `None` for a non-oauth source (nothing to show).
@@ -1031,7 +1398,7 @@ async def get_mcp_source(
     return out
 
 
-@router.put("/mcp-sources/{source_id}", response_model=MCPSourceSummary)
+@router.put("/mcp-sources/{source_id}", response_model=MCPSourceSummary, dependencies=[Depends(_mutable_source)])
 async def update_mcp_source(
     source_id: str,
     payload: UpdateMCPSourceRequest,
@@ -1235,6 +1602,7 @@ async def update_mcp_source(
         # runs first, would have reported an internal error for a request that
         # had already dropped the source's credentials (Devin Review on #1124).
         raise HTTPException(status_code=409, detail="name_exists")
+    mcp_source_health.reset_for(source_id, previous=existing)
     fresh = repo.get(source_id)
     after = {k: (fresh or {}).get(k) for k in ("name", "transport", "command", "url", "enabled")}
     _audit(
@@ -1259,18 +1627,21 @@ async def update_mcp_source(
         },
         params_before={"before": before},
     )
+    fresh_tools = tool_registry_repo().list_for_source(source_id) if fresh else []
     return (
         _serialize_source(
             fresh,
-            has_vault_secret=shared_secrets_repo().has(source_id),
-            tool_count=len(tool_registry_repo().list_for_source(source_id)),
+            **_vault_flags(shared_secrets_repo(), source_id),
+            tool_count=len(fresh_tools),
+            enabled_tool_count=sum(1 for t in fresh_tools if t.get("enabled", True)),
+            health=mcp_source_health.health_fields([source_id])[source_id],
         )
         if fresh
         else {"id": source_id}
     )
 
 
-@router.delete("/mcp-sources/{source_id}", status_code=204)
+@router.delete("/mcp-sources/{source_id}", status_code=204, dependencies=[Depends(_mutable_source)])
 async def delete_mcp_source(
     source_id: str,
     user: dict = Depends(require_admin),
@@ -1326,7 +1697,7 @@ class SecretBody(BaseModel):
     value: str
 
 
-@router.put("/mcp-sources/{source_id}/secret", status_code=204)
+@router.put("/mcp-sources/{source_id}/secret", status_code=204, dependencies=[Depends(_mutable_source)])
 async def set_mcp_source_secret(
     source_id: str,
     body: SecretBody,
@@ -1353,6 +1724,7 @@ async def set_mcp_source_secret(
             status_code=409,
             detail="vault_key_not_configured: set AGNES_VAULT_KEY on the server before storing secrets",
         ) from exc
+    mcp_source_health.reset_for(source_id)
     _audit(
         conn,
         user["id"],
@@ -1362,7 +1734,7 @@ async def set_mcp_source_secret(
     )
 
 
-@router.delete("/mcp-sources/{source_id}/secret", status_code=204)
+@router.delete("/mcp-sources/{source_id}/secret", status_code=204, dependencies=[Depends(_mutable_source)])
 async def delete_mcp_source_secret(
     source_id: str,
     user: dict = Depends(require_admin),
@@ -1374,6 +1746,7 @@ async def delete_mcp_source_secret(
     if not src_repo.get(source_id):
         raise HTTPException(status_code=404, detail="mcp_source_not_found")
     shared_secrets_repo().delete(source_id)
+    mcp_source_health.reset_for(source_id)
     _audit(
         conn,
         user["id"],
@@ -1415,12 +1788,21 @@ def _oauth_redirect_uri() -> str:
     if not base:
         raise HTTPException(
             status_code=409,
-            detail="server.public_url is not configured — required to build the OAuth redirect_uri",
+            detail={
+                "error": "public_url_not_configured",
+                "message": "no public URL is configured for this server — required to build the OAuth "
+                "redirect_uri. Set one at /admin/server-config (Server config, server.public_url), "
+                "then retry.",
+            },
         )
     return f"{base}/api/mcp/oauth-client/callback"
 
 
-@router.post("/mcp-sources/{source_id}/oauth/register")
+@router.post(
+    "/mcp-sources/{source_id}/oauth/register",
+    response_model=MCPOAuthClient,
+    dependencies=[Depends(_mutable_source)],
+)
 async def register_oauth_client(
     source_id: str,
     payload: OAuthRegisterRequest | None = None,
@@ -1436,6 +1818,7 @@ async def register_oauth_client(
 
     from connectors.mcp.client import exc_summary as _exc_summary
     from connectors.mcp.oauth_client import (
+        ManualClientRequired,
         OAuthDiscoveryError,
         best_effort_revoke_registration,
         build_oauth_http_client,
@@ -1476,6 +1859,7 @@ async def register_oauth_client(
     # says. That is intended: discovery negotiates with an authorization
     # server, and relaxing the client to reach one on the intranet would give
     # up the guard that makes every OAuth hop safe (Devin on #1204).
+    as_metadata: dict[str, Any] | None = None
     try:
         async with build_oauth_http_client() as http_client:
             resource_meta = await discover_protected_resource_metadata(src["url"], client=http_client)
@@ -1511,7 +1895,18 @@ async def register_oauth_client(
                     client=http_client,
                 )
     except OAuthDiscoveryError as exc:
-        raise HTTPException(status_code=502, detail=f"oauth_discovery_failed: {_exc_summary(exc)}")
+        detail: dict[str, Any] = {
+            "error": "oauth_discovery_failed",
+            "message": f"oauth_discovery_failed: {_exc_summary(exc)}",
+            "redirect_uri": redirect_uri,
+            "manual_client": isinstance(exc, ManualClientRequired),
+        }
+        if as_metadata:
+            for key in ("authorization_endpoint", "token_endpoint", "issuer"):
+                value = as_metadata.get(key)
+                if value:
+                    detail[key] = value
+        raise HTTPException(status_code=502, detail=detail)
     except SSRFRejected as exc:
         # The discovery target (or an endpoint it advertised) resolved to a
         # blocked address — an admin-actionable configuration problem, not an
@@ -1634,6 +2029,7 @@ async def register_oauth_client(
             status_code=409,
             detail="vault_key_not_configured: set AGNES_VAULT_KEY on the server before storing secrets",
         ) from exc
+    mcp_source_health.reset_for(source_id)
     _audit(
         conn,
         user["id"],
@@ -1650,7 +2046,11 @@ async def register_oauth_client(
     return _serialize_oauth_client(fresh) if fresh else {"source_id": source_id}
 
 
-@router.put("/mcp-sources/{source_id}/oauth/client")
+@router.put(
+    "/mcp-sources/{source_id}/oauth/client",
+    response_model=MCPOAuthClient,
+    dependencies=[Depends(_mutable_source)],
+)
 async def set_oauth_client_config(
     source_id: str,
     payload: OAuthClientConfigRequest,
@@ -1793,6 +2193,7 @@ async def set_oauth_client_config(
             status_code=409,
             detail="vault_key_not_configured: set AGNES_VAULT_KEY on the server before storing secrets",
         ) from exc
+    mcp_source_health.reset_for(source_id)
     _audit(
         conn,
         user["id"],
@@ -1807,19 +2208,6 @@ async def set_oauth_client_config(
 # ---------------------------------------------------------------------------
 # Source actions — introspect / classify / test / materialize
 # ---------------------------------------------------------------------------
-
-
-_AUTH_HEADER_VALUE = re.compile(r"(?i)(authorization|x-api-key|api-key)(['\"]?\s*[:=]\s*['\"]?)[^\r\n'\",;]*")
-
-
-def _redact_secret(text: str, secret: str | None) -> str:
-    text = _AUTH_HEADER_VALUE.sub(lambda m: m.group(1) + m.group(2) + "[redacted]", text)
-    if not secret:
-        return text
-    forms = {secret, base64.b64encode(secret.encode()).decode()}
-    for form in sorted(forms, key=len, reverse=True):
-        text = text.replace(form, "[redacted]")
-    return text
 
 
 class PreviewIntrospectRequest(BaseModel):
@@ -1920,13 +2308,17 @@ async def preview_introspect_mcp_source(
     try:
         tools = await mcp_extractor.introspect_source_async(row, caller_user_id=user["id"])
     except Exception as exc:
-        summary = _redact_secret(_exc_summary(exc), payload.secret_value)
+        summary = redact_secret(_exc_summary(exc), payload.secret_value)
         logger.warning("preview introspect failed: %s", summary)
         raise HTTPException(status_code=502, detail=f"introspect_failed: {summary}")
     return {"tools": tools}
 
 
-@router.post("/mcp-sources/{source_id}/introspect")
+@router.post(
+    "/mcp-sources/{source_id}/introspect",
+    response_model=MCPSourceIntrospection,
+    dependencies=[Depends(_mutable_source)],
+)
 async def introspect_mcp_source(
     source_id: str,
     user: dict = Depends(require_admin),
@@ -1964,7 +2356,9 @@ async def introspect_mcp_source(
     return {"tools": tools}
 
 
-@router.post("/mcp-sources/{source_id}/classify")
+@router.post(
+    "/mcp-sources/{source_id}/classify", response_model=MCPClassifyResponse, dependencies=[Depends(_mutable_source)]
+)
 async def classify_mcp_source(
     source_id: str,
     user: dict = Depends(require_admin),
@@ -2020,14 +2414,40 @@ async def classify_mcp_source(
     }
 
 
-@router.post("/mcp-sources/{source_id}/test")
+class MCPSourceTestResult(BaseModel):
+    """``POST /mcp-sources/{id}/test`` — ``checked`` is false when the test was
+    blocked before any connection was attempted (``blocked_reason`` says why)."""
+
+    ok: bool
+    tool_count: int = 0
+    error: str | None = None
+    checked: bool = False
+    blocked_reason: str | None = None
+    last_check: MCPSourceLastCheck = Field(default_factory=MCPSourceLastCheck)
+
+
+def _test_blocked_reason(src: dict[str, Any], user: dict) -> str | None:
+    if not src.get("enabled", True):
+        return "disabled"
+    if (src.get("auth_method") or "").lower() == "oauth" and _probe_caller_user_id(src, user) is None:
+        return "missing_credential"
+    return None
+
+
+@router.post(
+    "/mcp-sources/{source_id}/test",
+    response_model=MCPSourceTestResult,
+    dependencies=[Depends(_mutable_source)],
+)
 async def test_mcp_source(
     source_id: str,
     user: dict = Depends(require_admin),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
-    """Lightweight connectivity probe. Returns ``{ok, tool_count, error}``;
-    HTTP 200 even on connect failure so the UI can render the diagnostic."""
+    """Connectivity probe. Returns ``{ok, tool_count, error, checked,
+    blocked_reason, last_check}``; HTTP 200 even on connect failure so the UI
+    can render the diagnostic. A test blocked before dialing (``url_policy``,
+    ``disabled``, ``missing_credential``) records no observation."""
     from connectors.mcp import extractor as mcp_extractor
     from connectors.mcp.client import exc_summary as _exc_summary
 
@@ -2035,36 +2455,48 @@ async def test_mcp_source(
     src = src_repo.get(source_id)
     if not src:
         raise HTTPException(status_code=404, detail="mcp_source_not_found")
-    # This probe dials like the others, so it must not reach a refused url —
-    # but it REPORTS rather than refuses. The contract above ("HTTP 200 even on
-    # connect failure so the UI can render the diagnostic") is the whole point
-    # of the button: an admin presses it to find out what is wrong. Answering a
-    # refused url with a 400 would withhold the one answer they came for, which
-    # is worse than either the unguarded version or a plain refusal. So the
-    # verdict becomes the diagnostic, and nothing is dialed
-    # (Devin Review on #1204).
     verdict = await _source_url_verdict(src)
+    blocked = _test_blocked_reason(src, user)
     if verdict is not None and not verdict.ok:
-        result = {"ok": False, "tool_count": 0, "error": f"url failed validation: {verdict.reason}"}
+        result = {
+            "ok": False,
+            "tool_count": 0,
+            "error": f"url failed validation: {verdict.reason}",
+            "checked": False,
+            "blocked_reason": "url_policy",
+        }
+    elif blocked is not None:
+        result = {
+            "ok": False,
+            "tool_count": 0,
+            "error": f"not checked: {blocked}",
+            "checked": False,
+            "blocked_reason": blocked,
+        }
     else:
         try:
             tools = await mcp_extractor.introspect_source_async(src, caller_user_id=_probe_caller_user_id(src, user))
             result = {"ok": True, "tool_count": len(tools), "error": None}
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001
             summary = _exc_summary(exc)
             logger.warning("test connection failed for source %s: %s", source_id, summary)
             result = {"ok": False, "tool_count": 0, "error": summary}
+        result.update({"checked": True, "blocked_reason": None})
+        await asyncio.to_thread(mcp_source_health.wait_for_pending)
+    result["last_check"] = mcp_source_health.health_fields([source_id])[source_id]["last_check"]
     _audit(
         conn,
         user["id"],
         "mcp_source.test",
         f"mcp_source:{source_id}",
-        {"ok": result["ok"], "tool_count": result["tool_count"]},
+        {"ok": result["ok"], "tool_count": result["tool_count"], "checked": result["checked"]},
     )
     return result
 
 
-@router.post("/mcp-sources/{source_id}/materialize")
+@router.post(
+    "/mcp-sources/{source_id}/materialize", response_model=MCPMaterializeResult, dependencies=[Depends(_mutable_source)]
+)
 async def materialize_mcp_source(
     source_id: str,
     payload: MaterializeRequest | None = None,
@@ -2204,7 +2636,14 @@ async def materialize_mcp_source(
 # ---------------------------------------------------------------------------
 
 
-@router.post("/mcp-tools", status_code=201)
+def _refuse_reserved_tool_name(exposed_name: str | None) -> None:
+    from app.api.mcp.foundation_tools import is_reserved_tool_name
+
+    if exposed_name and is_reserved_tool_name(exposed_name):
+        raise HTTPException(status_code=409, detail="tool_name_reserved")
+
+
+@router.post("/mcp-tools", status_code=201, response_model=MCPToolCreated)
 async def create_mcp_tool(
     payload: CreateToolRequest,
     user: dict = Depends(require_admin),
@@ -2215,9 +2654,13 @@ async def create_mcp_tool(
     The repo enforces mode-specific rules (e.g. materialize requires
     ``schedule``); we surface those as 400s.
     """
+    from app.api.mcp_policy import refuse_purchased_access_source
+
+    refuse_purchased_access_source(payload.source_id, user_id=user.get("id"), surface="admin_mcp_tool_create")
     src_repo = mcp_sources_repo()
     if not src_repo.get(payload.source_id):
         raise HTTPException(status_code=404, detail="mcp_source_not_found")
+    _refuse_reserved_tool_name(payload.exposed_name)
     tool_id = payload.tool_id or str(uuid.uuid4())
     repo = tool_registry_repo()
     if repo.get(tool_id) is not None:
@@ -2242,6 +2685,9 @@ async def create_mcp_tool(
         raise HTTPException(status_code=400, detail=str(exc))
     except duckdb.ConstraintException as exc:
         raise HTTPException(status_code=409, detail=str(exc))
+    from app.services.mcp_member_access import grant_new_tool
+
+    grant_new_tool(payload.source_id, tool_id)
     _audit(
         conn,
         user["id"],
@@ -2256,7 +2702,7 @@ async def create_mcp_tool(
     return {"tool_id": tool_id}
 
 
-@router.get("/mcp-tools")
+@router.get("/mcp-tools", response_model=list[MCPToolSummary])
 async def list_mcp_tools(
     source_id: str | None = None,
     user: dict = Depends(require_admin),
@@ -2287,7 +2733,7 @@ async def get_mcp_tool(
     return out
 
 
-@router.put("/mcp-tools/{tool_id}")
+@router.put("/mcp-tools/{tool_id}", response_model=MCPToolSummary, dependencies=[Depends(_mutable_tool)])
 async def update_mcp_tool(
     tool_id: str,
     payload: UpdateToolRequest,
@@ -2302,11 +2748,18 @@ async def update_mcp_tool(
 
     # If source_id is being changed, validate the new source exists.
     if payload.source_id and payload.source_id != existing.get("source_id"):
+        from app.api.mcp_policy import refuse_purchased_access_source
+
+        refuse_purchased_access_source(payload.source_id, user_id=user.get("id"), surface="admin_mcp_tool_move")
         if not mcp_sources_repo().get(payload.source_id):
             raise HTTPException(status_code=404, detail="mcp_source_not_found")
 
     merged = _merge_tool_patch(existing, payload)
-    before = {k: existing.get(k) for k in ("source_id", "exposed_name", "mode", "schedule", "enabled")}
+    if merged["exposed_name"] != existing.get("exposed_name"):
+        _refuse_reserved_tool_name(merged["exposed_name"])
+    audited = ("source_id", "exposed_name", "mode", "schedule", "enabled", "mutating")
+    before = {k: existing.get(k) for k in audited}
+    changed_fields = sorted(k for k in payload.model_fields_set if k in merged and merged[k] != existing.get(k))
     try:
         repo.upsert(**merged)
     except ValueError as exc:
@@ -2314,13 +2767,22 @@ async def update_mcp_tool(
     except duckdb.ConstraintException as exc:
         raise HTTPException(status_code=409, detail=str(exc))
     fresh = repo.get(tool_id)
-    after = {k: (fresh or {}).get(k) for k in ("source_id", "exposed_name", "mode", "schedule", "enabled")}
-    _audit(
-        conn,
-        user["id"],
-        "mcp_tool.update",
-        f"mcp_tool:{tool_id}",
-        {"after": after},
+    newly_live = (
+        fresh is not None
+        and fresh.get("enabled", True)
+        and (not existing.get("enabled", True) or fresh.get("source_id") != existing.get("source_id"))
+    )
+    if newly_live:
+        from app.services.mcp_member_access import grant_new_tool
+
+        grant_new_tool(fresh["source_id"], tool_id)
+    after = {k: (fresh or {}).get(k) for k in audited}
+    after["changed_fields"] = changed_fields
+    log_safe(
+        user_id=user["id"],
+        action="mcp_tool.update",
+        resource=f"mcp_tool:{tool_id}",
+        params={"after": after},
         params_before={"before": before},
     )
     return _serialize_tool(fresh) if fresh else {"tool_id": tool_id}
@@ -2342,7 +2804,7 @@ class ProjectionMapRequest(BaseModel):
     projection_map: dict[str, str] | None = None
 
 
-@router.put("/mcp-tools/{tool_id}/projection-map")
+@router.put("/mcp-tools/{tool_id}/projection-map", dependencies=[Depends(_mutable_tool)])
 async def set_mcp_tool_projection_map(
     tool_id: str,
     payload: ProjectionMapRequest,
@@ -2382,7 +2844,7 @@ async def set_mcp_tool_projection_map(
     return _serialize_tool(fresh) if fresh else {"tool_id": tool_id}
 
 
-@router.delete("/mcp-tools/{tool_id}", status_code=204)
+@router.delete("/mcp-tools/{tool_id}", status_code=204, dependencies=[Depends(_mutable_tool)])
 async def delete_mcp_tool(
     tool_id: str,
     user: dict = Depends(require_admin),
@@ -2413,7 +2875,11 @@ async def delete_mcp_tool(
 # ---------------------------------------------------------------------------
 
 
-@router.post("/mcp-sources/{source_id}/grants")
+@router.post(
+    "/mcp-sources/{source_id}/grants",
+    response_model=MCPSourceGrantResult,
+    dependencies=[Depends(_mutable_source)],
+)
 async def add_mcp_source_grant(
     source_id: str,
     payload: AddGrantRequest,
@@ -2531,7 +2997,7 @@ async def add_mcp_source_grant(
     }
 
 
-@router.delete("/mcp-sources/{source_id}/grants/{group_id}", status_code=204)
+@router.delete("/mcp-sources/{source_id}/grants/{group_id}", status_code=204, dependencies=[Depends(_mutable_source)])
 async def remove_mcp_source_grant(
     source_id: str,
     group_id: str,
@@ -2561,6 +3027,18 @@ async def remove_mcp_source_grant(
     )
 
 
+@router.get("/mcp-tools/{tool_id}/grants", response_model=ToolGrantsListResponse)
+async def list_mcp_tool_grants(
+    tool_id: str,
+    user: dict = Depends(require_admin),
+):
+    """Which groups already hold a grant on this tool."""
+    repo = tool_registry_repo()
+    if not repo.get(tool_id):
+        raise HTTPException(status_code=404, detail="mcp_tool_not_found")
+    return {"grants": repo.grant_rows_for_tool(tool_id)}
+
+
 class MCPToolGrantResult(BaseModel):
     """``add_mcp_tool_grant``'s response shape — the STORED grant, not the
     request (an omitted ``allow_mutating`` leaves an existing grant's flag
@@ -2572,7 +3050,7 @@ class MCPToolGrantResult(BaseModel):
     allow_mutating: bool
 
 
-@router.post("/mcp-tools/{tool_id}/grants", response_model=MCPToolGrantResult)
+@router.post("/mcp-tools/{tool_id}/grants", response_model=MCPToolGrantResult, dependencies=[Depends(_mutable_tool)])
 async def add_mcp_tool_grant(
     tool_id: str,
     payload: AddGrantRequest,
@@ -2620,7 +3098,7 @@ async def add_mcp_tool_grant(
     }
 
 
-@router.delete("/mcp-tools/{tool_id}/grants/{group_id}", status_code=204)
+@router.delete("/mcp-tools/{tool_id}/grants/{group_id}", status_code=204, dependencies=[Depends(_mutable_tool)])
 async def remove_mcp_tool_grant(
     tool_id: str,
     group_id: str,

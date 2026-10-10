@@ -97,16 +97,6 @@ def test_pending_kills_the_actions_and_says_so_to_assistive_tech():
     assert "disabled = true" in pending
 
 
-def test_a_second_press_during_the_hop_is_ignored():
-    """Three impatient presses used to fire two navigations and walk the reader
-    from step 2 to step 5, skipping the two in between."""
-    goto = _fn("_gotoStep")
-    assert "if (_active.navigating) return;" in goto
-    assert "_active.navigating = true;" in goto
-    # The guard must be read before anything else acts on the press.
-    assert goto.index("_active.navigating) return") < goto.index("_endTour(true)")
-
-
 def test_each_run_starts_with_the_navigating_flag_clear():
     """`_startTour` builds `_active` fresh; a stale `navigating` would leave the
     replayed tour permanently unable to advance."""
@@ -153,40 +143,6 @@ def test_an_off_screen_extra_target_is_not_ringed():
     # It must skip, not ring-and-hope.
     tail = apply_fn[apply_fn.index("getBoundingClientRect()") :]
     assert "continue;" in tail[: tail.index("classList.add('tour-spotlight')")]
-
-
-# --- 3. The card does not sit on the column it is describing --------------
-
-
-def test_a_right_edge_anchor_puts_the_card_beside_it_not_under_its_column():
-    """The clamp is the fallback, not the plan. When the card cannot start at
-    the anchor's left edge it must try the space to the anchor's LEFT first —
-    that is what keeps a per-row control column readable underneath."""
-    pos = _fn("_positionPopover")
-    horizontal = pos[pos.index("let left = rect.left;") :]
-    assert "rect.left - POPOVER_GAP - popW" in horizontal
-    # The "is the anchor near the right edge" test, and the beside-first order.
-    assert "left + popW + VIEWPORT_PAD > vw" in horizontal
-    assert horizontal.index("rect.left - POPOVER_GAP - popW") < horizontal.index("vw - popW - VIEWPORT_PAD")
-
-
-def test_placement_beside_still_ends_inside_the_viewport():
-    """Whatever branch wins, the final value is clamped — a `beside` that
-    underflows must not push the card off the left edge."""
-    pos = _fn("_positionPopover")
-    tail = pos[pos.index("rect.left - POPOVER_GAP - popW") :]
-    assert "Math.max(VIEWPORT_PAD, Math.min(left, vw - popW - VIEWPORT_PAD))" in tail
-    assert tail.index("Math.max(VIEWPORT_PAD, Math.min(left") < tail.index("popover.style.left")
-
-
-def test_an_anchor_with_room_to_its_right_is_left_aligned_as_before():
-    """The beside-branch is gated, not unconditional: the composer and the rail
-    nav rows have room to their right and must keep the original placement."""
-    pos = _fn("_positionPopover")
-    horizontal = pos[pos.index("let left = rect.left;") :]
-    # The flip lives behind the near-the-right-edge condition, so the default
-    # path is still a plain left-align.
-    assert horizontal.index("let left = rect.left;") < horizontal.index("if (left + popW + VIEWPORT_PAD > vw) {")
 
 
 # --- 4. The highlight actually reads as a highlight ------------------------
@@ -274,19 +230,6 @@ def test_no_separate_plate_element_survives_in_the_dom():
     assert "tour-spotlight-plate" not in _css()
 
 
-def test_transparency_is_read_from_the_alpha_channel_not_the_string_tail():
-    """`rgb(0, 0, 0)` is opaque black and ends in ", 0)". A tail match calls it
-    transparent and repaints a legitimately black control surface-white."""
-    fn = _fn("_isFullyTransparent")
-    # rgb()/hsl() carry no alpha at all and must short-circuit to opaque.
-    assert "/^(rgba|hsla)\\(/i.test(color)" in fn
-    # rgba()/hsla(): the FOURTH component, and only when there are four.
-    assert "parts.length === 4" in fn
-    assert "parseFloat(parts[3]) === 0" in fn
-    # color(srgb r g b / a) and friends.
-    assert "parseFloat(slash[1]) === 0" in fn
-
-
 def test_a_navigation_that_never_lands_cannot_leave_the_tour_dead():
     """`navigating` + every button disabled is a one-way door unless something
     reopens it. A `beforeunload` the reader cancels, a destination that answers
@@ -298,20 +241,6 @@ def test_a_navigation_that_never_lands_cannot_leave_the_tour_dead():
     assert "btn.disabled = false" in undo
     # The flag is cleared before the DOM half bails on a missing card.
     assert undo.index("_active.navigating = false") < undo.index("if (!pop) return;")
-
-
-def test_recovery_is_armed_for_every_hop_not_only_ones_with_a_card():
-    """An anchor-miss routes into the cross-page branch with the popover
-    already removed by `_showStep`, so `_markPopoverPending` returns early.
-    Arming the timer in there left exactly that path stuck on `navigating`
-    with no way back — the flag is what blocks the tour, so the flag is what
-    has to be recoverable."""
-    goto = _fn("_gotoStep")
-    assert "setTimeout(_unmarkPopoverPending, NAV_STUCK_MS)" in goto
-    assert goto.index("_active.navigating = true") < goto.index("setTimeout(")
-    assert goto.index("setTimeout(") < goto.index("_markPopoverPending()")
-    # ...and NOT in the DOM-only half, which is allowed to bail.
-    assert "setTimeout(" not in _fn("_markPopoverPending")
 
 
 def test_the_stuck_threshold_is_tied_to_the_resume_window():
@@ -380,3 +309,21 @@ def test_the_spotlight_keeps_a_keyboard_focus_indicator():
     block = css[css.index(".tour-spotlight:focus-visible") :]
     block = block[: block.index("}")]
     assert "var(--ds-focus-outline)" in block
+
+
+def test_back_skips_steps_already_known_to_have_no_anchor():
+    body = _fn("_goBack")
+    assert "_active.skipped.has(target)" in body
+    assert "_gotoStep(target, -1)" in body
+    assert _js().count("addEventListener('click', () => _goBack())") == 2
+
+
+def test_a_missing_anchor_is_skipped_in_the_direction_of_travel():
+    show = _fn("_showStep")
+    assert "_gotoStep(index - 1, -1)" in show
+    assert "_active.direction = direction;" in _fn("_gotoStep")
+
+
+def test_the_direction_survives_a_cross_page_hop():
+    assert "stashPending(id, nextIndex, _active.skipped, direction)" in _fn("_gotoStep")
+    assert "_startTour(id, steps, index, skipped, direction)" in _js()

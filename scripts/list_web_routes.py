@@ -18,7 +18,8 @@ Key responsibilities:
   are listed because their decorator declares HTML, but they render nothing, and each is
   skipped in the manifest for that reason. ``--write`` records the fact as ``redirectOnly``
   so the skip's premise stops being unfalsifiable prose.
-- ``--write``: merge those paths into ``web/gates/pages.json``, keeping each
+- ``--write``: merge those paths into the ``gate`` record of each ``web/pages/*.json``
+  fragment (settings in ``web/gates/config.json``), keeping each
   surviving page's tuning (``maxDiffRatio``, ``masks``, ``skip``, ``skipParity``, ``reason``,
   ``settleMs``, ``waitFor``, ``seed``) and dropping pages that no longer exist.
 - Default mode: report drift and exit 1 so a stale manifest is a visible
@@ -40,7 +41,6 @@ from __future__ import annotations
 
 import argparse
 import inspect
-import json
 import os
 import re
 import sys
@@ -52,7 +52,6 @@ sys.path.insert(0, str(REPO_ROOT))
 os.environ.setdefault("TESTING", "1")
 os.environ.setdefault("JWT_SECRET_KEY", "pages-manifest-generation-key-32-chars-min!!")
 
-PAGES_JSON = REPO_ROOT / "web" / "gates" / "pages.json"
 DEFAULT_MAX_DIFF_RATIO = 0.001
 DEFAULT_VIEWPORT = {"width": 1280, "height": 800}
 DEFAULT_GLOBAL_MASKS = ["#toast-stack"]
@@ -125,7 +124,11 @@ def _rendering_sources(endpoint: Any) -> list[str]:
     except (OSError, TypeError):
         return []
     scope = getattr(endpoint, "__globals__", {})
-    for name in sorted(set(re.findall(r"\b([A-Za-z_]\w*(?:\.\w+)*)\s*\(", sources[0]))):
+    called = re.findall(r"\b([A-Za-z_]\w*(?:\.\w+)*)\s*\(", sources[0])
+    offloaded = re.findall(
+        r"\b(?:run_in_threadpool|to_thread|run_sync)\(\s*([A-Za-z_]\w*(?:\.\w+)*)\s*[,)]", sources[0]
+    )
+    for name in sorted(set(called) | set(offloaded)):
         head, *attrs = name.split(".")
         helper = scope.get(head)
         for attr in attrs:
@@ -311,7 +314,7 @@ def report_undeclared(app: Any) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--write", action="store_true", help="rewrite web/gates/pages.json")
+    parser.add_argument("--write", action="store_true", help="rewrite the gate records in web/pages/*.json")
     args = parser.parse_args(argv)
 
     from app.main import create_app
@@ -320,22 +323,24 @@ def main(argv: list[str] | None = None) -> int:
     paths = html_page_paths(app)
     param_routes = html_param_page_paths(app)
     aliases = redirect_only_paths(app)
-    current = json.loads(PAGES_JSON.read_text(encoding="utf-8")) if PAGES_JSON.exists() else None
+    from app.web import page_registry
+
+    current = page_registry.gate_document(page_registry.PAGES_DIR, page_registry.GATE_CONFIG)
 
     if args.write:
-        PAGES_JSON.parent.mkdir(parents=True, exist_ok=True)
-        PAGES_JSON.write_text(
-            json.dumps(merged_manifest(current, paths, aliases, param_routes), indent=2) + "\n",
-            encoding="utf-8",
+        page_registry.write_gate_document(
+            merged_manifest(current, paths, aliases, param_routes),
+            page_registry.PAGES_DIR,
+            page_registry.GATE_CONFIG,
         )
-        print(f"wrote {len(paths)} pages to {_shown(PAGES_JSON)}")
+        print(f"wrote {len(paths)} pages to {_shown(page_registry.PAGES_DIR)}")
         # An undeclared HTML route is the one page --write cannot fix: it never reaches the
         # manifest, so stopping here would report a count and a clean exit about a page no
         # gate covers — to the author who just added it, at the moment they would act on it.
         return report_undeclared(app)
 
     if current is None:
-        print(f"{_shown(PAGES_JSON)} is missing; run with --write", file=sys.stderr)
+        print(f"{_shown(page_registry.GATE_CONFIG)} is missing; run with --write", file=sys.stderr)
         return 1
     added, removed = drift(current, paths, param_routes)
     if added or removed:
@@ -359,7 +364,7 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     if report_undeclared(app):
         return 1
-    print(f"{_shown(PAGES_JSON)} is in step ({len(paths)} pages)")
+    print(f"{_shown(page_registry.PAGES_DIR)} is in step ({len(paths)} pages)")
     return 0
 
 

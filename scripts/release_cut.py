@@ -65,6 +65,7 @@ UNRELEASED_HEADING = "## [Unreleased]"
 _VERSION_HEADING_RE = re.compile(r"^## \[(\d+\.\d+\.\d+)\]")
 _PYPROJECT_VERSION_RE = re.compile(r'^(version\s*=\s*")([^"]+)(")', re.MULTILINE)
 _SERVER_JSON_VERSION_RE = re.compile(r'("version"\s*:\s*")([^"]+)(")')
+_UV_LOCK_PROJECT_VERSION_RE = re.compile(r'(\[\[package\]\]\nname = "agnes-the-ai-analyst"\nversion = ")([^"]+)(")')
 _TOOL_AGNES_HEADING_RE = re.compile(r"^\[tool\.agnes\][ \t]*\n", re.MULTILINE)
 _RELEASED_CHECKSUM_RE = re.compile(r'^(released_changelog_sha256\s*=\s*")([0-9a-f]{64})(")', re.MULTILINE)
 
@@ -162,6 +163,13 @@ def bump_server_json_version(server_json_text: str, new_version: str) -> str:
         + match.group(3)
         + server_json_text[match.end() :]
     )
+
+
+def bump_uv_lock_version(uv_lock_text: str, new_version: str) -> str:
+    match = _UV_LOCK_PROJECT_VERSION_RE.search(uv_lock_text)
+    if not match:
+        raise ChangelogFormatError('uv.lock has no [[package]] entry for "agnes-the-ai-analyst"')
+    return uv_lock_text[: match.start()] + match.group(1) + new_version + match.group(3) + uv_lock_text[match.end() :]
 
 
 # ---------------------------------------------------------------------------
@@ -567,6 +575,7 @@ class ReleaseCutPlan:
     changelog_text: str | None = None
     pyproject_text: str | None = None
     server_json_text: str | None = None
+    uv_lock_text: str | None = None
     released_changelog_sha256: str | None = None
     fragment_paths: tuple[str, ...] = ()
 
@@ -587,6 +596,7 @@ def plan_release_cut(
     changelog_text: str,
     pyproject_text: str,
     server_json_text: str | None = None,
+    uv_lock_text: str | None = None,
     bump: str = "minor",
     date: str,
     fragments: Mapping[str, str] | None = None,
@@ -622,6 +632,7 @@ def plan_release_cut(
     digest = released_region_sha256(new_changelog)
     new_pyproject = write_released_checksum(bump_pyproject_version(pyproject_text, new_version), digest)
     new_server_json = bump_server_json_version(server_json_text, new_version) if server_json_text is not None else None
+    new_uv_lock = bump_uv_lock_version(uv_lock_text, new_version) if uv_lock_text is not None else None
 
     return ReleaseCutPlan(
         noop=False,
@@ -632,6 +643,7 @@ def plan_release_cut(
         changelog_text=new_changelog,
         pyproject_text=new_pyproject,
         server_json_text=new_server_json,
+        uv_lock_text=new_uv_lock,
         released_changelog_sha256=digest,
         fragment_paths=tuple(sorted(fragments or {})),
     )
@@ -712,6 +724,9 @@ def _apply_plan(plan: ReleaseCutPlan, args: argparse.Namespace) -> list[str]:
         if plan.server_json_text is not None:
             _write(args.server_json, plan.server_json_text)
             written.append(str(args.server_json))
+        if plan.uv_lock_text is not None:
+            _write(args.uv_lock, plan.uv_lock_text)
+            written.append(str(args.uv_lock))
         for name in plan.fragment_paths:
             _remove(args.fragments_dir / name)
     except BaseException:  # KeyboardInterrupt included — roll back, then let it propagate
@@ -730,6 +745,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--pyproject", type=Path, default=Path("pyproject.toml"))
     parser.add_argument("--server-json", type=Path, default=Path("server.json"))
     parser.add_argument(
+        "--uv-lock",
+        type=Path,
+        default=None,
+        help="the lock whose own project version follows the cut (default: the uv.lock next to --pyproject)",
+    )
+    parser.add_argument(
         "--fragments-dir",
         type=Path,
         default=None,
@@ -744,6 +765,7 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="skip server.json even if present (e.g. a checkout that dropped it)",
     )
+    parser.add_argument("--no-uv-lock", action="store_true", help="skip uv.lock even if present")
     parser.add_argument("--bump", choices=sorted(BUMPERS), default="minor")
     parser.add_argument("--date", default=None, help="YYYY-MM-DD, default: today (UTC)")
     parser.add_argument("--dry-run", action="store_true", help="compute and print the plan, write nothing")
@@ -760,6 +782,8 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.fragments_dir is None:
         args.fragments_dir = args.changelog.parent / FRAGMENTS_DIR
+    if args.uv_lock is None:
+        args.uv_lock = args.pyproject.parent / "uv.lock"
 
     if args.rebaseline:
         return _rebaseline(args)
@@ -772,10 +796,14 @@ def main(argv: list[str] | None = None) -> int:
         server_json_text = None
         if not args.no_server_json and args.server_json.is_file():
             server_json_text = args.server_json.read_text(encoding="utf-8")
+        uv_lock_text = None
+        if not args.no_uv_lock and args.uv_lock.is_file():
+            uv_lock_text = args.uv_lock.read_text(encoding="utf-8")
         plan = plan_release_cut(
             changelog_text=changelog_text,
             pyproject_text=pyproject_text,
             server_json_text=server_json_text,
+            uv_lock_text=uv_lock_text,
             bump=args.bump,
             date=date,
             fragments=read_fragments(args.fragments_dir),

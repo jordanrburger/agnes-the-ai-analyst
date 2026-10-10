@@ -1,7 +1,8 @@
 {% extends "base_admin_page.html" %}
+{% import "macros/_state.html" as state %}
 {% block title %}Session — {{ username }} / {{ session_file }}{% endblock %}
 
-{% set page_hero_eyebrow = "Activity Center" %}
+{% set page_hero_eyebrow = "Activity center" %}
 {% set page_hero_title = "Session transcript" %}
 {% set page_hero_subtitle = "Per-session JSONL viewer." %}
 
@@ -12,7 +13,7 @@
    shell and the page CSS. #}
 <style>
 .obs-page { font: 14px/1.5 var(--font-sans, system-ui); color: var(--text-primary, #111827); }
-.obs-topbar { display: flex; align-items: flex-start; justify-content: space-between; gap: 24px;
+.obs-topbar { display: flex; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; gap: 24px;
   padding: 12px 0 20px; border-bottom: 1px solid var(--border, #e5e7eb); margin-bottom: 16px; }
 .obs-subtitle { margin: 0 0 10px; color: var(--text-secondary, #6b7280); font-size: 13px; }
 .obs-subtitle a { color: var(--ds-primary); text-decoration: none; }
@@ -238,6 +239,12 @@
     {{ ds.button('Collapse all', variant='secondary', size='sm', type='button', id='td-collapse-all') }}
     {{ ds.button('Expand all', variant='secondary', size='sm', type='button', id='td-expand-all') }}
   </section>
+
+  <div role="status">
+  {{ state.panel('nothing_found', "This session isn't available",
+                 body='It may have been deleted, not exported yet, or the link has a typo.',
+                 id='td-not-found', hidden=True) }}
+  </div>
 
   <section class="td-events" id="td-events" data-tools="shown">
     <div class="obs-empty" id="td-loading">Loading transcript…</div>

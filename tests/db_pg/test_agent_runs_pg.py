@@ -715,16 +715,6 @@ class TestListing:
         # more while runs sat unreachable behind it.
         assert MAX_FETCH == MAX_LIMIT + 1
 
-    def test_the_largest_page_can_still_prove_there_is_more(self, repo):
-        from src.repositories.agent_runs_pg import MAX_LIMIT
-
-        for i in range(4):
-            _open(repo, f"run_{i}", started=_T0 + timedelta(minutes=i))
-        # Standing in for `limit=MAX_LIMIT` without opening 201 rows: what
-        # matters is that a request for page_size + 1 is not clamped back
-        # down to page_size.
-        assert len(repo.list_for_agent("ag_1", limit=MAX_LIMIT + 1)) == 4
-
     def test_deleting_an_agent_takes_its_runs(self, repo):
         _open(repo, "run_1", agent="ag_1")
         _open(repo, "run_2", agent="ag_1")

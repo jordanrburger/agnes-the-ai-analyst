@@ -679,19 +679,6 @@ class TestDeploy:
         assert row["state"] == "running"
         assert row["deployed_sha"]
 
-    def test_deploy_mints_and_stores_service_token(self, client_as_user, fake_runner, seeded_repo_with_commit):
-        client_as_user.post("/api/data-apps/sapp/deploy", json={})
-
-        from src.db import get_system_db
-        from src.repositories.data_apps import DataAppsRepository
-
-        conn = get_system_db()
-        try:
-            row = DataAppsRepository(conn).get_by_slug("sapp")
-        finally:
-            conn.close()
-        assert row["service_token_id"]
-
     def test_deploy_forbidden_for_stranger(
         self, client_as_user, client_as_other_user, fake_runner, seeded_repo_with_commit
     ):
@@ -948,9 +935,7 @@ class TestDeployTablesFile:
         assert tables["status"] == "error"
         assert tables["error"] == "tables_file_invalid_json"
 
-    def test_valid_file_on_duckdb_backend_reports_requires_postgres_backend(
-        self, client_as_user, fake_runner, api_env
-    ):
+    def test_valid_file_on_duckdb_backend_reports_requires_postgres_backend(self, client_as_user, fake_runner, api_env):
         """A well-formed file that CAN be parsed still can't be applied here
         — `data_app_tables` is Postgres-only (A3 PG-first ratchet) — but that
         must surface as a distinct, named error rather than an unhandled 500
@@ -968,9 +953,7 @@ class TestDeployTablesFile:
         assert tables["status"] == "error"
         assert tables["error"] == "requires_postgres_backend"
 
-    def test_dev_mode_reads_the_file_from_the_parent_repo_and_draft_branch(
-        self, client_as_user, fake_runner, api_env
-    ):
+    def test_dev_mode_reads_the_file_from_the_parent_repo_and_draft_branch(self, client_as_user, fake_runner, api_env):
         """Mirrors `redeploy_current`'s own clone-slug resolution: a draft
         shares its parent's repo and reads `agnes-config/tables.json` off
         its OWN pinned branch, not `agnes-live`. Landing on
@@ -1268,6 +1251,9 @@ class TestOpLeaseSerialization:
                 finally:
                     with lock:
                         inside["current"] -= 1
+
+            def status(self, slug):
+                return {"container": "running", "ready": True}
 
         monkeypatch.setattr(data_apps_api, "_runner", lambda: _BlockingRunner())
 
@@ -2561,3 +2547,344 @@ class TestAuthoringCapabilityGate:
 
         r = client_as_user.post("/api/data-apps", json={"slug": "after", "name": "A"})
         assert r.status_code == 403, r.text
+
+
+class TestDeployWaitsForReadiness:
+    @pytest.fixture
+    def fast_wait(self, monkeypatch):
+        import app.api.data_apps as data_apps_api
+
+        monkeypatch.setattr(data_apps_api, "_DEPLOY_POLL_INTERVAL_S", 0.001)
+        monkeypatch.setattr(data_apps_api, "_deploy_wait_seconds", lambda: 0.05)
+        monkeypatch.setattr(data_apps_api, "_DEPLOY_DEAD_GRACE_S", 0.01)
+
+    def test_healthy_container_is_running_and_ready(
+        self, client_as_user, fake_runner, seeded_repo_with_commit, fast_wait
+    ):
+        r = client_as_user.post("/api/data-apps/sapp/deploy", json={})
+        assert r.status_code == 200, r.text
+        body = r.json()
+        assert body["state"] == "running"
+        assert body["ready"] is True
+        assert client_as_user.get("/api/data-apps/sapp").json()["state"] == "running"
+
+    def test_becomes_ready_partway_through_the_wait(
+        self, client_as_user, fake_runner, seeded_repo_with_commit, monkeypatch
+    ):
+        import app.api.data_apps as data_apps_api
+
+        monkeypatch.setattr(data_apps_api, "_DEPLOY_POLL_INTERVAL_S", 0.001)
+        monkeypatch.setattr(data_apps_api, "_deploy_wait_seconds", lambda: 5.0)
+        answers = iter([{"container": "running", "ready": False}] * 3)
+        fake_runner.status = lambda slug: next(answers, {"container": "running", "ready": True})
+
+        r = client_as_user.post("/api/data-apps/sapp/deploy", json={})
+        assert r.status_code == 200, r.text
+        assert r.json()["state"] == "running"
+
+    def test_still_starting_when_the_wait_runs_out_is_202_deploying(
+        self, client_as_user, fake_runner, seeded_repo_with_commit, fast_wait
+    ):
+        fake_runner._status = {"container": "running", "ready": False}
+        r = client_as_user.post("/api/data-apps/sapp/deploy", json={})
+        assert r.status_code == 202, r.text
+        body = r.json()
+        assert body["state"] == "deploying"
+        assert body["ready"] is False
+        assert body["deployed_sha"]
+        row = client_as_user.get("/api/data-apps/sapp").json()
+        assert row["state"] == "deploying"
+        assert row["deployed_sha"] == body["deployed_sha"]
+
+    def test_readiness_endpoint_flips_a_202_deploy_to_running(
+        self, client_as_user, fake_runner, seeded_repo_with_commit, fast_wait
+    ):
+        fake_runner._status = {"container": "running", "ready": False}
+        assert client_as_user.post("/api/data-apps/sapp/deploy", json={}).status_code == 202
+        fake_runner._status = {"container": "running", "ready": True}
+        r = client_as_user.get("/api/data-apps/sapp/readiness")
+        assert r.json() == {"state": "running", "ready": True}
+
+    @pytest.mark.parametrize("container", ["stopped", "absent"])
+    def test_dead_container_is_502_and_error_state(
+        self, client_as_user, fake_runner, seeded_repo_with_commit, fast_wait, container
+    ):
+        fake_runner._status = {"container": container, "ready": False}
+        r = client_as_user.post("/api/data-apps/sapp/deploy", json={})
+        assert r.status_code == 502, r.text
+        assert r.json()["detail"]["error"] == "app_failed_to_start"
+        row = client_as_user.get("/api/data-apps/sapp").json()
+        assert row["state"] == "error"
+        assert "exited" in (row.get("state_detail") or "")
+
+    def test_wait_of_zero_does_not_poll_and_reports_deploying(
+        self, client_as_user, fake_runner, seeded_repo_with_commit, monkeypatch
+    ):
+        import app.api.data_apps as data_apps_api
+
+        monkeypatch.setattr(data_apps_api, "_deploy_wait_seconds", lambda: 0.0)
+        r = client_as_user.post("/api/data-apps/sapp/deploy", json={})
+        assert r.status_code == 202, r.text
+        assert r.json()["state"] == "deploying"
+        assert ("status", False) not in fake_runner.thread_checks
+
+    def test_status_probe_failing_reads_as_still_starting_not_dead(
+        self, client_as_user, fake_runner, seeded_repo_with_commit, fast_wait
+    ):
+        def boom(slug):
+            raise RunnerUnavailable("connection refused")
+
+        fake_runner.status = boom
+        r = client_as_user.post("/api/data-apps/sapp/deploy", json={})
+        assert r.status_code == 202, r.text
+        assert client_as_user.get("/api/data-apps/sapp").json()["state"] == "deploying"
+
+    def test_a_restart_blip_is_not_a_dead_container(
+        self, client_as_user, fake_runner, seeded_repo_with_commit, monkeypatch
+    ):
+        import app.api.data_apps as data_apps_api
+
+        monkeypatch.setattr(data_apps_api, "_DEPLOY_POLL_INTERVAL_S", 0.001)
+        monkeypatch.setattr(data_apps_api, "_deploy_wait_seconds", lambda: 5.0)
+        answers = iter([{"container": "stopped", "ready": False}] * 3)
+        fake_runner.status = lambda slug: next(answers, {"container": "running", "ready": True})
+
+        r = client_as_user.post("/api/data-apps/sapp/deploy", json={})
+        assert r.status_code == 200, r.text
+
+    def test_dead_for_longer_than_the_grace_fails_the_deploy(
+        self, client_as_user, fake_runner, seeded_repo_with_commit, monkeypatch
+    ):
+        import app.api.data_apps as data_apps_api
+
+        monkeypatch.setattr(data_apps_api, "_DEPLOY_POLL_INTERVAL_S", 0.005)
+        monkeypatch.setattr(data_apps_api, "_deploy_wait_seconds", lambda: 5.0)
+        monkeypatch.setattr(data_apps_api, "_DEPLOY_DEAD_GRACE_S", 0.05)
+        fake_runner._status = {"container": "stopped", "ready": False}
+
+        r = client_as_user.post("/api/data-apps/sapp/deploy", json={})
+        assert r.status_code == 502, r.text
+
+    def test_a_wait_shorter_than_the_grace_still_catches_a_dead_container(
+        self, client_as_user, fake_runner, seeded_repo_with_commit, monkeypatch
+    ):
+        import app.api.data_apps as data_apps_api
+
+        monkeypatch.setattr(data_apps_api, "_DEPLOY_POLL_INTERVAL_S", 0.001)
+        monkeypatch.setattr(data_apps_api, "_deploy_wait_seconds", lambda: 0.2)
+        fake_runner._status = {"container": "stopped", "ready": False}
+
+        r = client_as_user.post("/api/data-apps/sapp/deploy", json={})
+        assert r.status_code == 502, r.text
+
+    def test_row_is_deploying_while_the_wait_runs(
+        self, client_as_user, fake_runner, seeded_repo_with_commit, monkeypatch
+    ):
+        import app.api.data_apps as data_apps_api
+
+        monkeypatch.setattr(data_apps_api, "_DEPLOY_POLL_INTERVAL_S", 0.001)
+        monkeypatch.setattr(data_apps_api, "_deploy_wait_seconds", lambda: 5.0)
+        seen: list[str] = []
+
+        def status(slug):
+            seen.append(data_apps_api.data_apps_repo().get_by_slug(slug)["state"])
+            return {"container": "running", "ready": True}
+
+        fake_runner.status = status
+        assert client_as_user.post("/api/data-apps/sapp/deploy", json={}).status_code == 200
+        assert seen[0] == "deploying"
+
+    def test_op_lease_outlives_the_longest_wait(self):
+        import app.api.data_apps as data_apps_api
+        from src.data_apps.runner_client import up_timeout
+
+        assert data_apps_api.op_lease_ttl_s() >= up_timeout() + data_apps_api._DEPLOY_WAIT_MAX_S
+
+    def test_wait_never_runs_on_the_event_loop(self, client_as_user, fake_runner, seeded_repo_with_commit, fast_wait):
+        client_as_user.post("/api/data-apps/sapp/deploy", json={})
+        assert "status" not in fake_runner.on_loop()
+
+    def test_configured_wait_is_clamped(self, monkeypatch):
+        import app.api.data_apps as data_apps_api
+
+        for raw, want in [
+            (None, 30.0),
+            ("junk", 30.0),
+            (float("nan"), 30.0),
+            (float("inf"), 30.0),
+            (-5, 0.0),
+            (0, 0.0),
+            (12, 12.0),
+            (99999, 120.0),
+        ]:
+            cfg = {} if raw is None else {"deploy_wait_seconds": raw}
+            monkeypatch.setattr(data_apps_api, "_effective_config", lambda cfg=cfg: cfg)
+            assert data_apps_api._deploy_wait_seconds() == want, raw
+
+
+class TestStateLabel:
+    def test_never_deployed_app_reads_not_deployed(self, client_as_user, fake_runner, seeded_repo_with_commit):
+        body = client_as_user.get("/api/data-apps/sapp").json()
+        assert body["state"] == "created"
+        assert body["state_label"] == "not deployed"
+
+    def test_slow_deploy_reads_deploying_then_running(
+        self, client_as_user, fake_runner, seeded_repo_with_commit, monkeypatch
+    ):
+        import app.api.data_apps as data_apps_api
+
+        monkeypatch.setattr(data_apps_api, "_DEPLOY_POLL_INTERVAL_S", 0.001)
+        monkeypatch.setattr(data_apps_api, "_deploy_wait_seconds", lambda: 0.05)
+        fake_runner._status = {"container": "running", "ready": False}
+        r = client_as_user.post("/api/data-apps/sapp/deploy", json={})
+        assert r.status_code == 202
+        assert r.json()["state_label"] == "deploying"
+        assert client_as_user.get("/api/data-apps/sapp").json()["state_label"] == "deploying"
+        fake_runner._status = {"container": "running", "ready": True}
+        assert client_as_user.get("/api/data-apps/sapp/readiness").json()["state"] == "running"
+        assert client_as_user.get("/api/data-apps/sapp").json()["state_label"] == "running"
+
+    def test_finished_deploy_carries_running_label(self, client_as_user, fake_runner, seeded_repo_with_commit):
+        r = client_as_user.post("/api/data-apps/sapp/deploy", json={})
+        assert r.status_code == 200
+        assert r.json()["state_label"] == "running"
+
+
+def _chat_headers(extra_claims: dict, typ: str = "session") -> dict:
+    from app.auth.jwt import create_access_token
+
+    token = create_access_token("owner1", "owner@test.local", typ=typ, extra_claims=extra_claims)
+    return {"Authorization": f"Bearer {token}"}
+
+
+CHAT_CLAIMS = [pytest.param({"scope": "chat", "chat_session_id": "s1"}, id="native-sandbox")]
+
+
+class TestChatSessionGetsRelayUrlNotCredential:
+    @pytest.mark.parametrize("claims", CHAT_CLAIMS)
+    def test_create_draft_mints_nothing_and_returns_relay_url(
+        self, api_env, seeded_repo_with_commit, monkeypatch, claims
+    ):
+        from app.api import data_apps
+
+        def _forbidden(*a, **kw):
+            raise AssertionError("a chat-session caller must not mint a git credential")
+
+        monkeypatch.setattr(data_apps, "mint_git_token", _forbidden)
+        r = api_env["client"].post("/api/data-apps/sapp/drafts", json={"branch": "init"}, headers=_chat_headers(claims))
+        assert r.status_code == 201, r.text
+        assert r.json()["git_clone_url"] == "$AGNES_SERVER_BASE/data-apps.git/sapp"
+        assert "agnes:" not in r.text and "@" not in r.json()["git_clone_url"]
+
+    @pytest.mark.parametrize("claims", CHAT_CLAIMS)
+    def test_git_credential_mints_nothing_and_returns_relay_url(
+        self, api_env, seeded_repo_with_commit, monkeypatch, claims
+    ):
+        from app.api import data_apps
+
+        def _forbidden(*a, **kw):
+            raise AssertionError("a chat-session caller must not mint a git credential")
+
+        monkeypatch.setattr(data_apps, "mint_git_token", _forbidden)
+        r = api_env["client"].post("/api/data-apps/sapp/git-credential", headers=_chat_headers(claims))
+        assert r.status_code == 200, r.text
+        assert r.json()["git_clone_url"] == "$AGNES_SERVER_BASE/data-apps.git/sapp"
+
+    def test_create_draft_with_access_token_cookie_returns_relay_url(
+        self, api_env, seeded_repo_with_commit, monkeypatch
+    ):
+        from app.api import data_apps
+        from app.auth.jwt import create_access_token
+
+        def _forbidden(*a, **kw):
+            raise AssertionError("a chat-session caller must not mint a git credential")
+
+        monkeypatch.setattr(data_apps, "mint_git_token", _forbidden)
+        token = create_access_token(
+            "owner1", "owner@test.local", typ="session", extra_claims={"scope": "chat", "chat_session_id": "s1"}
+        )
+        client = api_env["client"]
+        client.cookies.set("access_token", token)
+        try:
+            r = client.post("/api/data-apps/sapp/drafts", json={"branch": "init"})
+        finally:
+            client.cookies.clear()
+        assert r.status_code == 201, r.text
+        assert r.json()["git_clone_url"] == "$AGNES_SERVER_BASE/data-apps.git/sapp"
+
+    def test_chat_caller_still_needs_ownership(self, api_env, seeded_repo_with_commit):
+        from app.auth.jwt import create_access_token
+
+        token = create_access_token(
+            "other1", "other@test.local", typ="session", extra_claims={"scope": "chat", "chat_session_id": "s1"}
+        )
+        r = api_env["client"].post("/api/data-apps/sapp/git-credential", headers={"Authorization": f"Bearer {token}"})
+        assert r.status_code == 403
+
+    def test_kai_engine_token_still_gets_the_credential_url(self, api_env, seeded_repo_with_commit):
+        headers = _chat_headers({"scope": "mcp-oauth", "chat_session_id": "s1"})
+        d = api_env["client"].post("/api/data-apps/sapp/drafts", json={"branch": "init"}, headers=headers)
+        assert d.status_code == 201, d.text
+        assert d.json()["git_clone_url"].startswith("http://agnes:")
+
+    def test_pat_caller_still_gets_the_credential_url(self, client_as_user, seeded_repo_with_commit):
+        d = client_as_user.post("/api/data-apps/sapp/drafts", json={"branch": "init"})
+        assert d.status_code == 201, d.text
+        assert d.json()["git_clone_url"].startswith("http://agnes:")
+        g = client_as_user.post("/api/data-apps/sapp/git-credential")
+        assert g.json()["git_clone_url"].startswith("http://agnes:")
+
+
+def _request_with(headers=None, cookies=None):
+    from starlette.requests import Request
+
+    raw = [(k.lower().encode(), v.encode()) for k, v in (headers or {}).items()]
+    if cookies:
+        raw.append((b"cookie", "; ".join(f"{k}={v}" for k, v in cookies.items()).encode()))
+    return Request({"type": "http", "method": "POST", "path": "/", "headers": raw, "query_string": b""})
+
+
+class TestIsChatSessionCredential:
+    def test_native_sandbox_session_token(self, e2e_env):
+        from app.auth.dependencies import is_chat_session_credential
+        from app.auth.jwt import create_access_token
+
+        token = create_access_token("owner1", "owner@test.local", typ="session", extra_claims={"scope": "chat"})
+        assert is_chat_session_credential(_request_with({"Authorization": f"Bearer {token}"})) is True
+
+    def test_co_session_token(self, e2e_env):
+        from app.auth.access import mint_co_session_jwt
+        from app.auth.dependencies import is_chat_session_credential
+
+        token = mint_co_session_jwt("chat_abc")
+        assert is_chat_session_credential(_request_with({"Authorization": f"Bearer {token}"})) is True
+
+    def test_agent_session_token(self, e2e_env):
+        from app.auth.access import mint_agent_session_jwt
+        from app.auth.dependencies import is_chat_session_credential
+
+        token = mint_agent_session_jwt("chat_abc")
+        assert is_chat_session_credential(_request_with({"Authorization": f"Bearer {token}"})) is True
+
+    def test_access_token_cookie(self, e2e_env):
+        from app.auth.access import mint_co_session_jwt
+        from app.auth.dependencies import is_chat_session_credential
+
+        token = mint_co_session_jwt("chat_abc")
+        assert is_chat_session_credential(_request_with(cookies={"access_token": token})) is True
+
+    def test_bad_signature_is_not_a_chat_credential(self, e2e_env):
+        from app.auth.access import mint_co_session_jwt
+        from app.auth.dependencies import is_chat_session_credential
+
+        head, body, sig = mint_co_session_jwt("chat_abc").split(".")
+        forged = f"{head}.{body}.{'A' * len(sig)}"
+        assert is_chat_session_credential(_request_with({"Authorization": f"Bearer {forged}"})) is False
+
+    def test_plain_session_and_no_credential(self, e2e_env):
+        from app.auth.dependencies import is_chat_session_credential
+        from app.auth.jwt import create_access_token
+
+        token = create_access_token("owner1", "owner@test.local", typ="session")
+        assert is_chat_session_credential(_request_with({"Authorization": f"Bearer {token}"})) is False
+        assert is_chat_session_credential(_request_with()) is False

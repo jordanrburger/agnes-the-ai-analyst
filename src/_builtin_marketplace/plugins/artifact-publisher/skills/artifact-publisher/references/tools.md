@@ -49,6 +49,8 @@ array of queries; CLI: a `queries.json` file). Update only: `base_version`
 | `artifact_password` | `agnes artifact password ID [--clear]` | `PUT` / `DELETE /api/artifacts/{id}/password` | owner |
 | `artifact_rotate_link` | `agnes artifact rotate-link ID` | `POST /api/artifacts/{id}/rotate-link` | owner |
 | `artifact_trash` | `agnes artifact trash ID` | `DELETE /api/artifacts/{id}` | owner, Editors |
+| `artifact_set_cover` | `agnes artifact cover set ID FILE` | `PUT /api/artifacts/{id}/cover` | Editors |
+| `artifact_clear_cover` | `agnes artifact cover clear ID` | `DELETE /api/artifacts/{id}/cover` | Editors |
 | `artifact_restore` | `agnes artifact restore ID` | `POST /api/artifacts/{id}/restore` | owner, admin |
 | `artifact_purge(confirm=True)` | `agnes artifact purge ID --yes` | `DELETE /api/artifacts/{id}/purge` | owner |
 
@@ -64,11 +66,12 @@ change the role. `level`: `reader`/`read` (default), `commenter`/`contribute`,
 | Field | CLI flag | Values | Meaning |
 |---|---|---|---|
 | `title` | `--title` | text | Rename the artifact. |
-| `status` | `--status` | `draft` \| `final` | `final` freezes versions, comments and head changes; `draft` reopens. |
+| `status` | `--status` | `draft` \| `final` | `final` freezes versions and head changes, comments stay open; `draft` reopens. |
 | `visibility` | `--visibility` | `instance` \| `public` | Owner only. |
 | `instance_audience` | `--audience` | `shared` (default) \| `everyone` | For `instance` visibility: only shared groups and people, or every signed-in user. |
 | `comments_open` | `--comments-open` / `--comments-limited` | bool, default on | Off: only Commenters and Editors may comment. |
 | `comments_visible` | `--comments-visible` / `--comments-private` | bool, default on | Off: each person sees only their own comments; Editors see all. |
+| `form_responses` | `--form-responses` / `--no-form-responses` | bool, default off | On: the document's form can hand a reader's answer to a confirmation window (`Agnes.respond`); saved as a comment with `origin=form`. Independent of `comments_open` and `comments_visible`. |
 | `reader_menu` | `--reader-menu` / `--no-reader-menu` | bool | The reader page's corner menu. Default set by the instance. |
 | `readership_enabled` | `--readership` / `--no-readership` | bool | Record who opens it (`artifact_reads`); readers see a notice. |
 | `presentation` | `--presentation` | `off` \| `available` (default) \| `start` | `start` opens the link in presentation mode; `off` hides the Present menu item. |
@@ -84,7 +87,7 @@ change the role. `level`: `reader`/`read` (default), `commenter`/`contribute`,
 
 | MCP tool | CLI | REST |
 |---|---|---|
-| `artifact_comments` | `agnes artifact comments ID [--status S] [--kind K] [--version N]` | `GET /api/artifacts/{id}/comments` |
+| `artifact_comments` | `agnes artifact comments ID [--status S] [--kind K] [--version N] [--origin comment\|form]` | `GET /api/artifacts/{id}/comments` (`?origin=comment\|form`) |
 | `artifact_comment_get` | `agnes artifact comments ID --thread T` | `GET /api/artifacts/{id}/comments/{tid}` |
 | `artifact_comment` | `agnes artifact comment ID --file notes.md [--title T]` or `--body TEXT --quote Q --version N` | `POST /api/artifacts/{id}/comments` |
 | `artifact_comment_reply` | `agnes artifact comment ID --thread T --body TEXT` | `POST /api/artifacts/{id}/comments/{tid}/replies` |

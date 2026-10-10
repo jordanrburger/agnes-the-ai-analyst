@@ -21,7 +21,6 @@ public for exactly that reason.
 from __future__ import annotations
 
 import json
-import secrets
 from collections.abc import Callable, Collection, Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
@@ -31,18 +30,21 @@ from uuid import uuid4
 import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
 
+from src.artifacts import ids
 from src.artifacts.grants import GrantDiff
 from src.artifacts.ids import prefixed
 from src.artifacts.links import SNIPPET_START, SNIPPET_STOP
+from src.artifacts.topics import normalize_topic
 
 _PUB_COLS = (
     "id, share_id, owner_user_id, created_by_agent_id, created_by_context, title, visibility, instance_audience, "
     "password_hash, password_epoch, status, trashed_at, head_mode, head_version, next_version, comments_open, "
-    "comments_visible, reader_menu, reader_menu_hidden, design_system_ref, data_mode, data_identity_user_id, "
+    "comments_visible, reader_menu, form_responses, reader_menu_hidden, design_system_ref, content_system_ref, writing_style_ref, data_mode, data_identity_user_id, "
     "refresh_min_interval_s, "
     "remote_allowed, readership_enabled, share_generation, data_generation, public_snapshot_allowed, expires_at, "
     "presentation, expiry_reminder_days, expiry_remind_editors, expiry_reminder_agent_id, expiry_revision, "
-    "chat_enabled, chat_agent_id, chat_suggested_questions, created_at, updated_at"
+    "chat_enabled, chat_agent_id, chat_suggested_questions, cover_key, cover_sha256, cover_updated_at, "
+    "created_at, updated_at"
 )
 
 #: The data settings that decide WHICH authority produces an artifact's live
@@ -79,6 +81,7 @@ _SETTINGS_WHITELIST = frozenset(
         "comments_open",
         "comments_visible",
         "reader_menu",
+        "form_responses",
         "reader_menu_hidden",
         "visibility",
         "instance_audience",
@@ -216,6 +219,27 @@ def _settings_update(fields: dict[str, Any]) -> tuple[Any, dict[str, Any]]:
 #: the LEFT JOIN then yields NULLs rather than dropping the row.
 _HEAD_VERSION_JOIN = "LEFT JOIN artifact_versions hv ON hv.artifact_id = p.id AND hv.number = p.head_version"
 
+_SEARCH_JOIN = "LEFT JOIN artifact_search_index si ON si.artifact_id = p.id AND si.version_number = p.head_version"
+
+_ACCESS_LABEL_SIGNED_IN_BRANCHES = """WHEN p.visibility = 'instance' AND p.instance_audience = 'everyone' THEN 'everyone'
+  WHEN EXISTS (SELECT 1 FROM resource_grants eg WHERE eg.resource_type = 'artifact' AND eg.resource_id = p.id AND eg.scope = 'everyone') THEN 'everyone'
+  WHEN NOT EXISTS (SELECT 1 FROM resource_grants lg WHERE lg.resource_type = 'artifact' AND lg.resource_id = p.id)
+   AND NOT EXISTS (SELECT 1 FROM artifact_grants lag WHERE lag.artifact_id = p.id)
+   AND NOT EXISTS (SELECT 1 FROM artifact_user_grants lug WHERE lug.artifact_id = p.id)
+  THEN 'only_owner'
+  ELSE 'selected'"""
+
+_ACCESS_LABEL = f"""CASE
+  WHEN p.visibility = 'public' THEN 'public'
+  {_ACCESS_LABEL_SIGNED_IN_BRANCHES}
+END"""
+
+_ACCESS_LABEL_SIGNED_IN = f"""CASE
+  {_ACCESS_LABEL_SIGNED_IN_BRANCHES}
+END"""
+
+_TOPIC_SQL = "lower(btrim(regexp_replace(kw.k, '\\s+', ' ', 'g')))"
+
 
 def _keywords(value: Any) -> list[str]:
     """A ``keywords`` jsonb value as a list (the driver may hand back text)."""
@@ -295,6 +319,7 @@ class ArtifactsPgRepository:
         title: str,
         visibility: str,
         instance_audience: str,
+        artifact_id: str | None = None,
         comments_open: bool = True,
         comments_visible: bool = True,
         reader_menu: bool,
@@ -302,6 +327,8 @@ class ArtifactsPgRepository:
         created_by_agent_id: str | None = None,
         created_by_context: dict[str, Any] | None = None,
         design_system_ref: str | None = None,
+        content_system_ref: str | None = None,
+        writing_style_ref: str | None = None,
     ) -> dict[str, Any]:
         """Create one artifact. ``share_id`` starts life equal to ``id``.
 
@@ -309,7 +336,7 @@ class ArtifactsPgRepository:
         not the other: the id is the stable handle every internal reference
         uses, the share id is the part of the public URL a rotation burns.
         """
-        pub_id = secrets.token_urlsafe(18)
+        pub_id = artifact_id or ids.new_id()
         with self._engine.begin() as conn:
             conn.execute(
                 sa.text(
@@ -317,10 +344,10 @@ class ArtifactsPgRepository:
                     INSERT INTO artifacts
                       (id, share_id, owner_user_id, created_by_agent_id, created_by_context, title,
                        visibility, instance_audience, comments_open, comments_visible, reader_menu,
-                       reader_menu_hidden, design_system_ref)
+                       reader_menu_hidden, design_system_ref, content_system_ref, writing_style_ref)
                     VALUES
                       (:id, :id, :owner, :agent, CAST(:ctx AS jsonb), :title, :vis, :aud, :avm, :cm, :rm,
-                       CAST(:rmh AS jsonb), :ds)
+                       CAST(:rmh AS jsonb), :ds, :cs, :ws)
                     """
                 ),
                 {
@@ -336,6 +363,8 @@ class ArtifactsPgRepository:
                     "rm": reader_menu,
                     "rmh": _json(list(reader_menu_hidden or [])),
                     "ds": design_system_ref,
+                    "cs": content_system_ref,
+                    "ws": writing_style_ref,
                 },
             )
         return self.get(pub_id)  # type: ignore[return-value]
@@ -401,6 +430,9 @@ class ArtifactsPgRepository:
         principal_ids: Collection[str] | None = None,
         principal_agent_id: str | None = None,
         owner: str | None = None,
+        agent: str | None = None,
+        artifact_id: str | None = None,
+        made_by_agents: bool = False,
     ) -> tuple[list[dict[str, Any]], int]:
         """One page of the artifacts list, fully decorated, in ONE query.
 
@@ -462,6 +494,7 @@ class ArtifactsPgRepository:
             group_ids=group_ids,
             view=view,
             is_admin=is_admin,
+            q=q,
             tag=tag,
             keyword=keyword,
             status=status,
@@ -470,37 +503,20 @@ class ArtifactsPgRepository:
             watching=watching,
             principal_ids=principal_ids,
             principal_agent_id=principal_agent_id,
+            owner=owner,
+            agent=agent,
+            artifact_id=artifact_id,
+            made_by_agents=made_by_agents,
         )
         params["limit"] = max(1, min(int(limit), 1000))
         params["offset"] = max(0, int(offset))
-        if owner:
-            where += " AND p.owner_user_id = :owner"
-            params["owner"] = owner
         search_join = ""
         rank_col = ""
         searching = bool(q and q.strip())
         if sort == "relevance" and not searching:
             sort = "updated"
-        if q and q.strip():
-            tag_match = (
-                "OR EXISTS (SELECT 1 FROM artifact_user_tags ut "
-                "WHERE ut.user_id = :uid AND ut.artifact_id = p.id AND ut.tag ILIKE :q ESCAPE '\\') "
-                if personal
-                else ""
-            )
-            where += (
-                " AND (p.title ILIKE :q ESCAPE '\\' OR u.name ILIKE :q ESCAPE '\\' "
-                f"OR u.email ILIKE :q ESCAPE '\\' {tag_match}"
-                "OR hv.summary ILIKE :q ESCAPE '\\' OR EXISTS (SELECT 1 FROM "
-                "jsonb_array_elements_text(COALESCE(hv.keywords, '[]'::jsonb)) AS kw(k) "
-                "WHERE kw.k ILIKE :q ESCAPE '\\') "
-                "OR si.tsv @@ websearch_to_tsquery('simple', :qraw))"
-            )
-            params["q"] = f"%{_escape_like(q.strip())}%"
-            params["qraw"] = q.strip()
-            search_join = (
-                "LEFT JOIN artifact_search_index si ON si.artifact_id = p.id AND si.version_number = p.head_version"
-            )
+        if searching:
+            search_join = _SEARCH_JOIN
             rank_col = (
                 "COALESCE(ts_rank(si.tsv, websearch_to_tsquery('simple', :qraw)), 0) "
                 "+ CASE WHEN p.title ILIKE :q ESCAPE '\\' THEN 1 ELSE 0 END AS search_rank,"
@@ -549,6 +565,11 @@ class ArtifactsPgRepository:
                    hv.summary AS head_summary,
                    hv.keywords AS head_keywords,
                    hv.summary_source AS head_summary_source,
+                   hv.cover_key AS head_cover_key,
+                   hv.cover_sha256 AS head_cover_sha256,
+                   ag.name AS created_by_agent_name,
+                   {_ACCESS_LABEL} AS access_label,
+                   {_ACCESS_LABEL_SIGNED_IN} AS signed_in_access_label,
                    {_I_WATCH} AS i_watch,
                    (SELECT COUNT(*) FROM artifact_webhooks wh WHERE wh.artifact_id = p.id AND wh.active) AS webhook_count,
                    {rank_col}
@@ -556,6 +577,7 @@ class ArtifactsPgRepository:
               FROM artifacts p
               LEFT JOIN users u ON u.id = p.owner_user_id
               {_HEAD_VERSION_JOIN}
+              LEFT JOIN agents ag ON ag.id = p.created_by_agent_id
               {search_join}
               LEFT JOIN LATERAL (
                 SELECT COUNT(*) AS opens_total,
@@ -605,6 +627,134 @@ class ArtifactsPgRepository:
                     ).scalar_one()
                 )
         return out, total
+
+    def list_view_facets(
+        self,
+        user_id: str,
+        *,
+        group_ids: list[str],
+        view: str = "all",
+        is_admin: bool = False,
+        q: str | None = None,
+        owner: str | None = None,
+        tag: str | None = None,
+        keyword: str | None = None,
+        status: str | None = None,
+        include_trashed: bool = True,
+        has_live_data: bool | None = None,
+        watching: bool = False,
+        agent: str | None = None,
+        made_by_agents: bool = False,
+        principal_ids: Collection[str] | None = None,
+        principal_agent_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Counts for the list's sidebar, over exactly the rows :meth:`list_view` would page.
+
+        Every count is taken under the SAME filters as :meth:`list_view`
+        (one shared builder), so a value's count equals the total paging
+        returns with that value added as a filter. The one exception is the
+        ``status`` facet, which ignores ``status`` (and ``include_trashed``)
+        so the segmented control can show every state at once.
+        ``my_labels`` counts the caller's private tags over the filtered,
+        visible ids only and is ``None`` for a restricted principal.
+        """
+        common: dict[str, Any] = {
+            "group_ids": group_ids,
+            "view": view,
+            "is_admin": is_admin,
+            "q": q,
+            "owner": owner,
+            "tag": tag,
+            "keyword": keyword,
+            "has_live_data": has_live_data,
+            "watching": watching,
+            "agent": agent,
+            "made_by_agents": made_by_agents,
+            "principal_ids": principal_ids,
+            "principal_agent_id": principal_agent_id,
+        }
+        where, params, personal = self._list_view_where(
+            user_id, status=status, include_trashed=include_trashed, **common
+        )
+        status_where, status_params, _ = self._list_view_where(user_id, status=None, include_trashed=True, **common)
+        joins = f"""
+              FROM artifacts p
+              LEFT JOIN users u ON u.id = p.owner_user_id
+              {_HEAD_VERSION_JOIN}
+              {_SEARCH_JOIN if q and q.strip() else ""}
+        """
+        with self._engine.connect() as conn:
+            status_rows = conn.execute(
+                sa.text(f"SELECT p.status AS k, COUNT(*) AS n {joins} WHERE {status_where} GROUP BY p.status"),
+                status_params,
+            ).all()
+            total = int(conn.execute(sa.text(f"SELECT COUNT(*) {joins} WHERE {where}"), params).scalar_one())
+            keyword_rows = conn.execute(
+                sa.text(
+                    f"SELECT p.id AS pid, kw.k AS k {joins} "
+                    "CROSS JOIN LATERAL jsonb_array_elements_text(COALESCE(hv.keywords, '[]'::jsonb)) AS kw(k) "
+                    f"WHERE {where}"
+                ),
+                params,
+            ).all()
+            owner_rows = conn.execute(
+                sa.text(
+                    "SELECT p.owner_user_id AS user_id, COALESCE(u.name, u.email, p.owner_user_id) AS name, "
+                    f"COUNT(*) AS n {joins} WHERE {where} "
+                    "GROUP BY p.owner_user_id, u.name, u.email "
+                    "ORDER BY COUNT(*) DESC, lower(COALESCE(u.name, u.email, p.owner_user_id)), p.owner_user_id"
+                ),
+                params,
+            ).all()
+            agent_rows = conn.execute(
+                sa.text(
+                    "SELECT p.created_by_agent_id AS agent_id, COALESCE(fa.name, p.created_by_agent_id) AS name, "
+                    f"COUNT(*) AS n {joins} "
+                    "LEFT JOIN agents fa ON fa.id = p.created_by_agent_id "
+                    f"WHERE {where} AND p.created_by_agent_id IS NOT NULL "
+                    "GROUP BY p.created_by_agent_id, fa.name "
+                    "ORDER BY COUNT(*) DESC, lower(COALESCE(fa.name, p.created_by_agent_id)), p.created_by_agent_id"
+                ),
+                params,
+            ).all()
+            made = int(
+                conn.execute(
+                    sa.text(
+                        f"SELECT COUNT(*) {joins} WHERE {where} "
+                        "AND p.owner_user_id = :uid AND p.created_by_agent_id IS NOT NULL"
+                    ),
+                    params,
+                ).scalar_one()
+            )
+            labels: list[dict[str, Any]] | None = None
+            if personal:
+                label_rows = conn.execute(
+                    sa.text(
+                        "SELECT ut.tag AS tag, COUNT(DISTINCT ut.artifact_id) AS n FROM artifact_user_tags ut "
+                        f"WHERE ut.user_id = :uid AND ut.artifact_id IN (SELECT p.id {joins} WHERE {where}) "
+                        "GROUP BY ut.tag ORDER BY COUNT(DISTINCT ut.artifact_id) DESC, ut.tag"
+                    ),
+                    params,
+                ).all()
+                labels = [{"tag": r.tag, "count": int(r.n)} for r in label_rows]
+        by_status = {r.k: int(r.n) for r in status_rows}
+        seen: dict[str, set[str]] = {}
+        for r in keyword_rows:
+            topic = normalize_topic(r.k)
+            if topic:
+                seen.setdefault(topic, set()).add(r.pid)
+        topics = sorted(
+            ({"topic": t, "count": len(ids)} for t, ids in seen.items()), key=lambda x: (-x["count"], x["topic"])
+        )
+        return {
+            "status": {s: by_status.get(s, 0) for s in ("draft", "final", "trashed")},
+            "topics": topics[:20],
+            "owners": [{"user_id": r.user_id, "name": r.name, "count": int(r.n)} for r in owner_rows],
+            "agents": [{"agent_id": r.agent_id, "name": r.name, "count": int(r.n)} for r in agent_rows],
+            "made_by_my_agents": made,
+            "my_labels": labels,
+            "total": total,
+        }
 
     def list_view_owners(
         self,
@@ -685,13 +835,21 @@ class ArtifactsPgRepository:
         watching: bool,
         principal_ids: Collection[str] | None,
         principal_agent_id: str | None,
+        q: str | None = None,
+        owner: str | None = None,
+        agent: str | None = None,
+        artifact_id: str | None = None,
+        made_by_agents: bool = False,
     ) -> tuple[str, dict[str, Any], bool]:
         """The list's visibility predicate plus its structured filters.
 
         Shared by :meth:`list_view` and :meth:`list_view_owners` so the
         owner typeahead can never offer an owner the list itself would not
         show. The SQL expects ``p`` (artifacts), ``u`` (users) and ``hv``
-        (``_HEAD_VERSION_JOIN``). Returns ``(where, params, personal)`` —
+        (``_HEAD_VERSION_JOIN``), plus ``si`` (``_SEARCH_JOIN``) when ``q``
+        is given. It is the ONE place every list and facet filter is built,
+        so a facet count can never disagree with the rows paging returns.
+        ``keyword`` matches the normalized topic. Returns ``(where, params, personal)`` —
         ``personal`` is false for a restricted principal, whose person's
         private tags take no part in anything.
         """
@@ -758,8 +916,43 @@ class ArtifactsPgRepository:
         if watching:
             where += f" AND {_I_WATCH}"
         if keyword:
-            where += " AND COALESCE(hv.keywords, '[]'::jsonb) @> CAST(:keyword AS jsonb)"
-            params["keyword"] = json.dumps([keyword])
+            topic = normalize_topic(keyword)
+            if topic is None:
+                where += " AND FALSE"
+            else:
+                where += (
+                    " AND EXISTS (SELECT 1 FROM jsonb_array_elements_text(COALESCE(hv.keywords, '[]'::jsonb)) "
+                    f"AS kw(k) WHERE {_TOPIC_SQL} = :keyword)"
+                )
+                params["keyword"] = topic
+        if owner:
+            where += " AND p.owner_user_id = :owner"
+            params["owner"] = owner
+        if artifact_id:
+            where += " AND p.id = :artifact_id"
+            params["artifact_id"] = artifact_id
+        if agent:
+            where += " AND p.created_by_agent_id = :agent"
+            params["agent"] = agent
+        if made_by_agents:
+            where += " AND p.owner_user_id = :uid AND p.created_by_agent_id IS NOT NULL"
+        if q and q.strip():
+            tag_match = (
+                "OR EXISTS (SELECT 1 FROM artifact_user_tags ut "
+                "WHERE ut.user_id = :uid AND ut.artifact_id = p.id AND ut.tag ILIKE :q ESCAPE '\\') "
+                if personal
+                else ""
+            )
+            where += (
+                " AND (p.title ILIKE :q ESCAPE '\\' OR u.name ILIKE :q ESCAPE '\\' "
+                f"OR u.email ILIKE :q ESCAPE '\\' {tag_match}"
+                "OR hv.summary ILIKE :q ESCAPE '\\' OR EXISTS (SELECT 1 FROM "
+                "jsonb_array_elements_text(COALESCE(hv.keywords, '[]'::jsonb)) AS kw(k) "
+                "WHERE kw.k ILIKE :q ESCAPE '\\') "
+                "OR si.tsv @@ websearch_to_tsquery('simple', :qraw))"
+            )
+            params["q"] = f"%{_escape_like(q.strip())}%"
+            params["qraw"] = q.strip()
         return where, params, personal
 
     def list_all(self, *, status: str | None = None, limit: int = 200, q: str | None = None) -> list[dict[str, Any]]:
@@ -793,6 +986,24 @@ class ArtifactsPgRepository:
         statement, params = _settings_update(fields)
         conn.execute(statement, {**params, "__id": artifact_id})
 
+    def replace_cover(
+        self, artifact_id: str, *, cover_key: str | None, cover_sha256: str | None
+    ) -> tuple[dict[str, Any], str | None]:
+        with self._engine.begin() as conn:
+            previous = conn.execute(
+                sa.text("SELECT cover_key FROM artifacts WHERE id = :id FOR UPDATE"), {"id": artifact_id}
+            ).scalar_one_or_none()
+            conn.execute(
+                sa.text(
+                    "UPDATE artifacts SET cover_key = :key, cover_sha256 = :sha, "
+                    "cover_updated_at = current_timestamp WHERE id = :id"
+                ),
+                {"key": cover_key, "sha": cover_sha256, "id": artifact_id},
+            )
+            if previous and previous != cover_key:
+                self.enqueue_blob_deletions(conn, artifact_id, [previous])
+        return self.get(artifact_id), previous  # type: ignore[return-value]
+
     def clear_chat_agent(self, agent_id: str) -> int:
         """Unpin ``agent_id`` from every artifact whose ``chat_agent_id`` names
         it; returns how many rows moved.
@@ -814,7 +1025,7 @@ class ArtifactsPgRepository:
 
     def rotate_share_id(self, artifact_id: str) -> str:
         """Burn the public URL and mint a new one. Returns the new share id."""
-        share_id = secrets.token_urlsafe(18)
+        share_id = ids.new_id()
         with self._engine.begin() as conn:
             # The generation moves in the SAME statement: rotation exists to
             # cut off everyone holding the old URL, and a data token minted
@@ -1009,6 +1220,11 @@ class ArtifactsPgRepository:
         design_system_ref: str | None,
         summary: str | None = None,
         keywords: list[str] | None = None,
+        design_system_ref_state: str | None = None,
+        content_system_ref: str | None = None,
+        content_system_digest: str | None = None,
+        writing_style_ref: str | None = None,
+        writing_style_digest: str | None = None,
     ) -> None:
         """Write the ``reserved`` row that claims the object keys.
 
@@ -1022,10 +1238,11 @@ class ArtifactsPgRepository:
                 INSERT INTO artifact_versions
                   (artifact_id, number, state, author_user_id, author_agent_id, title, note,
                    base_version, source_type, html_key, source_key, design_system_ref,
+                   design_system_ref_state, content_system_ref, content_system_digest, writing_style_ref, writing_style_digest,
                    summary, keywords, summary_source)
                 VALUES
                   (:pid, :n, 'reserved', :author, :agent, :title, :note, :base, :stype, :hkey, :skey, :ds,
-                   :summary, CAST(:keywords AS jsonb), :ssource)
+                   :ds_state, :cs, :cs_digest, :ws, :ws_digest, :summary, CAST(:keywords AS jsonb), :ssource)
                 """
             ),
             {
@@ -1043,6 +1260,11 @@ class ArtifactsPgRepository:
                 "hkey": html_key,
                 "skey": source_key,
                 "ds": design_system_ref,
+                "ds_state": design_system_ref_state or ("resolved" if design_system_ref else None),
+                "cs": content_system_ref,
+                "cs_digest": content_system_digest,
+                "ws": writing_style_ref,
+                "ws_digest": writing_style_digest,
             },
         )
 
@@ -1056,6 +1278,8 @@ class ArtifactsPgRepository:
         html_bytes: int,
         source_bytes: int,
         html_sha256: str | None,
+        cover_key: str | None = None,
+        cover_sha256: str | None = None,
     ) -> None:
         """Flip a ``reserved`` row to ``live`` once the blob is up.
 
@@ -1070,6 +1294,7 @@ class ArtifactsPgRepository:
                 """
                 UPDATE artifact_versions
                    SET state = :state, html_bytes = :hb, source_bytes = :sb, html_sha256 = :sha,
+                       cover_key = :cover_key, cover_sha256 = :cover_sha256,
                        finalized_at = current_timestamp
                  WHERE artifact_id = :pid AND number = :n AND state = 'reserved'
                 """
@@ -1079,6 +1304,8 @@ class ArtifactsPgRepository:
                 "hb": html_bytes,
                 "sb": source_bytes,
                 "sha": html_sha256,
+                "cover_key": cover_key,
+                "cover_sha256": cover_sha256,
                 "pid": artifact_id,
                 "n": number,
             },
@@ -1384,6 +1611,7 @@ class ArtifactsPgRepository:
                 {"id": artifact_id, "n": pub["head_version"]},
             ).first()
             if live:
+                self._mirror_head_refs(conn, artifact_id, int(pub["head_version"]))
                 return int(pub["head_version"])
         latest = conn.execute(
             sa.text("SELECT max(number) FROM artifact_versions WHERE artifact_id = :id AND state = 'live'"),
@@ -1402,7 +1630,32 @@ class ArtifactsPgRepository:
             ),
             {"h": latest, "mode": head_mode, "id": artifact_id},
         )
+        self._mirror_head_refs(conn, artifact_id, latest)
         return int(latest) if latest is not None else None
+
+    @staticmethod
+    def lock_design_system_version(conn: Connection, design_system_id: str, number: int) -> bool:
+        return (
+            conn.execute(
+                sa.text(
+                    "SELECT 1 FROM design_system_versions WHERE design_system_id = :id AND number = :n FOR SHARE"
+                ),
+                {"id": design_system_id, "n": number},
+            ).first()
+            is not None
+        )
+
+    @staticmethod
+    def _mirror_head_refs(conn: Connection, artifact_id: str, head: int | None) -> None:
+        conn.execute(
+            sa.text(
+                "UPDATE artifacts SET (design_system_ref, content_system_ref, writing_style_ref) = ("
+                "SELECT design_system_ref, content_system_ref, writing_style_ref FROM artifact_versions "
+                "WHERE artifact_id = :id AND number = :h"
+                ") WHERE id = :id"
+            ),
+            {"id": artifact_id, "h": head},
+        )
 
     def claim_expired_reserved(self, older_than: datetime) -> list[dict[str, Any]]:
         """Take every ``reserved`` row whose upload never landed; the rows.
@@ -1472,13 +1725,27 @@ class ArtifactsPgRepository:
                     # unioned in even though another repository owns the last
                     # table, because leaving them out would have the GC delete
                     # live data.
-                    "SELECT html_key AS k FROM artifact_versions "
+                    "SELECT cover_key AS k FROM artifact_versions WHERE cover_key IS NOT NULL "
+                    "UNION SELECT cover_key AS k FROM artifacts WHERE cover_key IS NOT NULL "
+                    "UNION SELECT html_key AS k FROM artifact_versions "
                     "UNION SELECT source_key AS k FROM artifact_versions WHERE source_key IS NOT NULL "
                     "UNION SELECT queries_key AS k FROM artifact_versions WHERE queries_key IS NOT NULL "
                     "UNION SELECT object_key AS k FROM artifact_data_snapshots"
                 )
             ).scalars()
             return {k for k in rows if k}
+
+    def card_inputs(self) -> list[dict[str, Any]]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT p.id, p.title, v.summary AS head_summary, COALESCE(u.name, u.email) AS owner_name "
+                    "FROM artifacts p "
+                    "LEFT JOIN artifact_versions v ON v.artifact_id = p.id AND v.number = p.head_version "
+                    "LEFT JOIN users u ON u.id = p.owner_user_id"
+                )
+            ).mappings()
+            return [dict(r) for r in rows]
 
     def data_generations(self) -> dict[str, int]:
         """``{artifact id: latest committed live-data generation}`` for every
@@ -2595,7 +2862,7 @@ class ArtifactsPgRepository:
                 sa.text(
                     "SELECT artifact_id, ts_headline('simple', body, websearch_to_tsquery('simple', :q), "
                     "'StartSel=' || :start || ', StopSel=' || :stop || "
-                    "', MaxFragments=1, MaxWords=30, MinWords=10, ShortWord=2') "
+                    "', MaxFragments=1, MaxWords=14, MinWords=5, ShortWord=2') "
                     "FROM artifact_search_index "
                     "WHERE artifact_id = ANY(:ids) "
                     "AND to_tsvector('simple', body) @@ websearch_to_tsquery('simple', :q)"
@@ -2678,12 +2945,19 @@ class ArtifactsPgRepository:
 
     def _version_keys(self, conn: Connection, artifact_id: str) -> list[str]:
         rows = conn.execute(
-            sa.text("SELECT html_key, source_key, queries_key FROM artifact_versions WHERE artifact_id = :id"),
+            sa.text(
+                "SELECT html_key, source_key, queries_key, cover_key FROM artifact_versions WHERE artifact_id = :id"
+            ),
             {"id": artifact_id},
         ).all()
         keys: list[str] = []
-        for html_key, source_key, queries_key in rows:
-            for key in (html_key, source_key, queries_key):
+        for html_key, source_key, queries_key, cover_key in rows:
+            for key in (html_key, source_key, queries_key, cover_key):
                 if key:
                     keys.append(key)
+        artifact_cover = conn.execute(
+            sa.text("SELECT cover_key FROM artifacts WHERE id = :id"), {"id": artifact_id}
+        ).scalar_one_or_none()
+        if artifact_cover:
+            keys.append(artifact_cover)
         return keys

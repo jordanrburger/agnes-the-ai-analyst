@@ -731,28 +731,69 @@ class KnowledgePgRepository:
         severity: Optional[str] = None,
         suggested_resolution: Optional[Any] = None,
     ) -> str:
+        with self._engine.begin() as conn:
+            return self._insert_contradiction(conn, item_a_id, item_b_id, explanation, severity, suggested_resolution)
+
+    @staticmethod
+    def _insert_contradiction(
+        conn,
+        item_a_id: str,
+        item_b_id: str,
+        explanation: str,
+        severity: str | None,
+        suggested_resolution: Any | None,
+    ) -> str:
         if isinstance(suggested_resolution, dict):
-            suggested_resolution_db: Optional[str] = json.dumps(suggested_resolution)
+            suggested_resolution_db: str | None = json.dumps(suggested_resolution)
         else:
             suggested_resolution_db = suggested_resolution
         contradiction_id = f"kc_{uuid.uuid4().hex[:12]}"
+        conn.execute(
+            sa.text(
+                """INSERT INTO knowledge_contradictions (
+                    id, item_a_id, item_b_id, explanation, severity, suggested_resolution
+                ) VALUES (:id, :a, :b, :ex, :sev, :sr)"""
+            ),
+            {
+                "id": contradiction_id,
+                "a": item_a_id,
+                "b": item_b_id,
+                "ex": explanation,
+                "sev": severity,
+                "sr": suggested_resolution_db,
+            },
+        )
+        return contradiction_id
+
+    def create_contradiction_unless_open(
+        self,
+        item_a_id: str,
+        item_b_id: str,
+        explanation: str,
+        severity: str | None = None,
+        suggested_resolution: Any | None = None,
+    ) -> tuple[str, bool]:
+        low, high = sorted((item_a_id, item_b_id))
         with self._engine.begin() as conn:
             conn.execute(
-                sa.text(
-                    """INSERT INTO knowledge_contradictions (
-                        id, item_a_id, item_b_id, explanation, severity, suggested_resolution
-                    ) VALUES (:id, :a, :b, :ex, :sev, :sr)"""
-                ),
-                {
-                    "id": contradiction_id,
-                    "a": item_a_id,
-                    "b": item_b_id,
-                    "ex": explanation,
-                    "sev": severity,
-                    "sr": suggested_resolution_db,
-                },
+                sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:pair, 0))"),
+                {"pair": f"knowledge_contradictions:{low}\x1f{high}"},
             )
-        return contradiction_id
+            existing = conn.execute(
+                sa.text(
+                    """SELECT id FROM knowledge_contradictions
+                    WHERE COALESCE(resolved, FALSE) = FALSE
+                      AND ((item_a_id = :a AND item_b_id = :b) OR (item_a_id = :b AND item_b_id = :a))
+                    ORDER BY detected_at DESC LIMIT 1"""
+                ),
+                {"a": item_a_id, "b": item_b_id},
+            ).first()
+            if existing is not None:
+                return existing[0], False
+            return (
+                self._insert_contradiction(conn, item_a_id, item_b_id, explanation, severity, suggested_resolution),
+                True,
+            )
 
     @staticmethod
     def _decode_suggested_resolution(row: Dict[str, Any]) -> Dict[str, Any]:
@@ -883,11 +924,19 @@ class KnowledgePgRepository:
                 {"a": a, "b": b, "rt": relation_type, "score": score},
             )
 
+    _OPEN_ITEMS_ONLY_SQL = (
+        " AND EXISTS (SELECT 1 FROM knowledge_items a"
+        " WHERE a.id = knowledge_item_relations.item_a_id AND a.status IN ('pending', 'approved'))"
+        " AND EXISTS (SELECT 1 FROM knowledge_items b"
+        " WHERE b.id = knowledge_item_relations.item_b_id AND b.status IN ('pending', 'approved'))"
+    )
+
     def list_relations(
         self,
         relation_type: Optional[str] = None,
         resolved: Optional[bool] = None,
         limit: int = 100,
+        open_items_only: bool = False,
     ) -> List[Dict[str, Any]]:
         sql_parts = ["SELECT * FROM knowledge_item_relations WHERE 1=1"]
         params: Dict[str, Any] = {"limit": limit}
@@ -897,6 +946,8 @@ class KnowledgePgRepository:
         if resolved is not None:
             sql_parts.append(" AND resolved = :r")
             params["r"] = resolved
+        if open_items_only:
+            sql_parts.append(self._OPEN_ITEMS_ONLY_SQL)
         sql_parts.append(" ORDER BY created_at DESC LIMIT :limit")
         with self._engine.connect() as conn:
             rows = conn.execute(sa.text("".join(sql_parts)), params).mappings().all()
@@ -906,6 +957,7 @@ class KnowledgePgRepository:
         self,
         relation_type: Optional[str] = None,
         resolved: Optional[bool] = None,
+        open_items_only: bool = False,
     ) -> int:
         sql_parts = ["SELECT COUNT(*) FROM knowledge_item_relations WHERE 1=1"]
         params: Dict[str, Any] = {}
@@ -915,6 +967,8 @@ class KnowledgePgRepository:
         if resolved is not None:
             sql_parts.append(" AND resolved = :r")
             params["r"] = resolved
+        if open_items_only:
+            sql_parts.append(self._OPEN_ITEMS_ONLY_SQL)
         with self._engine.connect() as conn:
             return conn.execute(sa.text("".join(sql_parts)), params).scalar_one()
 

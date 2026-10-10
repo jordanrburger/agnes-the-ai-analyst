@@ -22,6 +22,12 @@
  * plain text. A hostile artifact title or comment title therefore renders
  * inert by construction; `tests/test_chat_approval_card_ui.py` pins it.
  *
+ * Every OTHER artifact tool that asks for approval (share, trash, settings,
+ * webhooks, design systems, … — TEAG-374) arrives as `kind: "action"`: the
+ * server (app/chat/approval_actions.py) has already worded the headline, the
+ * sentence parts and one labelled fact per argument, so this module only
+ * lays them out — the same text-node rule applies to every part.
+ *
  * `describe()` is pure (no DOM) so it runs under node in the tests; `render()`
  * needs a document.
  */
@@ -58,6 +64,7 @@
   /** The card's header, after "Approval required · ". */
   function headline(preview) {
     if (!preview || typeof preview !== "object") { return ""; }
+    if (preview.kind === "action") { return typeof preview.headline === "string" ? preview.headline : ""; }
     return KIND_HEADLINES[preview.kind] || "";
   }
 
@@ -328,21 +335,56 @@
       });
   }
 
-  /** The design-system reference the version declares, against the
-   *  artifact's current one. Publishing WITHOUT one clears the artifact's
-   *  reference, so "none" over a branded artifact is a change and is said. */
+  function contentSystemNote(preview) {
+    return contentRefNote(preview && preview.content_system, "Content system");
+  }
+
+  function writingStyleNote(preview) {
+    return contentRefNote(preview && preview.writing_style, "Writing style");
+  }
+
+  function contentRefNote(cs, label) {
+    if (!cs || typeof cs !== "object") { return null; }
+    var next = typeof cs.new === "string" && cs.new ? cs.new : null;
+    var removed = (typeof cs.base === "string" && cs.base) || (typeof cs.current === "string" && cs.current) || null;
+    var unverified = cs.verified === false ? " It could not be verified here." : "";
+    if (cs.change === "cleared") {
+      return removed ? label + ": none — this version removes " + removed + "." : label + ": none.";
+    }
+    if (cs.change === "inherited") {
+      return next ? label + ": " + next + " (kept from the base version)." + unverified : null;
+    }
+    return next ? label + ": " + next + "." + unverified : null;
+  }
+
   function designSystemNote(preview) {
     var ds = preview && preview.design_system;
     if (!ds || typeof ds !== "object") { return null; }
     var next = typeof ds.new === "string" && ds.new ? ds.new : null;
     var current = typeof ds.current === "string" && ds.current ? ds.current : null;
-    if (ds.changed !== true && ds.changed !== false) {
-      return next ? "Design system: " + next + "." : null;
+    var base = typeof ds.base === "string" && ds.base ? ds.base : null;
+    var unverified = ds.verified === false ? " It could not be verified here." : "";
+    if (ds.change === "inherited") {
+      if (next) { return "Design system: " + next + " (kept from the base version)." + unverified; }
+      if (ds.verified === false) {
+        return "Design system: kept from the base version, which could not be read here to name it.";
+      }
+      return current
+        ? "Design system: none (the base version has none); the current version uses " + current + "."
+        : null;
     }
-    if (ds.changed === false) { return "Design system: " + (next || "none") + " (unchanged)."; }
-    if (!next && current) { return "Design system: none — this version clears " + current + " from the artifact."; }
-    if (next && current) { return "Design system: " + next + " (the current version uses " + current + ")."; }
-    if (next) { return "Design system: " + next + " (the current version has none)."; }
+    if (ds.change === "cleared") {
+      var removed = base || current;
+      return removed ? "Design system: none — this version removes " + removed + "." : "Design system: none.";
+    }
+    if (ds.changed !== true && ds.changed !== false) {
+      return next ? "Design system: " + next + "." + unverified : null;
+    }
+    if (ds.changed === false) { return "Design system: " + (next || "none") + " (unchanged)." + unverified; }
+    if (next && current) {
+      return "Design system: " + next + " (the current version uses " + current + ")." + unverified;
+    }
+    if (next) { return "Design system: " + next + " (the current version has none)." + unverified; }
     return null;
   }
 
@@ -399,9 +441,63 @@
     return "Built on version " + preview.base_version + "; the current version is " + preview.version + ".";
   }
 
+  function strings(list) {
+    return Array.isArray(list) ? list.filter(function (s) { return typeof s === "string" && s; }) : [];
+  }
+
+  /** An `action` preview (TEAG-374) as data. The server worded it; this
+   *  keeps only well-formed parts — a text string each, a link only on the
+   *  server-resolved artifact part — and puts the brand in front. */
+  function describeAction(preview, opts) {
+    var who = typeof opts.brand === "string" && opts.brand.trim() ? opts.brand.trim() : DEFAULT_BRAND;
+    var parts = [{ text: who + " wants to " }];
+    (Array.isArray(preview.sentence) ? preview.sentence : []).forEach(function (p) {
+      if (!p || typeof p !== "object" || typeof p.text !== "string") { return; }
+      parts.push({
+        text: p.text,
+        strong: p.strong === true,
+        em: p.em === true,
+        quote: p.quote === true,
+        href: typeof p.href === "string" && /^https?:\/\//i.test(p.href) ? p.href : null,
+      });
+    });
+    var facts = (Array.isArray(preview.facts) ? preview.facts : []).filter(function (f) {
+      return f && typeof f === "object" && typeof f.label === "string" && typeof f.value === "string";
+    }).map(function (f) { return { label: f.label, value: f.value }; });
+    var body = typeof preview.body === "string" && preview.body ? preview.body : null;
+    return {
+      kind: "action",
+      headline: headline(preview),
+      sentence: parts,
+      facts: facts,
+      warnings: strings(preview.warnings),
+      refusal: strings(preview.refusals).length
+        ? "This request will fail even if you allow it: " + strings(preview.refusals).join("; ") +
+          ". Deny it and ask " + who + " again."
+        : null,
+      notes: strings(preview.notes),
+      body: body,
+      bodyFormat: preview.body_format === "markdown" ? "markdown" : "plain",
+      truncatedNotice: body && preview.body_truncated === true
+        ? cutNotice(typeof preview.body_label === "string" && preview.body_label ? preview.body_label : "The document",
+          body.length, isInt(preview.body_total_chars) ? preview.body_total_chars : null)
+        : null,
+      queries: queryList({ live_data: { queries: Array.isArray(preview.queries) ? preview.queries : [] } }),
+      queriesOmittedNote: queriesOmittedNote({ live_data: { queries_omitted: preview.queries_omitted } }),
+      markdownSource: markdownSource(preview),
+      markdownSourceLabel: markdownSource(preview) ? "Markdown export" : null,
+      markdownSourceNote: markdownSourceNote(preview),
+      link: preview.readable && preview.artifact_url ? String(preview.artifact_url) : null,
+      linkLabel: "Open the artifact",
+    };
+  }
+
   /** Everything the card says, as data — what the node tests exercise. */
   function describe(preview, opts) {
     opts = opts || {};
+    if (preview && typeof preview === "object" && preview.kind === "action") {
+      return typeof preview.headline === "string" && preview.headline ? describeAction(preview, opts) : null;
+    }
     // Only the three kinds the server emits; an unknown kind falls back to
     // the plain card rather than a made-up sentence.
     if (!preview || typeof preview !== "object" || !KIND_HEADLINES[preview.kind]) { return null; }
@@ -427,6 +523,8 @@
       queries: queryList(preview),
       queriesOmittedNote: queriesOmittedNote(preview),
       designSystemNote: designSystemNote(preview),
+      contentSystemNote: contentSystemNote(preview),
+      writingStyleNote: writingStyleNote(preview),
       quoteContext: quoteContext(preview),
       markdownSource: markdownSource(preview),
       markdownSourceLabel: markdownSourceLabel(preview),
@@ -453,20 +551,11 @@
     return node;
   }
 
-  /** Build the readable block. `opts.renderMarkdown(text) -> HTML string`
-   *  (a SANITISING renderer) or `opts.renderMarkdownNode(text) -> Node`;
-   *  `opts.classPrefix` defaults to the chat's. */
-  function render(preview, opts) {
-    opts = opts || {};
-    var doc = opts.document || global.document;
-    var prefix = opts.classPrefix || "cloud-chat-approval-preview";
-    var d = describe(preview, opts);
-    var root = el(doc, "div", prefix);
-    if (!d) { return root; }
-    root.setAttribute("data-approval-preview-kind", d.kind);
-
+  /** The lead sentence: every part a text node (a link, <strong>, <em> or a
+   *  quoted span around its text, never markup from the string). */
+  function renderLead(doc, prefix, sentenceParts) {
     var lead = el(doc, "p", prefix + "-lead");
-    d.sentence.forEach(function (part) {
+    sentenceParts.forEach(function (part) {
       var node;
       if (part.href) {
         node = el(doc, "a", null, part.text);
@@ -484,7 +573,110 @@
       }
       lead.appendChild(node);
     });
-    root.appendChild(lead);
+    return lead;
+  }
+
+  /** The document body: Markdown through the caller's sanitising renderer,
+   *  anything else as plain text. */
+  function renderBody(doc, prefix, d, opts) {
+    var body = el(doc, "div", prefix + "-body");
+    if (d.bodyFormat === "markdown" && typeof opts.renderMarkdown === "function") {
+      // The ONE innerHTML in this file, and only ever fed the caller's
+      // sanitising renderer's output (see the header note).
+      body.innerHTML = opts.renderMarkdown(d.body);
+    } else if (d.bodyFormat === "markdown" && typeof opts.renderMarkdownNode === "function") {
+      body.appendChild(opts.renderMarkdownNode(d.body));
+    } else {
+      var pre = el(doc, "pre", prefix + "-plain");
+      pre.appendChild(el(doc, "code", null, d.body));
+      body.appendChild(pre);
+    }
+    return body;
+  }
+
+  /** The live-data queries a write publishes: name, description, row
+   *  limit and SQL — author-written, so text nodes only. */
+  function renderQueries(doc, prefix, d) {
+    var queries = el(doc, "div", prefix + "-queries");
+    d.queries.forEach(function (q) {
+      var block = el(doc, "div", prefix + "-query");
+      block.appendChild(el(doc, "h5", prefix + "-query-name", q.name));
+      if (q.description) { block.appendChild(el(doc, "p", prefix + "-meta", q.description)); }
+      if (q.limit) { block.appendChild(el(doc, "p", prefix + "-meta", q.limit)); }
+      var sql = el(doc, "pre", prefix + "-plain");
+      sql.appendChild(el(doc, "code", null, q.sql));
+      block.appendChild(sql);
+      if (q.truncated) {
+        block.appendChild(el(doc, "p", prefix + "-truncated",
+          "The query is longer than shown here; the rest cannot be previewed."));
+      }
+      queries.appendChild(block);
+    });
+    if (d.queriesOmittedNote) { queries.appendChild(el(doc, "p", prefix + "-truncated", d.queriesOmittedNote)); }
+    return queries;
+  }
+
+  /** The Markdown kept beside an HTML page: text in <pre><code>, its own
+   *  block and its own truncation notice. */
+  function renderSource(doc, prefix, d) {
+    var source = el(doc, "div", prefix + "-source");
+    source.appendChild(el(doc, "h5", prefix + "-query-name", d.markdownSourceLabel));
+    var srcPre = el(doc, "pre", prefix + "-plain");
+    srcPre.appendChild(el(doc, "code", null, d.markdownSource));
+    source.appendChild(srcPre);
+    if (d.markdownSourceNote) { source.appendChild(el(doc, "p", prefix + "-truncated", d.markdownSourceNote)); }
+    return source;
+  }
+
+  function renderLink(doc, prefix, d) {
+    var link = el(doc, "a", prefix + "-link", d.linkLabel);
+    link.setAttribute("href", d.link);
+    link.setAttribute("target", "_blank");
+    link.setAttribute("rel", "noopener");
+    return link;
+  }
+
+  /** An `action` card: sentence, warnings, the facts as a label/value list,
+   *  notes, an optional document excerpt, the link. */
+  function renderAction(doc, prefix, d, opts, root) {
+    root.appendChild(renderLead(doc, prefix, d.sentence));
+    if (d.refusal) { root.appendChild(el(doc, "p", prefix + "-refused", d.refusal)); }
+    d.warnings.forEach(function (w) { root.appendChild(el(doc, "p", prefix + "-warning", w)); });
+    if (d.facts.length) {
+      var list = el(doc, "dl", prefix + "-facts");
+      d.facts.forEach(function (f) {
+        list.appendChild(el(doc, "dt", null, f.label));
+        list.appendChild(el(doc, "dd", null, f.value));
+      });
+      root.appendChild(list);
+    }
+    d.notes.forEach(function (n) { root.appendChild(el(doc, "p", prefix + "-meta", n)); });
+    if (d.body) {
+      var card = el(doc, "div", prefix + "-card");
+      card.appendChild(renderBody(doc, prefix, d, opts));
+      if (d.truncatedNotice) { card.appendChild(el(doc, "p", prefix + "-truncated", d.truncatedNotice)); }
+      root.appendChild(card);
+    }
+    if (d.markdownSource) { root.appendChild(renderSource(doc, prefix, d)); }
+    if (d.queries.length) { root.appendChild(renderQueries(doc, prefix, d)); }
+    if (d.link) { root.appendChild(renderLink(doc, prefix, d)); }
+    return root;
+  }
+
+  /** Build the readable block. `opts.renderMarkdown(text) -> HTML string`
+   *  (a SANITISING renderer) or `opts.renderMarkdownNode(text) -> Node`;
+   *  `opts.classPrefix` defaults to the chat's. */
+  function render(preview, opts) {
+    opts = opts || {};
+    var doc = opts.document || global.document;
+    var prefix = opts.classPrefix || "cloud-chat-approval-preview";
+    var d = describe(preview, opts);
+    var root = el(doc, "div", prefix);
+    if (!d) { return root; }
+    root.setAttribute("data-approval-preview-kind", d.kind);
+    if (d.kind === "action") { return renderAction(doc, prefix, d, opts, root); }
+
+    root.appendChild(renderLead(doc, prefix, d.sentence));
 
     if (d.refusal) { root.appendChild(el(doc, "p", prefix + "-refused", d.refusal)); }
     if (d.note) {
@@ -508,21 +700,7 @@
       var card = el(doc, "div", prefix + "-card");
       if (d.title && !d.titleLabel) { card.appendChild(el(doc, "h4", prefix + "-title", d.title)); }
       if (d.quote) { card.appendChild(el(doc, "blockquote", prefix + "-quote", d.quote)); }
-      if (d.body) {
-        var body = el(doc, "div", prefix + "-body");
-        if (d.bodyFormat === "markdown" && typeof opts.renderMarkdown === "function") {
-          // The ONE innerHTML in this file, and only ever fed the caller's
-          // sanitising renderer's output (see the header note).
-          body.innerHTML = opts.renderMarkdown(d.body);
-        } else if (d.bodyFormat === "markdown" && typeof opts.renderMarkdownNode === "function") {
-          body.appendChild(opts.renderMarkdownNode(d.body));
-        } else {
-          var pre = el(doc, "pre", prefix + "-plain");
-          pre.appendChild(el(doc, "code", null, d.body));
-          body.appendChild(pre);
-        }
-        card.appendChild(body);
-      }
+      if (d.body) { card.appendChild(renderBody(doc, prefix, d, opts)); }
       if (d.truncatedNotice) {
         card.appendChild(el(doc, "p", prefix + "-truncated", d.truncatedNotice));
       }
@@ -531,15 +709,7 @@
     }
     // The Markdown source beside an HTML version: text in <pre><code>, its
     // own block and its own truncation notice. It is author content.
-    if (d.markdownSource) {
-      var source = el(doc, "div", prefix + "-source");
-      source.appendChild(el(doc, "h5", prefix + "-query-name", d.markdownSourceLabel));
-      var srcPre = el(doc, "pre", prefix + "-plain");
-      srcPre.appendChild(el(doc, "code", null, d.markdownSource));
-      source.appendChild(srcPre);
-      if (d.markdownSourceNote) { source.appendChild(el(doc, "p", prefix + "-truncated", d.markdownSourceNote)); }
-      root.appendChild(source);
-    }
+    if (d.markdownSource) { root.appendChild(renderSource(doc, prefix, d)); }
     if (d.listing) { root.appendChild(el(doc, "p", prefix + "-meta", d.listing)); }
     if (d.listingNote) { root.appendChild(el(doc, "p", prefix + "-truncated", d.listingNote)); }
     if (d.fieldNotice) { root.appendChild(el(doc, "p", prefix + "-truncated", d.fieldNotice)); }
@@ -549,45 +719,23 @@
     // their own lines and blocks. Query names and SQL are author-written:
     // text nodes only (a name in an <h5>, the SQL in <pre><code>).
     if (d.designSystemNote) { root.appendChild(el(doc, "p", prefix + "-meta", d.designSystemNote)); }
+    if (d.contentSystemNote) { root.appendChild(el(doc, "p", prefix + "-meta", d.contentSystemNote)); }
+    if (d.writingStyleNote) { root.appendChild(el(doc, "p", prefix + "-meta", d.writingStyleNote)); }
     if (d.liveDataNote) { root.appendChild(el(doc, "p", prefix + "-meta", d.liveDataNote)); }
-    if (d.queries.length) {
-      var queries = el(doc, "div", prefix + "-queries");
-      d.queries.forEach(function (q) {
-        var block = el(doc, "div", prefix + "-query");
-        block.appendChild(el(doc, "h5", prefix + "-query-name", q.name));
-        if (q.description) { block.appendChild(el(doc, "p", prefix + "-meta", q.description)); }
-        if (q.limit) { block.appendChild(el(doc, "p", prefix + "-meta", q.limit)); }
-        var sql = el(doc, "pre", prefix + "-plain");
-        sql.appendChild(el(doc, "code", null, q.sql));
-        block.appendChild(sql);
-        if (q.truncated) {
-          block.appendChild(el(doc, "p", prefix + "-truncated",
-            "The query is longer than shown here; the rest cannot be previewed."));
-        }
-        queries.appendChild(block);
-      });
-      if (d.queriesOmittedNote) { queries.appendChild(el(doc, "p", prefix + "-truncated", d.queriesOmittedNote)); }
-      root.appendChild(queries);
-    }
+    if (d.queries.length) { root.appendChild(renderQueries(doc, prefix, d)); }
     // Arguments the card has no rendering of its own for — one plain line
     // each (text nodes), so a newer server's argument is never silent.
     d.extras.forEach(function (line) { root.appendChild(el(doc, "p", prefix + "-meta", line)); });
     d.ignored.forEach(function (line) { root.appendChild(el(doc, "p", prefix + "-truncated", line)); });
 
-    if (d.link) {
-      var link = el(doc, "a", prefix + "-link", d.linkLabel);
-      link.setAttribute("href", d.link);
-      link.setAttribute("target", "_blank");
-      link.setAttribute("rel", "noopener");
-      root.appendChild(link);
-    }
+    if (d.link) { root.appendChild(renderLink(doc, prefix, d)); }
     return root;
   }
 
   var api = {
     describe: describe, headline: headline, sentence: sentence, changeSummary: changeSummary,
     truncatedNotice: truncatedNotice, fieldNotice: fieldNotice, liveDataNote: liveDataNote,
-    designSystemNote: designSystemNote, listing: listing, extras: extras, refusal: refusal, render: render,
+    designSystemNote: designSystemNote, contentSystemNote: contentSystemNote, writingStyleNote: writingStyleNote, listing: listing, extras: extras, refusal: refusal, render: render,
   };
   global.ArtifactApprovalPreview = api;
   if (typeof module === "object" && module && module.exports) { module.exports = api; }

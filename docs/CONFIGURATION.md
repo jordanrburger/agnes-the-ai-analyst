@@ -54,7 +54,7 @@ are locked:
 
 | Field | Locked by | Notes |
 |---|---|---|
-| `auth.keboola.stack_url`, `auth.keboola.oauth_host`, `data_source.keboola.stack_url`, `data_source.databricks.host`, `support.intake_url` | `AGNES_CONFIG_ENDPOINT_LOCKS` | credential endpoints; see below |
+| `auth.keboola.stack_url`, `auth.keboola.oauth_host`, `data_source.keboola.stack_url`, `data_source.databricks.host`, `support.intake_url`, `observability.otlp.endpoint` | `AGNES_CONFIG_ENDPOINT_LOCKS` | credential endpoints; see below |
 | `support.intake_url`, `support.cutover_at`, `support.retry_interval` | the matching `AGNES_SUPPORT_*` variable, when non-blank | |
 | `extraction.facts.cache_user_turn` | `AGNES_EXTRACTION_FACTS_CACHE_USER_TURN`, when set (blank included) | also overrides a per-connection value |
 | `artifacts.summaries.llm_enabled` (`PUT /api/admin/artifacts/summaries`) | `AGNES_ARTIFACTS_SUMMARIES_LLM_ENABLED`, when set (blank included) | |
@@ -65,7 +65,7 @@ whatever the environment holds.
 
 **Credential-endpoint pins.** `AGNES_CONFIG_ENDPOINT_LOCKS` pins the host a
 server-held credential (Keboola Storage token, OAuth client secret, Databricks
-token, support intake secret) is sent to, so an admin cannot redirect a
+token, support intake secret, OTLP collector headers) is sent to, so an admin cannot redirect a
 credential they never see in clear. It is off by default. Format: a
 comma-separated list of `<dotted.key.path>=<value>`, for example
 `data_source.keboola.stack_url=https://connection.example.com`. A pinned value:
@@ -77,9 +77,13 @@ comma-separated list of `<dotted.key.path>=<value>`, for example
   `source_connections` row written before the pin, and the connection
   registry refuses to store an off-pin row;
 - is refused as a change by `/admin/server-config` and by the `/configure`
-  wizard.
+  wizard;
+- for `observability.otlp.endpoint` only, may be a private network address
+  (RFC 1918 or IPv6 unique-local), and plain `http` to one — the trace
+  collector inside the VPC (`docs/observability.md` → "OpenTelemetry
+  export").
 
-Only the five paths above can be pinned; any other entry is dropped with a
+Only the six paths above can be pinned; any other entry is dropped with a
 warning naming it. An entry given twice with **different** values is
 withdrawn, and the field becomes editable again with a warning — the values
 are compared as written, so `https://connection.example.com` and
@@ -224,7 +228,7 @@ Set the env var in `.env`/Terraform, or the YAML path in `instance.yaml`.
 | Expose the authoring Studio (`/admin/studio*` incl. the admin moderation queue, plus the public suggestion API). `false` hides the nav/palette entries, redirects the routes home, and 403s the suggestion API. **Default flipped to `false`** when the admin cleanup retired the surface — the Library builders (`/library` → "+ New") do the same authoring jobs; the pages are intact, so `true` restores all of it | `AGNES_STUDIO_ENABLED` | `studio.enabled` | `false` | `get_studio_enabled()` |
 | Expose in-product news: the `/admin/news` editor, the `/news` reader, the `/home` "What's new" strip and their rail/palette entries. UI only — `/api/admin/news/*` keeps serving and a published version is preserved, so re-enabling restores the surface with its content | `AGNES_NEWS_ENABLED` | `features.news_enabled` | `false` | `get_news_enabled()` |
 | Expose the maintained-digests admin PAGE (`/admin/knowledge-digests`) and its nav row. Deliberately narrow: `/api/admin/knowledge-digests/*`, `agnes admin digest`, the digest scheduler job and `agnes pull`'s digest delivery are untouched, so an instance keeps running digests headlessly while the page is hidden | `AGNES_KNOWLEDGE_DIGESTS_ENABLED` | `features.knowledge_digests_enabled` | `false` | `get_knowledge_digests_ui_enabled()` |
-| Expose the paste-a-SKILL.md publish page (`/admin/contribute-skill`), the landing target for an external "Load skill to Agnes" button. Both POST handlers carry the gate, so a stale external button gets a redirect home rather than a silent publish; the Library's skill builder is the supported path | `AGNES_CONTRIBUTE_SKILL_ENABLED` | `features.contribute_skill_enabled` | `false` | `get_contribute_skill_enabled()` |
+| Expose the paste-a-SKILL.md publish page (`/admin/contribute-skill`), the landing target for an external "Load skill to Agnes" button. While off, the page redirects home, so a stale external button cannot publish past it; the Library's skill builder is the supported path | `AGNES_CONTRIBUTE_SKILL_ENABLED` | `features.contribute_skill_enabled` | `false` | `get_contribute_skill_enabled()` |
 | Expose the Moderation & Trust hub (`/admin/store`) and its nav + palette entries. Its three zones each have a nearer door — Submissions is its own nav row, curation is `/admin/marketplaces`, verification has `store.verification_enabled` — so the page was a landing spot for links already in the column. UI only: the store APIs and `/api/admin/share-requests*` keep serving | `AGNES_STORE_MODERATION_ENABLED` | `features.store_moderation_enabled` | `false` | `get_store_moderation_enabled()` |
 | Expose the unattended ANALYST onboarding layer: the three guided coach-mark tours (the welcome walkthrough on `/chat`, the `/agents` and Connect cards) and the analyst checklist card in the rail foot, with its popover, its replay control and the profile menu's "Start over onboarding" entry. **On by default** — a kill switch for a surface every instance already has, so an upgrade changes nothing. The ADMIN setup chain is a separate card and stays. UI only: `/api/chat/journey` keeps serving and keeps recording steps, so re-enabling resumes every user where they were. The chat's greeting and the empty-Stack data-package recommendation are outside the switch | `AGNES_ONBOARDING_ENABLED` | `features.onboarding_enabled` | `true` | `get_onboarding_enabled()` |
 | Expose agent profiles (`/agents` builder, `/api/v1/agents*` management + runtime API, `agnes agent`/`agnes chat` CLI). `false` hides the nav/palette entries, redirects `/agents` home, and 403s the API with `agent_profiles_disabled`; internal mechanisms (default-agent seeding, chat attribution, broker agent policy) keep running and data survives re-enabling. Deliberately not writable via the `/admin/server-config` editor — set the env var (or hand-edit the static `instance.yaml`) and restart | `AGNES_AGENT_PROFILES_ENABLED` | `agent_profiles.enabled` | `true` | `get_agent_profiles_enabled()` |
@@ -239,7 +243,7 @@ Set the env var in `.env`/Terraform, or the YAML path in `instance.yaml`.
 | Landing route after auth (`/home` vs `/dashboard`) | `AGNES_HOME_ROUTE` | `instance.home_route` | `/dashboard` | `get_home_route()` |
 | Offer the org-verification axis on the store/marketplace (Verify / Request changes / Request verification + the Verified marker). Off means the whole vocabulary is hidden — publisher attribution still carries accountability — and every user-authored item stays at Community with no admin action able to move it. | — | `store.verification_enabled` | `false` | `get_store_verification_enabled()` |
 | Require an MCP source's `url` to be https to a public, resolvable address. Off by default, which is **not** unguarded: link-local/metadata, multicast and reserved addresses, and cleartext http to a public address, are refused either way. What the default permits is a source on an internal address — an organization's own tool server, a developer's localhost — because those are ordinary deployments. Turn on for instances that only ever talk to third-party MCP services; it makes an intranet source unconfigurable. | `AGNES_MCP_SOURCE_URL_STRICT` | `mcp.source_url_strict` | `false` | `get_mcp_source_url_strict()` |
-| Enforce the DNS-free half of the MCP source url policy at the two credentialed forward seams too (#1216), not only when a source is configured. Off by default — an already-enabled legacy source keeps forwarding exactly as it does today. Before turning this on, review the `url_policy_verdict` column on the admin MCP source list for any `would_refuse` row and fix its url first — this switch converts each one into a refused call with no other warning. | `AGNES_MCP_SOURCE_URL_RUNTIME_ENFORCE` | `mcp.source_url_runtime_enforce` | `false` | `get_mcp_source_url_runtime_enforce()` |
+| Enforce the DNS-free half of the MCP source url policy every time an http/sse MCP source is dialed with a credential (tool calls, scheduled materialize, admin introspection, an analyst's connection test), not only when a source is configured (#1216). On by default. A source listed as `would_refuse` in the `url_policy_verdict` column of the admin MCP source list fails at call time and is logged as a WARNING at startup; fix its url. Private, loopback and hostname urls are not affected. Turning this off restores the unenforced behaviour. | `AGNES_MCP_SOURCE_URL_RUNTIME_ENFORCE` | `mcp.source_url_runtime_enforce` | `true` | `get_mcp_source_url_runtime_enforce()` |
 | Show the "turn on auto-accept mode" install block | `AGNES_HOME_SHOW_AUTOMODE` | `instance.home.show_automode` | `true` | `get_home_automode_visibility()` |
 | Show the homepage status frame (sync/sessions/tokens) | `AGNES_HOME_SHOW_STATUS_FRAME` | `instance.home.show_status_frame` | `true` | `get_home_status_frame_visibility()` |
 | Operator-authored Overview HTML on `/home` | `AGNES_INSTANCE_OVERVIEW` | `instance.overview` | `""` (hidden) | `get_instance_overview()` |
@@ -324,6 +328,25 @@ than silently ranking an arbitrary `LIMIT`-sized slice. At or under the cap,
 behavior is unchanged. `0` has no "unlimited" meaning here (unlike the
 retention knobs below) — a non-positive value clamps to `1`.
 
+### SQL text size
+
+| Knob | `instance.yaml` path | Default | Resolver |
+|------|----------------------|---------|----------|
+| Largest SQL text accepted, in UTF-8 bytes | `query.max_sql_bytes` | `1048576` (1 MiB) | `src.sql_length.max_sql_bytes()` |
+| Largest SQL text checked against access rules by parsing, in UTF-8 bytes | `query.max_inspected_sql_bytes` | `262144` (256 KiB) | `src.sql_length.max_inspected_sql_bytes()` |
+
+The cap covers `POST /api/query` (and every caller of the same code: the MCP
+`query` tool, artifact live data), `POST /api/query/hybrid` (the statement
+and each `register_bq` sub-query), the `where` and `from_query` of
+`POST /api/v2/scan` and `/api/v2/scan/estimate`, and an access-policy body.
+Longer text is refused with `413 sql_too_long` before it is parsed; a policy
+body over the cap fails validation with `sql_too_long`. The access check parses a statement with DuckDB, which costs time and memory
+proportional to its length, so it has its own, lower cap:
+`query.max_inspected_sql_bytes`; a statement over it (but within
+`max_sql_bytes`) is refused `413 sql_too_long_to_inspect`. Read on every
+request, so a change in `/admin/server-config` applies without a restart. A
+non-positive or non-numeric value falls back to the default.
+
 ### Audit trail
 
 See [`observability.md`](observability.md) for the full audit/activity-trail
@@ -347,6 +370,8 @@ and `agent_scope_snapshots` is pruned while the `agents` rows are not.
 | `chat_message_feedback` retention (days, `0` = keep forever) | `retention.chat_feedback_days` | `0` | `get_chat_feedback_retention_days()` |
 | `usage_events` retention (days, `0` = keep forever) — `USAGE_EVENTS_RETENTION_DAYS` env var wins when set; pruned by its own `POST /api/admin/telemetry/prune` job, not the sweep (on the DuckDB app-state backend at most 50,000 rows per run) | `retention.usage_events_days` | `0` | `get_usage_events_retention_days()` |
 | `web_journey_samples` retention (days, `0` = keep forever) — the one trail here defaulting ON, since its rows carry no content and no user id (#2951) | `retention.web_journeys_days` | `90` | `get_web_journey_retention_days()` |
+| Daily state-backup retention (number of dated backups kept, the new one included, at least `1`; unlike the trails above `0` never means forever) — the nightly `agnes-db-backup.sh` job on a VM deployed with the Terraform module; covers the `system.duckdb` copy and the Postgres side-car `pg_dump`. See [`DEPLOYMENT.md`](DEPLOYMENT.md) → *Ops tooling* | `retention.daily_backups_days` | `8` | read by the host script on every run |
+| Session transcript retention (days since last activity, `0` = keep forever) — uploaded Claude Code sessions and exported chat transcripts, each removed with the rows derived from it; see `docs/observability.md` | `retention.session_transcripts_days` | `0` | `get_session_transcripts_retention_days()` |
 
 ### Conversation corpus export (push sink)
 
@@ -427,6 +452,117 @@ bounds one assign tick's embedding work. See
 [`session-analysis.md`](session-analysis.md#clustering-leaf-topics) for the
 full reference.
 
+### Corporate memory (rebuilt)
+
+| Knob | `instance.yaml` path | Default | Resolver |
+|------|----------------------|---------|----------|
+| Memory config block (`None` = off) | `corporate_memory_v2.enabled` | `false` | `get_memory_config()` |
+| Who applies a proposal | `corporate_memory_v2.approval_policy` | `review` | `get_memory_config()` |
+| Distinct users needed under `auto` | `corporate_memory_v2.min_distinct_users` | `2` | `get_memory_config()` |
+
+Off by default. Setting `enabled: true` has session analysis record what
+users teach or correct, where the written-down description of the data is
+wrong or silent, and what knowledge is missing, as memory signals, listed at
+`GET /api/memory/signals`. Adds one LLM call per lesson found, not per
+conversation. Needs `session_analysis` on as well. Postgres-only. Live —
+read on every call via the `corporate_memory_v2` switch, so a save needs no
+restart.
+
+Turning it on moves session analysis to the signals prompt version (currently
+3), which asks for `knowledge_signals`, so both corpora (chat and analyst)
+re-analyze their history once — that is how signals are captured from existing
+conversations. A release that changes the signals prompt raises that version and
+re-analyzes the history once more, on instances with the switch on only.
+Turning it off again returns to version 1 and re-analyzes nothing: rows
+already at a signals version count as current. An instance that never turns it on
+keeps the version 1 prompt and pays for no re-analysis.
+
+### Voice calls to agents
+
+People call an agent from its card on `/agents` or by dialling the agent's
+phone number; Google Gemini Live speaks for the agent and Twilio carries phone
+calls. User guide: `app/user_docs/voice-calls.md`. Postgres-only: on the
+DuckDB app-state backend every voice and phone-number route answers
+`501 requires_postgres_backend`. Every key is in the `voice` section of
+`/admin/server-config` and is read when a call starts, so a save needs no
+restart; a running call keeps the settings it started with.
+
+| Knob | `instance.yaml` path | Default | Resolver |
+|------|----------------------|---------|----------|
+| On/off (the `voice_calls` switch) | `voice.enabled` | `false` | `voice_config()` |
+| Speech provider (only `gemini`) | `voice.provider` | `gemini` | `voice_config()` |
+| Gemini Live model and API version | `voice.model`, `voice.api_version` | `gemini-3.1-flash-live-preview`, `v1alpha` | `voice_config()` |
+| Concurrent calls, whole instance / per agent | `voice.max_concurrent_calls`, `voice.agent_max_concurrent_calls` | `20`, `10` | `voice_config()` |
+| Longest call (minutes; a spoken warning two minutes before) | `voice.max_call_minutes` | `20` | `voice_config()` |
+| Minutes per agent per month / per person per day | `voice.agent_monthly_minutes`, `voice.user_daily_minutes` | `600`, `60` | `voice_config()` |
+| Voice an agent speaks with unless its owner picks one | `voice.default_voice` | `Kore` | `voice_config()` |
+| Number Phone Enrolment calls come from (E.164, a number on the Twilio account) | `voice.enrolment_from_number` | empty (enrolment answers `503 voice_enrolment_not_configured`) | `voice_config()` |
+| Switchboard number: callers type an agent's four-digit extension (E.164, a number on the Twilio account) | `voice.switchboard_number` | empty (no switchboard) | `switchboard_number()` |
+| Seconds to wait for Gemini to accept a call | `voice.connect_timeout_s` | `5` | `voice_config()` |
+| Seconds a stopping process lets running calls finish | `voice.drain_timeout_s` | `120` | `voice_config()` |
+
+A person has one call at a time. A call is admitted only with at least two
+minutes left under every cap; otherwise the caller hears the line is busy.
+
+**Secrets.** Three vault rows, never `instance.yaml` or an environment
+variable: `voice/gemini_api_key`, `voice/twilio_account_sid`,
+`voice/twilio_auth_token`. Set them with
+`agnes admin voice-secret set gemini_api_key|twilio_account_sid|twilio_auth_token`
+(the value comes from a hidden prompt), check them with
+`agnes admin voice-secret status`, or use `PUT /api/admin/voice-secrets/{name}`.
+They are read on every call, so a rotation applies to the next call. With
+`voice.enabled` on and no Gemini key, the Call button is hidden and the API
+answers `503 voice_not_configured`; without the Twilio pair, browser calls
+work and phone calls and Phone Enrolment do not.
+
+**Giving an agent a phone number.**
+
+1. Buy a voice-capable number in the Twilio account whose SID and auth token
+   are in the vault. Local numbers in some countries need a regulatory bundle
+   approved by Twilio first.
+2. In the number's voice configuration, set *A call comes in* to webhook
+   `<public-url>/api/voice/twilio/incoming` (HTTP `POST`) and the *Call status
+   changes* callback to `<public-url>/api/voice/twilio/status` (`POST`).
+3. The agent's owner (or an admin) enters the number in E.164 form in the
+   agent's **Voice calls** settings on `/agents`, or with
+   `PUT /api/v1/agents/{agent_id}/voice-settings`. One number reaches one
+   agent.
+4. For Phone Enrolment, set `voice.enrolment_from_number` to a number on the
+   same account (it may be one of the agents' numbers).
+
+**The switchboard.** One number can reach every agent: the caller dials it and
+types the agent's four-digit Agent Extension, which every agent gets the first
+time calls are turned on for it and keeps for good.
+
+1. Buy one more voice-capable number in the same Twilio account.
+2. In its voice configuration set *A call comes in* to the **same** webhook as
+   an agent's number, `<public-url>/api/voice/twilio/incoming` (`POST`), and
+   the status callback to `<public-url>/api/voice/twilio/status` (`POST`).
+   Agnes tells the switchboard apart from an agent's number by the number
+   dialled; the Gather callbacks (`/api/voice/twilio/extension`,
+   `/api/voice/twilio/pin`) are set by Agnes in its TwiML and need no console
+   setting.
+3. Set `voice.switchboard_number` to that number in E.164 form in
+   `/admin/server-config`. Agent owners then see the extension, the dial
+   string `<switchboard>,,<extension>` and an *Add to contacts* card in the
+   agent's **Voice calls** settings.
+
+Wrong codes are limited to three per call, ten per calling number per hour
+and 200 per instance per hour. An agent's owner can also require the caller's
+personal Phone PIN, which each person sets on their profile page; see
+`app/user_docs/voice-calls.md`.
+
+`<public-url>` must be exactly the origin Agnes believes is its own:
+`AGNES_BASE_URL`, then `SERVER_URL` (see
+[Public origin & data-rails URLs](#public-origin--data-rails-urls)), or, when
+neither is set, the host the request arrived on. Twilio signs every request
+over the full URL it called, and Agnes recomputes that signature over its
+own public origin; a scheme, host or port that differs (an `http://` behind a
+TLS proxy, an alternate hostname) fails the check and every call is refused
+with `403`. The media stream is opened back to the same origin over `wss://`,
+so the ingress must keep a WebSocket open for longer than
+`voice.max_call_minutes`.
+
 ---
 
 ## Annotated `instance.yaml` examples
@@ -438,7 +574,7 @@ The main configuration file lives at `config/instance.yaml`. See
 
 ```yaml
 instance:
-  name: "AI Harness"        # UI title, email subjects (get_instance_name)
+  name: "Acme Analytics"     # UI title, email subjects (get_instance_name)
   subtitle: "Acme Corp"          # Header subtitle (get_instance_subtitle)
   copyright: "Acme Corp"         # Footer credit, "Deployed by …" (get_instance_copyright)
   brand: "Acme Analyst"          # Product brand string (get_instance_brand)
@@ -574,6 +710,8 @@ values. Never commit `.env`.
 | `JIRA_API_TOKEN` | Legacy fallback for the `jira/api_token` vault secret (`agnes admin jira-secret set api_token`) |
 | `JIRA_REFRESH_FIELDS` | Legacy fallback for `jira.refresh_fields` |
 | `JIRA_ORG_DETAIL_FIELDS` | Legacy fallback for `jira.org_detail_fields` |
+| `JIRA_PROJECT` | Legacy fallback for `jira.project` |
+| `JIRA_PARQUET_DIR` | Legacy override of where the SLA poll and the consistency check read and write Jira parquets; unset, they use the served `${DATA_DIR}/extracts/jira/data` |
 | `JIRA_CLOUD_ID` | Legacy fallback for `jira.cloud_id` |
 | `DESKTOP_JWT_SECRET` | HS256 secret the notifications WebSocket (`/api/notifications/ws`) validates client tokens against. Unset = every connection fails auth (fail-closed). No in-repo flow mints these tokens yet — see issue #412. |
 | `CONFIG_DIR` | Override config directory path |

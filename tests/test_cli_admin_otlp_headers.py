@@ -122,6 +122,7 @@ def test_otlp_status_prints_the_policy_summary(monkeypatch):
         "source": "instance",
         "endpoint_host": "c.example",
         "endpoint_refused": False,
+        "endpoint_pinned": True,
         "headers_set": True,
         "headers_valid": True,
         "content_export": {
@@ -139,5 +140,6 @@ def test_otlp_status_prints_the_policy_summary(monkeypatch):
     result = runner.invoke(app, ["otlp-status"])
     assert result.exit_code == 0, result.output
     assert "source=instance endpoint_host=c.example" in result.output
+    assert "endpoint_pinned=True" in result.output
     assert "mode=off requested_mode=full" in result.output
     assert "warning: content export requested" in result.output

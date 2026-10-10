@@ -56,16 +56,13 @@ _ORDINARY = {
 
 @pytest.fixture(autouse=True, scope="module")
 def _the_sdk_still_calls_the_hook_we_override():
-    """`BoundedClientSession` is dead code the day the SDK stops calling `_validate_tool_result` from
-    `call_tool` (or renames what it caches), and the hostile tests below would then evaluate their
-    schemas in THIS process, for minutes. Say so before any of them runs."""
     from mcp import ClientSession
 
-    wired = "_validate_tool_result" in inspect.getsource(ClientSession.call_tool)
+    wired = "self.validate_tool_result(" in inspect.getsource(ClientSession.call_tool)
     caches = "_tool_output_schemas" in inspect.getsource(ClientSession.__init__)
     if not (wired and caches):
         pytest.fail(
-            "the MCP SDK no longer routes `call_tool` through `_validate_tool_result` / no longer caches "
+            "the MCP SDK no longer routes `call_tool` through `validate_tool_result` / no longer caches "
             "`_tool_output_schemas`: `connectors/mcp/bounded_session.py` overrides names that are not "
             "used any more, so an upstream's outputSchema is evaluated in-process again. Re-read the "
             "SDK's `ClientSession.call_tool` and move the override before anything else.",
@@ -159,12 +156,6 @@ _FAN_OUT = {"output_schema": _fan_out_schema(19), "structured_content": {"x": "n
 # ---------------------------------------------------------------------------
 
 
-def test_a_result_that_satisfies_its_output_schema_comes_back_untouched():
-    result = asyncio.run(_call(_ORDINARY))
-    assert result.data == {"n": 1}
-    assert result.is_error is False
-
-
 def test_a_result_that_violates_its_output_schema_fails_in_the_sdks_words():
     summary = _failure_of({**_ORDINARY, "structured_content": {"n": "one"}})
     assert summary.startswith("RuntimeError: Invalid structured content returned by tool probe: ")
@@ -180,8 +171,19 @@ def test_a_violation_that_quotes_a_huge_value_is_cut_short():
 
 
 def test_a_schema_that_is_not_json_schema_fails_as_an_invalid_schema():
-    summary = _failure_of({**_ORDINARY, "output_schema": {"type": 5}})
+    summary = _failure_of({**_ORDINARY, "output_schema": {"type": "object", "properties": {"n": {"type": 5}}}})
     assert summary.startswith("RuntimeError: Invalid schema for tool probe: ")
+
+
+@pytest.mark.parametrize("schema", [{"type": 5}, {"$ref": "#/does/not/exist"}], ids=["type-not-object", "bare-ref"])
+def test_an_output_schema_the_protocol_forbids_is_refused_before_anything_evaluates_it(monkeypatch, schema):
+    monkeypatch.setattr(
+        schema_evaluation,
+        "run_subprocess_job",
+        lambda *args, **kwargs: pytest.fail("a tools/list the protocol rejects must not reach the evaluator"),
+    )
+    summary = _failure_of({"output_schema": schema, "structured_content": {"x": 1}})
+    assert summary.startswith("ValidationError: 1 validation error for ListToolsResult")
 
 
 def test_a_tool_that_declares_a_schema_but_returns_no_structured_content_is_refused():
@@ -404,9 +406,9 @@ def test_the_passthrough_route_answers_a_502_while_the_api_loop_keeps_turning(se
 
     assert longest_silence < _LONGEST_SILENCE_S, f"the API's event loop was silent for {longest_silence:.1f} s"
     assert response.status_code == 502, response.text
-    assert response.json()["detail"] == "upstream call failed: " + _unevaluable(
-        f"it did not finish within {_TEST_BOUND_S} seconds of CPU time", tool="lookup"
-    )
+    reason = _unevaluable(f"it did not finish within {_TEST_BOUND_S} seconds of CPU time", tool="lookup")
+    assert "the source answered, but its reply could not be processed (Other: " in response.json()["detail"]
+    assert reason.removeprefix("RuntimeError: ") in response.json()["detail"]
 
 
 def test_a_reference_to_a_url_is_never_fetched():
@@ -460,7 +462,7 @@ def test_a_reference_to_a_local_file_is_never_read(tmp_path):
 @pytest.mark.parametrize(
     "schema",
     [
-        {"$ref": "#/does/not/exist"},
+        {"type": "object", "$ref": "#/does/not/exist"},
         {"type": "object", "properties": {"x": {"$ref": "#/$defs/missing"}}},
     ],
     ids=["pointer-to-nowhere", "missing-definition"],

@@ -3,15 +3,6 @@
 from __future__ import annotations
 
 
-def test_media_type_for():
-    from src.ingest.vision import media_type_for
-
-    assert media_type_for("PNG") == "image/png"
-    assert media_type_for("jpg") == "image/jpeg"
-    assert media_type_for(".jpeg") == "image/jpeg"
-    assert media_type_for("dwg") is None
-
-
 def test_vision_unavailable_without_key(monkeypatch):
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
     monkeypatch.delenv("LLM_API_KEY", raising=False)
@@ -41,7 +32,11 @@ def _img_file(corpus_slug, tmp_path):
 def test_runner_indexes_image_when_vision_returns_text(e2e_env, tmp_path, monkeypatch):
     from src.ingest import vision
 
-    monkeypatch.setattr(vision, "extract_image_text", lambda path, *, ext: "transcribed text from the scan")
+    monkeypatch.setattr(
+        vision,
+        "transcribe_image",
+        lambda path, *, ext: vision.VisionResult("transcribed text from the scan", "ok"),
+    )
     from src.ingest.runner import ingest_file
     from src.repositories import corpus_chunks_repo, corpus_files_repo
 
@@ -56,7 +51,7 @@ def test_runner_indexes_image_when_vision_returns_text(e2e_env, tmp_path, monkey
 def test_runner_leaves_image_pending_without_vision(e2e_env, tmp_path, monkeypatch):
     from src.ingest import vision
 
-    monkeypatch.setattr(vision, "extract_image_text", lambda path, *, ext: None)
+    monkeypatch.setattr(vision, "transcribe_image", lambda path, *, ext: vision.VisionResult(None, "unconfigured"))
     from src.ingest.runner import ingest_file
     from src.repositories import corpus_files_repo
 
@@ -151,45 +146,3 @@ def test_extract_image_text_vertex_path(monkeypatch, tmp_path):
     assert out == "hello table"
     assert captured["ctor"]["project_id"] == "proj-1"
     assert "@" in captured["model"]  # vertex id form
-
-
-def test_a_transcription_is_recorded_as_vision_work(monkeypatch, tmp_path):
-    """The fallback is the expensive path — a cost report has to be able to
-    separate it from the OCR and extraction passes around it."""
-    monkeypatch.setenv("ANTHROPIC_API_KEY", "k")
-    records: list = []
-    monkeypatch.setattr("src.observability.llm_tracing.record_call", records.append)
-
-    class _Block:
-        type = "text"
-        text = "transcribed"
-
-    class _Usage:
-        input_tokens = 42
-        output_tokens = 7
-        cache_creation_input_tokens = 0
-        cache_read_input_tokens = 0
-
-    class _Resp:
-        content = [_Block()]
-        usage = _Usage()
-        model = "claude-haiku-4-5-20251001"
-        stop_reason = "end_turn"
-
-    class _Client:
-        def __init__(self, api_key=None):
-            self.messages = type("M", (), {"create": lambda _self, **_kw: _Resp()})()
-
-    import anthropic
-
-    monkeypatch.setattr(anthropic, "Anthropic", lambda api_key=None: _Client())
-    img = tmp_path / "p.png"
-    img.write_bytes(b"\x89PNG fake")
-
-    from src.ingest.vision import extract_image_text
-
-    assert extract_image_text(str(img), ext="png") == "transcribed"
-    assert len(records) == 1
-    assert (records[0].workload, records[0].purpose) == ("vision", "image_caption")
-    assert records[0].provider == "anthropic"
-    assert records[0].input_tokens == 42

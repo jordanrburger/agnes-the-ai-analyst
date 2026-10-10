@@ -34,7 +34,8 @@ Your admin decides who gets access to what. To ask for more data, see
 | What | Where it comes from | Where you can see it |
 |---|---|---|
 | Web chat conversations | Every chat you have in {{ brand }} | [Chats](/chats) |
-| Claude Code session transcripts | Uploaded by `agnes push` from your workspace | [Activity center](/me/activity), Sessions view |
+| Claude Code and Codex session transcripts | Uploaded by `agnes push` from your workspace | [Activity center](/me/activity), Sessions view |
+| Claude Code and Codex sessions as they happen | Sent live by the client once you run `agnes telemetry enable` or an administrator sets it up on your machine | [Activity center](/me/activity), Sessions view; admins in Sessions |
 | Your personal notes file (`CLAUDE.local.md`) | Uploaded by `agnes push` | Your own workspace |
 | Usage: sessions, tokens, cost, tools used | Your chats and uploaded sessions | [Activity center](/me/activity) |
 | The data you read and your workspace syncs | Queries and `agnes pull` | [Activity center](/me/activity) |
@@ -45,16 +46,40 @@ Your admin decides who gets access to what. To ask for more data, see
 If you use {{ brand }} from Claude Code, `agnes push` uploads your session
 transcripts and your `CLAUDE.local.md` notes file to the server. You do not
 usually run it yourself: the workspace runs it automatically when a Claude
-Code session ends, and catches up on anything missed when the next one
-starts.
+Code or Codex session ends, and the next session end uploads anything an
+earlier one missed. Starting a session, `agnes update` and `agnes global
+enable` never upload session content or `CLAUDE.local.md`.
+
+Each workspace has an explicit export policy in
+`.claude/agnes/content-export.json`. `agnes init` and `agnes onboard` write it with
+export on and print it in their summary; `agnes update` records it as on, once,
+for a workspace created before the policy existed. Set
+`"session_content_export"` to `false` in that file and `agnes push` uploads no
+session content and no `CLAUDE.local.md`, whoever runs it. Sessions you mark
+private are never uploaded either way, and `agnes update` still removes a
+server copy of a session you marked private after it was uploaded.
 
 A transcript contains your prompts, the agent's replies and the tools it
 called, with their results. Whatever appeared in the session is part of it,
 including query results the agent printed. The data files copied to your
 laptop are not uploaded.
 
+If you fork a Claude Code session, the new session starts with a copy of the
+earlier conversation. {{ brand }} counts the tokens and cost of those earlier
+messages once, in the session that was uploaded first, because they were
+only paid for once. A forked session can therefore show fewer tokens than its
+transcript seems to contain, and a fork you never continued shows none.
+
 Some secrets that look like tokens are removed before upload. Don't rely on
 that. Never paste passwords or keys into a conversation.
+
+### Live session telemetry
+
+If you run `agnes telemetry enable`, Claude Code and Codex also send each
+session to the server as it happens: prompts, answers, tool calls with their
+content, and token counts, readable by you and the instance's administrators.
+`agnes telemetry disable` stops it. See
+[Sending your Claude Code and Codex sessions](/documentation/session-telemetry).
 
 ### Going off the record in Claude Code
 
@@ -65,12 +90,31 @@ To keep a Claude Code session from being uploaded, type this in the session:
 ```
 
 That session is then skipped by every later `agnes push`, and the Claude
-Code status bar shows it is private. It works any time before the session is
-uploaded, but an upload that already happened is not undone. If you think a
-session might be sensitive, mark it private at the start.
+Code status bar shows it is private. Marking a session private also removes
+any copy of it that was already uploaded. If the server cannot be reached at
+that moment, the next `agnes push` removes it. Marking it at the start is
+still the safest.
 
 `/agnes-private` only works in Claude Code. Web chat conversations are
 always stored on the server.
+
+### Codex sessions
+
+If your workspace is set up for Codex, `agnes push` uploads the Codex
+sessions that ran in that workspace in the same way, with the same removal of
+token-like secrets. A session that was started or resumed in another folder
+is never uploaded.
+
+To keep a Codex session from being uploaded, ask Codex in that session to
+run:
+
+```
+agnes mark-private
+```
+
+From a terminal outside the session, `agnes mark-private --session <id>` does
+the same for the session id you give it. As in Claude Code, a copy that was
+already uploaded is removed.
 
 ## Who can see your conversations
 
@@ -100,26 +144,14 @@ If your admin has turned on the friendly-competition section of the
 [Activity center](/me/activity), people there are ranked by how many days
 they were active. It never shows anyone's prompts.
 
-## Memory mining: your consent
+## Your conversations and shared knowledge
 
-With memory mining, an admin can take reusable knowledge from your past
-session transcripts, such as how a metric is really calculated, and add it
-to the shared knowledge other analysts draw on. It is **off by default**.
-Turn it on or off at [Memory mining](/me/memory-mining), and change your
-mind at any time.
-
-When you opt in, every item taken from your sessions is checked for personal
-information, keeps a record that it came from you, and is reviewed by an
-admin before it goes live.
-
-Separately, your instance may pick out corrections and definitions from
-your conversations, your uploaded sessions and your `CLAUDE.local.md` file
-as candidates for shared knowledge. This does not depend on the memory
-mining setting above — opting out of memory mining does not stop it. Your
-admin decides whether it runs and how those candidates are reviewed.
-A session marked private with `/agnes-private` is never uploaded, so it is
-not used for either. Your `CLAUDE.local.md` file is still uploaded. For
-more, see [Knowledge and memory](/documentation/corporate-memory).
+When your admin has turned on corporate memory, session analysis notes the
+moments in your conversations where you teach or correct the agent, such as
+how a metric is really calculated. Those notes can become shared knowledge
+that other analysts draw on, but only after review. A session marked private
+with `/agnes-private` is never uploaded, so it is never used. For more, see
+[Knowledge and memory](/documentation/corporate-memory).
 
 ## Data on your laptop
 
@@ -155,9 +187,6 @@ contact the people who run your instance.
   can read them.
 - **Check your own footprint** in the [Activity center](/me/activity): your
   sessions, tokens and cost, the data you read, and your workspace syncs.
-- **Think before you opt in to memory mining.** It is useful: your
-  corrections can save colleagues from repeating a mistake. It is also your
-  choice, and you can turn it off at any time.
 - **Share on purpose.** A copied transcript shows everything in it,
   including query results, and everyone in a shared conversation sees
   everything said there.

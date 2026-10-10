@@ -32,8 +32,8 @@ people in it.
 
 Called from four places, all best-effort (never raises):
   - ``app.chat.manager.ChatManager._kill_locked`` — the session-end/kill
-    path every teardown route (archive, delete, idle reaper) funnels
-    through.
+    path every teardown route but a permanent delete (archive, idle
+    reaper) funnels through.
   - ``app.api.chat``'s archive routes — a direct safety net alongside the
     ``kill()`` call those routes already make.
   - the session-pipeline sweep (``services/session_pipeline/runner.py``) —
@@ -64,10 +64,11 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from app.chat.types import ChatMessage
-from app.instance_config import feature_enabled
+from app.chat.types import ChatMessage, validate_chat_session_id
+from app.instance_config import feature_enabled, get_session_transcripts_retention_days
 from src.audit_helpers import log_safe
 from src.service_accounts import is_system_identity
+from src.session_purge import WATERMARK_SUFFIX, chat_transcript_name, transcript_expired
 
 logger = logging.getLogger(__name__)
 
@@ -86,9 +87,15 @@ _DEFAULT_SESSION_DATA_DIR = "/data/user_sessions"
 # size ``_list_all_chat_messages`` pages through with, not a cap.
 _EXPORT_PAGE_SIZE = 500
 
+PERMANENT_DELETE_KILL_REASON = "user_delete"
+
 
 def _session_data_dir() -> Path:
     return Path(os.environ.get("SESSION_DATA_DIR", _DEFAULT_SESSION_DATA_DIR))
+
+
+def chat_transcript_path(owner_dir: Path, chat_id: str) -> Path:
+    return owner_dir / chat_transcript_name(validate_chat_session_id(chat_id))
 
 
 def _list_all_chat_messages(chat_id: str, repo: Any) -> list[ChatMessage]:
@@ -198,7 +205,7 @@ def _watermark_path(target: Path) -> Path:
     :func:`_read_export_watermark` use to record the content watermark for
     *target* (an exported chat jsonl), named alongside it rather than
     reusing ``target``'s own mtime -- see :func:`is_chat_export_stale`."""
-    return target.with_name(target.name + ".watermark")
+    return target.with_name(target.name + WATERMARK_SUFFIX)
 
 
 def _write_export_watermark(target: Path, watermark: ExportWatermark) -> None:
@@ -530,6 +537,8 @@ def export_chat_session_jsonl(chat_id: str) -> Path | None:
                 session.user_email,
             )
             return None
+        if transcript_expired(session.last_message_at, get_session_transcripts_retention_days()):
+            return None
         messages = _list_all_chat_messages(chat_id, chat_message_repo())
     except RequiresPostgresBackend:
         return None
@@ -545,7 +554,10 @@ def export_chat_session_jsonl(chat_id: str) -> Path | None:
         return None
 
     target_dir = _session_data_dir() / owner["id"]
-    target = target_dir / f"chat-{chat_id}.jsonl"
+    try:
+        target = chat_transcript_path(target_dir, chat_id)
+    except ValueError:
+        return None
     content = "".join(json.dumps(turn, default=str) + "\n" for turn in turns)
     # Built from the content as well as the messages, so the sidecar is
     # pinned to THIS transcript and an overlapping writer cannot leave its
@@ -575,6 +587,11 @@ def export_chat_session_jsonl(chat_id: str) -> Path | None:
         logger.warning("chat session export: write failed for %s", chat_id, exc_info=True)
         return None
 
+    if not _session_still_exists(chat_id):
+        target.unlink(missing_ok=True)
+        _watermark_path(target).unlink(missing_ok=True)
+        return None
+
     log_safe(
         user_id=owner["id"],
         action="chat.session_exported",
@@ -583,6 +600,16 @@ def export_chat_session_jsonl(chat_id: str) -> Path | None:
         result="success",
     )
     return target
+
+
+def _session_still_exists(chat_id: str) -> bool:
+    from src.repositories import chat_session_repo
+
+    try:
+        return chat_session_repo().get_session(chat_id) is not None
+    except Exception:
+        logger.warning("chat session export: could not confirm %s still exists", chat_id, exc_info=True)
+        return False
 
 
 def _stale_with_watermark(
@@ -740,6 +767,7 @@ class ChatTranscriptFreshness:
     #: session exists, may well have messages, and will never have a
     #: transcript here by design, not by delay.
     owner_is_system: bool = False
+    retention_expired: bool = False
     #: Digest of the exact transcript this verdict covers, when there is
     #: one -- see :func:`_content_digest`. A caller that renders the file
     #: must confirm the bytes it read still hash to this before repeating
@@ -829,8 +857,14 @@ def ensure_chat_transcript_current(chat_id: str) -> ChatTranscriptFreshness:
         return freshness
     if not owner:
         return freshness
+    if transcript_expired(session.last_message_at, get_session_transcripts_retention_days()):
+        freshness.retention_expired = True
+        return freshness
 
-    existing = _session_data_dir() / owner["id"] / f"chat-{chat_id}.jsonl"
+    try:
+        existing = chat_transcript_path(_session_data_dir() / owner["id"], chat_id)
+    except ValueError:
+        return freshness
     # `session` was read before the owner lookup and this file check, so a
     # "not stale" verdict against it only means "not stale as of a snapshot
     # that is already several I/O calls old" — confirm against a current

@@ -1,0 +1,9 @@
+{
+  "path": "/admin/initial-workspace",
+  "gate": {
+    "maxDiffRatio": 0.001,
+    "masks": [],
+    "skip": "Permanent (308) alias for /admin/prompts?tab=repo; no page of its own. /admin/prompts is gated directly.",
+    "redirectOnly": true
+  }
+}

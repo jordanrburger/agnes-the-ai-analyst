@@ -33,6 +33,7 @@ class _Row:
     filename: str
     visible_chat_ids: list
     created_at: str = "2026-01-01T00:00:00Z"
+    storage: str = "flat"
 
     def __getitem__(self, key):
         return getattr(self, key)
@@ -48,11 +49,14 @@ class _FakeChatUploadsRepo:
         self._rows: dict[str, _Row] = {}
         self._counter = 0
 
-    def record_upload(self, *, owner_email, chat_id, filename):
+    def record_upload(self, *, owner_email, chat_id, filename, upload_id=None, storage="flat"):
         self._counter += 1
-        row = _Row(f"cup_{self._counter}", owner_email, chat_id, filename, [chat_id])
+        row = _Row(upload_id or f"cup_{self._counter}", owner_email, chat_id, filename, [chat_id], storage=storage)
         self._rows[row.id] = row
         return row
+
+    def visible_uploads(self, owner_email, chat_id):
+        return [r for r in self._rows.values() if r.owner_email == owner_email and chat_id in r.visible_chat_ids]
 
     def get(self, upload_id):
         return self._rows.get(upload_id)
@@ -163,6 +167,49 @@ class TestListUploads:
         resp = client.get("/api/chat/uploads")
         assert resp.status_code == 200, resp.text
         assert resp.json() == []
+
+
+class TestListConversionStatus:
+    def test_a_row_carries_its_conversion_status(self, data_dir, repo, monkeypatch):
+        converted = repo.record_upload(owner_email=TEST_USER["email"], chat_id="chat-1", filename="old.doc")
+        repo.record_upload(owner_email=TEST_USER["email"], chat_id="chat-1", filename="plain.csv")
+        _write_upload(data_dir, TEST_USER["email"], "old.doc")
+        _write_upload(data_dir, TEST_USER["email"], "plain.csv")
+        app, repos_module = _make_app(data_dir=data_dir, repo=repo, sessions={})
+        client = _client(app, monkeypatch, repos_module, repo)
+        asked = []
+
+        def _statuses(owner_email, upload_ids):
+            asked.append(owner_email)
+            return {converted.id: "pending"}
+
+        monkeypatch.setattr(
+            repos_module,
+            "chat_upload_conversions_repo",
+            lambda: SimpleNamespace(statuses=_statuses, pending_rows=lambda owner_email: []),
+        )
+
+        rows = {row["filename"]: row for row in client.get("/api/chat/uploads").json()}
+
+        assert rows["old.doc"]["conversion"] == "pending"
+        assert rows["plain.csv"]["conversion"] is None
+        assert set(asked) == {TEST_USER["email"]}
+
+    def test_an_unavailable_conversion_table_does_not_break_the_list(self, data_dir, repo, monkeypatch):
+        repo.record_upload(owner_email=TEST_USER["email"], chat_id="chat-1", filename="old.doc")
+        _write_upload(data_dir, TEST_USER["email"], "old.doc")
+        app, repos_module = _make_app(data_dir=data_dir, repo=repo, sessions={})
+        client = _client(app, monkeypatch, repos_module, repo)
+
+        def _raise():
+            raise RuntimeError("down")
+
+        monkeypatch.setattr(repos_module, "chat_upload_conversions_repo", _raise)
+
+        resp = client.get("/api/chat/uploads")
+
+        assert resp.status_code == 200
+        assert resp.json()[0]["conversion"] is None
 
 
 class TestAttach:

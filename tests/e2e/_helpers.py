@@ -146,6 +146,9 @@ class AgnesClient:
 # ---------------------------------------------------------------------------
 
 
+_ADMIN_TOKENS: dict[tuple[str, str, str], str] = {}
+
+
 def bootstrap_admin(base_url: str, *, email: str, password: str) -> AgnesClient:
     """Bootstrap an admin via ``POST /auth/bootstrap`` and return an AgnesClient.
 
@@ -154,6 +157,15 @@ def bootstrap_admin(base_url: str, *, email: str, password: str) -> AgnesClient:
     the docker volume wasn't torn down). The combination covers
     session-scoped fixture reuse as well as cold starts.
     """
+    key = (base_url.rstrip("/"), email, password)
+    if key in _ADMIN_TOKENS:
+        return AgnesClient(base_url, email=email, token=_ADMIN_TOKENS[key])
+    client = _mint_admin(base_url, email=email, password=password)
+    _ADMIN_TOKENS[key] = client.token
+    return client
+
+
+def _mint_admin(base_url: str, *, email: str, password: str) -> AgnesClient:
     body = {"email": email, "password": password}
     req = urllib.request.Request(
         base_url.rstrip("/") + "/auth/bootstrap",
@@ -265,17 +277,6 @@ def container_exec_python(code: str, *, timeout: float = 30.0) -> str:
         f"container python snippet failed (rc={proc.returncode}); stderr: {proc.stderr.decode('utf-8', 'replace')!r}"
     )
     return proc.stdout.decode("utf-8", "replace")
-
-
-def container_path_exists(path: str) -> bool:
-    """Return True iff ``path`` exists inside the agnes compose container.
-
-    Bool-returning companion to :func:`assert_container_path_exists` — used by
-    acceptance tests (e.g. test_sarah_day_one) that want to branch on or embed
-    the existence check in their own assertion messages rather than rely on
-    the helper's fixed message.
-    """
-    return docker_exec(["test", "-e", path]).returncode == 0
 
 
 def assert_container_path_exists(path: str) -> None:

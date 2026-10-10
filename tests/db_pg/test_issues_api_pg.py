@@ -1,15 +1,3 @@
-"""Issue reports — REST endpoints, on Postgres.
-
-PG-side by necessity, not by preference: ``issue_reports``/``issue_comments``
-are Postgres-only tables (A3 PG-first ratchet — ``CLAUDE.md`` -> "Dual-backend
-discipline"), so Postgres is the only backend on which any of this can run at
-all. Pattern follows ``tests/db_pg/test_semantic_feedback_pg.py``'s
-``TestTheEndpointsOnPostgres`` shape: ``state_backend``/``seeded_app_both``
-parametrize both backends and every test skips on ``duckdb`` — the DuckDB
-side's contract (RBAC + typed 501) is pinned in
-``tests/test_issues_endpoint.py``.
-"""
-
 from __future__ import annotations
 
 import pytest
@@ -18,6 +6,9 @@ from tests.helpers.unsafe_urls import UNSAFE_DESTINATIONS
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 64
 BAD_PNG = b"\xff\xd8\xff" + b"\x00" * 16  # JPEG magic, not PNG
+
+
+pytestmark = pytest.mark.parametrize("state_backend", ["pg"], indirect=True)
 
 
 def _auth(token: str) -> dict:
@@ -212,6 +203,7 @@ def test_queue_response_model_serializes_the_full_row(state_backend, seeded_app_
     assert resp.status_code == 200, resp.text
     row = next(r for r in resp.json()["data"] if r["id"] == created["id"])
     assert isinstance(resp.json()["categorizes"], bool)
+    assert isinstance(resp.json()["mirror_gap"], list)
 
     for field in (
         "id",
@@ -252,6 +244,39 @@ def test_queue_response_model_serializes_the_full_row(state_backend, seeded_app_
     assert row["comment_count"] == 1
     assert row["external_key"] is None
     assert isinstance(row["context_json"], dict)
+
+
+def test_mine_response_model_matches_the_repo_row(state_backend, seeded_app_both):
+    """``/api/issues/mine`` gained ``response_model=IssueQueueEnvelope`` — pin
+    that the typed row still carries every field the untyped dict did, by
+    diffing it against ``IssueQueueRow`` applied directly to the repo's own
+    row for the same report."""
+    if state_backend != "pg":
+        pytest.skip("PG-only feature")
+    import json
+
+    from app.api.issues import IssueQueueRow
+    from src.repositories import issue_reports_repo
+
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+
+    created = c.post(
+        "/api/issues",
+        json={"title": "Typed mine row", "body": "detail", "kind": "bug"},
+        headers=tok,
+    ).json()
+    c.post(f"/api/issues/{created['id']}/comments", json={"body": "a reply"}, headers=tok)
+
+    resp = c.get("/api/issues/mine?status=all", headers=tok)
+    assert resp.status_code == 200, resp.text
+    envelope = resp.json()
+    assert isinstance(envelope["categorizes"], bool)
+    typed_row = next(r for r in envelope["data"] if r["id"] == created["id"])
+
+    raw_row = next(r for r in issue_reports_repo().list_for_user("analyst1", status=None) if r["id"] == created["id"])
+    assert set(typed_row) == set(raw_row)
+    expected = json.loads(IssueQueueRow(**raw_row).model_dump_json())
+    assert typed_row == expected
 
 
 def test_awaiting_customer_is_filterable_and_does_not_fall_out_of_the_open_view(state_backend, seeded_app_both):

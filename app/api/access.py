@@ -26,6 +26,12 @@ from sqlalchemy import exc as sa_exc
 from app.auth.access import is_user_admin, require_admin
 from app.auth.dependencies import _get_db, get_current_user
 from app.resource_types import ResourceType, list_resource_types
+from app.services.library_sharing import (
+    approve_pending_for_grant,
+    record_agent_share_added,
+    record_agent_share_removed,
+)
+from connectors.sharepoint import site_group_map
 from src.audit_helpers import log_safe
 from src.grant_scopes import (
     EVERYONE_TARGET_ID,
@@ -95,6 +101,7 @@ _SYNC_MANAGED_SENTINELS: dict = {
         "Microsoft Entra ID group sync",
         "the Entra admin center",
     ),
+    "system:okta-sync": ("okta_managed_readonly", "Okta group sync", "the Okta admin console"),
 }
 
 
@@ -747,6 +754,20 @@ def _derive_origin(g: dict) -> str:
     return "custom"
 
 
+def google_group_display_name(name: str, origin: str) -> str:
+    if origin != "google_sync" or not name or name in ("Admin", "Everyone"):
+        return name
+    prefix = os.environ.get("AGNES_GOOGLE_GROUP_PREFIX", "").strip().lower()
+    full_local = name.split("@", 1)[0]
+    local = full_local
+    if prefix and local.lower().startswith(prefix):
+        local = local[len(prefix) :]
+    local = local.lstrip("_- \t")
+    if not local:
+        local = full_local
+    return local[:1].upper() + local[1:]
+
+
 def _mapped_email(g: dict) -> str | None:
     """The Workspace group email that funnels members into a system row.
 
@@ -1056,8 +1077,11 @@ async def delete_group(
     # children are already gone and the v14 FK check passes (the same ordering
     # the pre-#430 DuckDB fix relied on — children before parent).
     try:
+        agent_grants = resource_grants_repo().list_all(resource_type=ResourceType.AGENT.value, group_id=group_id)
         user_group_members_repo().delete_all_for_group(group_id)
         resource_grants_repo().delete_all_for_group(group_id)
+        for grant in agent_grants:
+            record_agent_share_removed(grant["resource_id"], group_id, actor_id=user["id"], via="group_deleted")
         repo.delete(group_id)
     except SystemGroupProtected:
         raise HTTPException(status_code=409, detail="Cannot delete a system group")
@@ -1068,6 +1092,10 @@ async def delete_group(
         f"group:{group_id}",
         {"name": g["name"]},
     )
+    try:
+        site_group_map.scrub_group_from_connections(group_id, actor_id=user["id"])
+    except Exception:
+        logger.exception("could not scrub deleted group %s from SharePoint site-group maps", group_id)
 
 
 # ---------------------------------------------------------------------------
@@ -1333,6 +1361,14 @@ async def reconcile_everyone_scope(
     return report
 
 
+def _refuse_purchased_grant(grant: dict, user: dict, surface: str) -> None:
+    if grant.get("resource_type") != "mcp_source":
+        return
+    from app.api.mcp_policy import refuse_purchased_access_source
+
+    refuse_purchased_access_source(grant.get("resource_id"), user_id=user.get("id"), surface=surface)
+
+
 @router.post("/grants", response_model=GrantResponse, status_code=201)
 async def create_grant(
     payload: CreateGrantRequest,
@@ -1371,6 +1407,10 @@ async def create_grant(
         )
     if not payload.resource_id.strip():
         raise HTTPException(status_code=400, detail="resource_id is required")
+    if rt.value == "mcp_source":
+        from app.api.mcp_policy import refuse_purchased_access_source
+
+        refuse_purchased_access_source(payload.resource_id.strip(), user_id=user.get("id"), surface="grant_create")
     if not user_groups_repo().get(payload.group_id):
         raise HTTPException(status_code=404, detail="Group not found")
     grants = resource_grants_repo()
@@ -1451,6 +1491,10 @@ async def create_grant(
     # halves of the trail disagreed about the same grant.
     rows = grants.list_all()
     fresh = next((r for r in rows if r["id"] == grant_id), None)
+    if rt == ResourceType.MCP_SOURCE and fresh:
+        from app.services.mcp_member_access import grant_new_group
+
+        grant_new_group(payload.resource_id, fresh["group_id"])
     _audit(
         conn,
         user["id"],
@@ -1469,6 +1513,26 @@ async def create_grant(
     )
     if not fresh:
         raise HTTPException(status_code=500, detail="Grant created but lookup failed")
+    if rt == ResourceType.AGENT:
+        granted_group = fresh.get("group_id") or group_id
+        try:
+            closed = approve_pending_for_grant(
+                rt.value, payload.resource_id, granted_group, actor_id=user["id"], via="access_page"
+            )
+        except Exception:
+            logger.exception(
+                "access: grant %s created for agent %s but its share request could not be closed",
+                grant_id,
+                payload.resource_id,
+            )
+            closed = False
+        if not closed:
+            try:
+                record_agent_share_added(payload.resource_id, granted_group, actor_id=user["id"], via="access_page")
+            except Exception:
+                logger.warning(
+                    "access: could not record the share event for agent %s", payload.resource_id, exc_info=True
+                )
     return _grant_to_response(fresh)
 
 
@@ -1557,6 +1621,7 @@ async def update_grant_requirement(
     existing = grants.get(grant_id)
     if not existing:
         raise HTTPException(status_code=404, detail="Grant not found")
+    _refuse_purchased_grant(existing, user, "grant_update")
     if payload.requirement == "required":
         _reject_required_on_user_published(
             _validate_resource_type(existing["resource_type"]),
@@ -1641,6 +1706,22 @@ async def delete_grant(
     existing = grants.get(grant_id)
     if not existing:
         raise HTTPException(status_code=404, detail="Grant not found")
+    _refuse_purchased_grant(existing, user, "grant_delete")
+    if existing["resource_type"] == ResourceType.MCP_SOURCE.value:
+        from app.services.mcp_member_access import is_last_group
+
+        if is_last_group(existing["resource_id"]):
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "error": "member_access_last_group",
+                    "message": (
+                        "This is the last group this MCP source is enabled for. Removing it would make the "
+                        "source visible to everyone. Change the groups with `agnes admin mcp source "
+                        "member-access set`, or turn Member Access off first with `member-access clear`."
+                    ),
+                },
+            )
 
     # The v39 guard that refused this delete for an Automatic-for-everyone
     # plugin is gone, with the fanout that made it necessary. Marking a plugin
@@ -1663,6 +1744,10 @@ async def delete_grant(
     # grant so state stays consistent — see
     # src/repositories/user_curated_subscriptions.py.
     optouts_dropped = 0
+    if existing["resource_type"] == "mcp_source":
+        from app.services.mcp_member_access import revoke_group
+
+        revoke_group(existing["resource_id"], existing["group_id"])
     if existing["resource_type"] == "marketplace_plugin":
         rid = existing["resource_id"] or ""
         if "/" in rid:
@@ -1692,6 +1777,10 @@ async def delete_grant(
             "optouts_dropped": optouts_dropped,
         },
     )
+    if existing["resource_type"] == ResourceType.AGENT.value:
+        record_agent_share_removed(
+            existing["resource_id"], existing["group_id"], actor_id=user["id"], via="access_page"
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -2141,6 +2230,19 @@ def _table_policy_diagnosis(row: dict, principal: dict) -> dict:
             "note": "row count skipped for a remote (BigQuery) table to avoid a live scan",
         }
 
+    from src.source_access.stored_results import materialized_withheld
+
+    if materialized_withheld(row):
+        return {
+            "applies": True,
+            "rows_visible": None,
+            "reason": "ok",
+            "note": (
+                "row count withheld: this table is a stored copy read as the service account from BigQuery "
+                "tables that now read as each person"
+            ),
+        }
+
     try:
         rows_visible = _count_through_relation(relation)
     except PolicyError:
@@ -2180,14 +2282,14 @@ def _count_through_relation(relation) -> int:
     own SELECT in an outer COUNT, bound with its own params, against the
     analytics connection every registered table's master view lives on.
     """
-    from src.access_policy import PolicyError
+    from src.access_policy import PolicyError, catalog_relation_sql
     from src.db import get_analytics_db_readonly
 
     conn = get_analytics_db_readonly()
     try:
         try:
             return conn.execute(
-                f"SELECT COUNT(*) FROM ({relation.relation_sql}) AS __agnes_effective_access_count__",
+                f"SELECT COUNT(*) FROM ({catalog_relation_sql(relation)}) AS __agnes_effective_access_count__",
                 relation.params,
             ).fetchone()[0]
         except Exception as exc:
@@ -2490,15 +2592,31 @@ async def my_effective_access(
     # carrier group they have never been in.
     grants_rows = grants_reaching_user(user_id)
 
+    # Names come only for grants that reach THIS caller (`grants_rows` is
+    # already scoped to them), so a name never names something the caller
+    # cannot see. An item that no longer resolves keeps the id-only shape.
+    display = _resource_display_index({gr["resource_type"] for gr in grants_rows})
+
     grouped: dict[tuple[str, str], EffectiveAccessItem] = {}
-    for gr in sorted(grants_rows, key=lambda r: (r["resource_type"], r["resource_id"], r["audience_name"])):
+    for gr in sorted(
+        grants_rows,
+        key=lambda r: (
+            r["resource_type"],
+            (display.get((r["resource_type"], r["resource_id"])) or {}).get("name") or r["resource_id"],
+            r["audience_name"],
+        ),
+    ):
         rt, rid = gr["resource_type"], gr["resource_id"]
         key = (rt, rid)
         if key not in grouped:
+            shown = display.get(key)
             grouped[key] = EffectiveAccessItem(
                 resource_type=rt,
                 resource_id=rid,
                 via_groups=[],
+                name=(shown or {}).get("name") or rid,
+                href=(shown or {}).get("href"),
+                unresolved=shown is None,
             )
         grouped[key].via_groups.append(_via(gr))
 

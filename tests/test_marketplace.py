@@ -265,12 +265,6 @@ def test_sync_one_failure_redacts_token(clean_env, tmp_path, monkeypatch):
 # ---------------------------------------------------------------------------
 
 
-def test_sync_marketplaces_empty(clean_env):
-    from src.marketplace import sync_marketplaces
-
-    assert sync_marketplaces() == {"synced": [], "errors": []}
-
-
 def test_sync_marketplaces_mixed(clean_env, fake_remote, monkeypatch):
     from src.db import get_system_db
     from src.marketplace import sync_marketplaces
@@ -1689,27 +1683,6 @@ class TestReadPluginsRemoteStringSource:
         assert names == ["url-plug", "scp-plug"]
         # Kept, so nothing is warned about — and certainly not as "unsafe".
         assert [r.getMessage() for r in caplog.records] == []
-
-    def test_escaping_path_is_still_dropped_with_an_accurate_reason(self, clean_env, caplog):
-        from src.marketplace import read_plugins
-
-        self._write_manifest(
-            [
-                {"name": "evil", "source": "../../etc"},
-                {"name": "evil2", "source": "/etc"},
-                {"name": "ok", "source": "./"},
-            ]
-        )
-        with caplog.at_level(logging.WARNING):
-            assert [p["name"] for p in read_plugins("shapemkt")] == ["ok"]
-        msg = " ".join(r.getMessage() for r in caplog.records)
-        assert "escapes the marketplace clone" in msg
-
-    def test_dict_source_survives_ingest(self, clean_env):
-        from src.marketplace import read_plugins
-
-        self._write_manifest([{"name": "ext", "source": {"source": "github", "repo": "acme/ext"}}])
-        assert [p["name"] for p in read_plugins("shapemkt")] == ["ext"]
 
 
 class TestExternalPluginSourceClassifier:

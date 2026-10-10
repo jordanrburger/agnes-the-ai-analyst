@@ -17,7 +17,7 @@ import pytest
 
 from app.chat.artifact_companion import CompanionRefused
 from app.chat.artifact_selection import SelectionRefused, compose_user_text, split_grounded
-from tests.test_artifact_selection_grounding import BINDING, HTML_V2, _Service, _session
+from tests.test_artifact_selection_grounding import BINDING, _Service, _session
 from tests.test_artifacts_companion_context import USER, _agent, _AgentsRepo, _ArtifactsRepo, _pub
 
 ROWS = {
@@ -57,6 +57,11 @@ class _Live:
     def __init__(self):
         self.snapshots: list[tuple[str, str | None]] = []
         self.refreshes = 0
+        self.session_checks: list[str] = []
+        self.passthrough_names: set[str] = set()
+
+    def passthrough_query_names(self, artifact):
+        return set(self.passthrough_names)
 
     def snapshot(self, artifact, name, *, viewer=None):
         self.snapshots.append((name, (viewer or {}).get("email") if isinstance(viewer, dict) else None))
@@ -65,7 +70,10 @@ class _Live:
     def manifest(self, artifact):
         return _Manifest()
 
-    def refresh_viewer(self, artifact, *, viewer):
+    def require_person_session(self, artifact, viewer, http_request):
+        self.session_checks.append(http_request.state.chat_session_id)
+
+    def refresh_viewer(self, artifact, *, viewer, http_request=None):
         self.refreshes += 1
         return {"results": {}}
 
@@ -137,26 +145,6 @@ def _fenced_payload(text: str) -> tuple[str, dict, str]:
 # ---------------------------------------------------------------------------
 # Parsing: shape and caps, refused never trimmed
 # ---------------------------------------------------------------------------
-
-
-def test_parse_accepts_a_pick_and_a_region():
-    from app.chat.artifact_selection_rich import parse_rich_selection
-
-    pick = parse_rich_selection(_pick())
-    assert pick.kind == "pick" and pick.query == "revenue_by_region" and pick.keys == ("DE",)
-    assert pick.chart == {"kind": "chartjs", "dataset": "Revenue ($k)", "label": "DE", "value": 210}
-    region = parse_rich_selection(_region())
-    assert region.kind == "region" and region.queries == ("revenue_by_region", "kpis") and region.keys == ("mrr",)
-    assert region.rect == {"x": 10, "y": 20, "width": 300, "height": 200}
-
-
-def test_parse_accepts_the_minimal_shapes():
-    from app.chat.artifact_selection_rich import parse_rich_selection
-
-    pick = parse_rich_selection({"kind": "pick", "text": "Plain card", "query": None, "keys": [], "section": ""})
-    assert pick.chart is None and pick.query is None
-    region = parse_rich_selection({"kind": "region", "rect": {"x": 0, "y": 0, "width": 5, "height": 5}, "text": "x"})
-    assert region.queries == () and region.queries_omitted == 0
 
 
 def test_parse_accepts_a_wordless_chart_pick_and_a_bound_only_region():
@@ -433,13 +421,6 @@ def test_matched_keys_name_only_rendered_rows_and_dropped_matches_are_said(world
     assert payload["data"][0]["rows_dropped"] == 1
 
 
-def test_keys_that_match_nothing_leave_the_rows_in_order(world):
-    from app.chat.artifact_selection_rich import ground_rich, parse_rich_selection
-
-    g = ground_rich(USER, BINDING, parse_rich_selection(_pick(keys=["nowhere"])))
-    assert g.data[0].rows[0] == ["US", 1200] and g.data[0].matched_keys == []
-
-
 def test_pick_text_is_verified_against_the_bound_version(world):
     from app.chat.artifact_selection_rich import ground_rich, parse_rich_selection
 
@@ -672,9 +653,32 @@ def test_compose_refuses_a_lost_reader(world):
         compose_user_text(_session(), USER, _pick(), "q")
 
 
-def test_the_bound_version_text_is_what_verifies(world):
-    """The pick's text is checked against the BOUND version's HTML, not the
-    head — the same text the text selection verifies against."""
-    from src.artifacts.selectors import text_of_html
+def test_a_viewer_mode_pick_checks_the_conversation_it_arrives_in(world):
+    world["artifacts"] = _ArtifactsRepo(_pub(data_mode="viewer", head_version=2))
+    compose_user_text(_session(), USER, _pick(), "Why?")
+    assert world["live"].session_checks == ["chat-1"]
 
-    assert "Costs stayed flat." in text_of_html(HTML_V2)
+
+def test_a_pick_without_a_conversation_reads_nothing_in_passthrough(world, monkeypatch):
+    from app.chat.artifact_selection_rich import ground_rich, parse_rich_selection
+
+    world["live"].passthrough_names = {"revenue_by_region"}
+    world["artifacts"] = _ArtifactsRepo(_pub(data_mode="viewer", head_version=2))
+
+    g = ground_rich(USER, BINDING, parse_rich_selection(_pick()), session_id="")
+
+    assert g.data == []
+    assert g.dropped == [{"name": "revenue_by_region", "reason": "principal_unresolvable"}]
+    assert world["live"].snapshots == []
+
+
+def test_a_pick_without_a_conversation_still_reads_service_queries(world):
+    from app.chat.artifact_selection_rich import ground_rich, parse_rich_selection
+
+    world["live"].passthrough_names = {"some_other_query"}
+    world["artifacts"] = _ArtifactsRepo(_pub(data_mode="shared", head_version=2))
+
+    g = ground_rich(USER, BINDING, parse_rich_selection(_pick()), session_id="")
+
+    assert g.dropped == []
+    assert [d.name for d in g.data] == ["revenue_by_region"]

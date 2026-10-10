@@ -1,6 +1,3 @@
-/* MCP sources admin page — extracted verbatim from
-   app/web/templates/admin_mcp_sources.html so the React twin
-   (web/src/features/mcp-sources/) shares one stylesheet. */
   .mcp-toolbar {
     display: flex; justify-content: space-between; align-items: center;
     gap: 16px; margin-bottom: 20px; flex-wrap: wrap;
@@ -14,15 +11,21 @@
 
   .mcp-name {
     font-weight: 500; color: var(--ds-text-primary);
-    text-decoration: none;
+    text-decoration: none; overflow-wrap: anywhere;
   }
   .mcp-name:hover { color: var(--ds-primary); text-decoration: underline; }
+  .mcp-name-cell { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .mcp-dup-badge { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 6px; font-size: 11px; font-weight: 600; background: var(--ds-accent-warn-bg); color: var(--ds-accent-warn-ink); }
 
   .mcp-endpoint {
     font-family: var(--font-mono, ui-monospace, monospace);
     font-size: 12px; color: var(--ds-text-secondary);
-    max-width: 320px; overflow: hidden; text-overflow: ellipsis;
+    max-width: 240px; overflow: hidden; text-overflow: ellipsis;
     white-space: nowrap; display: inline-block; vertical-align: middle;
+  }
+  @media (max-width: 1279px) {
+    .mcp-col-transport { display: none; }
+    .mcp-endpoint { max-width: 160px; }
   }
 
   .transport-pill {
@@ -38,8 +41,12 @@
     display: inline-block; padding: 2px 8px; border-radius: 999px;
     font-size: 11px; font-weight: 600;
   }
-  .status-enabled  { background: var(--ds-accent-success-bg); color: var(--ds-accent-success-ink); }
-  .status-disabled { background: var(--ds-surface-dim);      color: var(--ds-text-secondary); }
+  .status-connected   { background: var(--ds-accent-success-bg); color: var(--ds-accent-success-ink); }
+  .status-needs-auth  { background: var(--ds-accent-warn-bg);    color: var(--ds-accent-warn-ink); }
+  .status-needs-setup { background: var(--ds-accent-info-bg);    color: var(--ds-accent-info-ink); }
+  .status-per-user    { background: var(--ds-accent-info-bg);    color: var(--ds-accent-info-ink); }
+  .status-error       { background: var(--ds-accent-danger-bg);  color: var(--ds-accent-danger-ink); }
+  .status-disabled    { background: var(--ds-surface-dim);       color: var(--ds-text-secondary); }
 
   .secret-pill {
     display: inline-block; padding: 2px 8px; border-radius: 999px;
@@ -60,6 +67,7 @@
     text-align: center; padding: 48px 16px;
     color: var(--ds-text-secondary); font-size: 13px;
   }
+  .mcp-empty-link { color: var(--ds-text-link); text-decoration: underline; }
   .mcp-empty .big { font-size: 15px; color: var(--ds-text-primary); margin-bottom: 6px; font-weight: 500; }
 
   /* Modal — identical to admin_marketplaces.html */
@@ -105,4 +113,5 @@
   }
   .toast.show { opacity: 1; transform: translateY(0); }
   .toast.success { background: var(--ds-accent-success-ink); }
+  .toast.warning { background: var(--ds-accent-warn-ink); }
   .toast.error { background: var(--ds-accent-danger-ink); }

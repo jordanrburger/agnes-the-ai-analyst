@@ -1752,12 +1752,6 @@
     vertical-align: middle;
 }
 
-/* Surfaces wrapper is now bare (no white card). Padding lives on the
-   inner header + grid, not on .home-usage itself. The global
-   `header { display: flex; justify-content: space-between; ... }`
-   rule absorbed from style.css makes our section header lay out
-   the eyebrow/h2/lede side-by-side; force block + no padding/border
-   so the title sits on the LEFT under the eyebrow as the design has. */
 .home-mock .home-usage { padding: 0; text-align: left; }
 .home-mock .home-usage > header,
 .home-mock .first-session > header,
@@ -2368,13 +2362,6 @@
 }
 .home-mock .btn-setup-warn[disabled] { opacity: 0.7; cursor: wait; }
 
-/* ── Universal setup prompt — /home "which agent are you using?" ─────────
-   Own header block (deliberately NOT `.setup-section-header` — that class
-   is asserted ABSENT from the onboarded page by
-   tests/test_web_home_page.py::test_setup_section_renders_for_not_onboarded,
-   and this panel also renders, collapsed, for onboarded users). Card sits
-   on the normal page surface (--ds-surface), not the dark .install-hero
-   gradient — it's the new primary flow, not a peer of the old wizard. */
 .home-mock .agent-setup-header { margin-bottom: 14px; }
 .home-mock .agent-setup-header .eyebrow {
     font-size: 11px;

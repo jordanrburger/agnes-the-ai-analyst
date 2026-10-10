@@ -66,7 +66,7 @@
         count.remove();
       }
     }
-    var rail = document.querySelector(".rail-i-attn");
+    var rail = document.querySelector("#nav-agents .rail-i-attn");
     if (rail) {
       if (n) rail.textContent = shown;
       else rail.remove();

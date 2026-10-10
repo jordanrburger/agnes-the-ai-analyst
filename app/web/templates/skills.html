@@ -1201,8 +1201,7 @@
     agent:
       /* "nothing you write here inherits yours" is load-bearing, not padding:
          an author who believes their own access ships with the template will
-         write one that assumes data it will never see. Pinned by
-         tests/test_web_studio.py::test_builder_separates_agent_templates_from_agents. */
+         write one that assumes data it will never see. */
       'An <strong>Agent Template</strong> is a starting point others build their own <a href="/agents">agent</a> ' +
       'from. Behavior only — whoever uses it brings their own data, so nothing you write here inherits yours.',
   };
@@ -1436,6 +1435,11 @@
           panel += '<div class="sk-note">Your ' + esc(c.bodyLabel.toLowerCase()) + ' is still here — ' +
             (draft.body || '').trim().length + ' characters, untouched. Choosing a file replaces it (you will be asked first), or ' +
             '<button type="button" class="sk-browse sk-browse--link" data-sk-mode="write">go back to writing</button>.</div>';
+        }
+        if (c.key === 'skill') {
+          panel += '<div class="sk-note">Supporting files beside <code>SKILL.md</code>? This builder takes the one Markdown file. ' +
+            'Zip the whole folder and upload it on the <a href="/store/new?type=skill">Upload to Store</a> page as a Skill — ' +
+            'the supporting files ship with it.</div>';
         }
       }
       panel += fileInputHtml(MD_ACCEPT);
@@ -3394,7 +3398,15 @@
       'A previous edit is still under review. Wait for the verdict before saving.',
     type_locked:
       'Cannot change the type. Publish a new item if you need a different form factor.',
+    zip_invalid: 'That file isn’t a valid ZIP archive.',
+    zip_unsafe_path: 'The ZIP contains a path that escapes the archive, so it was not extracted.',
+    zip_missing_claude_plugin_json:
+      'A plugin .zip must contain a .claude-plugin/plugin.json file. If this is a skill folder — SKILL.md with supporting files — it is a skill, not a plugin: upload it on the Upload to Store page (/store/new) with the type Skill.',
+    zip_multiple_plugins:
+      'The ZIP contains more than one plugin (two .claude-plugin/plugin.json folders at the same level). Upload one plugin per ZIP.',
+    plugin_json_invalid: 'The .claude-plugin/plugin.json file is not valid JSON.',
   };
+  var SKILL_ZIP_HINT = 'A skill here is one Markdown file. To publish a skill folder — SKILL.md with supporting files — upload the .zip on the Upload to Store page (/store/new) with the type Skill.';
   /* Compose refusals carry specifics the flat table cannot hold — which item,
      which path, what the cap is — so they are built from the response. */
   var COMPOSE_MESSAGES = {
@@ -4035,7 +4047,7 @@
         // Re-query the live node: render() may have detached the original element.
         var node = document.getElementById('sk-review-banner-wrap') || banner;
         // Monochrome marks, not pictographic emoji — the UI icon policy bans the
-        // latter (tests/test_no_ui_emoji.py) and ✓/✗ are the sanctioned pair.
+        // latter and ✓/✗ are the sanctioned pair.
         // Pending leans on the animated .sk-review-pulse beside the title.
         var icon  = state.kind === 'ok' ? '✓' : state.kind === 'err' ? '✗' : '⋯';
         var pulse = state.kind === 'pending' ? '<span class="sk-review-pulse"></span>' : '';
@@ -4354,6 +4366,10 @@
        below: refusing it there would block the one path on this control
        that works fine without a credential. */
     if (/\.zip$/i.test(file.name)) {
+      if (cfg().key === 'skill') {
+        toast(SKILL_ZIP_HINT, 'error', 12000);
+        return;
+      }
       if (cfg().source !== 'bundle') {
         toast('A .zip is a plugin bundle — switch the type to Plugin to use one.', 'error', 7000);
         return;
@@ -4503,6 +4519,11 @@
       persist();
       render();
       toast('Attached ' + file.name + ' — run Check bundle before saving.', 'success', 6000);
+      return;
+    }
+
+    if (cfg().key === 'skill' && /\.zip$/i.test(file.name)) {
+      toast(SKILL_ZIP_HINT, 'error', 12000);
       return;
     }
 

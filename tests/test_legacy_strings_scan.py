@@ -15,45 +15,10 @@ import uuid
 import pytest
 from fastapi.testclient import TestClient
 
-from app.api.claude_md import _LEGACY_STRINGS, _scan_legacy_strings
-
 
 # ---------------------------------------------------------------------------
 # Unit tests — pure-function behaviour
 # ---------------------------------------------------------------------------
-
-
-def test_scan_finds_all_known_legacy_strings():
-    text = """
-    Run `da sync` then `da fetch web_sessions --where ...`.
-    Old workspace at data/parquet/ — see `da analyst setup`.
-    Use `da metrics list` and `da metrics show <id>`.
-    """
-    hits = _scan_legacy_strings(text)
-    assert "da sync" in hits
-    assert "da fetch" in hits
-    assert "data/parquet" in hits
-    assert "da analyst setup" in hits
-    assert "da metrics list" in hits
-    assert "da metrics show" in hits
-
-
-def test_scan_returns_empty_for_clean_text():
-    text = "Use `agnes pull` to refresh, `agnes snapshot create` for ad-hoc, `server/parquet/`."
-    assert _scan_legacy_strings(text) == []
-
-
-def test_scan_returns_unique_sorted_hits():
-    text = "da sync da sync data/parquet/ data/parquet/foo"
-    hits = _scan_legacy_strings(text)
-    assert hits == sorted(set(hits))
-
-
-def test_legacy_strings_constant_shape():
-    assert isinstance(_LEGACY_STRINGS, tuple)
-    assert all(isinstance(s, str) for s in _LEGACY_STRINGS)
-    assert "da sync" in _LEGACY_STRINGS
-    assert "data/parquet" in _LEGACY_STRINGS
 
 
 # ---------------------------------------------------------------------------

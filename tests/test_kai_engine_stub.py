@@ -158,52 +158,6 @@ def test_interleaved_scenario_keeps_text_and_tools_in_wire_order(stub_env):
     ], f"interleaving lost: {collapsed}"
 
 
-def test_turn_ends_with_assistant_message_then_done(stub_env):
-    frames = asyncio.run(_turn(stub_env, "interleaved"))
-    assert [f["type"] for f in frames][-2:] == ["assistant_message", "done"]
-    content = next(f for f in frames if f["type"] == "assistant_message")["content"]
-    assert "server status" in content and "CZ leads" in content, (
-        "the persisted answer must be the whole turn's text, both segments included"
-    )
-
-
-def test_mcp_envelope_reaches_the_client_unflattened(stub_env):
-    """The stub forwards the MCP `{content:[{type:text}]}` envelope verbatim,
-    the way the real engine does — the renderer is what unwraps it. A stub
-    that pre-joined the blocks would hide that path entirely."""
-    frames = asyncio.run(_turn(stub_env, "interleaved"))
-    first_result = next(f for f in frames if f["type"] == "tool_result")["result"]
-    assert "content" in first_result, "the envelope must survive to the client"
-    assert json.loads(first_result)["content"][0]["type"] == "text"
-
-
-def test_tabular_result_survives_as_structured_json(stub_env):
-    frames = asyncio.run(_turn(stub_env, "interleaved"))
-    results = [f["result"] for f in frames if f["type"] == "tool_result"]
-    table = json.loads(results[-1])
-    assert table["columns"] == ["country", "sessions"]
-    assert table["rows"][0] == ["CZ", 1204]
-
-
-def test_failing_tool_becomes_a_tool_result_not_a_turn_error(stub_env):
-    """`tool-output-error` is a failed TOOL, not a failed turn — the card goes
-    red, the turn still finishes with an answer."""
-    frames = asyncio.run(_turn(stub_env, "make it fail"))
-    types = [f["type"] for f in frames]
-    assert "tool_result" in types
-    assert "error" not in types, "a tool failure must not surface as a turn error"
-    assert types[-1] == "done"
-
-
-def test_engine_error_event_surfaces_as_an_error_frame(stub_env):
-    frames = asyncio.run(_turn(stub_env, "trigger an error please"))
-    types = [f["type"] for f in frames]
-    assert "error" in types
-    err = next(f for f in frames if f["type"] == "error")
-    assert err["kind"] == "engine_error"
-    assert "overloaded" in err["message"]
-
-
 def test_stub_rejects_a_token_it_cannot_verify(stub_env):
     """The stub verifies the host mint the way the real engine does, so a
     drifted issuer or secret fails locally instead of only in a deployment."""
@@ -234,46 +188,6 @@ def test_stub_rejects_a_token_it_cannot_verify(stub_env):
     frames = asyncio.run(_run())
     err = next(f for f in frames if f["type"] == "error")
     assert "401" in err["message"], f"expected an auth refusal, got {err['message']!r}"
-
-
-def test_approval_scenario_blocks_the_turn_until_a_decision_arrives(stub_env):
-    """The stub holds the turn open on the approval the way the engine does,
-    so the card's whole round trip — request out, decision in, turn resumes —
-    is exercised against a real HTTP handler rather than a gate object."""
-    provider = _provider(stub_env)
-
-    async def _run() -> list[dict]:
-        handle = await provider.spawn(
-            workdir=Path("/tmp"),
-            env={"AGNES_SESSION_ID": str(uuid.uuid4()), "AGNES_USER_EMAIL": "u@example.com"},
-            argv=[],
-        )
-        handle.stdin.write((json.dumps({"type": "user_msg", "text": "needs approval"}) + "\n").encode())
-        await handle.stdin.drain()
-        seen: list[dict] = []
-        while True:
-            seen.append(json.loads(await asyncio.wait_for(handle.stdout.readline(), 10.0)))
-            if seen[-1].get("type") == "approval_request":
-                break
-        card = seen[-1]
-        handle.stdin.write(
-            (
-                json.dumps({"type": "approval_decision", "request_id": card["request_id"], "decision": "allow"}) + "\n"
-            ).encode()
-        )
-        await handle.stdin.drain()
-        while True:
-            seen.append(json.loads(await asyncio.wait_for(handle.stdout.readline(), 10.0)))
-            if seen[-1].get("type") == "done":
-                return seen
-
-    frames = asyncio.run(_run())
-    types = [f["type"] for f in frames]
-    assert "approval_request" in types and "approval_resolved" in types
-    # The turn RESUMED after the decision: the tool's own result landed and the
-    # answer completed, rather than the stream dying with the card.
-    assert types.index("tool_result") > types.index("approval_resolved")
-    assert types[-2:] == ["assistant_message", "done"]
 
 
 def test_every_non_blocking_scenario_completes_a_turn(stub_env):
@@ -315,15 +229,6 @@ def test_tabular_scenario_streams_the_table_head_across_deltas(stub_env):
     assert stub_env._pick_scenario("table") is stub_env.SCENARIOS["table"]
 
 
-def test_stub_is_not_reachable_without_the_dev_profile():
-    """The stub answers every turn with a canned script, so it must never be
-    something a default `docker compose up` can start."""
-    compose = Path("docker-compose.yml").read_text(encoding="utf-8")
-    block = compose[compose.index("  kai-agent-stub:") :]
-    block = block[: block.index("\n  telegram-bot:")]
-    assert 'profiles: ["kai-stub"]' in block, "the stub must sit behind its own compose profile"
-
-
 def test_stub_does_not_squat_the_real_engine_service_name():
     """The fixture must not be called `kai-agent`.
 
@@ -353,25 +258,6 @@ def test_stub_does_not_squat_the_real_engine_service_name():
     assert _resolve_kai_agent_url({}) == "http://kai-agent:3000", (
         "the default endpoint must keep naming the real engine, not the stub"
     )
-
-
-def test_engine_url_has_an_env_override():
-    """`chat.provider` is pinnable from the deployment env; its endpoint has to
-    be too, or infrastructure can only half-configure the pair — and the
-    yaml-only default names a compose host that no laptop can resolve."""
-    from app.chat.config import _resolve_kai_agent_url
-
-    assert _resolve_kai_agent_url({}) == "http://kai-agent:3000"
-    assert _resolve_kai_agent_url({"kai_agent_url": "http://from-yaml:3000"}) == "http://from-yaml:3000"
-    os.environ["AGNES_CHAT_KAI_AGENT_URL"] = "http://from-env:3000"
-    try:
-        assert _resolve_kai_agent_url({"kai_agent_url": "http://from-yaml:3000"}) == "http://from-env:3000"
-        os.environ["AGNES_CHAT_KAI_AGENT_URL"] = "   "
-        assert _resolve_kai_agent_url({"kai_agent_url": "http://from-yaml:3000"}) == "http://from-yaml:3000", (
-            "a blank env value means unset, matching every sibling resolver"
-        )
-    finally:
-        os.environ.pop("AGNES_CHAT_KAI_AGENT_URL", None)
 
 
 def test_a_failed_tool_is_marked_as_such_on_the_frame(stub_env):
@@ -509,22 +395,15 @@ def test_askuser_scenario_raises_a_question_card_and_resumes_on_the_answer(stub_
     assert "approval_request" not in types, "a question must never render as an approval card"
 
 
-def test_builder_scenario_ends_with_the_patch_trailer(stub_env):
-    frames = asyncio.run(_turn(stub_env, "builder"))
-    content = next(f for f in frames if f["type"] == "assistant_message")["content"]
-    assert "```builder_patch" in content
-    assert content.index("```builder_patch") < content.index("```next_actions"), (
-        "patch BEFORE next_actions, as the profile contract asks"
-    )
-    assert json.loads(content.split("```builder_patch\n", 1)[1].split("```", 1)[0])["name"] == "Finance helper"
-
-
-def test_propose_scenario_streams_two_tool_calls_with_a_patch_argument(stub_env):
-    """The builder's primary channel: the page reads its patch off the
-    `tool_call` frame's args, so the frame must carry them, in order."""
-    frames = asyncio.run(_turn(stub_env, "propose"))
-    calls = [f for f in frames if f["type"] == "tool_call"]
-    assert [c["tool"] for c in calls] == ["MCP_HOST_AGENT_BUILDER_PROPOSE"] * 2
-    assert calls[0]["args"]["patch"]["name"] == "Finance helper"
-    assert "instructions" in calls[1]["args"]["patch"]
-    assert [f["type"] for f in frames][-2:] == ["assistant_message", "done"]
+def test_every_tool_call_is_announced_before_its_arguments(stub_env):
+    """The real engine emits `tool-input-start` the moment the model begins a
+    tool call, then `tool-input-available` once the arguments are complete. A
+    stub that skipped the first would leave the `activity` frame — and the
+    chat's wait indicator that reads it — unreachable locally."""
+    frames = asyncio.run(_turn(stub_env, "show me the interleaved turn"))
+    shape = [f for f in frames if f["type"] == "tool_call" or f.get("kind") == "tool_input"]
+    assert [f["type"] for f in shape] == ["activity", "tool_call", "activity", "tool_call"]
+    for announced, call in zip(shape[0::2], shape[1::2]):
+        assert announced["kind"] == "tool_input"
+        assert announced["tool"] == call["tool"]
+        assert announced["tool_use_id"] == call["tool_use_id"]

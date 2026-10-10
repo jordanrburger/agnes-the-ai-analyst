@@ -36,7 +36,8 @@ from pydantic import BaseModel
 from app.auth.access import require_admin
 from app.auth.dependencies import get_current_user
 from app.instance_config import get_studio_enabled
-from app.web.studio import get_domain
+from app.services.admin_queue_notify import refreshes_admin_queue
+from app.web.studio import STUDIO_DOMAINS, get_domain
 
 
 def _require_studio_enabled() -> None:
@@ -311,6 +312,22 @@ class ResolveResult(BaseModel):
     created_resource_id: Optional[str] = None
 
 
+class StudioDomainSummary(BaseModel):
+    slug: str
+    title: str
+    subtitle: str
+
+
+@public_router.get("/domains", response_model=list[StudioDomainSummary])
+async def list_studio_domains(
+    user: dict = Depends(get_current_user),
+):
+    _require_studio_enabled()
+    return [
+        StudioDomainSummary(slug=d.slug, title=d.title, subtitle=d.subtitle) for d in STUDIO_DOMAINS.values()
+    ]
+
+
 @public_router.post("/suggestions", status_code=201)
 async def submit_suggestion(
     body: CreateSuggestionBody,
@@ -356,6 +373,7 @@ async def list_suggestions(
 
 
 @admin_router.post("/authoring-suggestions/{sid}/approve", response_model=ResolveResult)
+@refreshes_admin_queue
 async def approve_suggestion(
     sid: str,
     body: ResolveBody,
@@ -395,6 +413,7 @@ async def approve_suggestion(
 
 
 @admin_router.post("/authoring-suggestions/{sid}/reject", response_model=ResolveResult)
+@refreshes_admin_queue
 async def reject_suggestion(
     sid: str,
     body: ResolveBody,

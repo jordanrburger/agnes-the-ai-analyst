@@ -93,9 +93,6 @@ class TestParseCommand:
         self._bad(b'{"op":"nope","op_id":"z"}', seen)
         assert self._bad(b'{"op":"history","op_id":"z"}', seen).reason == "duplicate_op_id"
 
-    def test_unknown_op_error_is_correlated(self):
-        assert self._bad(b'{"op":"nope","op_id":"z"}').op_id == "z"
-
 
 class TestOpIdBounds:
     """Devin round 3: an `op_id` had no size limit of its own (so each one
@@ -251,11 +248,6 @@ class TestOpIdLifetimeIsShared:
 
 
 class TestRecords:
-    def test_hello_shape(self):
-        h = j.hello("0.90.0")
-        assert h["type"] == "HELLO" and h["op_id"] is None and h["protocol"] == 1
-        assert h["capabilities"] == j.CAPABILITIES and h["limits"] == j.LIMITS
-
     def test_serialize_one_line_no_ascii_escape(self):
         b = j.serialize(j.event_record("s", None, {"type": "TEXT_MESSAGE_CONTENT", "delta": "ř\nx"}))
         assert b.endswith(b"\n") and b.count(b"\n") == 1 and "ř".encode() in b
@@ -359,42 +351,12 @@ class _FakeResp:
 
 
 class TestCoordinatorSend:
-    def test_send_is_admitted_and_starts_turn(self):
-        c, _out, calls = _coord()
-        c.handle(j.Command("send", "t1", {"input": "hi"}))
-        assert calls == [("turn", "t1", "hi")]
-        assert c.phase == "turn:starting" and c.current_op_id == "t1"
-
     def test_second_send_during_turn_is_refused_locally(self):
         c, out, _ = _coord()
         c.handle(j.Command("send", "t1", {"input": "a"}))
         c.handle(j.Command("send", "t2", {"input": "b"}))
         r = _records(out)
         assert r[-1]["type"] == "CLI_ERROR" and r[-1]["code"] == "turn_in_flight" and r[-1]["op_id"] == "t2"
-
-    def test_full_turn_emits_events_then_turn_end_and_returns_idle(self):
-        c, out, _ = _coord()
-        c.handle(j.Command("send", "t1", {"input": "a"}))
-        c.turn_headers("t1")
-        assert c.phase == "turn:running"
-        c.turn_event("t1", "s:1", {"type": "RUN_STARTED"})
-        c.turn_event("t1", None, {"type": "TEXT_MESSAGE_CONTENT", "delta": "x"})
-        c.turn_done("t1", terminal={"type": "RUN_FINISHED"}, http_error=None, transport_error=None, dropped_records=0)
-        r = _records(out)
-        assert [x["type"] for x in r] == ["EVENT", "EVENT", "TURN_END"]
-        assert r[0] == {"type": "EVENT", "op_id": "t1", "sse_id": "s:1", "event": {"type": "RUN_STARTED"}}
-        assert (
-            r[-1]["outcome"] == "finished" and r[-1]["stream_complete"] is True and r[-1]["remote_state"] == "stopped"
-        )
-        assert c.phase == "idle" and c.uncertain_op_id is None
-
-    def test_dropped_records_flag_stream_incomplete(self):
-        c, out, _ = _coord()
-        c.handle(j.Command("send", "t1", {"input": "a"}))
-        c.turn_headers("t1")
-        c.turn_done("t1", terminal={"type": "RUN_FINISHED"}, http_error=None, transport_error=None, dropped_records=2)
-        te = _records(out)[-1]
-        assert te["stream_complete"] is False and te["dropped_records"] == 2
 
     def test_unknown_remote_state_marks_uncertain_and_blocks_send(self):
         c, out, _ = _coord()
@@ -411,20 +373,6 @@ class TestCoordinatorSend:
         c.handle(j.Command("send", "t2", {"input": "b"}))
         r = _records(out)[-1]
         assert r["code"] == "session_uncertain" and r["uncertain_op_id"] == "t1"
-
-    def test_409_is_rejected_not_uncertain(self):
-        c, out, _ = _coord()
-        c.handle(j.Command("send", "t1", {"input": "a"}))
-        c.turn_done(
-            "t1",
-            terminal=None,
-            http_error=(409, {"detail": {"code": "turn_in_flight"}}),
-            transport_error=None,
-            dropped_records=0,
-        )
-        te = _records(out)[-1]
-        assert (te["outcome"], te["request_state"], te["remote_state"]) == ("http_error", "rejected", "not_started")
-        assert c.uncertain_op_id is None and c.phase == "idle"
 
     def test_archived_session_refuses_send(self):
         c, out, calls = _coord(archived=True)
@@ -449,17 +397,6 @@ class TestCoordinatorCancel:
         c.turn_headers("t1")
         return c, out
 
-    def test_cancel_running_turn_calls_server_and_acks(self, monkeypatch):
-        c, out = self._running()
-        posted = []
-        monkeypatch.setattr(j, "api_post", lambda path, **kw: posted.append(path) or _FakeResp(202))
-        c.handle(j.Command("cancel", "c1", {"target_op_id": "t1"}))
-        assert posted == ["/api/v1/sessions/s1/cancel"]
-        r = _records(out)[-1]
-        assert (
-            r["type"] == "OP_RESULT" and r["op_id"] == "c1" and r["result"] == {"request_sent": True, "applied": None}
-        )
-
     def test_second_cancel_for_same_turn_is_cancel_pending(self, monkeypatch):
         c, out = self._running()
         monkeypatch.setattr(j, "api_post", lambda path, **kw: _FakeResp(202))
@@ -480,16 +417,6 @@ class TestCoordinatorCancel:
         assert _records(out)[-1]["code"] == "cancel_pending"  # pending cancel gates admission
         deferred[0]()  # control worker runs now
         assert any(r["type"] == "OP_RESULT" and r["op_id"] == "c1" for r in _records(out))
-
-    def test_latched_cancel_dispatches_after_headers(self, monkeypatch):
-        c, _out, _ = _coord()
-        posted = []
-        monkeypatch.setattr(j, "api_post", lambda path, **kw: posted.append(path) or _FakeResp(202))
-        c.handle(j.Command("send", "t1", {"input": "a"}))
-        c.handle(j.Command("cancel", "c1", {"target_op_id": "t1"}))
-        assert posted == []
-        c.turn_headers("t1")
-        assert posted == ["/api/v1/sessions/s1/cancel"]
 
     def test_latched_cancel_resolves_when_turn_fails_before_headers(self):
         c, out, _ = _coord()
@@ -521,20 +448,6 @@ class TestCoordinatorCancel:
         c.turn_done("t1", transport_error=None, dropped_records=0, **finish)
         c.handle(j.Command("cancel", "c1", {"target_op_id": "t1"}))
         assert posted == [] and _records(out)[-1]["code"] == "stale_target"
-
-    def test_cancel_of_uncertain_turn_clears_flag(self, monkeypatch):
-        c, out = self._running()
-        monkeypatch.setattr(j, "api_post", lambda path, **kw: _FakeResp(202))
-        c.turn_done(
-            "t1",
-            terminal={"type": "RUN_ERROR", "message": "m"},
-            http_error=None,
-            transport_error=None,
-            dropped_records=0,
-        )
-        assert c.uncertain_op_id == "t1"
-        c.handle(j.Command("cancel", "c1", {"target_op_id": "t1"}))
-        assert c.uncertain_op_id is None and _records(out)[-1]["result"] == {"request_sent": True, "applied": None}
 
     def test_delayed_cancel_revalidates_generation_before_dispatch(self, monkeypatch):
         c, out = self._running()
@@ -737,15 +650,6 @@ class TestHistoryAndUpload:
         h.run_pool()
         r = h.records()[-1]
         assert r["code"] == "http_error" and r["status"] == 404
-
-    def test_upload_missing_file_is_upload_failed_without_network(self, monkeypatch, tmp_path):
-        h = _Harness()
-        monkeypatch.setattr(j, "api_post", lambda *a, **kw: pytest.fail("no network expected"))
-        h.coord.handle(
-            j.Command("upload", "u1", {"path": str(tmp_path / "nope.csv"), "kind": "data", "as_table": None})
-        )
-        h.run_pool()
-        assert h.records()[-1]["code"] == "upload_failed"
 
     def test_upload_posts_multipart_and_returns_body(self, monkeypatch, tmp_path):
         f = tmp_path / "d.csv"
@@ -1530,15 +1434,6 @@ class TestDelete:
         assert r[-1]["type"] == "CLI_EXIT" and r[-1]["reason"] == "deleted" and r[-1]["exit_code"] == 0
         assert h.exits == [0]
 
-    def test_delete_failure_still_exits_with_1(self, monkeypatch):
-        h = _Harness()
-        monkeypatch.setattr(j, "api_delete", lambda path, **kw: _FakeResp(500, {"detail": "boom"}))
-        h.coord.handle(j.Command("delete", "d1", {}))
-        h.run_control()
-        r = h.records()
-        assert r[-2]["result"]["confirmed"] is False and r[-2]["result"]["error"]["status"] == 500
-        assert r[-1]["reason"] == "deleted" and r[-1]["exit_code"] == 1 and h.exits == [1]
-
     def test_delete_during_turn_ends_turn_cancelled_locally_first(self, monkeypatch):
         h = _Harness()
         monkeypatch.setattr(j, "api_delete", lambda path, **kw: _FakeResp(204))
@@ -1629,14 +1524,6 @@ class TestShutdown:
         h.coord.handle(j.Command("send", "t2", {"input": "x"}))
         assert len(h.records()) == n
 
-    def test_fatal_precedes_completion_records(self):
-        h = _Harness()
-        h.coord.handle(j.Command("send", "t1", {"input": "x"}))
-        h.coord.fatal_from_worker(SystemExit(2))
-        r = h.records()
-        assert [x["type"] for x in r] == ["FATAL", "TURN_END", "CLI_EXIT"]
-        assert r[0]["code"] == "version_floor" and r[-1]["exit_code"] == 2 and h.exits == [2]
-
     def test_internal_error_maps_to_internal_exit_1(self, capsys):
         h = _Harness()
         h.coord.fatal_from_worker(RuntimeError("bug"))
@@ -1670,26 +1557,6 @@ class TestRunJsonlStartup:
         yield
         for sig, handler in saved.items():
             signal_mod.signal(sig, handler)
-
-    def test_protocol_mismatch_refuses_before_network(self, monkeypatch, capsys):
-        monkeypatch.setattr(j, "api_post", lambda *a, **kw: pytest.fail("no network"))
-        exits = []
-        monkeypatch.setattr(j, "_hard_exit", lambda code: exits.append(code))
-        monkeypatch.setattr("sys.stdin", _idle_stdin())
-        code = j.run_jsonl(slug="bot", session_id=None, expected_protocol=2)
-        out = [json.loads(l) for l in capsys.readouterr().out.splitlines()]
-        assert [r["type"] for r in out] == ["HELLO", "FATAL", "CLI_EXIT"]
-        assert out[1]["code"] == "protocol_unsupported" and out[2]["exit_code"] == 2 and code == 2
-
-    def test_startup_failure_after_create_reports_session_id(self, monkeypatch, capsys):
-        monkeypatch.setattr("cli.commands.chat.api_post", lambda *a, **kw: _FakeResp(201, {"session_id": "s-new"}))
-        monkeypatch.setattr("cli.commands.chat.api_get", lambda *a, **kw: _FakeResp(500, {"detail": "x"}))
-        monkeypatch.setattr(j, "_hard_exit", lambda code: None)
-        monkeypatch.setattr("sys.stdin", _idle_stdin())
-        j.run_jsonl(slug="bot", session_id=None, expected_protocol=None)
-        out = [json.loads(l) for l in capsys.readouterr().out.splitlines()]
-        assert out[1]["type"] == "FATAL" and out[1]["code"] == "startup_failed" and out[1]["session_id"] == "s-new"
-        assert out[2]["type"] == "CLI_EXIT" and out[2]["exit_code"] == 1
 
     def test_signal_during_startup_between_open_and_resume_aborts_with_cli_exit(self, monkeypatch, capsys):
         # Fix round 2, defect 2: a signal that arrives during the

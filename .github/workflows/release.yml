@@ -12,17 +12,7 @@ on:
   workflow_dispatch:  # manual trigger for explicit dev-<slug> builds
 
 permissions:
-  contents: write
-  packages: write
-  # issues: write — explicitly granted at workflow scope so the
-  # rollback-on-smoke-fail job (which calls rollback.yml via workflow_call)
-  # can open a tracking issue when an auto-rollback fires. Reusable-
-  # workflow permissions are bounded by the caller's GITHUB_TOKEN scope,
-  # so removing this line would silently 403 rollback.yml's gh issue
-  # create step (the || echo fallback would swallow the failure, leaving
-  # :stable reverted with no operator alert). Keep in sync with the
-  # rollback-on-smoke-fail job-level permissions below.
-  issues: write
+  contents: read
 
 # GitHub used to fire BOTH a `create` and a `push` event for a brand-new
 # branch's first commit — without concurrency control both runs would claim
@@ -36,7 +26,7 @@ permissions:
 # one for CalVer tags.
 concurrency:
   group: release-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   # Cheap gate that replaces the removed `paths-ignore` push filter. GitHub's
@@ -139,6 +129,9 @@ jobs:
         (github.event_name == 'push' && needs.decide.outputs.build != 'false')
       )
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      packages: write
     outputs:
       image_tag: ${{ steps.meta.outputs.versioned_tag }}
       version: ${{ steps.meta.outputs.version }}
@@ -417,6 +410,9 @@ jobs:
     needs: build-and-push
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -460,6 +456,9 @@ jobs:
           export AGNES_TAG="${{ needs.build-and-push.outputs.image_tag }}"
           POSTGRES_PASSWORD="$(openssl rand -hex 16)"
           export POSTGRES_PASSWORD
+          JWT_SECRET_KEY="$(openssl rand -hex 32)"
+          SESSION_SECRET="$(openssl rand -hex 32)"
+          export JWT_SECRET_KEY SESSION_SECRET
           compose="docker compose -f docker-compose.yml -f docker-compose.postgres.yml -f docker-compose.prod.yml -f docker-compose.ci.yml"
           # Pull the app image with retries BEFORE `up` — a transient ghcr.io
           # pull timeout is an infra flake, not a broken :stable, and must not
@@ -533,6 +532,8 @@ jobs:
     needs: build-and-push
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -561,6 +562,9 @@ jobs:
         run: |
           touch .env
           export AGNES_TAG="${{ needs.build-and-push.outputs.image_tag }}"
+          JWT_SECRET_KEY="$(openssl rand -hex 32)"
+          SESSION_SECRET="$(openssl rand -hex 32)"
+          export JWT_SECRET_KEY SESSION_SECRET
           # Override the `data` volume to bind-mount /tmp/agnes-data, mirroring
           # the production host-mount.yml overlay shape.
           cat > docker-compose.bind-test.yml <<'EOF'

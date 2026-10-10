@@ -45,6 +45,7 @@ WORKLOADS: frozenset[str] = frozenset(
         "session_analysis",
         # Artifacts wave 3: the optional per-version summary job.
         "artifacts",
+        "wallet",
     }
 )
 

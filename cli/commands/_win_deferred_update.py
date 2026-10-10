@@ -121,6 +121,28 @@ def _venv_python() -> "str | None":
     return os.path.join(out.stdout.strip(), _TOOL_PKG, "Scripts", "python.exe")
 
 
+def _venv_base_python(py_path: "str | None") -> "str | None":
+    if not py_path:
+        return None
+    cfg = os.path.join(os.path.dirname(os.path.dirname(py_path)), "pyvenv.cfg")
+    try:
+        with open(cfg, encoding="utf-8") as fh:
+            lines = fh.read().splitlines()
+    except OSError:
+        return None
+    values = {}
+    for line in lines:
+        key, _, value = line.partition("=")
+        values[key.strip()] = value.strip()
+    base = os.path.join(values.get("home", ""), "python.exe") if values.get("home") else ""
+    if base and os.path.isfile(base):
+        return base
+    parts = values.get("version_info", "").split(".")
+    if len(parts) >= 2 and parts[0].isdigit() and parts[1].isdigit():
+        return f"{parts[0]}.{parts[1]}"
+    return None
+
+
 def _venv_free(py_path: "str | None") -> bool:
     """Best-effort: ``True`` when the venv ``python.exe`` is NOT currently running
     — a running image is locked against write/delete on Windows, so opening it
@@ -203,6 +225,8 @@ def _uv_install(wheel: str, *, config_dir: "str | None" = None,
     retrying it would just waste the budget and, historically, get mislabeled
     as 'venv locked'."""
     py = _venv_python()
+    base = _venv_base_python(py)
+    pin = ["--python", base] if base else []
     deadline = time.monotonic() + max(0.0, budget_s)
     rc, err = 1, ""
     while True:
@@ -210,7 +234,7 @@ def _uv_install(wheel: str, *, config_dir: "str | None" = None,
         if _venv_free(py) or near_deadline:
             try:
                 p = subprocess.run(
-                    ["uv", "tool", "install", "--force", wheel],
+                    ["uv", "tool", "install", "--force", *pin, wheel],
                     capture_output=True, text=True, creationflags=_NO_WINDOW,
                 )
                 rc, err = p.returncode, (p.stderr or "").strip()
@@ -237,6 +261,19 @@ def _uv_install(wheel: str, *, config_dir: "str | None" = None,
             return rc, f"windows deferred install failed rc={rc} (venv locked)"
         # Jittered backoff so we don't beat in lockstep with a ~1 Hz statusline.
         time.sleep(backoff_s + (time.monotonic() % 0.7))
+
+
+def _canonical_version(version: str) -> str:
+    public, _, local = version.strip().lower().partition("+")
+    release = [str(int(p)) if p.isdigit() else p for p in public.split(".")]
+    while len(release) > 1 and release[-1] == "0":
+        release.pop()
+    parts = [str(int(p)) if p.isdigit() else p for p in local.split(".")] if local else []
+    return ".".join(release) + ("+" + ".".join(parts) if parts else "")
+
+
+def _same_version(actual: str, expected: str) -> bool:
+    return bool(actual) and _canonical_version(actual) == _canonical_version(expected)
 
 
 def _installed_version_ok(expected_version: str) -> tuple[bool, str]:
@@ -280,7 +317,7 @@ def _installed_version_ok(expected_version: str) -> tuple[bool, str]:
     # (`_smoke_test_new_binary`), minus the `packaging` dep this file forbids.
     tokens = (r.stdout or "").split()
     actual = tokens[-1] if tokens else ""
-    if r.returncode == 0 and actual == expected_version:
+    if r.returncode == 0 and _same_version(actual, expected_version):
         return True, actual
     return False, (f"verify reported '{actual}' rc={r.returncode}, "
                    f"expected {expected_version}")
@@ -384,8 +421,10 @@ def _clear_updating(config_dir: str) -> None:
 
 
 def run(parent_pid: int, staged_wheel: str, expected_version: str,
-        config_dir: str, rollback_wheel: str | None = None) -> int:
+        config_dir: str, rollback_wheel: str | None = None,
+        install_state_dir: str | None = None) -> int:
     """Full deferred-update flow. Returns process exit code (0 success)."""
+    state_dir = install_state_dir or config_dir
     _log(config_dir, f"deferred update start: pid={parent_pid} wheel={staged_wheel} "
                      f"expect={expected_version} rollback={rollback_wheel or '-'}")
     _wait_for_exit(parent_pid)
@@ -393,7 +432,7 @@ def run(parent_pid: int, staged_wheel: str, expected_version: str,
     # Ask short agnes commands (the statusline) to step aside for the swap, so
     # they aren't re-locking the venv `uv` is replacing on every render. Cleared
     # in `finally` — a crash leaves only a stale sentinel, ignored past its TTL.
-    _set_updating(config_dir)
+    _set_updating(state_dir)
     try:
         rc, detail = _uv_install(staged_wheel, config_dir=config_dir)
         if rc != 0:
@@ -404,7 +443,7 @@ def run(parent_pid: int, staged_wheel: str, expected_version: str,
 
         ok, detail = _installed_version_ok(expected_version)
         if ok:
-            _record_last_known_good(config_dir, staged_wheel, expected_version)
+            _record_last_known_good(state_dir, staged_wheel, expected_version)
             _write_status(config_dir, success=True)
             _log(config_dir, f"SUCCESS: installed {expected_version}")
             return 0
@@ -423,7 +462,7 @@ def run(parent_pid: int, staged_wheel: str, expected_version: str,
                      reason=detail or f"windows deferred: smoke failed for {expected_version}")
         return 1
     finally:
-        _clear_updating(config_dir)
+        _clear_updating(state_dir)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -435,7 +474,8 @@ def main(argv: list[str] | None = None) -> int:
     expected_version = args[2]
     config_dir = args[3]
     rollback_wheel = args[4] if len(args) > 4 and args[4] else None
-    return run(parent_pid, staged_wheel, expected_version, config_dir, rollback_wheel)
+    install_state_dir = args[5] if len(args) > 5 and args[5] else config_dir
+    return run(parent_pid, staged_wheel, expected_version, config_dir, rollback_wheel, install_state_dir)
 
 
 if __name__ == "__main__":

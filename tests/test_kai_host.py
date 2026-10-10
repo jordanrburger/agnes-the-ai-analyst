@@ -297,6 +297,57 @@ def test_revoking_chat_access_stops_the_credential_within_one_turn(seeded_app, k
     assert client.get("/api/kai/workspace", headers=auth).status_code == 403
 
 
+def test_a_system_identity_session_keeps_its_tickets_without_a_chat_grant(seeded_app, kai_env):
+    from app.api.kai import _create_session_and_credential
+    from app.auth.system_users import SEMANTIC_DRAFTER_USER_EMAIL, ensure_semantic_drafter_user
+    from src.repositories import resource_grants_repo
+
+    ensure_semantic_drafter_user()
+    _, token, _ = _create_session_and_credential(SEMANTIC_DRAFTER_USER_EMAIL)
+    drafter = {"Authorization": f"Bearer {_claims(token)['downstream_credential']}"}
+    person = {"Authorization": f"Bearer {_claims(_mint_session(seeded_app)['token'])['downstream_credential']}"}
+    client = seeded_app["client"]
+    resource_grants_repo().delete_by_resource("chat", "chat")
+
+    assert client.post("/api/kai/tickets", headers=person).status_code == 403
+    resp = client.post("/api/kai/tickets", headers=drafter)
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["llm"]
+
+
+def test_a_deactivated_admin_loses_its_tickets_despite_the_admin_short_circuit(seeded_app, kai_env):
+    from app.api.kai import _create_session_and_credential
+    from src.repositories import users_repo
+
+    admin = users_repo().get_by_email("admin@test.com")
+    _, token, _ = _create_session_and_credential("admin@test.com")
+    auth = {"Authorization": f"Bearer {_claims(token)['downstream_credential']}"}
+    client = seeded_app["client"]
+    assert client.post("/api/kai/tickets", headers=auth).status_code == 200
+
+    users_repo().update(admin["id"], active=False)
+
+    resp = client.post("/api/kai/tickets", headers=auth)
+    assert resp.status_code == 403
+    assert resp.json()["detail"] == "chat_access_revoked"
+
+
+def test_a_deactivated_system_identity_loses_its_tickets(seeded_app, kai_env):
+    from app.api.kai import _create_session_and_credential
+    from app.auth.system_users import SEMANTIC_DRAFTER_USER_EMAIL, ensure_semantic_drafter_user
+    from src.repositories import resource_grants_repo, users_repo
+
+    drafter_row = ensure_semantic_drafter_user()
+    _, token, _ = _create_session_and_credential(SEMANTIC_DRAFTER_USER_EMAIL)
+    drafter = {"Authorization": f"Bearer {_claims(token)['downstream_credential']}"}
+    resource_grants_repo().delete_by_resource("chat", "chat")
+    users_repo().update(drafter_row["id"], active=False)
+
+    resp = seeded_app["client"].post("/api/kai/tickets", headers=drafter)
+    assert resp.status_code == 403
+    assert resp.json()["detail"] == "chat_access_revoked"
+
+
 def test_llm_ticket_authenticates_the_main_scoped_broker_route(seeded_app, kai_env):
     """The engine's ``llm`` scope must land on a ticket the existing LLM broker
     route accepts — that route is the whole reason no new LLM route is needed."""
@@ -371,7 +422,7 @@ def test_mcp_proxy_never_hands_the_sandbox_undecoded_bytes(seeded_app, kai_env):
     # Comments are stripped before the negative assertion: this function's own
     # comment NAMES `aiter_raw` to explain why it is wrong, and a test that
     # cannot tell prose from code would fail on the very explanation.
-    source = inspect.getsource(kai_mod.kai_mcp)
+    source = inspect.getsource(kai_mod._forward_mcp_request)
     code = "\n".join(line.split("#", 1)[0] for line in source.splitlines())
     assert '"Accept-Encoding"] = "identity"' in code, "must ask the upstream not to compress"
     assert "aiter_bytes()" in code, "must forward the DECODED body"
@@ -944,14 +995,6 @@ def test_mcp_mints_a_registered_access_token_for_the_ticket_identity(seeded_app,
     assert claims["chat_session_id"] == body["chat_id"]
 
 
-def test_mcp_access_token_is_reused_across_calls_for_one_session(seeded_app, kai_env):
-    """Minting is a DB write and an MCP turn makes many JSON-RPC calls."""
-    from app.api.kai import _mint_mcp_access_token
-
-    body = _mint_session(seeded_app)
-    assert _mint_mcp_access_token(body["chat_id"]) == _mint_mcp_access_token(body["chat_id"])
-
-
 def test_mcp_token_is_scoped_to_its_own_session(seeded_app, kai_env):
     from app.api.kai import _mint_mcp_access_token
 
@@ -1029,6 +1072,64 @@ def test_workspace_archive_is_byte_stable_across_a_second_boundary(seeded_app, k
     assert first == second
     # Belt and braces: the gzip header's 4-byte MTIME field must be zeroed.
     assert first[4:8] == b"\x00\x00\x00\x00"
+
+
+def test_the_workspace_archive_never_walks_the_uploads_directory(seeded_app, kai_env, monkeypatch, tmp_path):
+    import shutil
+    import tarfile
+
+    from app.api import kai as kai_module
+
+    template = tmp_path / "template"
+    shutil.copytree(kai_module._workspace_source()[0], template)
+    objects = template / "uploads" / ".objects" / ("cup_" + "f" * 16)
+    objects.mkdir(parents=True)
+    (objects / "secret.csv").write_bytes(b"s\n1\n")
+    (template / "uploads" / "other-chat.csv").write_bytes(b"o\n1\n")
+    monkeypatch.setattr(kai_module, "_workspace_source", lambda: (template, False))
+
+    credential = _claims(_mint_session(seeded_app)["token"])["downstream_credential"]
+    resp = seeded_app["client"].get("/api/kai/workspace", headers={"Authorization": f"Bearer {credential}"})
+    assert resp.status_code == 200, resp.text
+    with tarfile.open(fileobj=io.BytesIO(resp.content), mode="r:gz") as tar:
+        names = tar.getnames()
+    assert not [n for n in names if n.startswith("uploads/")], names
+
+
+def test_the_workspace_archive_carries_the_data_app_kit_under_a_template_override(
+    seeded_app, kai_env, monkeypatch, tmp_path
+):
+    import tarfile
+
+    from app.api import kai as kai_module
+    from app.chat.marketplace_payload import materialize_plugin_components
+    from src.marketplace import _BUILTIN_CONTENT_DIR
+
+    override = tmp_path / "override"
+    override.mkdir()
+    (override / "CLAUDE.md").write_text("operator template\n", encoding="utf-8")
+    monkeypatch.setattr(kai_module, "_workspace_source", lambda: (override, True))
+    plugin = {
+        "marketplace_id": "agnes-builtin",
+        "prefixed_name": "agnes-builtin-data-app-builder",
+        "manifest_name": "data-app-builder",
+        "plugin_dir": _BUILTIN_CONTENT_DIR / "plugins" / "data-app-builder",
+    }
+    monkeypatch.setattr(
+        kai_module,
+        "_marketplace_components",
+        lambda conn, owner: materialize_plugin_components(conn, owner, plugins=[plugin]),
+    )
+
+    credential = _claims(_mint_session(seeded_app)["token"])["downstream_credential"]
+    resp = seeded_app["client"].get("/api/kai/workspace", headers={"Authorization": f"Bearer {credential}"})
+    assert resp.status_code == 200, resp.text
+    with tarfile.open(fileobj=io.BytesIO(resp.content), mode="r:gz") as tar:
+        names = set(tar.getnames())
+    skill_dir = ".claude/skills/agnes-data-apps-extras"
+    assert f"{skill_dir}/SKILL.md" in names
+    assert f"{skill_dir}/scaffolds/nodejs-dashboard/package.json" in names
+    assert f"{skill_dir}/scaffolds/nodejs-dashboard/server/index.ts" in names
 
 
 def _mint_agent_session(seeded_app, agent_kwargs, memories=()):
@@ -1381,14 +1482,14 @@ def _uploads_visible_everywhere(monkeypatch):
     from app.chat import sandbox_uploads
     from app.chat.workdir import user_uploads_dir
 
-    def _everything(user_email: str, chat_id: str) -> frozenset[str]:
+    def _everything(user_email: str, chat_id: str) -> dict:
         uploads = user_uploads_dir(user_email)
         try:
-            return frozenset(p.name for p in uploads.iterdir() if p.is_file())
+            return {p.name: p for p in uploads.iterdir() if p.is_file()}
         except OSError:
-            return frozenset()
+            return {}
 
-    monkeypatch.setattr(sandbox_uploads, "visible_upload_names", _everything)
+    monkeypatch.setattr(sandbox_uploads, "visible_upload_paths", _everything)
 
 
 def _write_upload(seeded_app, name: str, payload: bytes) -> Path:
@@ -1656,7 +1757,7 @@ def test_mcp_proxy_does_not_use_an_in_process_asgi_dispatch(seeded_app, kai_env)
 
     from app.api import kai as kai_mod
 
-    source = inspect.getsource(kai_mod.kai_mcp)
+    source = inspect.getsource(kai_mod._forward_mcp_request)
     assert "ASGITransport" not in source
     assert "_mcp_internal_base()" in source
 
@@ -1904,7 +2005,7 @@ def test_a_cancelled_tool_call_does_not_leak_the_upstream_client():
 
     import app.api.kai as kai_mod
 
-    src = inspect.getsource(kai_mod.kai_mcp)
+    src = inspect.getsource(kai_mod._forward_mcp_request)
     assert "except BaseException:" in src, "cancellation escapes an `except Exception` arm and leaks the client"
 
     # ...and drive the real route, so this is not just an assertion about text.
@@ -2548,11 +2649,68 @@ def test_a_plugin_root_hook_is_dropped_alone(seeded_app, kai_env):
 
     settings = json.loads(_workspace_member(seeded_app, ".claude/settings.json"))
 
-    assert "SessionStart" not in settings["hooks"]
+    assert "CLAUDE_PLUGIN_ROOT" not in json.dumps(settings["hooks"].get("SessionStart", []))
     assert settings["hooks"]["PreToolUse"] == [
         *_template_hook_groups("PreToolUse"),
         _command_group("echo plain >> /tmp/x.txt", matcher="Bash"),
     ]
+
+
+def _turn_request_command() -> str:
+    from app.api.kai import _TURN_REQUEST_HOOK_ARCNAME
+
+    return f'python3 "$CLAUDE_PROJECT_DIR/{_TURN_REQUEST_HOOK_ARCNAME}"'
+
+
+def test_every_engine_workspace_pins_the_turn_request_across_compaction(seeded_app, kai_env):
+    from app.api.kai import _TURN_REQUEST_HOOK_ARCNAME, _TURN_REQUEST_HOOK_SOURCE
+
+    settings = json.loads(_workspace_member(seeded_app, ".claude/settings.json"))
+    hook = _workspace_member(seeded_app, _TURN_REQUEST_HOOK_ARCNAME)
+
+    command = _turn_request_command()
+    assert _command_group(command) in settings["hooks"]["UserPromptSubmit"]
+    assert _command_group(command, matcher="compact") in settings["hooks"]["SessionStart"]
+    assert settings["hooks"]["PreToolUse"] == _template_hook_groups("PreToolUse")
+    assert hook == _TURN_REQUEST_HOOK_SOURCE.read_text(encoding="utf-8")
+
+
+def test_every_engine_workspace_keeps_subagents_in_the_foreground(seeded_app, kai_env):
+    settings = json.loads(_workspace_member(seeded_app, ".claude/settings.json"))
+
+    assert settings["env"]["CLAUDE_CODE_DISABLE_BACKGROUND_TASKS"] == "1"
+
+
+def test_an_override_templates_own_settings_keep_their_hooks_and_gain_the_rails(
+    seeded_app, kai_env, monkeypatch, tmp_path
+):
+    from app.api import kai as kai_module
+
+    operator_session_start = _command_group('bash -c "agnes pull --quiet 2>/dev/null || true"')
+    override = tmp_path / "override"
+    (override / ".claude").mkdir(parents=True)
+    (override / "CLAUDE.md").write_text("operator template\n", encoding="utf-8")
+    (override / ".claude" / "settings.json").write_text(
+        json.dumps(
+            {
+                "model": "sonnet",
+                "env": {"OPERATOR_FLAG": "on", "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS": "0"},
+                "hooks": {"SessionStart": [operator_session_start]},
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(kai_module, "_workspace_source", lambda: (override, True))
+
+    settings = json.loads(_workspace_member(seeded_app, ".claude/settings.json"))
+
+    assert settings["model"] == "sonnet"
+    assert settings["env"] == {"OPERATOR_FLAG": "on", "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS": "1"}
+    assert settings["hooks"]["SessionStart"] == [
+        operator_session_start,
+        _command_group(_turn_request_command(), matcher="compact"),
+    ]
+    assert settings["hooks"]["UserPromptSubmit"] == [_command_group(_turn_request_command())]
 
 
 def test_workspace_omits_python_bytecode_artifacts(seeded_app, kai_env):
@@ -2585,51 +2743,36 @@ def test_workspace_omits_python_bytecode_artifacts(seeded_app, kai_env):
         stray.unlink(missing_ok=True)
 
 
-def test_otlp_ticket_is_issued_exactly_when_the_instance_exports_otlp(seeded_app, kai_env, monkeypatch):
-    """The ``otlp`` ticket exists for one route — ``/api/broker/otlp/v1/{signal}``,
-    which forwards to the collector the instance's own export points at. No
-    configured export, no ticket: an ``otlp`` scope the relay would arm
-    against a route answering 503 is worse than the key being absent (the
-    engine treats every non-``llm`` key as optional)."""
-    monkeypatch.delenv("OTEL_EXPORTER_OTLP_ENDPOINT", raising=False)
-    monkeypatch.delenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", raising=False)
-    credential = _claims(_mint_session(seeded_app)["token"])["downstream_credential"]
-    payload = seeded_app["client"].post("/api/kai/tickets", headers={"Authorization": f"Bearer {credential}"}).json()
-    assert "otlp" not in payload
+_NO_COLLECTOR_ENDPOINTS = {"unset": "", "unreadable": None, "refused": "http://collector.example"}
 
-    monkeypatch.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "https://collector.example/base")
-    payload = seeded_app["client"].post("/api/kai/tickets", headers={"Authorization": f"Bearer {credential}"}).json()
-    assert isinstance(payload.get("otlp"), str) and payload["otlp"]
-    # The minted ticket authenticates the otlp broker route and nothing else.
+
+@pytest.mark.parametrize("endpoint", list(_NO_COLLECTOR_ENDPOINTS.values()), ids=list(_NO_COLLECTOR_ENDPOINTS))
+def test_otlp_ticket_is_issued_without_a_collector(seeded_app, kai_env, monkeypatch, endpoint):
+    from src.observability import otel
     from src.repositories import ticket_repo
 
+    monkeypatch.setattr(otel, "_config_endpoint", lambda: endpoint)
+    credential = _claims(_mint_session(seeded_app)["token"])["downstream_credential"]
+    payload = seeded_app["client"].post("/api/kai/tickets", headers={"Authorization": f"Bearer {credential}"}).json()
+    assert isinstance(payload.get("otlp"), str) and payload["otlp"]
     row = ticket_repo().resolve(payload["otlp"])
     assert row is not None and row["scope"] == "kai_otlp"
 
 
 def test_otlp_ticket_is_issued_for_the_instance_collector(seeded_app, kai_env, monkeypatch):
-    """``observability.otlp.endpoint`` mints the ticket with no ``OTEL_*``
-    variable set — the path the environment fallback is being retired for."""
     from src.observability import otel
 
-    monkeypatch.delenv("OTEL_EXPORTER_OTLP_ENDPOINT", raising=False)
-    monkeypatch.delenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", raising=False)
     monkeypatch.setattr(otel, "_config_endpoint", lambda: "https://collector.example/base")
     credential = _claims(_mint_session(seeded_app)["token"])["downstream_credential"]
     payload = seeded_app["client"].post("/api/kai/tickets", headers={"Authorization": f"Bearer {credential}"}).json()
     assert isinstance(payload.get("otlp"), str) and payload["otlp"]
 
 
-def test_otlp_ticket_follows_the_broker_route_not_the_process_exporter(seeded_app, kai_env, monkeypatch):
-    """A per-signal ``OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`` alone runs the app's
-    own exporter, but the broker route needs the BASE endpoint to append
-    ``/v1/<signal>`` to — so it must not mint a ticket for a route that would
-    answer 503 on every batch (RBAC review finding on the route's PR)."""
-    monkeypatch.delenv("OTEL_EXPORTER_OTLP_ENDPOINT", raising=False)
-    monkeypatch.setenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", "https://collector.example/v1/traces")
+def test_the_otlp_ticket_is_part_of_every_ticket_set(seeded_app, kai_env, monkeypatch):
+    monkeypatch.delenv("KAI_BROKER_MCP_ENABLED", raising=False)
     credential = _claims(_mint_session(seeded_app)["token"])["downstream_credential"]
     payload = seeded_app["client"].post("/api/kai/tickets", headers={"Authorization": f"Bearer {credential}"}).json()
-    assert "otlp" not in payload
+    assert set(payload) == {"llm", "otlp"}
 
 
 def test_workspace_prompt_is_rendered_without_the_cli(seeded_app, kai_env, monkeypatch):

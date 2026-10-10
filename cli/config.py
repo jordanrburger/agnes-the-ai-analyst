@@ -7,6 +7,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from pathlib import Path
 from typing import Iterator, Optional
+from urllib.parse import quote
 
 
 # In-process override for `get_token()`. Used by `agnes init --token X` and
@@ -46,14 +47,25 @@ def _with_token_override(token: Optional[str]) -> Iterator[None]:
 
 
 def _config_dir() -> Path:
-    d = Path(os.environ.get("AGNES_CONFIG_DIR", os.path.expanduser("~/.config/agnes")))
-    d.mkdir(parents=True, exist_ok=True)
-    return d
+    from cli.profile import active_profile, profile_config_dir
+
+    return profile_config_dir(active_profile(), create=True)
+
+
+DEFAULT_SERVER_URL = "http://localhost:8000"
 
 
 def get_server_url() -> str:
     config = load_config()
-    return os.environ.get("AGNES_SERVER", config.get("server", "http://localhost:8000"))
+    return os.environ.get("AGNES_SERVER", config.get("server", DEFAULT_SERVER_URL))
+
+
+def conversation_link(url: object, session_id: object) -> str | None:
+    if not isinstance(url, str) or not url.startswith("/"):
+        url = f"/chat?session={quote(str(session_id), safe='')}" if session_id else None
+    if url is None:
+        return None
+    return get_server_url().rstrip("/") + url
 
 
 def resolve_server_url(explicit: Optional[str] = None) -> Optional[str]:
@@ -173,7 +185,7 @@ def _saved_token_belongs_elsewhere(data: dict) -> bool:
             f"agnes: not using the saved sign-in — it belongs to {token_server.rstrip('/')}, "
             f"but the CLI is pointed at {str(target).rstrip('/')} (AGNES_SERVER or config.yaml). "
             "Sign in to that server, set AGNES_TOKEN for it, "
-            "or give each instance its own AGNES_CONFIG_DIR.",
+            "or use a CLI profile per instance (agnes profile list).",
             file=sys.stderr,
         )
     return True

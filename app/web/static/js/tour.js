@@ -50,6 +50,7 @@ export const TOURS = {
     // point, and chat_onboarding.js ends the tour the moment they send.
     {
       key: 'ask',
+      interactive: true,
       page: '/chat',
       // Rail wraps the textarea in the `.cloud-chat-composer` pill (the whole
       // bar is the affordance); topnav has no wrapper, so fall through to the
@@ -140,6 +141,7 @@ export const TOURS = {
     // the one the copy asks you to click.
     {
       key: 'in-stack',
+      interactive: true,
       page: NAMED ? '/marketplace' : '/library',
       selector: '[data-add-to-stack]',
       // Every Library group ships collapsed, so the Add controls are all in the
@@ -178,6 +180,7 @@ export const TOURS = {
     // click it.
     {
       key: 'add',
+      interactive: true,
       page: '/library',
       selector: '#lib-new-btn',
       title: 'Bring your own knowledge in',
@@ -201,6 +204,7 @@ export const TOURS = {
     // explainer badge.
     {
       key: 'share',
+      interactive: true,
       page: '/library',
       selector: '[data-share], [data-card-share], [data-share-info]',
       revealHost: { container: '[data-lib-sec]', toggle: '[data-sec-toggle]' },
@@ -342,13 +346,14 @@ function markSeen(id) {
   } catch (_) { /* storage unavailable — non-fatal */ }
 }
 
-function stashPending(id, index, skipped) {
+function stashPending(id, index, skipped, direction) {
   try {
     // `skipped` rides along so steps dropped for a missing anchor stay dropped
     // across the tour's cross-page hops — otherwise the progress dots would
     // re-count them after every navigation.
     const rec = { id, index, ts: Date.now() };
     if (skipped && skipped.size) rec.skipped = Array.from(skipped);
+    if (direction === -1) rec.direction = -1;
     sessionStorage.setItem(PENDING_KEY, JSON.stringify(rec));
   } catch (_) { /* storage unavailable — non-fatal */ }
 }
@@ -535,13 +540,14 @@ function pathMatches(page, path) {
   return norm(page) === norm(path);
 }
 
-function _startTour(id, steps, index, skipped) {
+function _startTour(id, steps, index, skipped, direction) {
   _endTour(false); // clean up any prior run
   // Wire Escape + resize/scroll reflow for EVERY launch path (direct
   // launchTour on the current page as well as resumePendingTour). Guarded by
   // _listenersAttached so it's idempotent.
   _attachListeners();
 
+  const returnFocus = document.activeElement;
   const overlay = document.createElement('div');
   overlay.className = 'tour-overlay';
   document.body.appendChild(overlay);
@@ -557,7 +563,9 @@ function _startTour(id, steps, index, skipped) {
   _active = {
     id, steps, index: null, overlay, popover: null, spotlight: null,
     skipped: new Set(skipped || []),
+    direction: direction === -1 ? -1 : 1,
     liftedAncestor: null,
+    returnFocus,
     // Additional elements ringed for the current step (`extraSpotlight`) —
     // tracked so they are cleaned up on step change and on end, exactly like
     // the anchor's own ring.
@@ -860,7 +868,9 @@ function _showStep(index) {
       // recursing on the current page (which would blow through cross-page
       // steps to the final screen).
       _active.skipped.add(index);
-      _gotoStep(index + 1);
+      const direction = _active.direction;
+      if (direction === -1 && index > 0) _gotoStep(index - 1, -1);
+      else _gotoStep(index + 1);
       return;
     }
     _renderStep(index, anchor);
@@ -915,6 +925,7 @@ function _renderStep(index, anchor) {
   const popover = _buildPopover(step, index, steps.length);
   document.body.appendChild(popover);
   _active.popover = popover;
+  popover.focus({ preventScroll: true });
 
   // Position once the scroll above has actually settled — `scrollIntoView`
   // with `behavior: 'smooth'` takes ~300-500ms, while a single
@@ -999,9 +1010,10 @@ function _buildPopover(step, index, total) {
   const popover = document.createElement('div');
   popover.className = 'tour-popover' + (step.finalChoice ? ' tour-popover--final' : '');
   popover.setAttribute('role', 'dialog');
-  popover.setAttribute('aria-modal', 'false');
+  popover.setAttribute('aria-modal', step.interactive ? 'false' : 'true');
   popover.setAttribute('aria-live', 'polite');
-  popover.setAttribute('aria-label', step.title);
+  popover.setAttribute('aria-labelledby', POPOVER_TITLE_ID);
+  popover.setAttribute('tabindex', '-1');
 
   // Header
   const header = document.createElement('div');
@@ -1018,6 +1030,7 @@ function _buildPopover(step, index, total) {
 
   const title = document.createElement('h2');
   title.className = 'tour-popover-title';
+  title.id = POPOVER_TITLE_ID;
   title.textContent = step.title;
 
   const desc = document.createElement('p');
@@ -1053,6 +1066,7 @@ function _buildPopover(step, index, total) {
   const shown = [];
   for (let i = 0; i < total; i++) if (!skipped.has(i)) shown.push(i);
   const position = shown.indexOf(index);
+  dots.setAttribute('role', 'img');
   dots.setAttribute('aria-label', `Step ${position + 1} of ${shown.length}`);
   shown.forEach((i) => {
     const dot = document.createElement('span');
@@ -1071,7 +1085,7 @@ function _buildPopover(step, index, total) {
     backBtn.className = 'tour-btn tour-btn-back';
     backBtn.textContent = 'Back';
     if (index === 0) backBtn.disabled = true;
-    backBtn.addEventListener('click', () => _gotoStep(index - 1));
+    backBtn.addEventListener('click', () => _goBack());
 
     const finishBtn = document.createElement('button');
     finishBtn.type = 'button';
@@ -1129,7 +1143,7 @@ function _buildPopover(step, index, total) {
     backBtn.className = 'tour-btn tour-btn-back';
     backBtn.textContent = 'Back';
     if (index === 0) backBtn.disabled = true;
-    backBtn.addEventListener('click', () => _gotoStep(index - 1));
+    backBtn.addEventListener('click', () => _goBack());
 
     const isLastNonFinal = index === total - 2; // last before finalChoice
     const nextBtn = document.createElement('button');
@@ -1167,7 +1181,7 @@ function _buildPopover(step, index, total) {
 // page. Shared by _advanceStep (Next) and the missing-anchor auto-skip so both
 // handle cross-page steps identically — otherwise a missing anchor would blindly
 // recurse on the current page and blow through every cross-page step to the end.
-function _gotoStep(nextIndex) {
+function _gotoStep(nextIndex, direction = 1) {
   if (!_active) return;
   // A cross-page hop is already under way — the document is being replaced and
   // this card is a ghost. Ignore anything it emits. Without this, a second
@@ -1176,6 +1190,7 @@ function _gotoStep(nextIndex) {
   // three impatient presses on "Next" walked a reader from step 2 to step 5,
   // skipping the two steps in between. See _markPopoverPending.
   if (_active.navigating) return;
+  _active.direction = direction;
   const { id, steps } = _active;
   if (nextIndex >= steps.length) { _endTour(true); return; }
 
@@ -1199,7 +1214,7 @@ function _gotoStep(nextIndex) {
     // to be recoverable; the pending LOOK stays conditional on a live card.
     _active.navStuckTimer = setTimeout(_unmarkPopoverPending, NAV_STUCK_MS);
     _markPopoverPending();
-    stashPending(id, nextIndex, _active.skipped);
+    stashPending(id, nextIndex, _active.skipped, direction);
     window.location.href = nextStep.page;
     return;
   }
@@ -1268,6 +1283,14 @@ function _advanceStep() {
   _gotoStep(_active.index + 1);
 }
 
+function _goBack() {
+  if (!_active) return;
+  let target = _active.index - 1;
+  while (target > 0 && _active.skipped.has(target)) target--;
+  if (target < 0) return;
+  _gotoStep(target, -1);
+}
+
 // ── End tour ────────────────────────────────────────────────────────────────
 
 function _endTour(markSeenNow) {
@@ -1284,10 +1307,19 @@ function _endTour(markSeenNow) {
   if (_active.liftedAncestor) {
     _active.liftedAncestor.classList.remove('tour-lifts-ancestor');
   }
+  const focusLost = !document.activeElement
+    || document.activeElement === document.body
+    || (_active.popover && _active.popover.contains(document.activeElement));
+  const returnFocus = _active.returnFocus;
   if (_active.popover) _active.popover.remove();
   if (_active.overlay) _active.overlay.remove();
   _active = null;
   _removeListeners();
+  document.documentElement.classList.remove('tour-yielding');
+  if (focusLost && returnFocus && returnFocus !== document.body
+      && returnFocus.isConnected && typeof returnFocus.focus === 'function') {
+    returnFocus.focus({ preventScroll: true });
+  }
 }
 
 // Walk up from `el` to find the nearest ancestor that establishes its own
@@ -1310,6 +1342,7 @@ function _findStackingContextAncestor(el) {
 
 // ── Positioning ─────────────────────────────────────────────────────────────
 
+const POPOVER_TITLE_ID = 'tour-popover-title';
 const POPOVER_GAP = 14;
 const VIEWPORT_PAD = 12;
 // Below this, capping the card to the space beside its anchor stops producing
@@ -1443,8 +1476,135 @@ function _onReflow() {
   _positionPopover(_active.popover, _active.spotlight, step.centered);
 }
 
+const FOCUSABLE_SELECTOR = 'a[href], button, input, select, textarea, summary, [tabindex]';
+
+function _isShown(el) {
+  for (let node = el; node && node.getAttribute; node = node.parentElement) {
+    if (node.hidden || node.getAttribute('aria-hidden') === 'true') return false;
+  }
+  if (!el.getClientRects().length) return false;
+  return window.getComputedStyle(el).visibility !== 'hidden';
+}
+
+function _tabbableWithin(root) {
+  const found = [];
+  if (root.matches && root.matches(FOCUSABLE_SELECTOR)) found.push(root);
+  for (const el of root.querySelectorAll(FOCUSABLE_SELECTOR)) found.push(el);
+  return found.filter((el) => !el.disabled && el.getAttribute('tabindex') !== '-1' && _isShown(el));
+}
+
+function _spotlightAnchors() {
+  return [_active.spotlight, ...(_active.extraSpotlights || [])].filter(Boolean);
+}
+
+function _trapTargets() {
+  const targets = _tabbableWithin(_active.popover);
+  const step = _active.steps[_active.index];
+  if (step && step.interactive) {
+    for (const anchor of _spotlightAnchors()) targets.push(..._tabbableWithin(anchor));
+    for (const overlay of _nestedOverlays()) targets.push(..._tabbableWithin(overlay));
+  }
+  return [...new Set(targets)];
+}
+
+const NESTED_OVERLAY_SELECTOR = '[role="menu"], [role="dialog"], [aria-modal="true"]';
+
+function _nestedOverlays() {
+  const found = [];
+  const anchors = _spotlightAnchors();
+  for (const el of document.querySelectorAll(NESTED_OVERLAY_SELECTOR)) {
+    if (_active.popover && _active.popover.contains(el)) continue;
+    if (anchors.some((anchor) => anchor.contains(el))) continue;
+    if (found.some((outer) => outer.contains(el))) continue;
+    if (_isShown(el)) found.push(el);
+  }
+  return found;
+}
+
+function _modalOverlayHolding(el) {
+  return _nestedOverlays().find((overlay) => overlay.contains(el) && overlay.getAttribute('role') !== 'menu');
+}
+
+function _syncYield() {
+  const step = _active && _active.steps[_active.index];
+  const yielding = !!(step && step.interactive) && _nestedOverlays().length > 0;
+  document.documentElement.classList.toggle('tour-yielding', yielding);
+}
+
+let _yieldTimer = null;
+let _overlayObserver = null;
+
+function _syncYieldSoon() {
+  if (_yieldTimer !== null) return;
+  _yieldTimer = setTimeout(() => {
+    _yieldTimer = null;
+    _syncYield();
+  }, 0);
+}
+
+function _observeOverlays() {
+  if (_overlayObserver || typeof MutationObserver === 'undefined') return;
+  _overlayObserver = new MutationObserver(_syncYieldSoon);
+  _overlayObserver.observe(document.body, {
+    subtree: true,
+    childList: true,
+    attributes: true,
+    attributeFilter: ['hidden', 'style', 'class', 'open', 'aria-hidden', 'aria-expanded'],
+  });
+}
+
+function _stopObservingOverlays() {
+  if (_overlayObserver) _overlayObserver.disconnect();
+  _overlayObserver = null;
+}
+
+function _trapTab(e) {
+  const step = _active.steps[_active.index];
+  const modal = step && step.interactive ? _modalOverlayHolding(document.activeElement) : null;
+  const targets = modal ? _tabbableWithin(modal) : _trapTargets();
+  e.preventDefault();
+  const count = targets.length;
+  if (!count) {
+    (modal || _active.popover).focus();
+    return;
+  }
+  const direction = e.shiftKey ? -1 : 1;
+  const at = targets.indexOf(document.activeElement);
+  let next = at < 0 ? (e.shiftKey ? count - 1 : 0) : (at + direction + count) % count;
+  for (let tried = 0; tried < count; tried++) {
+    targets[next].focus();
+    if (document.activeElement === targets[next]) return;
+    next = (next + direction + count) % count;
+  }
+  _active.popover.focus();
+}
+
+function _escapeBelongsToPage(e) {
+  const target = e.target;
+  if (!target || !target.getAttribute) return false;
+  if (_active.popover && _active.popover.contains(target)) return false;
+  const step = _active.steps[_active.index];
+  if (step && step.interactive) {
+    const anchors = [_active.spotlight, ...(_active.extraSpotlights || [])];
+    if (anchors.some((anchor) => anchor && anchor.contains(target))) return true;
+  }
+  if (target.getAttribute('aria-expanded') === 'true') return true;
+  for (let node = target; node && node.getAttribute; node = node.parentElement) {
+    const role = node.getAttribute('role');
+    if (role === 'menu' || role === 'dialog') return true;
+    if (node.tagName.toLowerCase() === 'details' && node.open) return true;
+  }
+  return false;
+}
+
 function _onKeyDown(e) {
-  if (e.key === 'Escape' && _active) _endTour(true);
+  if (!_active) return;
+  if (e.key === 'Escape') {
+    if (e.defaultPrevented || _escapeBelongsToPage(e)) return;
+    _endTour(true);
+    return;
+  }
+  if (e.key === 'Tab' && _active.popover && !e.defaultPrevented) _trapTab(e);
 }
 
 let _listenersAttached = false;
@@ -1470,6 +1630,8 @@ function _attachListeners() {
   window.addEventListener('scroll', _onReflow, { passive: true });
   window.addEventListener('pageshow', _onPageShow);
   document.addEventListener('keydown', _onKeyDown);
+  for (const type of ['focusin', 'click', 'keyup']) document.addEventListener(type, _syncYieldSoon);
+  _observeOverlays();
   _listenersAttached = true;
 }
 
@@ -1478,6 +1640,8 @@ function _removeListeners() {
   window.removeEventListener('scroll', _onReflow);
   window.removeEventListener('pageshow', _onPageShow);
   document.removeEventListener('keydown', _onKeyDown);
+  for (const type of ['focusin', 'click', 'keyup']) document.removeEventListener(type, _syncYieldSoon);
+  _stopObservingOverlays();
   _listenersAttached = false;
 }
 
@@ -1507,7 +1671,7 @@ export function resumePendingTour() {
     return false;
   }
 
-  const { id, index, skipped } = pending;
+  const { id, index, skipped, direction } = pending;
   const steps = TOURS[id];
   if (!steps) { clearPending(); return false; }
 
@@ -1517,6 +1681,6 @@ export function resumePendingTour() {
   if (!pathMatches(step.page, window.location.pathname)) return false;
 
   // Resume — don't clearPending yet; _endTour will. _startTour attaches listeners.
-  _startTour(id, steps, index, skipped);
+  _startTour(id, steps, index, skipped, direction);
   return true;
 }

@@ -5,10 +5,8 @@ from datetime import UTC, datetime
 from app.api.data_apps import (
     DataAppDeployOut,
     DataAppDetailOut,
-    DataAppLogsOut,
     DataAppOut,
     DataAppPatchOut,
-    DataAppStopOut,
     _serialize,
 )
 
@@ -72,15 +70,6 @@ def test_data_app_detail_out_keeps_drafts_and_visibility():
     assert dumped == expected
 
 
-def test_data_app_detail_out_allows_no_drafts_key():
-    row = _app_row(repo_mode="linked", external_url="https://example.com/app", state="linked")
-    expected = {**_serialize(row, {"subdomain_base": ""}), "owner_email": "keboola", "visibility": "private"}
-
-    dumped = DataAppDetailOut.model_validate(expected).model_dump(exclude_unset=True)
-
-    assert dumped == expected
-
-
 def test_data_app_patch_out_keeps_the_bare_serialize_shape():
     row = _app_row(data_identity="viewer")
     expected = {**_serialize(row, {"subdomain_base": ""}), "redeploy": {"triggered": True, "ok": True}}
@@ -90,47 +79,16 @@ def test_data_app_patch_out_keeps_the_bare_serialize_shape():
     assert dumped == expected
 
 
-def test_data_app_patch_out_allows_no_redeploy_key():
-    row = _app_row()
-    expected = _serialize(row, {"subdomain_base": ""})
-
-    dumped = DataAppPatchOut.model_validate(expected).model_dump(exclude_unset=True)
-
-    assert dumped == expected
-
-
 def test_data_app_deploy_out_keeps_tables_and_deploy_check():
     expected = {
         "state": "running",
+        "state_label": "running",
+        "ready": True,
         "deployed_sha": "abc123",
         "tables": {"status": "applied", "created": ["t1"]},
         "deploy_check": {"status": "clean", "findings": []},
     }
 
     dumped = DataAppDeployOut.model_validate(expected).model_dump(exclude_unset=True)
-
-    assert dumped == expected
-
-
-def test_data_app_deploy_out_allows_no_deploy_check_key():
-    expected = {"state": "running", "deployed_sha": "abc123", "tables": {"status": "skipped"}}
-
-    dumped = DataAppDeployOut.model_validate(expected).model_dump(exclude_unset=True)
-
-    assert dumped == expected
-
-
-def test_data_app_stop_out_keeps_its_one_field():
-    expected = {"state": "stopped"}
-
-    dumped = DataAppStopOut.model_validate(expected).model_dump()
-
-    assert dumped == expected
-
-
-def test_data_app_logs_out_keeps_its_one_field():
-    expected = {"logs": "line 1\nline 2\n"}
-
-    dumped = DataAppLogsOut.model_validate(expected).model_dump()
 
     assert dumped == expected

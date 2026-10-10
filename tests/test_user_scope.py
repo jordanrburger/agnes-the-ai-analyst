@@ -238,3 +238,41 @@ def test_remove_round_trip_preserves_trailing_blank_lines(tmp_path):
     upsert_rails_block(md, RAILS)
     assert remove_rails_block(md) == "removed"
     assert md.read_text(encoding="utf-8") == original
+
+
+def test_profile_hook_pairs_coexist(tmp_path, monkeypatch):
+    from cli.lib.user_scope import (
+        GLOBAL_SESSION_START_CMDS,
+        global_context_hook_cmd,
+        global_update_hook_cmd,
+        install_user_session_hook,
+        remove_user_session_hook,
+        user_session_hook_state,
+    )
+
+    third = {"hooks": [{"type": "command", "command": "echo third-party"}]}
+    settings = _fake_user_settings(tmp_path, monkeypatch, {"hooks": {"SessionStart": [third]}})
+    assert install_user_session_hook("default") == "installed"
+    default_snapshot = settings.read_text(encoding="utf-8")
+    for _ in range(3):
+        install_user_session_hook("acme")
+    cfg = json.loads(settings.read_text(encoding="utf-8"))
+    cmds = [h["command"] for e in cfg["hooks"]["SessionStart"] for h in e["hooks"]]
+    assert cmds == [
+        "echo third-party",
+        *GLOBAL_SESSION_START_CMDS,
+        global_update_hook_cmd("acme"),
+        global_context_hook_cmd("acme"),
+    ]
+    assert global_update_hook_cmd("acme") == (
+        'bash -c "( nohup agnes --profile acme update --quiet </dev/null >/dev/null 2>&1 & ) ; true"'
+    )
+    assert global_context_hook_cmd("acme") == (
+        'bash -c "agnes --profile acme statusline --session-start --user-scope 2>/dev/null ; true"'
+    )
+    assert global_update_hook_cmd("default") == GLOBAL_SESSION_START_CMDS[0]
+    assert user_session_hook_state(global_update_hook_cmd("acme"), "acme") == "ok"
+    assert install_user_session_hook("default") == "unchanged"
+    assert remove_user_session_hook("acme") == "removed"
+    assert settings.read_text(encoding="utf-8") == default_snapshot
+    assert user_session_hook_state(global_update_hook_cmd("acme"), "acme") == "missing"

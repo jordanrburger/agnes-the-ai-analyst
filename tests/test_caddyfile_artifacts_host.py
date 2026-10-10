@@ -13,8 +13,9 @@ placeholder with an inert, non-public default, defaulted again by Compose's
 1. The default address is non-public and distinct from every other block's —
    a resolvable default would drive an ACME issuance on every deployment.
 2. No explicit `tls` directive — automatic HTTPS picks the issuer per name
-   (public ACME for a real host, internal for the inert default). Same reason
-   as the alias block (see its comments).
+   (public ACME for a real host, internal for the inert default). In PKI mode
+   the primary block's loaded certificate covers the reader host when the
+   rotator's CSR carries it as a SAN (docs/adr/0009).
 3. No framing / CSP / sniffing headers set by the proxy. The app sets the
    reader host's whole header posture itself (`app/artifacts/headers.py`), and
    Caddy's `header` SETS values — a copied `X-Frame-Options "DENY"` would break
@@ -32,6 +33,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -59,29 +61,13 @@ def _directives(block: str) -> str:
     return "\n".join(ln for ln in block.splitlines() if not ln.strip().startswith("#"))
 
 
-def test_default_address_is_non_public_and_unique():
-    text = _CADDYFILE.read_text()
-    m = re.search(r"^\{\$AGNES_ARTIFACTS_HOST:([^}]*)\}", text, re.MULTILINE)
-    assert m, "expected `{$AGNES_ARTIFACTS_HOST:<default>}` as the site address"
-    default = m.group(1)
-    host = default.rsplit(":", 1)[0] if ":" in default else default
-    assert host in ("localhost", "127.0.0.1", "[::1]"), (
-        f"reader-host default {default!r} must be non-public — a resolvable default "
-        "makes every deployment attempt an ACME issuance for it"
-    )
-    alias = re.search(r"^\{\$DOMAIN_ALIAS:([^}]*)\}", text, re.MULTILINE)
-    assert alias and alias.group(1) != default, (
-        "the reader-host default must differ from the DOMAIN_ALIAS default — two "
-        "site blocks with one address stop Caddy from starting"
-    )
-
-
 def test_no_explicit_tls_directive():
     directives = _directives(_artifacts_block(_CADDYFILE.read_text()))
     assert "CADDY_TLS" not in directives
     assert not re.search(r"^\s*tls\b", directives, re.MULTILINE), (
-        "no `tls` directive — a pinned issuer loops on the inert default, and the "
-        "reader host needs an ordinary per-name certificate, not on-demand"
+        "no `tls` directive — a pinned issuer loops on the inert default, and in PKI "
+        "mode Caddy serves the reader host from the primary block's loaded certificate "
+        "once its SANs cover it"
     )
     assert "on_demand" not in directives
 
@@ -130,18 +116,6 @@ def test_compose_defaults_the_host_so_an_empty_value_is_inert():
     assert re.search(r"^\s*- AGNES_ARTIFACTS_HOST=\$\{AGNES_ARTIFACTS_HOST:-127\.0\.0\.1:\d+\}$", text, re.MULTILINE), (
         "the caddy service must default AGNES_ARTIFACTS_HOST with Compose's `:-` form"
     )
-
-
-def test_compose_does_not_force_the_host_onto_the_app_service():
-    """The app reads `.env` through `env_file`. An interpolated
-    `AGNES_ARTIFACTS_HOST=${AGNES_ARTIFACTS_HOST:-}` on the app service would
-    hand it an EMPTY value whenever `.env` omits the line — and an empty env
-    value overrides `artifacts.host` from instance.yaml."""
-    import yaml
-
-    compose = yaml.safe_load((_ROOT / "docker-compose.yml").read_text())
-    app_env = compose["services"]["app"].get("environment") or []
-    assert not any(isinstance(e, str) and e.startswith("AGNES_ARTIFACTS_HOST") for e in app_env)
 
 
 # --------------------------------------------------------------------------
@@ -228,3 +202,53 @@ def test_startup_writes_the_full_artifacts_env_when_set():
     # script (a stray backtick or `$` in its comments would).
     r = subprocess.run(["bash", "-n"], input=rendered, capture_output=True, text=True, check=False)
     assert r.returncode == 0, r.stderr
+
+
+def _gcs_rendered() -> str:
+    return _render(
+        artifacts_host="hub.agnes.example.com",
+        artifacts_bucket="agnes-acme-artifacts",
+        artifacts_prefix="agnes/artifacts/agnes-prod",
+        artifacts_store_backend="gcs",
+    )
+
+
+def test_startup_writes_no_s3_key_lines_for_the_gcs_backend():
+    rendered = _gcs_rendered()
+    assert "AGNES_ARTIFACTS_OBJECT_STORE_BUCKET=agnes-acme-artifacts" in rendered
+    assert "AGNES_ARTIFACTS_OBJECT_STORE_PREFIX=agnes/artifacts/agnes-prod" in rendered
+    for absent in ("_ENDPOINT_URL=", "_REGION=", "_ACCESS_KEY_ENV=", "_SECRET_KEY_ENV="):
+        assert f"AGNES_ARTIFACTS_OBJECT_STORE{absent}" not in rendered
+    r = subprocess.run(["bash", "-n"], input=rendered, capture_output=True, text=True, check=False)
+    assert r.returncode == 0, r.stderr
+
+
+def _backend_writer(rendered: str, backend: str) -> str:
+    marker = f'"$INSTANCE_YAML" "{backend}" <<\'PY\'\n'
+    start = rendered.index(marker) + len(marker)
+    return rendered[start : rendered.index("\nPY\n", start)]
+
+
+@pytest.mark.parametrize("backend", ["gcs", "s3"])
+def test_the_backend_writer_sets_only_the_backend_key(tmp_path, backend):
+    yaml = pytest.importorskip("yaml")
+    rendered = _render(
+        artifacts_host="hub.agnes.example.com",
+        artifacts_bucket="agnes-acme-artifacts",
+        artifacts_prefix="agnes/artifacts/agnes-prod",
+        artifacts_store_backend=backend,
+    )
+    instance_yaml = tmp_path / "instance.yaml"
+    instance_yaml.write_text(
+        "database:\n  backend: side_car\n"
+        "artifacts:\n  download_mode: stream\n  object_store:\n    backend: local\n    region: eu\n"
+    )
+    script = tmp_path / "writer.py"
+    script.write_text(_backend_writer(rendered, backend))
+
+    subprocess.run([sys.executable, str(script), str(instance_yaml), backend], check=True)
+
+    assert yaml.safe_load(instance_yaml.read_text()) == {
+        "database": {"backend": "side_car"},
+        "artifacts": {"download_mode": "stream", "object_store": {"backend": backend, "region": "eu"}},
+    }

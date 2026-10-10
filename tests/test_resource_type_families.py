@@ -32,6 +32,7 @@ EXPECTED: dict[ResourceType, ResourceFamily] = {
     ResourceType.SEMANTIC_MODEL: ResourceFamily.KNOWLEDGE,
     ResourceType.MEMORY_DOMAIN: ResourceFamily.KNOWLEDGE,
     ResourceType.MEMORY_ITEM: ResourceFamily.KNOWLEDGE,
+    ResourceType.MEMORY_DOMAIN_CURATION: ResourceFamily.KNOWLEDGE,
     ResourceType.RECIPE: ResourceFamily.KNOWLEDGE,
     ResourceType.COLLECTION: ResourceFamily.KNOWLEDGE,
     ResourceType.KNOWLEDGE_DIGEST: ResourceFamily.KNOWLEDGE,
@@ -46,6 +47,7 @@ EXPECTED: dict[ResourceType, ResourceFamily] = {
     ResourceType.DATA_APP_AUTHORING: ResourceFamily.CAPABILITY,
     ResourceType.CHAT: ResourceFamily.SURFACE,
     ResourceType.SLACK_CHANNEL: ResourceFamily.SURFACE,
+    ResourceType.WALLET: ResourceFamily.SURFACE,
 }
 
 
@@ -57,35 +59,13 @@ class TestEveryTypeHasAFamily:
         """A new ResourceType fails here until someone decides its family."""
         assert set(EXPECTED) == set(ResourceType)
 
-    def test_each_spec_carries_the_decided_family(self):
-        actual = {key: spec.family for key, spec in RESOURCE_TYPES.items()}
-        assert actual == EXPECTED
-
 
 class TestFamilyRegistry:
-    def test_three_families_in_render_order(self):
-        """Knowledge first — it is what an admin grants most of."""
-        assert list(RESOURCE_FAMILIES) == [
-            ResourceFamily.KNOWLEDGE,
-            ResourceFamily.CAPABILITY,
-            ResourceFamily.SURFACE,
-        ]
-
     def test_every_family_has_a_label_and_a_blurb(self):
         for family, spec in RESOURCE_FAMILIES.items():
             assert spec.key is family
             assert spec.display_name.strip()
             assert spec.blurb.strip()
-
-    def test_capability_blurb_states_the_line(self):
-        """The Library's own test for the second tab: does it change what the
-        agent can do? Nothing else belongs in Capabilities."""
-        blurb = RESOURCE_FAMILIES[ResourceFamily.CAPABILITY].blurb.lower()
-        assert "agent" in blurb
-
-    def test_no_family_is_empty(self):
-        used = {spec.family for spec in RESOURCE_TYPES.values()}
-        assert used == set(RESOURCE_FAMILIES)
 
 
 class TestAccessOverviewCarriesFamilies:

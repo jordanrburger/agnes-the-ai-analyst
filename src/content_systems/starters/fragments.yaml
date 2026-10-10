@@ -1,0 +1,44 @@
+evidence-status:
+  voice_rules:
+    - Label the evidence status of a consequential claim (verified, inferred or unverified) and say what it rests on; ordinary statements need no label.
+  checklist:
+    - Every consequential claim says whether it is verified, inferred or unverified.
+cite-inspected:
+  voice_rules:
+    - Cite what you actually inspected (a query, a file, a page, a person); never cite what you only expect to exist.
+  checklist:
+    - Every source named was actually inspected.
+conditional-sections:
+  voice_rules:
+    - Write a `changes` section only when an earlier version exists, and a `decisions` section only when you need a real decision from the reader.
+    - Omit a section that does not apply; say why in one line when the omission matters.
+no-filler:
+  voice_rules:
+    - No empty sections and no filler. Every sentence must change what the reader knows or does.
+    - Keep justified uncertainty; remove only empty hedging.
+    - Numbers over adjectives.
+  banned_phrases:
+    - delve
+    - it is important to note
+    - in today's fast-paced world
+    - game-changer
+    - seamlessly
+    - cutting-edge
+    - unlock the power
+    - leverage synergies
+  checklist:
+    - No section is empty and no sentence is filler.
+reader-contract:
+  voice_rules:
+    - Name the primary reader and what they already know; define terms they may not know.
+    - Title the document by its subject and its finding, choice or task, never a generic label such as "Overview".
+    - Show owner, status, updated date and evidence-as-of date near the top.
+    - Cite each consequential claim with the inspected source, its date or version and a precise locator.
+    - State confidence with its reason; never invent probabilities.
+    - Give each visual a takeaway caption and a text equivalent; never rely on colour alone.
+    - Every commitment names an owner, a deadline and completion evidence; an unknown one is marked unassigned. An operational step uses timing relative to its trigger instead of a date.
+  checklist:
+    - The reader can find the conclusion, its limits and their next action without reading the appendix.
+bilingual-on-request:
+  voice_rules:
+    - Write in one language. Add a second language only when the user asks for it.

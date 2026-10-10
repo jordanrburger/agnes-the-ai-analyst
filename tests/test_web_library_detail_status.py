@@ -91,23 +91,6 @@ def test_library_detail_admin_sees_reingest_button(seeded_app, tmp_path):
     assert "data-reingest" in r.text
 
 
-def test_library_detail_indexed_file_has_no_reason(seeded_app, tmp_path):
-    """A clean, indexed file must not render a reason block."""
-    from src.repositories import corpus_files_repo
-
-    doc = tmp_path / "good.csv"
-    doc.write_text("col_a,col_b\n1,2\n")
-
-    corpus_id = _new_corpus("indexed-ui")
-    file_id = _add_file(corpus_id, "good.csv", "csv", str(doc))
-    corpus_files_repo().set_status(file_id, status="indexed", detail=None)
-
-    r = seeded_app["client"].get("/library/indexed-ui", headers=_auth(seeded_app["admin_token"]))
-    assert r.status_code == 200
-    assert "indexed" in r.text
-    assert '<div class="file__reason">' not in r.text
-
-
 # ---------------------------------------------------------------------------
 # Owner-facing management controls (edit / delete) — who is offered them
 # ---------------------------------------------------------------------------

@@ -15,9 +15,15 @@ export const BootstrapSchema = z.object({
     email: z.string().nullable(),
     name: z.string().nullable(),
     is_admin: z.boolean(),
+    can_chat: z.boolean().optional(),
   }),
   csrf_token: z.string(),
-  instance: z.object({ name: z.string(), brand: z.string() }),
+  instance: z.object({
+    name: z.string(),
+    brand: z.string(),
+    brand_short: z.string().optional(),
+    support: z.array(z.object({ text: z.string(), href: z.string().nullable() })).optional(),
+  }),
   route: z.string(),
   routes: z.array(
     z.object({
@@ -28,8 +34,18 @@ export const BootstrapSchema = z.object({
       // Only on an entry that opted in (`"section_tabs": true` in
       // web/spa-routes.json) — resolved server-side for that entry's own path.
       section_tabs: z.array(SectionTabSchema).optional(),
+      detail_back: z.object({ href: z.string(), label: z.string() }).optional(),
+      stylesheets: z.array(z.string()).optional(),
     }),
   ),
+  chat_return: z.object({ href: z.string(), label: z.string() }).optional(),
+  artifacts: z
+    .object({
+      public_links: z.boolean(),
+      default_visibility: z.enum(['instance', 'public']),
+      host: z.string().nullable(),
+    })
+    .optional(),
 })
 
 export type Bootstrap = z.infer<typeof BootstrapSchema>
@@ -42,12 +58,23 @@ export type Bootstrap = z.infer<typeof BootstrapSchema>
     it, skipping the literal siblings the server answers first — the same
     precedence as `servedAsSpa`. */
 export function sectionTabsFor(bootstrap: Bootstrap, path: string): SectionTab[] {
-  const entry =
+  return routeEntryFor(bootstrap, path)?.section_tabs ?? []
+}
+
+export function detailBackFor(
+  bootstrap: Bootstrap,
+  path: string,
+): { href: string; label: string } | undefined {
+  return routeEntryFor(bootstrap, path)?.detail_back
+}
+
+function routeEntryFor(bootstrap: Bootstrap, path: string) {
+  return (
     bootstrap.routes.find((r) => r.path === path) ??
     bootstrap.routes.find(
       (r) => matchesTemplate(r.path, path) && !(r.literal_siblings ?? []).includes(path),
     )
-  return entry?.section_tabs ?? []
+  )
 }
 
 export class BootstrapMissingError extends Error {

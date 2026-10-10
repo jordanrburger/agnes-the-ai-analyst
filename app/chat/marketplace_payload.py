@@ -108,7 +108,10 @@ def export_marketplace_tree(
         shutil.rmtree(staging, ignore_errors=True)
     staging.mkdir(parents=True, exist_ok=True)
 
+    shadowed_prefixes = _shadowed_member_prefixes(plugins)
     for arcname, payload, executable in _collect_members(plugins, etag):
+        if _is_shadowed_member(arcname, shadowed_prefixes):
+            continue
         target = staging / arcname
         # `_collect_members` builds every arcname from `prefixed_name` +
         # marketplace-relative paths that `escapes_base` already contained, but
@@ -167,7 +170,74 @@ _SKILLS_DEST = ".claude/skills"
 #: content is admin-registered but authored elsewhere, so the name is reserved
 #: here rather than trusted. Pinned to the runner's constant by
 #: ``tests/test_chat_marketplace_payload.py``.
-RESERVED_MCP_SERVER_NAMES = frozenset({"agnes"})
+RESERVED_MCP_SERVER_NAMES = frozenset({"agnes", "agnes-delegation", "agnes-foundation", "agnes-wallet", "host"})
+
+
+_LOGGED_SHADOWED_SKILLS: set[tuple[str, str]] = set()
+
+
+def shadowed_skill_names(plugins: list[dict]) -> dict[str, frozenset[str]]:
+    from app.chat.skills_catalog import plugin_skill_entries
+    from src.marketplace import BUILTIN_MARKETPLACE_SLUG
+
+    builtin_names: set[str] = set()
+    for plugin in plugins:
+        if plugin.get("marketplace_id") != BUILTIN_MARKETPLACE_SLUG:
+            continue
+        for root in _plugin_roots(plugin):
+            if root is not None and root.is_dir():
+                builtin_names.update(name for name, _d, _p in plugin_skill_entries(root))
+    if not builtin_names:
+        return {}
+
+    shadowed: dict[str, frozenset[str]] = {}
+    for plugin in plugins:
+        if plugin.get("marketplace_id") == BUILTIN_MARKETPLACE_SLUG:
+            continue
+        names: set[str] = set()
+        for root in _plugin_roots(plugin):
+            if root is not None and root.is_dir():
+                names.update(name for name, _d, _p in plugin_skill_entries(root) if name in builtin_names)
+        if not names:
+            continue
+        shadowed[plugin["prefixed_name"]] = frozenset(names)
+        for name in sorted(names):
+            key = (plugin["prefixed_name"], name)
+            if key not in _LOGGED_SHADOWED_SKILLS:
+                _LOGGED_SHADOWED_SKILLS.add(key)
+                logger.warning(
+                    "marketplace payload: skill %r of plugin %s is skipped; the built-in skill of that name wins",
+                    name,
+                    plugin.get("manifest_name"),
+                )
+    return shadowed
+
+
+def _shadowed_member_prefixes(plugins: list[dict]) -> list[tuple[str, bool]]:
+    from app.chat.skills_catalog import plugin_skill_entries
+
+    shadowed = shadowed_skill_names(plugins)
+    out: list[tuple[str, bool]] = []
+    for plugin in plugins:
+        names = shadowed.get(plugin["prefixed_name"])
+        if not names:
+            continue
+        base = f"plugins/{plugin['prefixed_name']}"
+        for root in _plugin_roots(plugin):
+            if root is None or not root.is_dir():
+                continue
+            for name, _description, skill_md in plugin_skill_entries(root):
+                if name not in names:
+                    continue
+                if skill_md.parent.resolve() == root.resolve():
+                    out.append((f"{base}/SKILL.md", True))
+                else:
+                    out.append((f"{base}/{skill_md.parent.relative_to(root).as_posix()}/", False))
+    return out
+
+
+def _is_shadowed_member(arcname: str, prefixes: list[tuple[str, bool]]) -> bool:
+    return any(arcname == prefix if exact else arcname.startswith(prefix) for prefix, exact in prefixes)
 
 
 def materialize_plugin_components(
@@ -206,12 +276,14 @@ def materialize_plugin_components(
     files: dict[str, Path] = {}
     hooks: dict = {}
     mcp_servers: dict = {}
+    shadowed = shadowed_skill_names(plugins)
 
     for plugin in plugins:
+        skipped = shadowed.get(plugin["prefixed_name"], frozenset())
         for root in _plugin_roots(plugin):
             if root is None or not root.is_dir():
                 continue
-            files.update(_root_files(root))
+            files.update(_root_files(root, skipped))
             _merge_hooks(root / "hooks" / "hooks.json", hooks, plugin)
             _merge_json_block(
                 root / ".mcp.json",
@@ -224,7 +296,7 @@ def materialize_plugin_components(
     return files, hooks, mcp_servers
 
 
-def _root_files(root: Path) -> dict[str, Path]:
+def _root_files(root: Path, skipped_skills: frozenset[str] = frozenset()) -> dict[str, Path]:
     from app.chat.skills_catalog import plugin_skill_entries
     from src.marketplace_filter import escapes_base, is_unserved_path
 
@@ -242,6 +314,8 @@ def _root_files(root: Path) -> dict[str, Path]:
                 continue
             files[f"{dest_dir}/{rel.as_posix()}"] = path
     for name, _description, skill_md in plugin_skill_entries(root):
+        if name in skipped_skills:
+            continue
         files.update(_skill_files(name, skill_md, root, bases))
     return files
 

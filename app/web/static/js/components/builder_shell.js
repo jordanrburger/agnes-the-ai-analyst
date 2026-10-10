@@ -238,7 +238,7 @@
        reader's eye already is. */
     if (o.cards) html += o.cards;
     if (o.err) html += '<div class="ag-conv-err">' + esc(o.err) + '</div>';
-    return '<div class="ag-conv" id="' + esc(o.id) + '"><div class="ag-conv-in">' + html + '</div></div>';
+    return '<div class="ag-conv" id="' + esc(o.id) + '" role="region" tabindex="0" aria-label="Conversation"><div class="ag-conv-in">' + html + '</div></div>';
   }
 
   /* Which part of a streaming reply to show. The engine-backed builders'
@@ -287,12 +287,39 @@
 
   /* An approval card — a tool the engine will not run unasked. The builder
      profile only needs read-only tools, so this is rare; but a turn parked
-     on a card nobody can see would be worse than a card. */
+     on a card nobody can see would be worse than a card.
+
+     An artifact tool's card carries a server-built `preview` (TEAG-374):
+     it then shows the same readable body /chat draws
+     (components/approval_preview.js + css/approval_preview.css) and keeps
+     the raw command behind "Technical details". The shared component builds
+     DOM — every string a text node, the one Markdown body through
+     AgnesMarkdown — which is serialised here, so this view stays
+     HTML-string-out like the rest of the shell. Without the component, a
+     document or a preview it can describe, the plain card stays. */
+  function approvalPreview(frame) {
+    var api = window.ArtifactApprovalPreview;
+    var p = frame.preview;
+    if (!api || !window.document || !p || typeof p !== 'object' || !api.describe(p)) return null;
+    var md = window.AgnesMarkdown;
+    var node = api.render(p, {
+      // The builder's speaker is its assistant, and this page has no
+      // instance brand to name it by.
+      brand: 'The assistant',
+      renderMarkdown: md ? function (t) { return md.render(t); } : undefined,
+    });
+    return { headline: api.headline(p), html: node.outerHTML };
+  }
+
   function approval(frame) {
+    var readable = approvalPreview(frame);
+    var command = frame.command ? '<pre class="ag-appr-cmd">' + esc(frame.command) + '</pre>' : '';
     return '<div class="ag-appr" data-ag-appr="' + esc(frame.request_id) + '" role="group" aria-label="Approval needed">' +
-      '<div class="ag-q-head">Allow ' + esc(frame.tool || 'this tool') + '?</div>' +
-      (frame.command ? '<pre class="ag-appr-cmd">' + esc(frame.command) + '</pre>' : '') +
-      (frame.reason ? '<div class="ag-q-text">' + esc(frame.reason) + '</div>' : '') +
+      (readable
+        ? '<div class="ag-q-head">' + esc(readable.headline) + '</div>' + readable.html +
+          (command ? '<details class="ag-appr-details"><summary>Technical details</summary>' + command + '</details>' : '')
+        : '<div class="ag-q-head">Allow ' + esc(frame.tool || 'this tool') + '?</div>' + command +
+          (frame.reason ? '<div class="ag-q-text">' + esc(frame.reason) + '</div>' : '')) +
       '<div class="ag-q-acts">' +
       '<button type="button" class="cc-btn cc-btn--primary" data-ag-approve="allow">Allow once</button>' +
       '<button type="button" class="cc-btn" data-ag-approve="allow_session">Allow for this session</button>' +
@@ -331,7 +358,7 @@
      is pre-built SVG. */
   function conversationEmpty(o) {
     return (
-      '<div class="ag-conv" id="' + esc(o.id) + '"><div class="ag-conv-in">' +
+      '<div class="ag-conv" id="' + esc(o.id) + '" role="region" tabindex="0" aria-label="Conversation"><div class="ag-conv-in">' +
         '<div class="ag-conv-empty">' +
           '<span class="ag-conv-empty-ring">' + (o.icon || '') + '</span>' +
           '<span>' + esc(o.text) + '</span>' +
@@ -452,6 +479,7 @@
            author is typing in. */
         '<div class="ag-comp-box"' + (state === 'busy' ? ' data-busy' : '') + '>' + clip +
           '<textarea rows="1" data-ag-comp="' + esc(o.kind) + '" ' +
+            'aria-label="' + esc(o.label || 'Message') + '" ' +
             'placeholder="' + esc(o.placeholder) + '"' +
             (state === 'locked' ? ' disabled' : '') + (state === 'readonly' ? ' readonly' : '') + '>' +
             esc(o.value || '') + '</textarea>' +
@@ -493,7 +521,7 @@
      that is not mounted is not an error; the next full render draws it. */
   function renderTranscript(root, id, html) {
     var el = (root || document).querySelector('[id="' + id + '"]');
-    if (el) el.outerHTML = html;
+    if (el) keepFocus(function () { el.outerHTML = html; });
   }
 
   /* Run a full re-render without taking the caret. A tab or agent switch,
@@ -509,12 +537,14 @@
       var v = el.getAttribute(FOCUS_KEYS[i]);
       if (v !== null) { sel = '[' + FOCUS_KEYS[i] + '="' + v + '"]'; break; }
     }
+    var isConv = !sel && !!el && !!el.classList && el.classList.contains('ag-conv') && !!el.id;
+    if (isConv) sel = '.ag-conv[id="' + el.id + '"]';
     var start = sel ? el.selectionStart : null, end = sel ? el.selectionEnd : null;
     var out = fn();
     if (sel && !document.contains(el)) {
       var next = document.querySelector(sel);
       if (next && !next.disabled) {
-        next.focus();
+        next.focus(isConv ? { preventScroll: true } : undefined);
         if (typeof start === 'number') {
           try { next.setSelectionRange(start, end); } catch (e) { /* not a text input */ }
         }
@@ -569,10 +599,12 @@
     if (pv.busy) {
       var streamed = visibleStream(pv.stream);
       var label = window.BuilderPreview.phaseLabel(pv.phase);
+      var trail = window.BuilderPreview.activityTrail(pv.ran);
+      var running = pv.phase.kind === 'tool' || pv.phase.kind === 'tool_input' ? label : '';
       rows.push(streamed
         ? { role: 'assistant', text: streamed, markdown: true, busy: true,
-            phase: pv.phase.kind === 'tool' ? label : '' }
-        : { role: 'assistant', text: label, busy: true, slow: true });
+            phase: [running, trail].filter(Boolean).join(' · ') }
+        : { role: 'assistant', text: [label, trail].filter(Boolean).join(' · '), busy: true, slow: true });
     }
     var transcript = rows.length || pv.err
       ? conversation({ id: o.id, rows: rows, err: pv.err })
@@ -759,13 +791,14 @@
      state.
 
      `MAX_*` mirror app/api/builder_core.py. The mirror tests pin them. */
-  var MAX_MSG_CHARS = 4000;
+  var MAX_MSG_CHARS = 20000;
   var MAX_HISTORY = 40;
   var TURN_TIMEOUT_MS = 60000;
 
   function clipMsg(t) {
     t = t || '';
-    return t.length > MAX_MSG_CHARS ? t.slice(0, MAX_MSG_CHARS) : t;
+    var points = Array.from(t);
+    return points.length > MAX_MSG_CHARS ? points.slice(0, MAX_MSG_CHARS).join('') : t;
   }
 
   /* Trim a transcript to what the server will actually replay. A page that
@@ -824,10 +857,11 @@
     /* Refused HERE, with the author's text still in their hands. Sending it
        earned a validation error whose `detail` is an ARRAY, so `hint`/`kind`
        were both undefined and the page blamed the assistant for a paste. */
-    if (text.length > MAX_MSG_CHARS) {
+    var textLength = Array.from(text).length;
+    if (textLength > MAX_MSG_CHARS) {
       return Promise.reject(turnError(
         'too_long',
-        'That message is ' + text.length + ' characters and the limit is ' + MAX_MSG_CHARS +
+        'That message is ' + textLength + ' characters and the limit is ' + MAX_MSG_CHARS +
         '. Shorten it, or put the long part in the configuration on the right.'
       ));
     }

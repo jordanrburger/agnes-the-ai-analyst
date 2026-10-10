@@ -157,9 +157,18 @@ class TestMaxProcessedAt:
         assert repos["repo"].max_processed_at("verification") is None
 
     def test_returns_latest(self, repos):
-        _seed(repos, "verification", "alice/a.jsonl")
+        later = datetime(2026, 8, 17, 12, 0, 0, tzinfo=UTC)
+        for session_file, read_at in (("alice/a.jsonl", later), ("alice/b.jsonl", later - timedelta(hours=3))):
+            repos["repo"].mark_processed(
+                processor_name="verification",
+                session_file=session_file,
+                username="alice",
+                items_count=1,
+                file_hash=f"h-{session_file}",
+                read_at=read_at,
+            )
         result = repos["repo"].max_processed_at("verification")
-        assert result is not None
+        assert (result.replace(tzinfo=UTC) if result.tzinfo is None else result.astimezone(UTC)) == later
 
     def test_isolated_per_processor(self, repos):
         _seed(repos, "usage", "alice/a.jsonl")
@@ -456,6 +465,38 @@ class TestProcessorVersionInvalidation:
         found = repos["repo"].scan_unprocessed_for("usage", sess, version=4)
         assert [(u, f.name) for u, f in found] == [("alice", "a.jsonl")]
 
+    def test_a_newer_stored_version_is_processed_only_when_the_caller_accepts_newer(self, repos):
+        repos["repo"].mark_processed(
+            processor_name="facets",
+            session_file="alice/a.jsonl",
+            username="alice",
+            items_count=1,
+            file_hash="abc123",
+            version=2,
+        )
+        assert repos["repo"].is_processed("facets", "alice/a.jsonl", "abc123", version=1) is False
+        assert repos["repo"].is_processed("facets", "alice/a.jsonl", "abc123", version=1, accept_newer=True) is True
+        assert repos["repo"].is_processed("facets", "alice/a.jsonl", "other", version=1, accept_newer=True) is False
+        assert repos["repo"].is_processed("facets", "alice/a.jsonl", "abc123", version=3, accept_newer=True) is False
+
+    def test_scan_keeps_a_newer_stored_version_when_the_caller_accepts_newer(self, repos, tmp_path):
+        sess = tmp_path / "sessions"
+        p = _write_session(sess, "alice", "a.jsonl", '{"x":1}\n')
+        repos["repo"].mark_processed(
+            processor_name="facets",
+            session_file="alice/a.jsonl",
+            username="alice",
+            items_count=1,
+            file_hash=_md5(p),
+            version=2,
+        )
+        pa = _processed_at_utc(repos, "facets", "alice/a.jsonl")
+        _set_mtime(p, pa - timedelta(seconds=30))
+
+        assert repos["repo"].scan_unprocessed_for("facets", sess, version=1, accept_newer=True) == []
+        assert len(repos["repo"].scan_unprocessed_for("facets", sess, version=1)) == 1
+        assert len(repos["repo"].scan_unprocessed_for("facets", sess, version=3, accept_newer=True)) == 1
+
     def test_scan_surfaces_legacy_row_when_version_introduced(self, repos, tmp_path):
         sess = tmp_path / "sessions"
         p = _write_session(sess, "alice", "a.jsonl", '{"x":1}\n')
@@ -490,3 +531,15 @@ class TestProcessorVersionInvalidation:
         pa = _processed_at_utc(repos, "usage", "alice/a.jsonl")
         _set_mtime(p, pa - timedelta(milliseconds=10))
         assert repos["repo"].scan_unprocessed_for("usage", sess, version=3) == []
+
+
+def test_delete_for_session_files_removes_every_processor_row_of_those_files(repos):
+    _seed(repos, "usage", "u-1/a.jsonl")
+    _seed(repos, "facets", "u-1/a.jsonl")
+    _seed(repos, "usage", "u-1/b.jsonl")
+
+    assert repos["repo"].delete_for_session_files(["u-1/a.jsonl"]) == 2
+
+    assert repos["repo"].processed_session_files("usage") == {"u-1/b.jsonl"}
+    assert repos["repo"].processed_session_files("facets") == set()
+    assert repos["repo"].delete_for_session_files([]) == 0

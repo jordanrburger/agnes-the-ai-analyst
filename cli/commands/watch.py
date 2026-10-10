@@ -1,10 +1,7 @@
 """`agnes watch` — poll for sync completion (issue #2535, polling re-scope
 of #412).
 
-#412 originally asked for a WebSocket push. Re-scoped to plain polling: there
-is no persisted notifications backlog (`app.notifications.publish_notification`
-is pure ephemeral pub/sub — a CLI client that connects late or reconnects can
-never catch up on missed events), the codebase already has a working
+#412 originally asked for a WebSocket push. Re-scoped to plain polling: the codebase already has a working
 `--watch` polling convention (`cli.commands.admin_sharepoint`), and no actual
 analyst demand for sub-second push turned up anywhere in the repo.
 

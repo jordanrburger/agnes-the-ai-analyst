@@ -47,6 +47,14 @@ def _split_versioned_hash(stored: str | None) -> tuple[int | None, str | None]:
     return None, stored
 
 
+def _version_current(stored_version: int | None, version: int | None, *, accept_newer: bool) -> bool:
+    if version is None:
+        return True
+    if stored_version is None:
+        return False
+    return stored_version >= version if accept_newer else stored_version == version
+
+
 class SessionProcessorStatePgRepository:
     def __init__(self, engine: Engine):
         self._engine = engine
@@ -58,6 +66,7 @@ class SessionProcessorStatePgRepository:
         file_hash: str,
         *,
         version: int | None = None,
+        accept_newer: bool = False,
     ) -> bool:
         """Mirrors the DuckDB sibling: hash mismatch OR processor-version
         mismatch (incl. legacy rows written before the processor declared a
@@ -72,7 +81,10 @@ class SessionProcessorStatePgRepository:
             ).first()
         if row is None:
             return False
-        return row[0] == _compose_versioned_hash(file_hash, version)
+        if not accept_newer:
+            return row[0] == _compose_versioned_hash(file_hash, version)
+        stored_version, stored_content_hash = _split_versioned_hash(row[0])
+        return stored_content_hash == file_hash and _version_current(stored_version, version, accept_newer=True)
 
     def mark_processed(
         self,
@@ -135,6 +147,20 @@ class SessionProcessorStatePgRepository:
                        RETURNING 1"""
                 ),
                 {"names": list(processor_names)},
+            ).all()
+        return len(rows)
+
+    def delete_for_session_files(self, session_files: list[str]) -> int:
+        if not session_files:
+            return 0
+        with self._engine.begin() as conn:
+            rows = conn.execute(
+                sa.text(
+                    """DELETE FROM session_processor_state
+                       WHERE session_file = ANY(:files)
+                       RETURNING 1"""
+                ),
+                {"files": list(session_files)},
             ).all()
         return len(rows)
 
@@ -201,6 +227,7 @@ class SessionProcessorStatePgRepository:
         session_dir: Path,
         *,
         version: int | None = None,
+        accept_newer: bool = False,
     ) -> list[tuple[str, Path]]:
         """Mirrors the DuckDB sibling — see its docstring for why the
         processor-version check must live in the scan, not only in
@@ -232,7 +259,7 @@ class SessionProcessorStatePgRepository:
                     continue
                 processed_at, stored_hash = known[key]
                 stored_version, stored_content_hash = _split_versioned_hash(stored_hash)
-                if version is not None and stored_version != version:
+                if not _version_current(stored_version, version, accept_newer=accept_newer):
                     # Row written at an older processor version (or before the
                     # processor declared one) → dirty regardless of mtime.
                     results.append((username, jsonl_file))

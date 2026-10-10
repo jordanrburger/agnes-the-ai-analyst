@@ -4,6 +4,9 @@ import logging
 import math
 import os
 import re
+import threading
+import time
+from dataclasses import dataclass, field
 from typing import Any, Final
 
 from src.scheduler import parse_duration_minutes
@@ -753,6 +756,19 @@ def get_public_url() -> str:
     return _pinned_public_origin()
 
 
+def absolute_http_origin(raw: str | None) -> str:
+    from urllib.parse import urlsplit
+
+    value = (raw or "").strip().rstrip("/")
+    try:
+        parts = urlsplit(value)
+    except ValueError:
+        return ""
+    if parts.scheme in ("http", "https") and parts.netloc:
+        return value
+    return ""
+
+
 def _pinned_public_origin() -> str:
     """``AGNES_BASE_URL`` / ``SERVER_URL`` when it is an absolute http(s) URL, else ``""``.
 
@@ -762,18 +778,9 @@ def _pinned_public_origin() -> str:
     scheme could hand them a transport the host does not serve. Unset is what
     they already handle, loudly where it matters (``HandoffUnavailable``).
     """
-    from urllib.parse import urlsplit
-
     from app.auth.public_url import pinned_public_base_url
 
-    pinned = (pinned_public_base_url() or "").strip().rstrip("/")
-    try:
-        parts = urlsplit(pinned)
-    except ValueError:
-        return ""
-    if parts.scheme in ("http", "https") and parts.netloc:
-        return pinned
-    return ""
+    return absolute_http_origin(pinned_public_base_url())
 
 
 def get_gws_oauth_credentials() -> dict:
@@ -1195,9 +1202,8 @@ def get_contribute_skill_enabled() -> bool:
     nav entry are exposed.
 
     **Off by default** since the admin cleanup — the Library's skill builder is
-    the supported path. Both POST handlers read this gate too, not just the GET:
-    a stale external button must get a redirect home rather than silently
-    publish into the contributed marketplace.
+    the supported path. While it is off the page redirects home, so a stale
+    external button cannot open a publish form.
 
     Resolution: env var > ``features.contribute_skill_enabled`` YAML > False.
     """
@@ -2512,6 +2518,9 @@ _DATA_APPS_ENV_DEFAULTS = {
     # Mirrors `app/api/data_apps.py::_CONFIG_DEFAULTS` — deploy-time exposure
     # scan mode (#1946): `warn` (default) / `block` / `off`.
     "deploy_checks": "warn",
+    # Mirrors `app/api/data_apps.py::_CONFIG_DEFAULTS` — seconds `POST .../deploy`
+    # waits for the container's healthcheck (#2816); 0 = do not wait.
+    "deploy_wait_seconds": 30,
     # App-owned tables (data-apps write-back path, task C) — flat caps, plain
     # ints, mirrored in `app/api/data_apps.py::_CONFIG_DEFAULTS` and
     # `src.data_apps.tables_service.TableLimits`.
@@ -2694,29 +2703,11 @@ def get_mcp_connector_ui_enabled() -> bool:
 
 
 def get_mcp_source_url_runtime_enforce() -> bool:
-    """Whether the DNS-free url-policy check also runs at the two credentialed
-    forward seams, not only when a source is configured (#1216).
-
-    Reads ``mcp.source_url_runtime_enforce`` (env
-    ``AGNES_MCP_SOURCE_URL_RUNTIME_ENFORCE``). **Defaults to False**: a source
-    that is enabled and was registered before ``check_source_url`` existed, or
-    before ``mcp.source_url_strict`` was turned on, keeps forwarding exactly as
-    it does today until an admin opts in — flipping this on for the first time
-    is what turns a working (if policy-violating) integration into a refused
-    one, with no prior warning to whoever calls that tool next.
-
-    Before turning this on, review the ``url_policy_verdict`` column on the
-    admin MCP source list (``GET /api/admin/mcp-sources`` /
-    ``agnes admin mcp source list``) for any ``would_refuse`` row and fix its
-    url first — this switch converts each one from a silent warning into a
-    refused call. See ``app.api.mcp_policy.enforce_source_url_runtime_policy``,
-    the one helper both forward seams share.
-    """
     return feature_enabled(
         "mcp",
         "source_url_runtime_enforce",
         env_var="AGNES_MCP_SOURCE_URL_RUNTIME_ENFORCE",
-        default=False,
+        default=True,
     )
 
 
@@ -2784,9 +2775,9 @@ def get_audit_retention_days() -> int:
     ``blocked_bundle_ttl_days``'s "0 = retain indefinitely" convention).
     ``sync_history``, ``llm_usage`` and ``agent_scope_snapshots`` now have
     their own opt-in ``retention.*_days`` knobs (Track E3 Slice 1, default
-    0 = off — see the ``get_*_retention_days`` functions below); chat
-    transcripts and CLI session JSONLs still have no retention policy — see
-    docs/observability.md.
+    0 = off — see the ``get_*_retention_days`` functions below), and so do
+    the transcript files of the session store
+    (``retention.session_transcripts_days``) — see docs/observability.md.
     """
     val = get_value("audit", "retention_days", default=365)
     try:
@@ -2833,6 +2824,14 @@ def get_chat_feedback_retention_days() -> int:
     free-text comment, so an operator who wants a clock on them has one.
     """
     val = get_value("retention", "chat_feedback_days", default=0)
+    try:
+        return max(0, int(val))
+    except (TypeError, ValueError):
+        return 0
+
+
+def get_session_transcripts_retention_days() -> int:
+    val = get_value("retention", "session_transcripts_days", default=0)
     try:
         return max(0, int(val))
     except (TypeError, ValueError):
@@ -3209,6 +3208,7 @@ _ARTIFACTS_LIMIT_DEFAULTS: dict[str, int] = {
     "max_html_bytes": 31457280,
     "max_versions_per_day": 200,
     "max_comments_per_hour": 100,
+    "form_response_max_bytes": 32768,
     "max_live_versions": 50,
     "max_concurrent_streams": 32,
     "max_exports_per_hour": 20,
@@ -3262,6 +3262,14 @@ def _artifacts_section(*path: str, default=None):
 def _artifacts_env(name: str) -> str | None:
     """``AGNES_ARTIFACTS_<name>`` from the environment."""
     return os.environ.get(f"AGNES_ARTIFACTS_{name}")
+
+
+ARTIFACTS_EXTERNAL_ACCESS_ENV = "AGNES_ARTIFACTS_EXTERNAL_ACCESS"
+
+
+def artifacts_external_access_pin() -> str | None:
+    value = _artifacts_env("EXTERNAL_ACCESS")
+    return value if value in ("allow", "deny") else None
 
 
 def _positive_int(value: Any, default: int) -> int:
@@ -3383,12 +3391,14 @@ def artifacts_config() -> dict:
     env_host = _artifacts_env("HOST")
     if env_host is not None:
         cfg["host"] = env_host.strip().lower().rstrip(".")
-    env_ext = _artifacts_env("EXTERNAL_ACCESS")
-    if env_ext in ("allow", "deny"):
+    env_ext = artifacts_external_access_pin()
+    if env_ext is not None:
         cfg["external_access"] = env_ext
     if cfg["external_access"] not in ("allow", "deny"):
         cfg["external_access"] = "allow"
     if cfg["default_visibility"] not in ("instance", "public"):
+        cfg["default_visibility"] = "instance"
+    if cfg["external_access"] == "deny":
         cfg["default_visibility"] = "instance"
     return cfg
 
@@ -3419,31 +3429,158 @@ def artifact_chat_selection_images() -> int:
     return max(1, min(ARTIFACT_CHAT_SELECTION_IMAGES_MAX, raw))
 
 
-def artifacts_object_store_config() -> dict | None:
-    """Resolved bucket config for artifact blobs, or ``None`` when no
-    bucket is configured. Same shape and ``*_env`` indirection as
-    ``distribution_object_store_config``; a separate namespace so the
-    artifact bucket can differ from the parquet-distribution one."""
+ARTIFACT_DOWNLOAD_MODES = ("redirect", "stream")
 
+
+def effective_download_mode(store: Any = None) -> str:
+    if not getattr(store, "can_presign", True):
+        return "stream"
+    raw = get_value("artifacts", "download_mode", default="redirect")
+    return raw if raw in ARTIFACT_DOWNLOAD_MODES else "redirect"
+
+
+def artifacts_object_store_config() -> dict | None:
     def _v(name: str, default=None):
         return _artifacts_env(f"OBJECT_STORE_{name.upper()}") or _artifacts_section(
             "object_store", name, default=default
         )
 
+    backend = artifacts_object_store_backend()
+    prefix = (_v("prefix", _DEFAULT_ARTIFACTS_OBJECT_STORE_PREFIX) or "").strip() or _DEFAULT_ARTIFACTS_OBJECT_STORE_PREFIX
+    if backend == "local":
+        return {"backend": backend, "root": artifacts_local_store_root(), "prefix": prefix}
     bucket = (_v("bucket") or "").strip()
     if not bucket:
         return None
-    access_key_env = _v("access_key_env")
-    secret_key_env = _v("secret_key_env")
     return {
+        "backend": backend,
         "bucket": bucket,
         "endpoint_url": (_v("endpoint_url") or "").strip() or None,
-        "prefix": (_v("prefix", _DEFAULT_ARTIFACTS_OBJECT_STORE_PREFIX) or "").strip()
-        or _DEFAULT_ARTIFACTS_OBJECT_STORE_PREFIX,
+        "prefix": prefix,
         "region": (_v("region") or "").strip() or None,
-        "access_key": os.environ.get(access_key_env) if access_key_env else None,
-        "secret_key": os.environ.get(secret_key_env) if secret_key_env else None,
     }
+
+
+def artifacts_object_store_backend() -> str:
+    return str(_artifacts_section("object_store", "backend", default="s3") or "").strip().lower() or "s3"
+
+
+def artifacts_local_store_root() -> str:
+    from app.utils import get_data_dir
+
+    configured = str(_artifacts_section("object_store", "root", default="") or "").strip()
+    return configured or str(get_data_dir() / "artifacts-store")
+
+
+ARTIFACTS_STORE_ACCESS_KEY_VAULT_NAME: Final = "artifacts/object_store_access_key"
+ARTIFACTS_STORE_SECRET_KEY_VAULT_NAME: Final = "artifacts/object_store_secret_key"
+
+
+@dataclass(frozen=True)
+class ArtifactsStoreCredentials:
+    source: str
+    access_key: str | None = field(default=None, repr=False)
+    secret_key: str | None = field(default=None, repr=False)
+
+
+ARTIFACTS_STORE_CREDENTIALS_CACHE_TTL_S: Final = 5.0
+
+
+class ArtifactsStoreVaultUnreadable(RuntimeError):
+    pass
+
+
+_artifacts_store_vault_cache_lock = threading.Lock()
+_artifacts_store_vault_cache: tuple[str, float, tuple[str | None, str | None] | None] | None = None
+
+
+def _artifacts_store_vault_read() -> tuple[str | None, str | None] | None:
+    from src.repositories import system_secrets_repo
+
+    names = (ARTIFACTS_STORE_ACCESS_KEY_VAULT_NAME, ARTIFACTS_STORE_SECRET_KEY_VAULT_NAME)
+    rows = system_secrets_repo().get_many(names)
+    unreadable = [name for name in names if name in rows and rows[name] is None]
+    for name in unreadable:
+        logger.warning("artifacts object-store credentials: vault row %s exists but cannot be decrypted", name)
+    if unreadable:
+        return None
+    return (rows.get(names[0]) or None, rows.get(names[1]) or None)
+
+
+def _artifacts_store_vault_pair() -> tuple[str | None, str | None]:
+    global _artifacts_store_vault_cache
+    from app.utils import get_data_dir
+
+    scope = str(get_data_dir())
+    cached = _artifacts_store_vault_cache
+    if (
+        cached is not None
+        and cached[0] == scope
+        and time.monotonic() - cached[1] < ARTIFACTS_STORE_CREDENTIALS_CACHE_TTL_S
+    ):
+        value = cached[2]
+    else:
+        value = _artifacts_store_vault_read()
+        with _artifacts_store_vault_cache_lock:
+            _artifacts_store_vault_cache = (scope, time.monotonic(), value)
+    if value is None:
+        raise ArtifactsStoreVaultUnreadable("an artifacts object-store vault row cannot be decrypted")
+    return value
+
+
+def reset_artifacts_object_store_credentials_cache() -> None:
+    global _artifacts_store_vault_cache
+    with _artifacts_store_vault_cache_lock:
+        _artifacts_store_vault_cache = None
+
+
+def _artifacts_store_legacy_env_pair() -> tuple[str | None, str | None]:
+    access_key_env = _artifacts_env("OBJECT_STORE_ACCESS_KEY_ENV") or _artifacts_section(
+        "object_store", "access_key_env"
+    )
+    secret_key_env = _artifacts_env("OBJECT_STORE_SECRET_KEY_ENV") or _artifacts_section(
+        "object_store", "secret_key_env"
+    )
+    return (
+        (os.environ.get(access_key_env) if access_key_env else None) or None,
+        (os.environ.get(secret_key_env) if secret_key_env else None) or None,
+    )
+
+
+def artifacts_object_store_credentials() -> ArtifactsStoreCredentials:
+    try:
+        vault_access, vault_secret = _artifacts_store_vault_pair()
+    except ArtifactsStoreVaultUnreadable:
+        return ArtifactsStoreCredentials("invalid")
+    except Exception:
+        logger.warning("artifacts object-store credentials: the vault is unreadable", exc_info=True)
+        return ArtifactsStoreCredentials("invalid")
+    if vault_access and vault_secret:
+        return ArtifactsStoreCredentials("vault", vault_access, vault_secret)
+    if vault_access or vault_secret:
+        return ArtifactsStoreCredentials("invalid")
+    env_access, env_secret = _artifacts_store_legacy_env_pair()
+    if env_access and env_secret:
+        return ArtifactsStoreCredentials("legacy_env", env_access, env_secret)
+    return ArtifactsStoreCredentials("default_chain")
+
+
+_ARTIFACTS_STORE_KEYLESS_SOURCES: Final = {"gcs": "adc", "local": "none"}
+
+
+def artifacts_object_store_credential_source() -> str:
+    from src.artifacts.store import ArtifactsStoreUnavailable, resolve_store
+
+    reset_artifacts_object_store_credentials_cache()
+    try:
+        snapshot, _ = resolve_store()
+    except ArtifactsStoreUnavailable:
+        backend = artifacts_object_store_backend()
+    else:
+        return snapshot.credentials.source
+    if backend == "s3":
+        return artifacts_object_store_credentials().source
+    return _ARTIFACTS_STORE_KEYLESS_SOURCES.get(backend, "not_configured")
 
 
 def artifacts_limits() -> dict:
@@ -3509,6 +3646,17 @@ def warn_retired_sharepoint_flags() -> list[str]:
             f"it was replaced by the single sharepoint.enabled switch. {tail}",
         )
     return warned
+
+
+def warn_retired_bigquery_enforcement_mode() -> bool:
+    if get_value("data_source", "bigquery", "enforcement_mode", default=None) is None:
+        return False
+    _warn_once(
+        "retired_bigquery_enforcement_mode",
+        "data_source.bigquery.enforcement_mode is set in instance.yaml but is no longer read; BigQuery "
+        "enforcement is set on each BigQuery source connection and per table. Set it there and remove this key.",
+    )
+    return True
 
 
 _REJECTED_EXPORT_ENDPOINTS: set[str] = set()
@@ -3726,6 +3874,31 @@ def get_session_analysis_config() -> dict | None:
         "max_conversations_per_run": max_per_run,
         "max_concurrent": max_concurrent,
     }
+
+
+APPROVAL_POLICIES = ("review", "auto")
+MEMORY_MIN_DISTINCT_USERS_BOUNDS = (2, 1, 50)
+
+
+def get_memory_config() -> dict | None:
+    if not feature_enabled("corporate_memory_v2", "enabled", default=False):
+        return None
+    policy = get_value("corporate_memory_v2", "approval_policy", default="review")
+    default, lo, hi = MEMORY_MIN_DISTINCT_USERS_BOUNDS
+    return {
+        "enabled": True,
+        "approval_policy": policy if policy in APPROVAL_POLICIES else "review",
+        "min_distinct_users": _clamped_int(
+            get_value("corporate_memory_v2", "min_distinct_users", default=default),
+            default=default,
+            lo=lo,
+            hi=hi,
+        ),
+    }
+
+
+def legacy_corporate_memory_enabled() -> bool:
+    return get_memory_config() is None
 
 
 #: (default, lo, hi) per clustering knob. Mirrors SESSION_ANALYSIS_BOUNDS

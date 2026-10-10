@@ -25,6 +25,7 @@ from fastapi.testclient import TestClient
 
 from app.api import artifact_comments, artifacts
 from app.artifacts.access import get_current_user, human_id
+from app.instance_config import artifacts_config as _real_artifacts_config
 from tests.artifacts.fakes import FakeObjectStore
 
 _LEVEL_ORDER = ("read", "contribute", "manage", "owner", "admin")
@@ -91,6 +92,8 @@ class FakeArtifactsRepo:
         created_by_agent_id=None,
         created_by_context=None,
         design_system_ref=None,
+        content_system_ref=None,
+        writing_style_ref=None,
     ) -> dict:
         pub_id = self._new_id("pub_")
         row = {
@@ -115,9 +118,12 @@ class FakeArtifactsRepo:
             "next_version": 1,
             "comments_open": comments_open,
             "comments_visible": comments_visible,
+            "form_responses": False,
             "reader_menu": reader_menu,
             "reader_menu_hidden": list(reader_menu_hidden or []),
             "design_system_ref": design_system_ref,
+            "content_system_ref": content_system_ref,
+            "writing_style_ref": writing_style_ref,
             "created_at": _now(),
             "updated_at": _now(),
         }
@@ -263,6 +269,11 @@ class FakeArtifactsRepo:
         queries_hash=None,
         summary=None,
         keywords=None,
+        design_system_ref_state=None,
+        content_system_ref=None,
+        content_system_digest=None,
+        writing_style_ref=None,
+        writing_style_digest=None,
     ) -> None:
         self._versions[(artifact_id, number)] = {
             "summary": summary,
@@ -285,11 +296,28 @@ class FakeArtifactsRepo:
             "source_bytes": 0,
             "html_sha256": None,
             "design_system_ref": design_system_ref,
+            "design_system_ref_state": design_system_ref_state or ("resolved" if design_system_ref else None),
+            "content_system_ref": content_system_ref,
+            "content_system_digest": content_system_digest,
+            "writing_style_ref": writing_style_ref,
+            "writing_style_digest": writing_style_digest,
             "reserved_at": _now(),
             "finalized_at": None,
         }
 
-    def finalize_version(self, conn, artifact_id, number, *, state, html_bytes, source_bytes, html_sha256) -> None:
+    def finalize_version(
+        self,
+        conn,
+        artifact_id,
+        number,
+        *,
+        state,
+        html_bytes,
+        source_bytes,
+        html_sha256,
+        cover_key=None,
+        cover_sha256=None,
+    ) -> None:
         v = self._versions[(artifact_id, number)]
         v.update(
             state=state, html_bytes=html_bytes, source_bytes=source_bytes, html_sha256=html_sha256, finalized_at=_now()
@@ -327,6 +355,9 @@ class FakeArtifactsRepo:
             raise KeyError(f"{artifact_id}@v{number}")
         return dict(row)
 
+    def lock_design_system_version(self, conn, design_system_id: str, number: int) -> bool:
+        return True
+
     def recompute_head(self, conn, artifact_id: str) -> int | None:
         pub = self._pubs[artifact_id]
         live = [v["number"] for (pid, _n), v in self._versions.items() if pid == artifact_id and v["state"] == "live"]
@@ -337,6 +368,9 @@ class FakeArtifactsRepo:
             if head is None:
                 pub["head_mode"] = "latest"
         pub["head_version"] = head
+        pub["design_system_ref"] = self._versions[(artifact_id, head)].get("design_system_ref") if head else None
+        pub["content_system_ref"] = self._versions[(artifact_id, head)].get("content_system_ref") if head else None
+        pub["writing_style_ref"] = self._versions[(artifact_id, head)].get("writing_style_ref") if head else None
         return head
 
     # -- quota counters -----------------------------------------------------
@@ -387,7 +421,16 @@ class FakeCommentsRepo:
         return f"{prefix}{self._next_id}"
 
     def create_thread(
-        self, *, artifact_id, version_number, selector, body, title=None, author_user_id=None, mention_user_ids=()
+        self,
+        *,
+        artifact_id,
+        version_number,
+        selector,
+        body,
+        title=None,
+        author_user_id=None,
+        mention_user_ids=(),
+        origin="comment",
     ) -> dict:
         thread_id = self._new_id("pct_")
         row = {
@@ -396,6 +439,7 @@ class FakeCommentsRepo:
             "version_number": version_number,
             "selector": selector,
             "kind": "passage" if selector else "document",
+            "origin": origin,
             "title": title,
             "body": body,
             "author_user_id": author_user_id,
@@ -416,7 +460,7 @@ class FakeCommentsRepo:
         return dict(row) if row else None
 
     def list_threads(
-        self, artifact_id: str, *, version_number=None, status=None, kind=None, author_user_id=None
+        self, artifact_id: str, *, version_number=None, status=None, kind=None, author_user_id=None, origin=None
     ) -> list[dict]:
         return [
             dict(t)
@@ -425,6 +469,7 @@ class FakeCommentsRepo:
             and (version_number is None or t["version_number"] == version_number)
             and (status is None or t["status"] == status)
             and (kind is None or t["kind"] == kind)
+            and (origin is None or t["origin"] == origin)
             and (author_user_id is None or t["author_user_id"] == author_user_id)
         ]
 
@@ -686,6 +731,47 @@ def test_visibility_public_refused_when_external_access_denied(
     assert r.status_code == 403 and r.json()["detail"]["error"] == "external_access_denied"
 
 
+def test_create_without_visibility_succeeds_under_deny_with_a_public_default(
+    client: TestClient, auth_headers, fake_service, monkeypatch
+):
+    from app import instance_config as ic
+
+    real = _real_artifacts_config
+    monkeypatch.setattr(
+        ic,
+        "get_value",
+        lambda *k, default=None: (
+            {"enabled": True, "external_access": "deny", "default_visibility": "public"}
+            if k == ("artifacts",)
+            else default
+        ),
+    )
+    resolved = real()
+    assert resolved["default_visibility"] == "instance"
+    monkeypatch.setattr(artifacts, "artifacts_config", lambda: resolved)
+    fake_service.config = resolved
+    r = client.post("/api/artifacts", json={"markdown": "# Hi"}, headers=auth_headers)
+    assert r.status_code == 201, r.text
+    assert r.json()["visibility"] == "instance"
+
+
+def test_explicit_public_is_still_refused_under_deny(client: TestClient, auth_headers, fake_config):
+    fake_config["external_access"] = "deny"
+    r = client.post("/api/artifacts", json={"markdown": "# Hi", "visibility": "public"}, headers=auth_headers)
+    assert r.status_code == 403 and r.json()["detail"]["error"] == "external_access_denied"
+
+
+@pytest.mark.parametrize("external_access, expected", [("allow", True), ("deny", False)])
+def test_list_rows_say_whether_public_links_exist(
+    client: TestClient, auth_headers, created_pub, fake_config, monkeypatch, external_access, expected
+):
+    fake_config["external_access"] = external_access
+    monkeypatch.setattr(artifacts, "artifacts_config", lambda: fake_config)
+    rows = client.get("/api/artifacts", headers=auth_headers).json()["data"]
+    row = next(r for r in rows if r["id"] == created_pub["id"])
+    assert row["capabilities"]["public_links"] is expected
+
+
 def test_password_on_a_signed_in_only_artifact_is_409(client: TestClient, auth_headers, created_pub):
     """Passwords protect public links only; `created_pub` is `instance`."""
     assert created_pub["visibility"] == "instance"
@@ -705,6 +791,45 @@ def test_password_on_a_public_artifact_sets_and_reports_active(
     fake_repo._pubs[pid]["visibility"] = "public"
     body = client.put(f"/api/artifacts/{pid}/password", json={"password": "hunter22"}, headers=auth_headers).json()
     assert body["has_password"] is True and body["password_active"] is True
+
+
+
+def test_create_with_a_writing_style_and_the_kind_is_enforced_both_ways(client: TestClient, auth_headers, monkeypatch):
+    from tests.content_systems.style_fixtures import install_fake_styles
+
+    plain, _ = install_fake_styles(monkeypatch)
+    ok = client.post("/api/artifacts", json={"markdown": "# Q3", "writing_style": plain}, headers=auth_headers)
+    assert ok.status_code == 201, ok.text
+    wrong_slot = client.post("/api/artifacts", json={"markdown": "# Q3", "content_system": plain}, headers=auth_headers)
+    assert wrong_slot.status_code == 422
+    assert wrong_slot.json()["detail"]["error"] == "content_system_invalid"
+    assert "writing_style" in wrong_slot.json()["detail"]["hint"]
+    wrong_kind = client.post(
+        "/api/artifacts", json={"markdown": "# Q3", "writing_style": "agnes/data-report@1"}, headers=auth_headers
+    )
+    assert wrong_kind.status_code == 422
+    assert wrong_kind.json()["detail"]["error"] == "writing_style_invalid"
+    assert "content_system" in wrong_kind.json()["detail"]["hint"]
+
+
+def test_a_version_omitting_the_writing_style_keeps_it_and_null_clears_it(client: TestClient, auth_headers, monkeypatch):
+    from tests.content_systems.style_fixtures import install_fake_styles
+
+    plain, _ = install_fake_styles(monkeypatch)
+    created = client.post("/api/artifacts", json={"markdown": "# Q3", "writing_style": plain}, headers=auth_headers)
+    artifact_id = created.json()["id"]
+    kept = client.post(
+        f"/api/artifacts/{artifact_id}/versions", json={"markdown": "# Q4", "base_version": 1}, headers=auth_headers
+    )
+    assert kept.status_code == 201, kept.text
+    assert kept.json()["writing_style_ref"] == plain
+    cleared = client.post(
+        f"/api/artifacts/{artifact_id}/versions",
+        json={"markdown": "# Q5", "base_version": 2, "writing_style": None},
+        headers=auth_headers,
+    )
+    assert cleared.status_code == 201, cleared.text
+    assert cleared.json()["writing_style_ref"] is None
 
 
 # ---------------------------------------------------------------------------
@@ -939,7 +1064,8 @@ def test_admin_usage_is_typed_501_on_duckdb_backend(seeded_app):
     assert r.status_code == 501 and r.json()["error"] == "requires_postgres_backend"
 
 
-def test_design_systems_list_is_typed_501_on_duckdb_backend(seeded_app):
+def test_design_systems_list_is_typed_501_on_duckdb_backend(seeded_app, monkeypatch):
+    monkeypatch.setenv("AGNES_ARTIFACTS_ENABLED", "1")
     r = seeded_app["client"].get(
         "/api/design-systems", headers={"Authorization": f"Bearer {seeded_app['analyst_token']}"}
     )
@@ -1114,6 +1240,16 @@ def _small_limits(monkeypatch):
 def _assert_too_large(r):
     assert r.status_code == 413, r.text
     assert r.json()["detail"]["error"] == "too_large"
+
+
+@pytest.mark.parametrize("path", ["/api/mcp/http", "/api/mcp/http/", "/api/mcp/messages/"])
+def test_an_mcp_body_over_the_cap_is_413(_small_limits, client: TestClient, auth_headers, path):
+    r = client.post(
+        path,
+        content=b"x" * (_BODY_CAP + 1),
+        headers={**auth_headers, "Content-Type": "application/json"},
+    )
+    _assert_too_large(r)
 
 
 def test_content_length_over_cap_is_413(_small_limits, client: TestClient, auth_headers):

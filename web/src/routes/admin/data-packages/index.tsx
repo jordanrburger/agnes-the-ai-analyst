@@ -17,19 +17,10 @@ import {
 
 export const Route = createFileRoute('/admin/data-packages/')({ component: DataPackagesIndexRoute })
 
-/** The section head's readout, `.apg-sechead__count`: "{n} package(s)", as the
-    template pluralises it (`admin_data_packages.html` lines 128, 316). Unlike
-    the toolbar count it always reads the unfiltered total, and while loading
-    it reads "0 <noun>s" — the head renders before the list ever does. */
 function headCount(n: number, noun: string): string {
   return `${n} ${noun}${n === 1 ? '' : 's'}`
 }
 
-// The React twin of admin_data_packages.html, which keeps serving at
-// /_legacy/admin/data-packages for comparison. One IndexPage in
-// `sections` mode: Data Packages and Memory Domains, each its own IndexSection,
-// with the "tables outside a package" strip above both, exactly as the Jinja
-// page's `.apg-strip--warn`.
 function DataPackagesIndexRoute() {
   const { api, bootstrap } = Route.useRouteContext()
   const client = useMemo(() => overviewApi(api), [api])
@@ -68,9 +59,8 @@ function DataPackagesIndexRoute() {
           <Note
             tone="warn"
             action={{
-              label: 'Assign these tables →',
+              label: 'Assign these tables',
               href: '/admin/tables?unpackaged=1',
-              variant: 'primary',
             }}
           >
             <strong>

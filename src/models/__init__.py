@@ -10,8 +10,10 @@ from ``src.db_pg`` and adds it to the ``__all__`` re-export below.
 from __future__ import annotations
 
 from src.models.access_policy_revisions import AccessPolicyRevision
+from src.models.admin_queue_notification_state import AdminQueueNotificationState
 from src.models.agent_credentials import AgentCredential
 from src.models.agent_execution_profiles import AgentExecutionProfile
+from src.models.agent_job_protocol import AgentJobBinding, AgentJobDelivery, AgentTurnOutcome
 from src.models.agent_tool_approvals import AgentToolApproval
 from src.models.agent_triggers import AgentTrigger, AgentTriggerDelivery
 from src.models.agents import (
@@ -26,6 +28,7 @@ from src.models.agents import (
     IdempotencyKey,
     LlmUsage,
 )
+from src.models.artifact_access_requests import ArtifactAccessRequest
 from src.models.artifacts import (
     Artifact,
     ArtifactBlobDeletion,
@@ -52,13 +55,18 @@ from src.models.artifacts import (
 from src.models.audit import AuditLog
 from src.models.chat import ChatMessage, ChatSession, UserWorkdir
 from src.models.chat_broker_tickets import ChatBrokerTicket
+from src.models.chat_turns import ChatOwner, ChatTurn
+from src.models.chat_upload_conversions import ChatUploadConversion
 from src.models.chat_uploads import ChatUpload
+from src.models.client_sessions import ClientIdentity, ClientSession, ClientSessionEvent, TelemetryBatch
 from src.models.collections import CorpusChunk, CorpusFile, CorpusFileEvent, CorpusFileSource, FileCorpus
 from src.models.config import GlossaryTerm, InstanceTemplate, MetricDefinition, PersonalAccessToken
 from src.models.connections import ConnectionSecret, SourceConnection
 from src.models.data_app_tables import DataAppTable
 from src.models.data_apps import DataApp
 from src.models.data_packages import DataPackage, DataPackageTable, DataPackageTool
+from src.models.agent_connection_sign_ins import AgentConnectionSignIn
+from src.models.content_system_example_imports import ContentSystemExampleImport
 from src.models.design_systems import DesignSystem, DesignSystemVersion
 from src.models.export_watermarks import ExportWatermark
 from src.models.extraction import ExtractionRun
@@ -72,6 +80,13 @@ from src.models.graph_collection_stats import (
 from src.models.graph import Claim, Correction, Edge, Node, NodeAlias, NodeAliasSource, IngestRun
 from src.models.facts_llm_cache import FactsLlmCache
 from src.models.google_group_sync_state import GoogleGroupSyncState
+from src.models.source_access import (
+    BigQueryEnforcementEpoch,
+    MaterializedResultBases,
+    SourceOAuthFlow,
+    SourceUserCredential,
+)
+from src.models.group_sync_state import GroupSyncState
 from src.models.issue_reports import IssueComment, IssueCommentAttachment, IssueReport
 from src.models.jobs import Job
 from src.models.knowledge import (
@@ -105,7 +120,12 @@ from src.models.mcp import (
     ToolGrant,
     ToolRegistry,
 )
+from src.models.improvement_proposals import ImprovementProposal, ImprovementProposalEvidence
+from src.models.mcp_source_member_access import MCPSourceMemberAccess
+from src.models.mcp_source_status import MCPSourceStatus
 from src.models.memory_detection_runs import MemoryDetectionRun
+from src.models.memory_items import MemoryItem, MemoryItemDomain, MemoryItemRevision, MemoryItemUsage
+from src.models.memory_signals import MemorySignal, MemorySignalCapture
 from src.models.misc import (
     NewsTemplate,
     PendingCode,
@@ -113,6 +133,8 @@ from src.models.misc import (
     TableProfile,
     TelegramLink,
 )
+from src.models.metric_approvals import MetricApproval, MetricOwner
+from src.models.notifications import Notification, NotificationInboxSeen
 from src.models.oauth import OAuthAccessToken, OAuthAuthCode, OAuthClient, OAuthRefreshToken
 from src.models.ontology_drafts import OntologyDraft
 from src.models.ops import SyncHistory, SyncState, TableRegistry
@@ -165,15 +187,54 @@ from src.models.telemetry import (
     UserObservabilityView,
 )
 from src.models.user_journey import UserJourneyState
+from src.models.user_preferences import UserPreference
+from src.models.voice import (
+    AgentInstructionArtifact,
+    AgentVoiceExtension,
+    AgentVoiceSettings,
+    PhoneEnrolmentChallenge,
+    UserPhoneNumber,
+    UserPhonePin,
+    VoiceCall,
+    VoiceCallTranscriptChunk,
+    VoiceDtmfFailure,
+)
 from src.models.vault import SystemSecret
+from src.models.wallet import (
+    Merchant,
+    SpendingMandate,
+    Wallet,
+    WalletAllowance,
+    WalletChainEvent,
+    WalletJournalEntry,
+    WalletNotice,
+    WalletPurchase,
+)
+from src.models.wallet_access import AccessCredential, AccessUsage, PurchasedAccess, PurchasedAccessGroup
 from src.models.web_journeys import WebJourneySample
+from src.models.ui_preview_feedback import UiPreviewFeedback
 
 __all__ = [
+    "AccessCredential",
+    "AccessUsage",
+    "PurchasedAccess",
+    "PurchasedAccessGroup",
+    "Merchant",
+    "SpendingMandate",
+    "Wallet",
+    "WalletAllowance",
+    "WalletChainEvent",
+    "WalletJournalEntry",
+    "WalletNotice",
+    "WalletPurchase",
     "AccessPolicyRevision",
     "Agent",
     "AgentArtifact",
     "AgentCredential",
     "AgentExecutionProfile",
+    "AgentJobBinding",
+    "AgentJobDelivery",
+    "AgentTurnOutcome",
     "AgentMemory",
     "AgentRun",
     "AgentSchedule",
@@ -185,6 +246,7 @@ __all__ = [
     "AgentWebhook",
     "Artifact",
     "ArtifactBlobDeletion",
+    "ArtifactAccessRequest",
     "ArtifactCommentMention",
     "ArtifactCommentReply",
     "ArtifactCommentThread",
@@ -210,8 +272,14 @@ __all__ = [
     "ChatMessage",
     "ChatMessageFeedback",
     "ChatSession",
+    "ChatOwner",
+    "ChatTurn",
     "ChatUpload",
+    "ChatUploadConversion",
     "Claim",
+    "ClientIdentity",
+    "ClientSession",
+    "ClientSessionEvent",
     "ColumnMetadata",
     "ConnectionSecret",
     "CorpusChunk",
@@ -225,6 +293,7 @@ __all__ = [
     "DataPackageSemanticModel",
     "DataPackageTable",
     "DataPackageTool",
+    "ContentSystemExampleImport",
     "DesignSystem",
     "DesignSystemVersion",
     "Edge",
@@ -242,7 +311,14 @@ __all__ = [
     "FileCorpus",
     "GlossaryTerm",
     "GoogleGroupSyncState",
+    "BigQueryEnforcementEpoch",
+    "MaterializedResultBases",
+    "SourceOAuthFlow",
+    "SourceUserCredential",
+    "GroupSyncState",
     "IdempotencyKey",
+    "ImprovementProposal",
+    "ImprovementProposalEvidence",
     "IngestRun",
     "InstanceTemplate",
     "IssueComment",
@@ -262,6 +338,8 @@ __all__ = [
     "MCPOAuthFlow",
     "MCPSecret",
     "MCPSource",
+    "MCPSourceMemberAccess",
+    "MCPSourceStatus",
     "MCPSourceOAuthClient",
     "MCPUserOAuthToken",
     "MCPUserSecret",
@@ -270,8 +348,17 @@ __all__ = [
     "MemoryDetectionRun",
     "MemoryDomain",
     "MemoryDomainSuggestion",
+    "MemoryItem",
+    "MemoryItemDomain",
+    "MemoryItemRevision",
+    "MemoryItemUsage",
+    "MemorySignal",
+    "MemorySignalCapture",
     "MetricDefinition",
     "NewsTemplate",
+    "Notification",
+    "NotificationInboxSeen",
+    "AdminQueueNotificationState",
     "OAuthAccessToken",
     "OAuthAuthCode",
     "OAuthClient",
@@ -285,6 +372,8 @@ __all__ = [
     "ResourceSourceTag",
     "ScriptRegistry",
     "SemanticFeedback",
+    "MetricApproval",
+    "MetricOwner",
     "SemanticHealthMute",
     "SemanticModel",
     "SemanticSource",
@@ -293,6 +382,7 @@ __all__ = [
     "SessionFacetEmbedding",
     "SessionProcessorState",
     "SessionSavedView",
+    "UiPreviewFeedback",
     "SessionTopic",
     "SessionTopicAssignment",
     "SessionTopicRun",
@@ -315,6 +405,7 @@ __all__ = [
     "TableProfile",
     "TableRegistry",
     "TelegramLink",
+    "TelemetryBatch",
     "ToolGrant",
     "ToolRegistry",
     "UsageEvent",
@@ -337,4 +428,14 @@ __all__ = [
     "VerificationEvidence",
     "ViewOwnership",
     "WebJourneySample",
+    "AgentInstructionArtifact",
+    "AgentVoiceSettings",
+    "PhoneEnrolmentChallenge",
+    "UserPhoneNumber",
+    "UserPreference",
+    "VoiceCall",
+    "VoiceCallTranscriptChunk",
+    "AgentVoiceExtension",
+    "UserPhonePin",
+    "VoiceDtmfFailure",
 ]

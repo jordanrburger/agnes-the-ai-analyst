@@ -1,0 +1,33 @@
+        <div class="aic-sub">
+          <span class="aic-sub-icon">{{ ico.icon('link', 20) }}</span>
+          <div>
+            <h3 class="aic-sub-title">Add the server</h3>
+            <p class="aic-sub-desc">Requires the Codex CLI (<span class="aic-code">npm i -g @openai/codex</span>). Run this once in a terminal; Codex opens your browser to sign in to {{ instance_brand }}.</p>
+            <div class="aic-term">
+              <div class="aic-term-head"><span class="aic-term-file">terminal</span><button type="button" class="aic-term-copy" data-copy="#cx-cmd">{{ ico.icon('doc', 13) }} Copy</button></div>
+              <pre class="aic-term-body" id="cx-cmd">codex mcp add agnes_server --url <span class="aic-term-url">{{ server_url }}/api/mcp/http</span></pre>
+            </div>
+            <div class="aic-callout">{{ ico.icon('link', 16) }}<span>One setup covers the Codex CLI, the Codex app and the IDE extension — they share <span class="aic-code">~/.codex/config.toml</span>.</span></div>
+          </div>
+        </div>
+        <div class="aic-sub">
+          <span class="aic-sub-icon">{{ ico.icon('user', 20) }}</span>
+          <div>
+            <h3 class="aic-sub-title">Authenticate</h3>
+            <p class="aic-sub-desc">If the browser did not open, or you need to sign in again later, run:</p>
+            <div class="aic-term">
+              <div class="aic-term-head"><span class="aic-term-file">terminal</span><button type="button" class="aic-term-copy" data-copy="#cx-login">{{ ico.icon('doc', 13) }} Copy</button></div>
+              <pre class="aic-term-body" id="cx-login">codex mcp login agnes_server</pre>
+            </div>
+            <p class="aic-sub-desc">Start a new Codex session to pick the server up. <span class="aic-code">codex mcp list</span> shows that <strong>agnes_server</strong> is configured; the question below shows that sign-in worked.</p>
+          </div>
+        </div>
+        <div class="aic-sub">
+          <span class="aic-sub-icon">{{ ico.icon('sparkle', 20) }}</span>
+          <div>
+            <h3 class="aic-sub-title">Verify connection</h3>
+            <p class="aic-sub-desc">Once you've authenticated, try asking Codex:</p>
+            <div class="aic-prompt">"What tables are available in {{ instance_brand }}?"</div>
+            <div class="aic-callout">{{ ico.icon('bulb', 16) }}<span>This connects the server tools only. For data on your laptop, your skills and session sync, follow <a href="/documentation/using-agnes-from-codex">Using {{ instance_brand }} from Codex</a>; that setup takes this server over.</span></div>
+          </div>
+        </div>

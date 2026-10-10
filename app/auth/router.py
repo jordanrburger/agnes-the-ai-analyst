@@ -366,7 +366,26 @@ async def refresh_groups(
     cheap on our side but each call costs a Workspace Admin SDK quota
     unit, so the limit guards the upstream quota.
     """
+    from app.auth.group_resync import account_syncs_from_google
     from app.auth.group_sync import apply_user_groups
+    from src.audit_helpers import log_safe
+
+    if not account_syncs_from_google(user["id"]):
+        log_safe(
+            user_id=user["id"],
+            action="auth.refresh_groups",
+            resource=f"user:{user['id']}",
+            params={"trigger": "manual", "refused": "not_google_account"},
+            result="denied",
+        )
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "error": "not_google_account",
+                "message": "This account does not sign in with Google, so it has no Workspace groups to refresh. "
+                "Sign in with Google once to link it.",
+            },
+        )
 
     # Read the membership graph through the repo factory so the diff
     # computation runs against the active backend — `user_group_members_repo()`

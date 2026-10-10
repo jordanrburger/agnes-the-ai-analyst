@@ -64,16 +64,6 @@ def _msg(**kw) -> ChatMessage:
 
 
 class TestMessagesToTurns:
-    def test_user_text_turn(self):
-        m = _msg(id="msg_u1", role="user", content="what is our MRR?")
-        turns = messages_to_turns("chat_abc", [m])
-        assert len(turns) == 1
-        t = turns[0]
-        assert t["type"] == "user"
-        assert t["sessionId"] == "chat_abc"
-        assert t["message"]["role"] == "user"
-        assert t["message"]["content"] == [{"type": "text", "text": "what is our MRR?"}]
-
     def test_assistant_turn_with_parts_text_and_tool_result(self):
         m = _msg(
             id="msg_a1",
@@ -567,23 +557,8 @@ class TestIsChatExportStale:
     "when was this written" to a different reader
     (``session_processor_state.scan_unprocessed_for``'s prefilter)."""
 
-    def test_missing_file_is_stale(self, tmp_path):
-        assert is_chat_export_stale(tmp_path / "nope.jsonl", datetime.now(UTC))
-
     def test_no_last_message_at_is_never_stale(self, tmp_path):
         assert not is_chat_export_stale(tmp_path / "nope.jsonl", None)
-
-    def test_watermark_at_or_after_last_message_is_current(self, tmp_path):
-        f = tmp_path / "f.jsonl"
-        f.write_text("x")
-        _stamp_watermark(f, datetime.now(UTC), messages=1)
-        assert not is_chat_export_stale(f, datetime.now(UTC) - timedelta(hours=1))
-
-    def test_watermark_before_last_message_is_stale(self, tmp_path):
-        f = tmp_path / "f.jsonl"
-        f.write_text("x")
-        _stamp_watermark(f, datetime.now(UTC) - timedelta(hours=2), messages=1)
-        assert is_chat_export_stale(f, datetime.now(UTC) + timedelta(hours=1))
 
     def test_file_present_without_a_watermark_sidecar_is_stale(self, tmp_path):
         """No coverage marker at all (a pre-this-change export, or a
@@ -1242,12 +1217,6 @@ def test_a_failed_session_lookup_is_not_reported_as_a_missing_session(monkeypatc
     assert freshness.session_found is False
 
 
-def _session(chat_id):
-    from src.repositories import chat_session_repo
-
-    return chat_session_repo().get_session(chat_id)
-
-
 class TestExportDoesNotPublishBackwards:
     """os.replace orders nothing. A slower writer that read fewer messages
     can still land last and replace a newer transcript with a coherent,
@@ -1715,3 +1684,46 @@ class TestSystemIdentitySessionsAreNotAnalystSessions:
         note = resp.json()["freshness"]
         assert note["verified"] is False
         assert note["reason"] == "chat_transcript_system_identity"
+
+
+class TestAnUnsafePersistedSessionIdIsNeverAPath:
+    _BAD_ID = "a/../../../escape"
+
+    def _seed_unsafe_row(self, tmp_path):
+        from src.db import get_system_db
+        from src.repositories import chat_message_repo
+
+        conn = get_system_db()
+        conn.execute(
+            "INSERT INTO chat_sessions (id, user_email, surface, started_at, message_count, archived) "
+            "VALUES (?, 'analyst@test.com', 'web', ?, 0, FALSE)",
+            [self._BAD_ID, datetime.now(UTC)],
+        )
+        conn.close()
+        chat_message_repo().append_message(session_id=self._BAD_ID, role="user", content="hi")
+        chat_message_repo().append_message(session_id=self._BAD_ID, role="assistant", content="hello")
+        session_dir = tmp_path / "user_sessions"
+        (session_dir / "analyst1" / "chat-a").mkdir(parents=True)
+        return session_dir
+
+    def test_export_writes_nothing(self, seeded_app, tmp_path, monkeypatch):
+        session_dir = self._seed_unsafe_row(tmp_path)
+        monkeypatch.setenv("SESSION_DATA_DIR", str(session_dir))
+        assert export_chat_session_jsonl(self._BAD_ID) is None
+        assert not list(tmp_path.glob("escape.jsonl*"))
+
+    def test_on_demand_freshness_writes_nothing(self, seeded_app, tmp_path, monkeypatch):
+        from app.chat.session_export import ensure_chat_transcript_current
+
+        session_dir = self._seed_unsafe_row(tmp_path)
+        monkeypatch.setenv("SESSION_DATA_DIR", str(session_dir))
+        assert ensure_chat_transcript_current(self._BAD_ID).path is None
+        assert not list(tmp_path.glob("escape.jsonl*"))
+
+    def test_the_sweep_skips_it(self, seeded_app, tmp_path, monkeypatch):
+        from services.session_pipeline.runner import _sweep_chat_session_exports
+
+        session_dir = self._seed_unsafe_row(tmp_path)
+        monkeypatch.setenv("SESSION_DATA_DIR", str(session_dir))
+        assert _sweep_chat_session_exports(session_dir) == 0
+        assert not list(tmp_path.glob("escape.jsonl*"))

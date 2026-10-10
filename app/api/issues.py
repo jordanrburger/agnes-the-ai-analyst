@@ -42,13 +42,16 @@ from uuid import uuid4
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Response
 from fastapi.responses import FileResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.auth.access import is_user_admin, require_admin
 from app.auth.dependencies import get_current_user
+from app.file_response import DisconnectAwareFileResponse
+from app.services.admin_queue_notify import refreshes_admin_queue
+from app.services.issue_file_links import LINK_PATH_PREFIX, links_available, size_in_mb
 from app.utils import get_data_dir
 from src import url_safety
-from src.models.issue_reports import ATTACHMENT_ID_RE, ISSUE_STATUS_ACTIVE, ISSUE_STATUSES
+from src.models.issue_reports import ATTACHMENT_ID_RE, ISSUE_STATUS_ACTIVE, ISSUE_STATUSES, WIRE_UPLOAD_MAX_BYTES
 
 logger = logging.getLogger(__name__)
 router = APIRouter(tags=["issues"])
@@ -80,15 +83,12 @@ _PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
 _INLINE_MEDIA_TYPES = frozenset({"image/png", "image/jpeg", "image/gif", "image/webp", "image/avif", "image/bmp"})
 
 
-#: The largest file a reporter may attach to a comment.
-#:
-#: The number is the SUPPORT TRANSPORT's, not this instance's and not the
-#: browser's: the outbound push carries a file base64-encoded inside a JSON
-#: envelope behind a 5 MiB request cap, and base64 inflates by four thirds.
-#: Enforced here although nothing sends yet (the sender is step 3) because a
-#: file accepted now that can never cross later is worse than a refusal at
-#: the moment the person picked it — they still have the file open.
-_MAX_UPLOAD_BYTES = 3_500_000
+_MAX_LINKED_UPLOAD_BYTES = 50_000_000
+
+
+def _upload_cap() -> int:
+    return _MAX_LINKED_UPLOAD_BYTES if links_available() else WIRE_UPLOAD_MAX_BYTES
+
 
 #: How many files may hang off one comment. A person clicking, not a tracker
 #: enumerating — which is why it is nothing like the inbound ``_MAX_ATTACHMENTS``
@@ -100,18 +100,14 @@ _MAX_UPLOADS_PER_COMMENT = 5
 #: needs no CSRF token. See :func:`post_comment_upload`.
 _UPLOAD_CONTENT_TYPE = "application/octet-stream"
 
-#: What a refused upload says. The cap is named in neither string, on
-#: purpose: the number is a transport detail nobody can act on, and the thing
-#: they CAN do is send the file the way that has always worked and reaches the
-#: same ticket. No address is named either — this file ships to every
-#: customer and the address is theirs, not this repository's.
-#:
-#: And no claim about how large a file email WOULD take. The obvious sentence
-#: to write there cites a ceiling nobody has measured: it is a per-site
-#: setting no API reports, and the largest anybody has actually put through is
-#: an order of magnitude below the figure that was being repeated.
-_TOO_LARGE_MESSAGE = "that file is too large to attach here"
-_TOO_LARGE_HINT = "email it to support instead — it reaches the same ticket"
+
+#: What a refused upload says. The limit is named because people can act on
+#: it: shrink a screenshot, trim a log, split a file. No alternative is
+#: offered: up to the cap a file already reaches support, and past it this
+#: instance knows no route that would.
+def _too_large_message(cap_bytes: int) -> str:
+    return f"that file is over {size_in_mb(cap_bytes)} MB, too large to attach here"
+
 
 #: A media type this instance is willing to record. Deliberately narrow: the
 #: value is a query parameter chosen by whoever is uploading, it is stored,
@@ -198,7 +194,8 @@ class IssueUnlinkExternal(BaseModel):
 
 
 class IssueQueueRow(BaseModel):
-    """One report in the admin issue queue."""
+    """One report, as both ``GET /api/admin/issues`` (every reporter) and
+    ``GET /api/issues/mine`` (the caller's own) return it."""
 
     id: str
     number: int
@@ -224,6 +221,7 @@ class IssueQueueRow(BaseModel):
     external_error: str | None = None
     external_category: str | None = None
     external_updated_at: datetime | None = None
+    external_replies_closed: bool = False
     next_attempt_at: datetime
     external_attempts: int
     screenshot_expected: bool
@@ -231,18 +229,71 @@ class IssueQueueRow(BaseModel):
     comment_count: int
 
 
+class IssueCommentUpload(BaseModel):
+    """A file attached to a comment; ``deletable`` says whether the caller may remove it."""
+
+    model_config = ConfigDict(extra="allow")
+
+    id: str
+    comment_id: str
+    filename: str
+    media_type: str
+    size_bytes: int
+    created_at: datetime
+    sent: bool
+    removed: bool
+    deletable: bool = False
+
+
+class IssueComment(BaseModel):
+    """One comment in a report's thread, with the files uploaded onto it."""
+
+    model_config = ConfigDict(extra="allow")
+
+    id: str
+    issue_id: str
+    author_id: str | None = None
+    author_email: str | None = None
+    author_display_name: str | None = None
+    author_kind: str
+    body: str
+    created_at: datetime
+    uploads: list[IssueCommentUpload] = []
+    removed_attachments: list[dict[str, Any]] = []
+
+
+class IssueDetail(IssueQueueRow):
+    """One report and its comment thread, as ``GET /api/issues/{id}`` returns it."""
+
+    model_config = ConfigDict(extra="allow")
+
+    comments: list[IssueComment]
+    max_upload_bytes: int
+
+
 class IssueQueueTruncated(BaseModel):
     limit: int
     total: int
 
 
+class IssueMirrorGap(BaseModel):
+    name: str
+    why: str
+
+
 class IssueQueueEnvelope(BaseModel):
-    """One page of the admin issue queue."""
+    """``_envelope``'s shape, shared by the admin queue and a caller's own
+    ``/api/issues/mine`` list. ``categorizes`` says whether the Category
+    column can ever fill on this instance; ``null`` means unknown.
+    ``mirror_gap`` is set on the admin queue only: the settings that stop
+    reports reaching an external support tracker while reports are waiting
+    to go out."""
 
     data: list[IssueQueueRow]
     count: int
     truncated: IssueQueueTruncated | None = None
     categorizes: bool | None = None
+    mirror_gap: list[IssueMirrorGap] | None = None
 
 
 def _err(status: int, code: str, message: str, hint: str | None = None) -> HTTPException:
@@ -250,6 +301,32 @@ def _err(status: int, code: str, message: str, hint: str | None = None) -> HTTPE
     if hint:
         detail["hint"] = hint
     return HTTPException(status_code=status, detail=detail)
+
+
+_REPLIES_CLOSED_MESSAGE = "This report is closed. If you still need help, report a new problem."
+
+
+def _replies_closed() -> HTTPException:
+    return _err(409, "replies_closed", _REPLIES_CLOSED_MESSAGE)
+
+
+def _add_comment(repo: Any, issue_id: str, **fields: Any) -> dict:
+    from src.repositories.issue_reports_pg import IssueRepliesClosed
+
+    try:
+        return repo.add_comment(issue_id, **fields)
+    except IssueRepliesClosed:
+        raise _replies_closed() from None
+
+
+def _create_upload(repo: Any, **fields: Any) -> dict | None:
+    from src.repositories.issue_reports_pg import IssueRepliesClosed
+
+    try:
+        return repo.create_upload(**fields)
+    except IssueRepliesClosed:
+        (upload_dir(fields["issue_id"]) / fields["upload_id"]).unlink(missing_ok=True)
+        raise _replies_closed() from None
 
 
 def _clean(value: str | None) -> str | None:
@@ -468,7 +545,9 @@ def attachment_rel_path(issue_id: str, attachment_id: str) -> str:
     return f"issues/{issue_id}/attachments/{attachment_id}"
 
 
-def _serve_stored_file(directory: Path, file_id: str, *, filename: Any, media_type: Any) -> FileResponse:
+def _serve_stored_file(
+    directory: Path, file_id: str, *, filename: Any, media_type: Any, download_only: bool = False
+) -> FileResponse:
     """Stream one stored file on an issue, or refuse with a 404.
 
     **One security contract, one copy.** The id re-validation, the path
@@ -507,8 +586,8 @@ def _serve_stored_file(directory: Path, file_id: str, *, filename: Any, media_ty
     # generic one. A media type is a browser instruction, and this one was
     # chosen by whoever uploaded the file.
     resolved = _declared_media_type(media_type)
-    inline = resolved in _INLINE_MEDIA_TYPES
-    return FileResponse(
+    inline = resolved in _INLINE_MEDIA_TYPES and not download_only
+    response = DisconnectAwareFileResponse(
         path,
         media_type=resolved if inline else "application/octet-stream",
         headers={
@@ -531,6 +610,16 @@ def _serve_stored_file(directory: Path, file_id: str, *, filename: Any, media_ty
             "Content-Security-Policy": "frame-ancestors 'self'; object-src 'none'; base-uri 'none'",
         },
     )
+    if download_only:
+        response.headers.update(
+            {
+                "X-Frame-Options": "DENY",
+                "Cache-Control": "private, no-store",
+                "Content-Security-Policy": "default-src 'none'; sandbox",
+                "Referrer-Policy": "no-referrer",
+            }
+        )
+    return response
 
 
 @contextmanager
@@ -1024,6 +1113,9 @@ async def post_comment_upload(
     comment would attribute it to them. Nothing legitimate does it — a client
     uploads onto the comment it has just been handed a 201 for — and the
     answer is 404 rather than 403, like every other ownership refusal here.
+
+    ``409 replies_closed`` once the support tracker has closed the report,
+    the same refusal ``add_comment`` gives.
     """
     # **The free guards first, before a single database round trip.** The
     # content type and the filename are a string compare each, and they are
@@ -1052,6 +1144,8 @@ async def post_comment_upload(
         raise _err(400, "filename_too_long", "filename must be under 256 characters")
 
     row = _owned_or_admin(repo, issue_id, user)
+    if row.get("external_replies_closed"):
+        raise _replies_closed()
     author_id, _ = _reporter(user)
     comment = repo.get_comment(comment_id)
     if not comment or str(comment["issue_id"]) != str(row["id"]) or not _is_comment_author(comment, user):
@@ -1062,6 +1156,7 @@ async def post_comment_upload(
     # by construction, which is what lets the serve route re-validate the
     # string a URL supplied and mean something by it.
     upload_id = uuid4().hex
+    cap = _upload_cap()
     # **Streamed to disk, never buffered whole.** `await request.body()`
     # accumulates every chunk in a list and then joins them, so an upload at
     # the cap held about twice its own size in memory, per concurrent request,
@@ -1075,16 +1170,17 @@ async def post_comment_upload(
         with tmp.open("wb") as fh:
             async for chunk in request.stream():
                 size += len(chunk)
-                if size > _MAX_UPLOAD_BYTES:
+                if size > cap:
                     # Raised INSIDE the context manager, so the partial file
                     # is unlinked on the way out and a refused upload leaves
                     # nothing behind.
-                    raise _err(413, "upload_too_large", _TOO_LARGE_MESSAGE, _TOO_LARGE_HINT)
+                    raise _err(413, "upload_too_large", _too_large_message(cap))
                 fh.write(chunk)
         if not size:
             raise _err(400, "empty_upload", "the upload body is empty")
 
-    upload = repo.create_upload(
+    upload = _create_upload(
+        repo,
         upload_id=upload_id,
         comment_id=comment_id,
         issue_id=row["id"],
@@ -1137,6 +1233,13 @@ _ALREADY_SENT = (
     "already_sent",
     "this file has been sent to support, or may have been, so deleting it here would not remove their copy",
     "ask support to remove it from the ticket; it then disappears here too",
+)
+
+_ALREADY_LINKED = (
+    409,
+    "already_sent",
+    "this file has been sent to support as a download link, so deleting it here would not remove a copy they saved",
+    "ask support to delete any copy they saved",
 )
 
 
@@ -1219,7 +1322,7 @@ async def delete_comment_upload(
             )
         # Sent, or a send was attempted: either may have put the file on the
         # tracker.
-        raise _err(*_ALREADY_SENT)
+        raise _err(*(_ALREADY_LINKED if fresh.get("link_sent_at") else _ALREADY_SENT))
 
     from src.audit_helpers import log_safe
 
@@ -1279,7 +1382,64 @@ async def get_comment_upload(
     )
 
 
-@router.get("/api/issues/mine")
+_LINK_NOT_FOUND = (404, "issue_not_found", "no such file")
+
+
+@router.get(
+    LINK_PATH_PREFIX + "/{issue_id}/{upload_id}/{expires}/{signature}",
+    response_class=DisconnectAwareFileResponse,
+    responses={200: {"content": {"application/octet-stream": {}}}},
+)
+def download_linked_upload(issue_id: str, upload_id: str, expires: str, signature: str) -> FileResponse:
+    """Download a reporter's file through the signed link its comment carried to support.
+
+    **No login, on purpose.** A file over the support transport's attachment
+    cap (3.5 MB) cannot cross as an attachment, so the copy of the comment
+    sent to the support tracker carries a link to it instead, and the person
+    who follows that link works in the tracker with no account on this
+    instance. A file mirrored into the tracker stays there indefinitely; a
+    link that expires 30 days after the comment was sent is less exposure
+    over time. The trade is that whoever holds a copied URL can download the
+    file until it expires. These guards bound that:
+
+    * the path carries an HMAC-SHA256 signature over this report, this upload
+      and the expiry, under a key derived only for these links from the
+      server's signing secret, compared in constant time and checked BEFORE
+      anything is read from the database;
+    * a bad signature, an expired link, a deleted upload and a missing file
+      all answer the same 404, so the route is no oracle for which ids exist;
+    * the file is always a download: ``Content-Disposition: attachment``,
+      ``application/octet-stream``, ``nosniff`` and a sandboxing CSP, so an
+      uploaded HTML or SVG never renders in this instance's origin;
+      ``Cache-Control: private, no-store``;
+    * no session is read or written, and every download is audit-logged with
+      the upload id (never the bytes).
+    """
+    from app.services.issue_file_links import verify
+
+    if not ATTACHMENT_ID_RE.match(issue_id) or not ATTACHMENT_ID_RE.match(upload_id):
+        raise _err(*_LINK_NOT_FOUND)
+    if not verify(issue_id, upload_id, expires, signature):
+        raise _err(*_LINK_NOT_FOUND)
+    directory = upload_dir(issue_id)
+    upload = _issues_repo().get_upload(issue_id, upload_id)
+    if not upload or upload.get("removed_at") or not (directory / upload_id).is_file():
+        raise _err(*_LINK_NOT_FOUND)
+
+    from src.audit_helpers import log_safe
+
+    log_safe(
+        user_id=None,
+        action="issue.file_link_download",
+        resource=issue_id,
+        params={"upload_id": upload_id, "comment_id": str(upload["comment_id"])},
+    )
+    return _serve_stored_file(
+        directory, upload_id, filename=upload["filename"], media_type=upload["media_type"], download_only=True
+    )
+
+
+@router.get("/api/issues/mine", response_model=IssueQueueEnvelope)
 async def list_my_issues(
     status: str | None = None,
     limit: int = 50,
@@ -1290,10 +1450,13 @@ async def list_my_issues(
     st, lim = _status_or_400(status), _clamp(limit)
     reporter_id, _ = _reporter(user)
     rows = repo.list_for_user(reporter_id, status=st, limit=lim)
-    return _envelope(rows, repo.count_for_user(reporter_id, status=st), lim)
+    from app.web.router import _support_tracker_categorizes
+
+    envelope = _envelope(rows, repo.count_for_user(reporter_id, status=st), lim)
+    return {**envelope, "categorizes": _support_tracker_categorizes()}
 
 
-@router.get("/api/issues/{issue_id}")
+@router.get("/api/issues/{issue_id}", response_model=IssueDetail)
 async def get_issue(
     issue_id: str,
     user: dict = Depends(get_current_user),
@@ -1314,10 +1477,10 @@ async def get_issue(
             # A removed upload that is still listed was sent (support removed
             # it), so `sent` alone decides.
             upload["deletable"] = own and not upload["sent"]
-    return {**row, "comments": comments}
+    return {**row, "comments": comments, "max_upload_bytes": _upload_cap()}
 
 
-@router.post("/api/issues/{issue_id}/comments", status_code=201)
+@router.post("/api/issues/{issue_id}/comments", status_code=201, response_model=IssueComment)
 async def add_comment(
     issue_id: str,
     body: CommentCreate,
@@ -1331,6 +1494,9 @@ async def add_comment(
     taken from the caller: ``reporter`` when the author filed the report,
     ``admin`` otherwise. The third kind, ``support``, is written only by the
     inbound push and is never one of these.
+
+    ``409 replies_closed`` once the support tracker has closed the report:
+    neither the reporter nor an admin can reply on it any more.
     """
     row = _owned_or_admin(repo, issue_id, user)
     # **The text may be empty when files are announced.** A reply that is only
@@ -1343,7 +1509,8 @@ async def add_comment(
         raise _err(400, "missing_body", "comment body is required")
     author_id, author_email = _reporter(user)
     kind = "reporter" if row["created_by"] == author_id else "admin"
-    comment = repo.add_comment(
+    comment = _add_comment(
+        repo,
         row["id"],
         author_id=author_id,
         author_email=author_email,
@@ -1393,14 +1560,19 @@ async def list_issue_queue(
     repo: Any = Depends(_issues_repo),
 ):
     """The full queue across every reporter (admin only)."""
-    from app.web.router import _support_tracker_categorizes
+    from app.web.router import _support_mirror_gap, _support_tracker_categorizes
 
     st, lim = _status_or_400(status), _clamp(limit)
     envelope = _envelope(repo.list_all(status=st, limit=lim), repo.count_all(status=st), lim)
-    return {**envelope, "categorizes": _support_tracker_categorizes()}
+    return {
+        **envelope,
+        "categorizes": _support_tracker_categorizes(),
+        "mirror_gap": [{"name": name, "why": why} for name, why in _support_mirror_gap()],
+    }
 
 
 @router.post("/api/admin/issues/{issue_id}/resolve")
+@refreshes_admin_queue
 async def resolve_issue(
     issue_id: str,
     body: IssueResolve,

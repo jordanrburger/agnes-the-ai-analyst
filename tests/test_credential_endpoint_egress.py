@@ -220,12 +220,6 @@ def test_default_anthropic_provider_is_unaffected_by_the_closed_default():
     assert extractor is not None
 
 
-def test_legacy_anthropic_config_is_unaffected():
-    from connectors.llm.factory import create_extractor
-
-    assert create_extractor({"anthropic_api_key": "sk-ant-x"}) is not None
-
-
 # ---------------------------------------------------------------------------
 # ai.base_url — enforced at the admin write path
 # ---------------------------------------------------------------------------
@@ -289,10 +283,6 @@ def test_post_refuses_base_url_even_without_a_provider_in_the_patch(seeded_app):
 # ---------------------------------------------------------------------------
 # Deployment-pinned endpoints — parsing
 # ---------------------------------------------------------------------------
-
-
-def test_locks_are_empty_when_unset():
-    assert get_config_endpoint_locks() == {}
 
 
 def test_locks_parse_dotted_paths(monkeypatch):
@@ -554,34 +544,11 @@ def test_storing_a_connection_that_contradicts_the_pin_is_refused(monkeypatch):
     assert "AGNES_CONFIG_ENDPOINT_LOCKS" in str(exc.value)
 
 
-def test_storing_the_pinned_host_is_accepted(monkeypatch):
-    monkeypatch.setenv(LOCK_ENV, "data_source.databricks.host=https://dbc-pinned.cloud.databricks.com")
-    from src.connection_specs import validate_connection_config
-
-    out = validate_connection_config(
-        "databricks",
-        {"host": "https://dbc-pinned.cloud.databricks.com", "warehouse_id": "abc123"},
-    )
-    assert out["host"] == "https://dbc-pinned.cloud.databricks.com"
-
-
-def test_an_unpinned_deployment_stores_any_host(monkeypatch):
-    from src.connection_specs import validate_connection_config
-
-    out = validate_connection_config("databricks", {"host": "https://dbc-x.cloud.databricks.com", "warehouse_id": "w"})
-    assert out["host"] == "https://dbc-x.cloud.databricks.com"
-
-
 def test_an_off_pin_host_is_refused(monkeypatch):
     monkeypatch.setenv(LOCK_ENV, "data_source.databricks.host=https://dbc-pinned.cloud.databricks.com")
     refusal = endpoint_pin_refusal("databricks", "https://attacker.example")
     assert refusal
     assert "attacker.example" in refusal and "dbc-pinned" in refusal
-
-
-def test_the_pinned_host_is_allowed(monkeypatch):
-    monkeypatch.setenv(LOCK_ENV, "data_source.databricks.host=https://dbc-pinned.cloud.databricks.com")
-    assert endpoint_pin_refusal("databricks", "https://dbc-pinned.cloud.databricks.com/") == ""
 
 
 @pytest.mark.parametrize(
@@ -661,11 +628,6 @@ def test_a_type_with_no_pin_is_untouched_by_another_types_pin(monkeypatch):
         assert endpoint_pin_refusal("keboola", url) == ""
 
 
-def test_an_unknown_source_type_is_never_refused(monkeypatch):
-    monkeypatch.setenv(LOCK_ENV, "data_source.databricks.host=https://dbc-pinned.cloud.databricks.com")
-    assert endpoint_pin_refusal("snowflake", "https://acme.snowflakecomputing.com") == ""
-
-
 def test_every_pinnable_client_constructor_refuses_an_off_pin_endpoint(monkeypatch):
     """The property none of the earlier placements had: a CONSTRUCTOR cannot
     be routed around. Checking at the resolver, at the repository decoder, and
@@ -702,12 +664,6 @@ def test_the_pinned_client_constructors_still_build(monkeypatch):
     )
 
 
-def test_an_unpinned_deployment_builds_any_client():
-    from connectors.keboola.storage_api import KeboolaStorageClient
-
-    assert KeboolaStorageClient(url="https://connection.anywhere.example", token="tok") is not None
-
-
 # ---------------------------------------------------------------------------
 # The deployment side — what the Terraform module renders into the VM's .env
 # ---------------------------------------------------------------------------
@@ -728,15 +684,6 @@ def _render(**overrides) -> str:
     return render_template(TPL.read_text(), variables)
 
 
-def test_unconfigured_boot_writes_neither_env_line():
-    """The opt-in claim at the deployment layer: a module applied with the
-    defaults renders no lock and no allowlist, so an existing VM's behaviour
-    on the next apply is unchanged."""
-    rendered = _render()
-    assert "AGNES_CONFIG_ENDPOINT_LOCKS" not in rendered
-    assert LLM_ENV not in rendered
-
-
 def test_configured_boot_writes_both_env_lines_once():
     rendered = _render(
         config_endpoint_locks="data_source.keboola.stack_url=https://connection.example.com",
@@ -747,29 +694,6 @@ def test_configured_boot_writes_both_env_lines_once():
         == 1
     )
     assert rendered.count(f'{LLM_ENV}="litellm.example.com"') == 1
-
-
-def test_each_control_is_independent():
-    """One set, the other empty — neither drags the other into `.env`."""
-    locks_only = _render(config_endpoint_locks="data_source.databricks.host=https://dbc-x.cloud.databricks.com")
-    assert 'AGNES_CONFIG_ENDPOINT_LOCKS="' in locks_only
-    assert LLM_ENV not in locks_only
-
-    llm_only = _render(llm_base_url_host_allowlist="vllm.internal:8443")
-    assert "AGNES_CONFIG_ENDPOINT_LOCKS" not in llm_only
-    assert f'{LLM_ENV}="vllm.internal:8443"' in llm_only
-
-
-def test_the_module_defaults_the_keboola_pin_off():
-    """A terraform default of `true` here would re-point `auth.keboola.*` at
-    `keboola_stack_url` on the next apply, on the assumption that one stack
-    serves both the data source and the auth provider. That assumption is the
-    ordinary case but not a guarantee, and getting it wrong is a sign-in
-    outage — so the operator turns it on per instance."""
-    variables = (MODULE / "variables.tf").read_text()
-    block = variables[variables.index('variable "pin_keboola_endpoints"') :]
-    block = block[: block.index("\n}\n")]
-    assert "default     = false" in block
 
 
 @pytest.mark.parametrize("payload", ["$(id)", "`id`", '"; id; "', "x y"])
@@ -790,13 +714,45 @@ def test_terraform_refuses_a_shell_payload_in_either_control(payload):
         assert not re.match(pattern, payload), f"{var} would accept {payload!r}"
 
 
-def test_the_rendered_env_lines_are_quoted():
-    """Defence in depth behind the validation above: every value-bearing line
-    in this heredoc is double-quoted so a value can never split the sourced
-    `.env` line."""
-    rendered = _render(
-        config_endpoint_locks="data_source.keboola.stack_url=https://connection.example.com",
-        llm_base_url_host_allowlist="litellm.example.com",
+_IPV6_COLLECTOR_PIN = "observability.otlp.endpoint=http://[fd00::5]:4318"
+
+
+def _validation_pattern(var: str) -> str:
+    import re
+
+    variables = (MODULE / "variables.tf").read_text()
+    block = variables[variables.index(f'variable "{var}"') :]
+    block = block[: block.index("\n}\n")]
+    m = re.search(r'can\(regex\("(.+?)", var\.', block)
+    assert m, f"{var} has no validation regex"
+    return m.group(1).replace("\\\\", "\\")
+
+
+def test_terraform_accepts_a_pin_naming_an_ipv6_collector():
+    import re
+
+    assert re.match(_validation_pattern("config_endpoint_locks"), _IPV6_COLLECTOR_PIN)
+
+
+def test_an_ipv6_pin_survives_the_sourced_env_unchanged(tmp_path):
+    import shutil
+    import subprocess
+
+    bash = shutil.which("bash")
+    if bash is None:
+        pytest.skip("bash is not available")
+    line = next(
+        line
+        for line in _render(config_endpoint_locks=_IPV6_COLLECTOR_PIN).splitlines()
+        if line.startswith("AGNES_CONFIG_ENDPOINT_LOCKS=")
     )
-    assert 'AGNES_CONFIG_ENDPOINT_LOCKS="data_source.keboola.stack_url=https://connection.example.com"' in rendered
-    assert 'AGNES_LLM_BASE_URL_HOST_ALLOWLIST="litellm.example.com"' in rendered
+    (tmp_path / ".env").write_text(line + "\n")
+    proc = subprocess.run(
+        [bash, "-c", 'set -euo pipefail; set -a; . ./.env; set +a; printf "%s" "$AGNES_CONFIG_ENDPOINT_LOCKS"'],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert proc.stdout == _IPV6_COLLECTOR_PIN

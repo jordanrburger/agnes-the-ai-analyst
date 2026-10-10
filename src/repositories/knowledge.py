@@ -832,8 +832,18 @@ class KnowledgeRepository:
         Decision 4). Dicts are JSON-encoded into the existing TEXT column so
         no schema migration is needed; the read side decodes back to dict.
         """
+        return self._insert_contradiction(item_a_id, item_b_id, explanation, severity, suggested_resolution)
+
+    def _insert_contradiction(
+        self,
+        item_a_id: str,
+        item_b_id: str,
+        explanation: str,
+        severity: str | None,
+        suggested_resolution: Any | None,
+    ) -> str:
         if isinstance(suggested_resolution, dict):
-            suggested_resolution_db: Optional[str] = json.dumps(suggested_resolution)
+            suggested_resolution_db: str | None = json.dumps(suggested_resolution)
         else:
             suggested_resolution_db = suggested_resolution
         contradiction_id = f"kc_{uuid.uuid4().hex[:12]}"
@@ -844,6 +854,38 @@ class KnowledgeRepository:
             [contradiction_id, item_a_id, item_b_id, explanation, severity, suggested_resolution_db],
         )
         return contradiction_id
+
+    def create_contradiction_unless_open(
+        self,
+        item_a_id: str,
+        item_b_id: str,
+        explanation: str,
+        severity: str | None = None,
+        suggested_resolution: Any | None = None,
+    ) -> tuple[str, bool]:
+        self.conn.execute("BEGIN")
+        committed = False
+        try:
+            row = self.conn.execute(
+                """SELECT id FROM knowledge_contradictions
+                WHERE COALESCE(resolved, FALSE) = FALSE
+                  AND ((item_a_id = ? AND item_b_id = ?) OR (item_a_id = ? AND item_b_id = ?))
+                ORDER BY detected_at DESC LIMIT 1""",
+                [item_a_id, item_b_id, item_b_id, item_a_id],
+            ).fetchone()
+            if row is not None:
+                result = (row[0], False)
+            else:
+                result = (
+                    self._insert_contradiction(item_a_id, item_b_id, explanation, severity, suggested_resolution),
+                    True,
+                )
+            self.conn.execute("COMMIT")
+            committed = True
+        finally:
+            if not committed:
+                self.conn.execute("ROLLBACK")
+        return result
 
     @staticmethod
     def _decode_suggested_resolution(row: Dict[str, Any]) -> Dict[str, Any]:
@@ -962,11 +1004,19 @@ class KnowledgeRepository:
             [a, b, relation_type, score],
         )
 
+    _OPEN_ITEMS_ONLY_SQL = (
+        " AND EXISTS (SELECT 1 FROM knowledge_items a"
+        " WHERE a.id = knowledge_item_relations.item_a_id AND a.status IN ('pending', 'approved'))"
+        " AND EXISTS (SELECT 1 FROM knowledge_items b"
+        " WHERE b.id = knowledge_item_relations.item_b_id AND b.status IN ('pending', 'approved'))"
+    )
+
     def list_relations(
         self,
         relation_type: Optional[str] = None,
         resolved: Optional[bool] = None,
         limit: int = 100,
+        open_items_only: bool = False,
     ) -> List[Dict[str, Any]]:
         sql = "SELECT * FROM knowledge_item_relations WHERE 1=1"
         params: List[Any] = []
@@ -976,6 +1026,8 @@ class KnowledgeRepository:
         if resolved is not None:
             sql += " AND resolved = ?"
             params.append(resolved)
+        if open_items_only:
+            sql += self._OPEN_ITEMS_ONLY_SQL
         sql += " ORDER BY created_at DESC LIMIT ?"
         params.append(limit)
         return self._rows_to_dicts(self.conn.execute(sql, params).fetchall())
@@ -984,6 +1036,7 @@ class KnowledgeRepository:
         self,
         relation_type: Optional[str] = None,
         resolved: Optional[bool] = None,
+        open_items_only: bool = False,
     ) -> int:
         """Count relation rows matching the given filters.
 
@@ -998,6 +1051,8 @@ class KnowledgeRepository:
         if resolved is not None:
             sql += " AND resolved = ?"
             params.append(resolved)
+        if open_items_only:
+            sql += self._OPEN_ITEMS_ONLY_SQL
         return self.conn.execute(sql, params).fetchone()[0]
 
     def resolve_relation(
@@ -1354,10 +1409,7 @@ class KnowledgeRepository:
     ) -> List[Dict[str, Any]]:
         """Same-domain candidates for LLM-based contradiction judgment.
 
-        Domain is the only narrowing applied at the SQL layer. Topic / content
-        matching is delegated to the LLM judge in
-        services.corporate_memory.contradiction.find_and_judge() — see ADR
-        Decision 4. The brittle keyword-substring layer that used to live here
+        Domain is the only narrowing applied at the SQL layer. The brittle keyword-substring layer that used to live here
         was removed; it had recall holes (synonyms, paraphrases) and the
         domain conjunct alone is enough as a hard ACL.
 

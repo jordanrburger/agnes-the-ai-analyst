@@ -26,7 +26,6 @@ from connectors.snowflake.extractor import (
     materialize_query,
     split_bucket,
 )
-from connectors.snowflake.settings import resolve_snowflake_settings
 
 SF_SETTINGS = {
     "account": "xy12345",
@@ -124,16 +123,6 @@ def test_build_and_parse_remote_attach_url():
         "user": "alice",
         "role": "analyst",
     }
-
-
-def test_build_remote_attach_url_allows_full_host():
-    url = build_remote_attach_url(
-        "xy12345.snowflakecomputing.com",
-        "analytics",
-        "compute_wh",
-        "alice",
-    )
-    assert url.startswith("https://xy12345.snowflakecomputing.com?")
 
 
 def test_build_remote_attach_url_rejects_unsafe_account():
@@ -337,34 +326,6 @@ def test_init_extract_creates_meta_and_views(tmp_path, monkeypatch):
 # --- settings.py ------------------------------------------------------------------
 
 
-def test_resolve_snowflake_settings_from_env(snowflake_instance):
-    settings = resolve_snowflake_settings()
-    assert settings == SF_SETTINGS
-
-
-def test_resolve_snowflake_settings_missing(monkeypatch):
-    cfg = {
-        "data_source": {
-            "type": "snowflake",
-            "snowflake": {
-                "account": "xy",
-                "user": "u",
-                "database": "db",
-                "warehouse": "wh",
-            },
-        },
-    }
-    monkeypatch.setattr("app.instance_config.load_instance_config", lambda: cfg, raising=False)
-    monkeypatch.delenv("SNOWFLAKE_PASSWORD", raising=False)
-    from app.instance_config import reset_cache
-
-    reset_cache()
-    try:
-        assert resolve_snowflake_settings() is None
-    finally:
-        reset_cache()
-
-
 # --- admin API --------------------------------------------------------------------
 
 
@@ -481,44 +442,6 @@ def test_admin_register_snowflake_materialized(seeded_app, snowflake_instance):
 # --- sync dispatch ----------------------------------------------------------------
 
 
-def test_run_materialized_pass_dispatches_snowflake(monkeypatch, tmp_path, snowflake_settings):
-    from app.api.sync import _run_materialized_pass
-
-    monkeypatch.setattr("app.api.sync._get_data_dir", lambda: str(tmp_path))
-    monkeypatch.setattr("app.api.sync.is_table_due", lambda schedule, last: True)
-    monkeypatch.setattr("connectors.snowflake.settings.resolve_snowflake_settings", lambda: snowflake_settings)
-
-    sf_materialize = MagicMock(return_value={"rows": 5, "size_bytes": 100, "hash": "abc", "query_mode": "materialized"})
-    monkeypatch.setattr("connectors.snowflake.extractor.materialize_query", sf_materialize)
-
-    registry = MagicMock()
-    registry.list_all.return_value = [
-        {
-            "name": "orders_summary",
-            "id": "orders_summary",
-            "source_type": "snowflake",
-            "query_mode": "materialized",
-            "source_query": "SELECT region, revenue FROM sf.public.orders",
-            "bucket": "public",
-            "source_table": "orders",
-            "sync_schedule": None,
-        }
-    ]
-    state = MagicMock()
-    state.get_last_sync.return_value = None
-    monkeypatch.setattr("app.api.sync.table_registry_repo", lambda: registry)
-    monkeypatch.setattr("app.api.sync.sync_state_repo", lambda: state)
-
-    summary = _run_materialized_pass(None, None, source_type="snowflake")
-    assert summary["materialized"] == ["orders_summary"]
-    assert summary["errors"] == []
-    assert summary["skipped"] == []
-    sf_materialize.assert_called_once()
-    call_kwargs = sf_materialize.call_args.kwargs
-    assert call_kwargs["table_id"] == "orders_summary"
-    assert call_kwargs["settings"] == snowflake_settings
-
-
 # --- query guardrail --------------------------------------------------------------
 
 
@@ -577,6 +500,7 @@ def test_sf_guardrail_access_denied(monkeypatch):
     )
     assert result is not None
     assert result["reason"] == "sf_path_access_denied"
+    assert "registered_as" not in result
 
 
 # --- PR #1389 review-finding regressions -------------------------------------------

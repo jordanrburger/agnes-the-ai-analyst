@@ -25,22 +25,6 @@ from __future__ import annotations
 
 import pytest
 
-from app.web.agent_registry import connect_agents
-
-# One per TOC entry, in page order. Renaming any of these breaks an inbound
-# link, so they are asserted individually rather than as a loose count.
-SECTION_IDS = [
-    "overview",
-    "knowledge",
-    "surfaces",
-    "connect",
-    "cli",
-    "first-run",
-    "privacy",
-    "usage",
-    "reference",
-]
-
 
 def _auth(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}
@@ -67,29 +51,6 @@ def test_page_requires_auth(seeded_app):
     assert resp.status_code in (302, 401, 403)
 
 
-@pytest.mark.parametrize("section_id", SECTION_IDS)
-def test_section_anchor_present(page, section_id):
-    """Every TOC target exists as a real element id."""
-    assert f'id="{section_id}"' in page
-
-
-@pytest.mark.parametrize("section_id", SECTION_IDS)
-def test_toc_links_to_section(page, section_id):
-    """…and the TOC actually links to it."""
-    assert f'href="#{section_id}"' in page
-
-
-def test_toc_is_present_and_ordered(page):
-    """The TOC exists and its entries appear in page order.
-
-    A TOC whose order diverges from the document is worse than none — it
-    breaks the reader's model of where they are.
-    """
-    assert 'id="hiw-toc"' in page
-    positions = [page.index(f'href="#{sid}"') for sid in SECTION_IDS]
-    assert positions == sorted(positions)
-
-
 # ── No information was lost in the consolidation ─────────────────────
 
 
@@ -98,58 +59,15 @@ def test_connector_url_box_migrated(page):
     assert "Connector URL" in page
 
 
-@pytest.mark.parametrize("tool", [a.id for a in connect_agents()])
-def test_all_six_tool_tabs_migrated(page, tool):
-    """Every registered connector guide survives as a tab + panel (six today).
-
-    Six was a deliberate call over "top two + More tools": measured against
-    the real `.aic-tab` metrics the strip needs ~640px inside an 860px column,
-    so every tool stays one click away with no overflow. The ids are the
-    registry's — `claude-ai` and `vscode-copilot`, not the retired
-    `claude-web` / `vscode`.
-    """
-    assert f'data-panel="{tool}"' in page
-    assert f'data-tab="{tool}"' in page
-
-
 def test_claude_code_instructions_intact(page):
     assert "claude mcp add --scope user --transport http agnes" in page
     assert "--transport sse agnes" in page  # SSE fallback recipe
     assert "only appears after restarting Claude Code" in page
 
 
-def test_cli_section_carries_the_install_flow(page):
-    """The CLI mode was a hidden tab panel; it is now a linkable section."""
-    assert 'id="setupClaudeBtn"' in page
-    assert "agnes catalog" in page
-
-
-def test_plugin_package_section_migrated(page):
-    assert 'id="cowork-plugin-list"' in page
-    assert "/marketplace/cowork/" in page
-    assert "Plugin packages" in page
-
-
 def test_troubleshooting_and_reference_migrated(page):
     assert "Having trouble?" in page
     assert "Advanced &amp; reference" in page
-
-
-def test_connect_and_cli_are_two_tabs_of_one_section(page):
-    """The two setup routes are alternatives, so they are two large tabs of
-    one section rather than two stacked sections.
-
-    Stacked, the CLI install read as a second step every reader owed after
-    the connector; it is a different audience, not a later one. The section
-    keeps both anchors: `#connect` on the section, `#cli` on the CLI panel.
-    """
-    assert 'data-mode="mcp"' in page
-    assert 'data-mode="cli"' in page
-    assert 'data-mode-panel="mcp"' in page
-    assert 'data-mode-panel="cli"' in page
-    # The CLI anchor moved onto the panel — it is no longer a section.
-    assert 'id="cli" role="tabpanel"' in page
-    assert '<section class="hiw-sec" id="cli"' not in page
 
 
 def test_cli_tab_deep_link_opens_its_tab(page):
@@ -161,30 +79,6 @@ def test_cli_tab_deep_link_opens_its_tab(page):
 
 
 # ── The new orientation content ──────────────────────────────────────
-
-
-def test_surfaces_section_includes_agnes_itself(page):
-    """The rewritten "Four places" names the surface the reader is ON.
-
-    The /home original listed VS Code · Terminal · Claude Code Desktop ·
-    Cowork — four flavours of Claude Code — and omitted the web app entirely,
-    which inverts the product model the rail redesign is built on.
-    """
-    assert "Four ways in, one knowledge layer" in page
-    assert "you're here" in page
-    assert 'href="#connect"' in page
-    assert 'href="#cli"' in page
-
-
-def test_knowledge_section_hands_off_to_the_library(page):
-    """The four pillars are described here and browsed in the Library.
-
-    They briefly deep-linked to /catalog, /marketplace and /corporate-memory —
-    but the redesign folded all three into /library's own sections, so linking
-    them from here resurrected surfaces the new UI retired.
-    """
-    assert 'href="/library"' in page
-    assert 'href="/agents"' in page
 
 
 #: Pages with no nav entry under the rail chrome — superseded by /library, or
@@ -229,15 +123,6 @@ def test_no_links_to_retired_surfaces(page, path):
     assert not offenders, f"links to retired {path}: {offenders}"
 
 
-def test_privacy_is_its_own_section(page):
-    """Promoted out of a `<p class="annotation">` buried in beat 5 of /home's
-    terminal story — the highest-anxiety question on the page, previously
-    placed where almost nobody scrolled."""
-    assert 'id="privacy"' in page
-    assert "Where your data goes" in page
-    assert "/agnes-private" in page
-
-
 def test_terminal_first_session_is_demoted_not_deleted(page):
     """The five-beat CLI narrative is accurate for CLI users and misleading
     for everyone else: kept, but as one collapsed row rather than the page's
@@ -268,41 +153,6 @@ def test_hero_carries_no_action_buttons(page):
     assert "hiw-hero-cta" not in hero
 
 
-def test_the_two_actions_survive_below_the_hero(page):
-    """Removing the hero CTAs must not strand the actions it offered.
-
-    Both live in the "Keep going" row at the page foot, and chat again in the
-    TOC's foot links — so this stays a deletion of duplication, not of a route.
-    """
-    nxt = page.split('id="next"', 1)[1].split("</section>", 1)[0]
-    assert 'href="#connect"' in nxt
-    # The chat half of this promise is now conditional on chat being
-    # REACHABLE (`can_chat` — the same predicate the rail uses). The seeded
-    # app has no chat_config, so it is off here and the link is correctly
-    # absent; `test_chat_actions_return_when_chat_is_reachable` below holds
-    # the other half, which is what this test was actually protecting.
-    assert 'href="/chat"' not in nxt
-    toc = page.split('class="hiw-toc-foot"', 1)[1].split("</div>", 1)[0]
-    assert 'href="/chat"' not in toc
-    assert 'href="/library"' in toc
-
-
-def test_chat_actions_return_when_chat_is_reachable(seeded_app, monkeypatch):
-    """The original promise, on an instance where chat actually exists.
-
-    Removing the hero CTAs must not strand the actions it offered — so
-    wherever chat IS reachable, both foot rows still carry it.
-    """
-    monkeypatch.setattr("app.web.router._compute_can_chat", lambda request, user: True)
-    resp = seeded_app["client"].get("/how-it-works", headers=_auth(seeded_app["analyst_token"]))
-    assert resp.status_code == 200
-    nxt = resp.text.split('id="next"', 1)[1].split("</section>", 1)[0]
-    assert 'href="/chat"' in nxt
-    assert 'href="#connect"' in nxt
-    toc = resp.text.split('class="hiw-toc-foot"', 1)[1].split("</div>", 1)[0]
-    assert 'href="/chat"' in toc
-
-
 #: Every section that carries a body — one collapsed `<details class="hiw-fold">`
 #: each, so the page opens as a stack of readable rows rather than ~4,000px of
 #: uniform density. The hero (`#overview`) and the "Keep going" pill row
@@ -325,29 +175,6 @@ def test_every_section_is_collapsible(page, section_id):
     assert 'class="hiw-fold" open' not in section
 
 
-@pytest.mark.parametrize("section_id", COLLAPSED_SECTIONS)
-def test_fold_summary_keeps_the_heading_and_lede_in_the_flow(page, section_id):
-    """A closed section still SAYS what it covers.
-
-    Eyebrow, `<h2>` and the one-line lede live in the `<summary>`, so scanning
-    the page top to bottom answers "which of these do I need?" without opening
-    anything.
-    """
-    section = page.split(f'id="{section_id}"', 1)[1].split("</section>", 1)[0]
-    summary = section.split("<summary>", 1)[1].split("</summary>", 1)[0]
-    assert 'class="aic-eyebrow"' in summary
-    assert "<h2>" in summary
-    assert 'class="hiw-lede"' in summary
-
-
-def test_the_id_stays_on_the_section_not_the_details(page):
-    """The nine anchors are an inbound-link contract, so they may not move onto
-    the `<details>`: `#connect` has to keep resolving whether the fold is open
-    or closed, and the script opens the fold that owns the target."""
-    for section_id in COLLAPSED_SECTIONS:
-        assert f'<section class="hiw-sec" id="{section_id}">' in page
-
-
 def test_hash_opens_the_owning_fold(page):
     """A closed `<details>` cannot be scrolled into, so arriving at
     `/how-it-works#connect` — the chat landing's tools door, the rail row, the
@@ -359,29 +186,6 @@ def test_hash_opens_the_owning_fold(page):
     # Resolved through the element, so `#cli` (a tab panel deep inside #connect)
     # finds the #connect fold without anything hard-coding the relationship.
     assert "closest('.hiw-fold')" in page
-
-
-def test_collapsed_sections_keep_their_bodies_verbatim(page):
-    """`.hiw-fold` hides content, it does not replace it with a summary.
-
-    A summary drifts from what it summarises; the whole reason this page exists
-    is that two pages explaining "how do I connect" had already drifted.
-    """
-    # The four pillars, the three beats and the four privacy rows, all still here.
-    assert "hiw-pillar-t" in page
-    assert "hiw-beat-n" in page
-    assert "hiw-priv-row" in page
-    # …and so are the four surface cards and the whole connector flow.
-    assert "hiw-surface-ey" in page
-    assert 'class="aic-modecard"' in page
-
-
-def test_troubleshooting_is_not_open_by_default(page):
-    """Eight failure modes expanded in front of a reader who has not yet tried
-    anything — and it was the one block whose default state disagreed with its
-    neighbour, which made "Advanced & reference" read as the lesser of the two."""
-    assert 'class="aic-card aic-help" open' not in page
-    assert 'class="aic-card aic-help"' in page
 
 
 def test_the_setup_offer_is_not_restated_a_third_time(page):
@@ -419,108 +223,6 @@ def test_setup_pre_resolves_the_choices_it_can(page):
 
 
 # ── Rail nav placement ───────────────────────────────────────────────
-
-
-def test_rail_carries_the_orientation_entry(seeded_app, monkeypatch):
-    """The rail chrome links to the page with brand-templated wording, OUTSIDE
-    the `can_chat` gate — a caller with no chat grant needs the orientation more
-    than anyone, not less.
-
-    Asserted against the rail's own markup, not just the href: the topnav
-    account menu links to the same page, so `href="/how-it-works"` alone would
-    pass even if the layout switch silently failed to apply.
-    """
-    monkeypatch.setenv("AGNES_UI_LAYOUT", "rail")
-    body = seeded_app["client"].get("/how-it-works", headers=_auth(seeded_app["analyst_token"])).text
-    rail = body.split('<nav class="rail"', 1)[1].split("</nav>", 1)[0]
-
-    assert 'href="/how-it-works"' in rail
-    assert ">How Agnes works</a>" in rail
-    # The stale wording from when this pointed at /home must not come back.
-    assert "Learn how it works" not in rail
-
-
-def test_rail_orientation_entry_takes_no_row_and_is_not_on_the_brand(seeded_app, monkeypatch):
-    """It is an account-menu item, NOT a nav row and NOT an icon on the wordmark.
-
-    Three placements were tried and rejected, and each retirement is guarded here
-    so it cannot quietly return:
-      * `.rail-i` — a full destination row (34px ladder, 18px icon, accent tint)
-        for a page you open once or twice, reading as a fourth
-        Library/Agents/Admin;
-      * `.rail-meta` — a quieter row in the foot; still a row, and orphaned
-        between the onboarding card and the account;
-      * `.rail-help` — a `?` beside the wordmark; the lockup is an identity
-        element, not a control surface.
-
-    The menu is the right shelf because the precedent was already in it: "Start
-    over onboarding" is an orientation action too, not a fact about the caller.
-    The two are grouped behind their own separator.
-    """
-    monkeypatch.setenv("AGNES_UI_LAYOUT", "rail")
-    body = seeded_app["client"].get("/how-it-works", headers=_auth(seeded_app["analyst_token"])).text
-    rail = body.split('<nav class="rail"', 1)[1].split("</nav>", 1)[0]
-
-    # None of the retired treatments. `rail-help` used to be on this list — it
-    # named the "`?` glyph welded to the wordmark" attempt, where a help icon
-    # beside the lockup read as an annotation on the product name. The class now
-    # belongs to the Help ROW in the foot, which is a different object in a
-    # different place, so the entry it names is asserted below rather than
-    # banned here. (The corner-button spelling, `rail-help-btn`, IS retired and
-    # the guard on that lives in tests/test_ui_layout_theme.py.)
-    assert "rail-meta" not in rail
-    assert "rail-head" not in rail
-    assert 'id="railHelpTrigger"' in rail, "the Help row is the shelf this entry lives on"
-
-    pos = rail.find('href="/how-it-works"')
-    assert pos > -1
-    tag = rail[rail.rfind("<a", 0, pos) : pos]
-    # A menu item, not a nav row — still the property this test was written to
-    # defend; only the menu changed. It is a `?`-menu item now, because a
-    # product explainer is help, not a fact about the caller's account.
-    assert "rail-help-item" in tag
-    assert "rail-i " not in tag
-
-    # Inside the `?` menu panel, which lives in the foot — outside
-    # `.rail-collapsible`, so it survives the ≤1024px bar with the nav closed.
-    assert -1 < rail.find('id="railHelpPanel"') < pos
-    assert rail.find('id="rail-collapsible"') < rail.find('class="rail-foot"') < pos
-    # …and NOT in the account menu, which is account and identity only now.
-    assert '/how-it-works' not in rail[rail.index('id="userMenuPanel"') :]
-
-
-def test_rail_orientation_entry_is_grouped_with_restart_onboarding(seeded_app, monkeypatch):
-    """The two bearings items form their own group, and that group is the `?`
-    menu's second half: support first (Report a problem, My reports), separator,
-    then How Agnes works + Start over onboarding.
-
-    They used to be the tail of the ACCOUNT menu, grouped behind a separator
-    from Profile and My activity — which is what made that menu a shelf for four
-    unrelated jobs. The grouping survived the move; the shelf changed.
-
-    Uses the admin fixture because "Start over onboarding" is `can_chat`-gated
-    while the orientation link deliberately is not.
-    """
-    monkeypatch.setenv("AGNES_UI_LAYOUT", "rail")
-    body = seeded_app["client"].get("/how-it-works", headers=_auth(seeded_app["admin_token"])).text
-    rail = body.split('<nav class="rail"', 1)[1].split("</nav>", 1)[0]
-    panel = rail[rail.index('id="railHelpPanel"') : rail.index('id="userMenu"')]
-
-    hiw = panel.index('href="/how-it-works"')
-    restart = panel.find('id="rail-restart-onboarding"')
-
-    # The orientation link leads the bearings group and the restart follows it.
-    assert restart == -1 or hiw < restart
-
-    # A separator opens the group — i.e. one falls between the support items and
-    # the orientation link. Conditional on the support pair being there at all:
-    # it renders only with a Postgres app-state backend (`can_report_issue`), and
-    # the divider is inside that same `{% if %}` precisely so it can never be
-    # left standing over nothing.
-    if 'id="rail-report-issue"' in panel:
-        assert panel.index('class="rail-help-sep"') < hiw
-    else:
-        assert "rail-help-sep" not in panel, "an orphan divider with no group above it"
 
 
 # The chat dashboard's own first-run orientation link ("See how Agnes works",

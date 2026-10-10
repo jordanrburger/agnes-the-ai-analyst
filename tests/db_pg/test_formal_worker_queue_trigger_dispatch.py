@@ -41,33 +41,24 @@ from tests.db_pg.test_agent_triggers_pg import _agnes_fire, _created, _jobs, tri
 
 
 def test_a_stalled_dispatch_and_its_takeover_enqueue_the_work_once(trig_env, monkeypatch):  # noqa: F811
-    import app.api.agent_triggers as mod
+    from app.chat import agent_jobs
     from src.repositories.agent_triggers_pg import _DISPATCH_LEASE_SECONDS
 
     env = trig_env
     t = _created(env)
-    real_jobs_repo = mod.jobs_repo
+    real_create = agent_jobs.create_legacy_job
     a_parked = threading.Event()
     a_release = threading.Event()
     enqueue_calls: list[int] = []
 
-    class _ParkAttemptA:
-        def __init__(self, inner):
-            self._inner = inner
+    def park_attempt_a(*args, **kwargs):
+        enqueue_calls.append(1)
+        if len(enqueue_calls) == 1:
+            a_parked.set()
+            assert a_release.wait(timeout=20), "attempt A was never released"
+        return real_create(*args, **kwargs)
 
-        def __getattr__(self, name):
-            return getattr(self._inner, name)
-
-        def enqueue(self, *args, **kwargs):
-            # TestClient serves every request from its own portal thread, so
-            # attempt A is identified as the first caller, not by thread.
-            enqueue_calls.append(1)
-            if len(enqueue_calls) == 1:
-                a_parked.set()
-                assert a_release.wait(timeout=20), "attempt A was never released"
-            return self._inner.enqueue(*args, **kwargs)
-
-    monkeypatch.setattr(mod, "jobs_repo", lambda: _ParkAttemptA(real_jobs_repo()))
+    monkeypatch.setattr(agent_jobs, "create_legacy_job", park_attempt_a)
     results: dict[str, Any] = {}
 
     def attempt_a() -> None:

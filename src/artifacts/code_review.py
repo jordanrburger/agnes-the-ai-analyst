@@ -87,6 +87,13 @@ HOLDS: dict[str, tuple[str, str]] = {
     ),
 }
 
+HOLD_EVENTS: dict[str, str] = {
+    "pending": "Security check running",
+    "flagged": "Live data held, security check flagged it",
+    "needs_admin": "Live data held, needs admin approval",
+    "error": "Live data held, security check failed",
+}
+
 #: The second gate next to the review: the version's publisher must be an
 #: approved live-data author (``src/artifacts/viewer_authors.py``).
 AUTHOR_HOLD: tuple[str, str] = (
@@ -470,7 +477,38 @@ def admin_decide(
     )
     if before is None:
         raise ArtifactError("not_found", 404, "no such live version")
+    if state == "approved":
+        _resolve_holds(
+            str(artifact["id"]), int(version["number"]), f"Approved by {_person_name(admin_id)}", by_user_id=admin_id
+        )
+    else:
+        _resolve_holds(str(artifact["id"]), int(version["number"]), "Reviewed again", keep=state)
+        _announce_hold(artifact, int(version["number"]), state)
     return {"previous_state": before.get("code_review_state"), **status(artifact, int(version["number"]), repo=repo)}
+
+
+_HOLD_STATES = ("flagged", "needs_admin", "error")
+
+
+def _person_name(user_id: str) -> str:
+    try:
+        from src.repositories import users_repo
+
+        user = users_repo().get_by_id(user_id) or {}
+    except Exception:
+        log.warning("artifacts: could not name the deciding admin %s", user_id, exc_info=True)
+        user = {}
+    return str(user.get("name") or user.get("email") or "an admin")
+
+
+def _resolve_holds(
+    artifact_id: str, number: int, outcome: str, *, keep: str | None = None, by_user_id: str | None = None
+) -> None:
+    from app.notifications import resolve_notifications
+
+    for hold in _HOLD_STATES:
+        if hold != keep:
+            resolve_notifications(f"code_review:{artifact_id}:{number}:{hold}", outcome, by_user_id=by_user_id)
 
 
 # ---------------------------------------------------------------------------
@@ -1051,23 +1089,41 @@ def _record(artifact: dict, number: int, *, state: str, findings: list[dict], re
             "policy": POLICY_VERSION,
         },
     )
+    _resolve_holds(
+        str(artifact.get("id")),
+        int(number),
+        "Approved by the automatic review" if state == "approved" else "Reviewed again",
+        keep=state,
+    )
+    if state != "approved":
+        _announce_hold(artifact, number, state)
+
+
+def _announce_hold(artifact: dict, number: int, state: str) -> None:
     owner = artifact.get("owner_user_id")
-    if state == "approved" or not owner:
+    if not owner:
         return
     try:
         from app.notifications import publish_notification
+        from src.notification_wording import row_body, thing_name
 
+        name = thing_name(artifact.get("title"), "Untitled")
         publish_notification(
             str(owner),
             {
                 "kind": "artifact_code_review",
                 "artifact_id": artifact.get("id"),
-                "title": artifact.get("title"),
+                "title": name,
                 "version": number,
                 "state": state,
                 "summary": HOLDS[state][1],
+                "body": row_body(HOLD_EVENTS[state], f"Version {number}"),
                 "url": f"/artifacts/{artifact.get('id')}#pd-data",
+                "event_key": f"code_review:{artifact.get('id')}:{number}:{state}",
+                "target_type": "artifact",
+                "target_id": artifact.get("id"),
             },
+            reopen=True,
         )
     except Exception:
         log.debug("artifacts: code review notification failed", exc_info=True)

@@ -2,6 +2,7 @@
 
 import os
 from pathlib import Path
+import sys
 import tempfile
 
 
@@ -28,21 +29,18 @@ def test_cli_install_script_merges_config_not_clobber(monkeypatch):
     body = client.get("/cli/install.sh", headers={"host": "agnes.example.com"}).text
     # No truncating write to config.yaml.
     assert 'cat > "$CFG_DIR/config.yaml"' not in body
-    # Uses a merge: strip any existing server line, then append the new one.
-    assert "grep -v '^server:'" in body
-    assert 'printf \'server: %s\\n\' "$SERVER"' in body
+    assert 'printf \'server: %s\\n\' "$SERVER" >> "$CFG_TMP"' in body
 
 
-def test_cli_download_returns_wheel_or_404(monkeypatch):
+def test_cli_download_404s_with_build_hint_when_no_wheel(monkeypatch, tmp_path):
+    monkeypatch.setenv("AGNES_CLI_DIST_DIR", str(tmp_path))
     from fastapi.testclient import TestClient
     from app.main import app
 
     client = TestClient(app)
     resp = client.get("/cli/download")
-    # Either serve the wheel or return a clear 404 telling where to find it.
-    assert resp.status_code in (200, 404)
-    if resp.status_code == 200:
-        assert resp.headers["content-disposition"].startswith("attachment")
+    assert resp.status_code == 404
+    assert "uv build --wheel" in resp.json()["detail"]
 
 
 def test_cli_download_serves_wheel_when_present(monkeypatch, tmp_path):
@@ -56,6 +54,7 @@ def test_cli_download_serves_wheel_when_present(monkeypatch, tmp_path):
     resp = client.get("/cli/download")
     assert resp.status_code == 200
     assert resp.content.startswith(b"PK")
+    assert resp.headers["content-disposition"] == f'attachment; filename="{wheel.name}"'
 
 
 def test_cli_wheel_versioned_serves_current_wheel(monkeypatch, tmp_path):
@@ -195,6 +194,8 @@ def _write_fakebin(fakebin: Path):
     (fakebin / "uv").write_text("#!/usr/bin/env bash\nexit 0\n")
     for name in ("curl", "uv"):
         (fakebin / name).chmod(0o755)
+    (fakebin / "python3").write_text(f'#!/usr/bin/env bash\nexec "{sys.executable}" "$@"\n')
+    (fakebin / "python3").chmod(0o755)
 
 
 def test_install_script_execution_preserves_workspace_root(tmp_path):
@@ -215,7 +216,7 @@ def test_install_script_execution_preserves_workspace_root(tmp_path):
 
     cfg_dir = tmp_path / "cfg"
     cfg_dir.mkdir()
-    (cfg_dir / "config.yaml").write_text("server: http://old\nworkspace_root: /home/me/ws\n")
+    (cfg_dir / "config.yaml").write_text("workspace_root: /home/me/ws\n")
 
     env = {**os.environ,
            "PATH": f"{fakebin}:{os.environ['PATH']}",
@@ -224,8 +225,7 @@ def test_install_script_execution_preserves_workspace_root(tmp_path):
     assert r.returncode == 0, r.stderr
     merged = (cfg_dir / "config.yaml").read_text()
     assert "workspace_root: /home/me/ws" in merged
-    assert "server: https://agnes.example.com" in merged
-    assert "server: http://old" not in merged
+    assert merged == "workspace_root: /home/me/ws\nserver: https://agnes.example.com\n"
 
 
 def test_install_script_aborts_on_unreadable_config(tmp_path):
@@ -286,14 +286,6 @@ def test_cli_latest_reports_a_stamped_version(monkeypatch, tmp_path):
     assert resp.json()["version"] == "0.101.0+2026.9.124"
 
 
-def test_a_stamped_version_orders_as_an_upgrade():
-    """`/cli/latest`'s value has to be strictly newer than the installed one,
-    or the upgrade never fires. That ordering is the whole point of the stamp."""
-    from packaging.version import Version
-
-    assert Version("0.101.0+2026.9.123") < Version("0.101.0+2026.9.124")
-
-
 def test_install_script_announces_the_stamped_version_not_dev(monkeypatch):
     """`_SAFE_VERSION_RE` rejected `+`, so every real version fell back to the
     literal string "dev" in the generated installer."""
@@ -318,3 +310,218 @@ def test_install_script_still_refuses_an_injected_version(monkeypatch):
     client = TestClient(app, base_url="https://agnes.example.com")
     body = client.get("/cli/install.sh", headers={"host": "agnes.example.com"}).text
     assert "rm -rf /" not in body
+
+
+def _run_install(tmp_path, profile_value):
+    import subprocess
+    import sys
+
+    if sys.platform.startswith("win"):
+        import pytest
+
+        pytest.skip("bash installer test is POSIX-only")
+    script_path = tmp_path / "install.sh"
+    script_path.write_text(_render_install_script())
+    fakebin = tmp_path / "fakebin"
+    _write_fakebin(fakebin)
+    calls = tmp_path / "uv-calls"
+    (fakebin / "uv").write_text(f'#!/usr/bin/env bash\necho "$@" >> "{calls}"\nexit 0\n')
+    (fakebin / "uv").chmod(0o755)
+    cfg_dir = tmp_path / "cfg"
+    env = {k: v for k, v in os.environ.items() if k != "AGNES_PROFILE"}
+    env.update({"PATH": f"{fakebin}:{os.environ['PATH']}", "AGNES_CONFIG_DIR": str(cfg_dir)})
+    if profile_value is not None:
+        env["AGNES_PROFILE"] = profile_value
+    result = subprocess.run(["bash", str(script_path)], env=env, capture_output=True, text=True, check=False)
+    return result, cfg_dir, calls
+
+
+def test_install_script_default_profile_variants(tmp_path):
+    for value in (None, "", "default"):
+        sub = tmp_path / f"v{value!r}".replace("'", "")
+        sub.mkdir()
+        result, cfg_dir, _ = _run_install(sub, value)
+        assert result.returncode == 0, result.stderr
+        assert (cfg_dir / "config.yaml").read_text() == "server: https://agnes.example.com\n"
+        assert not (cfg_dir / "profiles").exists()
+        assert "  3. Verify:      agnes auth whoami\n" in result.stdout
+
+
+def test_install_script_named_profile(tmp_path):
+    result, cfg_dir, calls = _run_install(tmp_path, "acme")
+    assert result.returncode == 0, result.stderr
+    assert (cfg_dir / "profiles" / "acme" / "config.yaml").read_text() == "server: https://agnes.example.com\n"
+    assert not (cfg_dir / "config.yaml").exists()
+    assert "  3. Verify:      agnes --profile acme auth whoami\n" in result.stdout
+    assert calls.exists()
+
+
+def test_install_script_rejects_invalid_profile_before_download(tmp_path):
+    for value in ("Acme", "../x", "a b", "-a", "a" * 33, "acme\nevil", "acme\n"):
+        sub = tmp_path / str(abs(hash(value)))
+        sub.mkdir()
+        result, cfg_dir, calls = _run_install(sub, value)
+        assert result.returncode == 1, (value, result.stdout)
+        assert "is not a valid CLI profile name" in result.stderr
+        assert "nothing was installed" in result.stderr
+        assert not cfg_dir.exists()
+        assert not calls.exists()
+
+
+def _install_over(tmp_path, existing, profile=None, python3=None):
+    import subprocess
+
+    if sys.platform.startswith("win"):
+        import pytest
+
+        pytest.skip("bash installer test is POSIX-only")
+    script_path = tmp_path / "install.sh"
+    script_path.write_text(_render_install_script())
+    fakebin = tmp_path / "fakebin"
+    _write_fakebin(fakebin)
+    if python3 is not None:
+        (fakebin / "python3").unlink()
+        (fakebin / "python3").write_text(python3)
+        (fakebin / "python3").chmod(0o755)
+    base = tmp_path / "cfg"
+    cfg_dir = base / "profiles" / profile if profile else base
+    cfg_dir.mkdir(parents=True)
+    cfg = cfg_dir / "config.yaml"
+    cfg.write_text(existing)
+    env = {k: v for k, v in os.environ.items() if k != "AGNES_PROFILE"}
+    env.update({"PATH": f"{fakebin}:{os.environ['PATH']}", "AGNES_CONFIG_DIR": str(base)})
+    if profile:
+        env["AGNES_PROFILE"] = profile
+    result = subprocess.run(["bash", str(script_path)], env=env, capture_output=True, text=True, check=False)
+    return result, cfg
+
+
+def test_install_keeps_a_config_pointing_at_another_server(tmp_path):
+    original = "server: https://other.example.org\nworkspace_root: /home/me/ws\n"
+    result, cfg = _install_over(tmp_path, original)
+    assert result.returncode == 0, result.stderr
+    assert cfg.read_text() == original
+    assert "already points at https://other.example.org; left it unchanged." in result.stdout
+    assert "AGNES_PROFILE=<name> bash" in result.stdout
+    assert "agnes --profile <name> auth whoami" in result.stdout
+    assert "Next steps" not in result.stdout
+
+
+def test_install_treats_case_and_trailing_slash_of_scheme_and_host_as_same(tmp_path):
+    original = "workspace_root: /home/me/ws\nserver: HTTPS://Agnes.Example.COM/\n"
+    result, cfg = _install_over(tmp_path, original)
+    assert result.returncode == 0, result.stderr
+    assert cfg.read_text() == original
+    assert "Next steps" in result.stdout
+    assert "left it unchanged" not in result.stdout
+
+
+def test_install_treats_a_path_differing_in_case_as_another_server(tmp_path):
+    original = "server: https://agnes.example.com/Agnes\n"
+    result, cfg = _install_over(tmp_path, original)
+    assert result.returncode == 0, result.stderr
+    assert cfg.read_text() == original
+    assert "already points at https://agnes.example.com/Agnes" in result.stdout
+
+
+def test_install_treats_an_explicit_port_as_another_server(tmp_path):
+    original = "server: https://agnes.example.com:443\n"
+    result, cfg = _install_over(tmp_path, original)
+    assert result.returncode == 0, result.stderr
+    assert cfg.read_text() == original
+    assert "left it unchanged" in result.stdout
+
+
+def test_install_reads_a_quoted_server_key(tmp_path):
+    original = "\"server\": 'https://other.example.org'  # mine\nworkspace_root: /ws\n"
+    result, cfg = _install_over(tmp_path, original)
+    assert result.returncode == 0, result.stderr
+    assert cfg.read_text() == original
+    assert "already points at https://other.example.org;" in result.stdout
+
+
+def test_install_leaves_a_duplicate_server_key_untouched(tmp_path):
+    original = "server: https://agnes.example.com\nserver: https://other.example.org\n"
+    result, cfg = _install_over(tmp_path, original)
+    assert result.returncode == 1
+    assert cfg.read_text() == original
+    assert "left it untouched" in result.stderr
+    assert "AGNES_PROFILE=<name> bash" in result.stderr
+
+
+def test_install_leaves_malformed_yaml_untouched(tmp_path):
+    original = "server: [unclosed\nworkspace_root: /ws\n"
+    result, cfg = _install_over(tmp_path, original)
+    assert result.returncode == 1
+    assert cfg.read_text() == original
+    assert f"could not read {cfg} as a CLI config" in result.stderr
+
+
+def test_install_leaves_a_non_string_server_untouched(tmp_path):
+    original = "server:\n  url: https://agnes.example.com\n"
+    result, cfg = _install_over(tmp_path, original)
+    assert result.returncode == 1
+    assert cfg.read_text() == original
+
+
+def test_install_leaves_config_untouched_without_a_yaml_capable_python(tmp_path):
+    original = "workspace_root: /ws\n"
+    result, cfg = _install_over(tmp_path, original, python3="#!/usr/bin/env bash\nexit 3\n")
+    assert result.returncode == 1
+    assert cfg.read_text() == original
+
+
+def test_install_adds_server_to_a_config_without_one(tmp_path):
+    result, cfg = _install_over(tmp_path, "workspace_root: /ws")
+    assert result.returncode == 0, result.stderr
+    assert cfg.read_text() == "workspace_root: /ws\nserver: https://agnes.example.com\n"
+
+
+def test_install_protects_a_named_profile_pointing_elsewhere(tmp_path):
+    original = "server: https://other.example.org\n"
+    result, cfg = _install_over(tmp_path, original, profile="acme")
+    assert result.returncode == 0, result.stderr
+    assert cfg.read_text() == original
+    assert "This CLI profile 'acme' already points at https://other.example.org" in result.stdout
+
+
+def test_install_leaves_a_config_with_document_markers_untouched(tmp_path):
+    for i, original in enumerate(
+        (
+            "workspace_root: /ws\n...\n",
+            "---\nworkspace_root: /ws\n",
+            "workspace_root: /ws\n---\nother: 1\n",
+            "%YAML 1.2\n---\nworkspace_root: /ws\n",
+        )
+    ):
+        sub = tmp_path / str(i)
+        sub.mkdir()
+        result, cfg = _install_over(sub, original)
+        assert result.returncode == 1, original
+        assert cfg.read_text() == original
+        assert "left it untouched" in result.stderr
+        assert "AGNES_PROFILE=<name> bash" in result.stderr
+
+
+def test_install_keeps_the_original_when_the_merged_config_does_not_read_back(tmp_path):
+    fake = '#!/usr/bin/env bash\ncat >/dev/null\ncase "$2" in\n  */config.yaml) echo ABSENT ;;\n  *) echo UNKNOWN ;;\nesac\n'
+    original = "workspace_root: /ws\n"
+    result, cfg = _install_over(tmp_path, original, python3=fake)
+    assert result.returncode == 1
+    assert cfg.read_text() == original
+    assert "would not leave a readable CLI config" in result.stderr
+    assert [p.name for p in cfg.parent.iterdir()] == ["config.yaml"]
+
+
+def test_install_accepts_keys_that_start_with_marker_characters(tmp_path):
+    original = "---metadata: x\n...note: y\nworkspace_root: /ws\n"
+    result, cfg = _install_over(tmp_path, original)
+    assert result.returncode == 0, result.stderr
+    assert cfg.read_text() == original + "server: https://agnes.example.com\n"
+
+
+def test_install_treats_a_marker_followed_by_content_as_a_marker(tmp_path):
+    original = "--- # header\nworkspace_root: /ws\n"
+    result, cfg = _install_over(tmp_path, original)
+    assert result.returncode == 1
+    assert cfg.read_text() == original

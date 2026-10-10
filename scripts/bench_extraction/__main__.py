@@ -154,9 +154,6 @@ def _run_over_corpus(arm: Arm, docs: list[Document]) -> list[ArmResult]:
 # `prepared_false_claims` either, so there is no real trap to have passed
 # (deferred minor 10) -- masked here alongside the rest, even though
 # `report._trap_cell` also renders "no trap" for the same zero-count case
-# in a WITH-gold run. `er_collapse` is deliberately NOT in this list: it is
-# computed from predicted entities alone (score.py:156, :231-250) and stays
-# honest with no gold at all.
 _GOLD_DEPENDENT_FIELDS = (
     "node_precision",
     "node_recall",
@@ -166,6 +163,12 @@ _GOLD_DEPENDENT_FIELDS = (
     "edge_recall",
     "edge_f1",
     "fabrication_trap_passed",
+    "er_collapse",
+    "er_under_merge",
+    "er_over_merge",
+    "er_purity",
+    "er_conflict_rate_per_1000_docs",
+    "er_orphan_rate",
 )
 
 _NO_GOLD_HEADER_NOTE = (
@@ -180,8 +183,8 @@ _NO_GOLD_HEADER_NOTE = (
 def _mask_quality_fields(board: Scoreboard) -> dict[str, Any]:
     """`asdict(board)` with every gold-dependent field replaced by "n/a".
 
-    Truth-independent fields (cost, wall-clock, evidence, skipped_docs, ER
-    collapse) pass through unchanged -- they are honest without gold.
+    Truth-independent fields (cost, wall-clock, evidence, skipped_docs) pass
+    through unchanged -- they are honest without gold.
     """
     record = asdict(board)
     for field_name in _GOLD_DEPENDENT_FIELDS:
@@ -292,7 +295,16 @@ def _score_ready_gold(raw_gold: dict[str, Any]) -> tuple[dict[str, Any], int, in
     # `finalize()` emits only nodes/edges; carry a hand-added fabrication
     # trap bucket through by hand so it is not silently dropped from scoring.
     truth["prepared_false_claims"] = raw_gold.get("prepared_false_claims") or []
+    reviewed_traps = _reviewed_entity_resolution_traps(raw_gold, {n.get("id") for n in kept["nodes"]})
+    if reviewed_traps:
+        truth["planted_elements"] = {"traps": {"entity_resolution": reviewed_traps}}
     return truth, reviewed_count, unreviewed
+
+
+def _reviewed_entity_resolution_traps(raw_gold: dict[str, Any], reviewed_ids: set[Any]) -> list[dict[str, Any]]:
+    trap = ((raw_gold.get("planted_elements") or {}).get("traps") or {}).get("entity_resolution")
+    traps = trap if isinstance(trap, list) else [trap] if trap else []
+    return [t for t in traps if t.get("canonical_id") in reviewed_ids and t.get("variant_id") in reviewed_ids]
 
 
 def cmd_run(args: argparse.Namespace) -> int:

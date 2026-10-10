@@ -122,6 +122,18 @@ async def cli_install_script(request: Request):
 set -euo pipefail
 
 SERVER={server_q}
+PROFILE="${{AGNES_PROFILE:-}}"
+BASE_DIR="${{AGNES_CONFIG_DIR:-$HOME/.config/agnes}}"
+if [ -z "$PROFILE" ] || [ "$PROFILE" = "default" ]; then
+    CFG_DIR="$BASE_DIR"
+    PROFILE_FLAG=""
+elif printf '%s' "$PROFILE" | grep -Eq '^[a-z0-9][a-z0-9-]{{0,31}}$' && [ "$(printf '%s' "$PROFILE" | wc -l)" -eq 0 ]; then
+    CFG_DIR="$BASE_DIR/profiles/$PROFILE"
+    PROFILE_FLAG="--profile $PROFILE "
+else
+    echo "error: AGNES_PROFILE is not a valid CLI profile name (lowercase letters, digits and hyphens, 1-32 characters, starting with a letter or digit); nothing was installed" >&2
+    exit 1
+fi
 echo "Installing Agnes CLI from $SERVER (version: {version_q})"
 
 # 1. Download the wheel
@@ -153,24 +165,120 @@ fi
 #    re-run of this installer on an already-initialized machine preserves
 #    workspace_root and any other keys — a naive `cat > config.yaml` would wipe
 #    them. Done in shell so it never depends on `agnes` being on PATH yet.
-CFG_DIR="${{AGNES_CONFIG_DIR:-$HOME/.config/agnes}}"
 mkdir -p "$CFG_DIR"
 CFG="$CFG_DIR/config.yaml"
+PROFILE_HINT="  curl -fsSL $SERVER/cli/install.sh | AGNES_PROFILE=<name> bash
+  agnes --profile <name> auth whoami   (or export AGNES_PROFILE=<name>; AGNES_CONFIG_DIR=<dir> for a separate config root)"
+
+classify_config() {{
+    "$1" - "$2" "$SERVER" <<'PYEOF'
+import sys
+sys.path[:] = [p for p in sys.path if p not in ("", ".")]
+try:
+    import yaml
+except ImportError:
+    sys.exit(3)
+from urllib.parse import urlsplit
+
+
+def verdict():
+    try:
+        with open(sys.argv[1], encoding="utf-8") as handle:
+            source = handle.read()
+        node = yaml.compose(source, Loader=yaml.SafeLoader)
+        data = yaml.safe_load(source)
+    except Exception:
+        return "UNKNOWN"
+    if any(is_marker(line) for line in source.splitlines()):
+        return "UNKNOWN"
+    if node is None:
+        return "ABSENT"
+    if not isinstance(node, yaml.MappingNode) or node.flow_style or not isinstance(data, dict):
+        return "UNKNOWN"
+    keys = [k.value for k, _ in node.value if isinstance(k, yaml.ScalarNode)]
+    if keys.count("server") > 1:
+        return "UNKNOWN"
+    if "server" not in data:
+        return "ABSENT"
+    current = data["server"]
+    if not isinstance(current, str) or not current.strip() or len(current.strip().splitlines()) != 1:
+        return "UNKNOWN"
+    if identity(current) == identity(sys.argv[2]):
+        return "SAME"
+    return "DIFFERENT " + current.strip()
+
+
+def is_marker(line):
+    return line.rstrip() in ("---", "...") or line.startswith(("--- ", "---\t", "... ", "...\t", "%"))
+
+
+def identity(url):
+    parts = urlsplit(url.strip())
+    return (parts.scheme.lower(), parts.netloc.lower(), parts.path.rstrip("/"), parts.query)
+
+
+print(verdict())
+PYEOF
+}}
+
 if [ -f "$CFG" ]; then
-    CFG_TMP=$(mktemp "$CFG_DIR/config.yaml.XXXXXX")
-    # grep -v exits 0 (kept non-server lines) or 1 (config was server-only —
-    # an empty tmp is correct). ANY exit > 1 is a real read error: abort rather
-    # than clobber config.yaml down to a single server: line (which would wipe
-    # workspace_root and every other key). `rc=$?` in an || list is exempt from
-    # `set -e`, so grep's benign rc=1 does not kill the script.
-    grep -v '^server:' "$CFG" > "$CFG_TMP" 2>/dev/null && rc=0 || rc=$?
-    if [ "$rc" -gt 1 ]; then
-        echo "error: could not read existing config $CFG (grep exit $rc); leaving it untouched" >&2
-        rm -f "$CFG_TMP"
-        exit 1
+    CFG_STATE=UNKNOWN
+    CFG_PY=""
+    UV_PY=""
+    if command -v uv >/dev/null 2>&1; then
+        UV_TOOL_DIR=$(uv tool dir 2>/dev/null || true)
+        if [ -n "$UV_TOOL_DIR" ]; then
+            UV_PY="$UV_TOOL_DIR/agnes-the-ai-analyst/bin/python"
+        fi
     fi
-    printf 'server: %s\\n' "$SERVER" >> "$CFG_TMP"
-    mv "$CFG_TMP" "$CFG"
+    for PY in "$UV_PY" python3; do
+        if [ -z "$PY" ] || ! command -v "$PY" >/dev/null 2>&1; then
+            continue
+        fi
+        if CFG_STATE=$(classify_config "$PY" "$CFG" 2>/dev/null); then
+            CFG_PY="$PY"
+            break
+        fi
+        CFG_STATE=UNKNOWN
+    done
+    case "$CFG_STATE" in
+        "DIFFERENT "*)
+            EXISTING="${{CFG_STATE#DIFFERENT }}"
+            echo "Installed."
+            echo "This CLI${{PROFILE:+ profile '$PROFILE'}} already points at $EXISTING; left it unchanged."
+            echo "To use $SERVER as well, install it into a second profile:"
+            echo "$PROFILE_HINT"
+            exit 0
+            ;;
+        SAME)
+            ;;
+        ABSENT)
+            CFG_TMP=$(mktemp "$CFG_DIR/config.yaml.XXXXXX")
+            if ! cat "$CFG" > "$CFG_TMP" 2>/dev/null; then
+                echo "error: could not read existing config $CFG; leaving it untouched" >&2
+                rm -f "$CFG_TMP"
+                exit 1
+            fi
+            if [ -s "$CFG_TMP" ] && [ -n "$(tail -c 1 "$CFG_TMP")" ]; then
+                printf '\\n' >> "$CFG_TMP"
+            fi
+            printf 'server: %s\\n' "$SERVER" >> "$CFG_TMP"
+            if [ "$(classify_config "$CFG_PY" "$CFG_TMP" 2>/dev/null)" != "SAME" ]; then
+                rm -f "$CFG_TMP"
+                echo "error: adding the server to $CFG would not leave a readable CLI config; left it untouched." >&2
+                echo "Add 'server: $SERVER' to it by hand, or install $SERVER into a second profile:" >&2
+                echo "$PROFILE_HINT" >&2
+                exit 1
+            fi
+            mv "$CFG_TMP" "$CFG"
+            ;;
+        *)
+            echo "error: could not read $CFG as a CLI config; left it untouched." >&2
+            echo "Fix or remove that file and run this installer again, or install $SERVER into a second profile:" >&2
+            echo "$PROFILE_HINT" >&2
+            exit 1
+            ;;
+    esac
 else
     printf 'server: %s\\n' "$SERVER" > "$CFG"
 fi
@@ -179,6 +287,6 @@ echo "Installed."
 echo "Next steps:"
 echo "  1. Sign in to $SERVER and create a personal access token at $SERVER/me/profile"
 echo "  2. Export it:   export AGNES_TOKEN=<your-token>"
-echo "  3. Verify:      agnes auth whoami"
+echo "  3. Verify:      agnes ${{PROFILE_FLAG}}auth whoami"
 """
     return script

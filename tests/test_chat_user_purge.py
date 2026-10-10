@@ -6,11 +6,13 @@ seed into that same system DB rather than an isolated ``:memory:`` connection
 — otherwise the route 404s on a user the test thinks it created. We point
 ``DATA_DIR`` at a tmp dir and use ``get_system_db()`` throughout.
 """
+
 from __future__ import annotations
 
+import json
 import uuid
 from pathlib import Path
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 import duckdb
 import pytest
@@ -22,7 +24,6 @@ from app.auth.access import require_admin
 from app.auth.dependencies import get_current_user
 from app.chat.persistence import ChatRepository
 from app.chat.types import Surface
-from tests._system_db import migrated_system_db
 
 
 ADMIN_USER = {"id": "admin1", "email": "admin@test.com", "is_admin": True}
@@ -74,6 +75,7 @@ def _make_app(conn: duckdb.DuckDBPyConnection, tmp_path: Path) -> FastAPI:
     # _purge_user_chat_data can find it
     fake_mgr = MagicMock()
     fake_mgr._workdir_mgr = workdir_mgr
+    fake_mgr.kill = AsyncMock()
     app.state.chat_manager = fake_mgr
 
     # Override auth so we don't need real session infrastructure
@@ -132,6 +134,7 @@ def test_hard_delete_removes_workdir(tmp_path: Path, monkeypatch):
     (bundled / "CLAUDE.md").write_text("d")
     from app.chat.workdir import WorkdirManager
     from app.chat.persistence import ChatRepository as CR
+
     repo = CR(conn)
     wm = WorkdirManager(
         data_dir=tmp_path / "data",
@@ -169,15 +172,14 @@ def test_soft_delete_does_not_purge_chat(tmp_path: Path, monkeypatch):
     assert r.status_code == 204
 
     # Chat sessions must still exist (soft delete does not purge)
-    rows = conn.execute(
-        "SELECT COUNT(*) FROM chat_sessions WHERE user_email = ?", [TARGET_EMAIL]
-    ).fetchone()[0]
+    rows = conn.execute("SELECT COUNT(*) FROM chat_sessions WHERE user_email = ?", [TARGET_EMAIL]).fetchone()[0]
     assert rows == 1
 
 
-def test_purge_user_chat_data_no_sessions(tmp_path: Path):
+def test_purge_user_chat_data_no_sessions(tmp_path: Path, monkeypatch):
     """_purge_user_chat_data is idempotent when user has no chat data."""
-    conn = migrated_system_db()
+    conn = _sysdb(tmp_path, monkeypatch)
+    monkeypatch.setenv("SESSION_DATA_DIR", str(tmp_path / "sysdb" / "user_sessions"))
 
     bundled = tmp_path / "bundled"
     bundled.mkdir(parents=True, exist_ok=True)
@@ -189,3 +191,135 @@ def test_purge_user_chat_data_no_sessions(tmp_path: Path):
 
     # Should not raise
     _purge_user_chat_data(conn, mock_request, "nobody@example.com", actor_id="admin1")
+
+    row = conn.execute(
+        "SELECT params FROM audit_log WHERE action = 'user.hard_delete_chat_data' AND resource = ?",
+        ["user:nobody@example.com"],
+    ).fetchone()
+    params = row[0] if isinstance(row[0], dict) else json.loads(row[0])
+    assert params["chat_sessions_purged"] == 0
+    assert params["workdir_files_purged"] == 0
+    assert params["failed"] == []
+
+
+def test_hard_delete_removes_uploaded_and_exported_transcripts(tmp_path: Path, monkeypatch):
+    conn = _sysdb(tmp_path, monkeypatch)
+    session_root = tmp_path / "sysdb" / "user_sessions"
+    monkeypatch.setenv("SESSION_DATA_DIR", str(session_root))
+
+    user_id = _seed_target_user(conn)
+    repo = ChatRepository(conn)
+    chat = repo.create_session(user_email=TARGET_EMAIL, surface=Surface.WEB)
+    own_dir = session_root / user_id
+    own_dir.mkdir(parents=True)
+    (own_dir / "uploaded-session.jsonl").write_text('{"type": "user", "sessionId": "cc-1"}\n')
+    (own_dir / f"chat-{chat.id}.jsonl").write_text('{"type": "user"}\n')
+    (own_dir / f"chat-{chat.id}.jsonl.watermark").write_text("{}")
+    legacy_dir = session_root / "target"
+    legacy_dir.mkdir()
+    (legacy_dir / "collected.jsonl").write_text('{"type": "user"}\n')
+    bystander = session_root / "someone-else" / "theirs.jsonl"
+    bystander.parent.mkdir()
+    bystander.write_text('{"type": "user"}\n')
+
+    client = TestClient(_make_app(conn, tmp_path))
+    r = client.delete(f"/api/users/{user_id}?hard=true")
+
+    assert r.status_code == 204
+    assert not own_dir.exists()
+    assert not legacy_dir.exists()
+    assert bystander.exists()
+    row = conn.execute(
+        "SELECT params FROM audit_log WHERE action = 'user.hard_delete_chat_data' ORDER BY timestamp DESC LIMIT 1"
+    ).fetchone()
+    params = row[0] if isinstance(row[0], dict) else json.loads(row[0])
+    assert params["transcript_files"] == 4
+    assert params["failed"] == []
+
+
+class _Runs:
+    def __init__(self, events: list, fail: bool = False) -> None:
+        self.events = events
+        self.fail = fail
+
+    def fence_sessions(self, session_ids, *, user_id=None):
+        if self.fail:
+            raise RuntimeError("database unavailable")
+        self.events.append(("fence", sorted(session_ids), user_id))
+        return 1
+
+
+class _Wallet:
+    def __init__(self, events: list, fail: bool = False) -> None:
+        self.events = events
+        self.fail = fail
+
+    def list_mandates(self, **filters):
+        if self.fail:
+            raise RuntimeError("database unavailable")
+        return [{"id": "m1"}]
+
+    def revoke_mandate(self, mandate_id, by, reason=None, *, audit=None):
+        self.events.append(("revoke", mandate_id, audit.action))
+        return {}, {}
+
+    def set_allowance_frozen(self, user_id, frozen, by, *, reason=None, audit=None):
+        self.events.append(("freeze", user_id, frozen, audit.action))
+        return {}, {}
+
+
+def _seeded_purge(tmp_path: Path, monkeypatch, *, fail_fence=False, fail_kill=False, fail_wallet=False):
+    conn = _sysdb(tmp_path, monkeypatch)
+    user_id = _seed_target_user(conn)
+    repo = ChatRepository(conn)
+    sids = sorted(repo.create_session(user_email=TARGET_EMAIL, surface=Surface.WEB).id for _ in range(2))
+    events: list = []
+    monkeypatch.setattr("src.repositories.agent_runs_repo", lambda: _Runs(events, fail_fence))
+    monkeypatch.setattr("src.repositories.wallet_repo", lambda: _Wallet(events, fail_wallet))
+    app = _make_app(conn, tmp_path)
+
+    async def _kill(chat_id, reason=None):
+        events.append(("kill", chat_id))
+        if fail_kill:
+            raise RuntimeError("docker daemon unreachable")
+
+    app.state.chat_manager.kill = _kill
+    return user_id, repo, sids, events, TestClient(app)
+
+
+def test_hard_delete_stops_runs_and_sessions_before_deleting(tmp_path: Path, monkeypatch):
+    user_id, repo, sids, events, client = _seeded_purge(tmp_path, monkeypatch)
+    r = client.delete(f"/api/users/{user_id}?hard=true")
+    assert r.status_code == 204, r.text
+    assert events[0] == ("fence", sids, user_id)
+    assert events[1] == ("revoke", "m1", "wallet.mandate.revoke")
+    assert events[2] == ("freeze", user_id, True, "wallet.allowance.freeze")
+    assert sorted(e[1] for e in events[3:]) == sids
+    assert repo.list_sessions(TARGET_EMAIL) == []
+
+
+@pytest.mark.parametrize(
+    ("failure", "code"),
+    [
+        ("fence", "run_fence_unavailable"),
+        ("wallet", "wallet_disarm_unavailable"),
+        ("kill", "session_teardown_failed"),
+    ],
+)
+def test_hard_delete_that_cannot_stop_everything_deletes_nothing(tmp_path: Path, monkeypatch, failure, code):
+    user_id, repo, sids, events, client = _seeded_purge(
+        tmp_path,
+        monkeypatch,
+        fail_fence=failure == "fence",
+        fail_kill=failure == "kill",
+        fail_wallet=failure == "wallet",
+    )
+    r = client.delete(f"/api/users/{user_id}?hard=true")
+    assert r.status_code == 503, r.text
+    assert r.json()["detail"]["code"] == code
+    if failure != "kill":
+        assert not any(e[0] == "kill" for e in events)
+    assert len(repo.list_sessions(TARGET_EMAIL)) == 2
+    from src.repositories import users_repo
+
+    assert users_repo().get_by_id(user_id) is not None

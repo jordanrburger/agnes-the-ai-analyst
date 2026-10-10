@@ -1,5 +1,5 @@
 {% extends "base_admin.html" %}
-{% block title %}MCP source detail — {{ config.INSTANCE_NAME }}{% endblock %}
+{% block title %}{% if source_missing %}MCP source not found{% else %}MCP source detail{% endif %} — {{ config.INSTANCE_NAME }}{% endblock %}
 
 {% block head_extra %}
 {# The edit form's three `<select>`s (transport/scope/auth-method) each get
@@ -8,6 +8,70 @@
 <link rel="stylesheet" href="{{ static_url('css/ds_dropdown.css') }}">
 <link rel="stylesheet" href="{{ static_url('css/icon_btn.css') }}">
 <style>
+  .mcp-icon-slot { flex-shrink: 0; display: grid; place-items: center; border-radius: 8px; overflow: hidden; }
+  .mcp-icon-slot--row { width: 28px; height: 28px; }
+  .mcp-icon-slot--card { width: 36px; height: 36px; border-radius: 9px; }
+  .mcp-icon-slot--lg { width: 40px; height: 40px; border-radius: 10px; }
+  .mcp-icon-slot.mcp-icon-swatch { background: white; border: 1px solid var(--ds-border); }
+  .mcp-icon-slot--row.mcp-icon-swatch img { width: 16px; height: 16px; }
+  .mcp-icon-slot--card.mcp-icon-swatch img,
+  .mcp-icon-slot--lg.mcp-icon-swatch img { width: 20px; height: 20px; }
+  .mcp-icon-slot.mcp-mono {
+    background: var(--ds-surface-dim); color: var(--ds-text-secondary);
+    font-weight: 700; font-size: 11px; letter-spacing: 0.02em;
+  }
+  .mcp-icon-slot--card.mcp-mono, .mcp-icon-slot--lg.mcp-mono { font-size: 13px; }
+  .mcp-icon-slot.mcp-mono--data    { background: var(--ds-kind-data-soft);    color: var(--ds-kind-data); }
+  .mcp-icon-slot.mcp-mono--plugin  { background: var(--ds-kind-plugin-soft);  color: var(--ds-kind-plugin); }
+  .mcp-icon-slot.mcp-mono--memory  { background: var(--ds-kind-memory-soft);  color: var(--ds-kind-memory); }
+  .mcp-icon-slot.mcp-mono--library { background: var(--ds-kind-library-soft); color: var(--ds-kind-library); }
+  .mcp-icon-slot.mcp-mono--recipe  { background: var(--ds-kind-recipe-soft);  color: var(--ds-kind-recipe); }
+  .mcp-icon-slot.mcp-mono--skill   { background: var(--ds-kind-skill-soft);   color: var(--ds-kind-skill); }
+  .mcp-icon-slot.mcp-mono--agent   { background: var(--ds-kind-agent-soft);   color: var(--ds-kind-agent); }
+  .status-pill {
+    display: inline-block; padding: 2px 8px; border-radius: 999px;
+    font-size: 11px; font-weight: 600; white-space: nowrap;
+  }
+  .status-connected  { background: var(--ds-accent-success-bg); color: var(--ds-accent-success-ink); }
+  .status-needs-auth { background: var(--ds-accent-warn-bg);    color: var(--ds-accent-warn-ink); }
+  .status-needs-setup{ background: var(--ds-accent-info-bg);    color: var(--ds-accent-info-ink); }
+  .status-per-user   { background: var(--ds-accent-info-bg);    color: var(--ds-accent-info-ink); }
+  .status-error       { background: var(--ds-accent-danger-bg); color: var(--ds-accent-danger-ink); }
+  .status-disabled   { background: var(--ds-surface-dim);      color: var(--ds-text-secondary); }
+  .src-hero-title { display: inline-flex; align-items: center; gap: 12px; }
+  .src-status-strip {
+    display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+    margin: 10px 0 4px;
+  }
+  .src-status-strip .status-pill { font-size: 12px; padding: 3px 10px; }
+  .src-status-fact {
+    font-size: 12.5px; color: var(--ds-text-muted);
+    display: inline-flex; align-items: center; gap: 4px;
+  }
+  .src-status-sep { color: var(--ds-text-disabled); }
+  .src-dup-note {
+    display: inline-flex; align-items: center; gap: 4px;
+    font-size: 12px; color: var(--ds-accent-warn-ink);
+  }
+  .src-dup-note svg { width: 13px; height: 13px; }
+  .src-status-detail[hidden] { display: none; }
+  .src-status-detail {
+    display: block; margin: 0 0 14px; padding: 8px 10px; border-radius: 8px;
+    font-size: 12px; line-height: 1.5;
+    background: var(--ds-accent-warn-bg);
+    border: 1px solid var(--ds-accent-warn-line);
+    color: var(--ds-accent-warn-ink);
+  }
+  .src-status-detail p { margin: 0; }
+  .src-status-detail p + p { margin-top: 4px; }
+
+  .src-group-label {
+    font-size: 11px; font-weight: 700; text-transform: uppercase;
+    letter-spacing: 0.04em; color: var(--ds-text-muted);
+    margin: 28px 0 10px;
+  }
+  .src-group-label:first-of-type { margin-top: 4px; }
+
   /* A stored auth method this build no longer offers. `[hidden]` first, so the
      layout rule below cannot resurrect an empty strip. */
   .auth-stale[hidden] { display: none; }
@@ -35,7 +99,7 @@
   }
   .src-card-head {
     display: flex; align-items: center; justify-content: space-between;
-    padding: 14px 18px;
+    padding: 14px 18px; gap: 10px; flex-wrap: wrap;
     border-bottom: 1px solid var(--ds-border);
     background: var(--ds-surface-dim);
   }
@@ -52,6 +116,9 @@
   .cfg-table td {
     padding: 8px 12px;
     color: var(--ds-text-primary);
+    font-size: 13px;
+  }
+  .cfg-table td.mono {
     font-family: var(--font-mono, ui-monospace, monospace);
     font-size: 12px;
     word-break: break-all;
@@ -146,6 +213,13 @@
   }
   .test-result.ok  { background: var(--ds-accent-success-bg); border: 1px solid var(--ds-accent-success-line); color: var(--ds-accent-success-ink); display: block; }
   .test-result.err { background: var(--ds-accent-danger-bg);  border: 1px solid var(--ds-accent-danger-line);  color: var(--ds-accent-danger-ink);  display: block; }
+  .last-check { margin-top: 14px; font-size: 13px; color: var(--ds-text-primary); }
+  .last-check h4 { margin: 0 0 6px; font-size: 13px; font-weight: 600; }
+  .last-check p { margin: 2px 0; }
+  .last-check .lc-muted { color: var(--ds-text-secondary); }
+  .last-check .lc-ok { color: var(--ds-accent-success-ink); }
+  .last-check .lc-failed { color: var(--ds-accent-danger-ink); }
+  .last-check .lc-message { font-family: var(--font-mono, ui-monospace, monospace); font-size: 12px; word-break: break-word; }
 
   /* Toast */
   .toast-stack {
@@ -165,24 +239,29 @@
 {% endblock %}
 
 {% block admin_content %}
+{% if source_missing %}
+{% import "macros/_state.html" as state %}
+<a class="src-back" href="/admin/mcp-sources">&larr; All MCP sources</a>
+{{ state.panel('nothing_found', "This MCP source doesn't exist",
+               body='It may have been removed, or the link has a typo.') }}
+{% else %}
 <div class="mcp-detail-page">
   <a class="src-back" href="/admin/mcp-sources">&larr; All MCP sources</a>
 
-  {% set page_hero_eyebrow = "Agent Experience" %}
-  {% set page_hero_title %}MCP source &middot; <span id="hero-source-name">…</span>{% endset %}
+  {% set page_hero_eyebrow = "Agent experience" %}
+  {% set page_hero_title %}<span class="src-hero-title"><span id="hero-icon-slot" class="mcp-icon-slot mcp-icon-slot--lg"></span><span>MCP source &middot; <span id="hero-source-name">…</span></span></span>{% endset %}
   {% set page_hero_plain = True %}
   {% set page_hero_subtitle = "Configure the connection, introspect to discover tools, and curate which ones become materialized tables or passthrough lookups." %}
   {% include "_page_hero.html" %}
 
+  <div class="src-status-strip" id="src-status-strip"></div>
+  <div class="src-status-detail" id="src-status-detail" hidden></div>
+
+  <p class="src-group-label">Connection</p>
   <!-- Configuration card -->
   <div class="src-card">
     <div class="src-card-head">
       <h3>Configuration</h3>
-      {# Editing the connection, the tool curation and the grants happens in
-         the builder that created them — this page kept its own form for all
-         three, so the same three decisions were entered in one vocabulary and
-         changed in another. What stays here is what the builder does not own:
-         the env map, the connect hint, the enabled flag and the scope. #}
       <div style="display:flex; gap:8px;">
         {{ ds.button('Test connection', variant='secondary', id='test-btn') }}
         {{ ds.button('Advanced settings', variant='secondary', id='edit-toggle-btn') }}
@@ -194,13 +273,15 @@
       <!-- Read-only summary -->
       <div id="cfg-summary">
         <table class="cfg-table">
-          <tr><th>ID</th><td id="cfg-id">…</td></tr>
+          <tr><th>ID</th><td id="cfg-id" class="mono">…</td></tr>
           <tr><th>Name</th><td id="cfg-name">…</td></tr>
           <tr><th>Transport</th><td id="cfg-transport">…</td></tr>
-          <tr><th>Endpoint</th><td id="cfg-endpoint">…</td></tr>
+          <tr><th>Endpoint</th><td id="cfg-endpoint" class="mono">…</td></tr>
           <tr><th>Auth method</th><td id="cfg-auth-method">…</td></tr>
-          <tr><th>Auth secret env</th><td id="cfg-auth-secret-env">…</td></tr>
+          <tr><th>Auth secret env</th><td id="cfg-auth-secret-env" class="mono">…</td></tr>
           <tr><th>Enabled</th><td id="cfg-enabled">…</td></tr>
+          <tr><th>Created by</th><td id="cfg-created-by">{% if created_by %}{% if created_by.kind == 'agent' %}agent {{ created_by.display }}{% if created_by.funded_by %} (funded by {{ created_by.funded_by.display or created_by.funded_by.id }}){% endif %}{% else %}{{ created_by.label or created_by.display or created_by.id }}{% endif %}{% else %}unknown{% endif %}</td></tr>
+          <tr><th>Created at</th><td id="cfg-created-at">{{ created_at or "—" }}</td></tr>
         </table>
       </div>
 
@@ -305,11 +386,25 @@
       </div>
 
       <div id="test-result" class="test-result"></div>
+      <div id="last-check" class="last-check">
+        <h4>Last check</h4>
+        {% if not last_check or not last_check.available %}
+        <p class="lc-muted">Unavailable — keeping a last check needs Postgres.</p>
+        {% elif not last_check.checked_at %}
+        <p class="lc-muted">Not checked yet.</p>
+        {% else %}
+        <p class="{{ 'lc-ok' if last_check.outcome == 'reachable' else 'lc-failed' }}">{{ 'OK' if last_check.outcome == 'reachable' else last_check.outcome }} at <time datetime="{{ last_check.checked_at }}">{{ last_check.checked_at }}</time></p>
+        <p class="lc-muted">Last OK: {{ last_check.ok_at or "never" }}</p>
+        {% endif %}
+        {% if last_check and last_check.error %}
+        <p class="lc-muted">{{ "Last error (before the latest successful check)" if last_check.outcome == "reachable" else "Last error" }}: {{ last_check.error.at }} · phase {{ last_check.error.phase }} · {{ last_check.error["class"] }}{% if last_check.error.http_status %} · HTTP {{ last_check.error.http_status }}{% endif %}</p>
+        {% if last_check.error.message %}<p class="lc-message">{{ last_check.error.message }}</p>{% endif %}
+        {% endif %}
+      </div>
     </div>
   </div>
 
-  <!-- Vault secret card -->
-  <div class="src-card">
+  <div class="src-card" id="vault-secret-card" hidden>
     <div class="src-card-head">
       <h3>Vault secret</h3>
       <span id="secret-status" style="font-size: 12px; color: var(--ds-text-secondary);">…</span>
@@ -318,6 +413,11 @@
       <p style="margin: 0 0 12px; font-size: 13px; color: var(--ds-text-secondary);">
         Store this source's secret encrypted at rest in the vault — no host env var needed.
         The value is write-only: it can be set, rotated, or cleared, but never read back.
+      </p>
+      <p id="vault-peruser-note" hidden style="margin: 0 0 12px; font-size: 13px; color: var(--ds-text-secondary);">
+        This source is <strong>per_user</strong>-scoped, so an analyst's own call
+        never borrows this secret — only their own connection (below) does. This
+        one only backs runs with no signed-in caller, like scheduled tool discovery.
       </p>
       <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
         <input id="set-vault-secret" type="password" autocomplete="new-password"
@@ -330,11 +430,8 @@
     </div>
   </div>
 
-  <!-- Per-user secret coverage — who has connected their OWN credential for
-       this source, and when. Never the secret value. Independent of `scope`:
-       PUT …/my-secret is not scope-gated, so a source flipped away from
-       per_user can still carry rows here — worth showing, not hiding. -->
-  <div class="src-card">
+  <p class="src-group-label" id="group-label-access" hidden>Access</p>
+  <div class="src-card" id="peruser-card" hidden>
     <div class="src-card-head">
       <h3>Per-user secret coverage</h3>
       <span id="peruser-count" style="font-size: 12px; color: var(--ds-text-secondary);"></span>
@@ -383,8 +480,8 @@
            attributes against THAT one's "Actions" column. #}
         <table class="cfg-table">
           <thead></thead>
-          <tr><th>Issuer</th><td id="oauthclient-issuer">—</td></tr>
-          <tr><th>Client ID</th><td id="oauthclient-clientid">—</td></tr>
+          <tr><th>Issuer</th><td id="oauthclient-issuer" class="mono">—</td></tr>
+          <tr><th>Client ID</th><td id="oauthclient-clientid" class="mono">—</td></tr>
           <tr><th>Client secret</th><td id="oauthclient-hassecret">—</td></tr>
         </table>
       </div>
@@ -423,17 +520,17 @@
   <div class="src-card" id="my-connection-card" hidden>
     <div class="src-card-head">
       <h3>Your connection</h3>
-      <span id="myconn-status" style="font-size: 12px; color: var(--text-secondary, #6b7280);">…</span>
+      <span id="myconn-status" style="font-size: 12px; color: var(--ds-text-secondary);">…</span>
     </div>
     <div class="src-card-body">
-      <p id="myconn-desc-secret" style="margin: 0 0 12px; font-size: 13px; color: var(--text-secondary, #6b7280);">
+      <p id="myconn-desc-secret" style="margin: 0 0 12px; font-size: 13px; color: var(--ds-text-secondary);">
         This source is <strong>per_user</strong>-scoped: every analyst connects
         their own credential (yours is what Introspect / Test connection run
         under). Analysts do this on <a href="/me/connections">My connections</a>;
         as an admin you can connect yours right here. Write-only — the value is
         never shown back.
       </p>
-      <p id="myconn-desc-oauth" style="display:none; margin: 0 0 12px; font-size: 13px; color: var(--text-secondary, #6b7280);">
+      <p id="myconn-desc-oauth" style="display:none; margin: 0 0 12px; font-size: 13px; color: var(--ds-text-secondary);">
         This source is <strong>per_user</strong>-scoped and OAuth-authenticated:
         every analyst authorizes their own account in their browser (yours is
         what Introspect / Test connection run under). Analysts do this on
@@ -443,7 +540,7 @@
       <div id="myconn-secret-controls" style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
         <input id="myconn-token" type="password" autocomplete="new-password"
                placeholder="Paste your personal token for this source"
-               style="flex:1; min-width:240px; padding:8px 11px; border:1px solid var(--border, #e5e7eb); border-radius:6px; font-size:13px; box-sizing:border-box;">
+               style="flex:1; min-width:240px; padding:8px 11px; border:1px solid var(--ds-border); border-radius:6px; font-size:13px; box-sizing:border-box;">
         {{ ds.button('Save', variant='primary', id='myconn-save-btn') }}
         {{ ds.button('Test', variant='secondary', id='myconn-test-btn') }}
         {{ ds.button('Disconnect', variant='danger', id='myconn-clear-btn') }}
@@ -460,6 +557,7 @@
     </div>
   </div>
 
+  <p class="src-group-label">Tools</p>
   <!-- Discover / introspect card -->
   <div class="src-card">
     <div class="src-card-head">
@@ -516,6 +614,78 @@
 <div class="toast-stack" id="toast-stack" aria-live="polite"></div>
 
 <script src="{{ static_url('js/components/ds_dropdown.js') }}" defer></script>
+<script>
+(function (window) {
+  'use strict';
+
+  function esc(s) {
+    return String(s == null ? '' : s)
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  }
+
+  function initials(name) {
+    const words = String(name || '?').trim().split(/\s+/).filter(Boolean);
+    if (!words.length) return '?';
+    if (words.length === 1) return words[0].slice(0, 2).toUpperCase();
+    return (words[0][0] + words[1][0]).toUpperCase();
+  }
+
+  const MONO_HUES = ['data', 'plugin', 'memory', 'library', 'recipe', 'skill', 'agent'];
+  function monoHueClass(seed) {
+    let h = 0;
+    for (const ch of String(seed)) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+    return `mcp-mono--${MONO_HUES[h % MONO_HUES.length]}`;
+  }
+
+  function hydrate(root) {
+    (root || document).querySelectorAll('.mcp-icon-slot[data-hydrate]').forEach(slot => {
+      slot.removeAttribute('data-hydrate');
+      const slug = slot.dataset.slug;
+      const name = slot.dataset.name || '';
+      if (slug) {
+        const img = document.createElement('img');
+        img.alt = '';
+        img.src = `/static/icons/mcp/${encodeURIComponent(slug)}.svg`;
+        img.onerror = () => {
+          slot.classList.remove('mcp-icon-swatch');
+          slot.classList.add('mcp-mono', monoHueClass(slug || name));
+          slot.textContent = initials(name);
+        };
+        slot.classList.add('mcp-icon-swatch');
+        slot.appendChild(img);
+      } else {
+        slot.classList.add('mcp-mono', monoHueClass(name));
+        slot.textContent = initials(name);
+      }
+    });
+  }
+
+  function slotHtml(sizeClass, slug, name) {
+    return `<span class="mcp-icon-slot ${esc(sizeClass)}" data-hydrate data-slug="${esc(slug || '')}" data-name="${esc(name)}"></span>`;
+  }
+
+  window.McpIcon = { hydrate: hydrate, slotHtml: slotHtml, initials: initials };
+})(window);
+(function (window) {
+  'use strict';
+
+  function sourceStatus(s) {
+    if (!s.enabled) return { label: 'Disabled', cls: 'status-disabled' };
+    if (s.url_policy_verdict && s.url_policy_verdict.verdict === 'would_refuse') {
+      return { label: 'URL refused', cls: 'status-error' };
+    }
+    if (s.scope === 'per_user' && (s.enabled_tool_count || 0) > 0) return { label: 'Per user', cls: 'status-per-user' };
+    const auth = (s.auth_method || '').toLowerCase();
+    if (auth === 'bearer' && !s.has_credential) return { label: 'Needs auth', cls: 'status-needs-auth' };
+    if ((s.enabled_tool_count || 0) > 0) return { label: 'Ready', cls: 'status-connected' };
+    if (auth === 'oauth') return { label: 'Needs auth', cls: 'status-needs-auth' };
+    return { label: 'Needs setup', cls: 'status-needs-setup' };
+  }
+
+  window.McpStatus = { sourceStatus: sourceStatus };
+})(window);
+</script>
 <script>
 const SOURCE_ID = {{ source_id | tojson }};
 const SOURCE_API = `/api/admin/mcp-sources/${encodeURIComponent(SOURCE_ID)}`;
@@ -595,9 +765,18 @@ async function loadSource() {
   }
 }
 
+const AUTH_LABEL = { "": "No auth needed", bearer: "API token", oauth: "OAuth" };
+
 function renderConfigSummary() {
   if (!source) return;
   document.getElementById("hero-source-name").textContent = source.name || source.id;
+  const iconSlot = document.getElementById("hero-icon-slot");
+  iconSlot.className = "mcp-icon-slot mcp-icon-slot--lg";
+  iconSlot.textContent = "";
+  iconSlot.dataset.slug = source.catalog_slug || "";
+  iconSlot.dataset.name = source.name || "";
+  iconSlot.setAttribute("data-hydrate", "");
+  window.McpIcon.hydrate();
   document.getElementById("cfg-id").textContent = source.id || "—";
   document.getElementById("cfg-name").textContent = source.name || "—";
   const tEl = document.getElementById("cfg-transport");
@@ -611,24 +790,69 @@ function renderConfigSummary() {
     endpoint = esc(source.url);
   }
   document.getElementById("cfg-endpoint").innerHTML = endpoint;
-  document.getElementById("cfg-auth-method").textContent = source.auth_method || "none";
+  document.getElementById("cfg-auth-method").textContent = AUTH_LABEL[source.auth_method || ""] || source.auth_method;
   document.getElementById("cfg-auth-secret-env").textContent = source.auth_secret_env || "—";
   document.getElementById("cfg-enabled").textContent = (source.enabled === false) ? "no" : "yes";
+  renderStatusStrip();
   renderSecretStatus();
   renderPerUserCoverage();
   renderOauthClientCard();
   renderMyConnection();
+  updateAccessGroupVisibility();
+}
+
+function renderStatusStrip() {
+  const el = document.getElementById("src-status-strip");
+  const detailEl = document.getElementById("src-status-detail");
+  if (!el || !source) return;
+  const status = window.McpStatus.sourceStatus(source);
+  const parts = [`<span class="status-pill ${status.cls}">${esc(status.label)}</span>`];
+  const toolCount = source.tool_count || 0;
+  parts.push(`<span class="src-status-fact">${toolCount} tool${toolCount === 1 ? "" : "s"}</span>`);
+  parts.push(`<span class="src-status-fact">${esc(AUTH_LABEL[source.auth_method || ""] || source.auth_method)}</span>`);
+  if (source.possible_duplicate) {
+    parts.push(
+      `<span class="src-dup-note">` +
+      `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 9v4M12 16.5h.01M10.29 3.86 1.82 18a1.5 1.5 0 0 0 1.3 2.25h17.76a1.5 1.5 0 0 0 1.3-2.25L13.71 3.86a1.5 1.5 0 0 0-2.42 0Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>` +
+      `Possible duplicate</span>`
+    );
+  }
+  el.innerHTML = parts.join(`<span class="src-status-sep">&middot;</span>`);
+
+  if (detailEl) {
+    const lines = [];
+    if (status.cls === "status-error" && source.url_policy_verdict?.reasons?.length) {
+      lines.push(`This source's URL is now blocked by the current connection policy: ${esc(source.url_policy_verdict.reasons.join("; "))}.`);
+    }
+    if (source.possible_duplicate) {
+      lines.push("Another connected source has the same endpoint as this one — nothing is merged automatically; compare the two and remove the one you don't need.");
+    }
+    detailEl.hidden = lines.length === 0;
+    detailEl.innerHTML = lines.map(l => `<p>${l}</p>`).join("");
+  }
+}
+
+function updateAccessGroupVisibility() {
+  const label = document.getElementById("group-label-access");
+  if (!label) return;
+  const cards = ["peruser-card", "oauth-client-card", "my-connection-card"]
+    .map(id => document.getElementById(id))
+    .filter(Boolean);
+  label.hidden = !cards.some(c => !c.hidden);
 }
 
 // Who has connected their OWN secret for this source, and when — identity +
 // timestamp only, straight off the GET detail payload's `per_user_secrets`
 // (never a secret value; the server never returns one).
 function renderPerUserCoverage() {
+  const card = document.getElementById("peruser-card");
   const tbody = document.getElementById("peruser-tbody");
   const empty = document.getElementById("peruser-empty");
   const count = document.getElementById("peruser-count");
-  if (!tbody || !empty || !count) return;
+  if (!card || !tbody || !empty || !count) return;
   const rows = (source && Array.isArray(source.per_user_secrets)) ? source.per_user_secrets : [];
+  const perUserApplies = source.scope === "per_user" && (source.auth_method || "").toLowerCase() !== "oauth";
+  card.hidden = !perUserApplies && !rows.length;
   count.textContent = rows.length ? `${rows.length} user(s)` : "";
   if (!rows.length) {
     tbody.innerHTML = "";
@@ -649,7 +873,11 @@ function renderPerUserCoverage() {
 
 function renderSecretStatus() {
   const el = document.getElementById("secret-status");
+  const card = document.getElementById("vault-secret-card");
   if (!el || !source) return;
+  if (card) card.hidden = (source.auth_method || "").toLowerCase() !== "bearer" && !source.has_vault_secret;
+  const perUserNote = document.getElementById("vault-peruser-note");
+  if (perUserNote) perUserNote.hidden = (source.scope || "shared") !== "per_user";
   if (source.has_vault_secret) {
     // Same "(since YYYY-MM-DD)" convention renderMyConnection() below already
     // uses for the per-user connection card — one date format on this page.
@@ -799,7 +1027,11 @@ document.getElementById("test-btn").addEventListener("click", async () => {
   try {
     const r = await fetch(`${SOURCE_API}/test`, { method: "POST", credentials: "include" });
     const data = await r.json().catch(() => ({}));
-    if (r.ok && data.ok) {
+    if (data.last_check) renderLastCheck(data.last_check);
+    if (r.ok && data.checked === false) {
+      out.className = "test-result err";
+      out.textContent = "Not checked — blocked by " + (data.blocked_reason || "policy") + ".";
+    } else if (r.ok && data.ok) {
       out.className = "test-result ok";
       out.textContent = `OK — discovered ${data.tool_count} tool(s).`;
     } else {
@@ -813,6 +1045,29 @@ document.getElementById("test-btn").addEventListener("click", async () => {
     btn.disabled = false;
   }
 });
+
+function renderLastCheck(lc) {
+  const el = document.getElementById("last-check");
+  if (!el) return;
+  const rows = ["<h4>Last check</h4>"];
+  if (!lc || !lc.available) {
+    rows.push('<p class="lc-muted">Unavailable — keeping a last check needs Postgres.</p>');
+  } else if (!lc.checked_at) {
+    rows.push('<p class="lc-muted">Not checked yet.</p>');
+  } else {
+    const ok = lc.outcome === "reachable";
+    rows.push(`<p class="${ok ? "lc-ok" : "lc-failed"}">${esc(ok ? "OK" : lc.outcome)} at <time datetime="${esc(lc.checked_at)}">${esc(lc.checked_at)}</time></p>`);
+    rows.push(`<p class="lc-muted">Last OK: ${esc(lc.ok_at || "never")}</p>`);
+  }
+  const err = lc && lc.error;
+  if (err) {
+    const label = lc.outcome === "reachable" ? "Last error (before the latest successful check)" : "Last error";
+    const status = err.http_status ? ` · HTTP ${esc(err.http_status)}` : "";
+    rows.push(`<p class="lc-muted">${label}: ${esc(err.at)} · phase ${esc(err.phase)} · ${esc(err.class)}${status}</p>`);
+    if (err.message) rows.push(`<p class="lc-message">${esc(err.message)}</p>`);
+  }
+  el.innerHTML = rows.join("");
+}
 
 // ── Vault secret set / rotate / clear ──────────────────────────────────
 const SECRET_API = `${SOURCE_API}/secret`;
@@ -950,7 +1205,16 @@ async function registerOauthClient(btnId) {
       document.getElementById("oauthclient-manual-form").style.display = "none";
       await loadSource();
     } else {
-      showOauthClientResult(body.detail || r.statusText, "err");
+      const detail = body.detail;
+      const info = (detail && typeof detail === "object") ? detail : { message: detail };
+      const msg = info.message || r.statusText;
+      if ((msg || "").includes("oauth/client")) {
+        document.getElementById("oauthclient-manual-form").style.display = "flex";
+        document.getElementById("oauthclient-manual-authz").value = info.authorization_endpoint || "";
+        document.getElementById("oauthclient-manual-token").value = info.token_endpoint || "";
+        document.getElementById("oauthclient-manual-issuer").value = info.issuer || "";
+      }
+      showOauthClientResult(msg, "err");
     }
   } catch (e) {
     showOauthClientResult("Failed: " + e.message, "err");
@@ -1055,7 +1319,7 @@ async function renderMyConnection() {
   }
   if (hasClient) {
     document.getElementById("myconn-oauth-connect-link").href =
-      `/api/mcp/sources/${encodeURIComponent(SOURCE_ID)}/oauth/authorize`;
+      `/api/mcp/sources/${encodeURIComponent(SOURCE_ID)}/oauth/authorize?origin=admin`;
   }
 
   const el = document.getElementById("myconn-status");
@@ -1066,7 +1330,7 @@ async function renderMyConnection() {
     if (st.has_secret) {
       const expiry = st.expires_at ? `, expires ${st.expires_at.slice(0, 10)}` : "";
       el.textContent = "Connected" + (st.updated_at ? ` (since ${st.updated_at.slice(0, 10)})` : "") + expiry;
-      el.style.color = "#166534";
+      el.style.color = "var(--ds-accent-success-ink)";
       const link = document.getElementById("myconn-oauth-connect-link");
       if (link) link.textContent = "Reconnect";
       const disc = document.getElementById("myconn-oauth-disconnect-btn");
@@ -1076,14 +1340,14 @@ async function renderMyConnection() {
       // offer Disconnect so the dead row can be removed (Devin Review on
       // #1130).
       el.textContent = "Connection expired — reconnect or disconnect";
-      el.style.color = "#b45309";
+      el.style.color = "var(--ds-accent-warn-ink)";
       const link = document.getElementById("myconn-oauth-connect-link");
       if (link) link.textContent = "Reconnect";
       const disc = document.getElementById("myconn-oauth-disconnect-btn");
       if (disc) disc.style.display = "";
     } else {
       el.textContent = "Not connected — Introspect will run without your credential";
-      el.style.color = "#b45309";
+      el.style.color = "var(--ds-accent-warn-ink)";
       // Reset the label too — after a disconnect this branch re-renders and
       // "Reconnect" would linger on a source with no connection (Devin
       // Review on #1130).
@@ -1616,10 +1880,22 @@ document.getElementById("registered-tbody").addEventListener("click", async (e) 
   }
 });
 
+const CONNECT_ERROR = {{ connect_error | tojson }};
+const JUST_CONNECTED = {{ just_connected | tojson }};
+if (CONNECT_ERROR) toast("Connect failed: " + CONNECT_ERROR, "error");
+if (JUST_CONNECTED) toast("Connected", "success");
+if (CONNECT_ERROR || JUST_CONNECTED) {
+  const url = new URL(window.location.href);
+  url.searchParams.delete("connect_error");
+  url.searchParams.delete("connected");
+  window.history.replaceState({}, "", url);
+}
+
 // Initial load
 (async () => {
   await loadSource();
   await loadRegistered();
 })();
 </script>
+{% endif %}
 {% endblock %}

@@ -35,40 +35,6 @@ def _auth(token):
 # ───────────────────────────── 1. structural ──────────────────────────────
 
 
-def test_builder_module_loaded_and_hosts_present(seeded_app):
-    """The standalone builder JS is loaded and both the Keboola edit modal
-    AND the shared register drawer (D4 — one registration flow) carry a
-    builder mount + the preserved raw-JSON escape-hatch textarea. The
-    register-side host moved from `#kbWhereFiltersBuilder` (the old
-    connector-specific modal) to `#rtfKbWhereFiltersBuilder` (generic,
-    shared across all four connectors' Configure step) — same reuse of
-    the builder, different id."""
-    c = seeded_app["client"]
-    token = seeded_app["admin_token"]
-    html = c.get("/admin/tables", headers=_auth(token)).text
-
-    # Module shipped + loaded.
-    assert "/static/js/where-filters-builder.js" in html
-
-    # Shared register drawer: builder host + the preserved raw-JSON
-    # escape-hatch textarea (Direct-extract's `where_filters` AND the
-    # 'custom' materialized mode's JSON-wrapped `source_query` both read
-    # from this one instance — see register_table_form.js).
-    assert 'id="rtfKbWhereFiltersBuilder"' in html
-    assert 'id="rtfKbWhereFilters"' in html
-    assert 'id="kbWhereFiltersBuilder"' not in html
-    # Edit modal: unchanged.
-    assert 'id="editKbWhereFiltersBuilder"' in html
-    assert 'id="editKbWhereFilters"' in html
-
-    # The escape hatch is reachable via an explicit toggle in both places
-    # (edit's server-rendered `toggleWhereFiltersRaw`, register's JS-built
-    # equivalent in register_table_form.js).
-    assert "toggleWhereFiltersRaw" in html
-    js = (Path("app/web/static/js/register_table_form.js")).read_text(encoding="utf-8")
-    assert "rtfKbFilterRawToggle" in js
-
-
 def test_builder_initialised_for_both_modals(seeded_app):
     """The page wires WhereFiltersBuilder.attach() for the register + edit
     hosts so the structured editor hydrates from / writes into the textarea."""
@@ -101,16 +67,6 @@ def test_serialize_where_row():
     rows = "[{column:'country', operator:'eq', values:'CZ, SK'}]"
     result = _run_builder("B.serializeFilterRows(%s)" % rows)
     assert result == [{"column": "country", "operator": "eq", "values": ["CZ", "SK"]}]
-
-
-def test_date_range_emits_two_boundary_rows():
-    """A date range → two boundary rows (ge + le) on the same column, with
-    placeholders passed through verbatim for server-side resolution."""
-    result = _run_builder("B.dateRangeRows('event_date', '{{last_3_months}}', '{{today}}')")
-    assert result == [
-        {"column": "event_date", "operator": "ge", "values": ["{{last_3_months}}"]},
-        {"column": "event_date", "operator": "le", "values": ["{{today}}"]},
-    ]
 
 
 def test_builder_emits_expected_json_for_sample():

@@ -900,35 +900,18 @@ def test_analyst_zip_browser_unauthenticated_redirects_to_login(web_client):
     assert r.headers["location"] == "/login?next=/api/initial-workspace.zip"
 
 
-def test_analyst_zip_api_unauthenticated_returns_401(web_client):
-    """Unauthenticated API client (no text/html in Accept) still gets a JSON 401."""
+@pytest.mark.parametrize(
+    "accept",
+    [
+        pytest.param("application/json", id="api_unauthenticated"),
+        pytest.param("*/*", id="curl_default_accept"),
+        pytest.param("", id="empty_accept"),
+    ],
+)
+def test_analyst_zip_non_browser_unauthenticated_returns_401(web_client, accept):
     r = web_client.get(
         "/api/initial-workspace.zip",
-        headers={"Accept": "application/json"},
-    )
-    assert r.status_code == 401
-
-
-def test_analyst_zip_curl_default_accept_returns_401(web_client):
-    """`Accept: */*` (curl's default with no `-H`) lands in the 401 branch.
-
-    Mirrors the `_wants_html()` contract in `app/main.py`: `*/*` must NOT
-    silently flip a curl/tooling client to an HTML response — they expect
-    `{"detail": "..."}` and a real 401.
-    """
-    r = web_client.get(
-        "/api/initial-workspace.zip",
-        headers={"Accept": "*/*"},
-    )
-    assert r.status_code == 401
-
-
-def test_analyst_zip_empty_accept_returns_401(web_client):
-    """Empty `Accept` header lands in the 401 branch — same shape as the `*/*`
-    case (no `text/html` substring means: not a browser, give the raw 401)."""
-    r = web_client.get(
-        "/api/initial-workspace.zip",
-        headers={"Accept": ""},
+        headers={"Accept": accept},
     )
     assert r.status_code == 401
 
@@ -1210,7 +1193,7 @@ def test_server_config_still_renders_after_iw_relocation(web_client):
     /admin/server-config must not break its render, and it must leave a
     working cross-link to the new page."""
     headers = _make_admin(web_client)
-    r = web_client.get("/admin/server-config", headers=headers)
+    r = web_client.get("/admin/server-config/classic", headers=headers)
     assert r.status_code == 200, r.text
     # The heavy IW lifecycle JS is gone …
     assert "const IW_API" not in r.text
@@ -1556,3 +1539,40 @@ def test_dry_run_meta_read_failure_skips_render_validation(monkeypatch):
     monkeypatch.setattr("src.repositories.welcome_template_repo", boom)
     summary = api._compute_render_dry_run()
     assert not any("does not render" in e for e in summary["errors"]), summary["errors"]
+
+
+def test_analyst_zip_and_status_build_off_the_event_loop(web_client, fake_remote, monkeypatch):
+    import asyncio
+
+    import app.api.initial_workspace as iw_api
+    from app.api.initial_workspace import _write_section
+    from src.initial_workspace import sync_template
+
+    _write_section({"url": fake_remote["url"], "branch": "main", "token_env": None})
+    result = sync_template(url=fake_remote["url"], branch="main")
+    _write_section({"last_synced_at": "2026-05-13T10:00:00+00:00", "last_commit_sha": result["commit_sha"]})
+
+    on_loop: list[str] = []
+
+    def _record(name, fn):
+        def wrapper(*args, **kwargs):
+            try:
+                asyncio.get_running_loop()
+                on_loop.append(name)
+            except RuntimeError:
+                pass
+            return fn(*args, **kwargs)
+
+        return wrapper
+
+    monkeypatch.setattr(iw_api, "build_zip", _record("build_zip", iw_api.build_zip))
+    monkeypatch.setattr(iw_api, "list_template_files", _record("list_template_files", iw_api.list_template_files))
+
+    headers = _make_user(web_client)
+    assert web_client.get("/api/initial-workspace.zip", headers=headers).status_code == 200
+    assert web_client.get("/api/initial-workspace", headers=headers).status_code == 200
+    admin_headers = _make_admin(web_client)
+    admin = web_client.get("/api/admin/initial-workspace", headers=admin_headers)
+    assert admin.status_code == 200
+    assert admin.json()["file_count"] > 0
+    assert on_loop == []

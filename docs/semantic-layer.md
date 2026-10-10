@@ -466,10 +466,10 @@ directly. Three older, independent writers remain outside that model and
 write straight to `metric_definitions`:
 
 - `POST /api/admin/metrics` (generic REST create/update)
-- `POST /api/admin/metrics/import` (ad-hoc YAML upload, its own parser)
+- `POST /api/admin/metrics/import` (YAML upload; stamps `web_upload`, or `yaml_import` with `mode=directory`)
 - `agnes admin metrics import docs/metrics/` (the CLI "starter pack",
-  direct repository write — see the "Business Metrics" section of the root
-  `CLAUDE.md`)
+  through the API or, with `--scope local`, a direct repository write — see
+  the "Business Metrics" section of the root `CLAUDE.md`)
 
 These are accepted as permanent, intentional parallel paths, not a
 migration backlog — a decision, not an oversight. A metrics-catalog-as-code
@@ -723,8 +723,7 @@ The same identity keeps those sessions out of the analyst-sessions store: the
 chat-export bridge behind `/admin/sessions` (`app/chat/session_export.py`,
 `sessions.include_chat`) refuses a session owned by a seeded system identity,
 so the drafter's own modelling turns never appear as somebody's analysis,
-never inflate the sessions KPIs or usage rollups, and never feed the
-corporate-memory verification detector. What an admin reviews is the filed
+never inflate the sessions KPIs or usage rollups. What an admin reviews is the filed
 suggestion, not the transcript that produced it — see
 [`docs/observability.md`](observability.md) → *Audit & activity trails*.
 
@@ -881,6 +880,55 @@ gets `409`, so the record of who fixed it and how is never overwritten.
 PG-only feature") — on the frozen DuckDB app-state backend every one of these
 surfaces answers `501 requires_postgres_backend` rather than pretending the
 report was filed.
+
+## Approved metrics: owner, contract, definition hash
+
+`metric_definitions` rows are regenerable projections, so a row alone cannot
+carry a human's sign-off. Approval therefore binds to an explicit **contract**
+(`src/semantic/metric_contract.py`) rather than to the row:
+
+```json
+{"table": "<registry table id>", "aggregate": "SUM(mrr_amount)",
+ "required_predicates": ["status = 'active'"], "time_column": "billed_on",
+ "timezone": "UTC", "dimensions": ["country"], "grains": ["day", "week", "month"]}
+```
+
+The contract is validated with sqlglot (DuckDB dialect) against an allowlist:
+columns (plain identifiers, never qualified), literals, arithmetic,
+CASE/COALESCE/NULLIF/CAST, comparisons, IN lists, BETWEEN, IS NULL, AND/OR/NOT,
+and the top-level aggregates SUM, COUNT, COUNT(DISTINCT), AVG, MIN, MAX with no
+nesting. Subqueries, window functions, other functions, `*` (except
+`COUNT(*)`) and aggregate modifiers are refused. The stored contract is the
+canonical text regenerated from the parsed expression, never the submitted
+string. The compiler (`src/semantic/metric_compiler.py`,
+`compile_metric_request`) builds SQL from the contract alone: the required
+predicates are always applied, a request may only break down or filter by the
+contract's dimensions and grains, every literal goes through one typed
+serializer and every identifier through `quote_ident`. `last_days=N` means the
+N complete days before `today` (half-open `[today-N, today)`); weeks start on
+Monday.
+
+`definition_hash` is a sha256 over a versioned canonical JSON of the metric's
+meaning-bearing fields (id, source, source_ref, tables, expression, sql,
+sql_variants, validation, filters, dimensions, time column, grain, type, unit)
+plus the contract. Descriptions, display names, notes, synonyms and timestamps
+are outside it. An approval row (`metric_approvals`) is immutable except for
+revocation; a metric's state is `approved` when a non-revoked row's hash still
+equals the hash recomputed from the live row and that row's contract,
+`lapsed` when non-revoked rows exist but none match, and `none` otherwise.
+The approval's `scope` is `contract`: it certifies the contract's calculation, which
+is what verified numbers use, not the canonical `sql` text, and the contract
+`aggregate` must equal the metric's own `expression`. Deleting a metric through the
+admin API revokes its approvals and clears its owner; sync and projection prunes do
+not, so a re-synced identical metric keeps its approval. `metric_owners` holds the owner; a metric without one cannot be approved.
+`PUT /api/metric-approvals/{id}` accepts as `expected_definition_hash` either
+the hash with the submitted contract or the metric-only hash from
+`approval-preview`, so an approver can edit the prefilled contract.
+
+Both tables are **Postgres-only**; on the DuckDB backend the write routes answer
+`501 requires_postgres_backend` and the `approval` block of `GET
+/api/metrics/{id}` reports `state: unavailable`. The owner or an admin may
+approve; a restricted principal (co-session or agent token) may not.
 
 ## Commands
 

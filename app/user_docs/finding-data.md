@@ -49,13 +49,15 @@ Open a package to see:
 Admins grant each package at one of two levels:
 
 - **Automatic**: the package is always copied to the computer of anyone who uses the {{ brand }} CLI. Only an admin can change this.
-- **Optional**: you can use it now. If you use the CLI, click **Keep a local copy** on the package page to have it copied to your computer as well, or **Remove local copy** to stop.
+- **Optional**: you can use it now. If you use the CLI, click **Download locally** on the package page to have it copied to your computer as well, or **Remove local copy** to stop.
+
+A package marked **Coming soon** is not published yet, so it cannot be copied to your computer until an admin publishes it.
 
 This choice only matters if you work with {{ brand }} from the command line or Claude Code, and it only affects speed, not access. In the web chat, your data is queried on the server either way.
 
 ## Table detail pages
 
-To open a table, open its data package in the Library and click the table name. A table page shows:
+To open a table, open its data package in the Library and select the table's name. On a phone the package lists each table as a card; **Details** on a card shows the table's notes and example questions. A table page shows:
 
 - **Columns**: names, types, and whether a column can be empty. A **masked** label means an access policy hides that column's values from you.
 - **Preview data**: a small sample of real rows.
@@ -79,10 +81,36 @@ With live (`remote`) tables, the question you ask is what counts:
 
 - Give a time range and the columns you care about ("last 30 days, by country"). Don't ask for "everything".
 - Very large scans are stopped by a safety cap. If that happens, narrow the question and try again. The agent can also take a filtered snapshot and work from that.
+- Refer to a live table by its name from the catalog. A query that names a warehouse table by its own path (`dataset.table`) only runs when that path is a registered table you have access to; otherwise it is refused, and a table with an access policy is only available under its catalog name.
+
+## Bringing a SharePoint folder up to date
+
+A collection fed by SharePoint is kept in sync in the background. When you have just added, changed or deleted files in a SharePoint folder and need {{ brand }} to know now, you can reindex that one folder yourself. You do not need to be an admin: reading the collection is enough.
+
+1. Open the collection in the [Library](/library).
+2. Show only the folder: type the folder's path into the collection's search box, for example `Projects/Aurora`, and search.
+3. Next to the **Reindex folder** button you see **Files up to date as of** a date and time. Everything that was in that SharePoint folder at that moment is in {{ brand }}. Something added later may be missing.
+4. Click **Reindex folder**. The status shows **Queued**, then **Indexing…**. A small folder takes seconds. When it finishes, the page reloads with the new files and a new **Files up to date as of** time. You also get a notice in your [Inbox](/inbox) saying how many files were indexed or removed, or why the reindex failed, so you can leave the page while a big folder runs. If someone else already started a reindex of the same folder, your click joins it: the page follows it, and the notice goes to the person who started it.
+
+What to know:
+
+- The date is when the last sync or reindex that covered this folder *started*. A sync that failed or is still running does not move it, so an old date tells you the background sync has not reached your folder. That is when reindexing helps.
+- **Never synced** means nothing has covered this folder yet.
+- Reindexing a folder also covers every folder inside it.
+- Files deleted from the folder in SharePoint disappear from the collection with the reindex.
+- A file moved to another folder of the same collection keeps its old place until the next sync, or a reindex of the folder it moved to. A file moved out of everything the collection is fed from disappears.
+- Reindex after your upload has finished. A file that is still uploading when the reindex starts may be left for the next sync.
+- The button appears for a folder the collection already shows. For a brand-new folder with nothing in {{ brand }} yet, paste a link to it instead: in SharePoint, copy the folder's address from the browser or use **Copy link**, paste it into the collection's search box and search. The page shows that folder with the **Reindex folder** button. A link to a folder outside this collection, or to a file, is refused.
+- A big folder takes longer. Above about 5,000 files the page asks you to confirm when you click **Reindex folder**, saying it may take several minutes, and above about 50,000 that it may take hours; reindexing a subfolder is faster.
+- New files are searchable as soon as the reindex finishes. Facts in the knowledge graph and changes to who may see a file follow with the regular background processing.
+- Collections whose file paths are hidden (anonymised sources) do not offer this button.
+- A folder that the collection gets only through a whole SharePoint site, rather than through a library or a folder chosen by the admin, does not offer this button yet.
+
+From a terminal, `agnes collections reindex-folder <collection> <folder or link> --wait` does the same and prints how many files were indexed, unchanged or removed; for a folder of more than about 5,000 files it stops and tells you how many there are, and `--yes` starts it anyway. The chat agent can start it for you too: paste the folder's SharePoint link into the chat and ask it to bring the folder up to date. It asks you first when the folder is that big.
 
 ## Files and the knowledge graph
 
-Files in a collection each have their own page: open the collection in the [Library](/library) and click the file. On instances where documents are read into a knowledge graph, which is usually the case for files that come from a connected source such as SharePoint, the file page has a **Knowledge graph** section showing what the graph learned from that file:
+Files in a collection each have their own page: open the collection in the [Library](/library) and click the file. To get the original file back, exactly as it was uploaded, use the download icon beside it in the collection or the **Download** button on its page; from a terminal, `agnes collections download <collection> <file>` saves it to disk. On instances where documents are read into a knowledge graph, which is usually the case for files that come from a connected source such as SharePoint, the file page has a **Knowledge graph** section showing what the graph learned from that file:
 
 - the things the file mentions (clients, engagements, people and so on, depending on your instance), grouped by type, each with the values this file states
 - the relationships the file states, such as which client an engagement is for
@@ -92,7 +120,15 @@ Everything in this section comes from this file alone. When another document you
 
 If there is nothing to show, the section says so, and why when it can: the file has not been read yet, extraction will be retried, the file had no readable text, or extraction failed. A file that is an exact copy of another document says so, and its facts appear on that document instead. Files you upload yourself into an ordinary collection are usually not read into the graph; their page then has no such section.
 
+The file list of a collection also says, under a file, when processing did not cover all of it. A spreadsheet or CSV is loaded as a table rather than read as text, so collection search finds it by its name only and its contents are queried as a table; a workbook with several sheets becomes one table per sheet, and a sheet that could not be loaded is named. An e-mail lists the attachments it skipped. An image that is still waiting says whether no vision model is configured or its last call failed. A scanned PDF with no text layer says so, because reading it needs OCR.
+
 The section shows only what you are allowed to see. If a file was shared with you on its own, you see what that file says, but nothing from the other files in its collection. Some rows may then read **Unnamed**, when the graph cannot tell which name this particular file used.
+
+Some collections from a connected source keep their facts at several access levels, for example a full version and a redacted one. You then see the most detailed version your level allows. A higher level also sees facts that were written only for the levels below it, but a lower level never sees a version written for a level above it.
+
+### Spreadsheets and CSV files as tables
+
+A spreadsheet or CSV file uploaded to a collection becomes a table you can query. Anyone the table is granted to, and the person who uploaded the file, can query it under the name the catalog shows for it, in the chat or with `agnes query`. Access policies apply to it like to any other table.
 
 ## When a table is missing
 

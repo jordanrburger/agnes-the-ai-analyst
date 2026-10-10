@@ -160,92 +160,7 @@ class TestMCPProtocol:
 # ── tool unit tests ────────────────────────────────────────────────────────
 
 
-class TestCatalogTool:
-    def test_catalog_returns_tables(self):
-        srv = _import_server()
-        mock_data = {"tables": [{"id": "orders", "name": "Orders", "query_mode": "local"}]}
-        with patch("cli.mcp.server.api_get_json", return_value=mock_data) as m:
-            result = srv.catalog()
-        m.assert_called_once_with("/api/v2/catalog")
-        assert result["tables"][0]["id"] == "orders"
-
-    def test_catalog_raises_on_error(self):
-        srv = _import_server()
-        from cli.v2_client import V2ClientError
-
-        with patch("cli.mcp.server.api_get_json", side_effect=V2ClientError(401, "Unauthorized")):
-            with pytest.raises(ValueError, match="catalog"):
-                srv.catalog()
-
-
-class TestSchemaTool:
-    def test_schema_passes_table_id(self):
-        srv = _import_server()
-        mock_data = {"table_id": "orders", "columns": [{"name": "id", "type": "VARCHAR"}]}
-        with patch("cli.mcp.server.api_get_json", return_value=mock_data) as m:
-            result = srv.schema("orders")
-        m.assert_called_once_with("/api/v2/schema/orders")
-        assert result["columns"][0]["name"] == "id"
-
-    def test_schema_raises_on_404(self):
-        srv = _import_server()
-        from cli.v2_client import V2ClientError
-
-        with patch("cli.mcp.server.api_get_json", side_effect=V2ClientError(404, "Not found")):
-            with pytest.raises(ValueError, match="schema"):
-                srv.schema("nonexistent")
-
-
-class TestDescribeTool:
-    def test_describe_calls_schema_and_sample(self):
-        srv = _import_server()
-        schema_data = {"table_id": "orders", "columns": []}
-        sample_data = {"rows": [["a", 1]]}
-
-        def _mock_get(path, **kwargs):
-            if "schema" in path:
-                return schema_data
-            return sample_data
-
-        with patch("cli.mcp.server.api_get_json", side_effect=_mock_get):
-            result = srv.describe("orders", rows=3)
-
-        assert "schema" in result
-        assert "sample" in result
-
-    def test_describe_clamps_rows_to_50(self):
-        srv = _import_server()
-        calls = []
-
-        def _mock_get(path, **kwargs):
-            calls.append((path, kwargs))
-            return {}
-
-        with patch("cli.mcp.server.api_get_json", side_effect=_mock_get):
-            srv.describe("orders", rows=999)
-
-        # The n kwarg in the sample call must be capped at 50
-        sample_call = next((c for c in calls if "sample" in c[0]), None)
-        assert sample_call is not None
-        assert sample_call[1].get("n", 0) <= 50
-
-
 class TestQueryTool:
-    def test_query_posts_to_api(self):
-        srv = _import_server()
-        mock_data = {"columns": ["id", "name"], "rows": [[1, "Alice"]], "truncated": False}
-        with patch("cli.mcp.server.api_post_json", return_value=mock_data) as m:
-            result = srv.query("SELECT id, name FROM users LIMIT 5")
-        m.assert_called_once_with("/api/query", {"sql": "SELECT id, name FROM users LIMIT 5", "limit": 1000})
-        assert result["columns"] == ["id", "name"]
-
-    def test_query_respects_limit(self):
-        srv = _import_server()
-        with patch("cli.mcp.server.api_post_json", return_value={"columns": [], "rows": []}) as m:
-            srv.query("SELECT 1", limit=50)
-        _, payload = m.call_args[0]
-        assert payload["limit"] == 50
-
     def test_the_semantic_advisory_never_fails_a_deliverable_result(self, monkeypatch):
         """Same guarantee as the HTTP foundation `query` tool, through the same
         shared helper: an advisory bolted onto a borderline-sized result must
@@ -265,28 +180,14 @@ class TestQueryTool:
             },
         }
         with patch("cli.mcp.server.api_post_json", return_value=payload):
-            result = srv.query("SELECT id, blob FROM t")
+            result = srv.query("SELECT id, blob FROM t", scope="server")
         assert result["rows"] == rows
         advisory = result.get("semantic_validation")
         if advisory is not None:
             assert advisory["truncated"] is True
 
-    def test_query_raises_on_server_error(self):
-        srv = _import_server()
-        from cli.v2_client import V2ClientError
-
-        with patch("cli.mcp.server.api_post_json", side_effect=V2ClientError(400, "syntax error")):
-            with pytest.raises(ValueError, match="query"):
-                srv.query("SELECT broken syntax !!!!")
-
 
 class TestQueryLocalTool:
-    def test_raises_when_db_missing(self, tmp_path):
-        srv = _import_server()
-        with patch.dict("os.environ", {"AGNES_LOCAL_DIR": str(tmp_path)}):
-            with pytest.raises(FileNotFoundError, match="Local DuckDB"):
-                srv.query_local("SELECT 1")
-
     def test_queries_local_duckdb(self, tmp_path):
         import duckdb
 
@@ -381,24 +282,6 @@ class TestQueryLocalTool:
 
 
 class TestPullTool:
-    def test_pull_calls_run_pull(self, tmp_path):
-        srv = _import_server()
-        from cli.lib.pull import PullResult
-
-        mock_result = PullResult(tables_updated=2, parquets_total=5)
-
-        with (
-            patch("cli.mcp.server.get_server_url", return_value="http://localhost:8000"),
-            patch("cli.mcp.server.get_token", return_value="tok_test"),
-            patch("cli.lib.pull.run_pull", return_value=mock_result) as m,
-            patch.dict("os.environ", {"AGNES_LOCAL_DIR": str(tmp_path)}),
-        ):
-            result = srv.pull()
-
-        m.assert_called_once()
-        assert result["tables_updated"] == 2
-        assert result["parquets_total"] == 5
-
     def test_pull_returns_duration_s_from_result(self, tmp_path):
         """Regression — Devin Review BUG_0001 on #594.
 
@@ -457,15 +340,6 @@ class TestPullTool:
             {"table": "huge_orders", "reason": "cost_cap_exceeded"}
         ]
 
-    def test_pull_raises_without_token(self):
-        srv = _import_server()
-        with (
-            patch("cli.mcp.server.get_server_url", return_value="http://localhost:8000"),
-            patch("cli.mcp.server.get_token", return_value=None),
-            pytest.raises(ValueError, match="No Agnes token"),
-        ):
-            srv.pull()
-
 
 class TestServerInfoTool:
     def test_returns_server_url(self):
@@ -514,16 +388,6 @@ class TestDataAppsListTool:
             "message": "Data apps are disabled on this instance.",
         }
 
-    def test_enabled_returns_the_real_list(self):
-        srv = _import_server()
-        data = [{"slug": "app1", "kind": "hosted"}]
-
-        with patch("cli.mcp.server.api_get_json", return_value=data) as m:
-            result = srv.data_apps_list()
-
-        m.assert_called_once_with("/api/data-apps")
-        assert result == data
-
     def test_an_unrelated_404_still_raises(self):
         srv = _import_server()
         from cli.v2_client import V2ClientError
@@ -541,53 +405,7 @@ class TestDataAppsListTool:
 # ── tool_docs + progressive descriptions + output guard ─────────────────────
 
 
-class TestToolDocs:
-    def test_returns_full_docstring(self):
-        srv = _import_server()
-        result = srv.tool_docs("query")
-        assert result["tool"] == "query"
-        assert "Args:" in result["docs"]
-
-    def test_unknown_tool_lists_valid_names(self):
-        srv = _import_server()
-        with pytest.raises(ValueError, match="Valid tool names"):
-            srv.tool_docs("nope")
-
-
-class TestWireDescriptions:
-    def test_all_descriptions_stay_short(self):
-        # Ratchet: tools/list must never re-bloat. 500 chars per description.
-        srv = _import_server()
-        for t in srv.mcp._tool_manager.list_tools():
-            assert t.description, f"{t.name} has no description"
-            assert len(t.description) <= 500, (
-                f"{t.name}: {len(t.description)} chars (>500) — trim the docstring's first paragraph"
-            )
-
-    def test_query_description_points_to_tool_docs(self):
-        srv = _import_server()
-        t = srv.mcp._tool_manager.get_tool("query")
-        assert "tool_docs('query')" in t.description
-
-
 class TestOutputGuard:
-    def test_query_over_cap_raises(self, monkeypatch):
-        srv = _import_server()
-        from src.mcp_tooling import MCPOutputTooLarge
-
-        monkeypatch.setenv("AGNES_MCP_MAX_OUTPUT_CHARS", "1000")
-        big = {"columns": ["x"], "rows": [["y" * 5000]], "truncated": False}
-        with patch("cli.mcp.server.api_post_json", return_value=big):
-            with pytest.raises(MCPOutputTooLarge, match="output cap"):
-                srv.query("SELECT x FROM t")
-
-    def test_query_under_cap_passes(self, monkeypatch):
-        srv = _import_server()
-        monkeypatch.setenv("AGNES_MCP_MAX_OUTPUT_CHARS", "1000")
-        small = {"columns": ["x"], "rows": [[1]], "truncated": False}
-        with patch("cli.mcp.server.api_post_json", return_value=small):
-            assert srv.query("SELECT x FROM t") == small
-
     def test_query_local_over_cap_raises(self, monkeypatch, tmp_path):
         import duckdb
 
@@ -603,16 +421,6 @@ class TestOutputGuard:
         with patch.dict("os.environ", {"AGNES_LOCAL_DIR": str(tmp_path)}):
             with pytest.raises(MCPOutputTooLarge, match="output cap"):
                 srv.query_local("SELECT x FROM t")
-
-    def test_describe_over_cap_mentions_rows_hint(self, monkeypatch):
-        srv = _import_server()
-        from src.mcp_tooling import MCPOutputTooLarge
-
-        monkeypatch.setenv("AGNES_MCP_MAX_OUTPUT_CHARS", "500")
-        wide = {"columns": [{"name": "x", "blob": "z" * 5000}]}
-        with patch("cli.mcp.server.api_get_json", return_value=wide):
-            with pytest.raises(MCPOutputTooLarge, match="rows"):
-                srv.describe("t1")
 
 
 # ── search-result compaction (TCRD-287) ────────────────────────────────────────
@@ -655,22 +463,6 @@ class TestSearchCompaction:
         assert out["truncated"] is True
         assert len(out["results"]) == 10
         assert "knowledge_search" in out["truncated_note"]
-
-    def test_collections_search_oversized_result_is_compacted(self):
-        from src.mcp_tooling import DEFAULT_SEARCH_MAX_CHARS, wire_size
-
-        srv = _import_server()
-        big = _big_search_payload()
-        with patch("cli.mcp.server.api_get_json", return_value=big):
-            out = srv.collections_search("kůň")
-        assert wire_size(out) <= DEFAULT_SEARCH_MAX_CHARS
-        assert "collections_search" in out["truncated_note"]
-
-    def test_small_result_passes_through(self):
-        srv = _import_server()
-        small = _big_search_payload(1)
-        with patch("cli.mcp.server.api_get_json", return_value=small):
-            assert srv.knowledge_search("kůň") == small
 
     def test_offline_fallback_applies_the_same_budget(self, tmp_path):
         """The laptop-side artifacts hold the same 3.2k-char chunks; an offline

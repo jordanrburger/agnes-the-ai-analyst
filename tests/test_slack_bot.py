@@ -65,6 +65,9 @@ class _RepoStub:
     def __init__(self, conn):
         self._conn = conn
 
+    def get_message_by_client_msg_id(self, session_id, client_msg_id):
+        return None
+
     def get_slack_thread_session(self, slack_channel_id, slack_thread_ts):
         """Minimal impl: look up a chat_sessions row by channel+thread_ts."""
         from datetime import datetime
@@ -437,7 +440,7 @@ def _build_slack_app_state():
         await sink.send_json({"type": "ready"})
         await sink.send_json({"type": "assistant_message", "content": "echo: hello agnes"})
 
-    async def send_user_message(chat_id, text):
+    async def send_user_message(chat_id, text, **kw):
         sent_msgs.append((chat_id, text))
 
     async def wait_until_live(chat_id, *, timeout=30.0):
@@ -713,36 +716,47 @@ class TestSendEphemeralToUser:
         assert captured["json"] == {"channel": "C1", "user": "U1", "text": "nope"}
         assert captured["headers"]["Authorization"] == "Bearer xoxb-test"
 
-    def test_no_token_is_noop(self, monkeypatch):
+    def test_no_token_is_noop(self, monkeypatch, caplog):
         import asyncio
 
         import services.slack_bot.sender as sender_mod
 
         monkeypatch.delenv("SLACK_BOT_TOKEN", raising=False)
-        # Must not raise even though no HTTP client is patched.
+        posted = []
+
+        class _FakeClient:
+            def __init__(self, *a, **k):
+                pass
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *a):
+                return False
+
+            async def post(self, url, headers=None, json=None):
+                posted.append(url)
+
+        monkeypatch.setattr(sender_mod.httpx, "AsyncClient", _FakeClient)
         asyncio.run(sender_mod.send_ephemeral_to_user("C1", "U1", "nope"))
+        assert posted == []
+        assert "SLACK_BOT_TOKEN missing" in caplog.text
 
 
 class TestStripBotMention:
-    def test_strips_leading_mention(self):
+    @pytest.mark.parametrize(
+        ("text", "bot_id", "expected"),
+        [
+            pytest.param("<@U07BOT> what is revenue?", "U07BOT", "what is revenue?", id="leading_mention"),
+            pytest.param("hey <@U07BOT> hello", "U07BOT", "hey  hello", id="mid_text_mention"),
+            pytest.param("  hello  ", None, "hello", id="no_bot_id_returns_trimmed"),
+            pytest.param("<@U07BOT|agnes> hi", "U07BOT", "hi", id="angle_with_label"),
+        ],
+    )
+    def test_strip_bot_mention(self, text, bot_id, expected):
         from services.slack_bot.events import _strip_bot_mention
 
-        assert _strip_bot_mention("<@U07BOT> what is revenue?", "U07BOT") == "what is revenue?"
-
-    def test_strips_mid_text_mention(self):
-        from services.slack_bot.events import _strip_bot_mention
-
-        assert _strip_bot_mention("hey <@U07BOT> hello", "U07BOT") == "hey  hello".strip()
-
-    def test_no_bot_id_returns_trimmed(self):
-        from services.slack_bot.events import _strip_bot_mention
-
-        assert _strip_bot_mention("  hello  ", None) == "hello"
-
-    def test_handles_angle_with_label(self):
-        from services.slack_bot.events import _strip_bot_mention
-
-        assert _strip_bot_mention("<@U07BOT|agnes> hi", "U07BOT") == "hi"
+        assert _strip_bot_mention(text, bot_id) == expected
 
 
 class TestChannelAllowlist:
@@ -1793,6 +1807,226 @@ def test_mention_unknown_runtime_error_still_raises(monkeypatch):
     app = _FakeApp(conn=conn, mgr=mgr)
     with pytest.raises(RuntimeError, match="something_else_entirely"):
         asyncio.run(ev._handle_mention(app, {"channel": "C_OK", "ts": "9.18", "user": "U_OK", "text": "<@U07BOT> hi"}))
+
+
+def _mention_env(monkeypatch, slug):
+    import services.slack_bot.events as ev
+
+    monkeypatch.setattr(ev, "send_ephemeral_to_user", lambda *a, **k: None)
+
+    async def _fake_react(channel, ts, emoji):
+        return None
+
+    monkeypatch.setattr(ev, "add_reaction", _fake_react)
+    conn = get_system_db()
+    _ensure_schema(conn)
+    uid = _seed_bound_chat_user(conn)
+    _allow_channel(conn)
+    _seed_channel_bound_agent(conn, owner=uid, slug=slug)
+    return conn
+
+
+def test_mention_send_carries_slack_event_identity_as_client_msg_id(monkeypatch):
+    import asyncio
+
+    import services.slack_bot.events as ev
+
+    conn = _mention_env(monkeypatch, "dedup-id")
+    mgr = _FakeMgr()
+    app = _FakeApp(conn=conn, mgr=mgr)
+    asyncio.run(ev._handle_mention(app, {"channel": "C_OK", "ts": "9.31", "user": "U_OK", "text": "<@U07BOT> hi"}))
+    assert mgr.sent_kwargs["client_msg_id"] == "slack:C_OK:9.31"
+
+
+def test_claim_busy_is_retried_until_the_first_producer_lets_go(monkeypatch):
+    import asyncio
+
+    import services.slack_bot.events as ev
+    from app.chat.manager import claim_user_message, release_user_message_claim
+    from app.coordination.factory import reset_coordination_for_tests
+
+    reset_coordination_for_tests()
+    monkeypatch.setattr(ev, "_CLAIM_BUSY_DELAY_SECONDS", 0.01)
+    conn = _mention_env(monkeypatch, "dedup-busy")
+
+    class _ClaimingMgr(_FakeMgr):
+        async def send_user_message(self, chat_id, text, **kw):
+            from app.chat.manager import UserMessageClaimBusy
+
+            if not await claim_user_message(chat_id, kw["client_msg_id"]):
+                raise UserMessageClaimBusy(chat_id, kw["client_msg_id"])
+            self.sent.append((chat_id, text))
+
+    mgr = _ClaimingMgr()
+    app = _FakeApp(conn=conn, mgr=mgr)
+
+    async def _run():
+        assert await claim_user_message("sess_new", "slack:C_OK:9.32") is True
+        handler = asyncio.create_task(
+            ev._handle_mention(app, {"channel": "C_OK", "ts": "9.32", "user": "U_OK", "text": "<@U07BOT> hi"})
+        )
+        await asyncio.sleep(0.05)
+        assert mgr.sent == []
+        await release_user_message_claim("sess_new", "slack:C_OK:9.32")
+        await handler
+
+    try:
+        asyncio.run(_run())
+    finally:
+        reset_coordination_for_tests()
+    assert len(mgr.sent) == 1
+    assert mgr.sent[0][1].endswith("\nhi")
+
+
+def test_claim_busy_that_never_clears_surfaces_instead_of_dropping(monkeypatch):
+    import asyncio
+
+    import pytest
+
+    import services.slack_bot.events as ev
+    from app.chat.manager import UserMessageClaimBusy, claim_user_message
+    from app.coordination.factory import reset_coordination_for_tests
+
+    reset_coordination_for_tests()
+    monkeypatch.setattr(ev, "_CLAIM_BUSY_DELAY_SECONDS", 0.01)
+    monkeypatch.setattr(ev, "_CLAIM_BUSY_WAIT_SECONDS", 0.05)
+    conn = _mention_env(monkeypatch, "dedup-stuck")
+    attempts = []
+
+    class _BusyMgr(_FakeMgr):
+        async def send_user_message(self, chat_id, text, **kw):
+            attempts.append(1)
+            raise UserMessageClaimBusy(chat_id, kw.get("client_msg_id"))
+
+    app = _FakeApp(conn=conn, mgr=_BusyMgr())
+
+    async def _run():
+        assert await claim_user_message("sess_new", "slack:C_OK:9.36") is True
+        await ev._handle_mention(app, {"channel": "C_OK", "ts": "9.36", "user": "U_OK", "text": "<@U07BOT> hi"})
+
+    try:
+        with pytest.raises(UserMessageClaimBusy):
+            asyncio.run(_run())
+    finally:
+        reset_coordination_for_tests()
+    assert len(attempts) == 1
+
+
+def test_redelivered_dm_from_unbound_user_gets_one_binding_link(monkeypatch):
+    import asyncio
+
+    import services.slack_bot.events as ev
+
+    ev._bind_prompted_message_ids.clear()
+    sent = []
+
+    async def _fake_reply(channel, thread_ts, text):
+        sent.append(text)
+
+    monkeypatch.setattr(ev, "send_thread_reply", _fake_reply)
+    app, _repo, _mgr, conn = _build_slack_app_state()
+    from services.slack_bot.binding import _ensure_table
+
+    _ensure_table(conn)
+    event = {
+        "type": "message",
+        "channel_type": "im",
+        "channel": "D_UNB",
+        "user": "U_NOBODY",
+        "ts": "9.37",
+        "text": "hi",
+    }
+
+    async def _run():
+        await asyncio.gather(ev.dispatch_event(app, event), ev.dispatch_event(app, dict(event)))
+
+    asyncio.run(_run())
+    ev._bind_prompted_message_ids.clear()
+    assert len(sent) == 1
+
+
+def test_overlapping_redelivery_waits_for_the_first_handler(monkeypatch):
+    import asyncio
+
+    import services.slack_bot.events as ev
+
+    running = []
+    peak = []
+    gate = asyncio.Event()
+
+    async def _slow_mention(app, event):
+        running.append(event["ts"])
+        peak.append(len(running))
+        await gate.wait()
+        running.pop()
+
+    monkeypatch.setattr(ev, "_handle_mention", _slow_mention)
+    event = {"type": "app_mention", "channel": "C_OK", "ts": "9.34", "user": "U_OK", "text": "hi"}
+
+    async def _run():
+        first = asyncio.create_task(ev.dispatch_event(None, event))
+        await asyncio.sleep(0)
+        second = asyncio.create_task(ev.dispatch_event(None, dict(event)))
+        await asyncio.sleep(0.01)
+        assert peak == [1]
+        gate.set()
+        await asyncio.gather(first, second)
+
+    asyncio.run(_run())
+    assert peak == [1, 1]
+    assert ev._inflight_message_ids == {}
+
+
+def test_overlapping_redelivery_is_handled_when_the_first_handler_fails(monkeypatch):
+    import asyncio
+
+    import pytest
+
+    import services.slack_bot.events as ev
+
+    calls = []
+    gate = asyncio.Event()
+
+    async def _flaky_mention(app, event):
+        calls.append(event["ts"])
+        if len(calls) == 1:
+            await gate.wait()
+            raise RuntimeError("boom")
+
+    monkeypatch.setattr(ev, "_handle_mention", _flaky_mention)
+    event = {"type": "app_mention", "channel": "C_OK", "ts": "9.35", "user": "U_OK", "text": "hi"}
+
+    async def _run():
+        first = asyncio.create_task(ev.dispatch_event(None, event))
+        await asyncio.sleep(0)
+        second = asyncio.create_task(ev.dispatch_event(None, dict(event)))
+        await asyncio.sleep(0.01)
+        assert calls == ["9.35"]
+        gate.set()
+        with pytest.raises(RuntimeError):
+            await first
+        await second
+
+    asyncio.run(_run())
+    assert calls == ["9.35", "9.35"]
+    assert ev._inflight_message_ids == {}
+
+
+def test_mention_thin_producer_forwards_client_msg_id(monkeypatch):
+    import asyncio
+
+    import services.slack_bot.events as ev
+
+    conn = _mention_env(monkeypatch, "dedup-produce")
+    produced = []
+
+    async def _fake_produce(app, **kw):
+        produced.append(kw)
+
+    monkeypatch.setattr(ev, "_produce_slack_message", _fake_produce)
+    app = _FakeApp(conn=conn, mgr=None)
+    asyncio.run(ev._handle_mention(app, {"channel": "C_OK", "ts": "9.33", "user": "U_OK", "text": "<@U07BOT> hi"}))
+    assert produced[0]["client_msg_id"] == "slack:C_OK:9.33"
 
 
 def test_mention_attach_not_awaited_returns_under_budget(monkeypatch):

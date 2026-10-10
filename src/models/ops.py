@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import BigInteger, Boolean, DateTime, Index, Integer, String, Text, text
+from sqlalchemy import BigInteger, Boolean, CheckConstraint, DateTime, Index, Integer, String, Text, text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -81,10 +81,15 @@ class TableRegistry(Base):
     # v125: dedup bookkeeping for wave 2's headless semantic-model
     # auto-drafting session. NULL = no draft pending for this table.
     semantic_draft_pending_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    enforcement_mode: Mapped[str | None] = mapped_column(String, nullable=True)
 
     __table_args__ = (
         Index("ix_table_registry_source_type", "source_type"),
         Index("ix_table_registry_query_mode", "query_mode"),
+        CheckConstraint(
+            "enforcement_mode IS NULL OR enforcement_mode IN ('service', 'passthrough')",
+            name="ck_table_registry_enforcement_mode",
+        ),
     )
 
 

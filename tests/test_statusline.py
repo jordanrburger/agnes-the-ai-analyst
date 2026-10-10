@@ -38,30 +38,18 @@ def test_statusline_silent_for_non_private(tmp_path, monkeypatch):
     assert "agnes-private" not in result.output
 
 
-def test_statusline_silent_on_malformed_stdin(tmp_path, monkeypatch):
+@pytest.mark.parametrize(
+    "stdin",
+    [
+        pytest.param("not json {", id="malformed"),
+        pytest.param('{"foo": "bar"}', id="missing_session_id"),
+        pytest.param("", id="empty"),
+        pytest.param('["array"]', id="not_object"),
+    ],
+)
+def test_statusline_silent_on_bad_input(tmp_path, monkeypatch, stdin):
     monkeypatch.setenv("AGNES_LOCAL_DIR", str(tmp_path))
-    result = runner.invoke(statusline_app, [], input="not json {")
-    assert result.exit_code == 0
-    assert result.output.strip() == ""
-
-
-def test_statusline_silent_on_missing_session_id(tmp_path, monkeypatch):
-    monkeypatch.setenv("AGNES_LOCAL_DIR", str(tmp_path))
-    result = runner.invoke(statusline_app, [], input='{"foo": "bar"}')
-    assert result.exit_code == 0
-    assert result.output.strip() == ""
-
-
-def test_statusline_silent_on_empty_stdin(tmp_path, monkeypatch):
-    monkeypatch.setenv("AGNES_LOCAL_DIR", str(tmp_path))
-    result = runner.invoke(statusline_app, [], input="")
-    assert result.exit_code == 0
-    assert result.output.strip() == ""
-
-
-def test_statusline_silent_when_payload_not_object(tmp_path, monkeypatch):
-    monkeypatch.setenv("AGNES_LOCAL_DIR", str(tmp_path))
-    result = runner.invoke(statusline_app, [], input='["array"]')
+    result = runner.invoke(statusline_app, [], input=stdin)
     assert result.exit_code == 0
     assert result.output.strip() == ""
 
@@ -982,6 +970,26 @@ def test_session_start_relogin_keeps_credential_stage_errors_without_auth_troubl
         "additionalContext"
     ]
     assert "- pull:" in ctx
+
+
+def test_session_start_relogin_clears_a_private_removal_the_expired_token_blocked(tmp_path, monkeypatch):
+    monkeypatch.setenv("AGNES_LOCAL_DIR", str(tmp_path))
+    monkeypatch.delenv("AGNES_TOKEN_RENEW_DAYS", raising=False)
+    removal = {"stage": "private-removal", "status": "error", "detail": "1 private session(s) still on the server"}
+    _write_update_log(tmp_path, _entry(steps=[*_EXPIRED_RUN, removal]))
+    ctx = _session_start(monkeypatch, token=_jwt(90), written="after")
+    assert "private-removal" not in ctx
+
+
+def test_session_start_keeps_a_private_removal_failure_without_auth_trouble(tmp_path, monkeypatch):
+    monkeypatch.setenv("AGNES_LOCAL_DIR", str(tmp_path))
+    monkeypatch.delenv("AGNES_TOKEN_RENEW_DAYS", raising=False)
+    removal = {"stage": "private-removal", "status": "error", "detail": "1 private session(s) still on the server"}
+    _write_update_log(tmp_path, _entry(steps=[removal]))
+    ctx = json.loads(_session_start(monkeypatch, token=_jwt(90), written="after"))["hookSpecificOutput"][
+        "additionalContext"
+    ]
+    assert "- private-removal: a private session is still on the server" in ctx
 
 
 def test_session_start_rereads_token_expiry_the_report_predates(tmp_path, monkeypatch):

@@ -441,6 +441,18 @@ _NON_SQL_QUOTED_FAMILIES: list[tuple[str, str]] = [
         r'src/artifacts/tokens\.py:\d+:.*f\'"\{name\}"\'',
         "artifacts tokens: a CSS font-family value quoted when it contains spaces (CSS grammar), not a SQL identifier",
     ),
+    (
+        r"profile\.login eq",
+        "Okta management API filter value, not a SQL identifier; find_by_login refuses quote and backslash",
+    ),
+    (
+        r"profile\.name sw",
+        "Okta management API filter value, not a SQL identifier; okta_config.prefix_error refuses quote, backslash and control characters",
+    ),
+    (
+        r'src/voice/prompt\.py:\d+:.*"\{disclosure\}"',
+        "voice-call system prompt: quotes delimit the AI disclosure sentence the model speaks, not a SQL identifier",
+    ),
     (r"require_resource_access\(", 'FastAPI path-template argument, e.g. "{collection_id}"'),
     (
         r"require_collection_access\(",
@@ -497,6 +509,22 @@ _NON_SQL_QUOTED_FAMILIES: list[tuple[str, str]] = [
     (
         r"current_location = f\'in section \"\{current_heading\}\"\'",
         "ingest image-loss disclosure text (src/ingest/convert.py's _disclose_image_placeholders) — a markdown section heading quoted for a human-readable message, never a SQL identifier",
+    ),
+    (
+        r'^scripts/c4\.py:\d+:.*[\[(]"\{(?:label|mermaid_text\([^)]*\))\}"[\])]',
+        "C4 model tool: a Mermaid node or subgraph label, already escaped by mermaid_text, not a SQL identifier",
+    ),
+    (
+        r'^scripts/c4\.py:\d+:.*-->\|"\{label\}"\|',
+        "C4 model tool: a Mermaid edge label, already escaped by mermaid_text, not a SQL identifier",
+    ),
+    (
+        r'^scripts/c4\.py:\d+:.*"\{markdown_text\([^)]*\)\}"',
+        "C4 model tool: a model value quoted in the Markdown architecture delta, not a SQL identifier",
+    ),
+    (
+        r'^scripts/c4\.py:\d+:.*"\{relationship\.label\}" \(first at ',
+        "C4 model tool: a relationship label quoted in its duplicate-relationship lint message, not a SQL identifier",
     ),
 ]
 

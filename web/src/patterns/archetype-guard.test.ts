@@ -74,7 +74,9 @@ export function archetypeBindings(source: string): Map<string, string> {
     if (
       ts.isImportDeclaration(node) &&
       ts.isStringLiteral(node.moduleSpecifier) &&
-      /(^|\/)patterns(\/index|\/FormPage)?$/.test(node.moduleSpecifier.text) &&
+      /(^|\/)patterns(\/index|\/FormPage|\/ProseView|\/SettingsOverview|\/SettingsArea)?$/.test(
+        node.moduleSpecifier.text,
+      ) &&
       node.importClause?.namedBindings &&
       ts.isNamedImports(node.importClause.namedBindings)
     )
@@ -109,7 +111,7 @@ describe('archetype guard', () => {
       return ok
         ? []
         : [
-            `${rel}: root is ${tags.join(', ') || 'nothing'} — compose IndexPage/DetailPage imported from patterns (FormPage from patterns/FormPage), and declare no local component of that name (see .claude/rules/frontend-patterns.md)`,
+            `${rel}: root is ${tags.join(', ') || 'nothing'} — compose IndexPage/DetailPage imported from patterns (FormPage from patterns/FormPage, SettingsOverview/SettingsArea from their own files), and declare no local component of that name (see .claude/rules/frontend-patterns.md)`,
           ]
     })
     expect(offenders).toEqual([])
@@ -148,6 +150,10 @@ describe('archetype guard', () => {
     )
     expect(bindings.get('FormPage')).toBe('FormPage')
     expect(bindings.has('DetailPage')).toBe(false)
+  })
+  it('resolves ProseView from its own entry, which keeps the markdown runtime out of the shared chunk', () => {
+    const bindings = archetypeBindings(`import { ProseView } from '../../patterns/ProseView'`)
+    expect(bindings.get('ProseView')).toBe('ProseView')
   })
   it('drops an imported archetype the file also declares, at any depth', () => {
     // Deliberately scope-blind: a nested `IndexPage` shadows the import only inside its own

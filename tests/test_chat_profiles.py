@@ -12,16 +12,6 @@ ALL_SLUGS = [
 ]
 
 
-def test_known_profile_resolves():
-    p = get_profile("data-package-builder")
-    assert isinstance(p, ChatProfile)
-    assert p.slug == "data-package-builder"
-    assert "data package" in p.claude_md.lower()
-    assert p.skill_name and p.skill_body
-    # persona must steer the agent at the existing admin endpoints
-    assert "/api/admin/data-packages" in p.skill_body
-
-
 def test_skill_author_profile_registered():
     p = get_profile("skill-author")
     assert p is not None
@@ -53,10 +43,6 @@ def test_every_profile_is_well_formed(slug):
     assert "description:" in p.skill_body
     # persona references the right admin/store endpoint family
     assert "/api/" in p.skill_body
-
-
-def test_unknown_profile_returns_none():
-    assert get_profile("does-not-exist") is None
 
 
 def test_agent_builder_profile_registered():

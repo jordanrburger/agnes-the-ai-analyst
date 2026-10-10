@@ -232,17 +232,32 @@ class TestSharePointSwitch:
         assert s.editable is True
         assert not s.lock_reason.strip()
 
-    def test_handler_gate_reads_the_registry(self, monkeypatch):
-        """The `corpus-extraction` handler's enabled-check goes through
-        `feature_enabled` with this switch's own config keys/env var — not
-        a hand-rolled `get_value` pair (sync-map: "new user-visible switch")."""
-        from app.instance_config import feature_enabled
+    @pytest.mark.parametrize(
+        ("handler", "delegate"),
+        [
+            pytest.param("_run_corpus_extraction", "connectors.sharepoint.crawler.run_builtin_crawl", id="corpus"),
+            pytest.param("_run_corpus_extraction_shard", "connectors.sharepoint.crawler.run_shard_crawl", id="shard"),
+            pytest.param(
+                "_run_sharepoint_facts_extraction",
+                "connectors.sharepoint.facts_extraction.run_standalone_facts_extraction",
+                id="facts",
+            ),
+        ],
+    )
+    def test_handler_gate_reads_the_registry(self, monkeypatch, handler, delegate):
+        from app.worker import kinds
 
+        run = getattr(kinds, handler)
+        calls: list[tuple] = []
+        monkeypatch.setattr(delegate, lambda *a, **kw: calls.append((a, kw)) or {"ok": True})
         monkeypatch.delenv("AGNES_SHAREPOINT_ENABLED", raising=False)
         monkeypatch.setattr("app.instance_config.get_value", lambda *k, default=None: default)
-        assert feature_enabled("sharepoint", "enabled", env_var="AGNES_SHAREPOINT_ENABLED", default=False) is False
+        with pytest.raises(RuntimeError, match="sharepoint.enabled is false"):
+            run({"connection_id": "conn-1"})
+        assert calls == []
         monkeypatch.setenv("AGNES_SHAREPOINT_ENABLED", "1")
-        assert feature_enabled("sharepoint", "enabled", env_var="AGNES_SHAREPOINT_ENABLED", default=False) is True
+        assert run({"connection_id": "conn-1"}) == {"ok": True}
+        assert len(calls) == 1
 
     def test_resolves_through_the_registry(self, monkeypatch):
         import app.switches as sw
@@ -510,3 +525,29 @@ def test_artifacts_switch_is_locked_and_restart_effect():
     assert s.env_var == "AGNES_ARTIFACTS_ENABLED"
     assert s.default is False and s.kind == "bool" and s.effect == "restart"
     assert s.editable is False and "artifacts.host" in s.lock_reason
+
+
+class TestChatDataOverviewSwitch:
+    def test_is_registered_off_by_default_and_live(self):
+        from app.switches import get_switch
+
+        sw = get_switch("chat_data_overview")
+        assert sw.config_keys == ("features", "chat_data_overview")
+        assert sw.default is False
+        assert sw.kind == "bool"
+        assert sw.effect == "live"
+        assert sw.editable is True
+
+    def test_has_no_environment_override(self):
+        from app.switches import get_switch
+
+        assert get_switch("chat_data_overview").env_var == ""
+
+
+class TestChatUserMemorySwitch:
+    def test_is_registered_off_by_default_live_and_without_an_env_override(self):
+        from app.switches import get_switch
+
+        sw = get_switch("chat_user_memory")
+        assert sw.config_keys == ("features", "chat_user_memory")
+        assert (sw.default, sw.kind, sw.effect, sw.editable, sw.env_var) == (False, "bool", "live", True, "")

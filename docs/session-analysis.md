@@ -34,7 +34,7 @@ before anything else happens:
   `src.conversation_export.iter_conversations` — the same assembly the
   conversation-export push sink uses — resuming from a durable watermark in
   `export_watermarks` under the sink name **`session_facets:v{PROMPT_VERSION}`**
-  (today `session_facets:v1`), not a bare `session_facets`. The version
+  (today `session_facets:v2`), not a bare `session_facets`. The version
   suffix is deliberate: a `PROMPT_VERSION` bump must re-walk the corpus from
   the beginning, and it gets a fresh watermark row rather than rewinding the
   old one — so a rollback resumes where that generation left off instead of
@@ -171,21 +171,20 @@ generations of it double-counted.
 
 Two things invalidate the whole cache, not just one conversation:
 
-- **A processor `version` bump.** `FacetsProcessor.version` is read by the
-  analyst-corpus session-pipeline framework; incrementing it reprocesses
-  every session regardless of its cached `conversation_end`. The
-  chat-corpus worker job has no processor `version`; its equivalent lever is
-  the `PROMPT_VERSION` bump below.
 - **A `PROMPT_VERSION` bump** (`src/session_analysis/record.py`). This
   constant is stored on every row (`prompt_version`) and read back on every
   tick: `already_extracted` (`record.py`) treats a stored row as current only
   when its `prompt_version` is at this generation or newer, and the chat
   driver's watermark is versioned (`session_facets:v{PROMPT_VERSION}`), so a
   bump re-walks and re-extracts the whole corpus automatically (see
-  [Known limitations](#known-limitations)). Bump
-  it **only** for a deliberate prompt change: every existing row becomes
-  stale project-wide the moment you do, and reprocessing the backlog costs
-  real LLM money.
+  [Known limitations](#known-limitations)). `FacetsProcessor.version`
+  (`services/session_processors/facets.py`) — the lever the analyst-corpus
+  session-pipeline framework reads to re-offer every file regardless of its
+  cached `conversation_end` — tracks `PROMPT_VERSION` directly, so the two
+  corpora reprocess together from one bump; there is no separate processor
+  version to remember to move in step. Bump `PROMPT_VERSION` **only** for a
+  deliberate prompt change: every existing row becomes stale project-wide
+  the moment you do, and reprocessing the backlog costs real LLM money.
 
 ## Reconciliation: how `task_succeeded` is decided
 
@@ -320,8 +319,83 @@ attributable in the `llm_calls` ledger.
 Nothing else leaves the instance: the stored facets are structured and
 PII-free by construction (the prompt asks for categories and summaries, not
 quotes), and the aggregate is served from the local `session_facets` table.
-If sending transcripts to your LLM provider is not acceptable for a given
-deployment, leave this feature off — there is no pseudonymized mode for it.
+The one exception is memory: with `corporate_memory_v2.enabled` on, a `knowledge_signals`
+lesson's evidence is a verbatim quote, stored in `memory_signals` rather than
+`session_facets` (see [Memory signals](#memory-signals) below) and surfaced
+only to admins. If sending transcripts to your LLM provider is not
+acceptable for a given deployment, leave this feature off — there is no
+pseudonymized mode for it.
+
+## Memory signals
+
+While the switch is on, the legacy `corporate_memory` section is hidden from
+`/admin/server-config` (`app/instance_config.py::legacy_corporate_memory_enabled`).
+The legacy extraction pipeline it used to retire — the `CLAUDE.local.md`
+collector, the transcript verification detector, next-action mining and memory
+mining — has been removed (#3838).
+
+With `corporate_memory_v2.enabled` on (`instance.yaml`, off by default,
+Postgres-only), facet extraction runs the signals prompt version
+(`SIGNALS_PROMPT_VERSION`, currently 3), which also asks the model for
+`knowledge_signals` of four kinds: `user_taught` and `user_corrected` (a person
+taught or corrected knowledge about the organization), `source_gap` (the
+assistant found that what is written down about the data, such as a semantic
+model, metric, glossary entry or skill, is wrong, out of date or silent about
+something the answer depended on) and `knowledge_missing` (the organization has
+not decided or written down something the conversation needed; its subject is
+the open question). The prompt also lists what is not knowledge: what the
+assistant read from a written source and used as written, the state of the
+workspace (what is registered, synced or permitted, how the tools work), the
+results of one analysis, one-off details of a deal, the assistant's unconfirmed
+assumptions, refused requests and formatting preferences. Its transcript lines carry
+a `[tN]` turn marker (`src/session_analysis/prompt.py::render_marked_transcript`)
+so a signal can cite which turn it came from. With the switch off, extraction
+keeps prompt version 1, unchanged, with no `knowledge_signals` and no turn
+markers. The version is part of the facet cache key, so turning the switch on
+re-analyzes both corpora once (the chat walk restarts under its
+`session_facets:v3` watermark; the analyst processor's `version` moves to 3 and
+the runner re-offers every file), and turning it off re-analyzes nothing,
+because a signals-version row counts as current for version 1. The analyst
+processor declares `accepts_newer_versions`, so the runner's state check
+(`scan_unprocessed_for`/`is_processed` with `accept_newer=True`) also treats a
+file processed at a newer version as done for version 1 and does not re-offer
+it. Raising `SIGNALS_PROMPT_VERSION` re-analyzes both corpora once more on an
+instance with the switch on, and only there. Each
+`knowledge_signals` entry of an excerptable kind gets one further LLM call
+(`src/corporate_memory/signal_pass.py`) that re-reads just the cited turns and
+produces a verbatim `evidence_quote` — checked against the excerpt text, never
+accepted on the model's word alone — plus a short `statement` and an
+`audience_hint`. Three more checks run in code rather than in the prompt: a
+`user_taught` or `user_corrected` signal is dropped unless its quote comes from
+a user turn; a statement is dropped when it carries a number of 10 or more that
+the excerpt does not contain (so an invented fee or range cannot be stored);
+and a statement over 600 characters is dropped, not cut short. A signal whose `audience_hint` is `personal` is discarded
+rather than stored — it is a statement about one person, and this release has
+no hand-off to a personal-memory notebook for it yet. The remaining results
+are stored in `memory_signals`, admin-only via
+`GET /api/memory/signals` or `agnes admin memory signals list`, which show only
+signals from the current signals prompt version. Storing a conversation's
+signals at a version replaces that conversation's signals from older versions. Email addresses
+and phone numbers in the `statement` and `evidence_quote` are replaced with
+`[email]` / `[phone]` before storage; `pii_findings` records which kinds were
+found.
+
+Each conversation's capture state lives in `memory_signal_captures`, keyed
+`(source, thread_id, prompt_version)`, apart from the signals themselves. A
+completed capture — including one that found nothing — records the
+`conversation_end` it covered, so a slower capture of an older state of the
+same conversation can never write over it. A run that skips or fails any
+excerptable lesson (a spent deadline, a provider error) leaves the stored set
+untouched rather than replacing it with a partial one, and marks the capture
+`pending` together with the lesson references it needs. Both drivers retry a
+pending capture from those references on a later tick without paying for the
+facet call again: the chat driver holds its watermark on the page and reports
+`signals_recaptured`; the analyst driver leaves the session unprocessed so the
+runner offers it again. After three incomplete attempts the capture is
+`abandoned` and the previous set stays. See `src/corporate_memory/capture.py`.
+Deleting a chat or an account, and transcript retention, delete a
+conversation's signals and capture state together with its facets. Nothing
+here is delivered to agents yet; this is the capture stage only.
 
 ## Triggering a run manually
 
@@ -479,11 +553,12 @@ the only way to pick up accumulated feedback.
   timeout times its three retries) across at most `max_concurrent` calls that
   started just under the wire. The LIGHT lane's lease is heartbeat-protected,
   so this extends a tick rather than losing the lease.
-- **The scheduler reads its config once, at start.** `build_jobs()` runs at
-  scheduler startup, so turning `session_analysis` on (or adding a corpus to
-  `corpora`) takes effect on the next scheduler restart — same as every other
-  conditionally-registered row. Until it restarts, "Run now" (above) is the
-  way to process a batch — it needs no restart, which is the point of it.
+- **The scheduler follows the config within a minute.** It re-derives its job
+  rows every minute (`reconcile_tick`), so turning `session_analysis` on, adding
+  a corpus to `corpora` or changing `interval_minutes` registers or re-times the
+  rows without a restart. "Run now" (above) processes a batch at once. An
+  `AGNES_SESSION_ANALYSIS_*` or `SCHEDULER_SESSION_*` environment override still
+  needs a restart.
 - **No bounded backfill control.** `/admin/session-analysis` can start a
   run ("Run now") and report the state of the feature, but neither it nor the
   API can scope a backfill to a date range or a subset of conversations: a
@@ -496,11 +571,12 @@ the only way to pick up accumulated feedback.
   The cache key is `(conversation_end, prompt_version)`, so raising
   `PROMPT_VERSION` in `src/session_analysis/record.py` makes every stored row
   stale and the next scheduled tick re-extracts it — one paid LLM call per
-  conversation, all over again. That is the intended way to roll out a prompt
-  change (and the only way to pick up accumulated feedback, see above), but
-  bump it deliberately and with the corpus size in mind, not as a routine
-  edit. Bump the processor's `version` alongside it so the analyst corpus's
-  own framework-level state is invalidated too.
+  conversation, all over again, across both corpora (`FacetsProcessor.version`
+  tracks `PROMPT_VERSION`, so the analyst corpus's own framework-level state
+  is invalidated by the same bump). That is the intended way to roll out a
+  prompt change (and the only way to pick up accumulated feedback, see
+  above), but bump it deliberately and with the corpus size in mind, not as a
+  routine edit.
 
 ## Clustering (leaf topics)
 

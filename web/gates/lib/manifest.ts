@@ -1,11 +1,9 @@
-import { readFileSync, existsSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { gateDocument, routeRecords } from './pageRegistry'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 export const WEB_DIR = resolve(HERE, '..', '..')
-export const PAGES_JSON = resolve(WEB_DIR, 'gates', 'pages.json')
-export const SPA_ROUTES_JSON = resolve(WEB_DIR, 'spa-routes.json')
 export const OUTPUT_DIR = resolve(WEB_DIR, 'gates', 'output')
 
 export interface PageEntry {
@@ -43,20 +41,19 @@ export interface Manifest {
 export interface SpaRoute {
   path: string
   spa: boolean
+  chrome: 'admin' | 'app'
   legacy: boolean
 }
 
 export function loadManifest(): Manifest {
-  return JSON.parse(readFileSync(PAGES_JSON, 'utf8')) as Manifest
+  return gateDocument<PageEntry>() as unknown as Manifest
 }
 
-/** Routes the SPA plan has flipped to React. Empty until web/spa-routes.json exists. */
 export function loadSpaRoutes(): SpaRoute[] {
-  if (!existsSync(SPA_ROUTES_JSON)) return []
-  const parsed = JSON.parse(readFileSync(SPA_ROUTES_JSON, 'utf8')) as { routes?: SpaRoute[] }
-  return (parsed.routes ?? []).map((r) => ({
+  return routeRecords().map((r) => ({
     path: r.path,
     spa: Boolean(r.spa),
+    chrome: r.chrome === 'app' ? 'app' : 'admin',
     legacy: r.legacy !== false,
   }))
 }

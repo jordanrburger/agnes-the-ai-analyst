@@ -361,13 +361,22 @@ def test_carry_forward_skips_an_unreadable_parquet(tmp_path):
     assert "corrupt" not in meta_rows  # and the bad one leaves no half-row
 
 
-def test_nothing_to_materialize_returns_the_same_shape():
-    """The early exit must carry `carried_forward` like every other exit, so
-    callers reading it don't break depending on which path ran."""
-    import inspect
-
-    from connectors.mcp import extractor
-
-    src = inspect.getsource(extractor)
-    assert src.count('"note": "no materialize tools to run"') == 2
-    assert src.count('"carried_forward": [],') == 2
+@pytest.mark.parametrize("use_async", [pytest.param(False, id="sync"), pytest.param(True, id="async")])
+def test_nothing_to_materialize_returns_the_same_shape(system_conn, e2e_env, use_async):
+    kwargs = {
+        "system_conn": system_conn,
+        "source_id": SOURCE_ID,
+        "only_tool_id": "no_such_tool",
+        "output_root": e2e_env["extracts_dir"] / SOURCE_NAME,
+    }
+    if use_async:
+        result = asyncio.run(mcp_extractor.extract_source_async(**kwargs))
+    else:
+        result = mcp_extractor.extract_source(**kwargs)
+    assert result == {
+        "source_name": SOURCE_NAME,
+        "tables": [],
+        "errors": [],
+        "carried_forward": [],
+        "note": "no materialize tools to run",
+    }

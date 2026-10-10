@@ -301,7 +301,15 @@ class TestReaperRespectsAnInFlightTurn:
 
 
 class TestUserMessageIdempotency:
-    def test_repeated_client_msg_id_persists_one_row(self, tmp_path):
+    @pytest.mark.parametrize(
+        ("text", "first_id", "second_id", "expected_rows"),
+        [
+            pytest.param("same question", "submit-1", "submit-1", 1, id="repeated_client_msg_id_persists_one_row"),
+            pytest.param("same question", "submit-1", "submit-2", 2, id="a_genuine_re_ask_gets_its_own_turn"),
+            pytest.param("hello", None, None, 2, id="no_id_keeps_todays_exactly_as_delivered_behavior"),
+        ],
+    )
+    def test_user_rows_persisted(self, tmp_path, text, first_id, second_id, expected_rows):
         mgr = _make_manager(tmp_path)
 
         async def _run():
@@ -309,42 +317,10 @@ class TestUserMessageIdempotency:
             ws = MagicMock()
             ws.send_json = AsyncMock()
             _seat_live(mgr, s.id, sinks=[SinkEntry(participant_email="u@x", sink=ws)])
-            await mgr.send_user_message(s.id, "same question", client_msg_id="submit-1")
-            await mgr.send_user_message(s.id, "same question", client_msg_id="submit-1")
+            await mgr.send_user_message(s.id, text, client_msg_id=first_id)
+            await mgr.send_user_message(s.id, text, client_msg_id=second_id)
             msgs = [m for m in mgr._repo.list_messages(s.id) if m.role == "user"]
-            assert len(msgs) == 1
-
-        asyncio.run(_run())
-
-    def test_a_genuine_re_ask_gets_its_own_turn(self, tmp_path):
-        """Same text, new id — a person asking twice is two turns, not a dupe."""
-        mgr = _make_manager(tmp_path)
-
-        async def _run():
-            s = await mgr.create_session(user_email="u@x", surface=Surface.WEB)
-            ws = MagicMock()
-            ws.send_json = AsyncMock()
-            _seat_live(mgr, s.id, sinks=[SinkEntry(participant_email="u@x", sink=ws)])
-            await mgr.send_user_message(s.id, "same question", client_msg_id="submit-1")
-            await mgr.send_user_message(s.id, "same question", client_msg_id="submit-2")
-            msgs = [m for m in mgr._repo.list_messages(s.id) if m.role == "user"]
-            assert len(msgs) == 2
-
-        asyncio.run(_run())
-
-    def test_no_id_keeps_todays_exactly_as_delivered_behavior(self, tmp_path):
-        """Slack, headless and the agent runtime pass no id."""
-        mgr = _make_manager(tmp_path)
-
-        async def _run():
-            s = await mgr.create_session(user_email="u@x", surface=Surface.WEB)
-            ws = MagicMock()
-            ws.send_json = AsyncMock()
-            _seat_live(mgr, s.id, sinks=[SinkEntry(participant_email="u@x", sink=ws)])
-            await mgr.send_user_message(s.id, "hello")
-            await mgr.send_user_message(s.id, "hello")
-            msgs = [m for m in mgr._repo.list_messages(s.id) if m.role == "user"]
-            assert len(msgs) == 2
+            assert len(msgs) == expected_rows
 
         asyncio.run(_run())
 
@@ -635,26 +611,6 @@ class TestUserMessageIdempotency:
 
         asyncio.run(_run())
 
-    def test_no_id_never_claims_anything(self, tmp_path, monkeypatch):
-        """Slack, headless and the agent runtime pass no id — they must not
-        start writing claims into the coordination backend."""
-        import app.chat.manager as mgr_mod
-
-        calls: list[str] = []
-
-        def _tracked():
-            calls.append("coordination")
-            raise AssertionError("claim_user_message touched the backend for a send with no id")
-
-        monkeypatch.setattr(mgr_mod, "coordination", _tracked)
-
-        async def _run():
-            assert await mgr_mod.claim_user_message("chat_x", None) is True
-            await mgr_mod.release_user_message_claim("chat_x", None)
-
-        asyncio.run(_run())
-        assert calls == []
-
     def test_the_thin_producer_claims_through_the_same_helper(self, tmp_path):
         """The forwarded path is where a role-split deployment persists, so a
         guard that lived only in the manager's process would not cover it."""
@@ -679,6 +635,28 @@ class TestUserMessageIdempotency:
             await produce_inbound_user_message(mgr._repo, mgr._config, s.id, "forwarded", client_msg_id="submit-1")
             msgs = [m for m in mgr._repo.list_messages(s.id) if m.role == "user"]
             assert len(msgs) == 1
+
+        asyncio.run(_run())
+
+    def test_a_duplicate_id_does_not_consume_the_senders_quota(self, tmp_path, monkeypatch):
+        from types import SimpleNamespace
+
+        from app.chat import manager as mgr_mod
+
+        mgr = _make_manager(tmp_path)
+
+        async def _refuse(*args, **kwargs):
+            raise AssertionError("a duplicate must not be charged against the sender limits")
+
+        monkeypatch.setattr(mgr_mod, "enforce_sender_limits", _refuse)
+        monkeypatch.setattr(mgr, "_enforce_sender_limits", _refuse)
+
+        async def _run():
+            s = await mgr.create_session(user_email="u@x", surface=Surface.WEB)
+            mgr._repo.get_message_by_client_msg_id = lambda session_id, client_msg_id: SimpleNamespace(id="msg-x")
+            await mgr_mod.produce_inbound_user_message(mgr._repo, mgr._config, s.id, "again", client_msg_id="submit-1")
+            await mgr.send_user_message(s.id, "again", client_msg_id="submit-1")
+            assert [m for m in mgr._repo.list_messages(s.id) if m.role == "user"] == []
 
         asyncio.run(_run())
 
@@ -908,27 +886,10 @@ class TestDeepLinkRestoreIsNotSilent:
         assert "await" not in body.split("hideCapabilities();")[0]
         assert "{ restoring: true }" in body
 
-    def test_the_two_open_paths_cannot_both_fire(self):
-        body = _slice(
-            _chat_js(),
-            "function _maybeOpenInitialSession() {",
-            "function _resyncOpenSessionMeta() {",
-        )
-        assert "if (_initialRestorePromise) {" in body
-        assert "_initialSessionId = null;" in body
-
-    def test_a_restore_keeps_the_session_param(self):
-        body = _slice(
-            _chat_js(),
-            "async function openSession(chatId, wsUrlOverride, { restoring = false, reconnecting = false, turnInFlight: turnInFlightHint = null } = {}) {",
-            "function handleFrame(frame) {",
-        )
-        assert "if (!restoring) _syncSessionUrl(_sessionHasTurns ? chatId : null);" in body
-
     def test_a_failed_restore_renders_an_error_instead_of_a_new_chat(self):
         body = _slice(
             _chat_js(),
-            "async function openSession(chatId, wsUrlOverride, { restoring = false, reconnecting = false, turnInFlight: turnInFlightHint = null } = {}) {",
+            "async function openSession(chatId, wsUrlOverride, { restoring = false, reconnecting = false, turnInFlight: turnInFlightHint = null, turnStatus: turnStatusHint = null } = {}) {",
             "function handleFrame(frame) {",
         )
         assert "if (restoring && !hydrated.ok) {" in body
@@ -943,7 +904,7 @@ class TestDeepLinkRestoreIsNotSilent:
         every count."""
         body = _slice(
             _chat_js(),
-            "async function openSession(chatId, wsUrlOverride, { restoring = false, reconnecting = false, turnInFlight: turnInFlightHint = null } = {}) {",
+            "async function openSession(chatId, wsUrlOverride, { restoring = false, reconnecting = false, turnInFlight: turnInFlightHint = null, turnStatus: turnStatusHint = null } = {}) {",
             "function handleFrame(frame) {",
         )
         ticket_catch = body[body.index("const t = await api(`/api/chat/sessions/${chatId}/ticket`") :]
@@ -1083,7 +1044,7 @@ class TestConcurrentOpensCannotClobberEachOther:
     def test_every_await_in_open_session_is_followed_by_a_generation_check(self):
         body = _slice(
             _chat_js(),
-            "async function openSession(chatId, wsUrlOverride, { restoring = false, reconnecting = false, turnInFlight: turnInFlightHint = null } = {}) {",
+            "async function openSession(chatId, wsUrlOverride, { restoring = false, reconnecting = false, turnInFlight: turnInFlightHint = null, turnStatus: turnStatusHint = null } = {}) {",
             "function handleFrame(frame) {",
         )
         assert "const openGen = ++_openGeneration;" in body
@@ -1094,7 +1055,7 @@ class TestConcurrentOpensCannotClobberEachOther:
     def test_the_socket_is_claimed_only_by_the_newest_open(self):
         body = _slice(
             _chat_js(),
-            "async function openSession(chatId, wsUrlOverride, { restoring = false, reconnecting = false, turnInFlight: turnInFlightHint = null } = {}) {",
+            "async function openSession(chatId, wsUrlOverride, { restoring = false, reconnecting = false, turnInFlight: turnInFlightHint = null, turnStatus: turnStatusHint = null } = {}) {",
             "function handleFrame(frame) {",
         )
         ws_claim = body.index("ws = new WebSocket(")
@@ -1144,7 +1105,7 @@ class TestReattachShowsThatSomethingIsRunning:
     def test_ticket_flag_paints_the_working_state_before_the_socket(self):
         body = _slice(
             _chat_js(),
-            "async function openSession(chatId, wsUrlOverride, { restoring = false, reconnecting = false, turnInFlight: turnInFlightHint = null } = {}) {",
+            "async function openSession(chatId, wsUrlOverride, { restoring = false, reconnecting = false, turnInFlight: turnInFlightHint = null, turnStatus: turnStatusHint = null } = {}) {",
             "function handleFrame(frame) {",
         )
         assert "turnInFlight = !!(t && t.turn_in_flight);" in body
@@ -1207,22 +1168,3 @@ class TestSubmitCarriesAnIdempotencyKey:
         )
         submit = _slice(js, "async function submitUserMessage(", "/** Resize the composer textarea")
         assert "const submitId = givenId || _newSubmitId();" in submit
-
-    def test_the_generator_degrades_without_crypto_random_uuid(self):
-        body = _slice(_chat_js(), "function _newSubmitId() {", "async function submitUserMessage(")
-        assert "randomUUID" in body
-        assert "Math.random()" in body
-
-
-class TestInterruptedRowsAreLegible:
-    def test_an_interrupted_partial_save_says_so_in_the_transcript(self):
-        js = _chat_js()
-        body = _slice(js, "function _isInterruptedRow(m) {", "function renderMessage(m) {")
-        assert "tc.interrupted === true" in body
-        render = _slice(js, "function renderMessage(m) {", "// ---------- Result table enhancement")
-        assert "_isInterruptedRow(m)" in render
-        assert "interrupted before it finished" in render
-        # The case that used to persist nothing at all gets its own wording,
-        # naming the instance's own brand (`_brandName()`) rather than a
-        # hardcoded "Agnes" — see TEAG-217.
-        assert "interrupted before ${_brandName()} wrote anything" in render

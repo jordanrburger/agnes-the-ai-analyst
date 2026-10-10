@@ -1,3 +1,0 @@
-### Fixed
-
-- **Running `agnes marketplace scaffold-metadata` against a marketplace repo with an unusual `---` frontmatter block in a `SKILL.md` or agent file could hang the command for tens of seconds.** The scaffolder's frontmatter parser used the same pattern PR #3041 replaced at 8 other call sites — quadratic on a run of whitespace after the opener with no closing `---` — but this reader has no `app.` dependency, so it could not share that fix's `src.store_guardrails._frontmatter.match_frontmatter` without pulling in the heavier LLM-review package. It now carries a local, byte-for-byte copy of the same linear algorithm instead, verified against the old pattern's own backtracking order.
