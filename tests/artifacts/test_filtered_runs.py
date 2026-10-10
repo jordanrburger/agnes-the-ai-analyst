@@ -282,4 +282,24 @@ def test_filtered_runs_and_manifest_capability_are_off_with_the_switch(runs, met
     with pytest.raises(ArtifactError) as raised:
         runs.result({"id": "a", "data_mode": "shared"}, NAME, "k", viewer=VIEWER)
     assert raised.value.code == "feature_disabled"
-    assert runs.live._reader_capability(Query(name=NAME, sql="", description=None, max_rows=1, metric={"id": METRIC_ID})) == {}
+    assert (
+        runs.live._reader_capability(Query(name=NAME, sql="", description=None, max_rows=1, metric={"id": METRIC_ID}))
+        == {}
+    )
+
+
+def test_evicting_an_expired_ledger_record_keeps_a_newer_entry_under_the_same_key(runs):
+    import json
+
+    cache = runs.cache
+    past = (datetime.now(UTC) - timedelta(seconds=10)).timestamp()
+    cache.kv_set("artfr-ledger:a1", json.dumps({"k1": [10, past, "old-result"], "k2": [10, past, "gone"]}), ttl_s=60)
+    cache.kv_set("artfr:k1", json.dumps({"status": "running"}), ttl_s=60)
+    cache.kv_set("artfr:k2", json.dumps({"status": "ready", "result_id": "gone"}), ttl_s=60)
+    cache.kv_set("artfr-r:old-result", "k1", ttl_s=60)
+
+    runs._reserve_bytes("a1", "k3", 10, 60, "new-result")
+
+    assert cache.kv_get("artfr:k1") is not None
+    assert cache.kv_get("artfr:k2") is None
+    assert cache.kv_get("artfr-r:old-result") is None

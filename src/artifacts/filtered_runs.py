@@ -429,10 +429,11 @@ class FilteredRuns:
         for key, value in data.items():
             if isinstance(value, list) and len(value) in (2, 3) and value[1] > now:
                 live[key] = value
-            elif evict:
-                self.cache.kv_delete(_entry_key(key))
-                if isinstance(value, list) and len(value) == 3 and value[2]:
-                    self.cache.kv_delete(_result_key(str(value[2])))
+            elif evict and isinstance(value, list) and len(value) == 3 and value[2]:
+                stored = self._load(key)
+                if stored is not None and stored.get("result_id") == value[2]:
+                    self.cache.kv_delete(_entry_key(key))
+                self.cache.kv_delete(_result_key(str(value[2])))
         return live
 
     def _full_error(self) -> ArtifactError:
