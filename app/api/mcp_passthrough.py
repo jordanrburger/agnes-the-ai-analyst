@@ -38,7 +38,6 @@ from pydantic import BaseModel
 from app.api.mcp_policy import (
     AgentIdentityUnavailable,
     CallerAuthority,
-    CredentialReadUnavailable,
     GrantDenied,
     MutatingNotAllowed,
     OwnerLoginNotLent,
@@ -50,6 +49,7 @@ from app.api.mcp_policy import (
     caller_authority,
     check_mutating,
     connection_scope_ids,
+    credential_read_refusal,
     credential_agent_id,
     enforce_passthrough_access,
     enforce_per_user_credential,
@@ -484,9 +484,7 @@ async def invoke_passthrough_tool(
     except AgentCredentialUnavailable as exc:
         raise HTTPException(status_code=403, detail=str(SignInUnavailable(source.get("name") or source["id"]))) from exc
     except PerUserCredentialUnavailable as exc:
-        raise HTTPException(
-            status_code=403, detail=str(CredentialReadUnavailable(source.get("name") or source["id"]))
-        ) from exc
+        raise HTTPException(status_code=403, detail=credential_read_refusal(source)) from exc
 
     try:
         result = await call_tool_async(
@@ -499,9 +497,7 @@ async def invoke_passthrough_tool(
     except SourceUrlRefused as exc:
         raise _source_url_refused(exc, source, authority) from exc
     except PerUserCredentialUnavailable as exc:
-        raise HTTPException(
-            status_code=403, detail=str(CredentialReadUnavailable(source.get("name") or source["id"]))
-        ) from exc
+        raise HTTPException(status_code=403, detail=credential_read_refusal(source)) from exc
     except Exception as exc:
         logger.exception("passthrough call to %s failed", tool_id)
         raise HTTPException(

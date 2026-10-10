@@ -1320,7 +1320,7 @@ def test_list_omits_tool_with_malformed_input_schema_and_keeps_others(seeded_app
 
 
 def test_invoke_per_user_unreadable_credential_refuses_with_retryable_403(seeded_app, monkeypatch):
-    import src.repositories as repositories
+    from src import repositories
 
     class _Unreachable:
         def get(self, *_args, **_kwargs):

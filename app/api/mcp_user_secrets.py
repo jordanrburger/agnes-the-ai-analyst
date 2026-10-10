@@ -241,9 +241,10 @@ async def test_my_secret(source_id: str, user: dict = Depends(get_current_user))
         PerUserCredentialMissing,
         RateLimited,
         check_rate_limit,
+        credential_read_refusal,
         enforce_per_user_credential,
     )
-    from connectors.mcp.client import list_tools_async
+    from connectors.mcp.client import PerUserCredentialUnavailable, list_tools_async
 
     deny_principal(user)
     source = mcp_sources_repo().get(source_id)
@@ -264,6 +265,8 @@ async def test_my_secret(source_id: str, user: dict = Depends(get_current_user))
         enforce_per_user_credential(source, user["id"])
     except PerUserCredentialMissing as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except PerUserCredentialUnavailable as exc:
+        raise HTTPException(status_code=403, detail=credential_read_refusal(source)) from exc
 
     # This dials the upstream with the CALLER'S OWN credential, so it takes the
     # same two gates the runtime forwards and the admin probes take: a disabled

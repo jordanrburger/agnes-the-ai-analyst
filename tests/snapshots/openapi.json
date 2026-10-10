@@ -69534,7 +69534,7 @@
     },
     "/api/admin/mcp-sources/{source_id}/test": {
       "post": {
-        "description": "Connectivity probe. Returns ``{ok, tool_count, error, checked,\nblocked_reason, last_check}``; HTTP 200 even on connect failure so the UI\ncan render the diagnostic. A test blocked before dialing (``url_policy``,\n``disabled``, ``missing_credential``) records no observation.",
+        "description": "Connectivity probe. Returns ``{ok, tool_count, error, checked,\nblocked_reason, last_check}``; HTTP 200 even on connect failure so the UI\ncan render the diagnostic. A test blocked before dialing (``url_policy``,\n``disabled``, ``missing_credential``, ``credential_unreadable``) records no\nobservation.",
         "operationId": "test_mcp_source_api_admin_mcp_sources__source_id__test_post",
         "parameters": [
           {

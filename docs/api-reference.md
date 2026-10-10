@@ -1329,7 +1329,10 @@ records the outcome; a failure of a personal or agent credential, a refusal
 before dialing, and a cancelled call do not. `available` is `false` on the
 DuckDB app-state backend, never a 501. `POST …/mcp-sources/{source_id}/test`
 returns `checked`, `blocked_reason` (`url_policy`, `disabled`,
-`missing_credential`) and the fresh `last_check`.
+`missing_credential`, `credential_unreadable`) and the fresh `last_check`.
+When the calling admin's own credential for a per-user source cannot be read,
+the test is not run (`credential_unreadable`), and introspect and classify
+answer `403` instead of probing under the source's shared credential.
 
 `POST …/mcp-sources/{source_id}/grants` grants a group **every** tool registered
 under one source, and `DELETE …/grants/{group_id}` revokes the set. Per-tool

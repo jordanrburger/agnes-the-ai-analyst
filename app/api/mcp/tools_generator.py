@@ -31,8 +31,8 @@ from mcp.types import CallToolResult, ListToolsResult, TextContent, ToolAnnotati
 from mcp.types import Tool as MCPTool
 
 from app.api.mcp_policy import (
-    CredentialReadUnavailable,
     SourceUrlRefused,
+    credential_read_refusal,
     source_unavailable_text,
     tool_error_text,
     upstream_failure_text,
@@ -195,7 +195,7 @@ def _authorize_call(
     except AgentCredentialUnavailable as exc:
         raise PassthroughRefusal(str(SignInUnavailable(live_source.get("name") or live_source["id"]))) from exc
     except PerUserCredentialUnavailable as exc:
-        raise PassthroughRefusal(str(CredentialReadUnavailable(live_source.get("name") or live_source["id"]))) from exc
+        raise PassthroughRefusal(credential_read_refusal(live_source)) from exc
     pii = fresh.get("pii_fields")
     return _AuthorizedCall(
         source=live_source,
@@ -259,7 +259,7 @@ async def _forward_with_gates(
     except SourceUrlRefused as exc:
         raise _source_url_refused(exc, call.source) from exc
     except PerUserCredentialUnavailable as exc:
-        raise PassthroughRefusal(str(CredentialReadUnavailable(call.source.get("name") or call.source["id"]))) from exc
+        raise PassthroughRefusal(credential_read_refusal(call.source)) from exc
     except Exception as exc:
         logger.warning("mcp tool call to source %s failed: %s", call.source.get("id"), exc_summary(exc), exc_info=True)
         raise PassthroughRefusal(upstream_failure_text(exc, call.source, is_admin=call.caller_is_admin)) from exc

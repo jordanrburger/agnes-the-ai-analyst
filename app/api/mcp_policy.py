@@ -601,9 +601,9 @@ class SignInUnavailable(GrantDenied):
         )
 
 
-class CredentialReadUnavailable(GrantDenied):
-    def __init__(self, source_label: str):
-        super().__init__(f"Could not check how {source_label} signs in for you right now. Try again in a moment.")
+def credential_read_refusal(source: dict[str, Any]) -> str:
+    label = source.get("name") or source["id"]
+    return f"Could not check how {label} signs in for you right now. Try again in a moment."
 
 
 def enforce_personal_sign_in(tool: Dict[str, Any], source: Dict[str, Any], authority: CallerAuthority) -> Optional[str]:
@@ -627,9 +627,12 @@ def enforce_personal_sign_in(tool: Dict[str, Any], source: Dict[str, Any], autho
 
 def _read_or_refuse(source: dict[str, Any], read: Callable[[], Any]) -> Any:
     from connectors.mcp.client import PerUserCredentialUnavailable
+    from src.repositories import RequiresPostgresBackend
 
     try:
         return read()
+    except RequiresPostgresBackend:
+        raise
     except Exception as exc:
         logger.warning(
             "per-user credential check failed for source %s — refusing the forward", source["id"], exc_info=True
@@ -848,6 +851,7 @@ def passthrough_forward_verdict(
     authority: CallerAuthority,
     agent_id: Optional[str],
 ) -> Optional[Refusal]:
+    from connectors.mcp.client import PerUserCredentialUnavailable
     from src.agent_credentials import AgentCredentialUnavailable
 
     if source is None:
@@ -872,7 +876,7 @@ def passthrough_forward_verdict(
         enforce_per_user_credential(source, forward_user_id, agent_id=agent_id)
     except PerUserCredentialMissing as exc:
         return Refusal("credential_missing", exc)
-    except AgentCredentialUnavailable as exc:
+    except (AgentCredentialUnavailable, PerUserCredentialUnavailable) as exc:
         return Refusal("sign_in_unavailable", exc)
     return None
 

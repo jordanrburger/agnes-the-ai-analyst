@@ -477,3 +477,31 @@ def test_a_long_structured_error_on_a_pii_tool_keeps_its_reason(seeded_app):
 
     assert "xxxxxxxxxx" in str(excinfo.value)
     assert "alice@example.com" not in str(excinfo.value)
+
+
+def test_an_unreadable_per_user_credential_is_a_retryable_refusal_not_an_upstream_error(seeded_app, monkeypatch):
+    from src import repositories
+
+    class _Unreachable:
+        def get(self, *_args, **_kwargs):
+            raise ConnectionError("state database unreachable")
+
+    source_id = f"src_{uuid.uuid4().hex[:8]}"
+    mcp_sources_repo().upsert(
+        id=source_id,
+        name=source_id,
+        transport="stdio",
+        command="/bin/true",
+        args=[],
+        auth_method="bearer",
+        scope="per_user",
+    )
+    _tool(source_id, "personal", group_id=_group_for_analyst())
+    mcp = _server()
+    monkeypatch.setattr(repositories, "per_user_secrets_repo", lambda: _Unreachable())
+
+    with _upstream() as upstream, pytest.raises(ToolError) as excinfo:
+        _call(mcp, "personal", {"q": "x"})
+
+    assert "Try again in a moment" in str(excinfo.value)
+    upstream.assert_not_called()
