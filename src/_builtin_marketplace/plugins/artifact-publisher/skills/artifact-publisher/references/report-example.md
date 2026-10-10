@@ -53,12 +53,12 @@ entries are verified while their approval holds.
 <!-- cs:status -->
 <h2>Status against target</h2>
 <div class="kpis">
-  <agnes-kpi query="mrr_now" value="mrr" label="Monthly recurring revenue"
+  <agnes-kpi query="mrr_now" value="value" label="Monthly recurring revenue"
              format="currency" unit="USD" target-query="mrr_plan" target-value="plan"
              at-risk="0.03" off-track="0.08"></agnes-kpi>
 </div>
-<agnes-chart query="mrr_trend" type="line" x="month" y="mrr"></agnes-chart>
-<agnes-table query="mrr_by_country" columns="country,mrr" labels="Country,MRR"></agnes-table>
+<agnes-chart query="mrr_trend" type="line" x="period" y="value"></agnes-chart>
+<agnes-table query="mrr_by_country" columns="country,value" labels="Country,MRR"></agnes-table>
 
 <!-- cs:problems -->
 <h2>Problems and likely causes</h2>

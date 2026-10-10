@@ -12,7 +12,7 @@
 
   var registry = [];
   var waiting = [];
-  var inflight = {};
+  var inflight = new Map();
   var subscribed = false;
   var listening = false;
   var expiryTimer = null;
@@ -134,16 +134,16 @@
 
   function fetchQuery(name) {
     if (!name) { return Promise.resolve(normalise(null)); }
-    if (!inflight[name]) {
-      inflight[name] = new Promise(function (resolve) {
+    if (!inflight.has(name)) {
+      inflight.set(name, new Promise(function (resolve) {
         try {
           window.Agnes.data(name).then(function (body) { resolve(normalise(body)); }, function () { resolve(normalise(null)); });
         } catch (err) {
           resolve(normalise(null));
         }
-      });
+      }));
     }
-    return inflight[name];
+    return inflight.get(name);
   }
 
   function singleNumber(result, column, subject) {
@@ -169,8 +169,14 @@
     return { key: key, text: text, delta: delta };
   }
 
+  function verificationExpired(verification) {
+    var expires = verification && verification.expires_at ? Date.parse(verification.expires_at) : NaN;
+    return !isNaN(expires) && expires <= Date.now();
+  }
+
   function chipFor(verification) {
     var status = verification && verification.status;
+    if (status === "verified" && verificationExpired(verification)) { return { key: "lapsed", text: "Lapsed" }; }
     if (status === "verified") { return { key: "verified", text: "Verified number" }; }
     if (status === "lapsed") { return { key: "lapsed", text: "Lapsed" }; }
     return { key: "unverified", text: "Not verified" };
@@ -190,7 +196,8 @@
     expiryTimer = window.setTimeout(function () {
       expiryTimer = null;
       expiryAt = 0;
-      inflight = {};
+      registry.slice().forEach(function (el) { el.redraw(); });
+      inflight = new Map();
       refreshAll();
     }, Math.min(expires - Date.now() + 250, MAX_TIMEOUT_MS));
   }
@@ -202,7 +209,7 @@
     var initial = true;
     window.Agnes.onData(function () {
       if (initial) { return; }
-      inflight = {};
+      inflight = new Map();
       refreshAll();
     });
     initial = false;
@@ -212,28 +219,26 @@
     return !!(window.Agnes && typeof window.Agnes.onData === "function" && typeof window.Agnes.data === "function");
   }
 
+  function settleWaiting() {
+    var batch = waiting;
+    waiting = [];
+    var ready = agnesReady();
+    if (ready) { subscribe(); }
+    batch.forEach(function (done) { done(ready); });
+  }
+
   function whenReady() {
     if (agnesReady()) {
       subscribe();
       return Promise.resolve(true);
     }
+    if (document.readyState !== "loading") { return Promise.resolve(false); }
     return new Promise(function (resolve) {
       waiting.push(resolve);
       if (listening) { return; }
       listening = true;
-      document.addEventListener("agnes:data", function () {
-        var batch = waiting;
-        waiting = [];
-        var ready = agnesReady();
-        if (ready) { subscribe(); }
-        batch.forEach(function (done) { done(ready); });
-      }, { once: true });
-      window.addEventListener("load", function () {
-        if (agnesReady()) { return; }
-        var batch = waiting;
-        waiting = [];
-        batch.forEach(function (done) { done(false); });
-      });
+      document.addEventListener("agnes:data", settleWaiting, { once: true });
+      document.addEventListener("DOMContentLoaded", settleWaiting, { once: true });
     });
   }
 
@@ -263,9 +268,14 @@
         }).then(function (results) {
           if (self._ticket !== ticket || registry.indexOf(self) < 0) { return; }
           self._rendered = true;
+          self._results = results;
           self.removeAttribute("aria-busy");
           render(self, results);
         });
+      }
+
+      redraw() {
+        if (this._results) { render(this, this._results); }
       }
     });
   }
@@ -465,6 +475,11 @@
       var link = node("a", null, "Check numbers");
       link.href = "/p/" + encodeURIComponent(share) + "/numbers";
       link.target = "_top";
+      link.addEventListener("click", function (event) {
+        if (window.parent === window) { return; }
+        event.preventDefault();
+        window.parent.postMessage({ type: "open-numbers" }, "*");
+      });
       var line = node("div", "agnes-note");
       line.appendChild(link);
       wrap.appendChild(line);

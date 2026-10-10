@@ -29,6 +29,14 @@ document's design-system tokens (`--ds-*`) are used when present:
 `--agnes-radius`, `--agnes-pad`, `--agnes-font`, `--agnes-ok`,
 `--agnes-warn`, `--agnes-bad`, `--agnes-verified`, `--agnes-chart-height`.
 
+## Column names of a `metric` query
+
+Agnes compiles a `metric` entry with fixed aliases: the aggregate is always
+the column `value`, and the time grain (when `grain` is set) is always the
+column `period`. Each requested dimension keeps its own name. Use
+`value="value"`, `x="period" y="value"` and so on; do not guess the metric's
+own name. An `sql` entry names its columns itself.
+
 ## `<agnes-kpi>`
 
 ```html

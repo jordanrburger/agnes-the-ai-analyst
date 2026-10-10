@@ -254,6 +254,12 @@
         return;
       }
       if (data.type === "ask-ready") { sendMode(); return; }
+      if (data.type === "open-numbers") {
+        if (onReaderHost(current.url) && !window.open(current.url + "/numbers", "_blank", "noopener")) {
+          setStatus("Your browser blocked the new tab. Open Check numbers from the artifact's own menu instead.");
+        }
+        return;
+      }
       if (data.type === "ask-select" || data.type === "ask-pick" || data.type === "ask-region" || data.type === "ask-capture-start") {
         if (now() - modeChangedAt < MODE_SETTLE_MS) return;
         if (panel.accept(data)) {

@@ -953,6 +953,14 @@ allowlist with no author callbacks.
   The chip is still the author's document drawing a badge; the vouching
   surface stays the trusted `/p/{share_id}/numbers` page, which
   `<agnes-provenance>` links to (`target="_top"`).
+- **Docked frame.** In the chat pane's `sandbox="allow-scripts"` frame a
+  `_top` link is blocked, so the *Check numbers* link posts `{type:
+  "open-numbers"}` to the parent instead. The dock ignores any payload,
+  checks the sender frame and origin like every other message, and opens
+  the current target's own `/numbers` URL in a new tab with `noopener`; the
+  sandbox is unchanged. A standalone reader follows the plain link.
+- **Metric column names.** A `metric` query's aggregate is always the column
+  `value` and its time grain the column `period`.
 - **`<agnes-table>`** renders text cells, right-aligns numeric columns,
   shows the first 200 rows and says when the result is truncated.
 - **Not in v1.** Filters, tabs, a previous-period comparison. Cause and
