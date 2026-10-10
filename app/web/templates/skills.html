@@ -1201,8 +1201,7 @@
     agent:
       /* "nothing you write here inherits yours" is load-bearing, not padding:
          an author who believes their own access ships with the template will
-         write one that assumes data it will never see. Pinned by
-         tests/test_web_studio.py::test_builder_separates_agent_templates_from_agents. */
+         write one that assumes data it will never see. */
       'An <strong>Agent Template</strong> is a starting point others build their own <a href="/agents">agent</a> ' +
       'from. Behavior only — whoever uses it brings their own data, so nothing you write here inherits yours.',
   };
@@ -4048,7 +4047,7 @@
         // Re-query the live node: render() may have detached the original element.
         var node = document.getElementById('sk-review-banner-wrap') || banner;
         // Monochrome marks, not pictographic emoji — the UI icon policy bans the
-        // latter (tests/test_no_ui_emoji.py) and ✓/✗ are the sanctioned pair.
+        // latter and ✓/✗ are the sanctioned pair.
         // Pending leans on the animated .sk-review-pulse beside the title.
         var icon  = state.kind === 'ok' ? '✓' : state.kind === 'err' ? '✗' : '⋯';
         var pulse = state.kind === 'pending' ? '<span class="sk-review-pulse"></span>' : '';

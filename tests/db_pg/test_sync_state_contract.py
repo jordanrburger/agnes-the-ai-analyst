@@ -387,6 +387,10 @@ def test_update_sync_defaults_key_kind_to_unknown_rather_than_claiming_one(sync_
 
     if backend == "pg":
         assert repo.get_table_state("orders")["key_kind"] == KEY_KIND_UNKNOWN
+    else:
+        state = repo.get_table_state("orders")
+        assert state["hash"] == "h"
+        assert "key_kind" not in state
 
 
 def test_update_sync_rewrites_key_kind_on_conflict(sync_repo):
@@ -400,6 +404,10 @@ def test_update_sync_rewrites_key_kind_on_conflict(sync_repo):
 
     if backend == "pg":
         assert repo.get_table_state("orders")["key_kind"] == KEY_KIND_ID
+    else:
+        state = repo.get_table_state("orders")
+        assert (state["rows"], state["hash"]) == (2, "h2")
+        assert "key_kind" not in state
 
 
 def test_set_error_stamps_key_kind_on_the_row_it_creates(sync_repo):
@@ -430,6 +438,9 @@ def test_key_kind_is_never_downgraded_from_id_to_name(sync_repo):
 
     if backend == "pg":
         assert repo.get_table_state("orders")["key_kind"] == KEY_KIND_ID
+    else:
+        assert repo.get_sync_history("orders")
+        assert "key_kind" not in repo.get_table_state("orders")
 
 
 def test_set_error_upgrades_a_name_keyed_row_to_the_callers_proof(sync_repo):
@@ -465,6 +476,10 @@ def test_key_kind_is_never_downgraded_to_unknown(sync_repo):
 
         if backend == "pg":
             assert repo.get_table_state("orders")["key_kind"] == established
+        else:
+            state = repo.get_table_state("orders")
+            assert (state["hash"], state["status"]) == ("h2", "error")
+            assert "key_kind" not in state
 
 
 def test_set_skipped_stamps_key_kind_on_the_row_it_creates(sync_repo):
@@ -571,6 +586,10 @@ def test_update_sync_reassignment_without_a_bump_drops_the_orphans_timestamp(syn
 
     if backend == "pg":
         assert repo.get_table_state("sales")["last_sync"] is None
+    else:
+        state = repo.get_table_state("sales")
+        assert (state["rows"], state["hash"]) == (1, "mine")
+        assert "key_kind" not in state
 
 
 def test_a_name_keyed_write_cannot_touch_an_id_keyed_row(sync_repo):
@@ -597,6 +616,9 @@ def test_a_name_keyed_write_cannot_touch_an_id_keyed_row(sync_repo):
         assert after["status"] == "ok"
         assert not after["error"]
         assert after["last_sync"] == live["last_sync"]
+    else:
+        assert repo.get_sync_history("sales")
+        assert "key_kind" not in after
 
 
 def test_a_refused_write_records_no_history_event_either(sync_repo):
@@ -610,6 +632,9 @@ def test_a_refused_write_records_no_history_event_either(sync_repo):
 
     if backend == "pg":
         assert len(repo.get_sync_history("sales")) == 1
+    else:
+        assert repo.get_sync_history("sales")
+        assert "key_kind" not in repo.get_table_state("sales")
 
 
 def test_a_reassigned_row_does_not_inherit_the_previous_tables_history(sync_repo):
@@ -643,6 +668,10 @@ def test_a_reassigning_sync_keeps_only_its_own_history_event(sync_repo):
         history = repo.get_sync_history("sales")
         assert len(history) == 1
         assert history[0]["rows"] == 1
+    else:
+        state = repo.get_table_state("sales")
+        assert (state["rows"], state["hash"]) == (1, "mine")
+        assert "key_kind" not in state
 
 
 def test_two_concurrent_first_writes_cannot_mix_two_tables_data(pg_engine, monkeypatch):

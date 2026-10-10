@@ -22,6 +22,7 @@ import logging
 import time
 
 from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel
 
 from app.auth.access import require_admin
 
@@ -61,7 +62,15 @@ def _not_configured_hint(base_hint: str) -> str:
     return base_hint
 
 
-@router.post("/test-connection")
+class KeboolaTestConnectionResponse(BaseModel):
+    ok: bool
+    scope: str
+    stack_url: str
+    bucket_count: int
+    elapsed_ms: int
+
+
+@router.post("/test-connection", response_model=KeboolaTestConnectionResponse)
 def test_connection(_user: dict = Depends(require_admin)):
     """Verify the Keboola Storage API token by listing buckets.
 
@@ -97,7 +106,7 @@ def test_connection(_user: dict = Depends(require_admin)):
         )
 
     token_env = get_value("data_source", "keboola", "token_env", default="KEBOOLA_STORAGE_TOKEN")
-    from app.datasource_secrets import instance_token_env_allowed, keboola_instance_token  # noqa: PLC0415
+    from app.datasource_secrets import instance_token_env_allowed, keboola_instance_token
 
     # The ONE place this 3-step fallback (token_env -> KEBOOLA_STORAGE_TOKEN
     # -> vault) is implemented — this used to duplicate it inline, which is

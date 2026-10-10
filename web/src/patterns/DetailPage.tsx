@@ -117,7 +117,7 @@ export function DetailPage<T>({
           {!single && asideSections.length > 0 && (
             <div className="detail-page__aside">
               {asideSections.map((s) => (
-                <Section key={s.id} section={s} />
+                <Section key={s.id} section={{ ...s, frame: false }} />
               ))}
             </div>
           )}

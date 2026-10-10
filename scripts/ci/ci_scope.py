@@ -264,7 +264,7 @@ def test_area(path: str) -> str:
 
 def touched_areas(paths: Iterable[str], areas: set[str]) -> set[str]:
     paths = list(paths)
-    if set(paths) & MERGE_MAGNETS:
+    if set(paths) & {*MERGE_MAGNETS, DURATIONS}:
         return set(areas)
     touched: set[str] = set()
     for path in paths:

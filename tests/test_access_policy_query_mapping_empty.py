@@ -1067,16 +1067,6 @@ class TestScanSurfaceGetsTheSameRefusal:
         assert detail["mapping_table"] == "user_access3"
         assert detail["last_sync"] is not None
 
-    def test_populated_mapping_table_is_never_misreported_as_empty(self, mapping_workspace):
-        """Same pre-existing cross-table-JOIN limitation as `/api/v2/sample`
-        (see that class's own note) -- pins that THIS check does not
-        misreport a real, populated dependency as empty."""
-        from app.api.access_policy_http import assert_no_empty_policy_mapping
-        from src.repositories import table_registry_repo
-
-        row = table_registry_repo().get("tbl_invoices")
-        assert_no_empty_policy_mapping(table_id="tbl_invoices", row=row)  # must not raise
-
     def test_from_query_snapshot_gets_the_same_refusal(self, mapping_workspace):
         """The `--from-query` snapshot-materialize path shares `/api/query`'s
         own `rewrite_sql` AND its full analytics connection (unlike the

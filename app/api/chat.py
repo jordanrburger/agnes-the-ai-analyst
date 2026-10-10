@@ -11,10 +11,10 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 import duckdb
-from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy import exc as sa_exc
 from starlette.websockets import WebSocketState
@@ -22,7 +22,7 @@ from starlette.websockets import WebSocketState
 from app.api.chat_uploads import attach_uploads_to_new_chat, uploads_for_new_chat
 from app.auth.access import require_chat_access
 from app.auth.dependencies import _get_db, refuse_driving_another_session
-from app.chat import inbound
+from app.chat import agent_run_cancel, inbound
 from app.chat.agent_display import (
     AgentDisplay,
     hidden_session_agent_ids,
@@ -41,7 +41,8 @@ from app.chat.artifact_sources import (
 from app.chat.audit import write_audit
 from app.chat.conversation_link import conversation_url
 from app.chat.document_links import attach_document_urls
-from app.chat.durable_turns import ChatOwnedElsewhere, ChatTurnQuiescing, turn_records
+from app.chat.durable_turns import ChatOwnedElsewhere, ChatTurnQuiescing, TurnSnapshot, turn_snapshot
+from app.chat.durable_turns import enabled as durable_turns_enabled
 from app.chat.frame_seq import stamp_frame
 from app.chat.manager import (
     APPROVAL_DECISIONS,
@@ -1172,13 +1173,17 @@ class TurnRecordResponse(BaseModel):
     `quiescing` (its sandbox is being stopped before input is accepted) or the
     turn's outcome (`completed`, `failed`, `interrupted`, `not_answered`);
     `exec_state` and `evidence` are the execution lifecycle and completion
-    proof that the outcome is separate from."""
+    proof that the outcome is separate from. `stop` is `requested` once a Stop
+    was asked for, `confirmed` only when the turn's execution is proven over and
+    `unconfirmed` once the bounded retries ran out without proof (later proof can
+    still confirm it)."""
 
     turn_id: str
     seq: int
     state: str
     exec_state: str
     evidence: str
+    stop: Literal["requested", "confirmed", "unconfirmed"] | None = None
 
 
 class TurnStatusResponse(BaseModel):
@@ -1194,18 +1199,20 @@ class TurnStatusResponse(BaseModel):
     state: TurnState
     last_assistant_message_id: str | None = None
     turns: list[TurnRecordResponse] = Field(default_factory=list)
+    durable: bool | None = None
 
 
 _MAX_TRACKED_TURN_IDS = 20
 
 
-def _turn_status_response(status: TurnStatus, turns: list[dict[str, Any]] | None) -> TurnStatusResponse:
-    if turns is None:
+def _turn_status_response(status: TurnStatus, snapshot: TurnSnapshot | None) -> TurnStatusResponse:
+    if snapshot is None:
         return TurnStatusResponse(state=status.state, last_assistant_message_id=status.last_assistant_message_id)
     return TurnStatusResponse(
         state=status.state,
         last_assistant_message_id=status.last_assistant_message_id,
-        turns=[TurnRecordResponse(**turn) for turn in turns],
+        turns=[TurnRecordResponse(**turn) for turn in snapshot.records],
+        durable=snapshot.tracked,
     )
 
 
@@ -2509,7 +2516,7 @@ async def reissue_ticket(
     log_safe(user_id=user["id"], action="chat.session.ticket", resource=f"session:{chat_id}")
     mgr = getattr(request.app.state, "chat_manager", None)
     status = await asyncio.to_thread(turn_status, mgr, repo, chat_id)
-    turns = await asyncio.to_thread(turn_records, chat_id, _parse_turn_ids(turn_ids))
+    turns = await asyncio.to_thread(turn_snapshot, chat_id, _parse_turn_ids(turn_ids))
     ws_path = "join" if is_participant else "stream"
     return {
         "id": chat_id,
@@ -2542,8 +2549,85 @@ async def get_turn_status(
         raise HTTPException(404)
     mgr = getattr(request.app.state, "chat_manager", None)
     status = await asyncio.to_thread(turn_status, mgr, repo, chat_id)
-    turns = await asyncio.to_thread(turn_records, chat_id, wanted)
+    turns = await asyncio.to_thread(turn_snapshot, chat_id, wanted)
     return _turn_status_response(status, turns)
+
+
+_MAX_STOP_TURN_IDS = 8
+_MAX_STOP_TURN_ID_LENGTH = 128
+
+
+class TurnCancelBody(BaseModel):
+    turn_ids: list[Annotated[str, Field(min_length=1, max_length=_MAX_STOP_TURN_ID_LENGTH)]] = Field(
+        min_length=1, max_length=_MAX_STOP_TURN_IDS
+    )
+
+
+class TurnCancelItem(BaseModel):
+    turn_id: str
+    state: Literal["requested", "stopped", "finished", "unconfirmed", "not_found"]
+    signal: str | None = None
+
+
+class TurnCancelResponse(BaseModel):
+    turns: list[TurnCancelItem]
+    durable: bool
+    poll_url: str
+
+
+def _signal_only_cancel(chat_id: str, turn_ids: list[str]) -> list[dict[str, Any]]:
+    decisions: list[dict[str, Any]] = []
+    for turn_id in dict.fromkeys(turn_ids):
+        try:
+            signal = agent_run_cancel.signal_run(chat_id, turn_id, "")
+        except Exception:
+            logger.warning("chat %s: the stop signal for turn %s could not be sent", chat_id, turn_id, exc_info=True)
+            signal = agent_run_cancel.SIGNAL_PENDING_RETRY
+        decisions.append({"turn_id": turn_id, "state": "requested", "signal": signal})
+    return decisions
+
+
+@router.post("/sessions/{chat_id}/turns/cancel", response_model=TurnCancelResponse)
+async def cancel_turns(
+    chat_id: str,
+    body: TurnCancelBody,
+    request: Request,
+    response: Response,
+    user: dict = Depends(require_chat_access),
+) -> TurnCancelResponse:
+    """Ask the server to stop the given turns of one conversation. Works without
+    a live socket: the request is recorded, the executing turn is signalled and,
+    if it does not stop, its sandbox is torn down. A turn reports `requested`
+    until its execution is proven over, and only then `stopped`; `finished`
+    means it had already ended with proof. Owner or live co-drive participant
+    only, anyone else (and any restricted principal) a uniform 404; a turn id
+    that does not belong to this conversation is `not_found`."""
+    _hide_restricted_principal(user)
+    refuse_driving_another_session(request, user, chat_id)
+    repo = _get_repo(request)
+    s = repo.get_session(chat_id)
+    if s is None or (s.user_email != user["email"] and not _is_live_participant(repo, s, user)):
+        raise HTTPException(404)
+    if session_audience.hidden_under_view_as(s, user):
+        raise HTTPException(404)
+    durable = durable_turns_enabled()
+    if durable:
+        decisions = await asyncio.to_thread(agent_run_cancel.request_turn_cancel, chat_id, body.turn_ids, user["id"])
+    else:
+        decisions = await asyncio.to_thread(_signal_only_cancel, chat_id, body.turn_ids)
+    log_safe(
+        user_id=user["id"],
+        action="chat.turn.cancel",
+        resource=f"session:{chat_id}",
+        params={"turn_ids": [d["turn_id"] for d in decisions], "states": [d["state"] for d in decisions]},
+    )
+    if any(d["state"] == "requested" for d in decisions):
+        response.status_code = 202
+    return TurnCancelResponse(
+        turns=[TurnCancelItem(**d) for d in decisions],
+        durable=durable,
+        poll_url=f"/api/chat/sessions/{chat_id}/status",
+    )
 
 
 @router.post("/status/ticket", status_code=201)

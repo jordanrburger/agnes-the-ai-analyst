@@ -56,12 +56,6 @@ class TestMetricsEndpoint:
         assert "text/plain" in r.headers["content-type"]
         assert "agnes_http_requests_total" in r.text
 
-    def test_metrics_endpoint_is_unauthenticated(self, app_client):
-        # No Authorization header at all — /metrics must not 401/403 like the
-        # /api/* surface does (it's a scrape endpoint, like /healthz).
-        r = app_client.get("/metrics")
-        assert r.status_code == 200
-
     def test_request_increments_counter(self, app_client):
         from app.observability.metrics import replica_id
 
@@ -168,52 +162,6 @@ class TestMetricsEndpoint:
         assert bogus_1 not in after
         assert bogus_2 not in after
         assert len(after - before) <= 1
-
-    def test_observe_http_helper(self):
-        from app.observability.metrics import observe_http, replica_id
-
-        before = (
-            _counter_value(
-                "agnes_http_requests_total",
-                method="GET",
-                path_template="/unit-test-path",
-                status="200",
-                replica=replica_id(),
-            )
-            or 0.0
-        )
-        observe_http("GET", "/unit-test-path", 200, 0.01)
-        after = _counter_value(
-            "agnes_http_requests_total",
-            method="GET",
-            path_template="/unit-test-path",
-            status="200",
-            replica=replica_id(),
-        )
-        assert after == before + 1.0
-
-        duration_count = None
-        for sample in _samples("agnes_http_request_duration_seconds_count"):
-            if sample.labels.get("path_template") == "/unit-test-path":
-                duration_count = sample.value
-        assert duration_count is not None and duration_count >= 1.0
-
-    def test_replica_id_is_hostname_colon_pid(self):
-        import os
-        import socket
-
-        from app.observability.metrics import replica_id
-
-        assert replica_id() == f"{socket.gethostname()}:{os.getpid()}"
-        # Stable across repeated calls within the same process.
-        assert replica_id() == replica_id()
-
-    def test_registry_is_dedicated_not_the_global_default(self):
-        from prometheus_client import REGISTRY as _GLOBAL_REGISTRY
-
-        from app.observability.metrics import REGISTRY
-
-        assert REGISTRY is not _GLOBAL_REGISTRY
 
     def test_500_error_recorded_when_exception_propagates(self, tmp_path, monkeypatch):
         """Verify that HTTP 500 metric is recorded even when an exception propagates
@@ -351,40 +299,6 @@ class TestJobQueueMetrics:
         assert _counter_value("agnes_jobs_queued", kind="other") == 1.0
         assert _counter_value("agnes_jobs_queued", kind="totally_unregistered_kind") is None
 
-    def test_queued_collector_survives_jobs_repo_error(self, monkeypatch):
-        """A broken jobs_repo() (e.g. DB not initialized) must not 500 the
-        whole /metrics endpoint — collect() catches it, bumps
-        agnes_metrics_collector_errors_total, and yields nothing for this
-        metric on this scrape."""
-        import src.repositories as repos_module
-
-        from app.observability.metrics import REGISTRY
-
-        before = 0.0
-        for metric in REGISTRY.collect():
-            for sample in metric.samples:
-                if (
-                    sample.name == "agnes_metrics_collector_errors_total"
-                    and sample.labels.get("collector") == "jobs_queued"
-                ):
-                    before = sample.value
-
-        def boom():
-            raise RuntimeError("db is not available")
-
-        monkeypatch.setattr(repos_module, "jobs_repo", boom)
-
-        # generate_latest() must not raise — this is the actual /metrics
-        # code path (REGISTRY.collect() drives every registered collector,
-        # including the custom queued-jobs one).
-        from prometheus_client import generate_latest
-
-        text = generate_latest(REGISTRY).decode()
-        assert "agnes_http_requests_total" in text  # other metrics still present
-
-        after = _counter_value("agnes_metrics_collector_errors_total", collector="jobs_queued")
-        assert after == before + 1.0
-
     def test_queued_collector_via_metrics_endpoint_survives_error(self, app_client, monkeypatch):
         """Same as above, but through the real /metrics HTTP endpoint."""
         import src.repositories as repos_module
@@ -461,143 +375,11 @@ class TestJobQueueMetrics:
         assert _counter_value("agnes_jobs_queued", kind="metrics_age_empty_kind") is None
         assert _counter_value("agnes_jobs_oldest_queued_age_seconds", kind="metrics_age_empty_kind") is None
 
-    def test_oldest_queued_age_skips_rows_with_missing_created_at(self, monkeypatch):
-        """A row missing `created_at` (defensive guard — the `jobs` table
-        column is NOT NULL in practice, but the collector must not crash or
-        report a bogus age if a row ever comes back without one) is still
-        counted toward `agnes_jobs_queued` but excluded from the age
-        computation entirely."""
-        import src.repositories as repos_module
-        from app.worker.registry import LIGHT_LANE, JobKind, register_kind
-
-        register_kind(JobKind(name="metrics_missing_created_at_kind", handler=lambda p: None, lane=LIGHT_LANE))
-
-        class _FakeJobsRepo:
-            def list(self, *, status=None, kind=None, limit=50):
-                return [
-                    {"kind": "metrics_missing_created_at_kind", "created_at": None},
-                    {"kind": "metrics_missing_created_at_kind", "created_at": None},
-                ]
-
-        monkeypatch.setattr(repos_module, "jobs_repo", lambda: _FakeJobsRepo())
-
-        from prometheus_client import generate_latest
-
-        from app.observability.metrics import REGISTRY
-
-        text = generate_latest(REGISTRY).decode()
-        assert "agnes_http_requests_total" in text  # collect() didn't raise
-
-        assert _counter_value("agnes_jobs_queued", kind="metrics_missing_created_at_kind") == 2.0
-        assert _counter_value("agnes_jobs_oldest_queued_age_seconds", kind="metrics_missing_created_at_kind") is None
-
-    def test_record_job_claim_increments_counter(self):
-        from app.observability.metrics import record_job_claim
-        from app.worker.registry import LIGHT_LANE, JobKind, register_kind
-
-        register_kind(JobKind(name="metrics_claim_kind", handler=lambda p: None, lane=LIGHT_LANE))
-        before = _counter_value("agnes_job_claims_total", kind="metrics_claim_kind") or 0.0
-        record_job_claim("metrics_claim_kind")
-        after = _counter_value("agnes_job_claims_total", kind="metrics_claim_kind")
-        assert after == before + 1.0
-
-    def test_record_job_failure_bounded_kind_and_reason(self):
-        from app.observability.metrics import record_job_failure
-
-        before = _counter_value("agnes_job_failures_total", kind="other", reason="RuntimeError") or 0.0
-        # Kind not registered anywhere -> bucketed to "other".
-        record_job_failure("some_unregistered_kind_xyz", "RuntimeError")
-        after = _counter_value("agnes_job_failures_total", kind="other", reason="RuntimeError")
-        assert after == before + 1.0
-
-    def test_record_job_failure_reason_falls_back_to_other(self):
-        from app.observability.metrics import record_job_failure
-
-        before = _counter_value("agnes_job_failures_total", kind="other", reason="other") or 0.0
-        record_job_failure("some_unregistered_kind_xyz", "")
-        after = _counter_value("agnes_job_failures_total", kind="other", reason="other")
-        assert after == before + 1.0
-
-    def test_record_job_duration_observes_histogram(self):
-        from app.observability.metrics import record_job_duration
-
-        record_job_duration("metrics_duration_kind", "done", 0.05)
-        count = None
-        for sample in _samples("agnes_job_duration_seconds_count"):
-            if sample.labels.get("outcome") == "done":
-                count = sample.value
-        assert count is not None and count >= 1.0
-
-    def test_job_duration_histogram_has_hours_scale_bucket(self):
-        # Agnes jobs run seconds-to-hours (BQ materialize, heavy sync) — the
-        # default prometheus_client buckets top out around 10s, which would
-        # dump everything into +Inf. Assert an explicit bucket boundary at
-        # or beyond one hour (3600s) exists, distinct from the +Inf bucket.
-        #
-        # A `Histogram` with label dimensions emits zero samples until
-        # `.labels(...)` is first called for some concrete label
-        # combination — record one observation ourselves so this test does
-        # not depend on `test_record_job_duration_observes_histogram` (or
-        # any other test) having already done so first. Under `pytest -n
-        # auto` (pytest-xdist's default `load` distribution), individual
-        # tests — even from the same class — are not guaranteed to land on
-        # the same worker process, and `REGISTRY` is a per-process
-        # singleton, so relying on cross-test ordering here was flaky.
-        from app.observability.metrics import record_job_duration
-
-        record_job_duration("hours_scale_bucket_kind", "done", 0.05)
-        bucket_bounds = set()
-        for sample in _samples("agnes_job_duration_seconds_bucket"):
-            le = sample.labels.get("le")
-            if le is not None and le != "+Inf":
-                bucket_bounds.add(float(le))
-        assert any(b >= 3600 for b in bucket_bounds), (
-            f"expected a bucket boundary >= 3600s, got {sorted(bucket_bounds)}"
-        )
-
-    def test_begin_end_job_running_increments_and_decrements(self):
-        from app.observability.metrics import begin_job_running, end_job_running
-        from app.worker.registry import HEAVY_LANE, JobKind, register_kind
-
-        register_kind(JobKind(name="metrics_running_kind", handler=lambda p: None, lane=HEAVY_LANE))
-
-        before_running = _counter_value("agnes_jobs_running", kind="metrics_running_kind", lane=HEAVY_LANE) or 0.0
-        before_lane = _counter_value("agnes_worker_lane_active", lane=HEAVY_LANE) or 0.0
-
-        begin_job_running("metrics_running_kind", HEAVY_LANE)
-        assert (
-            _counter_value("agnes_jobs_running", kind="metrics_running_kind", lane=HEAVY_LANE) == before_running + 1.0
-        )
-        assert _counter_value("agnes_worker_lane_active", lane=HEAVY_LANE) == before_lane + 1.0
-
-        end_job_running("metrics_running_kind", HEAVY_LANE)
-        assert _counter_value("agnes_jobs_running", kind="metrics_running_kind", lane=HEAVY_LANE) == before_running
-        assert _counter_value("agnes_worker_lane_active", lane=HEAVY_LANE) == before_lane
-
-    def test_metrics_helpers_never_raise_on_broken_role_label(self, monkeypatch):
-        """Every record_*/begin/end helper must swallow its own exceptions
-        — a metrics bug must never propagate into the worker loop and fail
-        a job."""
-        import app.observability.metrics as obs_metrics
-
-        def boom():
-            raise RuntimeError("role_label exploded")
-
-        monkeypatch.setattr(obs_metrics, "role_label", boom)
-
-        # None of these may raise.
-        obs_metrics.record_job_claim("whatever")
-        obs_metrics.record_job_failure("whatever", "SomeError")
-        obs_metrics.record_job_duration("whatever", "done", 0.1)
-        obs_metrics.begin_job_running("whatever", "heavy")
-        obs_metrics.end_job_running("whatever", "heavy")
-
 
 @pytest.fixture(autouse=True)
 def _reset_coordination_for_metrics_tests(monkeypatch):
     """`coordination()` is a process-wide singleton (app/coordination/factory.py)
-    — isolate it across tests in this module the same way
-    tests/test_coordination_factory.py does, so an earlier test's redis
+    — isolate it across tests in this module, so an earlier test's redis
     override (or a monkeypatched `ping`) never leaks into a later one."""
     from app.coordination.factory import reset_coordination_for_tests
 

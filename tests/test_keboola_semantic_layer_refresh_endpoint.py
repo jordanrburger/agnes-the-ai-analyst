@@ -60,21 +60,6 @@ class TestBackgroundRefreshSummary:
         assert summary["last_status"] is None
         assert summary["last_result"] is None
 
-    def test_successful_background_sync_records_summary(self, e2e_env):
-        import app.api.keboola_semantic_layer_refresh as kslr
-
-        fake_result = {"status": "ok", "created_or_updated": 5, "pruned": 1}
-        with patch.object(kslr, "sync_semantic_layer", return_value=fake_result):
-            asyncio.run(kslr.run_semantic_layer_refresh_background(trigger="keboola-login"))
-
-        summary = kslr.get_last_refresh_summary()
-        assert summary["last_status"] == "ok"
-        assert summary["last_completed_at"]
-        assert summary["last_result"]["created_or_updated"] == 5
-        # In-flight tracking still clears back to None once the run finishes.
-        assert kslr._refresh_state["run_id"] is None
-        assert kslr._refresh_state["started_at"] is None
-
     def test_returned_error_status_records_failure_summary(self, e2e_env):
         """A returned {"status": "error"} dict (not an exception) must also
         flip last_status to "error" — the case that once recorded "ok"

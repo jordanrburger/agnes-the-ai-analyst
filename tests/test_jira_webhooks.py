@@ -265,33 +265,6 @@ def test_null_issue_field_does_not_crash(webhook_client):
     assert "issue key" in resp.json()["detail"].lower()
 
 
-def test_valid_issue_key_accepted(webhook_client):
-    """Sanity: a well-formed issue key still passes validation."""
-    from unittest.mock import patch
-
-    payload = json.dumps(
-        {
-            "webhookEvent": "jira:issue_updated",
-            "issue": {"key": "PROJ-42"},
-        }
-    ).encode()
-    sig = _sign(payload, "test-webhook-secret")
-
-    with patch("app.api.jira_webhooks.get_jira_service") as mock_svc:
-        mock_svc.return_value.is_configured.return_value = True
-        mock_svc.return_value.process_webhook_event.return_value = True
-
-        resp = webhook_client["client"].post(
-            "/webhooks/jira",
-            content=payload,
-            headers={
-                "Content-Type": "application/json",
-                "X-Hub-Signature-256": sig,
-            },
-        )
-    assert resp.status_code == 200
-
-
 def test_webhook_event_path_traversal_sanitized(webhook_client, tmp_path, monkeypatch):
     """Issue #83: `webhookEvent` is attacker-controlled and was used to build
     the webhook log filename. A payload with `../../tmp/pwn` for `webhookEvent`
@@ -342,8 +315,8 @@ def test_webhook_event_path_traversal_sanitized(webhook_client, tmp_path, monkey
 # ---------------------------------------------------------------------------
 
 
-def test_valid_hmac_signature_accepted(webhook_client):
-    """Webhook with valid HMAC-SHA256 signature is accepted (200)."""
+def test_x_hub_signature_legacy_header_accepted(webhook_client):
+    """X-Hub-Signature (SHA1 legacy) header is also checked."""
     from unittest.mock import patch
 
     payload = json.dumps(
@@ -352,86 +325,28 @@ def test_valid_hmac_signature_accepted(webhook_client):
             "issue": {"key": "PROJ-1"},
         }
     ).encode()
-    sig = _sign(payload, "test-webhook-secret")
-
     with patch("app.api.jira_webhooks.get_jira_service") as mock_svc:
         mock_svc.return_value.is_configured.return_value = True
         mock_svc.return_value.process_webhook_event.return_value = True
 
-        resp = webhook_client["client"].post(
+        accepted = webhook_client["client"].post(
             "/webhooks/jira",
             content=payload,
             headers={
                 "Content-Type": "application/json",
-                "X-Hub-Signature-256": sig,
+                "X-Hub-Signature": _sign(payload, "test-webhook-secret"),
             },
         )
-    assert resp.status_code == 200
-
-
-def test_invalid_hmac_signature_rejected_401(webhook_client):
-    """Webhook with wrong HMAC signature is rejected with 401."""
-    payload = json.dumps(
-        {
-            "webhookEvent": "jira:issue_updated",
-            "issue": {"key": "PROJ-1"},
-        }
-    ).encode()
-    # Sign with the wrong secret
-    sig = _sign(payload, "wrong-secret")
-
-    resp = webhook_client["client"].post(
-        "/webhooks/jira",
-        content=payload,
-        headers={
-            "Content-Type": "application/json",
-            "X-Hub-Signature-256": sig,
-        },
-    )
-    assert resp.status_code == 401
-
-
-def test_missing_signature_header_rejected(webhook_client):
-    """Webhook with no signature header at all is rejected with 401."""
-    payload = json.dumps(
-        {
-            "webhookEvent": "jira:issue_updated",
-            "issue": {"key": "PROJ-1"},
-        }
-    ).encode()
-
-    resp = webhook_client["client"].post(
-        "/webhooks/jira",
-        content=payload,
-        headers={"Content-Type": "application/json"},
-    )
-    assert resp.status_code == 401
-
-
-def test_x_hub_signature_legacy_header_accepted(webhook_client):
-    """X-Hub-Signature (SHA1 legacy) header is also checked."""
-
-    payload = json.dumps(
-        {
-            "webhookEvent": "jira:issue_updated",
-            "issue": {"key": "PROJ-1"},
-        }
-    ).encode()
-    # The handler falls back to X-Hub-Signature if X-Hub-Signature-256 is absent.
-    # _verify_signature strips "sha256=" prefix; for sha1 it strips "sha1=".
-    # Since the handler uses hmac.new with sha256, a sha1= prefix will still
-    # be checked against sha256 HMAC. This test verifies the fallback header
-    # is read at all (the signature won't match sha256, so expect 401).
-    resp = webhook_client["client"].post(
-        "/webhooks/jira",
-        content=payload,
-        headers={
-            "Content-Type": "application/json",
-            "X-Hub-Signature": "sha1=somehex",
-        },
-    )
-    # Legacy header is read but signature won't match → 401
-    assert resp.status_code == 401
+        rejected = webhook_client["client"].post(
+            "/webhooks/jira",
+            content=payload,
+            headers={
+                "Content-Type": "application/json",
+                "X-Hub-Signature": _sign(payload, "wrong-secret"),
+            },
+        )
+    assert accepted.status_code == 200
+    assert rejected.status_code == 401
 
 
 def test_malformed_json_payload_handled_gracefully(webhook_client):

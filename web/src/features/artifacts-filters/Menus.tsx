@@ -1,14 +1,27 @@
 import { Button } from '@keboola/design'
 import { Plus } from '@keboola/design/icons'
+import { createContext, useContext } from 'react'
 import { NEW_ARTIFACT_PATH } from './api'
 
+export const NewArtifactContext = createContext<(() => void) | null>(null)
+
 export function NewArtifactButton() {
+  const open = useContext(NewArtifactContext)
+  const label = (
+    <>
+      <Plus aria-hidden size={16} />
+      New artifact
+    </>
+  )
+  if (open)
+    return (
+      <Button type="button" variant="primary" size="small" onClick={open}>
+        {label}
+      </Button>
+    )
   return (
     <Button asChild variant="primary" size="small">
-      <a href={NEW_ARTIFACT_PATH}>
-        <Plus aria-hidden size={16} />
-        New artifact
-      </a>
+      <a href={NEW_ARTIFACT_PATH}>{label}</a>
     </Button>
   )
 }

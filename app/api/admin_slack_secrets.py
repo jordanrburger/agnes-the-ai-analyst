@@ -32,6 +32,20 @@ class SlackSecretBody(BaseModel):
     value: str
 
 
+class SlackSecretStatus(BaseModel):
+    """One Slack token's presence and source. Never its value."""
+
+    name: str
+    source: str
+    has_value: bool
+
+
+class SlackSecretsStatus(BaseModel):
+    """What ``GET /api/admin/slack-secrets`` answers."""
+
+    secrets: list[SlackSecretStatus]
+
+
 def _audit(actor_id: str, action: str, resource: str) -> None:
     """Best-effort audit row. Params are intentionally empty — the secret
     value never enters the audit record (mirrors the MCP secret endpoints).
@@ -42,8 +56,8 @@ def _audit(actor_id: str, action: str, resource: str) -> None:
         logger.warning("audit log failed for %s/%s", action, resource)
 
 
-@router.get("/slack-secrets")
-async def list_slack_secrets(user: dict = Depends(require_admin)):
+@router.get("/slack-secrets", response_model=SlackSecretsStatus)
+async def list_slack_secrets(user: dict = Depends(require_admin)) -> SlackSecretsStatus:
     """Presence/source status for the three Slack tokens. Never leaks values."""
     repo = system_secrets_repo()
     out = []
@@ -54,10 +68,10 @@ async def list_slack_secrets(user: dict = Depends(require_admin)):
             source, has_value = "vault", True
         else:
             source, has_value = "unset", False
-        out.append({"name": name, "source": source, "has_value": has_value})
+        out.append(SlackSecretStatus(name=name, source=source, has_value=has_value))
     # NEVER a value — this endpoint only ever reports presence/source.
     log_safe(user_id=user.get("id"), action="slack.secret.read", resource="slack_secrets")
-    return {"secrets": out}
+    return SlackSecretsStatus(secrets=out)
 
 
 @router.put("/slack-secrets/{name}", status_code=204)

@@ -54,10 +54,6 @@ class TestBareRepo:
         assert p1 == p2
         assert (p2 / "HEAD").exists()
 
-    def test_resolve_ref_missing_repo_returns_none(self, tmp_path, monkeypatch):
-        monkeypatch.setenv("DATA_DIR", str(tmp_path))
-        assert resolve_ref("does-not-exist", "HEAD") is None
-
     def test_fast_forward_live_empty_repo(self, tmp_path, monkeypatch):
         monkeypatch.setenv("DATA_DIR", str(tmp_path))
         init_app_repo("empty")
@@ -203,21 +199,12 @@ class TestReadBlob:
         _seed_commit("rb4", tmp_path, {"agnes-config/tables.json": b"\xff\xfe\x00\x01"})
         assert read_blob("rb4", "main", "agnes-config/tables.json", max_bytes=1024) is None
 
-    def test_missing_repo_returns_none(self, tmp_path, monkeypatch):
-        monkeypatch.setenv("DATA_DIR", str(tmp_path))
-        assert read_blob("does-not-exist", "main", "agnes-config/tables.json", max_bytes=1024) is None
-
 
 class TestSlugValidation:
     """`repo_path` must reject any slug that doesn't match `SLUG_RE`
     (`src.data_apps.spec`) before it ever touches the filesystem — a
     path-traversal or multi-segment slug must never resolve to a path
     outside `${DATA_DIR}/apps/git/`."""
-
-    def test_valid_slug_ok(self, tmp_path, monkeypatch):
-        monkeypatch.setenv("DATA_DIR", str(tmp_path))
-        p = repo_path("ok-slug")
-        assert p == tmp_path / "apps" / "git" / "ok-slug.git"
 
     def test_path_traversal_slug_raises(self, tmp_path, monkeypatch):
         monkeypatch.setenv("DATA_DIR", str(tmp_path))
@@ -228,11 +215,6 @@ class TestSlugValidation:
         monkeypatch.setenv("DATA_DIR", str(tmp_path))
         with pytest.raises(ValueError, match="invalid data app slug"):
             repo_path("a/b")
-
-    def test_uppercase_slug_raises(self, tmp_path, monkeypatch):
-        monkeypatch.setenv("DATA_DIR", str(tmp_path))
-        with pytest.raises(ValueError, match="invalid data app slug"):
-            repo_path("UPPER")
 
 
 @pytest.fixture

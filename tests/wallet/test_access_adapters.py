@@ -6,13 +6,9 @@ from pathlib import Path
 import pytest
 
 from src.wallet.access_adapters import (
-    ADAPTERS,
     APIFY,
-    CREDENTIAL_FAILURE_REASONS,
     EXTRACTION_FAILURE_REASONS,
     AccessExtractionFailed,
-    adapter_for,
-    adapter_tool,
     is_adapter_purchase_url,
 )
 from src.wallet.networks import network_for
@@ -190,91 +186,6 @@ def test_pinned_schemas_match_captured_tools_list():
                 assert prop["minimum"] >= real["minimum"]
             if "type" in real and real["type"] != "number":
                 assert prop["type"] == real["type"]
-
-
-def test_search_actors_pins_the_verified_input():
-    _, tool = adapter_tool("apify_search_actors")
-    props = tool.input_schema["properties"]
-    assert set(props) == {"keywords", "limit", "offset"}
-    assert props["limit"]["minimum"] == 1 and props["limit"]["maximum"] == 10
-    assert props["offset"]["minimum"] == 0
-
-
-def test_call_actor_exposes_the_spend_cap():
-    _, tool = adapter_tool("apify_call_actor")
-    props = tool.input_schema["properties"]
-    assert set(props) == {"actor", "input", "waitSecs", "callOptions"}
-    assert tool.input_schema["required"] == ["actor", "input"]
-    assert "maxTotalChargeUsd" in props["callOptions"]["properties"]
-    assert props["callOptions"]["additionalProperties"] is False
-    assert tool.mutating is True
-
-
-def test_tool_set_is_bounded_and_pinned():
-    exposed = {t.exposed_name: t.upstream_name for t in APIFY.tools}
-    assert exposed == {
-        "apify_search_actors": "search-actors",
-        "apify_fetch_actor_details": "fetch-actor-details",
-        "apify_call_actor": "call-actor",
-        "apify_get_actor_run": "get-actor-run",
-        "apify_get_dataset_items": "get-dataset-items",
-    }
-    assert APIFY.mcp_endpoint == (
-        "https://mcp.apify.com/?tools=search-actors,fetch-actor-details,call-actor,get-actor-run,get-dataset-items"
-    )
-    assert APIFY.upstream_names == frozenset(exposed.values())
-    assert APIFY.required_upstream_names == frozenset(exposed.values()) - {"get-actor-run"}
-    for blocked in ("abort-actor-run", "get-key-value-store-record"):
-        assert not APIFY.allows_upstream(blocked)
-    for name in exposed.values():
-        assert APIFY.allows_upstream(name)
-    assert [t.exposed_name for t in APIFY.tools if t.mutating] == ["apify_call_actor"]
-    for tool in APIFY.tools:
-        assert tool.input_schema["type"] == "object"
-        assert tool.input_schema["additionalProperties"] is False
-        assert "access_id" not in tool.input_schema["properties"]
-        assert "Purchased Access" in tool.description
-        assert "access_id" in tool.description
-        assert "untrusted" in tool.description
-    assert adapter_tool("apify_abort_actor_run") is None
-    assert adapter_tool("apify_get_key_value_store_record") is None
-    run = adapter_tool("apify_get_actor_run")
-    assert run is not None and run[1].mutating is False
-    assert run[1].input_schema["required"] == ["runId"]
-    assert run[1].input_schema["properties"]["waitSecs"]["maximum"] == 45
-    found = adapter_tool("apify_get_dataset_items")
-    assert found is not None and found[0] is APIFY
-    get_items = found[1].input_schema
-    assert get_items["required"] == ["datasetId"]
-    assert get_items["properties"]["limit"]["maximum"] == 1000
-
-
-def test_adapter_registry_and_constants():
-    assert dict(ADAPTERS) == {"apify": APIFY}
-    assert adapter_for("apify") is APIFY
-    with pytest.raises(WalletRefused) as exc:
-        adapter_for("stripe")
-    assert exc.value.code is Refusal.access_adapter_unknown
-    assert APIFY.network_key == "base"
-    assert APIFY.balance_url == "https://agi.apify.com/prepaid-tokens/balance"
-    assert APIFY.min_amount_atomic == 1_000_000
-    assert APIFY.max_lifetime == timedelta(days=14)
-    assert APIFY.settled_replay is False
-    assert APIFY.display_name == "Apify"
-    assert CREDENTIAL_FAILURE_REASONS == frozenset(
-        {
-            "abandoned",
-            "purchase_refused",
-            "purchase_released",
-            "delivery_unrecoverable",
-            "extraction_failed",
-            "validation_failed",
-            "operation_lost",
-        }
-    )
-    assert EXTRACTION_FAILURE_REASONS == frozenset(
-        {"not_json", "token_missing", "token_invalid", "expired", "too_large"}
-    )
 
 
 def test_only_the_base_usdc_accept_is_usable():

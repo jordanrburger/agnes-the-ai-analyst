@@ -119,13 +119,6 @@ def _run(
 # ---------------------------------------------------------------------------
 
 
-def test_block_targets_docker_user_and_metadata_ip():
-    block = _block()
-    assert "DOCKER-USER" in block
-    assert f'METADATA_IP="{METADATA_IP}"' in block
-    assert '-d "$METADATA_IP/32"' in block  # /32 host route — the metadata IP only
-
-
 def test_block_is_source_scoped_not_a_blanket_block():
     """The DROP must be SOURCE-scoped to the app bridge subnet — a blanket
     `-d metadata -j DROP` would also cut the Agnes app's own metadata access

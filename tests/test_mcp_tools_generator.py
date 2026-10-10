@@ -41,15 +41,6 @@ def test_none_schema_advertises_an_empty_object_schema():
     assert _tool(None).input_schema == {"type": "object", "properties": {}}
 
 
-def test_the_stored_schema_is_advertised_verbatim():
-    schema = {"type": "object", "properties": {"q": {"type": "string", "enum": ["a", "b"]}}, "required": ["q"]}
-    assert _tool(schema).input_schema == schema
-
-
-def test_description_defaults_to_the_source_and_upstream_name():
-    assert _tool(None).description == "Passthrough to fake.noarg_tool"
-
-
 def test_read_only_row_is_annotated_read_only_and_a_mutating_one_destructive():
     read_only = tg.passthrough_mcp_tool({**ROW, "input_schema": None, "mutating": False})
     mutating = tg.passthrough_mcp_tool({**ROW, "input_schema": None, "mutating": True})

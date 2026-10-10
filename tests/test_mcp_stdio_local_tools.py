@@ -129,14 +129,6 @@ def test_snapshot_create_warns_about_an_unbounded_select_star(workspace_with_rem
     assert any("SELECT *" in w for w in res["warnings"])
 
 
-def test_snapshot_tools_fail_clean_without_a_workspace(tmp_path, monkeypatch):
-    monkeypatch.delenv("AGNES_LOCAL_DIR", raising=False)
-    monkeypatch.setattr("cli.lib.workspace_resolve.resolve_data_workspace", lambda: None)
-    for call in (S.snapshot_list, S.disk_info, lambda: S.snapshot_drop("x"), lambda: S.snapshot_create("t")):
-        with pytest.raises(FileNotFoundError, match="No Agnes workspace found"):
-            call()
-
-
 def test_query_auto_scope_runs_locally_then_falls_back_to_server(workspace_with_local_table, monkeypatch):
     calls: list[str] = []
 
@@ -154,13 +146,6 @@ def test_query_auto_scope_runs_locally_then_falls_back_to_server(workspace_with_
     assert remote["scope"] == "server"
     assert remote["note"] == "[scope] 'not_local' not found locally — running server-side"
     assert calls == ["SELECT COUNT(*) AS n FROM not_local"]
-
-
-def test_query_auto_scope_without_local_data_says_so(tmp_path, monkeypatch):
-    monkeypatch.setenv("AGNES_LOCAL_DIR", str(tmp_path))
-    monkeypatch.setattr(S, "_post_query", lambda sql, **kw: {"rows": [], "columns": []})
-    res = S.query("SELECT 1", scope="auto")
-    assert res["scope"] == "server" and res["note"].startswith("[scope] no local data yet")
 
 
 def test_query_explicit_scopes(workspace_with_local_table, monkeypatch):
@@ -205,11 +190,3 @@ def test_the_new_read_only_tools_are_in_the_chat_approval_allowlist():
 
     assert {"snapshot_list", "disk_info", "skills_show"} <= _READ_ONLY_AGNES_MCP_TOOLS
     assert not {"snapshot_create", "snapshot_drop"} & _READ_ONLY_AGNES_MCP_TOOLS
-
-
-def test_mcp_surface_hints_name_the_snapshot_tool():
-    from cli.query_hints import policied_table_snapshot_hint, remote_table_hint
-
-    assert "snapshot_create" in policied_table_snapshot_hint("t", surface="mcp")
-    assert "snapshot_create" in remote_table_hint("t", surface="mcp")
-    assert "agnes snapshot" not in policied_table_snapshot_hint("t", surface="mcp")

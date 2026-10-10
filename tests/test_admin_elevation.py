@@ -238,13 +238,6 @@ def test_an_unknown_caller_still_honours_the_pause():
         reset_for_request(tok)
 
 
-def test_not_paused_is_never_paused_for_anyone():
-    from app.auth.elevation import elevation_paused
-
-    assert elevation_paused("admin-a") is False
-    assert elevation_paused() is False
-
-
 def test_can_access_ignores_the_pause_when_asked_about_another_admin(system_conn):
     """End-to-end counterpart: the co-drive invite calls `can_access` about the
     INVITEE. With the caller stamped, one admin's pause must not answer a

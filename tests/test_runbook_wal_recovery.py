@@ -11,6 +11,8 @@ import ast
 import re
 from pathlib import Path
 
+import pytest
+
 REPO_ROOT = Path(__file__).parent.parent
 
 
@@ -30,18 +32,6 @@ def _db_source() -> str:
 # ---------------------------------------------------------------------------
 # File-existence guards
 # ---------------------------------------------------------------------------
-
-
-def test_runbook_file_exists():
-    assert (REPO_ROOT / "docs" / "runbooks" / "wal-recovery.md").is_file()
-
-
-def test_db_py_exists():
-    assert (REPO_ROOT / "src" / "db.py").is_file()
-
-
-def test_duckdb_conn_py_exists():
-    assert (REPO_ROOT / "src" / "duckdb_conn.py").is_file()
 
 
 def test_wal_recovery_test_file_exists():
@@ -65,32 +55,20 @@ def _defined_names_in_db_py() -> set[str]:
     }
 
 
-def test_function_try_open_system_db_exists():
-    assert "_try_open_system_db" in _defined_names_in_db_py()
-
-
-def test_function_salvage_discard_wal_exists():
-    assert "_salvage_discard_wal" in _defined_names_in_db_py()
-
-
-def test_function_move_to_broken_exists():
-    assert "_move_to_broken" in _defined_names_in_db_py()
-
-
-def test_function_refresh_rolling_snapshot_exists():
-    assert "refresh_rolling_snapshot" in _defined_names_in_db_py()
-
-
-def test_function_peek_schema_version_exists():
-    assert "_peek_schema_version" in _defined_names_in_db_py()
-
-
-def test_function_ensure_schema_exists():
-    assert "_ensure_schema" in _defined_names_in_db_py()
-
-
-def test_function_get_schema_version_exists():
-    assert "get_schema_version" in _defined_names_in_db_py()
+@pytest.mark.parametrize(
+    "name",
+    [
+        pytest.param("_try_open_system_db", id="try_open_system_db"),
+        pytest.param("_salvage_discard_wal", id="salvage_discard_wal"),
+        pytest.param("_move_to_broken", id="move_to_broken"),
+        pytest.param("refresh_rolling_snapshot", id="refresh_rolling_snapshot"),
+        pytest.param("_peek_schema_version", id="peek_schema_version"),
+        pytest.param("_ensure_schema", id="ensure_schema"),
+        pytest.param("get_schema_version", id="get_schema_version"),
+    ],
+)
+def test_runbook_cites_a_function_db_py_defines(name):
+    assert name in _defined_names_in_db_py()
 
 
 # ---------------------------------------------------------------------------
@@ -153,95 +131,23 @@ def test_runbook_schema_version_matches_source():
     )
 
 
-# ---------------------------------------------------------------------------
-# Log strings cited in the runbook exist in src/db.py
-# ---------------------------------------------------------------------------
-
-
-def test_log_failure_while_replaying_wal_in_db_py():
-    assert "Failure while replaying WAL" in _db_source()
-
-
-def test_log_replay_alter_in_db_py():
-    assert "ReplayAlter" in _db_source()
-
-
-def test_log_get_default_database_in_db_py():
-    assert "GetDefaultDatabase" in _db_source()
-
-
-def test_log_auto_restoring_from_pre_migrate_in_db_py():
-    assert "auto-restoring from pre-migrate" in _db_source()
-
-
-def test_log_refusing_auto_recovery_in_db_py():
-    assert "REFUSING auto-recovery" in _db_source()
-
-
-def test_log_discarded_wal_message_in_db_py():
-    assert "discarded the unreplayable WAL" in _db_source()
-
-
-def test_log_wal_salvage_could_not_move_in_db_py():
-    assert "WAL salvage: could not move WAL aside" in _db_source()
-
-
-# ---------------------------------------------------------------------------
-# File naming patterns cited in the runbook exist in source
-# ---------------------------------------------------------------------------
-
-
-def test_broken_file_pattern_in_db_py():
-    """src/db.py must construct the .broken.<ts> suffix."""
-    assert ".broken." in _db_source()
-
-
-def test_wal_discarded_pattern_in_db_py():
-    """src/db.py must construct the .wal.discarded.<ts> suffix."""
-    assert ".wal.discarded." in _db_source()
-
-
-def test_pre_migrate_snapshot_name_in_db_py():
-    """src/db.py must reference system.duckdb.pre-migrate."""
-    assert "system.duckdb.pre-migrate" in _db_source()
-
-
-def test_rolling_snapshot_dirname_in_db_py():
-    """src/db.py must reference the rolling-snapshot artifact name (#380)."""
-    assert "system.duckdb.rolling-snapshot" in _db_source()
-
-
-# ---------------------------------------------------------------------------
-# schema_version table shape cited in the runbook
-# ---------------------------------------------------------------------------
-
-
-def test_schema_version_table_has_version_column():
-    assert "version INTEGER" in _db_source()
-
-
-def test_schema_version_table_has_applied_at_column():
-    assert "applied_at TIMESTAMP" in _db_source()
-
-
-# ---------------------------------------------------------------------------
-# Cross-reference completeness: every function name the runbook lists in
-# its cross-reference table must appear in db.py.
-# ---------------------------------------------------------------------------
-
-RUNBOOK_CROSS_REF_FUNCTIONS = [
-    "_try_open_system_db",
-    "_salvage_discard_wal",
-    "_move_to_broken",
-    "_peek_schema_version",
-    "_ensure_schema",
-    "SCHEMA_VERSION",
-    "get_schema_version",
-    "refresh_rolling_snapshot",
-]
-
-
-def test_runbook_cross_ref_functions_exist_in_source():
-    src = _db_source()
-    missing = [f for f in RUNBOOK_CROSS_REF_FUNCTIONS if f not in src]
-    assert not missing, f"Functions cited in runbook cross-ref are missing from src/db.py: {missing}"
+@pytest.mark.parametrize(
+    "literal",
+    [
+        pytest.param("Failure while replaying WAL", id="log_failure_while_replaying_wal"),
+        pytest.param("ReplayAlter", id="log_replay_alter"),
+        pytest.param("GetDefaultDatabase", id="log_get_default_database"),
+        pytest.param("auto-restoring from pre-migrate", id="log_auto_restoring_from_pre_migrate"),
+        pytest.param("REFUSING auto-recovery", id="log_refusing_auto_recovery"),
+        pytest.param("discarded the unreplayable WAL", id="log_discarded_wal_message"),
+        pytest.param("WAL salvage: could not move WAL aside", id="log_wal_salvage_could_not_move"),
+        pytest.param(".broken.", id="broken_file_pattern"),
+        pytest.param(".wal.discarded.", id="wal_discarded_pattern"),
+        pytest.param("system.duckdb.pre-migrate", id="pre_migrate_snapshot_name"),
+        pytest.param("system.duckdb.rolling-snapshot", id="rolling_snapshot_dirname"),
+        pytest.param("version INTEGER", id="schema_version_table_has_version_column"),
+        pytest.param("applied_at TIMESTAMP", id="schema_version_table_has_applied_at_column"),
+    ],
+)
+def test_runbook_cites_a_literal_db_py_contains(literal):
+    assert literal in _db_source()

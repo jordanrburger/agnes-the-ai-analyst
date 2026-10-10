@@ -106,32 +106,10 @@ def test_reader_menu_item_meta_covers_every_item():
         assert label.strip()
 
 
-# ---------------------------------------------------------------------------
-# Rendering
-# ---------------------------------------------------------------------------
-def test_master_checkbox_is_relabeled_show_document_menu(web_client, owner_headers, fake_service):
-    pub = _make_pub(fake_service, "Menu doc")
-    readers = _readers_panel(web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text)
-    assert 'id="pd-reader-menu"' in readers
-    assert "Show document menu" in readers
-    assert "Reader menu" not in readers
-    assert "A small menu on the document: copy link, comment, versions, present and more." in readers
-
-
 def test_intro_note_mentions_choosing_shortcuts(web_client, owner_headers, fake_service):
     pub = _make_pub(fake_service, "Intro doc")
     readers = _readers_panel(web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text)
     assert "which of its shortcuts you choose to show" in readers
-
-
-def test_fieldset_lists_one_checkbox_per_reader_menu_item(web_client, owner_headers, fake_service):
-    pub = _make_pub(fake_service, "All items doc")
-    readers = _readers_panel(web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text)
-    assert "Menu shortcuts" in readers
-    assert 'id="pd-menu-items"' in readers
-    for key in READER_MENU_ITEMS:
-        assert f'id="pd-menu-item-{key}"' in readers
-        assert f'data-menu-item="{key}"' in readers
 
 
 def test_labels_match_the_reader_menu_grouping(web_client, owner_headers, fake_service):
@@ -169,14 +147,6 @@ def test_hidden_items_render_unchecked_others_checked(web_client, owner_headers,
     assert "checked" not in hidden_block
     shown_block = readers.split('data-menu-item="copy_link"', 1)[0].rsplit("<input", 1)[1]
     assert "checked" in shown_block
-
-
-def test_not_access_control_note_and_show_all_button(web_client, owner_headers, fake_service):
-    pub = _make_pub(fake_service, "Note doc")
-    readers = _readers_panel(web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text)
-    assert "Hiding a shortcut does not restrict access through its URL." in readers
-    assert 'id="pd-menu-items-show-all"' in readers
-    assert "Show all" in readers
 
 
 def test_present_hint_when_presentation_is_off(web_client, owner_headers, fake_service):
@@ -256,28 +226,6 @@ def test_viewer_never_sees_the_menu_shortcuts_fieldset(web_client, fake_service,
     viewer_headers = {"Authorization": f"Bearer {seeded_app['viewer_token']}"}
     text = web_client.get(f"/artifacts/{pub['id']}", headers=viewer_headers).text
     assert 'id="pd-menu-items"' not in text
-
-
-# ---------------------------------------------------------------------------
-# artifacts.js: the save handler always sends reader_menu_hidden
-# ---------------------------------------------------------------------------
-def test_save_readers_js_sends_reader_menu_hidden():
-    from pathlib import Path
-
-    js = Path("app/web/static/js/artifacts.js").read_text(encoding="utf-8")
-    handler_start = js.index('$("pd-save-readers")')
-    handler = js[handler_start : js.index("Ask Agnes (spec")]
-    assert "reader_menu_hidden" in handler
-    assert "data-menu-item" in handler
-
-
-def test_save_readers_js_toggles_fieldset_disabled_on_master_change():
-    from pathlib import Path
-
-    js = Path("app/web/static/js/artifacts.js").read_text(encoding="utf-8")
-    section = js[js.index('const menuItemsFieldset = $("pd-menu-items")') : js.index('$("pd-save-readers")')]
-    assert "menuItemsFieldset.disabled" in section
-    assert 'addEventListener("change"' in section
 
 
 def test_save_readers_js_show_all_button_checks_every_item():

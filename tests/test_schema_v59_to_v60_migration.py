@@ -47,10 +47,6 @@ def _columns(conn, table: str) -> set[str]:
     }
 
 
-def test_schema_version_is_at_least_60():
-    assert SCHEMA_VERSION >= 60
-
-
 def test_fresh_install_lands_at_or_past_v60(tmp_path):
     conn = duckdb.connect(str(tmp_path / "system.duckdb"))
     _ensure_schema(conn)

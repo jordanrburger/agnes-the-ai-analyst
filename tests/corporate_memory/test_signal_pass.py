@@ -80,34 +80,24 @@ def test_a_lesson_becomes_a_signal_with_verbatim_evidence():
     assert row["evidence_turn_ids"] == [2]
 
 
-def test_invented_evidence_discards_the_signal():
-    payload = dict(GOOD, evidence_quote="bench is anyone on holiday")
+@pytest.mark.parametrize(
+    "quote",
+    [
+        pytest.param("bench is anyone on holiday", id="invented"),
+        pytest.param("[t2]", id="marker_only"),
+        pytest.param("[...]", id="gap_marker"),
+        pytest.param("staffing assignments table. Using is_bench", id="spans_two_messages"),
+        pytest.param("is_bench flag", id="under_three_words"),
+    ],
+)
+def test_an_ungrounded_evidence_quote_discards_the_signal(quote):
+    payload = dict(GOOD, evidence_quote=quote)
     assert run_signal_pass(_record(), REF, 0, Fake(payload)) is None
 
 
 def test_whitespace_differences_in_the_quote_still_match():
     payload = dict(GOOD, evidence_quote="bench is the  is_bench\nflag in the staffing assignments table")
     assert run_signal_pass(_record(), REF, 0, Fake(payload)) is not None
-
-
-def test_a_marker_only_quote_is_rejected():
-    payload = dict(GOOD, evidence_quote="[t2]")
-    assert run_signal_pass(_record(), REF, 0, Fake(payload)) is None
-
-
-def test_a_gap_marker_quote_is_rejected():
-    payload = dict(GOOD, evidence_quote="[...]")
-    assert run_signal_pass(_record(), REF, 0, Fake(payload)) is None
-
-
-def test_a_quote_spanning_two_messages_is_rejected():
-    payload = dict(GOOD, evidence_quote="staffing assignments table. Using is_bench")
-    assert run_signal_pass(_record(), REF, 0, Fake(payload)) is None
-
-
-def test_a_quote_shorter_than_three_words_is_rejected():
-    payload = dict(GOOD, evidence_quote="is_bench flag")
-    assert run_signal_pass(_record(), REF, 0, Fake(payload)) is None
 
 
 def test_a_quote_from_outside_the_excerpt_window_is_rejected():

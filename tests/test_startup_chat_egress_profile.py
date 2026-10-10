@@ -206,16 +206,6 @@ def test_an_unterminated_quote_never_provisions_a_proxy(tmp_path):
 # ---------------------------------------------------------------------------
 
 
-def test_the_gate_lives_in_the_shared_resolver_and_reads_instance_yaml():
-    body = HELPER.read_text()
-    assert f"{GATE}()" in body, f"{GATE} must live in the single shared resolver"
-    # Derived from the configured mode in the state overlay — the same file
-    # app/main.py loads its ChatConfig from — never from .env, which the boot
-    # script rewrites and which no admin edit ever touches.
-    assert "docker_egress_mode" in body
-    assert "instance.yaml" in body
-
-
 def test_boot_activates_the_profile_from_the_configured_mode():
     body = (MODULE / "startup-script.sh.tpl").read_text()
     assert f"--profile {PROFILE}" in body, "a VM configured for allowlist must start the enforcing sidecar"

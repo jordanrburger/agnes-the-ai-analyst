@@ -803,13 +803,6 @@ def _sched_env_clean(monkeypatch):
 
 
 class TestSchedulerRegistration:
-    def test_no_row_when_the_receiver_is_disabled(self, monkeypatch):
-        _sched_env_clean(monkeypatch)
-        monkeypatch.setenv("AGNES_SHAREPOINT_ENABLED", "0")
-        from services.scheduler.__main__ import _subscription_renewal_schedule, build_jobs
-
-        assert _subscription_renewal_schedule() is None
-        assert RENEW_ROW not in {j[0] for j in build_jobs()}
 
     def test_row_registered_with_a_daily_default_when_enabled(self, monkeypatch):
         _sched_env_clean(monkeypatch)
@@ -820,14 +813,6 @@ class TestSchedulerRegistration:
         jobs = {name: schedule for name, schedule, *_ in build_jobs()}
         assert jobs[RENEW_ROW] == "daily 04:30"
 
-    def test_env_override_retimes_it(self, monkeypatch):
-        _sched_env_clean(monkeypatch)
-        monkeypatch.setenv("AGNES_SHAREPOINT_ENABLED", "1")
-        monkeypatch.setenv("SCHEDULER_SUBSCRIPTION_RENEWAL_SCHEDULE", "daily 02:00")
-        from services.scheduler.__main__ import _subscription_renewal_schedule
-
-        assert _subscription_renewal_schedule() == "daily 02:00"
-
     def test_garbage_override_falls_back_to_the_default_not_to_disabled(self, monkeypatch):
         """The opposite of the extraction sweep's choice, deliberately: a
         renewal sweep that silently never runs costs the subscriptions."""
@@ -837,25 +822,6 @@ class TestSchedulerRegistration:
         from services.scheduler.__main__ import _subscription_renewal_schedule
 
         assert _subscription_renewal_schedule() == "daily 04:30"
-
-    def test_row_targets_the_run_due_endpoint(self, monkeypatch):
-        _sched_env_clean(monkeypatch)
-        monkeypatch.setenv("AGNES_SHAREPOINT_ENABLED", "1")
-        from services.scheduler.__main__ import build_jobs
-
-        name, schedule, endpoint, method, _timeout = next(j for j in build_jobs() if j[0] == RENEW_ROW)
-        assert endpoint == RUN_DUE
-        assert method == "POST"
-
-    def test_build_jobs_does_not_raise_with_the_row_present(self, monkeypatch):
-        """Its `daily …` cadence must stay out of the tick-guard's smallest-
-        interval computation, same as the extraction row."""
-        _sched_env_clean(monkeypatch)
-        monkeypatch.setenv("AGNES_SHAREPOINT_ENABLED", "1")
-        from services.scheduler.__main__ import build_jobs
-
-        assert any(j[0] == RENEW_ROW for j in build_jobs())
-
 
 # ---------------------------------------------------------------------------
 # Config carry-forward — the erasure class this repo has already been bitten

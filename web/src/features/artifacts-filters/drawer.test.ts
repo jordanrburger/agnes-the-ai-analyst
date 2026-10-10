@@ -281,7 +281,7 @@ describe('stored settings', () => {
     expect(parseDisplay({ group: 'nonsense', hidden: 'tags' })).toEqual(DEFAULT_DISPLAY)
     expect(parseDisplay({ group: 'owner', hidden: ['tags', 'bogus'] })).toEqual({
       group: 'owner',
-      hidden: ['tags'],
+      hidden: ['tags', 'opens'],
     })
   })
 })

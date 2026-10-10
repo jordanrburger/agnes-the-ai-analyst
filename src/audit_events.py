@@ -291,6 +291,8 @@ CATALOG: dict[str, AuditEvent] = {
     ),
     "chat.question_answer": AuditEvent("chat.question_answer", "mutation", "A chat Q&A turn completed."),
     "chat.secrets.update": AuditEvent("chat.secrets.update", "mutation", "A chat sandbox's secrets were updated."),
+    "ai.key.update": AuditEvent("ai.key.update", "mutation", "The AI key saved from the admin page was set or removed."),
+    "ai.key.read": AuditEvent("ai.key.read", "read", "Whether an AI key is saved from the admin page was read."),
     "chat.session_killed": AuditEvent("chat.session_killed", "mutation", "A chat session was force-killed."),
     "chat.tool_call": AuditEvent("chat.tool_call", "mutation", "A chat sandbox tool call ran."),
     "co_session_fork": AuditEvent("co_session_fork", "mutation", "A co-presence chat session was forked."),
@@ -884,6 +886,9 @@ CATALOG: dict[str, AuditEvent] = {
     "chat.session.ticket": AuditEvent(
         "chat.session.ticket", "mutation", "A fresh WebSocket ticket was issued for an existing chat session."
     ),
+    "chat.turn.cancel": AuditEvent(
+        "chat.turn.cancel", "mutation", "A user asked for specific turns of a chat session to be stopped."
+    ),
     "chat.status.ticket": AuditEvent(
         "chat.status.ticket", "mutation", "A WebSocket ticket was issued for a user's own session status stream."
     ),
@@ -1155,6 +1160,11 @@ CATALOG: dict[str, AuditEvent] = {
     ),
     "chat.secrets.test": AuditEvent(
         "chat.secrets.test", "read", "An admin tested the configured chat-engine secrets' connectivity."
+    ),
+    "connection.test": AuditEvent(
+        "connection.test",
+        "mutation",
+        "The server config page reported the result of a connection test an admin ran (a key or an address).",
     ),
     "chat.session.tail_ticket_issue": AuditEvent(
         "chat.session.tail_ticket_issue",
@@ -1544,6 +1554,18 @@ CATALOG: dict[str, AuditEvent] = {
     ),
     "table_metadata.push": AuditEvent(
         "table_metadata.push", "mutation", "A table's metadata was pushed back to its upstream source system."
+    ),
+    "metric.owner_assign": AuditEvent(
+        "metric.owner_assign", "mutation", "An admin assigned or replaced the owner of a business metric."
+    ),
+    "metric.owner_remove": AuditEvent(
+        "metric.owner_remove", "mutation", "An admin removed the owner of a business metric."
+    ),
+    "metric.approve": AuditEvent(
+        "metric.approve", "mutation", "A metric owner or admin approved a business metric under an explicit contract."
+    ),
+    "metric.revoke": AuditEvent(
+        "metric.revoke", "mutation", "A metric owner or admin revoked the approval of a business metric."
     ),
     "metric_definition.delete": AuditEvent(
         "metric_definition.delete", "mutation", "A business metric definition was deleted."

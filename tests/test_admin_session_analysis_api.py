@@ -22,9 +22,22 @@ def _auth(token):
     return {"Authorization": f"Bearer {token}"}
 
 
-def test_summary_requires_admin(seeded_app):
-    resp = seeded_app["client"].get("/api/admin/session-analysis/summary")
-    assert resp.status_code in (401, 403)
+@pytest.mark.parametrize(
+    ("method", "path"),
+    [
+        pytest.param("GET", "/api/admin/session-analysis/summary", id="summary"),
+        pytest.param("GET", "/api/admin/session-analysis/audit", id="audit"),
+        pytest.param("GET", "/api/admin/session-analysis/tools", id="tools"),
+        pytest.param("GET", "/api/admin/session-analysis/facets", id="facets"),
+        pytest.param("POST", "/api/admin/session-analysis/backfill/estimate", id="backfill_estimate"),
+        pytest.param("GET", "/api/admin/session-analysis/prompt-disclosure", id="prompt_disclosure"),
+        pytest.param("GET", "/api/admin/session-analysis/facets/analyst/th-1/extraction", id="extraction"),
+        pytest.param("POST", "/api/admin/session-analysis/facets/analyst/th-1/reextract", id="reextract"),
+    ],
+)
+def test_route_refuses_an_anonymous_caller(seeded_app, method, path):
+    resp = seeded_app["client"].request(method, path)
+    assert resp.status_code == 401
 
 
 def test_summary_rejects_a_non_admin(seeded_app):
@@ -165,11 +178,6 @@ def test_audit_reports_stage_one_quality(seeded_app, monkeypatch):
     assert body["low_confidence_below"] == 0.6
 
 
-def test_audit_requires_admin(seeded_app):
-    resp = seeded_app["client"].get("/api/admin/session-analysis/audit")
-    assert resp.status_code in (401, 403)
-
-
 def test_tools_reports_most_used(seeded_app, monkeypatch):
     import app.api.admin_session_analysis as mod
 
@@ -184,21 +192,6 @@ def test_tools_reports_most_used(seeded_app, monkeypatch):
         .json()
     )
     assert body["rows"][0] == {"tool": "query", "calls": 9}
-
-
-def test_tools_requires_admin(seeded_app):
-    resp = seeded_app["client"].get("/api/admin/session-analysis/tools")
-    assert resp.status_code in (401, 403)
-
-
-def test_facets_requires_admin(seeded_app):
-    resp = seeded_app["client"].get("/api/admin/session-analysis/facets")
-    assert resp.status_code in (401, 403)
-
-
-def test_backfill_estimate_requires_admin(seeded_app):
-    resp = seeded_app["client"].post("/api/admin/session-analysis/backfill/estimate")
-    assert resp.status_code in (401, 403)
 
 
 def test_backfill_estimate_reports_cost_without_a_conversations_param(seeded_app, monkeypatch):
@@ -603,11 +596,6 @@ def test_status_has_no_cadence_label_when_disabled(seeded_app, monkeypatch):
 # ---------------------------------------------------------------------------
 
 
-def test_prompt_disclosure_requires_admin(seeded_app):
-    resp = seeded_app["client"].get("/api/admin/session-analysis/prompt-disclosure")
-    assert resp.status_code in (401, 403)
-
-
 def test_prompt_disclosure_reports_the_live_prompt_and_vocabularies(seeded_app):
     from src.session_analysis.prompt import SYSTEM_PROMPT
     from src.session_analysis.record import (
@@ -698,11 +686,6 @@ def _fake_record(**overrides):
     }
     fields.update(overrides)
     return ConversationRecord(**fields)
-
-
-def test_extraction_requires_admin(seeded_app):
-    resp = seeded_app["client"].get("/api/admin/session-analysis/facets/analyst/th-1/extraction")
-    assert resp.status_code in (401, 403)
 
 
 def test_extraction_404s_when_no_facet_row_exists(seeded_app, monkeypatch):
@@ -867,11 +850,6 @@ def test_locate_chat_record_scrubs_through_the_instance_anonymizer_when_pseudony
 # ---------------------------------------------------------------------------
 # Re-extract (TEAG-37)
 # ---------------------------------------------------------------------------
-
-
-def test_reextract_requires_admin(seeded_app):
-    resp = seeded_app["client"].post("/api/admin/session-analysis/facets/analyst/th-1/reextract")
-    assert resp.status_code in (401, 403)
 
 
 def test_reextract_404s_when_transcript_gone(seeded_app, monkeypatch):
