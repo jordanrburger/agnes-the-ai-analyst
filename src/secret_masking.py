@@ -16,14 +16,8 @@ _CREDENTIAL_HEADER_RE = re.compile(
     re.IGNORECASE,
 )
 _CREDENTIAL_SUFFIX_RE = re.compile(r".+[-_](token|secret|key|password|signature)", re.IGNORECASE)
-_CLI_HEADER_QUOTED_RE = re.compile(
-    r"""((?:^|[ \t])(?:-H|--header)[ \t]*(?:=[ \t]*)?(["']))"""
-    r"""([A-Za-z0-9][A-Za-z0-9_-]*)([ \t]*:[ \t]*)((?:\\.|(?!\2)[^\n\\])*)"""
-)
-_CLI_HEADER_BARE_RE = re.compile(
-    r"""((?:^|[ \t])(?:-H|--header)[ \t]*(?:=[ \t]*)?)([A-Za-z0-9][A-Za-z0-9_-]*)(:[ \t]*)"""
-    r"""(?:(["'])((?:\\.|(?!\4)[^\n\\])*)|([^\s"']+(?:[ \t]+(?!-)[^\s"']+)*))"""
-)
+_CLI_HEADER_START_RE = re.compile(r"(?:^|[ \t])(?:-H|--header)[ \t]*(?:=[ \t]*)?")
+_HEADER_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
 MASKED_HEADER_VALUE = "•" * 8
 
 
@@ -31,23 +25,114 @@ def _is_credential_name(name: str) -> bool:
     return _CREDENTIAL_HEADER_RE.fullmatch(name) is not None or _CREDENTIAL_SUFFIX_RE.fullmatch(name) is not None
 
 
+class _ShellArg:
+    __slots__ = ("end", "name", "value", "colon_at", "quote_at_colon")
+
+    def __init__(self, end: int, name: str, value: str, colon_at: int, quote_at_colon: str) -> None:
+        self.end = end
+        self.name = name
+        self.value = value
+        self.colon_at = colon_at
+        self.quote_at_colon = quote_at_colon
+
+
+def _scan_shell_arg(text: str, start: int) -> _ShellArg:
+    n = len(text)
+    i = start
+    quote = ""
+    name: list[str] = []
+    value: list[str] = []
+    colon_at = -1
+    quote_at_colon = ""
+
+    def take(ch: str, nxt: int) -> None:
+        nonlocal colon_at, quote_at_colon
+        if colon_at >= 0:
+            value.append(ch)
+        elif ch == ":":
+            colon_at = nxt
+            quote_at_colon = quote
+        else:
+            name.append(ch)
+
+    while i < n:
+        c = text[i]
+        if quote:
+            if c == quote:
+                quote = ""
+                i += 1
+            elif quote == '"' and c == "\\" and i + 1 < n:
+                take(text[i + 1], i + 2)
+                i += 2
+            else:
+                take(c, i + 1)
+                i += 1
+        elif c in " \t":
+            break
+        elif c == "\\" and i + 1 < n:
+            take(text[i + 1], i + 2)
+            i += 2
+        elif c in "\"'":
+            quote = c
+            i += 1
+        else:
+            take(c, i + 1)
+            i += 1
+    return _ShellArg(i, "".join(name), "".join(value), colon_at, quote_at_colon)
+
+
+def _skip_blanks(text: str, start: int) -> int:
+    i = start
+    while i < len(text) and text[i] in " \t":
+        i += 1
+    return i
+
+
+def _mask_cli_header_arg(line: str, start: int) -> tuple[int, str]:
+    arg = _scan_shell_arg(line, start)
+    raw = line[start : arg.end]
+    if arg.colon_at < 0 or _HEADER_NAME_RE.fullmatch(arg.name) is None or not _is_credential_name(arg.name):
+        return arg.end, raw
+    if arg.value.strip():
+        value_start = min(_skip_blanks(line, arg.colon_at), arg.end)
+        closer = arg.quote_at_colon
+        if not closer and value_start < arg.end and line[value_start] in "\"'":
+            closer = line[value_start]
+            value_start += 1
+        return arg.end, line[start:value_start] + MASKED_HEADER_VALUE + closer
+    if arg.value != "" or arg.quote_at_colon or arg.colon_at != arg.end:
+        return arg.end, raw
+    nxt = _skip_blanks(line, arg.end)
+    if nxt >= len(line) or line[nxt] == "-":
+        return arg.end, raw
+    end = nxt
+    while True:
+        end = _scan_shell_arg(line, end).end
+        following = _skip_blanks(line, end)
+        if following >= len(line) or line[following] == "-":
+            break
+        end = following
+    return end, raw + line[arg.end : nxt] + MASKED_HEADER_VALUE
+
+
 def _mask_cli_headers(line: str) -> str:
     if "-H" not in line and "--header" not in line:
         return line
-
-    def quoted(m: re.Match[str]) -> str:
-        if not m.group(5).strip() or not _is_credential_name(m.group(3)):
-            return m.group(0)
-        return f"{m.group(1)}{m.group(3)}{m.group(4)}{MASKED_HEADER_VALUE}"
-
-    def bare(m: re.Match[str]) -> str:
-        quote = m.group(4)
-        value = m.group(5) if quote else m.group(6)
-        if not (value or "").strip() or not _is_credential_name(m.group(2)):
-            return m.group(0)
-        return f"{m.group(1)}{m.group(2)}{m.group(3)}{quote or ''}{MASKED_HEADER_VALUE}"
-
-    return _CLI_HEADER_BARE_RE.sub(bare, _CLI_HEADER_QUOTED_RE.sub(quoted, line))
+    out: list[str] = []
+    pos = 0
+    search = 0
+    while True:
+        match = _CLI_HEADER_START_RE.search(line, search)
+        if match is None:
+            break
+        start = match.end()
+        end, text = _mask_cli_header_arg(line, start)
+        out.append(line[pos:start])
+        out.append(text)
+        pos = end
+        search = end
+    out.append(line[pos:])
+    return "".join(out)
 
 
 def _mask_header_map(headers: dict[str, Any]) -> dict[str, Any]:

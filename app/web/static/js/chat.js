@@ -10684,22 +10684,109 @@ const _HEADER_LINE_RE = /^([ \t]*(?:[<>*][ \t]*)?)([A-Za-z0-9][A-Za-z0-9_-]*)([ 
 const _CREDENTIAL_HEADER_RE = /^(?:(proxy-)?authorization|(set-)?cookie|(x[-_])?api[-_]?key|x-payment(-response)?|payment-signature|token|secret|password|passwd)$/i;
 const _CREDENTIAL_SUFFIX_RE = /^.+[-_](token|secret|key|password|signature)$/i;
 
-const _CLI_HEADER_QUOTED_RE = /((?:^|[ \t])(?:-H|--header)[ \t]*(?:=[ \t]*)?(["']))([A-Za-z0-9][A-Za-z0-9_-]*)([ \t]*:[ \t]*)((?:\\.|(?!\2)[^\n\\])*)/g;
-const _CLI_HEADER_BARE_RE = /((?:^|[ \t])(?:-H|--header)[ \t]*(?:=[ \t]*)?)([A-Za-z0-9][A-Za-z0-9_-]*)(:[ \t]*)(?:(["'])((?:\\.|(?!\4)[^\n\\])*)|([^\s"']+(?:[ \t]+(?!-)[^\s"']+)*))/g;
+const _CLI_HEADER_START_RE = /(?:^|[ \t])(?:-H|--header)[ \t]*(?:=[ \t]*)?/g;
+const _HEADER_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
 
 function _isCredentialName(name) {
   return _CREDENTIAL_HEADER_RE.test(name) || _CREDENTIAL_SUFFIX_RE.test(name);
 }
 
+function _scanShellArg(text, from) {
+  const n = text.length;
+  let i = from;
+  let quote = "";
+  let name = "";
+  let value = "";
+  let colonAt = -1;
+  let quoteAtColon = "";
+  const take = (ch, next) => {
+    if (colonAt >= 0) {
+      value += ch;
+    } else if (ch === ":") {
+      colonAt = next;
+      quoteAtColon = quote;
+    } else {
+      name += ch;
+    }
+  };
+  while (i < n) {
+    const c = text[i];
+    if (quote) {
+      if (c === quote) {
+        quote = "";
+        i += 1;
+      } else if (quote === '"' && c === "\\" && i + 1 < n) {
+        take(text[i + 1], i + 2);
+        i += 2;
+      } else {
+        take(c, i + 1);
+        i += 1;
+      }
+    } else if (c === " " || c === "\t") {
+      break;
+    } else if (c === "\\" && i + 1 < n) {
+      take(text[i + 1], i + 2);
+      i += 2;
+    } else if (c === '"' || c === "'") {
+      quote = c;
+      i += 1;
+    } else {
+      take(c, i + 1);
+      i += 1;
+    }
+  }
+  return { end: i, name, value, colonAt, quoteAtColon };
+}
+
+function _skipBlanks(text, from) {
+  let i = from;
+  while (i < text.length && (text[i] === " " || text[i] === "\t")) i += 1;
+  return i;
+}
+
+function _maskCliHeaderArg(line, start) {
+  const arg = _scanShellArg(line, start);
+  const raw = line.slice(start, arg.end);
+  if (arg.colonAt < 0 || !_HEADER_NAME_RE.test(arg.name) || !_isCredentialName(arg.name)) {
+    return { end: arg.end, text: raw };
+  }
+  if (arg.value.trim()) {
+    let valueStart = _skipBlanks(line, arg.colonAt);
+    if (valueStart > arg.end) valueStart = arg.end;
+    let closer = arg.quoteAtColon;
+    if (!closer && valueStart < arg.end && (line[valueStart] === '"' || line[valueStart] === "'")) {
+      closer = line[valueStart];
+      valueStart += 1;
+    }
+    return { end: arg.end, text: line.slice(start, valueStart) + _MASKED_HEADER_VALUE + closer };
+  }
+  if (arg.value !== "" || arg.quoteAtColon || arg.colonAt !== arg.end) return { end: arg.end, text: raw };
+  const next = _skipBlanks(line, arg.end);
+  if (next >= line.length || line[next] === "-") return { end: arg.end, text: raw };
+  let end = next;
+  for (;;) {
+    end = _scanShellArg(line, end).end;
+    const following = _skipBlanks(line, end);
+    if (following >= line.length || line[following] === "-") break;
+    end = following;
+  }
+  return { end, text: raw + line.slice(arg.end, next) + _MASKED_HEADER_VALUE };
+}
+
 function _maskCliHeaders(line) {
   if (!line.includes("-H") && !line.includes("--header")) return line;
-  return line
-    .replace(_CLI_HEADER_QUOTED_RE, (all, lead, _q, name, sep, value) =>
-      value.trim() && _isCredentialName(name) ? `${lead}${name}${sep}${_MASKED_HEADER_VALUE}` : all)
-    .replace(_CLI_HEADER_BARE_RE, (all, lead, name, sep, quote, quoted, bare) =>
-      (quote ? quoted.trim() : bare) && _isCredentialName(name)
-        ? `${lead}${name}${sep}${quote || ""}${_MASKED_HEADER_VALUE}`
-        : all);
+  let out = "";
+  let pos = 0;
+  _CLI_HEADER_START_RE.lastIndex = 0;
+  let match;
+  while ((match = _CLI_HEADER_START_RE.exec(line))) {
+    const start = match.index + match[0].length;
+    const masked = _maskCliHeaderArg(line, start);
+    out += line.slice(pos, start) + masked.text;
+    pos = masked.end;
+    _CLI_HEADER_START_RE.lastIndex = masked.end;
+  }
+  return out + line.slice(pos);
 }
 
 function _maskHeaderLine(line) {
