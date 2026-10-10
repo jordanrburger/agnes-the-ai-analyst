@@ -5,6 +5,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
+import requests
 import sqlalchemy as sa
 
 from connectors.keboola.metastore_client import MetastoreApiError
@@ -13,7 +14,7 @@ pytestmark = pytest.mark.pg
 
 KAI = "keboola_kai_memory"
 CID = "conn1"
-FIXTURE = json.loads(Path("tests/fixtures/metastore_kai_memory.json").read_text())
+FIXTURE = json.loads((Path(__file__).parents[1] / "fixtures" / "metastore_kai_memory.json").read_text())
 FIRST = "11111111-1111-4111-8111-111111111111"
 SECOND = "22222222-2222-4222-8222-222222222222"
 ARCHIVED = "44444444-4444-4444-8444-444444444444"
@@ -60,7 +61,11 @@ def env(pg_engine_with_schema, monkeypatch, tmp_path):
         state["enqueues"] += 1
         return True
 
-    monkeypatch.setattr(semantic_layer, "resolve_semantic_source_credentials", credentials)
+    def no_preflight(config):
+        raise AssertionError("the Kai read must not run the semantic preflight again")
+
+    monkeypatch.setattr(semantic_layer, "semantic_source_credentials", credentials)
+    monkeypatch.setattr(semantic_layer, "resolve_semantic_source_credentials", no_preflight)
     monkeypatch.setattr(kinds, "enqueue_direct_improvement", enqueue)
     monkeypatch.setattr(external_kb, "get_memory_config", lambda: state["memory"])
     state["engine"] = pg_engine_with_schema
@@ -159,6 +164,15 @@ def test_a_read_error_withdraws_nothing(env):
     assert env["enqueues"] == 1
 
 
+def test_a_transport_failure_is_an_error_named_by_its_type(env):
+    _sync(FakeClient(FIXTURE["data"]))
+    result = _sync(FakeClient(error=requests.ConnectionError("Our fiscal year starts in July.")))
+    assert result["status"] == "error"
+    assert result["error"] == "ConnectionError"
+    assert result["withdrawn"] == 0
+    assert all(r["withdrawn_at"] is None for r in _rows(env["engine"]))
+
+
 def test_a_note_deleted_upstream_is_withdrawn_and_its_evidence_too(env, monkeypatch):
     from src.corporate_memory import external_kb
 
@@ -180,20 +194,50 @@ def test_a_note_deleted_upstream_is_withdrawn_and_its_evidence_too(env, monkeypa
     withdrawn = {r["external_id"]: r["withdrawn_at"] for r in _rows(env["engine"])}
     assert withdrawn[FIRST] is None
     assert withdrawn[SECOND] is not None
+    again = _sync(FakeClient(_without(SECOND)))
+    assert again["withdrawn"] == 0
+    assert again["retire_proposals"] == 0
+    assert [s["thread_id"] for s in seen[-1]] == [f"{CID}/{SECOND}"]
 
 
-def test_a_deleted_note_that_was_an_items_only_evidence_opens_a_retire_and_a_re_read_restores_it(env):
-    from src.corporate_memory.review import decide
+def test_evidence_stranded_by_a_failed_withdrawal_is_withdrawn_on_the_next_sync(env, monkeypatch):
+    from src.corporate_memory import external_kb
     from src.repositories import improvement_proposals_repo
 
     proposals = improvement_proposals_repo()
     _sync(FakeClient(FIXTURE["data"]))
-    created = proposals.create(
+    item = _approve_with_kai_evidence(SECOND)
+    real = external_kb.withdraw_evidence
+
+    def boom(signals):
+        raise RuntimeError("database went away")
+
+    monkeypatch.setattr(external_kb, "withdraw_evidence", boom)
+    with pytest.raises(RuntimeError):
+        _sync(FakeClient(_without(SECOND)))
+    assert {r["external_id"]: r["withdrawn_at"] is not None for r in _rows(env["engine"])}[SECOND] is True
+    assert proposals.get(item["proposal_id"])["evidence"][0]["withdrawn_at"] is None
+
+    monkeypatch.setattr(external_kb, "withdraw_evidence", real)
+    healed = _sync(FakeClient(_without(SECOND)))
+    assert healed["withdrawn"] == 0
+    assert healed["retire_proposals"] == 1
+    assert proposals.get(item["proposal_id"])["evidence"][0]["withdrawn_at"] is not None
+    (retire,) = [p for p in proposals.list(limit=None) if p["action"] == "retire"]
+    assert retire["target_id"] == item["id"]
+
+
+def _approve_with_kai_evidence(external_id):
+    from src.corporate_memory.review import decide
+    from src.repositories import improvement_proposals_repo
+
+    statement = "An active customer has an order in the last 90 days."
+    created = improvement_proposals_repo().create(
         action="create",
         subject="active customer",
         payload={
             "title": "active customer",
-            "statement": "An active customer has an order in the last 90 days.",
+            "statement": statement,
             "entities": [],
             "audience": "all",
             "domain_ids": ["md_finance"],
@@ -203,15 +247,24 @@ def test_a_deleted_note_that_was_an_items_only_evidence_opens_a_retire_and_a_re_
             {
                 "evidence_kind": "signal",
                 "source": KAI,
-                "thread_id": f"{CID}/{SECOND}",
+                "thread_id": f"{CID}/{external_id}",
                 "user_id": None,
                 "signal_kind": "user_taught",
-                "statement": "An active customer has an order in the last 90 days.",
+                "statement": statement,
                 "approved_upstream": True,
             }
         ],
     )
     item = decide(created["id"], decision="approve", actor_id="admin1")["item"]
+    return {**item, "proposal_id": created["id"]}
+
+
+def test_a_deleted_note_opens_a_retire_and_reading_it_again_restores_the_evidence_and_closes_the_retire(env):
+    from src.repositories import improvement_proposals_repo
+
+    proposals = improvement_proposals_repo()
+    _sync(FakeClient(FIXTURE["data"]))
+    item = _approve_with_kai_evidence(SECOND)
 
     withdrawn = _sync(FakeClient(_without(SECOND)))
     assert withdrawn["withdrawn"] == 1
@@ -220,14 +273,53 @@ def test_a_deleted_note_that_was_an_items_only_evidence_opens_a_retire_and_a_re_
     assert withdrawn["recheck_items"] == 0
     (retire,) = [p for p in proposals.list(limit=None) if p["action"] == "retire"]
     assert retire["target_id"] == item["id"]
-    assert proposals.get(created["id"])["evidence"][0]["withdrawn_at"] is not None
+    assert proposals.get(item["proposal_id"])["evidence"][0]["withdrawn_at"] is not None
 
     restored = _sync(FakeClient(FIXTURE["data"]))
-    assert restored["changed"] == 1
+    assert restored["created"] == 0
+    assert restored["changed"] == 0
     assert restored["unchanged"] == 1
+    assert restored["returned"] == 1
     assert restored["restored"] == 1
-    assert proposals.get(created["id"])["evidence"][0]["withdrawn_at"] is None
-    assert proposals.get(retire["id"])["status"] in ("unverified", "verified")
+    assert restored["superseded"] == 1
+    assert env["enqueues"] == 1
+    assert proposals.get(item["proposal_id"])["evidence"][0]["withdrawn_at"] is None
+    closed = proposals.get(retire["id"])
+    assert closed["status"] == "rejected"
+    assert closed["decision_note"] == "the Kai note was read again; its evidence is restored"
+    signal = {r["external_id"]: r for r in _rows(env["engine"])}[SECOND]
+    assert signal["withdrawn_at"] is None
+
+
+def test_a_returning_note_with_no_evidence_restores_and_supersedes_nothing(env):
+    _sync(FakeClient(FIXTURE["data"]))
+    _sync(FakeClient(_without(SECOND)))
+    result = _sync(FakeClient(FIXTURE["data"]))
+    assert result["returned"] == 1
+    assert result["restored"] == 0
+    assert result["superseded"] == 0
+
+
+def test_a_returning_note_with_new_text_is_changed_and_still_restores(env):
+    from src.repositories import improvement_proposals_repo
+
+    proposals = improvement_proposals_repo()
+    _sync(FakeClient(FIXTURE["data"]))
+    item = _approve_with_kai_evidence(SECOND)
+    _sync(FakeClient(_without(SECOND)))
+    edited = [
+        {**i, "attributes": {**i["attributes"], "content": "An active customer ordered in the last 60 days."}}
+        if i["id"] == SECOND
+        else i
+        for i in FIXTURE["data"]
+    ]
+    result = _sync(FakeClient(edited))
+    assert result["changed"] == 1
+    assert result["returned"] == 1
+    assert result["restored"] == 1
+    assert result["superseded"] == 1
+    assert env["enqueues"] == 2
+    assert proposals.get(item["proposal_id"])["evidence"][0]["withdrawn_at"] is None
 
 
 def test_a_changed_note_that_was_never_withdrawn_restores_nothing(env):
@@ -261,14 +353,27 @@ def test_corporate_memory_off_is_absent_and_writes_nothing(env):
     assert env["enqueues"] == 0
 
 
-def test_credentials_that_do_not_resolve_are_absent_and_write_nothing(env):
-    env["credentials"] = ValueError("connection conn1 holds no master token")
+@pytest.mark.parametrize(
+    "failure",
+    [ValueError("config carries no connection_id"), RuntimeError("connection conn1 holds no master token")],
+)
+def test_a_connection_that_is_not_configured_is_absent_and_writes_nothing(env, failure):
+    env["credentials"] = failure
     client = FakeClient(FIXTURE["data"])
     result = _sync(client)
     assert result["status"] == "absent"
     assert "error" not in result
     assert client.calls == []
     assert _rows(env["engine"]) == []
+
+
+def test_a_credentials_lookup_that_fails_for_another_reason_is_an_error(env):
+    env["credentials"] = OSError("vault unreachable")
+    client = FakeClient(FIXTURE["data"])
+    result = _sync(client)
+    assert result["status"] == "error"
+    assert result["error"] == "OSError"
+    assert client.calls == []
 
 
 def test_the_duckdb_backend_is_absent(env, monkeypatch):
@@ -284,7 +389,7 @@ def test_the_duckdb_backend_is_absent(env, monkeypatch):
 def test_two_connections_keep_separate_signals_and_withdrawals(env, monkeypatch):
     from connectors.keboola import semantic_layer
 
-    monkeypatch.setattr(semantic_layer, "resolve_semantic_source_credentials", lambda config: ("u", "t"))
+    monkeypatch.setattr(semantic_layer, "semantic_source_credentials", lambda config: ("u", "t"))
     _sync(FakeClient(FIXTURE["data"]), connection_id="conn1")
     _sync(FakeClient(FIXTURE["data"]), connection_id="conn2")
     result = _sync(FakeClient(_without(SECOND)), connection_id="conn2")

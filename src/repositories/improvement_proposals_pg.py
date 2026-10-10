@@ -197,6 +197,26 @@ class ImprovementProposalsPgRepository:
     def restore_evidence(self, *, source: str, thread_id: str, conn: Connection | None = None) -> list[str]:
         return self._set_withdrawn(source=source, thread_id=thread_id, withdrawn=False, conn=conn)
 
+    def open_withdrawal_proposals(self, *, source: str, thread_id: str, created_by: str) -> list[str]:
+        proposals, evidence = self._proposals, self._evidence
+        stmt = (
+            sa.select(proposals.c.id)
+            .where(
+                proposals.c.created_by == created_by,
+                proposals.c.status.in_(OPEN_STATUSES),
+                proposals.c.id.in_(
+                    sa.select(evidence.c.proposal_id).where(
+                        evidence.c.evidence_kind == EVIDENCE_KIND_WITHDRAWAL,
+                        evidence.c.source == source,
+                        evidence.c.thread_id == thread_id,
+                    )
+                ),
+            )
+            .order_by(proposals.c.id)
+        )
+        with self._engine.connect() as conn:
+            return [row[0] for row in conn.execute(stmt)]
+
     def with_live_evidence(self, proposal_ids: Sequence[str], *, conn: Connection) -> set[str]:
         wanted = list(dict.fromkeys(proposal_ids))
         if not wanted:

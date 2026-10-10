@@ -31,6 +31,10 @@ _CONFLICT_KEYS = {
 _JSON_FIELDS = ("evidence_turn_ids", "entities", "pii_findings")
 
 
+def external_thread_id(source_ref: str, external_id: str) -> str:
+    return f"{source_ref}/{external_id}"
+
+
 def _decode(row: dict[str, Any]) -> dict[str, Any]:
     out = dict(row)
     for key in _JSON_FIELDS:
@@ -325,7 +329,7 @@ class MemorySignalsPgRepository:
         table = self._table
         content_hash = hashlib.sha256(statement.encode("utf-8")).hexdigest()
         with self._engine.begin() as conn:
-            self._lock(conn, source, f"{source_ref}/{external_id}")
+            self._lock(conn, source, external_thread_id(source_ref, external_id))
             current = conn.execute(
                 sa.select(table.c.id, table.c.content_hash, table.c.approved_upstream, table.c.withdrawn_at)
                 .where(
@@ -342,7 +346,7 @@ class MemorySignalsPgRepository:
                     self._direct_values(
                         origin=ORIGIN_EXTERNAL_KB,
                         source=source,
-                        thread_id=f"{source_ref}/{external_id}",
+                        thread_id=external_thread_id(source_ref, external_id),
                         source_ref=source_ref,
                         external_id=external_id,
                         user_id=None,
@@ -356,12 +360,15 @@ class MemorySignalsPgRepository:
                     ),
                 )
                 return "created"
-            if current.content_hash == content_hash and current.withdrawn_at is None:
+            if current.content_hash == content_hash:
+                values: dict[str, Any] = {}
                 if current.approved_upstream != approved_upstream:
-                    conn.execute(
-                        sa.update(table).where(table.c.id == current.id).values(approved_upstream=approved_upstream)
-                    )
-                return "unchanged"
+                    values["approved_upstream"] = approved_upstream
+                if current.withdrawn_at is not None:
+                    values["withdrawn_at"] = None
+                if values:
+                    conn.execute(sa.update(table).where(table.c.id == current.id).values(**values))
+                return "unchanged" if current.withdrawn_at is None else "restored"
             conn.execute(
                 sa.update(table)
                 .where(table.c.id == current.id)
@@ -392,16 +399,20 @@ class MemorySignalsPgRepository:
         with self._engine.connect() as conn:
             return {row[0] for row in conn.execute(stmt)}
 
-    def withdrawn_external_ids(self, *, source: str, source_ref: str) -> set[str]:
+    def withdrawn_external(self, *, source: str, source_ref: str) -> list[dict[str, Any]]:
         table = self._table
-        stmt = sa.select(table.c.external_id).where(
-            table.c.origin == ORIGIN_EXTERNAL_KB,
-            table.c.source == source,
-            table.c.source_ref == source_ref,
-            table.c.withdrawn_at.is_not(None),
+        stmt = (
+            sa.select(*table.c)
+            .where(
+                table.c.origin == ORIGIN_EXTERNAL_KB,
+                table.c.source == source,
+                table.c.source_ref == source_ref,
+                table.c.withdrawn_at.is_not(None),
+            )
+            .order_by(table.c.external_id)
         )
         with self._engine.connect() as conn:
-            return {row[0] for row in conn.execute(stmt)}
+            return [_decode(dict(r._mapping)) for r in conn.execute(stmt)]
 
     def withdraw_external(
         self, *, source: str, source_ref: str, external_ids: Collection[str]

@@ -805,10 +805,38 @@ class TestKaiMemoryRidesTheSweep:
         body = r.json()
         entries = {s["id"]: s for s in body["sources"]}
         assert entries[keboola_id]["status"] == "ok"
-        assert entries[keboola_id]["kai_memory"] == {"status": "error", "error": "kai exploded"}
+        assert entries[keboola_id]["kai_memory"] == {"status": "error", "error": "RuntimeError"}
         assert entries[git_id]["status"] == "ok"
         assert body["synced"] == 2
         assert body["failed"] == 0
+
+    def test_a_raising_kai_sync_keeps_note_text_out_of_the_entry_and_the_log(
+        self, seeded_app, monkeypatch, fake_import, caplog
+    ):
+        import logging
+
+        import app.api.semantic_sources_refresh as endpoint_module
+
+        note = "Our fiscal year starts in July."
+
+        def boom(connection_id):
+            raise ValueError(f"could not store {note}")
+
+        monkeypatch.setattr(endpoint_module, "sync_kai_memory", boom)
+        c = seeded_app["client"]
+        token = seeded_app["admin_token"]
+        keboola_id, _git_id = self._sources(c, token)
+
+        with caplog.at_level(logging.DEBUG):
+            r = c.post("/api/admin/run-semantic-sources-refresh", headers=_auth(token))
+        assert r.status_code == 200, r.text
+        assert note not in r.text
+        assert {s["id"]: s for s in r.json()["sources"]}[keboola_id]["kai_memory"] == {
+            "status": "error",
+            "error": "ValueError",
+        }
+        assert note not in caplog.text
+        assert "ValueError" in caplog.text
 
     def test_a_sweep_without_keboola_rows_has_no_kai_memory(self, seeded_app, monkeypatch, fake_import):
         import app.api.semantic_sources_refresh as endpoint_module

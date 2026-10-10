@@ -13,6 +13,7 @@ from src.repositories import use_pg
 logger = logging.getLogger(__name__)
 
 KEBOOLA_ADAPTER = "keboola_metastore"
+SUPERSEDED_NOTE = "the Kai note was read again; its evidence is restored"
 
 
 def kai_connection_id(source: dict) -> str | None:
@@ -38,7 +39,9 @@ def _result(status: str) -> dict[str, Any]:
         "changed": 0,
         "unchanged": 0,
         "withdrawn": 0,
+        "returned": 0,
         "restored": 0,
+        "superseded": 0,
         "retire_proposals": 0,
         "update_proposals": 0,
         "recheck_items": 0,
@@ -53,14 +56,18 @@ def _metastore_client(stack_url: str, token: str) -> Any:
     return MetastoreClient(url=stack_url, token=token)
 
 
-def _credentials(connection_id: str) -> tuple[str, str] | None:
-    from connectors.keboola.semantic_layer import resolve_semantic_source_credentials
+class _Absent(Exception):
+    pass
+
+
+def _credentials(connection_id: str) -> tuple[str, str]:
+    from connectors.keboola.semantic_layer import semantic_source_credentials
 
     try:
-        return resolve_semantic_source_credentials({"connection_id": connection_id})
-    except Exception as exc:  # noqa: BLE001
-        logger.info("kai memory: connection %s has no usable Keboola credentials: %s", connection_id, exc)
-        return None
+        return semantic_source_credentials({"connection_id": connection_id})
+    except (RuntimeError, ValueError) as exc:
+        logger.info("kai memory: connection %s is not a usable Keboola connection: %s", connection_id, exc)
+        raise _Absent from exc
 
 
 def _enqueue() -> bool:
@@ -69,29 +76,73 @@ def _enqueue() -> bool:
     return enqueue_direct_improvement()
 
 
+def _error(connection_id: str, exc: Exception) -> dict[str, Any]:
+    from connectors.keboola.metastore_client import MetastoreApiError
+
+    message = str(exc) if isinstance(exc, MetastoreApiError) else type(exc).__name__
+    logger.warning("kai memory: reading connection %s failed: %s", connection_id, message)
+    return {**_result("error"), "error": message}
+
+
+def _supersede(source: str, thread_id: str) -> int:
+    from src.corporate_memory.improvement_agent import IMPROVEMENT_AGENT_ACTOR
+    from src.corporate_memory.review import ReviewError, decide
+    from src.repositories import improvement_proposals_repo
+
+    closed = 0
+    for proposal_id in improvement_proposals_repo().open_withdrawal_proposals(
+        source=source, thread_id=thread_id, created_by=IMPROVEMENT_AGENT_ACTOR
+    ):
+        try:
+            decide(proposal_id, decision="reject", actor_id=None, note=SUPERSEDED_NOTE)
+        except ReviewError as exc:
+            logger.info("kai memory: could not close superseded proposal %s: %s", proposal_id, exc.code)
+            continue
+        closed += 1
+    return closed
+
+
+def _withdraw(signals: Any, source: str, connection_id: str, gone: set[str], result: dict[str, Any]) -> None:
+    newly = signals.withdraw_external(source=source, source_ref=connection_id, external_ids=gone)
+    result["withdrawn"] = len(newly)
+    still = signals.withdrawn_external(source=source, source_ref=connection_id)
+    pending = list({row["id"]: row for row in (*newly, *still)}.values())
+    if not pending:
+        return
+    outcome = withdraw_evidence(pending)
+    result["retire_proposals"] = len(outcome["retire_proposals"])
+    result["update_proposals"] = len(outcome["update_proposals"])
+    result["recheck_items"] = len(outcome["recheck_items"])
+
+
 def sync_kai_memory(connection_id: str, *, client_factory: Callable[[str, str], Any] | None = None) -> dict[str, Any]:
     if get_memory_config() is None or not use_pg():
         return _result("absent")
-    credentials = _credentials(connection_id)
-    if credentials is None:
+    try:
+        credentials = _credentials(connection_id)
+    except _Absent:
         return _result("absent")
+    except Exception as exc:  # noqa: BLE001
+        return _error(connection_id, exc)
 
     from connectors.keboola.kai_memory import read_approved_notes
     from src.repositories import improvement_proposals_repo, memory_signals_repo
-    from src.repositories.memory_signals_pg import KAI_MEMORY_SOURCE
+    from src.repositories.memory_signals_pg import KAI_MEMORY_SOURCE, external_thread_id
 
-    result = _result("ok")
     try:
         read = read_approved_notes((client_factory or _metastore_client)(*credentials))
     except Exception as exc:  # noqa: BLE001
-        logger.warning("kai memory: reading connection %s failed: %s", connection_id, exc)
-        return {**_result("error"), "error": str(exc)}
+        return _error(connection_id, exc)
 
+    result = _result("ok")
     signals = memory_signals_repo()
+    proposals = improvement_proposals_repo()
     result["approved"] = len(read.notes)
     result["unreadable_ids"] = list(read.unreadable_ids)
     result["schema_missing"] = read.schema_missing
-    previously_withdrawn = signals.withdrawn_external_ids(source=KAI_MEMORY_SOURCE, source_ref=connection_id)
+    previously_withdrawn = {
+        row["external_id"] for row in signals.withdrawn_external(source=KAI_MEMORY_SOURCE, source_ref=connection_id)
+    }
     for note in read.notes:
         prepared = prepare_statement(note.content)
         outcome = signals.upsert_external(
@@ -104,24 +155,20 @@ def sync_kai_memory(connection_id: str, *, client_factory: Callable[[str, str], 
             conversation_end=note.last_updated,
             approved_upstream=True,
         )
-        result[outcome] += 1
-        if outcome == "changed" and note.uuid in previously_withdrawn:
-            improvement_proposals_repo().restore_evidence(
-                source=KAI_MEMORY_SOURCE, thread_id=f"{connection_id}/{note.uuid}"
-            )
-            result["restored"] += 1
+        if outcome != "restored":
+            result[outcome] += 1
+        if outcome == "restored" or (outcome == "changed" and note.uuid in previously_withdrawn):
+            thread_id = external_thread_id(connection_id, note.uuid)
+            result["returned"] += 1
+            if proposals.restore_evidence(source=KAI_MEMORY_SOURCE, thread_id=thread_id):
+                result["restored"] += 1
+            result["superseded"] += _supersede(KAI_MEMORY_SOURCE, thread_id)
 
     if read.notes:
         gone = signals.external_ids(source=KAI_MEMORY_SOURCE, source_ref=connection_id) - {
             note.uuid for note in read.notes
         }
-        withdrawn = signals.withdraw_external(source=KAI_MEMORY_SOURCE, source_ref=connection_id, external_ids=gone)
-        result["withdrawn"] = len(withdrawn)
-        if withdrawn:
-            outcome = withdraw_evidence(withdrawn)
-            result["retire_proposals"] = len(outcome["retire_proposals"])
-            result["update_proposals"] = len(outcome["update_proposals"])
-            result["recheck_items"] = len(outcome["recheck_items"])
+        _withdraw(signals, KAI_MEMORY_SOURCE, connection_id, gone, result)
 
     if result["created"] + result["changed"] > 0:
         _enqueue()

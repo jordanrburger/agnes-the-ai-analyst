@@ -378,8 +378,10 @@ def _run_sweep() -> dict[str, Any]:
                 try:
                     entry["kai_memory"] = sync_kai_memory(connection_id)
                 except Exception as exc:  # noqa: BLE001
-                    logger.warning("semantic sources refresh: kai notes for %s failed: %s", source_id, exc)
-                    entry["kai_memory"] = {"status": "error", "error": str(exc)}
+                    logger.warning(
+                        "semantic sources refresh: kai notes for %s failed: %s", source_id, type(exc).__name__
+                    )
+                    entry["kai_memory"] = {"status": "error", "error": type(exc).__name__}
             results.append(entry)
 
     return {
