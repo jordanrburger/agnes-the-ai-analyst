@@ -425,6 +425,22 @@ def _pager_href(qs: dict[str, Any], page_param: str, page: int) -> str:
 
 templates.env.globals["pager_href"] = _pager_href
 
+_MACRO_OWNED_ATTR = re.compile(r"(?:^|\s)(type|class)\s*=", re.IGNORECASE)
+
+
+def _ds_button_reject_owned_attrs(attrs: str) -> None:
+    owned = _MACRO_OWNED_ATTR.search(attrs)
+    if owned:
+        name = owned.group(1).lower()
+        param = "klass" if name == "class" else name
+        raise ValueError(
+            f"ds.button got {name}= inside attrs={attrs!r}; the macro writes {name} itself, "
+            f"so the browser ignores this one. Pass {param}=... as the macro argument."
+        )
+
+
+templates.env.globals["ds_button_reject_owned_attrs"] = _ds_button_reject_owned_attrs
+
 # Stateless asset helper — register as a global so EVERY template resolves CSS/JS
 # URLs even on routes that build a minimal context (e.g. the studio pages).
 # Without this, base_ds.html emits <link href=""> and the page renders unstyled.
@@ -3769,6 +3785,7 @@ async def catalog_semantics(request: Request, user: dict = Depends(get_current_u
 # editing in place, which is why the list and object-detail pages below
 # still carry none of it.
 # ---------------------------------------------------------------------------
+
 
 def _readable_model_for_link(slug: str, model_id: str, user: dict, conn) -> dict | None:
     """Resolve the row a detail link MEANT, preferring an explicit ``model_id``.
@@ -7345,8 +7362,6 @@ async def documentation_api(
         "documentation_api.html",
         ctx,
     )
-
-
 
 
 @router.get("/admin", response_class=HTMLResponse)
