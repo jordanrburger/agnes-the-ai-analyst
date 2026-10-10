@@ -10701,6 +10701,30 @@ function _continuationLength(text, i) {
   return text[i + 1] === "\r" && text[i + 2] === "\n" ? 3 : 0;
 }
 
+const _QUOTE_MAX_LINES = 4;
+const _QUOTE_MAX_CHARS = 4096;
+
+function _quoteCloses(text, from, quote, escapes) {
+  const limit = Math.min(text.length, from + _QUOTE_MAX_CHARS);
+  let lines = 0;
+  let j = from;
+  while (j < limit) {
+    const ch = text[j];
+    if (ch === "\n") {
+      lines += 1;
+      if (lines > _QUOTE_MAX_LINES) return false;
+    }
+    if (ch === "\\" && escapes) {
+      j += 2;
+    } else if (ch === quote) {
+      return true;
+    } else {
+      j += 1;
+    }
+  }
+  return false;
+}
+
 function _scanShellArg(text, from) {
   const n = text.length;
   let i = from;
@@ -10732,6 +10756,7 @@ function _scanShellArg(text, from) {
         if (!skip) take(text[i + 1], i + 2);
         i += skip || 2;
       } else {
+        if (c === "\n" && !_quoteCloses(text, i, quote, quote === '"' || ansi)) break;
         take(c, i + 1);
         i += 1;
       }

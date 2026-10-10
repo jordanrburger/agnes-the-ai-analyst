@@ -43,6 +43,29 @@ def _continuation_length(text: str, i: int) -> int:
     return 3 if text[i + 1 : i + 3] == "\r\n" else 0
 
 
+_QUOTE_MAX_LINES = 4
+_QUOTE_MAX_CHARS = 4096
+
+
+def _quote_closes(text: str, start: int, quote: str, escapes: bool) -> bool:
+    limit = min(len(text), start + _QUOTE_MAX_CHARS)
+    lines = 0
+    j = start
+    while j < limit:
+        ch = text[j]
+        if ch == "\n":
+            lines += 1
+            if lines > _QUOTE_MAX_LINES:
+                return False
+        if ch == "\\" and escapes:
+            j += 2
+        elif ch == quote:
+            return True
+        else:
+            j += 1
+    return False
+
+
 def _scan_shell_arg(text: str, start: int) -> _ShellArg:
     n = len(text)
     i = start
@@ -76,6 +99,8 @@ def _scan_shell_arg(text: str, start: int) -> _ShellArg:
                     take(text[i + 1], i + 2)
                 i += skip or 2
             else:
+                if c == "\n" and not _quote_closes(text, i, quote, quote == '"' or ansi):
+                    break
                 take(c, i + 1)
                 i += 1
         elif c in " \t\r\n":
