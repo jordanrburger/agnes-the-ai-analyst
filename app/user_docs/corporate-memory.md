@@ -50,10 +50,11 @@ If your instance has [agents](/documentation/agents) turned on, each agent you b
 
 ## How knowledge gets added
 
-Knowledge enters corporate memory in two ways:
+Knowledge enters corporate memory in three ways:
 
 - **Admins add and curate items directly.** They can also mark an item **Required** so every agent in scope gets it.
 - **From your conversations**, when your admin has turned on corporate memory. Session analysis notes the moments where you teach or correct the agent ("no, cancelled orders shouldn't count") or explain a business rule unprompted, and those notes can become proposed knowledge items. Each proposal records where it came from.
+- **When you suggest a fact yourself** while you chat, as described below.
 
 A proposed item doesn't reach other people's agents until an admin approves it. Admins also merge duplicates and resolve contradictions between items. If you add an item that is almost word for word an existing one but negates it or changes a number, it is kept as its own item and flagged as a possible contradiction for an admin to review, instead of being merged into the original.
 

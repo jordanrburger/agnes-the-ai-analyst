@@ -3,7 +3,7 @@
 The rebuilt Corporate Memory: an item store with full revision history and a
 review queue that admins and domain curators decide proposals through.
 Off by default (`corporate_memory_v2.enabled`), Postgres-only. This
-page covers what M2a, M2b and M3 ship. Nothing is imported from the legacy
+page covers what M2a, M2b, M3 and M5a ship. Nothing is imported from the legacy
 corporate-memory store (knowledge items, duplicate candidates, the
 `/api/memory` admin surface, `agnes admin memory tree/edit/approve/...`): the
 new store starts empty and fills only through reviewed proposals. Turning
@@ -262,8 +262,9 @@ a sandbox, no person to ask) writes the signal directly with
 `confirmed_by_user = false`, a fresh UUID as `capture_id`, and the open turn
 when there is one, and answers `queued_for_review`. Both paths are counted
 against `agent_memory_writes_per_hour` per user, answer `501
-organization_scope_unavailable` while corporate memory is off or the backend is
-DuckDB, and refuse an `observed` or replacing note (`400
+organization_scope_unavailable` while corporate memory or session analysis is
+off or the backend is DuckDB (the improvement job that turns a signal into a
+proposal runs only with session analysis on), and refuse an `observed` or replacing note (`400
 invalid_organization_note`). Contact details are masked in the signal's
 statement before it is stored.
 
@@ -281,7 +282,13 @@ direct signals are consumed per signal (`consumed_at`,
 a run abandons because of its deadline, a rate limit or an account-level model
 error is released with its attempt refunded; one that fails inside a decision
 is released at the end of the run without a refund, and is retried until the
-third attempt. Two runs never decide the same signal. Two facts stated in one
+third attempt; a release that leaves a signal at its third attempt is logged
+as a warning and counted in the run's `direct_exhausted`. Two runs never decide
+the same signal: consuming or releasing a signal is fenced on the
+`claimed_until` its claim returned, so a run whose lease expired cannot touch a
+signal another run has claimed since. An unconfirmed capture never hides a
+later confirmed capture or session-analysis signal of the same statement in the
+same conversation: it attaches to the same proposal and counts as support. Two facts stated in one
 turn have two `capture_id`s, so they are two signals and two proposals.
 M1's session-analysis uniqueness key now covers only `origin =
 'session_analysis'` rows, and re-analysing a conversation never deletes a

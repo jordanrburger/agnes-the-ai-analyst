@@ -6319,7 +6319,8 @@ def register_foundation_tools(
         proposing for now. Any other code describes what is wrong with this one note.
 
         The conversation, the user and the turn are taken from the caller's own session token, never
-        from an argument. Mirrors ``POST /api/v1/sessions/{id}/memories``.
+        from an argument. Its personal scope mirrors ``POST /api/v1/sessions/{id}/memories``; there,
+        ``organization`` queues an unconfirmed suggestion because that route has no line.
         """
         from app.chat import user_memory
 

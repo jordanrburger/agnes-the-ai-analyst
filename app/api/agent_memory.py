@@ -359,7 +359,8 @@ async def remember(
     `pending` or `active`, following the notebook's write mode. With
     `scope: organization` the fact is recorded as an unconfirmed signal for a
     reviewer and `status` is `queued_for_review`; it answers `501
-    organization_scope_unavailable` while corporate memory is off.
+    organization_scope_unavailable` while corporate memory or session analysis
+    is off, or the instance runs on the DuckDB backend.
     """
     calling_session_id = getattr(request.state, "chat_session_id", None)
     if calling_session_id is not None and calling_session_id != session_id:
