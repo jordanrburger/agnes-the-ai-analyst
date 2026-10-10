@@ -265,6 +265,10 @@ _Avoid_: Auto-refresh, auto-update
 A reader's own execution of a verified-metric entry of an Artifact with filters the entry, the Approved Metric and the metric owner's policy all allow. Filters narrow the entry's own filters, never widen them; the result is cached for a short time and, in a shared report, can be inspected like any Verified number.
 _Avoid_: Drill-down, ad-hoc query, slicer
 
+**Report component**:
+A ready-made element an Artifact author places in a document to show a live query result: a KPI, a table, a chart or a provenance block. It draws what the query returns and never decides what is verified; a KPI's *On track* status is the author's assessment against a target, kept apart from the *Verified number* chip.
+_Avoid_: Widget, block, card (as the name)
+
 **Design system**:
 A versioned brand kit for Artifacts: design tokens, role aliases, components, and written guidance on how a document in that brand looks. An Artifact version records the design-system version it was authored against; a new version keeps its base version's design system unless the publish replaces or removes it.
 _Avoid_: Theme (that is the Agnes UI's colour scheme), brand kit, template (as the name)

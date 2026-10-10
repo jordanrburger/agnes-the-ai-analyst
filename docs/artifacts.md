@@ -979,6 +979,66 @@ An entry may also carry `"reader_filters": ["country"]` and
   artifact that is not in the bin. It is rewritten in the same transaction as
   every head move, trash and restore; a purge removes it with the artifact.
 
+### Report components
+
+`/_static/agnes-components.js` (`app/web/static/artifacts/agnes-components.js`,
+on the reader-host static allowlist `_STATIC_FILES`) defines four light-DOM
+custom elements an author loads with `<script
+src="/_static/agnes-components.js">`: `<agnes-kpi>`, `<agnes-table>`,
+`<agnes-chart>` and `<agnes-provenance>`. They are a convenience over
+`Agnes.data`, not a new trust boundary: they run in the author's sandboxed
+document with the same data token and the same CSP, add no network
+destination, and the chart uses the vendored Chart.js already on the
+allowlist with no author callbacks.
+
+- **Contract version.** `window.AgnesComponents.version` is `1`
+  (mirrored as `Agnes.components.version` once the helper exists; the kit
+  never creates `window.Agnes` itself, because the helper treats an
+  already-defined global as someone else's and goes inert). Version 1
+  elements accept only the attributes of contract v1 and ignore unknown
+  ones; a later version may add attributes and elements but must keep
+  every v1 document rendering unchanged.
+- **Text only.** Every value, label and message is set with `textContent`;
+  no attribute is evaluated as code or HTML. Styling is `--agnes-*` custom
+  properties with defaults that fall back to the document's `--ds-*`
+  tokens.
+- **`<agnes-kpi>`** needs a query that returns exactly one row and a numeric
+  `value` column. A literal `target` and a `target-query`/`target-value`
+  pair are mutually exclusive. Status is the relative deviation from the
+  target in the bad direction (`direction="higher"` by default): below
+  `at-risk` (default `0.05`) is on track, below `off-track` (default `0.10`)
+  is at risk, otherwise off track. No row, several rows, a truncated
+  result, a null or non-numeric value or target, a target that is zero or
+  negative, or invalid thresholds give *Unknown*, never a green status. It
+  shows the delta against the target and no previous-period comparison.
+- **Verification chip.** The KPI and `<agnes-provenance>` read the
+  `verification` projection of the same `Agnes.data` answer that supplied
+  the number, so value and chip share one `result_id`, and render it as
+  *Verified number*, *Not verified* or *Lapsed*. The chip is worded and
+  styled apart from the author-assigned status: *On track* is the author's
+  assessment against a target, not a verification. The elements re-render
+  on every `Agnes.onData` refresh and when a verified `expires_at` passes.
+  The chip is still the author's document drawing a badge; the vouching
+  surface stays the trusted `/p/{share_id}/numbers` page, which
+  `<agnes-provenance>` links to (`target="_top"`).
+- **Docked frame.** In the chat pane's `sandbox="allow-scripts"` frame a
+  `_top` link is blocked, so the *Check numbers* link posts `{type:
+  "open-numbers"}` to the parent instead. The dock ignores any payload,
+  checks the sender frame and origin like every other message, and opens
+  the current target's own `/numbers` URL in a new tab with `noopener`; the
+  sandbox is unchanged. A standalone reader follows the plain link.
+- **Metric column names.** A `metric` query's aggregate is always the column
+  `value` and its time grain the column `period`.
+- **`<agnes-table>`** renders text cells, right-aligns numeric columns,
+  shows the first 200 rows and says when the result is truncated.
+- **Not in v1.** Filters, tabs, a previous-period comparison. Cause and
+  action stay static author markup.
+
+The artifact-publisher skill documents the contract in
+`references/components.md` and a complete worked report in
+`references/report-example.md`; both reach agents without the plugin
+through `GET /skill`.
+
 ### Viewer data: approved authors and a security check per version
 
 In `viewer` mode each query runs as the reader and **the reader's own rows

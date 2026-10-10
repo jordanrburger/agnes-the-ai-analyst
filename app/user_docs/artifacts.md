@@ -415,6 +415,15 @@ while it is kept; a number computed for one reader in a per-reader report
 stays unverified. From the command line use `agnes artifact query <id> <name>
 --filter region=EMEA --from 2026-01-01 --to 2026-04-01`.
 
+**Report components.** When an assistant builds a report for you, it can use
+ready-made elements for live numbers: a KPI card with a target, a table, a
+chart and a provenance block. A KPI shows two separate things. *On track*,
+*At risk* or *Off track* is the author's own assessment of the number against
+a target the author chose. *Verified number*, *Not verified* or *Lapsed* is
+{{ brand }}'s statement about where the number comes from. A number is shown
+as *Unknown* rather than green whenever the data cannot support a status.
+Open *Check numbers* in the document menu to see the proof.
+
 **For authors: binding charts to their data.** For **Pick** and **Region**
 to hand {{ brand }} the numbers behind an element, the element must say
 which live query fed it. Put `data-agnes-query="<query name>"` on a chart

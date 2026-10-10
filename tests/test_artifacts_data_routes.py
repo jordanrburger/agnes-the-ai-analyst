@@ -619,6 +619,15 @@ def test_the_helper_is_served_from_the_static_allowlist(data_client):
     assert "Agnes.data" in response.text or "data:" in response.text
 
 
+def test_the_component_kit_is_served_with_the_static_headers(data_client):
+    response = data_client.get("/_static/agnes-components.js")
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("application/javascript")
+    assert response.headers["x-content-type-options"] == "nosniff"
+    assert response.headers["cache-control"] == "no-cache"
+    assert "agnes-kpi" in response.text
+
+
 def test_context_documents_the_live_data_surface(data_client):
     body = data_client.get("/context").json()
     section = body["live_data"]

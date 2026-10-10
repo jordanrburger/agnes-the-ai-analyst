@@ -1,0 +1,137 @@
+# Report components
+
+Four custom elements that show live query results in a report without
+writing script: `<agnes-kpi>`, `<agnes-table>`, `<agnes-chart>` and
+`<agnes-provenance>`. Use them in a document whose artifact has live data
+(`artifact-live-data`); a complete report is in
+`references/report-example.md`.
+
+```html
+<script src="/_static/agnes-components.js"></script>
+```
+
+Put the tag in the `<head>` or the body. Load `/_static/chart.umd.min.js`
+before it only when the document uses `<agnes-chart>`. The elements wait for
+the live-data helper (`Agnes`), which Agnes injects into the document by
+itself, and re-render on every refresh.
+
+## Contract version 1
+
+`Agnes.components.version` is `1` (also `window.AgnesComponents.version`).
+Version 1 elements accept only the attributes listed here; an unknown
+attribute is ignored. A later version may add attributes and elements but
+must keep every version 1 document working unchanged.
+
+Every value is shown as text. An attribute is never evaluated as code or
+HTML. Styling comes from CSS custom properties with defaults, and the
+document's design-system tokens (`--ds-*`) are used when present:
+`--agnes-text`, `--agnes-muted`, `--agnes-border`, `--agnes-surface`,
+`--agnes-radius`, `--agnes-pad`, `--agnes-font`, `--agnes-ok`,
+`--agnes-warn`, `--agnes-bad`, `--agnes-verified`, `--agnes-chart-height`.
+
+## Column names of a `metric` query
+
+Agnes compiles a `metric` entry with fixed aliases: the aggregate is always
+the column `value`, and the time grain (when `grain` is set) is always the
+column `period`. Each requested dimension keeps its own name. Use
+`value="value"`, `x="period" y="value"` and so on; do not guess the metric's
+own name. An `sql` entry names its columns itself.
+
+## `<agnes-kpi>`
+
+```html
+<agnes-kpi query="mrr_now" value="mrr" label="Monthly recurring revenue"
+           format="currency" unit="USD"
+           target-query="mrr_plan" target-value="plan"
+           direction="higher" at-risk="0.05" off-track="0.10"></agnes-kpi>
+```
+
+| Attribute | Meaning |
+|---|---|
+| `query` | the query name; it must return exactly ONE row |
+| `value` | the numeric column to show |
+| `label` | text above the number |
+| `unit` | text after the number; with `format="currency"` the 3-letter ISO currency code |
+| `format` | `number` (default), `percent` (the value is a fraction: `0.12` shows 12%) or `currency` |
+| `target` | a literal target number |
+| `target-query`, `target-value` | the target from another one-row query; mutually exclusive with `target` |
+| `direction` | `higher` (default, bigger is better) or `lower` |
+| `at-risk`, `off-track` | relative deviation limits, defaults `0.05` and `0.10`; `off-track` must exceed `at-risk` |
+
+Status is the relative deviation from the target in the bad direction:
+below `at-risk` is **On track**, below `off-track` is **At risk**, anything
+else is **Off track**. With `direction="lower"` a value above the target is
+the bad direction. The element also shows the delta against the target as a
+signed percentage. There is no previous-period comparison in version 1.
+
+A KPI with no target shows the number and the verification chip only.
+
+### Unknown, never green
+
+The status is **Unknown** (and the number `—` when it cannot be read) when
+the query returns no row or more than one row, the result is truncated, the
+column is missing, the value or target is null or not a number, the target
+is zero or negative, both `target` and `target-query` are set, or the limits
+are invalid. A reason line says which. A missing target is not an error;
+no target means no status.
+
+## `<agnes-table>`
+
+```html
+<agnes-table query="by_country" columns="country,mrr" labels="Country,MRR"></agnes-table>
+```
+
+`columns` (default: all) picks and orders columns, `labels` renames them.
+Cells are text; a column of numbers is right-aligned and formatted. The
+table shows the first 200 rows and says so, and says "Truncated" when the
+query result was cut at its row limit.
+
+## `<agnes-chart>`
+
+```html
+<agnes-chart query="mrr_trend" type="line" x="month" y="mrr" series="country"></agnes-chart>
+```
+
+`type` is `line` (default) or `bar`; `x` and `y` name columns; `series`
+optionally splits one line or bar group per value of a column. Needs
+`/_static/chart.umd.min.js`. Data comes from the query only; there are no
+callbacks or options to pass. Colours follow `--ds-chart-1` and onwards.
+
+## `<agnes-provenance>`
+
+```html
+<agnes-provenance query="mrr_now"></agnes-provenance>
+```
+
+Shows when the data is as of, the status of the query, the metric name and
+who approved it when it is verified, and a "Check numbers" link to the
+trusted page at `/p/{share_id}/numbers`.
+
+## Verified is not on track
+
+Two different things sit side by side on a KPI, and they must not be read
+as one:
+
+- the **status** (On track, At risk, Off track, Unknown) is the AUTHOR's
+  assessment of the number against a target they chose;
+- the **chip** (Verified number, Not verified, Lapsed) is AGNES's statement
+  about where the number comes from. It is Verified number only for a query
+  written as a `metric` entry that the metric's approval still covers and
+  whose data is fresh enough. An `sql` query is always Not verified; a
+  revoked or changed approval, or data older than the approval allows, is
+  Lapsed.
+
+Never describe a red or green status as verified, and never write "verified"
+yourself in the text around a KPI. The number and its chip always come from
+the same result, and both update together when the data refreshes or the
+verification expires. A document's own script can draw a badge but cannot
+vouch; only the trusted "Check numbers" page does.
+
+Use `metric` entries (a query entry with `metric` naming an approved
+metric instead of `sql`) for every number the report's decision rests on.
+
+## What stays plain markup
+
+The cause of a result and the action to take are the author's words and
+stay ordinary headings and paragraphs; there is no element for them. There
+are no filter or tab elements in version 1.
