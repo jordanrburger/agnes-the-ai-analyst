@@ -44,7 +44,7 @@ function DocumentationPageRoute() {
           documentation too — or <a href="/documentation">search all pages</a>.
         </>
       )}
-      loading={<StateView state="loading" message="Loading documentation…" />}
+      loading="Loading documentation…"
       failed={<StateView state="failed" message="Failed to load this page." />}
       notFound={
         <StateView

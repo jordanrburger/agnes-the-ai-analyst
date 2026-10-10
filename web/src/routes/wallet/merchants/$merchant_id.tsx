@@ -46,7 +46,7 @@ function WalletMerchantRoute() {
       notes={() => shell.notice}
       sections={merchantSections}
       aside={merchantAside}
-      loading={<StateView state="loading" message="Loading merchant…" />}
+      loading="Loading merchant…"
       failed={<StateView state="failed" message="Failed to load this merchant." />}
       notFound={<StateView state="not_found" message={MERCHANT_NOT_FOUND} />}
     >

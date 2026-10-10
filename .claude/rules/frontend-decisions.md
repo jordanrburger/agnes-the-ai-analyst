@@ -181,3 +181,12 @@ container). `"sheet": false` opts a page out and needs a reason in its PR.
 **Why:** The Jinja pages all sit on a white sheet, and a page left on the grey
 reads as a different product.
 **Source:** `app/web/spa.py` (`sheet`), keboola/agnes-the-ai-analyst#4017
+
+### D19: What does a page show while it loads?
+
+**Answer:** A skeleton, never a spinner or "Loading…" text. The archetypes
+draw it from `query.isPending`, `StateView state="loading"` draws it inside a
+part of a page, and a page only passes the text screen readers announce.
+**Why:** The shell, the router and every archetype then draw the same frame,
+so the page fills in where it stands instead of the footer showing first.
+**Source:** `web/src/patterns/PageSkeleton.tsx`

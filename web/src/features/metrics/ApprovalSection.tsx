@@ -1,6 +1,6 @@
 import { Alert } from '@keboola/design'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Note } from '../../patterns'
+import { Note, StateView } from '../../patterns'
 import type { metricsApi } from './api'
 import { ApprovalEditor } from './ApprovalEditor'
 import { OwnerAdmin } from './OwnerAdmin'
@@ -75,7 +75,7 @@ export function ApprovalSection({
     editor = previewQuery.isError ? (
       <Alert variant="error">{`Failed to load the proposal: ${previewQuery.error.message}`}</Alert>
     ) : (
-      <p>Loading…</p>
+      <StateView state="loading" message="Loading the proposal…" />
     )
   } else {
     editor = (

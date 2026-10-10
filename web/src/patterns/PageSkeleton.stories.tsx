@@ -1,0 +1,57 @@
+import type { Meta, StoryObj } from '@storybook/react-vite'
+import { PageSkeleton, SkeletonBlock, SkeletonCards, SkeletonRows } from './PageSkeleton'
+
+const meta = {
+  title: 'Patterns/PageSkeleton',
+  component: PageSkeleton,
+  parameters: {
+    layout: 'padded',
+    docs: {
+      description: {
+        component:
+          'The one loading state for a page. The shell draws the `page` kind before the bundle runs, the router draws it while a page’s code loads, and each archetype draws its own kind while its query is pending: `IndexPage` keeps its real header and toolbar and fills the table (`SkeletonRows`) or card grid (`SkeletonCards`); `DetailPage`, `FormPage` and `ProseView` draw `detail`, `form` and `prose`. A page never renders a spinner or a “Loading…” card for its first load; the `loading` text it passes is what a screen reader announces.',
+      },
+    },
+  },
+  args: { kind: 'page', label: 'Loading…' },
+} satisfies Meta<typeof PageSkeleton>
+
+export default meta
+type Story = StoryObj<typeof meta>
+
+export const Page: Story = {}
+
+export const Index: Story = { args: { kind: 'index' } }
+
+export const Detail: Story = { args: { kind: 'detail', label: 'Loading data package…' } }
+
+export const Form: Story = { args: { kind: 'form', label: 'Loading settings…' } }
+
+export const Prose: Story = { args: { kind: 'prose', label: 'Loading guide…' } }
+
+export const TableRows: Story = {
+  render: () => (
+    <div className="data-table-wrap">
+      <table className="data-table">
+        <thead>
+          <tr>
+            <th>Name</th>
+            <th>Owner</th>
+            <th>Updated</th>
+          </tr>
+        </thead>
+        <tbody>
+          <SkeletonRows columns={3} label="Loading data packages…" />
+        </tbody>
+      </table>
+    </div>
+  ),
+}
+
+export const Block: Story = {
+  render: () => <SkeletonBlock label="Loading who has access…" />,
+}
+
+export const Cards: Story = {
+  render: () => <SkeletonCards label="Loading design systems…" />,
+}

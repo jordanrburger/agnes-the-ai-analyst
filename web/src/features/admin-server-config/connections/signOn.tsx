@@ -7,6 +7,7 @@ import type { components } from '../../../api/schema'
 import { ConfirmAction } from '../../../patterns/ConfirmAction'
 import type { ConnectionTone } from '../../../patterns/ConnectionCard'
 import { timeAgo, TrackedConnectionCard, type ConnectionModule } from './shared'
+import { StateView } from '../../../patterns/StateView'
 
 type SsoConfig = components['schemas']['SsoConfigStatus']
 type OktaStatus = components['schemas']['OktaSourceStatus']
@@ -138,7 +139,7 @@ function SsoConnection({ api }: { api: ApiClient }) {
         Couldn't load company sign-on. Reload the page to try again.
       </p>
     ) : (
-      <p className="settings__hint">Loading company sign-on…</p>
+      <StateView state="loading" message="Loading company sign-on…" />
     )
   }
 
@@ -466,7 +467,7 @@ function OktaConnection({ api }: { api: ApiClient }) {
         Couldn't load Okta group sync. Reload the page to try again.
       </p>
     ) : (
-      <p className="settings__hint">Loading Okta group sync…</p>
+      <StateView state="loading" message="Loading Okta group sync…" />
     )
   }
 

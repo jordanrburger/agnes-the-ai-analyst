@@ -92,9 +92,7 @@ function StoreModerationRoute() {
       </p>
     ) : undefined
 
-  const submissionsCount = submissionsTotal.isPending ? (
-    'Loading…'
-  ) : submissionsTotal.isError ? (
+  const submissionsCount = submissionsTotal.isPending ? null : submissionsTotal.isError ? (
     'Could not load the review count: ' + submissionsTotal.error.message
   ) : (
     <>
@@ -121,7 +119,11 @@ function StoreModerationRoute() {
               </a>
             }
           >
-            <p>{submissionsCount}</p>
+            {submissionsCount === null ? (
+              <StateView state="loading" message="Loading the review count…" />
+            ) : (
+              <p>{submissionsCount}</p>
+            )}
           </SectionCard>
           <SectionCard
             id="store-curated-marketplaces"
