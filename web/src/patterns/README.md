@@ -60,17 +60,21 @@ reason. The list is meant to stay around five entries.
 
 ### Search and filters
 
-`IndexPage` owns the toolbar: search first, then the `filter` slot, then the
-view switch and the primary action on the right. Until the filter bar rules
-are written, fill the `filter` slot only with these, and never build a
-feature-specific filter bar or use a `Select` as a list filter:
+`IndexPage` owns the toolbar, one control per job: view tabs above it, then
+search, Filter and Display grouped on the left. Actions live in the page
+header, never the toolbar. Never build a feature-specific filter bar or use a
+`Select` as a list filter:
 
-| Need                                                | Use                                                                                                                                                                                                                                                                      |
-| --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Search the list                                     | `IndexPage` `search`                                                                                                                                                                                                                                                     |
-| One always-on scope or status (All / Open / Closed) | `ExclusiveFacetFilter` (at most one per list)                                                                                                                                                                                                                            |
-| Any number of optional multi-select filters         | `FacetFilter` (one "Filter" menu) in the `filter` slot. In `IndexSection`, `facets` renders the menu, the applied `FacetChips` and the count together. A single-list `IndexPage` has no row for the chips yet: grow it in `patterns/` rather than placing chips yourself |
-| Table or cards                                      | `IndexPage` `cards` (built-in view switch)                                                                                                                                                                                                                               |
+| Need                                                               | Use                                                                                                                                              |
+| ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Pick which set of records (All / Open / Failing, stat-card counts) | `ViewTabs` in `IndexPage` `views`, each tab a named preset with a count                                                                          |
+| Search the list                                                    | `IndexPage` `search`                                                                                                                             |
+| Any number of optional filters                                     | `IndexPage` `facets` (renders `FacetFilter`): one Filter menu, the applied `FacetChips` with "Clear all" and an "N of M" count under the toolbar |
+| Sort, table or cards, grouping, fields shown                       | `DisplayMenu` in `IndexPage` `display` (ordering, layout, grouping, fields); no sort `Select`, no clickable column headers                       |
+| Several kinds of record on one page                                | `IndexPage` `sharedToolbar` with an `IndexSection` per kind: one list grouped by kind, one toolbar                                               |
+| Legacy, frozen (do not add)                                        | the `IndexPage` `filter` slot and `ExclusiveFacetFilter`; `list-toolbar-guard.test.ts` lets their current users only shrink                      |
+
+The full rules, with a live example, are the `Rules` story at `Patterns/ListToolbar`.
 
 ### Records and facts
 
@@ -136,6 +140,6 @@ feature-specific filter bar or use a `Select` as a list filter:
 ## Not covered yet
 
 These have no pattern today. Ask before building, and build the pattern, not
-the page: pagination and sort menus, a
+the page: pagination, a
 dashboard or KPI page, a list beside a detail pane (inbox style), page-level
 promo or onboarding banners, tabs inside a dialog. The tracking issue is #3131.
