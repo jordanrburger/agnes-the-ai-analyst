@@ -46,6 +46,8 @@ reason. The list is meant to stay around five entries.
 
 | Need                                                                   | Use                                                                                                  |
 | ---------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| Saved views of a list (tabs with counts) above its toolbar             | `ViewTabs` (via `IndexPage` `views`)                                                                 |
+| Layout, ordering, grouping and shown fields of a list                  | `DisplayMenu` (via `IndexPage` `display`)                                                            |
 | The table or card grid of a list                                       | `IndexBody` (via `IndexPage`/`IndexSection` `body`)                                                  |
 | A card that opens a record                                             | `IndexCardLink` + `onRowActivate`                                                                    |
 | Actions on a row                                                       | `RowActions` (`actionsColumn` in `IndexBody`)                                                        |
