@@ -3772,6 +3772,7 @@ async def catalog_semantics(request: Request, user: dict = Depends(get_current_u
 # still carry none of it.
 # ---------------------------------------------------------------------------
 
+
 def _readable_model_for_link(slug: str, model_id: str, user: dict, conn) -> dict | None:
     """Resolve the row a detail link MEANT, preferring an explicit ``model_id``.
 
@@ -7348,8 +7349,6 @@ async def documentation_api(
         "documentation_api.html",
         ctx,
     )
-
-
 
 
 @router.get("/admin", response_class=HTMLResponse)
@@ -13686,6 +13685,8 @@ def _reader_menu_items_context(pub: dict, brand: str) -> list[dict]:
 
 
 def _artifact_list_return(value: str | None) -> str:
+    if value and value.startswith("/artifacts-filters"):
+        value = "/artifacts" + value.removeprefix("/artifacts-filters")
     if value and (value == "/artifacts" or value.startswith("/artifacts?")) and "\\" not in value and "//" not in value:
         return value
     return "/artifacts"
