@@ -27,29 +27,15 @@ def _seed(fake: FakeTurnsRepo, chat_id: str) -> None:
         "quiesce_generation": None,
         "quiesce_sandbox_id": None,
     }
-    base = {"chat_id": chat_id, "generation": 1, "sandbox_id": "sbx", "user_email": "u@x", "evidence": "unknown"}
-    fake.turns[(chat_id, "done-one")] = {
-        **base,
-        "turn_id": "done-one",
-        "seq": 1,
-        "exec_state": "ended",
-        "outcome": "completed",
-        "evidence": "verified",
-    }
-    fake.turns[(chat_id, "running-one")] = {
-        **base,
-        "turn_id": "running-one",
-        "seq": 2,
-        "exec_state": "delivered",
-        "outcome": None,
-    }
-    fake.turns[(chat_id, "queued-one")] = {
-        **base,
-        "turn_id": "queued-one",
-        "seq": 3,
-        "exec_state": "delivered",
-        "outcome": None,
-    }
+    fake.turns[(chat_id, "done-one")] = fake.new_row(
+        chat_id, "done-one", seq=1, sandbox_id="sbx", exec_state="ended", outcome="completed", evidence="verified"
+    )
+    fake.turns[(chat_id, "running-one")] = fake.new_row(
+        chat_id, "running-one", seq=2, sandbox_id="sbx", exec_state="delivered"
+    )
+    fake.turns[(chat_id, "queued-one")] = fake.new_row(
+        chat_id, "queued-one", seq=3, sandbox_id="sbx", exec_state="delivered"
+    )
 
 
 @pytest.fixture

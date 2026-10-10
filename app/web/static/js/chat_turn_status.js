@@ -406,8 +406,8 @@ export function wsCloseAction(code, reason, { rejected, shuttingDown, quiesce })
   return "reconnect";
 }
 
-export function stopContextHolds(click, current) {
-  return click.chatId === current.chatId && click.socket === current.socket;
+export function stopContextHolds(clickChat, clickSocket, nowChat, nowSocket) {
+  return clickChat === nowChat && clickSocket === nowSocket;
 }
 
 export function chooseStopTransport(durable) {

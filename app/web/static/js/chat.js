@@ -14394,7 +14394,7 @@ async function requestStop() {
   const chatId = currentChatId;
   const clickedSocket = ws;
   if (!chatId) return;
-  const holds = () => stopContextHolds({ chatId, socket: clickedSocket }, { chatId: currentChatId, socket: ws });
+  const holds = () => stopContextHolds(chatId, clickedSocket, currentChatId, ws);
   const durable = await _resolveDurable(chatId);
   const transport = chooseStopTransport(durable);
   if (transport === "unknown") {

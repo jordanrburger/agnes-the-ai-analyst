@@ -53,24 +53,7 @@ def _seed(fake: FakeTurnsRepo, chat_id: str, *turn_ids: str) -> None:
         "quiesce_sandbox_id": None,
     }
     for seq, turn_id in enumerate(turn_ids, start=1):
-        fake.turns[(chat_id, turn_id)] = {
-            "chat_id": chat_id,
-            "turn_id": turn_id,
-            "seq": seq,
-            "generation": 1,
-            "sandbox_id": "sbx",
-            "user_email": "u@x",
-            "exec_state": "delivered",
-            "outcome": None,
-            "outcome_reason": None,
-            "assistant_message_id": None,
-            "evidence": "unknown",
-            "evidence_source": None,
-            "stop_requested_at": None,
-            "stop_confirmed_at": None,
-            "stop_confirm_source": None,
-            "stop_signal_attempts": 0,
-        }
+        fake.turns[(chat_id, turn_id)] = fake.new_row(chat_id, turn_id, seq=seq, sandbox_id="sbx", exec_state="delivered")
 
 
 def _cancel(client, chat_id, turn_ids):

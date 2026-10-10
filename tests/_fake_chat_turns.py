@@ -41,6 +41,35 @@ class FakeTurnsRepo:
         self.messages: list[dict[str, Any]] = []
         self.calls: list[str] = []
 
+    @staticmethod
+    def new_row(chat_id: str, turn_id: str, **overrides: Any) -> dict[str, Any]:
+        row: dict[str, Any] = {
+            "chat_id": chat_id,
+            "turn_id": turn_id,
+            "seq": 1,
+            "generation": 1,
+            "sandbox_id": None,
+            "user_email": "u@x",
+            "exec_state": "reserved",
+            "exec_at": None,
+            "outcome": None,
+            "outcome_reason": None,
+            "outcome_at": None,
+            "assistant_message_id": None,
+            "evidence": "unknown",
+            "evidence_source": None,
+            "evidence_at": None,
+            "created_at": None,
+            "stop_requested_at": None,
+            "stop_requested_by": None,
+            "stop_confirmed_at": None,
+            "stop_confirm_source": None,
+            "stop_signalled_at": None,
+            "stop_signal_attempts": 0,
+        }
+        row.update(overrides)
+        return row
+
     def turn(self, chat_id: str, turn_id: str) -> dict[str, Any]:
         return self.turns[(chat_id, turn_id)]
 
@@ -119,24 +148,9 @@ class FakeTurnsRepo:
                 if existing["outcome"] is None and existing["exec_state"] in ("reserved", "delivered", "ambiguous"):
                     return Reservation(RESERVATION_OPEN_TURN)
                 return Reservation(RESERVATION_UNTRACKED)
-            self.turns[(chat_id, turn_id)] = {
-                "chat_id": chat_id,
-                "turn_id": turn_id,
-                "seq": seq,
-                "generation": generation,
-                "sandbox_id": sandbox_id,
-                "user_email": user_email,
-                "exec_state": "reserved",
-                "outcome": None,
-                "outcome_reason": None,
-                "assistant_message_id": None,
-                "evidence": "unknown",
-                "evidence_source": None,
-                "stop_requested_at": None,
-                "stop_confirmed_at": None,
-                "stop_confirm_source": None,
-                "stop_signal_attempts": 0,
-            }
+            self.turns[(chat_id, turn_id)] = self.new_row(
+                chat_id, turn_id, seq=seq, generation=generation, sandbox_id=sandbox_id, user_email=user_email
+            )
             return Reservation(RESERVATION_OK, seq)
 
     def _live_turn(self, chat_id, turn_id, owner, generation):
