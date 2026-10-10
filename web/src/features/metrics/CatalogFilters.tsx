@@ -4,6 +4,7 @@ import { APPROVAL_FACET, OWNER_FACET } from './state'
 import type { ApprovalFacet, CatalogSearch, MetricCatalog, OwnerFacet } from './types'
 
 const ANY = '__any__'
+const DIRECT = '__direct__'
 
 function items(label: string, counts: Record<string, number> | undefined, current?: string) {
   const values = Object.entries(counts ?? {})
@@ -58,9 +59,19 @@ export function CatalogFilters({ search, facets, governance, onChange }: Catalog
         <Select
           aria-label="Filter by model"
           sizing="medium"
-          items={items('All models', facets?.model, search.model)}
-          value={search.model ?? ANY}
-          onValueChange={(value) => onChange({ model: value === ANY ? undefined : String(value) })}
+          items={[
+            ...items('All models', facets?.model, search.model),
+            ...(facets?.no_model?.count || search.no_model
+              ? [{ value: DIRECT, label: `Defined directly (${facets?.no_model?.count ?? 0})` }]
+              : []),
+          ]}
+          value={search.no_model ? DIRECT : (search.model ?? ANY)}
+          onValueChange={(value) =>
+            onChange({
+              model: value === ANY || value === DIRECT ? undefined : String(value),
+              no_model: value === DIRECT ? true : undefined,
+            })
+          }
         />
       </div>
       <div className="tw:w-56">

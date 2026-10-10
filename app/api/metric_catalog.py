@@ -25,7 +25,6 @@ SUMMARY_FIELDS = (
     "description_text",
 )
 
-DIRECT_MODEL_KEY = "direct"
 UNAVAILABLE_BLOCK = {"state": STATE_UNAVAILABLE, "reason": "requires_postgres_backend"}
 NO_CAPABILITIES = {"can_manage": False, "can_assign_owner": False}
 
@@ -155,6 +154,7 @@ def build_catalog(
     domain: str | None,
     source: str | None,
     model: str | None = None,
+    no_model: bool = False,
     owner: str | None,
     state: str | None,
     preset: str | None,
@@ -166,7 +166,7 @@ def build_catalog(
         info = provenance.get(row["id"])
         row["model"] = info
         row["domain"] = "" if info else str(row.get("category") or "")
-        row["model_key"] = info["slug"] if info else DIRECT_MODEL_KEY
+        row["model_key"] = info["slug"] if info else ""
         row["source"] = str(row.get("source") or "manual")
         rows.append(row)
 
@@ -197,6 +197,7 @@ def build_catalog(
         "domain": _tally(r["domain"] for r in rows),
         "source": _tally(r["source"] for r in rows),
         "model": _tally(r["model_key"] for r in rows),
+        "no_model": {"count": sum(1 for r in rows if not r["model_key"])},
     }
     if governance is not None:
         facets["owner"] = {
@@ -213,6 +214,8 @@ def build_catalog(
         if source and row["source"] != source:
             return False
         if model and row["model_key"] != model:
+            return False
+        if no_model and row["model_key"]:
             return False
         if governance is None:
             return True

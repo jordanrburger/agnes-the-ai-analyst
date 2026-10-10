@@ -141,6 +141,7 @@ async def list_metrics(
     domain: Optional[str] = None,
     source: Optional[str] = None,
     model: Optional[str] = None,
+    no_model: bool = False,
     owner: Optional[Literal["mine", "unassigned", "all"]] = None,
     state: Optional[Literal["approved", "lapsed", "none"]] = None,
     preset: Optional[Literal["attention"]] = None,
@@ -157,11 +158,11 @@ async def list_metrics(
     Opt-in catalog mode: ``view=summary`` returns rows without SQL or contract plus
     facet counts over the readable set; ``include=approval`` adds each row's
     ``approval`` block and ``capabilities``; ``q``, ``domain``, ``source``,
-    ``model`` (a readable model's slug, or ``direct``), ``owner`` (mine, unassigned, all), ``state`` and ``preset=attention`` narrow
+    ``model`` (a readable model's slug), ``no_model`` (only metrics no readable model declares), ``owner`` (mine, unassigned, all), ``state`` and ``preset=attention`` narrow
     the rows. Governance filters are ignored on the DuckDB backend, where rows
     carry ``approval.state`` ``unavailable``.
     """
-    if view != "full" or include or any((q, domain, source, model, owner, state, preset)):
+    if view != "full" or include or any((q, domain, source, model, no_model, owner, state, preset)):
         from app.api.metric_catalog import build_catalog
 
         return build_catalog(
@@ -175,6 +176,7 @@ async def list_metrics(
             domain=domain,
             source=source,
             model=model,
+            no_model=no_model,
             owner=owner,
             state=state,
             preset=preset,

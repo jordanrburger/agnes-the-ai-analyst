@@ -28,6 +28,7 @@ export interface CatalogSearch {
   domain?: string
   source?: string
   model?: string
+  no_model?: boolean
   from_chat?: string
   owner?: Exclude<OwnerFacet, 'all'>
   approval?: Exclude<ApprovalFacet, 'all'>

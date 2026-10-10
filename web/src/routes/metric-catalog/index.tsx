@@ -26,6 +26,12 @@ function validateSearch(raw: Record<string, unknown>): CatalogSearch {
     ...(text(raw.domain) && { domain: text(raw.domain) }),
     ...(text(raw.source) && { source: text(raw.source) }),
     ...(text(raw.model) && { model: text(raw.model) }),
+    ...(raw.no_model === true ||
+    raw.no_model === 'true' ||
+    raw.no_model === 1 ||
+    raw.no_model === '1'
+      ? { no_model: true }
+      : {}),
     ...(chatSessionId(raw.from_chat) && { from_chat: chatSessionId(raw.from_chat) }),
     ...(owner && { owner }),
     ...(approval && { approval }),
@@ -69,6 +75,7 @@ function MetricCatalogRoute() {
   }
 
   const governance = list.data?.governance !== false
+  const detailSearch = search.from_chat ? { from_chat: search.from_chat } : undefined
 
   return (
     <IndexPage
@@ -103,11 +110,11 @@ function MetricCatalogRoute() {
       }}
       body={{
         columns: metricColumns(governance, (row: MetricRow) => {
-          void navigate({ to: metricPath(row.id) })
+          void navigate({ to: metricPath(row.id), search: detailSearch })
         }),
         rowKey: (row: MetricRow) => row.id,
         onRowActivate: (row: MetricRow) => {
-          void navigate({ to: metricPath(row.id) })
+          void navigate({ to: metricPath(row.id), search: detailSearch })
         },
         messages: {
           loading: 'Loading…',

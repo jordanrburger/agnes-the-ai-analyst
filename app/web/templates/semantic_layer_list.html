@@ -971,6 +971,15 @@
     //    the redirect names. So an old `#glossary` bookmark arrives here on
     //    the metrics tab. Corrected once, client-side, with `replace()` so
     //    the wrong tab never enters history. Nothing else reads the hash.
+    const legacyQuery = new URLSearchParams(window.location.search);
+    if (legacyQuery.get('legacy') === '1' && !legacyQuery.has('tab')) {
+        const carried = new URLSearchParams();
+        ['q', 'from_chat'].forEach(k => { if (legacyQuery.get(k)) carried.set(k, legacyQuery.get(k)); });
+        if (window.location.hash === '#glossary') carried.set('tab', 'all_glossary');
+        const base = window.location.hash === '#glossary' ? '/semantic-layer' : '/metric-catalog';
+        window.location.replace(carried.toString() ? base + '?' + carried : base);
+        return;
+    }
     if (window.location.hash === '#glossary' && !/[?&]tab=/.test(window.location.search)) {
         window.location.replace('/semantic-layer?tab=all_glossary');
         return;
@@ -1188,7 +1197,9 @@
         if (q) p.set('q', q);
         ['model', 'domain', 'source'].forEach(facet => {
             const on = document.querySelector('#sl-filter-menu input[data-facet="' + facet + '"]:checked');
-            if (on) p.set(facet, on.value);
+            if (!on) return;
+            if (facet === 'model' && on.value === 'direct') p.set('no_model', '1');
+            else p.set(facet, on.value);
         });
         const from = new URLSearchParams(location.search).get('from_chat');
         if (from) p.set('from_chat', from);

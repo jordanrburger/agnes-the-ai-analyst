@@ -2139,6 +2139,7 @@ def register_foundation_tools(
         domain: str = "",
         source: str = "",
         model: str = "",
+        no_model: bool = False,
         owner: str = "",
         state: str = "",
         attention: bool = False,
@@ -2178,8 +2179,8 @@ def register_foundation_tools(
                       exact ids.
             domain:   Optional business domain filter.
             source:   Optional source filter (e.g. ``manual``).
-            model:    Optional semantic model slug, or ``direct`` for metrics no
-                      model declares.
+            model:    Optional semantic model slug.
+            no_model: Only metrics no readable model declares.
             owner:    Optional ``mine``, ``unassigned`` or ``all``; adds each
                       metric's ``approval`` block.
             state:    Optional approval state, ``approved``, ``lapsed`` or
@@ -2194,6 +2195,7 @@ def register_foundation_tools(
             "domain": domain,
             "source": source,
             "model": model,
+            "no_model": "true" if no_model else "",
             "owner": owner,
             "state": state,
             "preset": "attention" if attention else "",

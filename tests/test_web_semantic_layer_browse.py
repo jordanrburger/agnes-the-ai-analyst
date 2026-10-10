@@ -961,7 +961,7 @@ class TestFlatProjectionTabsFold:
     def test_the_old_url_is_a_permanent_redirect_to_the_metrics_tab(self, seeded_app):
         r = self._get(seeded_app, "/catalog/semantics", follow_redirects=False)
         assert r.status_code == 308, r.text
-        assert r.headers["location"] == "/semantic-layer?tab=all_metrics"
+        assert r.headers["location"] == "/semantic-layer?legacy=1"
 
     def test_the_redirect_carries_the_deep_links_filter_term(self, seeded_app):
         """#1850's back links are ``?q=<name>#metrics``. The fragment never
@@ -970,7 +970,7 @@ class TestFlatProjectionTabsFold:
         r = self._get(seeded_app, "/catalog/semantics?q=revenue", follow_redirects=False)
         assert r.status_code == 308
         location = r.headers["location"]
-        assert "tab=all_metrics" in location
+        assert "legacy=1" in location
         assert "q=revenue" in location
 
     def test_an_explicit_tab_on_the_old_url_is_not_overwritten(self, seeded_app):
@@ -978,11 +978,12 @@ class TestFlatProjectionTabsFold:
         assert r.status_code == 308
         assert r.headers["location"] == "/semantic-layer?tab=all_glossary"
 
-    def test_following_the_redirect_lands_on_the_metric_catalog(self, seeded_app):
+    def test_following_the_redirect_lands_on_the_legacy_bridge(self, seeded_app):
         _seed_metric("arr")
         r = self._get(seeded_app, "/catalog/semantics?q=arr")
         assert r.status_code == 200
-        assert r.url.path == "/metric-catalog"
+        assert r.url.path == "/semantic-layer"
+        assert r.url.params.get("legacy") == "1"
         assert r.url.params.get("q") == "arr"
 
     def test_every_tab_offers_the_way_back_to_the_others(self, seeded_app):

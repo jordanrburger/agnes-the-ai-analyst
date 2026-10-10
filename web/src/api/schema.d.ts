@@ -20908,7 +20908,7 @@ export interface paths {
          *     Opt-in catalog mode: ``view=summary`` returns rows without SQL or contract plus
          *     facet counts over the readable set; ``include=approval`` adds each row's
          *     ``approval`` block and ``capabilities``; ``q``, ``domain``, ``source``,
-         *     ``model`` (a readable model's slug, or ``direct``), ``owner`` (mine, unassigned, all), ``state`` and ``preset=attention`` narrow
+         *     ``model`` (a readable model's slug), ``no_model`` (only metrics no readable model declares), ``owner`` (mine, unassigned, all), ``state`` and ``preset=attention`` narrow
          *     the rows. Governance filters are ignored on the DuckDB backend, where rows
          *     carry ``approval.state`` ``unavailable``.
          */
@@ -88828,6 +88828,7 @@ export interface operations {
                 domain?: string | null;
                 source?: string | null;
                 model?: string | null;
+                no_model?: boolean;
                 owner?: ("mine" | "unassigned" | "all") | null;
                 state?: ("approved" | "lapsed" | "none") | null;
                 preset?: "attention" | null;

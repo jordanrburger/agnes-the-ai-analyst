@@ -3735,7 +3735,9 @@ async def catalog_semantics(request: Request, user: dict = Depends(get_current_u
     Still behind ``get_current_user``: the destination is authenticated, and
     an anonymous 308 into it would only move the login bounce one hop later.
     """
-    params: list[tuple[str, str]] = [("tab", request.query_params.get("tab") or "all_metrics")]
+    params: list[tuple[str, str]] = (
+        [("tab", request.query_params["tab"])] if request.query_params.get("tab") else [("legacy", "1")]
+    )
     params += [(k, v) for k, v in request.query_params.multi_items() if k != "tab"]
     return RedirectResponse(url="/semantic-layer?" + urlencode(params), status_code=308)
 
@@ -3932,7 +3934,7 @@ async def semantic_layer_list(
     per row, so a second sweep doubles the page's cost for an answer it has.
     """
     if tab == "all_metrics":
-        carried = [(k, v) for k in ("q", "model", "domain", "source", "from_chat") if (v := request.query_params.get(k))]
+        carried = [(k, v) for k in ("q", "model", "no_model", "domain", "source", "from_chat") if (v := request.query_params.get(k))]
         return RedirectResponse(url="/metric-catalog" + ("?" + urlencode(carried) if carried else ""), status_code=308)
 
     from app.web.semantic_layer_view import is_imported, model_dialects, model_of, object_counts, source_label
