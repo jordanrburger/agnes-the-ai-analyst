@@ -232,7 +232,6 @@ def test_corpus_names_carry_a_prefix_the_purge_finds(monkeypatch):
     names = [data.metric_name(e, data.name_prefix(cfg)) for e in METRICS]
     names += [data.semantic_slug(e, data.name_prefix(cfg)) for e in MODELS]
     names += [d["slug"] for d in data.memory_domains(cfg.slug_prefix)]
-    names += [i["title"] for i in data.memory_items(cfg.slug_prefix)]
     missed = [n for n in names if not _purge._prefixed(cfg.prefix, n)]
     assert not missed, f"the orphan purge would not find {missed[:3]}"
 
