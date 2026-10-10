@@ -141,8 +141,10 @@ function SemanticLayerRoute() {
     />
   )
   const pinned = Boolean(data?.source_filter)
-  const openMetric = lists?.metrics.find((m) => `metric:${m.id}` === openKey)
-  const openTerm = lists?.glossary.find((t) => `term:${t.id}` === openKey)
+  const openMetric =
+    tab === 'all_metrics' ? lists?.metrics.find((m) => `metric:${m.id}` === openKey) : undefined
+  const openTerm =
+    tab === 'all_glossary' ? lists?.glossary.find((t) => `term:${t.id}` === openKey) : undefined
 
   const sections =
     tab === 'models' ? (
