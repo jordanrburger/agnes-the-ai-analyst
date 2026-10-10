@@ -2351,23 +2351,47 @@ class ChatManager:
             await live.handle.stdin.drain()
         return CANCEL_DELIVERED
 
-    async def _harvest_before_stop(self, chat_id: str) -> None:
-        budget = max(0.05, agent_run_cancel.teardown_deadline_seconds() / 4)
-        try:
-            await asyncio.wait_for(self._quiesce_and_harvest(chat_id), timeout=budget)
-        except Exception:
-            logger.warning("stop teardown: harvesting %s did not finish; proceeding", chat_id, exc_info=True)
+    @staticmethod
+    async def _within(awaitable: Any, timeout: float) -> bool:
+        task = asyncio.ensure_future(awaitable)
+        done, _pending = await asyncio.wait({task}, timeout=timeout)
+        if task not in done:
+            task.cancel()
+            task.add_done_callback(lambda t: t.cancelled() or t.exception())
+            return False
+        if task.cancelled():
+            return False
+        if task.exception() is not None:
+            logger.warning("stop teardown: a harvest step failed", exc_info=task.exception())
+            return False
+        return True
 
-    async def _quiesce_and_harvest(self, chat_id: str) -> None:
-        await self.quiesce_harvests(chat_id)
-        await self.harvest_session_now(chat_id)
+    async def _harvest_for_stop(self, chat_id: str) -> bool:
+        budget = max(0.05, agent_run_cancel.teardown_deadline_seconds() / 4)
+        was_closed = chat_id in self._harvest_closed
+        in_flight = self._close_harvests(chat_id)
+        if in_flight is not None and not await self._within(asyncio.shield(in_flight), budget):
+            logger.warning("stop teardown: the in-flight harvest of %s did not finish; proceeding", chat_id)
+        if not await self._within(self.harvest_session_now(chat_id), budget):
+            logger.warning("stop teardown: the final harvest of %s did not finish; proceeding", chat_id)
+        return not was_closed
+
+    async def _finish_settled_stop_teardown(self, chat_id: str, live: LiveSession) -> None:
+        async with self._get_session_lock(chat_id):
+            if self._live.get(chat_id) is not live or live.state != SessionState.DEAD:
+                return
+            if not live.stop_teardown_pending or not await self._durable.teardown_settled(live):
+                return
+            live.cancel_teardown_pending = False
+            live.stop_teardown_pending = False
+            await self._kill_locked(chat_id, reason="stop_teardown")
 
     async def stop_turn_teardown(self, chat_id: str, op_id: str = "", *, turn_id: str) -> bool:
         recovered = False
         interrupted: BaseException | None = None
         try:
-            await self._harvest_before_stop(chat_id)
             async with self._get_session_lock(chat_id):
+                closed_here = await self._harvest_for_stop(chat_id)
                 live = self._live.get(chat_id)
                 barrier = live._stdin_lock if live is not None else contextlib.nullcontext()
                 async with barrier:
@@ -2386,8 +2410,8 @@ class ChatManager:
                     elif live.state != SessionState.DEAD:
                         live.cancel_teardown_pending = False
                         live.stop_teardown_pending = False
-            if not recovered:
-                self._harvest_closed.discard(chat_id)
+                if not recovered and closed_here:
+                    self._harvest_closed.discard(chat_id)
             if interrupted is not None and not isinstance(interrupted, Exception):
                 raise interrupted
             return recovered
@@ -6395,14 +6419,18 @@ class ChatManager:
         harvest did. The flag is cleared by `kill()`, by which point the
         session's pump is gone and nothing can schedule another.
         """
+        task = self._close_harvests(session_id)
+        if task is not None:
+            logger.info("quiesce_harvests: waiting for the in-flight harvest of %s", session_id)
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await task
+
+    def _close_harvests(self, session_id: str) -> asyncio.Task | None:
         self._harvest_closed.add(session_id)
         self._harvest_rerun.discard(session_id)
         self._harvest_rerun_turn_ids.pop(session_id, None)
         task = self._harvest_tasks.get(session_id)
-        if task is not None and not task.done():
-            logger.info("quiesce_harvests: waiting for the in-flight harvest of %s", session_id)
-            with contextlib.suppress(asyncio.CancelledError, Exception):
-                await task
+        return task if task is not None and not task.done() else None
 
     async def harvest_session_now(self, session_id: str, *, turn_id: str | None = None) -> HarvestSummary:
         """Serialized entry point for :meth:`_harvest_session_locked` — see
@@ -10010,10 +10038,9 @@ class ChatManager:
 
         for chat_id, live in list(self._live.items()):
             if live.state == SessionState.DEAD and live.cancel_teardown_pending:
-                if not (live.stop_teardown_pending and await self._durable.teardown_settled(live)):
-                    continue
-                live.cancel_teardown_pending = False
-                live.stop_teardown_pending = False
+                if live.stop_teardown_pending and await self._durable.teardown_settled(live):
+                    await self._finish_settled_stop_teardown(chat_id, live)
+                continue
             if live.state == SessionState.DEAD:
                 # 3x-crash respawn marks a session DEAD without popping it
                 # from _live (only kill() pops). GC it here or dead entries

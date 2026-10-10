@@ -330,7 +330,7 @@ class ChatTurnsPgRepository:
             turn = (
                 conn.execute(
                     sa.text(
-                        "SELECT outcome, evidence, evidence_source, stop_requested_at, stop_confirmed_at, "
+                        "SELECT outcome, evidence, evidence_source, exec_state, stop_requested_at, stop_confirmed_at, "
                         "stop_signal_attempts, "
                         "stop_requested_at < now() - make_interval(secs => :expiry) AS expired "
                         "FROM chat_turns WHERE chat_id = :chat_id AND turn_id = :turn_id FOR UPDATE"
@@ -346,7 +346,19 @@ class ChatTurnsPgRepository:
                 if turn["stop_confirmed_at"] is not None:
                     return StopRequest(STOP_STOPPED)
                 exhausted = int(turn["stop_signal_attempts"]) >= MAX_STOP_ATTEMPTS or bool(turn["expired"])
-                return StopRequest(STOP_UNCONFIRMED if exhausted else STOP_REQUESTED)
+                if not exhausted:
+                    return StopRequest(STOP_REQUESTED)
+                if turn["exec_state"] not in OPEN_EXEC_STATES:
+                    return StopRequest(STOP_UNCONFIRMED)
+                conn.execute(
+                    sa.text(
+                        "UPDATE chat_turns SET stop_requested_at = now(), stop_requested_by = :user_id, "
+                        "stop_signal_attempts = 0, stop_signalled_at = NULL "
+                        "WHERE chat_id = :chat_id AND turn_id = :turn_id"
+                    ),
+                    {"user_id": user_id, "chat_id": chat_id, "turn_id": turn_id},
+                )
+                return StopRequest(STOP_REQUESTED, True)
             proven = turn["evidence"] == EVIDENCE_VERIFIED
             if proven and turn["outcome"] is not None:
                 return StopRequest(STOP_FINISHED)

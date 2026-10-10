@@ -19,10 +19,9 @@ import {
   createTurnStatusWatcher,
   quiesceRetryDelay,
   reconcileStillValid,
-  stopCopy,
-  stopPollCopy,
+  createStopLine,
+  stopEntryFromDecision,
   stopPollDelay,
-  stopResultCopy,
   stopResolved,
   stopTargetIds,
   stopTargetsFromStatus,
@@ -7335,6 +7334,17 @@ function _applyWatchedTurnState(state, chatId) {
 }
 
 const _durableChats = new Set();
+const _stopLines = new Map();
+
+function _noteStopTurns(chatId, turns) {
+  let line = _stopLines.get(chatId);
+  if (!line) {
+    line = createStopLine();
+    _stopLines.set(chatId, line);
+  }
+  const copy = line.merge(turns);
+  if (copy && chatId === currentChatId) setStatus(copy, "info");
+}
 const _durableResolved = new Set();
 
 function _noteDurable(chatId, status) {
@@ -7377,9 +7387,7 @@ const _turnWatcher = createTurnStatusWatcher({
     const copy = TURN_OUTCOME_COPY[turn.state];
     if (copy && chatId === currentChatId) setStatus(copy, "info");
   },
-  onStopSummary: (copy, chatId) => {
-    if (chatId === currentChatId) setStatus(copy, "info");
-  },
+  onStopTurns: (turns, chatId) => _noteStopTurns(chatId, turns),
   onRefused: (err) => { handleExpiredSession(err); },
 });
 
@@ -7447,8 +7455,12 @@ function _scheduleQuiesceRetry(chatId, reason) {
 let _submitCounter = 0;
 
 function applyTurnStateFrame(frame, attempt = 0) {
-  const copy = stopCopy({ stop: frame.stop, state: frame.outcome }) || TURN_OUTCOME_COPY[frame.outcome];
-  if (copy && currentChatId) setStatus(copy, "info");
+  if (frame.stop && currentChatId) {
+    _noteStopTurns(currentChatId, [{ turn_id: frame.turn_id, stop: frame.stop, state: frame.outcome }]);
+  } else {
+    const copy = TURN_OUTCOME_COPY[frame.outcome];
+    if (copy && currentChatId) setStatus(copy, "info");
+  }
   if (frame.stop === "confirmed" && currentChatId) _turnWatcher.untrack(currentChatId, frame.turn_id);
   if (!currentChatId) return;
   const action = turnStateReconcileAction({
@@ -14364,8 +14376,7 @@ async function _pollStopConfirmation(chatId, ids, generation, startedAt, attempt
   }
   if (generation !== _stopGeneration || chatId !== currentChatId) return;
   const turns = Array.isArray(status.turns) ? status.turns : [];
-  const copy = stopPollCopy(turns, ids);
-  if (copy) setStatus(copy, "info");
+  _noteStopTurns(chatId, turns.filter((t) => ids.includes(t.turn_id)));
   for (const turn of turns) {
     if (ids.includes(turn.turn_id) && turn.stop === "confirmed") _turnWatcher.untrack(chatId, turn.turn_id);
   }
@@ -14395,8 +14406,7 @@ async function requestStop() {
     });
     if (generation !== _stopGeneration || chatId !== currentChatId) return;
     const answered = (result.turns || []).filter((t) => t.state !== "not_found");
-    const copy = stopResultCopy(answered);
-    if (copy) setStatus(copy, "info");
+    _noteStopTurns(chatId, answered.map(stopEntryFromDecision).filter(Boolean));
     if (answered.some((t) => t.state === "requested")) {
       _pollStopConfirmation(chatId, answered.map((t) => t.turn_id), generation, Date.now());
     }

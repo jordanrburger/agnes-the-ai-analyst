@@ -12,7 +12,7 @@ MODULE = Path(__file__).resolve().parent.parent / "app" / "web" / "static" / "js
 pytestmark = pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
 
 HARNESS = r"""
-import { stopPollCopy, createTurnStatusWatcher, assistantIdFromFingerprint, TURN_COPY, QUIESCE_COPY, QUIESCE_DEADLINE_MS, TURN_OUTCOME_COPY, STOP_COPY, quiesceRetryDelay, turnStateReconcileAction, reconcileStillValid, stopCopy, stopTargetIds, stopTargetsFromStatus, stopResolved, stopPollDelay, stopResultCopy } from "./chat_turn_status.js";
+import { stopPollCopy, createStopLine, stopEntryFromDecision, createTurnStatusWatcher, assistantIdFromFingerprint, TURN_COPY, QUIESCE_COPY, QUIESCE_DEADLINE_MS, TURN_OUTCOME_COPY, STOP_COPY, quiesceRetryDelay, turnStateReconcileAction, reconcileStillValid, stopCopy, stopTargetIds, stopTargetsFromStatus, stopResolved, stopPollDelay, stopResultCopy } from "./chat_turn_status.js";
 
 const flush = async () => { for (let i = 0; i < 10; i++) await Promise.resolve(); };
 
@@ -33,6 +33,7 @@ function makeHarness(over = {}) {
     outcomes: [],
     stops: [],
     summaries: [],
+    line: createStopLine(),
     reconciles: [],
     fetchImpl: null,
     reconcileImpl: async () => ({ ok: true }),
@@ -59,7 +60,7 @@ function makeHarness(over = {}) {
     onRefused: (err, chatId) => h.refused.push([err.status, chatId]),
     onTurnOutcome: (turn, chatId) => h.outcomes.push([turn.turn_id, turn.state, chatId]),
     onStopRequested: (turn, chatId) => h.stops.push([turn.turn_id, chatId]),
-    onStopSummary: (copy, chatId) => h.summaries.push([copy, chatId]),
+    onStopTurns: (turns, chatId) => h.summaries.push([h.line.merge(turns), chatId]),
     ...over,
   });
   h.advance = async (ms) => {
@@ -802,3 +803,31 @@ console.log(JSON.stringify({ summaries: h.summaries, copy: STOP_COPY, end: snaps
     assert out["summaries"][-1] == [out["copy"]["unconfirmed"], "c1"]
     assert out["summaries"][0][0] == out["copy"]["requested"]
     assert out["end"]["active"] is False
+
+
+def test_socket_frames_polls_and_decisions_share_one_stop_line() -> None:
+    out = _run(
+        """
+const line = createStopLine();
+const first = line.merge([
+  stopEntryFromDecision({ turn_id: "a", state: "requested" }),
+  stopEntryFromDecision({ turn_id: "b", state: "requested" }),
+]);
+const afterPoll = line.merge([{ turn_id: "a", stop: "unconfirmed", state: "completed" }]);
+const afterFrame = line.merge([{ turn_id: "b", stop: "confirmed", state: "stopped" }]);
+const afterLaterProof = line.merge([{ turn_id: "a", stop: "confirmed", outcome: "stopped" }]);
+const restarted = line.merge([stopEntryFromDecision({ turn_id: "a", state: "requested" })]);
+console.log(JSON.stringify({
+  first, afterPoll, afterFrame, afterLaterProof, restarted,
+  decisions: ["stopped", "finished", "unconfirmed", "not_found"].map((state) => stopEntryFromDecision({ turn_id: "x", state })),
+  copy: STOP_COPY,
+}));
+"""
+    )
+    copy = out["copy"]
+    assert out["first"] == copy["requested"]
+    assert out["afterPoll"] == copy["requested"]
+    assert out["afterFrame"] == copy["unconfirmed"]
+    assert out["afterLaterProof"] == copy["confirmed"]
+    assert out["restarted"] == copy["requested"]
+    assert out["decisions"][3] is None and out["decisions"][1]["state"] == "completed"

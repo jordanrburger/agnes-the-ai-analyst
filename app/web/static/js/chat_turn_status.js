@@ -70,6 +70,35 @@ export function stopPollCopy(turns, ids) {
   return stopResultCopy(states);
 }
 
+export function stopEntryFromDecision(decision) {
+  if (!decision || typeof decision.turn_id !== "string") return null;
+  if (decision.state === "requested") return { turn_id: decision.turn_id, stop: "requested" };
+  if (decision.state === "unconfirmed") return { turn_id: decision.turn_id, stop: "unconfirmed" };
+  if (decision.state === "stopped") return { turn_id: decision.turn_id, stop: "confirmed", state: "stopped" };
+  if (decision.state === "finished") return { turn_id: decision.turn_id, stop: "confirmed", state: "completed" };
+  return null;
+}
+
+export function createStopLine() {
+  const entries = new Map();
+  function copy() {
+    return stopPollCopy([...entries.values()], [...entries.keys()]);
+  }
+  function merge(turns) {
+    for (const turn of Array.isArray(turns) ? turns : []) {
+      if (!turn || typeof turn.turn_id !== "string" || !turn.stop) continue;
+      const previous = entries.get(turn.turn_id);
+      entries.set(turn.turn_id, {
+        turn_id: turn.turn_id,
+        stop: turn.stop,
+        state: turn.state ?? turn.outcome ?? (previous ? previous.state : undefined),
+      });
+    }
+    return copy();
+  }
+  return { merge, copy, clear: () => entries.clear() };
+}
+
 export function stopResolved(turns, ids) {
   const wanted = new Set(ids);
   const seen = new Map((Array.isArray(turns) ? turns : []).map((t) => [t.turn_id, t]));
@@ -155,7 +184,7 @@ export function createTurnStatusWatcher(deps) {
     onRefused,
     onTurnOutcome = () => {},
     onStopRequested = () => {},
-    onStopSummary = () => {},
+    onStopTurns = () => {},
     fastMs = 3000,
     slowMs = 15000,
     slowAfterMs = 120000,
@@ -249,10 +278,7 @@ export function createTurnStatusWatcher(deps) {
       }
     }
     const stopTurns = turns.filter((t) => t && typeof t.turn_id === "string" && t.stop);
-    if (stopTurns.length) {
-      const copy = stopPollCopy(stopTurns, stopTurns.map((t) => t.turn_id));
-      if (copy) onStopSummary(copy, s.chatId);
-    }
+    if (stopTurns.length) onStopTurns(stopTurns, s.chatId);
   }
 
   function handle(s, status) {

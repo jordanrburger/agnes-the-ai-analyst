@@ -385,8 +385,13 @@ class FakeTurnsRepo:
             if turn["stop_requested_at"] is not None:
                 if turn["stop_confirmed_at"] is not None:
                     return StopRequest(STOP_STOPPED)
-                exhausted = turn["stop_signal_attempts"] >= MAX_STOP_ATTEMPTS
-                return StopRequest(STOP_UNCONFIRMED if exhausted else STOP_REQUESTED)
+                exhausted = turn["stop_signal_attempts"] >= MAX_STOP_ATTEMPTS or bool(turn.get("stop_expired"))
+                if not exhausted:
+                    return StopRequest(STOP_REQUESTED)
+                if turn["exec_state"] not in ("reserved", "delivered", "ambiguous"):
+                    return StopRequest(STOP_UNCONFIRMED)
+                turn.update(stop_signal_attempts=0, stop_expired=False)
+                return StopRequest(STOP_REQUESTED, True)
             proven = turn["evidence"] == "verified"
             if proven and turn["outcome"] is not None:
                 return StopRequest(STOP_FINISHED)

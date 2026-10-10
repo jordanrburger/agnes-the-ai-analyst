@@ -504,3 +504,28 @@ def test_a_request_older_than_the_expiry_is_unconfirmed_and_no_longer_swept(repo
     assert repo.request_stop(chat_id, "t1", "u_one").state == chat_turns_pg.STOP_UNCONFIRMED
     assert _done(repo, chat_id, "t1", generation, verified=True)
     assert repo.stop_state(chat_id, "t1") == "confirmed"
+
+
+def test_an_explicit_new_stop_restarts_the_bounded_cycle_for_an_open_turn_only(repo, engine, chat_id):
+    generation = repo.acquire_owner(chat_id, A, LEASE)
+    _deliver(repo, chat_id, "open", generation)
+    _deliver(repo, chat_id, "done", generation)
+    repo.request_stop(chat_id, "open", "u_one")
+    repo.request_stop(chat_id, "done", "u_one")
+    assert _done(repo, chat_id, "done", generation, verified=False)
+    with engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "UPDATE chat_turns SET stop_signal_attempts = :n, stop_requested_at = now() - interval '2 hours' "
+                "WHERE chat_id = :c"
+            ),
+            {"n": chat_turns_pg.MAX_STOP_ATTEMPTS, "c": chat_id},
+        )
+    assert repo.stop_state(chat_id, "open") == "unconfirmed"
+    assert repo.request_stop(chat_id, "done", "u_two").state == chat_turns_pg.STOP_UNCONFIRMED
+    restarted = repo.request_stop(chat_id, "open", "u_two")
+    assert (restarted.state, restarted.created) == (chat_turns_pg.STOP_REQUESTED, True)
+    turn = repo.get_turn(chat_id, "open")
+    assert turn["stop_signal_attempts"] == 0 and turn["stop_requested_by"] == "u_two"
+    assert repo.stop_state(chat_id, "open") == "requested"
+    assert [c["turn_id"] for c in repo.claim_unconfirmed_stops(10)] == ["open"]
