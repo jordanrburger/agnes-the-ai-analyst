@@ -733,7 +733,9 @@ def test_an_identified_late_done_is_never_treated_as_the_executing_turns_complet
         await mgr.send_user_message(session.id, "q2", sender_email="u@x", turn_id="t2")
         live.handle.emit({"type": "done", "turn_id": "t1", "completion": "executor_end"})
         await _wait_until(lambda: attempts["late"] >= min(failures + 1, durable_turns.LATE_EVIDENCE_ATTEMPTS))
-        await asyncio.sleep(0.05)
+        if failures < durable_turns.LATE_EVIDENCE_ATTEMPTS:
+            await _wait_until(lambda: fake.turn(session.id, "t1")["stop_confirmed_at"] is not None)
+        await asyncio.sleep(0)
         snapshot = (
             list(live.turns_undone),
             dict(fake.turn(session.id, "t2")),
