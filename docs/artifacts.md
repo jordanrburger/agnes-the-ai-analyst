@@ -243,6 +243,12 @@ Artifacts section's object store). `bucket` and `prefix` are not: every
 stored artifact is addressed under them, so moving either is a migration
 (copy the objects first, then change `instance.yaml`), never a setting.
 
+**Adding an `artifacts:` setting.** Declare it in `app/api/admin.py`
+`_KNOWN_FIELDS` (and its `_ARTIFACTS_EDITABLE_*_KEYS` set) so an admin can
+change it in `/admin/server-config`, or add it to the `NOT_EDITABLE` allowlist
+in `tests/test_artifacts_config_editable.py` with the reason it stays
+file-only. That test fails on a key the resolver reads that is in neither.
+
 **Credentials.** The access key and secret key are a pair of vault rows
 (`artifacts/object_store_access_key`, `artifacts/object_store_secret_key`),
 never `instance.yaml` keys. Set or rotate them on a running instance:
