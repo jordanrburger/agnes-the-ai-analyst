@@ -31,8 +31,16 @@ def catalog(
     query: Optional[str] = typer.Option(
         None, "--query", help="With --metrics: search names, synonyms, descriptions and exact ids."
     ),
-    domain: Optional[str] = typer.Option(None, "--domain", help="With --metrics: only this domain."),
-    source: Optional[str] = typer.Option(None, "--source", help="With --metrics: only this source."),
+    domain: Optional[list[str]] = typer.Option(
+        None, "--domain", help="With --metrics: only this domain; repeat to allow several."
+    ),
+    source: Optional[list[str]] = typer.Option(
+        None, "--source", help="With --metrics: only this source; repeat to allow several."
+    ),
+    model: Optional[list[str]] = typer.Option(
+        None, "--model", help="With --metrics: only metrics declared by this model slug; repeat to allow several."
+    ),
+    no_model: bool = typer.Option(False, "--no-model", help="With --metrics: only metrics no model declares."),
     owner: Optional[str] = typer.Option(None, "--owner", help="With --metrics: mine, unassigned or all."),
     state: Optional[str] = typer.Option(None, "--state", help="With --metrics: approved, lapsed or none."),
     attention: bool = typer.Option(False, "--attention", help="With --metrics: only metrics whose approval needs you."),
@@ -56,6 +64,8 @@ def catalog(
                 "q": query,
                 "domain": domain,
                 "source": source,
+                "model": model,
+                "no_model": "true" if no_model else None,
                 "owner": owner,
                 "state": state,
                 "preset": "attention" if attention else None,

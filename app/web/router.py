@@ -3702,20 +3702,7 @@ def _registry_href_for_metric(row: dict, metric_name: str, user: dict, conn) -> 
         visible = [r for r in rows if _first_inaccessible_table(r, allowed) is None]
         if not visible:
             return None
-        # The filter term is the REGISTRY row's own `name`, not the document's
-        # — identical today (the projector writes one from the other), but the
-        # row can be renamed through `POST /api/admin/metrics` under the same
-        # id, and this link has to match what the All-metrics tab indexes.
-        # `expected` is sorted so a document declaring the same metric name in
-        # two models resolves to the same row on every render.
-        #
-        # The CANONICAL target since the fold (#1707 N5): the flat registry is
-        # the model list's "All metrics" tab, and the term rides `q` in the
-        # query string rather than a `#metrics` fragment — a fragment never
-        # reaches the server, so it could never have chosen the tab. The old
-        # `/catalog/semantics?q=…#metrics` shape still lands, through the 308
-        # on that route; this emitter names where the page now IS.
-        return f"/semantic-layer?tab=all_metrics&q={quote(str(visible[0].get('name') or metric_name))}"
+        return metric_path(str(visible[0]["id"]))
     except Exception as e:  # noqa: BLE001 - the link is best-effort
         logger.warning("/semantic-layer: registry back-link resolution failed: %s", e)
         return None
@@ -3748,7 +3735,9 @@ async def catalog_semantics(request: Request, user: dict = Depends(get_current_u
     Still behind ``get_current_user``: the destination is authenticated, and
     an anonymous 308 into it would only move the login bounce one hop later.
     """
-    params: list[tuple[str, str]] = [("tab", request.query_params.get("tab") or "all_metrics")]
+    params: list[tuple[str, str]] = (
+        [("tab", request.query_params["tab"])] if request.query_params.get("tab") else [("legacy", "1")]
+    )
     params += [(k, v) for k, v in request.query_params.multi_items() if k != "tab"]
     return RedirectResponse(url="/semantic-layer?" + urlencode(params), status_code=308)
 
@@ -3944,6 +3933,14 @@ async def semantic_layer_list(
     are three answers off one list. The check resolves a model's Data Packages
     per row, so a second sweep doubles the page's cost for an answer it has.
     """
+    if tab == "all_metrics":
+        carried: list[tuple[str, str]] = []
+        for key, value in request.query_params.multi_items():
+            if not value or key not in ("q", "model", "no_model", "domain", "source", "from_chat"):
+                continue
+            carried.append(("no_model", "true") if key == "model" and value == "direct" else (key, value))
+        return RedirectResponse(url="/metric-catalog" + ("?" + urlencode(carried) if carried else ""), status_code=308)
+
     from app.web.semantic_layer_view import is_imported, model_dialects, model_of, object_counts, source_label
 
     active_tab = tab if tab in _SEMANTIC_LAYER_LIST_TABS else "models"
