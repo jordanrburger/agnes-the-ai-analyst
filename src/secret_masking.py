@@ -17,6 +17,7 @@ _CREDENTIAL_HEADER_RE = re.compile(
 )
 _CREDENTIAL_SUFFIX_RE = re.compile(r".+[-_](token|secret|key|password|signature)", re.IGNORECASE)
 _CLI_HEADER_START_RE = re.compile(r"(?:^|[ \t])(?:-H|--header)[ \t]*(?:=[ \t]*)?", re.MULTILINE)
+_AUTH_SCHEME_RE = re.compile(r"bearer|basic|token|digest|negotiate|bot", re.IGNORECASE)
 _HEADER_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
 MASKED_HEADER_VALUE = "•" * 8
 
@@ -120,16 +121,14 @@ def _mask_cli_header_arg(line: str, start: int) -> tuple[int, str]:
     if arg.value != "" or arg.quote_at_colon or arg.colon_at != arg.end:
         return arg.end, raw
     nxt = _skip_blanks(line, arg.end)
-    end = arg.end
-    cursor = nxt
-    while cursor < len(line) and line[cursor] != "-" and line[cursor] not in "\r\n":
-        word_end = _scan_shell_arg(line, cursor).end
-        if "://" in line[cursor:word_end]:
-            break
-        end = word_end
-        cursor = _skip_blanks(line, end)
-    if end == arg.end:
+    if nxt >= len(line) or line[nxt] in "\r\n":
         return arg.end, raw
+    scheme_end = _scan_shell_arg(line, nxt).end
+    if _AUTH_SCHEME_RE.fullmatch(line[nxt:scheme_end]) is None:
+        return arg.end, raw
+    credential = _skip_blanks(line, scheme_end)
+    has_credential = credential < len(line) and line[credential] not in "-\r\n"
+    end = _scan_shell_arg(line, credential).end if has_credential else scheme_end
     return end, raw + line[arg.end : nxt] + MASKED_HEADER_VALUE
 
 

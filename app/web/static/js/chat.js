@@ -10685,6 +10685,7 @@ const _CREDENTIAL_HEADER_RE = /^(?:(proxy-)?authorization|(set-)?cookie|(x[-_])?
 const _CREDENTIAL_SUFFIX_RE = /^.+[-_](token|secret|key|password|signature)$/i;
 
 const _CLI_HEADER_START_RE = /(?:^|[ \t])(?:-H|--header)[ \t]*(?:=[ \t]*)?/gm;
+const _AUTH_SCHEME_RE = /^(?:bearer|basic|token|digest|negotiate|bot)$/i;
 const _HEADER_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
 
 function _isCredentialName(name) {
@@ -10780,15 +10781,12 @@ function _maskCliHeaderArg(line, start) {
   }
   if (arg.value !== "" || arg.quoteAtColon || arg.colonAt !== arg.end) return { end: arg.end, text: raw };
   const next = _skipBlanks(line, arg.end);
-  let end = arg.end;
-  let cursor = next;
-  while (cursor < line.length && line[cursor] !== "-" && !_isBreak(line[cursor])) {
-    const wordEnd = _scanShellArg(line, cursor).end;
-    if (line.slice(cursor, wordEnd).includes("://")) break;
-    end = wordEnd;
-    cursor = _skipBlanks(line, end);
-  }
-  if (end === arg.end) return { end: arg.end, text: raw };
+  if (next >= line.length || _isBreak(line[next])) return { end: arg.end, text: raw };
+  const schemeEnd = _scanShellArg(line, next).end;
+  if (!_AUTH_SCHEME_RE.test(line.slice(next, schemeEnd))) return { end: arg.end, text: raw };
+  const credential = _skipBlanks(line, schemeEnd);
+  const hasCredential = credential < line.length && line[credential] !== "-" && !_isBreak(line[credential]);
+  const end = hasCredential ? _scanShellArg(line, credential).end : schemeEnd;
   return { end, text: raw + line.slice(arg.end, next) + _MASKED_HEADER_VALUE };
 }
 
