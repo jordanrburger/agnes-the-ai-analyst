@@ -755,17 +755,17 @@ Webhook-driven Jira ingestion: fetches the full issue, stores raw JSON and attac
 
 *Component · FastAPI*
 
-Admin CRUD over semantic models and sources (Apache Ossie documents) with public export and search, the scheduled semantic-sources refresh, Keboola semantic sync, coverage and mutes, answer feedback, and the auto-draft sweep that spawns headless sessions. Documents are validated before save; the sweep is Postgres-only and a no-op without a local ChatManager.
+Admin CRUD over semantic models and sources (Apache Ossie documents) with public export and search, the scheduled semantic-sources refresh, Keboola semantic sync, coverage and mutes, answer feedback, the auto-draft sweep that spawns headless sessions, and semantic findings and annotations. Documents are validated before save; the sweep is Postgres-only and a no-op without a local ChatManager. Every content read serves the effective document, the stored document with its active semantic annotations applied while the semantic_annotations switch is on; an admin's finding only opens a review proposal.
 
 - Uses:
-  - → `apiSemanticEngine` Semantic layer engine — Fetches, validates, stores and projects documents [in-process]
+  - → `apiSemanticEngine` Semantic layer engine — Fetches, validates, stores and projects documents; submits findings and reads effective documents [in-process]
   - → `gwChatManager` ChatManager — Auto-draft sweep runs headless sessions [in-process]
-  - → `appState` App state — Semantic models, sources, feedback and mutes [SQL]
+  - → `appState` App state — Semantic models, sources, feedback, mutes and semantic annotations [SQL]
 - Used by:
   - ← `apiWorkspaceTemplates` Workspace templates and prompts — Readable semantic models listed in CLAUDE.md [in-process]
   - ← `cliPull` Pull and distribution sync — Semantic-model bundle [HTTPS]
-  - ← `cliKnowledge` Knowledge, semantics and sources commands — Semantic models and feedback [HTTPS]
-  - ← `cliAdminData` Admin commands for data, access and the instance — Semantic models, sources, coverage and feedback [HTTPS]
+  - ← `cliKnowledge` Knowledge, semantics and sources commands — Semantic models, their annotations and feedback [HTTPS]
+  - ← `cliAdminData` Admin commands for data, access and the instance — Semantic models, sources, coverage, feedback, findings and annotations [HTTPS]
   - ← `spaAdminData` Admin pages for data, sources, agents and tokens — Semantic sources [HTTPS]
   - ← `spaCatalog` Catalog, connections and docs pages — Semantic models [HTTPS]
 
@@ -773,7 +773,7 @@ Admin CRUD over semantic models and sources (Apache Ossie documents) with public
 
 *Component · Python*
 
-Fetches Ossie documents (upload, git, or a connection adapter for the Keboola Metastore, Snowflake semantic views and Databricks metric views), validates them against the pinned schema, stores them whole in semantic_models and projects metric_definitions, glossary_terms and column_metadata with a prune scoped to each source. Adapters only return documents and the importer validates and persists them; the Keboola Metastore login sync is a second writer that validates and stores its composed documents itself before projecting them.
+Fetches Ossie documents (upload, git, or a connection adapter for the Keboola Metastore, Snowflake semantic views and Databricks metric views), validates them against the pinned schema, stores them whole in semantic_models and projects metric_definitions, glossary_terms and column_metadata with a prune scoped to each source. Adapters only return documents and the importer validates and persists them; the Keboola Metastore login sync is a second writer that validates and stores its composed documents itself before projecting them. Both sync paths reconcile semantic annotations against the new document at every sync, whatever the switch (a changed base suspends one, a missing object or model orphans it, none is deleted), and project the effective document. It also holds the effective-document merge every reader goes through and the annotation review that turns an approved finding into an annotation.
 
 - Uses:
   - → `gitHosts` Git hosts — Clones registered semantic-model repositories [git]
@@ -781,9 +781,10 @@ Fetches Ossie documents (upload, git, or a connection adapter for the Keboola Me
   - → `snowflake` Snowflake — Semantic views [DuckDB Snowflake extension]
   - → `databricks` Databricks — Unity Catalog metric views [Statement Execution API]
   - → `apiEgressSafety` Egress allowlists and outbound safety — Git host, scheme and token allowlists [in-process]
-  - → `appState` App state — semantic_models and their projections [SQL]
+  - → `appState` App state — semantic_models, their projections, semantic_annotations and semantic improvement proposals [SQL]
 - Used by:
-  - ← `apiSemanticApi` Semantic layer API — Fetches, validates, stores and projects documents [in-process]
+  - ← `apiSemanticApi` Semantic layer API — Fetches, validates, stores and projects documents; submits findings and reads effective documents [in-process]
+  - ← `wkMemoryCapture` Corporate memory capture — Applies an approved semantic finding as a semantic annotation [in-process]
 
 #### Knowledge and memory
 
@@ -878,13 +879,15 @@ Hybrid retrieval over the caller's granted Collection chunks (lexical overlap pl
 
 *Component · FastAPI*
 
-/api/v1/agents CRUD, scope grants and agent-PAT issuance, admin actions on others' agents, instructions, per-agent credentials, execution profile, unattended tool approvals, outbound webhooks, schedules, signed inbound triggers, voice settings and the remember tool. Management is owner-scoped and never accepts an agent PAT or a sandbox principal: creating, deleting and rescoping an agent and minting its PAT need an interactive session, while reads and some edits also accept the owner's user PAT. A memory write binds to the calling session, never the path id.
+/api/v1/agents CRUD, scope grants and agent-PAT issuance, admin actions on others' agents, instructions, per-agent credentials, execution profile, unattended tool approvals, outbound webhooks, schedules, signed inbound triggers, voice settings and the remember tool, which with the owner's suggest action on a pending note stores explicit-capture memory signals and queues a direct improvement run. Management is owner-scoped and never accepts an agent PAT or a sandbox principal: creating, deleting and rescoping an agent and minting its PAT need an interactive session, while reads and some edits also accept the owner's user PAT. A memory write binds to the calling session, never the path id.
 
 - Uses:
   - → `apiAgentAuthority` Agent authority and runs — Owner grants intersected with the declared scope; trigger verification [in-process]
   - → `apiConfig` Runtime configuration, switches and secrets — Agent credentials and encrypted trigger secrets [in-process]
   - → `gwAgentRuns` Agent runs — Queues agent runs for schedules and triggers [job queue]
   - → `appState` App state — Agents, scope, agent PATs, schedules, triggers, webhooks and memories [SQL]
+  - → `wkMemoryCapture` Corporate memory capture — Stores explicit-capture memory signals from remember and a suggested note [in-process]
+  - → `wkMemoryCapture` Corporate memory capture — Queues a direct-only corporate-memory-improve run [job queue]
 - Used by:
   - ← `clientApp` Client application — Signed trigger webhooks [HTTPS + HMAC]
   - ← `apiBuilders` Builder assistants — Applies an agent patch through the agent validators [in-process]
@@ -2315,16 +2318,19 @@ A provider-agnostic structured-extraction client built from the instance ai bloc
 
 *Component · Python, LLM*
 
-Corporate memory capture and review: the signal pass over analysed conversations stores memory_signals; proposal review applies improvement proposals to memory_items within the user's curated domains, automatically under the auto approval policy; corporate-memory-import copies legacy knowledge_items into memory_items; and the legacy corporate-memory job (a no-op when corporate_memory_v2 is on) sends every user's CLAUDE.local.md plus the catalog to one LLM call that must preserve item ids.
+Corporate memory capture and review: the signal pass over analysed conversations stores memory_signals; the improvement agent, run by the hourly corporate-memory-improve job and by a direct-only run an explicit remember or suggested note queues, decides each signal under a claim lease and drains explicit-capture signals one at a time; proposal review applies improvement proposals to memory_items within the user's curated domains, automatically under the auto approval policy, and hands an admin's decision on a semantic-layer proposal to the semantic layer engine, which writes the semantic annotation in the same transaction; corporate-memory-import copies legacy knowledge_items into memory_items; and the legacy corporate-memory job (a no-op when corporate_memory_v2 is on) sends every user's CLAUDE.local.md plus the catalog to one LLM call that must preserve item ids.
 
 - Uses:
   - → `wkLlmClient` LLM extraction client — Catalog refresh, signal extraction, tagging and contradiction detection [in-process]
   - → `wkSessionAnalysis` Session facet analysis — Conversation records and knowledge-signal references [in-process]
   - → `wkAnonymize` Anonymization — Redacts contact details before storing [in-process]
   - → `stateDisk` Instance data disk — Uploaded CLAUDE.local.md files and refresh hashes [File]
-  - → `appState` App state — knowledge_items, memory_signals and detection runs [SQL]
+  - → `appState` App state — knowledge_items, memory_signals with their claim leases, improvement proposals and detection runs [SQL]
+  - → `apiSemanticEngine` Semantic layer engine — Applies an approved semantic finding as a semantic annotation [in-process]
 - Used by:
   - ← `apiKnowledgeApi` Corporate memory and knowledge API — Collector, governance and contradiction detection [in-process]
+  - ← `apiAgentsApi` Agent profiles API — Stores explicit-capture memory signals from remember and a suggested note [in-process]
+  - ← `apiAgentsApi` Agent profiles API — Queues a direct-only corporate-memory-improve run [job queue]
   - ← `apiInstanceAdmin` Instance admin and operations — Refreshes the corporate-memory catalog on the scheduler's call [in-process]
   - ← `apiSessionPipeline` Session pipeline — Captures memory signals; scores confidence and detects contradictions [in-process]
   - ← `wkRuntime` Job runtime — corporate-memory [in-process]
@@ -2655,8 +2661,8 @@ Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, a
   - ← `apiManifest` Distribution and sync API — sync_state, table_registry and subscriptions [SQL]
   - ← `apiSourceConnections` Source connections — Connections; RBAC-filtered views of system tables [SQL]
   - ← `apiJiraConnector` Jira connector — Jira token and webhook secret from the vault [SQL]
-  - ← `apiSemanticApi` Semantic layer API — Semantic models, sources, feedback and mutes [SQL]
-  - ← `apiSemanticEngine` Semantic layer engine — semantic_models and their projections [SQL]
+  - ← `apiSemanticApi` Semantic layer API — Semantic models, sources, feedback, mutes and semantic annotations [SQL]
+  - ← `apiSemanticEngine` Semantic layer engine — semantic_models, their projections, semantic_annotations and semantic improvement proposals [SQL]
   - ← `apiKnowledgeApi` Corporate memory and knowledge API — knowledge_items, memory domains, digests and suggestions [SQL]
   - ← `apiCollectionsApi` Collections and fact graph API — Corpora, chunks, the fact graph and ontology drafts [SQL]
   - ← `apiCollectionsIngest` Collections ingestion — corpus_files, corpus_chunks and the derived table's registry row [SQL]
@@ -2716,7 +2722,7 @@ Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, a
   - ← `wkCrawler` SharePoint crawler — corpus_files, extraction_runs, connection state, mirrored groups and grants [SQL]
   - ← `wkAnonymize` Anonymization — Reads or provisions the anonymization/hmac_key vault row [SQL]
   - ← `wkFacts` Fact extraction — Graph facts, the LLM response cache and per-connection facts state [SQL]
-  - ← `wkMemoryCapture` Corporate memory capture — knowledge_items, memory_signals and detection runs [SQL]
+  - ← `wkMemoryCapture` Corporate memory capture — knowledge_items, memory_signals with their claim leases, improvement proposals and detection runs [SQL]
   - ← `wkSessionAnalysis` Session facet analysis — Chat sessions and messages, facets, topics and export watermarks [SQL]
   - ← `wkKnowledgePackaging` Knowledge packaging and digests — Corpus chunks and files, file corpora and knowledge_digests [SQL]
   - ← `wkMarketplaceSync` Marketplace sync — marketplace_registry rows and sync state [SQL]
@@ -2929,7 +2935,7 @@ agnes query, catalog, schema, describe, sample, explore, search and snapshot. sc
 Commands over semantic models, the glossary, collections, the fact graph, in-app documentation, connector attachments and the user's own data-source credentials, plus the bundled CLI skills. Thin REST clients; collection file and job paths and documentation slugs are percent-encoded, other ids are interpolated as typed.
 
 - Uses:
-  - → `apiSemanticApi` Semantic layer API — Semantic models and feedback [HTTPS]
+  - → `apiSemanticApi` Semantic layer API — Semantic models, their annotations and feedback [HTTPS]
   - → `apiCatalog` Catalog and table metadata API — Glossary [HTTPS]
   - → `apiCollectionsApi` Collections and fact graph API — Collections and the fact graph [HTTPS]
   - → `apiOnboarding` Onboarding and self-service API — Documentation and the connector manifest [HTTPS]
@@ -3065,7 +3071,7 @@ agnes admin for the registry, metadata, grants and groups, source connections, d
   - → `wkLlmClient` LLM extraction client — agnes admin autodoc generates table descriptions [in-process]
   - → `appState` App state — Break-glass grants, metric import and database repair on the server host [SQL]
   - → `apiMcpSources` MCP sources — MCP sources and tool grants [HTTPS]
-  - → `apiSemanticApi` Semantic layer API — Semantic models, sources, coverage and feedback [HTTPS]
+  - → `apiSemanticApi` Semantic layer API — Semantic models, sources, coverage, feedback, findings and annotations [HTTPS]
   - → `apiCollectionsApi` Collections and fact graph API — SharePoint connections and extraction runs [HTTPS]
   - → `apiStackApi` Stack and library API — Data packages [HTTPS]
   - → `apiCatalog` Catalog and table metadata API — Table metadata and metric import [HTTPS]

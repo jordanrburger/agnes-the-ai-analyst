@@ -9,7 +9,7 @@ from pathlib import Path
 
 import typer
 
-from cli.client import api_delete, api_get, api_post, api_put, error_detail
+from cli.client import api_delete, api_get, api_post, api_put, error_detail, error_detail_object
 from cli.config import get_token, resolve_server_url
 from src.metric_yaml import SINGLE_FILE_PRUNE_REFUSAL, discover_metric_files
 from src.repositories import (
@@ -296,6 +296,10 @@ def validate_metrics():
 
 
 def _fail(resp) -> None:
+    detail = error_detail_object(resp)
+    if resp.status_code == 404 and isinstance(detail, dict) and detail.get("code") == "feature_disabled":
+        typer.echo("Error: metric governance is turned off on this instance.", err=True)
+        raise typer.Exit(1)
     typer.echo(f"Error ({resp.status_code}): {error_detail(resp)}", err=True)
     raise typer.Exit(1)
 

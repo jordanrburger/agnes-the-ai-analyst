@@ -174,16 +174,16 @@ apiJiraConnector -> stateDisk "Raw issue JSON and attachments" "File"
 apiJiraConnector -> wkRuntime "Queues a deduplicated jira-refresh" "job queue"
 apiJiraConnector -> appState "Jira token and webhook secret from the vault" "SQL"
 
-apiSemanticApi -> apiSemanticEngine "Fetches, validates, stores and projects documents" "in-process"
+apiSemanticApi -> apiSemanticEngine "Fetches, validates, stores and projects documents; submits findings and reads effective documents" "in-process"
 apiSemanticApi -> gwChatManager "Auto-draft sweep runs headless sessions" "in-process"
-apiSemanticApi -> appState "Semantic models, sources, feedback and mutes" "SQL"
+apiSemanticApi -> appState "Semantic models, sources, feedback, mutes and semantic annotations" "SQL"
 
 apiSemanticEngine -> gitHosts "Clones registered semantic-model repositories" "git"
 apiSemanticEngine -> keboola "Metastore semantic models, metrics and glossary" "HTTPS"
 apiSemanticEngine -> snowflake "Semantic views" "DuckDB Snowflake extension"
 apiSemanticEngine -> databricks "Unity Catalog metric views" "Statement Execution API"
 apiSemanticEngine -> apiEgressSafety "Git host, scheme and token allowlists" "in-process"
-apiSemanticEngine -> appState "semantic_models and their projections" "SQL"
+apiSemanticEngine -> appState "semantic_models, their projections, semantic_annotations and semantic improvement proposals" "SQL"
 
 apiKnowledgeApi -> apiKnowledgeSearch "Fans one query over collections, knowledge and tables" "in-process"
 apiKnowledgeApi -> wkMemoryCapture "Collector, governance and contradiction detection" "in-process"
@@ -218,6 +218,8 @@ apiAgentsApi -> apiAgentAuthority "Owner grants intersected with the declared sc
 apiAgentsApi -> apiConfig "Agent credentials and encrypted trigger secrets" "in-process"
 apiAgentsApi -> gwAgentRuns "Queues agent runs for schedules and triggers" "job queue"
 apiAgentsApi -> appState "Agents, scope, agent PATs, schedules, triggers, webhooks and memories" "SQL"
+apiAgentsApi -> wkMemoryCapture "Stores explicit-capture memory signals from remember and a suggested note" "in-process"
+apiAgentsApi -> wkMemoryCapture "Queues a direct-only corporate-memory-improve run" "job queue"
 
 apiBuilders -> wkLlmClient "Builder turn on the configured provider" "in-process"
 apiBuilders -> apiAgentsApi "Applies an agent patch through the agent validators" "in-process"

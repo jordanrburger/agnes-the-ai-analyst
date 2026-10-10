@@ -614,11 +614,14 @@ class TestArchiveRestoreDelete:
         repo.archive_session(sid)
 
         free_during_delete: list[bool] = []
-        real_conn = repo._conn
+        real_conn = repo._shared_conn
 
         class _ProbingConn:
             def __init__(self, inner):
                 self._inner = inner
+
+            def cursor(self):
+                return self
 
             def __getattr__(self, name):
                 return getattr(self._inner, name)

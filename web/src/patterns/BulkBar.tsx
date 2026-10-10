@@ -1,0 +1,46 @@
+import { Button } from '@keboola/design'
+
+export interface BulkAction {
+  label: string
+  onClick: () => void
+  tone?: 'danger'
+  disabled?: boolean
+}
+
+export interface BulkBarProps {
+  count: number
+  label: string
+  actions: BulkAction[]
+  onClear: () => void
+  busy?: boolean
+}
+
+export function BulkBar({ count, label, actions, onClear, busy = false }: BulkBarProps) {
+  if (count === 0) return null
+  return (
+    <div className="bulk-bar">
+      <div className="bulk-bar__card" role="group" aria-label={label}>
+        <span className="bulk-bar__count" aria-live="polite">
+          {count} selected
+        </span>
+        <span className="bulk-bar__actions">
+          {actions.map((action) => (
+            <Button
+              key={action.label}
+              type="button"
+              size="small"
+              variant={action.tone === 'danger' ? 'danger' : 'outline'}
+              disabled={busy || action.disabled}
+              onClick={action.onClick}
+            >
+              {action.label}
+            </Button>
+          ))}
+        </span>
+        <Button type="button" size="small" variant="inline" disabled={busy} onClick={onClear}>
+          Clear
+        </Button>
+      </div>
+    </div>
+  )
+}

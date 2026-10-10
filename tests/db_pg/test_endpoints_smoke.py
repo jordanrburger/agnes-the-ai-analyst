@@ -12,6 +12,7 @@ from datetime import UTC, datetime
 import pyarrow as pa
 import pytest
 
+from app.api.ui_previews import PREVIEW_SWITCHES
 from tests.helpers.factories import (
     make_agent_zip,
     make_bad_desc_zip,
@@ -507,6 +508,51 @@ class TestMemoryReviewSmoke:
         r = c.get("/api/memory/proposals", headers=h)
         assert r.status_code == 403, r.text
         assert r.json()["detail"] == {"error": "not_a_curator"}
+
+
+class TestSemanticAnnotationsSmoke:
+    COVERED_ROUTES = {
+        "POST /api/admin/semantic-findings",
+        "GET /api/admin/semantic-annotations",
+        "GET /api/admin/semantic-annotations/{annotation_id}",
+        "GET /api/semantic-models/{slug}/annotations",
+    }
+
+    def test_reads(self, seeded_app_both, monkeypatch):
+        monkeypatch.setattr("app.api.semantic_annotations.annotations_enabled", lambda: True)
+        c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
+        assert c.get("/api/semantic-models/missing/annotations", headers=h).status_code == 404
+        responses = [
+            c.get("/api/admin/semantic-annotations", headers=h),
+            c.get("/api/admin/semantic-annotations/sann_missing", headers=h),
+        ]
+        if seeded_app_both["backend"] == "duckdb":
+            assert [r.status_code for r in responses] == [501] * 2, [r.text for r in responses]
+            assert {r.json()["error"] for r in responses} == {"requires_postgres_backend"}
+            return
+        assert responses[0].status_code == 200, responses[0].text
+        assert responses[0].json() == {"annotations": []}
+        assert responses[1].status_code == 404, responses[1].text
+        assert responses[1].json()["detail"] == {"error": "annotation_not_found"}
+
+    def test_submit_validates(self, seeded_app_both, monkeypatch):
+        monkeypatch.setattr("app.api.semantic_annotations.annotations_enabled", lambda: True)
+        monkeypatch.setattr("src.semantic.annotation_review.annotations_enabled", lambda: True)
+        c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
+        r = c.post("/api/admin/semantic-findings", json={"address": "bad", "statement": "s"}, headers=h)
+        if seeded_app_both["backend"] == "duckdb":
+            assert r.status_code == 501, r.text
+            assert r.json()["error"] == "requires_postgres_backend"
+            return
+        assert r.status_code == 422, r.text
+        assert r.json()["detail"]["error"] == "invalid_address"
+
+    def test_requires_admin(self, seeded_app_both):
+        c, h = seeded_app_both["client"], _analyst_headers(seeded_app_both)
+        assert c.get("/api/admin/semantic-annotations", headers=h).status_code == 403
+        assert c.get("/api/admin/semantic-annotations/sann_missing", headers=h).status_code == 403
+        r = c.post("/api/admin/semantic-findings", json={"address": "x#y", "statement": "s"}, headers=h)
+        assert r.status_code == 403, r.text
 
 
 class TestArtifactsStoreProbeSmoke:
@@ -4976,15 +5022,17 @@ class TestTelemetryIngestAdminSmoke:
 
 
 class TestUiPreviewsSmoke:
-    def test_routes_answer_per_backend(self, seeded_app_both):
+    def test_routes_answer_per_backend(self, seeded_app_both, monkeypatch):
+        monkeypatch.setitem(PREVIEW_SWITCHES, "example-preview", "example_preview")
+        monkeypatch.setattr("app.api.ui_previews.switch_value", lambda _name: False)
         s = seeded_app_both
         c = s["client"]
         calls = (
-            c.get("/api/ui-previews/artifacts-list", headers=_analyst_headers(s)),
-            c.put("/api/ui-previews/artifacts-list/feedback", json={"vote": 1}, headers=_analyst_headers(s)),
-            c.post("/api/ui-previews/artifacts-list/visit", headers=_analyst_headers(s)),
+            c.get("/api/ui-previews/example-preview", headers=_analyst_headers(s)),
+            c.put("/api/ui-previews/example-preview/feedback", json={"vote": 1}, headers=_analyst_headers(s)),
+            c.post("/api/ui-previews/example-preview/visit", headers=_analyst_headers(s)),
         )
-        summary = c.get("/api/admin/ui-previews/artifacts-list/feedback", headers=_admin_headers(s))
+        summary = c.get("/api/admin/ui-previews/example-preview/feedback", headers=_admin_headers(s))
         if s["backend"] != "pg":
             for r in (*calls, summary):
                 _assert_issue_501(r)

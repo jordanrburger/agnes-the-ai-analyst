@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import pytest
 
+from tests.metric_governance_helpers import enable_metric_governance
+
 from tests.db_pg._parity_sweep_util import build_seeded_client
 
 METRIC_ID = "revenue/mrr"
@@ -9,6 +11,12 @@ METRIC_ID = "revenue/mrr"
 
 def _h(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}
+
+
+@pytest.fixture(autouse=True)
+def _metric_governance_on(tmp_path, monkeypatch):
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    enable_metric_governance(monkeypatch)
 
 
 @pytest.fixture
@@ -263,6 +271,12 @@ def test_catalog_summary_filters_and_attention_preset(approvals_env):
     assert _ids(_catalog(client, admin_token, owner="mine")) == {METRIC_ID}
     assert _ids(_catalog(client, admin_token, owner="unassigned")) == {"ops/tickets"}
     assert _ids(_catalog(client, admin_token, q="mrr")) == {METRIC_ID}
+    assert payload["facets"]["model"] == {}
+    assert payload["facets"]["no_model"] == {"count": 2}
+    assert _ids(_catalog(client, admin_token, no_model="true")) == {METRIC_ID, "ops/tickets"}
+    assert _ids(_catalog(client, admin_token, model="direct")) == set()
+    assert _ids(_catalog(client, admin_token, domain=["ops", "nope"])) == {"ops/tickets"}
+    assert _ids(_catalog(client, admin_token, model="no-such-model")) == set()
     assert _ids(_catalog(client, admin_token, preset="attention")) == {METRIC_ID, "ops/tickets"}
     assert _approve(client, admin_token).status_code == 200
     assert _ids(_catalog(client, admin_token, state="approved")) == {METRIC_ID}

@@ -409,6 +409,8 @@
         var self = this;
         var ticket = (this._ticket || 0) + 1;
         this._ticket = ticket;
+        var boundQuery = attr(this, "query").slice(0, 64);
+        if (boundQuery) { this.setAttribute("data-agnes-query", boundQuery); }
         var requested = this._selection
           ? { filters: JSON.parse(JSON.stringify(this._selection.filters)), range: this._selection.range }
           : null;
@@ -522,6 +524,7 @@
     var columns = requested.length ? requested : result.columns;
     var labels = csv(attr(el, "labels"));
     var indexes = columns.map(function (column) { return result.columns.indexOf(column); });
+    var keyIndex = attr(el, "key") ? result.columns.indexOf(attr(el, "key")) : -1;
     var shown = result.rows.slice(0, TABLE_ROW_LIMIT);
     var numeric = indexes.map(function (index) {
       return index >= 0 && shown.length > 0 && shown.every(function (row) {
@@ -539,6 +542,8 @@
     var body = node("tbody");
     shown.forEach(function (row) {
       var tr = node("tr");
+      var rowKey = keyIndex >= 0 && row[keyIndex] !== null && row[keyIndex] !== undefined ? String(row[keyIndex]) : "";
+      if (rowKey && rowKey.length <= 200) { tr.setAttribute("data-agnes-key", rowKey); }
       indexes.forEach(function (index, i) {
         var raw = index >= 0 ? row[index] : null;
         var text = raw === null || raw === undefined ? "" : numeric[i] ? formatNumber(toNumber(raw), "number", "") : String(raw);
@@ -645,18 +650,28 @@
       var link = node("a", null, "Check numbers");
       var resultId = result.resultId && /^[A-Za-z0-9_-]{1,64}$/.test(result.resultId) ? result.resultId : "";
       link.href = "/p/" + encodeURIComponent(share) + "/numbers" + (resultId ? "?result=" + encodeURIComponent(resultId) : "");
-      link.target = "_top";
-      link.addEventListener("click", function (event) {
-        if (window.parent === window) { return; }
-        event.preventDefault();
-        window.parent.postMessage({ type: "open-numbers", result: resultId || null }, "*");
-      });
+      if (window.parent === window) {
+        link.target = "_top";
+      } else if (inDock()) {
+        link.target = "_top";
+        link.addEventListener("click", function (event) {
+          event.preventDefault();
+          window.parent.postMessage({ type: "open-numbers", result: resultId || null }, "*");
+        });
+      } else {
+        link.target = "_blank";
+        link.rel = "noopener";
+      }
       var line = node("div", "agnes-note");
       line.appendChild(link);
       wrap.appendChild(line);
     }
     replace(el, wrap);
     scheduleExpiry(verification);
+  }
+
+  function inDock() {
+    try { return new URLSearchParams(window.location.search).get("ask") === "1"; } catch (err) { return false; }
   }
 
   function queryOf(el) { return [attr(el, "query")]; }

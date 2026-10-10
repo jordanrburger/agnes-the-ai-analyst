@@ -12,10 +12,10 @@ import {
 } from '@keboola/design/icons'
 import { useRef, useState, type MouseEvent, type ReactNode } from 'react'
 import type { Column } from '../../patterns'
-import { Snippet } from '../artifacts-preview/ArtifactRow'
-import { plural } from '../artifacts-preview/format'
-import { T } from '../artifacts-preview/styles'
-import type { ArtifactRowData } from '../artifacts-preview/types'
+import { Snippet } from './Snippet'
+import { plural } from './format'
+import { T } from './styles'
+import type { ArtifactRowData } from './types'
 import type { Property } from './Display'
 
 const EXPIRY_WARNING_DAYS = 14

@@ -63,7 +63,7 @@ PR descriptions and CHANGELOG stay English.
    in docs, PRs and commits.
 7. **Scope discipline + issue economy.** Don't refactor unrelated code; fix or
    close, don't spawn issues.
-8. **Web pages** extend `base_page.html` / `base_ds.html`, never `base.html`. A page with a `route` record in its `web/pages/<page>.json` fragment is React instead: compose it from a `web/src/patterns/` archetype, keep both heads of a flipped page in step (the `mirror` record in `web/pages/<page>.json`), and give a brand-new page `"legacy": false` (`docs/frontend-spa.md`).
+8. **Web pages.** A new page is React: one archetype from `web/src/patterns/`, its slots filled from the pattern catalogue `web/src/patterns/README.md` (read it before planning), a route record with `"legacy": false` (`docs/frontend-spa.md`). Keep both heads of a flipped page in step (the `mirror` record in `web/pages/<page>.json`). A change to a page still on Jinja stays in Jinja: extend `base_page.html` / `base_ds.html`, never `base.html`.
 9. **On-prem parity.** The same code runs on the managed cloud fleet and on a
    customer's own infrastructure. Do not add a dependency on a cloud
    provider's own service (Secret Manager, a native GCS/S3/Blob client, a
@@ -105,7 +105,7 @@ Read the one `agnes-conventions/references/*.md` that fits the task:
 |---|---|
 | New data source | `connector.md` |
 | New REST endpoint | `endpoint-rbac.md` |
-| New dashboard page | `web-page.md` |
+| New web page or UI change | `web-page.md` |
 | New repository / method | `repo-parity.md` |
 | Schema change | `migration.md` |
 | New route / job kind / MCP tool / bot command | `audit.md` |

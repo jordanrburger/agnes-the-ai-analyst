@@ -2,16 +2,18 @@ from __future__ import annotations
 
 import pytest
 
+from app.api.ui_previews import PREVIEW_SWITCHES
 from app.auth.dependencies import get_current_user
 from app.auth.session_principal import AgentPrincipal
 from tests.db_pg.test_artifacts_api_pg import _auth, _skip_unless_pg
 
-KEY = "artifacts-list"
+KEY = "example-preview"
 
 
 @pytest.fixture
 def switch_on(monkeypatch):
     monkeypatch.setenv("AGNES_ARTIFACTS_ENABLED", "1")
+    monkeypatch.setitem(PREVIEW_SWITCHES, KEY, "example_preview")
     state = {"on": True}
     monkeypatch.setattr("app.api.ui_previews.switch_value", lambda name: state["on"])
     return state
@@ -190,19 +192,3 @@ def test_audit_record_has_no_comment(state_backend, seeded_app_both, switch_on, 
     assert calls[0]["action"] == "ui_preview.feedback_submitted"
     assert calls[0]["params"] == {"preview_key": KEY, "vote": 1}
     assert "secret words" not in repr(calls[0])
-
-
-def test_both_artifacts_pages_share_the_switch_and_keep_separate_votes(
-    state_backend, seeded_app_both, switch_on
-):
-    _skip_unless_pg(state_backend)
-    from app.api.ui_previews import preview_enabled
-
-    c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
-    assert preview_enabled("artifacts-list") and preview_enabled("artifacts-filters")
-    assert _put(c, tok, vote=1, key="artifacts-list").status_code == 200
-    assert _put(c, tok, vote=-1, key="artifacts-filters").status_code == 200
-    assert c.get("/api/ui-previews/artifacts-list", headers=_auth(tok)).json()["my_feedback"]["vote"] == 1
-    assert c.get("/api/ui-previews/artifacts-filters", headers=_auth(tok)).json()["my_feedback"]["vote"] == -1
-    switch_on["on"] = False
-    assert not preview_enabled("artifacts-list") and not preview_enabled("artifacts-filters")

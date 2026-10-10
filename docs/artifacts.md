@@ -878,6 +878,11 @@ session.
 
 ### Verified numbers: metric queries
 
+Behind the `metric_governance` switch (`features.metric_governance_enabled`, off by default, read on every
+call). Off: publishing a `metric` entry is refused with `422 feature_disabled`, existing metric entries are
+served as `unverified` with reason `feature_disabled` (rows are not withheld), `/p/{share}/numbers` answers
+404 and the reader menu has no "Check numbers" entry.
+
 A `queries.json` entry has either `sql` or `metric`, never both. A metric
 entry names an approved metric and the request to answer, and Agnes (not the
 bundle) compiles the SQL:
@@ -1281,10 +1286,10 @@ views:
   is in (a plain read grant, an everyone-scoped grant, or a Commenter/Editor
   role) or through instance-wide visibility (`instance` + `everyone`). The
   same four routes `app.artifacts.access.effective_level` accepts, so the
-  list never shows a row the artifact page would refuse. On the page it is
-  grouped **by group** (an artifact reachable through two groups is listed
-  under each; instance-wide and everyone-scoped sharing both appear under
-  *Everyone*) or **by owner**, switchable.
+  list never shows a row the artifact page would refuse. On the page this
+  is the *Sent to me* tab, which keeps what reached the caller directly or
+  through one of their groups and leaves everyone-scoped sharing to *All I
+  can see*.
 - **All I can see** — both (the default).
 
   Neither view lists someone else's `public` artifact that reaches the
@@ -1297,7 +1302,8 @@ views:
 - **All on instance** — every artifact, admins only (`403 admin_required`
   for anyone else on the API).
 
-The page remembers the last view and grouping per browser (localStorage).
+The page keeps its layout (Grid or List), each tab's display choices and
+saved views per browser (localStorage).
 Search (`q`) matches the title, the owner's name or email, the caller's
 own tags and the head version's [summary and keywords](#summaries-and-keywords),
 as a literal case-insensitive substring over the whole set, not just the
@@ -1636,8 +1642,8 @@ has one notifications section, and what it is depends on who you are there:
   *my agent* is your own watch on the artifact through one of your agent
   channels (see [Watches](#watches)), so it gets the same digest, agent run
   and answer delivery as any watch (version and comment events; reads go
-  to URL webhooks only). A muted line points to *Shared with me* for
-  watching.
+  to URL webhooks only). A muted line points to the artifacts list for
+  watching others.
 - **Anyone else who can read it — *Watch this artifact*.** See
   [Watches](#watches); a reader can also watch straight from the artifacts
   list.
@@ -1737,12 +1743,12 @@ invalid_content`). A comment change reaches a watcher only for a comment they
 may see: always while comments are visible to everyone; otherwise only
 Editors and the comment's own author are told.
 
-**Watch from the list.** On `/artifacts` every row that is not yours (under
-*Shared with me* and *All I can see*) has a **Watch / Watching ✓** toggle. The
+**Watch from the list.** On `/artifacts` every row, your own included, has a
+**Watch** eye, and several selected rows can be watched at once. The
 first watch asks where changes go — pick one of your channels or set one up
 ("My agent" or "A URL") — and that channel becomes your **default**; every
 later Watch is one click, for new versions and comments. The **Watching**
-filter shows only what you watch. The default is marked on *My watches*,
+tab shows only what you watch. The default is marked on *My watches*,
 where *Make default* switches it. REST: `POST /api/artifacts/{id}/watches`
 without `channel` uses the default (`409 no_default_channel` when there is
 none); `PATCH /api/me/artifact-watch-channels/{id} {"is_default": true}`
@@ -2659,8 +2665,8 @@ field.
 **Where they come from.**
 
 - **Built in.** Starters ship in the image. Document types: `design-proposal`,
-  `data-report`, `findings-report`, `strategy-brief`, `living-register`,
-  `runbook`, `company-strategy`, `product-feature` and `e2e-test-plan`;
+  `data-report`, `findings-report`, `strategy-brief`, `living-register`, `runbook`,
+  `company-strategy`, `product-feature`, `e2e-test-plan` and `decision-report`;
   writing styles: `plain-language`, `plain-language-cs`,
   `simple-technical-english`, `simple-technical-english-strict`,
   `concise-executive` and `explainer`. Referenced as `agnes/<slug>@<n>` (the first five

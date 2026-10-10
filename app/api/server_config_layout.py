@@ -1298,6 +1298,15 @@ FIELDS: dict[str, _Field] = {
         "help": "A page with news about Agnes for everyone.",
         "control": "toggle",
     },
+    "features.metric_governance_enabled": {
+        "label": "Metric governance",
+        "area": "knowledge",
+        "group": "Optional pages",
+        "tier": "advanced",
+        "help": "Metric approvals, the Metrics catalog and verified numbers in "
+        "Artifacts. Off by default.",
+        "control": "toggle",
+    },
     "features.knowledge_digests_enabled": {
         "label": "Show knowledge digests page",
         "area": "knowledge",
@@ -1368,16 +1377,6 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Lets the MCP server start faster on Windows by skipping some "
         "console setup. Off by default until verified on Windows.",
-    },
-    "features.artifacts_list_preview": {
-        "label": "Offer new artifacts list preview",
-        "area": "integrations",
-        "group": "Artifacts",
-        "tier": "basic",
-        "help": "Invites every user to try the new artifacts list, with a "
-        "banner, a preview page and a thumbs vote with optional "
-        "comment. Off hides all of it.",
-        "hidden": "internal",
     },
     "features.issue_reports_enabled": {
         "label": "Show Report a problem",
@@ -1547,6 +1546,15 @@ FIELDS: dict[str, _Field] = {
         "group": "Optional pages",
         "tier": "advanced",
         "help": "A top-10 list of the most active people, visible to everyone.",
+        "control": "toggle",
+    },
+    "features.telemetry_session_download": {
+        "label": "Let people download their telemetry sessions",
+        "area": "privacy",
+        "group": "Optional pages",
+        "tier": "advanced",
+        "help": "Adds Download to sessions sent over telemetry in the Activity center. "
+        "Only the person who owns a session can download it.",
         "control": "toggle",
     },
     "data_source.type": {
@@ -2158,6 +2166,16 @@ FIELDS: dict[str, _Field] = {
         "re-analyzes past history once when turned on.",
         "control": "toggle",
         "essential": 28,
+    },
+    "semantic_layer.annotations_enabled": {
+        "label": "Turn on semantic annotations",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "basic",
+        "help": "Lets admins approve reviewed caveats and corrections to semantic "
+        "models a source owns; every reader of the model then receives them. "
+        "Turning it off hides them without deleting them.",
+        "control": "toggle",
     },
     "materialize.lock_ttl_seconds": {
         "label": "Reclaim stale lock after",

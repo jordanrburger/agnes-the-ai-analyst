@@ -8,6 +8,11 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
+from tests.metric_governance_helpers import enable_metric_governance
+import sqlalchemy as sa
+
+import app.api.metric_approvals  # noqa: F401
+import src.semantic.metric_approval  # noqa: F401
 from src.artifacts.errors import ArtifactError
 from src.artifacts.queries import InvalidQueries
 from tests.artifacts import reader_fixtures as _fx
@@ -81,6 +86,11 @@ class Owners:
         return None
 
 
+@pytest.fixture(autouse=True)
+def _metric_governance_on(e2e_env, monkeypatch):
+    enable_metric_governance(monkeypatch)
+
+
 @pytest.fixture
 def catalog(repos, monkeypatch):
     rows = Catalog()
@@ -149,7 +159,11 @@ def metrics(pg_engine, repos, catalog, sync_states, monkeypatch):
             max_age_s=max_age_s,
         )
 
-    return {"metric_repo": metric_repo, "approvals": approvals, "policies": policies, "approve": approve}
+    yield {"metric_repo": metric_repo, "approvals": approvals, "policies": policies, "approve": approve}
+    with pg_engine.begin() as conn:
+        conn.execute(sa.text("DELETE FROM metric_execution_policies WHERE metric_id = :m"), {"m": METRIC_ID})
+        conn.execute(sa.text("DELETE FROM metric_approvals WHERE metric_id = :m"), {"m": METRIC_ID})
+        conn.execute(sa.text("DELETE FROM metric_definitions WHERE id = :m"), {"m": METRIC_ID})
 
 
 @pytest.fixture
@@ -204,8 +218,6 @@ def test_publish_pins_the_approval_and_records_metric_usage(svc, repos, metrics,
     assert version["queries_metrics"] == [
         {"query_name": "mrr_by_country", "metric_id": METRIC_ID, "approval_id": approval["id"]}
     ]
-    import sqlalchemy as sa
-
     with pg_engine.connect() as conn:
         rows = conn.execute(sa.text("SELECT query_name, metric_id FROM artifact_metric_usage")).all()
     assert rows == [("mrr_by_country", METRIC_ID)]
