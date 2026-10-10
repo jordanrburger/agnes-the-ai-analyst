@@ -1,5 +1,6 @@
 """Metrics API endpoints — CRUD for metric definitions stored in DuckDB."""
 
+import json
 from typing import Any, List, Literal, Optional
 
 import duckdb
@@ -48,6 +49,20 @@ def with_description_text(metric: dict) -> dict:
     wants the stored source keeps getting it.
     """
     return {**metric, "description_text": plain_description(metric)}
+
+
+def decode_json_objects(metric: dict) -> dict:
+    out = dict(metric)
+    for key in ("sql_variants", "validation"):
+        value = out.get(key)
+        if isinstance(value, str):
+            try:
+                value = json.loads(value)
+            except ValueError:
+                value = None
+        if key in out or value is not None:
+            out[key] = value if isinstance(value, dict) else {}
+    return out
 
 
 def _metric_table_names(metric: dict) -> List[str]:
@@ -199,7 +214,7 @@ async def get_metric(
 
     block = approval_block(metric)
     return {
-        **with_description_text(metric),
+        **with_description_text(decode_json_objects(metric)),
         "approval": block,
         **detail_extras(metric, block, request, user, conn),
     }

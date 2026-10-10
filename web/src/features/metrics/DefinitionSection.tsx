@@ -5,8 +5,23 @@ import { definitionOf, type MetricRow } from './types'
 const list = (values: readonly string[] | undefined) =>
   values && values.length > 0 ? values.join(', ') : ''
 
+function variantsOf(raw: unknown): Record<string, string> {
+  let value = raw
+  if (typeof value === 'string') {
+    try {
+      value = JSON.parse(value)
+    } catch {
+      return {}
+    }
+  }
+  return value && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, string>)
+    : {}
+}
+
 export function DefinitionSection({ row }: { row: MetricRow }) {
   const def = definitionOf(row)
+  const variants = variantsOf(def.sql_variants)
   const tables =
     def.tables && def.tables.length > 0 ? def.tables : def.table_name ? [def.table_name] : []
   const facts: Fact[] = [
@@ -51,10 +66,10 @@ export function DefinitionSection({ row }: { row: MetricRow }) {
           </pre>
         </>
       )}
-      {def.sql_variants && Object.keys(def.sql_variants).length > 0 && (
+      {Object.keys(variants).length > 0 && (
         <>
           <h4>Variants</h4>
-          {Object.entries(def.sql_variants).map(([variant, sql]) => (
+          {Object.entries(variants).map(([variant, sql]) => (
             <div key={variant} className="tw:flex tw:flex-col tw:gap-1">
               <code>{variant}</code>
               <pre className="tw:m-0 tw:max-h-96 tw:overflow-auto tw:whitespace-pre-wrap tw:break-all tw:rounded-md tw:bg-muted tw:p-3 tw:font-mono tw:text-xs">

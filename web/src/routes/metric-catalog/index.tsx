@@ -6,10 +6,13 @@ import { metricsApi } from '../../features/metrics/api'
 import { CatalogFilters } from '../../features/metrics/CatalogFilters'
 import { metricColumns } from '../../features/metrics/columns'
 import type { CatalogSearch, MetricRow } from '../../features/metrics/types'
+import { chatSessionId } from '../../features/semantic-model-overview/links'
 import { metricPath } from '../../features/metrics/url'
 
 const OWNERS = ['mine', 'unassigned'] as const
 const APPROVALS = ['attention', 'approved', 'lapsed', 'none'] as const
+
+const chatHref = (session: string) => `/chat?session=${encodeURIComponent(session)}`
 
 function text(raw: unknown): string | undefined {
   return typeof raw === 'string' && raw !== '' ? raw : undefined
@@ -23,6 +26,7 @@ function validateSearch(raw: Record<string, unknown>): CatalogSearch {
     ...(text(raw.domain) && { domain: text(raw.domain) }),
     ...(text(raw.source) && { source: text(raw.source) }),
     ...(text(raw.model) && { model: text(raw.model) }),
+    ...(chatSessionId(raw.from_chat) && { from_chat: chatSessionId(raw.from_chat) }),
     ...(owner && { owner }),
     ...(approval && { approval }),
   }
@@ -72,6 +76,9 @@ function MetricCatalogRoute() {
         eyebrow: 'Semantic layer',
         title: 'Metrics',
         subtitle: 'Every metric you can read, who owns it and whether its calculation is approved.',
+        ...(search.from_chat && {
+          back: { href: chatHref(search.from_chat), label: 'Conversation' },
+        }),
       }}
       search={{
         label: 'Search metrics',
@@ -104,12 +111,11 @@ function MetricCatalogRoute() {
         },
         messages: {
           loading: 'Loading…',
-          empty:
-            Object.keys(search).length > 0 ? (
-              <p>No metrics match these filters.</p>
-            ) : (
-              <p>No metrics are registered yet.</p>
-            ),
+          empty: Object.keys(search).some((key) => key !== 'from_chat') ? (
+            <p>No metrics match these filters.</p>
+          ) : (
+            <p>No metrics are registered yet.</p>
+          ),
           failed: list.error ? 'Failed to load: ' + list.error.message : undefined,
         },
       }}
