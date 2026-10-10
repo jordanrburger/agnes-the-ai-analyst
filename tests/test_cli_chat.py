@@ -651,6 +651,29 @@ class TestSessionHelpers:
         assert "Hello world" in result.output
         mock_delete.assert_not_called()
 
+    def test_interactive_resume_prints_the_conversation_link(self):
+        with (
+            patch(
+                "cli.commands.chat.api_get",
+                return_value=_resp(200, {"session_id": "s 1", "agent_id": "a1", "state": "active", "messages": []}),
+            ),
+            patch("cli.config.get_server_url", return_value="https://agnes.example"),
+            patch("cli.commands.chat.api_delete"),
+        ):
+            result = runner.invoke(app, ["chat", "--session", "s 1"], input="/exit\n")
+        assert result.exit_code == 0, result.output
+        assert "https://agnes.example/chat?session=s%201" in _clean(result.output)
+
+    def test_interactive_new_owned_chat_prints_no_conversation_link(self):
+        with (
+            patch("cli.commands.chat.api_post", return_value=_resp(201, {"session_id": "sess-1"})),
+            patch("cli.config.get_server_url", return_value="https://agnes.example"),
+            patch("cli.commands.chat._sandbox_api_delete", return_value=_resp(204)),
+        ):
+            result = runner.invoke(app, ["chat", "myagent"], input="/exit\n")
+        assert result.exit_code == 0, result.output
+        assert "/chat?session=" not in _clean(result.output)
+
     def test_interactive_resume_strips_next_actions_trailer_from_assistant_content(self):
         messages = [
             {
