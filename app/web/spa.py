@@ -484,11 +484,12 @@ def parse_spa_routes(data: dict[str, Any]) -> list[SpaRoute]:
         stylesheets = _typed(raw, "stylesheets", list, [], where)
         if any(type(sheet) is not str for sheet in stylesheets):
             raise ValueError(f"web/pages: {where}: stylesheets must be a list of str")
+        chrome = _typed(raw, "chrome", str, "admin", where)
         route = SpaRoute(
             path=_typed(raw, "path", str, "", where),
             spa=_typed(raw, "spa", bool, False, where),
             title=_typed(raw, "title", str, "", where),
-            chrome=_typed(raw, "chrome", str, "admin", where),
+            chrome=chrome,
             guard=guard,
             access=access,
             admin=_typed(raw, "admin", bool, True, where),
@@ -497,7 +498,7 @@ def parse_spa_routes(data: dict[str, Any]) -> list[SpaRoute]:
             section_tabs=_typed(raw, "section_tabs", bool, False, where),
             detail_back=detail_back,
             legacy=_typed(raw, "legacy", bool, True, where),
-            sheet=_typed(raw, "sheet", bool, False, where),
+            sheet=_typed(raw, "sheet", bool, chrome == "app", where),
             full_width=_typed(raw, "full_width", bool, False, where),
             app_screen=_typed(raw, "app_screen", bool, False, where),
             private=_typed(raw, "private", bool, False, where),
