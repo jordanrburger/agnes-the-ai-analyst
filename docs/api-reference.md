@@ -4904,6 +4904,12 @@ host, all of them for **signed-in readers only**:
   the rows, computed as the caller.
 - `GET /p/{share_id}/data/jobs/{job_id}` — that job's status (this
   artifact's jobs only).
+- `GET /p/{share_id}/numbers` — the trusted inspection page for verified
+  numbers (HTML written by Agnes, no author content). Needs a signed-in reader
+  session; the data token is not accepted (`403 sign_in_required`). Lists per
+  query the verification status, the metric, approver, data-as-of, expiry and
+  result id, a bounded sample of values, and the compiled SQL and tables read
+  only for a reader who may read every one of those tables.
 - `POST /p/{share_id}/data/token` — trade a still-valid data token for a
   fresh one: `200 {token, expires_in}`. Every check a data call makes is
   re-run, plus the password gate; the new token keeps the same binding.

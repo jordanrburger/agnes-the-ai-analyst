@@ -342,6 +342,19 @@
         });
     },
 
+    verification: function (name) {
+      var cached = cache[name] ? Promise.resolve(cache[name]) : Agnes.data(name);
+      return cached.then(function (body) {
+        var current = (body && body.verification) || null;
+        var expires = current && current.expires_at ? Date.parse(current.expires_at) : NaN;
+        if (current && current.status === "verified" && !isNaN(expires) && expires <= Date.now()) {
+          delete cache[name];
+          return Agnes.data(name).then(function (fresh) { return (fresh && fresh.verification) || null; });
+        }
+        return current;
+      });
+    },
+
     /* Ask for fresh data. `shared` gets a 202 and a job id (the queries run
        in a worker under the artifact's own account), so this waits for that
        job to finish (polling `/data/jobs/{id}` with backoff, at most

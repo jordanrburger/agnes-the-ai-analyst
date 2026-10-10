@@ -1506,7 +1506,7 @@ def get_data(ctx: Any = Depends(_require_read), svc: Any = Depends(_service)) ->
     from src.artifacts.audience import require_audience
     from src.artifacts.live_data import live_data_service
 
-    _user, pub, level = ctx
+    user, pub, level = ctx
     try:
         require_audience(pub)
     except ArtifactError as exc:
@@ -1516,7 +1516,7 @@ def get_data(ctx: Any = Depends(_require_read), svc: Any = Depends(_service)) ->
     # Editors see each query's SQL (the detail page's Data table expands a
     # row to it); a reader gets names and freshness only, as on the reader host.
     if at_least(level, "manage") and pub.get("data_mode") in ("shared", "viewer"):
-        sql_by_name = {q.name: q.sql for q in live.manifest(pub).queries}
+        sql_by_name = {q.name: q.sql or None for q in live.manifest(pub).queries}
         for entry in manifest["queries"]:
             entry["sql"] = sql_by_name.get(entry["name"])
     snapshots = {
@@ -1524,6 +1524,11 @@ def get_data(ctx: Any = Depends(_require_read), svc: Any = Depends(_service)) ->
         for entry in manifest["queries"]
         if pub.get("data_mode") == "shared"
     }
+    for name, snapshot in snapshots.items():
+        if snapshot is not None:
+            snapshot["verification_detail"] = live.verification_detail(
+                pub, name, user if isinstance(user, dict) else None
+            )
     return {**manifest, "snapshots": snapshots}
 
 

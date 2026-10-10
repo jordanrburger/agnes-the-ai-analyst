@@ -39,6 +39,7 @@ import logging
 import mimetypes
 import re
 from collections.abc import Iterator
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote, unquote
@@ -100,7 +101,7 @@ from app.artifacts.reader_auth import (
     view_as_read_only_error,
     view_as_refresh_refused,
 )
-from src.artifacts import covers, usage_telemetry
+from src.artifacts import covers, usage_telemetry, verified_metrics
 from src.artifacts.errors import ArtifactError, NotFound, StoreUnavailable
 from src.artifacts.secrets import (
     DEFAULT_COOKIE_TTL_SECONDS,
@@ -1815,8 +1816,22 @@ def _menu_tail(ctx: ReaderContext, request: Request, number: int | None = None) 
         hidden=hidden,
         manage_url=manage_url,
         brand=get_instance_brand_short(),
+        numbers=_has_verifiable_numbers(ctx),
     )
     return ("\n" + tag).encode("utf-8")
+
+
+def _has_verifiable_numbers(ctx: ReaderContext) -> bool:
+    pub = ctx.artifact
+    if ctx.actor is None or (pub.get("data_mode") or "none") != "shared":
+        return False
+    head = pub.get("head_version")
+    if head is None:
+        return False
+    from src.repositories import artifacts_repo
+
+    version = artifacts_repo().get_version(ctx.artifact_id, int(head))
+    return bool((version or {}).get("queries_metrics"))
 
 
 def _record_read(ctx: ReaderContext, version_number: int, *, source: str = "page") -> None:
@@ -3239,6 +3254,64 @@ def data_refresh(ctx: DataContext = _DATA, live=_LIVE) -> Response:
         },
         status_code=202,
     )
+
+
+NUMBERS_ROW_LIMIT = 20
+NUMBERS_COLUMN_LIMIT = 8
+
+
+def _numbers_item(live: Any, ctx: ReaderContext, query: Any) -> dict:
+    from src.source_access.refusals import SourceAccessRefusal
+
+    artifact = ctx.artifact
+    item: dict[str, Any] = {"name": query.name, "columns": [], "rows": [], "total_rows": 0}
+    try:
+        snapshot = live.snapshot(artifact, query.name)
+    except (ArtifactError, SourceAccessRefusal) as exc:
+        message = exc.message if isinstance(exc, ArtifactError) else "these numbers cannot be shown to you"
+        item["error"] = message
+        item["verification"] = verified_metrics.unavailable(query, datetime.now(UTC))
+        return item
+    if snapshot is None:
+        item["error"] = "no result yet"
+        item["verification"] = verified_metrics.unavailable(query, datetime.now(UTC))
+        return item
+    item["verification"] = snapshot["verification"]
+    item["error"] = snapshot.get("last_error")
+    columns = list(snapshot.get("columns") or [])[:NUMBERS_COLUMN_LIMIT]
+    rows = snapshot.get("rows") or []
+    item["columns"] = [c.get("name") if isinstance(c, dict) else c for c in columns]
+    item["rows"] = [list(row)[:NUMBERS_COLUMN_LIMIT] for row in rows[:NUMBERS_ROW_LIMIT]]
+    item["total_rows"] = len(rows)
+    metric_id = item["verification"].get("metric_id")
+    origin = main_origin()
+    if metric_id and origin:
+        item["metric_href"] = f"{origin}/metric-catalog/{quote(str(metric_id), safe='/')}"
+    item["detail"] = live.verification_detail(artifact, query.name, ctx.user)
+    return item
+
+
+@router.get("/p/{share_id}/numbers", dependencies=[Depends(_require_host_scope)])
+def numbers(ctx: ReaderContext = _READ, live=_LIVE) -> Response:
+    """The trusted inspection page for verified numbers (Agnes-rendered, no author content).
+
+    Needs a signed-in reader session: an anonymous caller, and the data
+    token the document's own script holds, are refused. SQL and the tables it
+    read are shown only to a reader who may read every one of those tables."""
+    from src.artifacts.audience import require_audience
+
+    if ctx.actor is None or ctx.user is None:
+        raise ArtifactError("sign_in_required", 403, "sign in to this Agnes instance to check the numbers")
+    artifact = ctx.artifact
+    items: list[dict] = []
+    if (artifact.get("data_mode") or "none") == "shared":
+        require_audience(artifact)
+        items = [_numbers_item(live, ctx, query) for query in live.manifest(artifact).queries]
+    response = HTMLResponse(
+        pages.numbers_page(ctx.share_id, str(artifact["title"]), items, base_url=_host_origin()),
+    )
+    apply_chrome_headers(response)
+    return response
 
 
 # ---------------------------------------------------------------------------

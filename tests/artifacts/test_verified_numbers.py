@@ -1,0 +1,304 @@
+# ruff: noqa: F811
+from __future__ import annotations
+
+import json
+import time
+from datetime import UTC, datetime, timedelta
+
+import pytest
+
+from src.artifacts.errors import ArtifactError
+from src.artifacts.queries import InvalidQueries
+from tests.artifacts import reader_fixtures as _fx
+from tests.artifacts.test_live_data import (  # noqa: F401
+    FakeAccess,
+    FakeAudience,
+    FakeCache,
+    FakeResult,
+    FakeRunner,
+    FakeUsers,
+    _artifact,
+    _patch_catalog_factory,
+    access,
+    audience,
+    cache,
+    limits,
+    repos,
+    runner,
+    store,
+    svc,
+)
+
+artifact = _fx.artifact
+artifacts_on = _fx.artifacts_on
+reader_state = _fx.reader_state
+reader_client = _fx.reader_client
+
+METRIC_ID = "revenue/mrr"
+ENTRY = {
+    "name": "mrr_by_country",
+    "metric": METRIC_ID,
+    "dimensions": ["country"],
+    "time_range": {"last_days": 30},
+    "grain": "month",
+}
+TABLE_ROW = {"id": "subs_tbl", "name": "subs", "query_mode": "local"}
+
+
+class Catalog:
+    def __init__(self) -> None:
+        self.rows = [dict(TABLE_ROW)]
+
+    def list_all(self):
+        return self.rows
+
+    def get(self, table_id):
+        return next((r for r in self.rows if r["id"] == table_id), None)
+
+
+class SyncStates:
+    def __init__(self) -> None:
+        self.states = {
+            "subs_tbl": {
+                "hash": "h1",
+                "last_sync": datetime.now(UTC) - timedelta(minutes=5),
+                "key_kind": "id",
+            }
+        }
+
+    def get_table_state(self, key):
+        return self.states.get(key)
+
+
+class Emails:
+    def get_by_ids(self, ids):
+        return {i: "approver@example.com" for i in ids}
+
+
+class Owners:
+    def get(self, metric_id):
+        return None
+
+
+@pytest.fixture
+def catalog(repos, monkeypatch):
+    rows = Catalog()
+    _patch_catalog_factory(monkeypatch, lambda: rows)
+    return rows
+
+
+@pytest.fixture
+def sync_states(monkeypatch):
+    states = SyncStates()
+    monkeypatch.setattr("src.repositories.sync_state_repo", lambda: states, raising=False)
+    return states
+
+
+@pytest.fixture
+def metrics(pg_engine, repos, catalog, sync_states, monkeypatch):
+    from src.repositories.metric_approvals_pg import MetricApprovalsPgRepository
+    from src.repositories.metrics_pg import MetricPgRepository
+    from src.semantic.metric_contract import (
+        definition_hash,
+        definition_snapshot,
+        normalize_contract,
+        prefill_contract,
+    )
+
+    metric_repo = MetricPgRepository(pg_engine)
+    approvals = MetricApprovalsPgRepository(pg_engine)
+    metric = metric_repo.create(
+        id=METRIC_ID,
+        name="mrr",
+        display_name="MRR",
+        category="revenue",
+        sql="SELECT SUM(amount) FROM subs",
+        table_name="subs",
+        expression="SUM(amount)",
+        time_column="billed_on",
+        filters=["status = 'active'"],
+        dimensions=["country"],
+        source="manual",
+    )
+    contract = normalize_contract({**prefill_contract(metric, "subs_tbl"), "grains": ["day", "month"]})
+    monkeypatch.setattr("src.repositories.metric_repo", lambda: metric_repo, raising=False)
+    monkeypatch.setattr("src.repositories.metric_approvals_repo", lambda: approvals, raising=False)
+    monkeypatch.setattr("src.semantic.metric_approval.metric_approvals_repo", lambda: approvals)
+    monkeypatch.setattr("src.semantic.metric_approval.metric_owners_repo", lambda: Owners())
+    monkeypatch.setattr("src.semantic.metric_approval.users_repo", lambda: Emails())
+
+    def approve(max_age_s: int = 3600) -> dict:
+        return approvals.create(
+            metric_id=METRIC_ID,
+            definition_hash=definition_hash(metric, contract),
+            definition=definition_snapshot(metric, contract),
+            contract=contract,
+            owner_user_id=None,
+            approved_by="u1",
+            admin_override=False,
+            max_age_s=max_age_s,
+        )
+
+    return {"metric_repo": metric_repo, "approvals": approvals, "approve": approve}
+
+
+@pytest.fixture
+def live(repos, store, runner, cache, limits, audience, access, catalog):
+    from src.artifacts.live_data import LiveDataService
+
+    return LiveDataService(
+        repo=repos["pub"],
+        data_repo=repos["data"],
+        store=store,
+        runner=runner,
+        cache=cache,
+        limits=limits,
+        users_repo=FakeUsers(),
+        catalog_repo=catalog,
+        audience_check=audience.covers,
+        table_access=access.can_read,
+        dependency_resolver=lambda sql: ["subs_tbl"],
+    )
+
+
+def _published(svc, repos):
+    return _artifact(svc, repos, mode="shared", queries=[dict(ENTRY)])
+
+
+def test_publish_refuses_a_metric_with_no_current_approval(svc, repos, metrics):
+    with pytest.raises(ArtifactError) as raised:
+        svc.create(
+            actor={"id": "u1"},
+            title="t",
+            content={"html": "<p>a</p>"},
+            visibility="instance",
+            instance_audience="everyone",
+            comments_open=False,
+            reader_menu=True,
+            password=None,
+            design_system_ref=None,
+            queries=[dict(ENTRY)],
+        )
+    assert raised.value.code == "metric_not_approved"
+    assert raised.value.status == 422
+
+
+def test_publish_pins_the_approval_and_records_metric_usage(svc, repos, metrics, store, pg_engine):
+    approval = metrics["approve"]()
+    pub = _published(svc, repos)
+    version = repos["pub"].get_version(pub["id"], 1)
+    stored = json.loads(store.objects[version["queries_key"]])["queries"][0]
+    assert stored["pin"]["approval_id"] == approval["id"]
+    assert stored["pin"]["definition_hash"] == approval["definition_hash"]
+    assert "compiled_sql" not in stored
+    assert version["queries_metrics"] == [
+        {"query_name": "mrr_by_country", "metric_id": METRIC_ID, "approval_id": approval["id"]}
+    ]
+    import sqlalchemy as sa
+
+    with pg_engine.connect() as conn:
+        rows = conn.execute(sa.text("SELECT query_name, metric_id FROM artifact_metric_usage")).all()
+    assert rows == [("mrr_by_country", METRIC_ID)]
+    repos["pub"].update_settings(pub["id"], status="trashed")
+    with pg_engine.connect() as conn:
+        assert conn.execute(sa.text("SELECT count(*) FROM artifact_metric_usage")).scalar() == 0
+
+
+def test_a_bundle_cannot_carry_its_own_pin(svc, repos, metrics):
+    metrics["approve"]()
+    forged = dict(ENTRY, pin={"approval_id": "x", "definition_hash": "y", "table": "subs_tbl"})
+    with pytest.raises(InvalidQueries):
+        _artifact(svc, repos, mode="shared", queries=[forged])
+
+
+def test_refresh_verifies_and_the_projection_hides_sql_from_a_reader_without_table_access(
+    svc, repos, metrics, live, access
+):
+    metrics["approve"]()
+    pub = _published(svc, repos)
+    live.refresh_shared(pub, actor_user_id="u1")
+
+    snapshot = live.snapshot(pub, "mrr_by_country")
+    verification = snapshot["verification"]
+    assert verification["status"] == "verified"
+    assert verification["metric_id"] == METRIC_ID
+    assert verification["approved_by_email"] == "approver@example.com"
+    assert verification["result_id"]
+    assert verification["data_as_of"] and verification["expires_at"]
+    assert "compiled_sql" not in json.dumps(snapshot)
+
+    allowed = live.verification_detail(pub, "mrr_by_country", {"id": "u1"})
+    assert allowed["compiled_sql"].startswith("SELECT")
+    assert [d["table_id"] for d in allowed["dependencies"]] == ["subs_tbl"]
+
+    access.denied.add(("u2", "subs_tbl"))
+    assert live.verification_detail(pub, "mrr_by_country", {"id": "u2"}) is None
+
+
+def test_a_revoked_approval_lapses_the_number_and_withholds_its_rows(svc, repos, metrics, live):
+    metrics["approve"]()
+    pub = _published(svc, repos)
+    live.refresh_shared(pub, actor_user_id="u1")
+    metrics["approvals"].revoke_active(METRIC_ID, "u1", "wrong")
+
+    snapshot = live.snapshot(pub, "mrr_by_country")
+    assert snapshot["verification"]["status"] == "lapsed"
+    assert snapshot["verification"]["reason"] == "approval_revoked"
+    assert snapshot["rows"] == []
+
+
+def test_a_truncated_result_is_unverified(svc, repos, metrics, live, runner):
+    metrics["approve"]()
+    pub = _published(svc, repos)
+    runner.default = FakeResult(truncated=True)
+    live.refresh_shared(pub, actor_user_id="u1")
+
+    verification = live.snapshot(pub, "mrr_by_country")["verification"]
+    assert (verification["status"], verification["reason"]) == ("unverified", "truncated")
+
+
+def test_a_revoke_committed_during_the_run_prevents_a_verified_commit(svc, repos, metrics, live, runner):
+    metrics["approve"]()
+    pub = _published(svc, repos)
+    original = runner.run
+
+    def revoking_run(sql, **kwargs):
+        outcome = original(sql, **kwargs)
+        metrics["approvals"].revoke_active(METRIC_ID, "u1", "revoked mid-run")
+        return outcome
+
+    runner.run = revoking_run
+    out = live.refresh_shared(pub, actor_user_id="u1")
+
+    row = repos["data"].get(pub["id"], "mrr_by_country")
+    assert row["evidence"]["lapsed"] == "approval_revoked"
+    assert row["object_key"] == "" and row["result_id"] is None
+    assert out["results"]["mrr_by_country"]["error"]
+
+
+def test_a_remote_table_is_never_verified(svc, repos, metrics, live, catalog):
+    metrics["approve"]()
+    pub = _published(svc, repos)
+    catalog.rows[0]["query_mode"] = "remote"
+    repos["pub"].set_data_settings(pub["id"], remote_allowed=True)
+    pub = repos["pub"].get(pub["id"])
+    live.refresh_shared(pub, actor_user_id="u1")
+
+    verification = live.snapshot(pub, "mrr_by_country")["verification"]
+    assert (verification["status"], verification["reason"]) == ("unverified", "remote_table")
+
+
+def test_the_inspection_page_needs_a_session_and_ignores_a_data_token(reader_client):
+    from app.artifacts.reader_auth import mint_data_token
+    from tests.artifacts import reader_fixtures as fx
+
+    assert reader_client.get("/p/sharE1/numbers").status_code == 403
+    token = mint_data_token(
+        fx.make_artifact(),
+        user_id="owner-1",
+        version_number=1,
+        queries_hash="",
+        binding={"sb": "cookie", "sms": int(time.time() * 1000) - 1, "sadm": "owner-1", "rsid": "rs-test"},
+    )
+    refused = reader_client.get("/p/sharE1/numbers", headers={"authorization": f"Bearer {token}"})
+    assert refused.status_code == 403

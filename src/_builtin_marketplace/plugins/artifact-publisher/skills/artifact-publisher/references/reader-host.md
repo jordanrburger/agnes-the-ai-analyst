@@ -27,6 +27,7 @@ especially one you cannot reach through the management API (see below).
 | `GET /p/{share_id}/meta` | JSON: `title`, `status`, `visibility`, `head_version`, `head_mode`, `design_system`, `protected`, `expires_at`, `presentation`, `your_level`, `your_role` — readable even while password-locked |
 | `GET /p/{share_id}/live` | JSON change pointer (`head_version`, `updated_at`, `versions_count`, `comment_threads`, `comment_replies`, `status`) for cheap polling |
 | `GET /p/{share_id}/versions` | Version history JSON (`?format=html` for a picker page) |
+| `GET /p/{share_id}/numbers` | The trusted "Check numbers" page for a document with verified metric queries: status, approver, data-as-of and expiry per number. A signed-in reader session is needed; the document's data token is not accepted |
 | `GET /p/{share_id}/diff/{a}..{b}` | Diff of two versions (`?format=unified\|json\|html\|visual`; `visual` is a side-by-side page for a person) |
 | `GET /p/{share_id}/comments` | The comment threads you may see, plus `may_comment` |
 | `POST /p/{share_id}/comments` | Add a comment (`Content-Type: application/json`): `{"body", "title"?, "version"?}` for a document comment, `{"body", "exact", "prefix"?, "suffix"?, "version"?}` for a passage comment |

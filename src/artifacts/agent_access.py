@@ -325,6 +325,17 @@ def read_query(
         # and found nothing".
         "error": snapshot.get("last_error") or snapshot.get("error"),
     }
+    from datetime import UTC, datetime
+
+    from src.artifacts import verified_metrics
+
+    result["verification"] = snapshot.get("verification") or verified_metrics.evaluate(
+        query, mode=mode, row=None, has_object=True, now=datetime.now(UTC)
+    )
+    if mode == "shared":
+        result["verification_detail"] = live.verification_detail(
+            artifact, name, viewer if isinstance(viewer, dict) else None
+        )
     if "stale_seconds" in snapshot:
         result["stale_seconds"] = snapshot["stale_seconds"]
     return result

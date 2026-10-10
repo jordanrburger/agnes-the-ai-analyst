@@ -418,7 +418,7 @@ def _change(built: Any, head_row: dict | None) -> dict | None:
 #: ``src.artifacts.queries._shape`` keeps. All of them are compared: a
 #: version that changes only a row limit or a description changes what the
 #: live-data reader serves, and must never read as "unchanged".
-_QUERY_FIELDS = ("sql", "description", "max_rows")
+_QUERY_FIELDS = ("sql", "description", "max_rows", "metric", "dimensions", "filters", "time_range", "grain")
 
 
 def _bundle_queries(doc: Any) -> tuple[list[dict] | None, list[dict]]:
@@ -453,7 +453,9 @@ def _query_change(before: dict, after: dict) -> dict | None:
             {"from": before["max_rows"], "to": after["max_rows"]} if before["max_rows"] != after["max_rows"] else None
         ),
     }
-    return diff if diff["sql"] or diff["description"] or diff["max_rows"] else None
+    if any(before.get(k) != after.get(k) for k in ("metric", "dimensions", "filters", "time_range", "grain")):
+        diff["metric"] = True
+    return diff if diff["sql"] or diff.get("metric") or diff["description"] or diff["max_rows"] else None
 
 
 def _head_queries(row: dict | None) -> list[dict] | None:
@@ -531,6 +533,7 @@ def _live_data(
                 "sql_truncated": cut,
                 "max_rows": q["max_rows"],
                 "description": q["description"],
+                **({"metric": q["metric"]} if q.get("metric") else {}),
             }
         )
     return out
