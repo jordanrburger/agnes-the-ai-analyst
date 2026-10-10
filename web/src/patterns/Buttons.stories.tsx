@@ -2,6 +2,7 @@ import type { Meta, StoryObj } from '@storybook/react-vite'
 import { Button, ButtonInline } from '@keboola/design'
 import {
   ArrowUpDown,
+  EllipsisIcon,
   Download,
   Pencil,
   Plus,
@@ -530,6 +531,170 @@ export const WhereUsed: Story = {
         </Spot>
       </Section>
     </div>
+  ),
+}
+
+type Neutral = 'outline' | 'secondary'
+
+function Card({ children }: { children: ReactNode }) {
+  return (
+    <div
+      style={{
+        background: 'var(--ds-surface)',
+        borderRadius: 16,
+        padding: 20,
+        boxShadow: '0 8px 24px rgb(15 23 42 / 0.12)',
+        maxWidth: 400,
+      }}
+    >
+      {children}
+    </div>
+  )
+}
+
+function Spots({ v }: { v: Neutral }) {
+  const end: CSSProperties = { display: 'flex', gap: 8, justifyContent: 'flex-end' }
+  return (
+    <div style={{ display: 'grid', gap: 32 }}>
+      <div>
+        <p style={caption}>Page header</p>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+          <div>
+            <div style={{ fontSize: 12, color: 'var(--ds-text-muted)' }}>Data package</div>
+            <div style={{ fontSize: 24, fontWeight: 600 }}>Sales orders</div>
+          </div>
+          <Row>
+            <Button type="button" variant={v}>
+              Share
+            </Button>
+            <Button type="button">Add tables</Button>
+            <Button type="button" variant={v} size="icon" aria-label="More actions">
+              <EllipsisIcon aria-hidden size={16} />
+            </Button>
+          </Row>
+        </div>
+      </div>
+      <div>
+        <p style={caption}>Table rows</p>
+        {['Revenue by region', 'Churn deep dive', 'Q3 forecast'].map((name) => (
+          <div
+            key={name}
+            style={{
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              padding: '8px 0',
+              borderBottom: '1px solid var(--ds-border)',
+            }}
+          >
+            <span>{name}</span>
+            <Row>
+              <Button type="button" size="small">
+                Open
+              </Button>
+              <Button type="button" size="small" variant={v}>
+                Edit
+              </Button>
+              <Button type="button" size="small" variant="danger">
+                Revoke
+              </Button>
+            </Row>
+          </div>
+        ))}
+      </div>
+      <div style={{ display: 'flex', gap: 24, flexWrap: 'wrap' }}>
+        <div>
+          <p style={caption}>Confirm dialog</p>
+          <Card>
+            <div style={{ fontWeight: 600, marginBottom: 4 }}>Revoke token?</div>
+            <p style={{ ...caption, margin: '0 0 16px' }}>Jobs using the ci token stop working.</p>
+            <div style={end}>
+              <Button type="button" variant={v}>
+                Cancel
+              </Button>
+              <Button type="button" variant="danger">
+                Revoke token
+              </Button>
+            </div>
+          </Card>
+        </div>
+        <div>
+          <p style={caption}>Dialog</p>
+          <Card>
+            <div style={{ fontWeight: 600, marginBottom: 4 }}>Rename package</div>
+            <p style={{ ...caption, margin: '0 0 16px' }}>The new name shows everywhere.</p>
+            <div style={end}>
+              <Button type="button" variant={v}>
+                Cancel
+              </Button>
+              <Button type="button">Rename</Button>
+            </div>
+          </Card>
+        </div>
+      </div>
+      <div>
+        <p style={caption}>Form footer and settings card</p>
+        <Row>
+          <Button type="button" variant={v}>
+            Test connection
+          </Button>
+          <Button type="button">Save</Button>
+          <span style={{ width: 32 }} />
+          <Button type="button" size="small" variant={v}>
+            Discard
+          </Button>
+          <Button type="button" size="small">
+            Save
+          </Button>
+        </Row>
+      </div>
+      <div>
+        <p style={caption}>Selection bar and empty state</p>
+        <Row>
+          <span style={{ fontWeight: 600 }}>3 selected</span>
+          <Button type="button" size="small" variant={v}>
+            Pin
+          </Button>
+          <Button type="button" size="small" variant={v}>
+            Archive
+          </Button>
+          <Button type="button" size="small" variant="danger">
+            Delete
+          </Button>
+          <span style={{ width: 32 }} />
+          <Button type="button" size="small" variant={v}>
+            Add tables
+          </Button>
+        </Row>
+      </div>
+    </div>
+  )
+}
+
+export const OutlineVsSecondary: Story = {
+  name: 'Outline vs secondary',
+  render: () => (
+    <Section
+      title="Outline vs secondary"
+      note="The same screens twice. Left is today: every non-main button is outline. Right swaps them all for secondary. Primary and danger stay as they are."
+    >
+      <div
+        style={{
+          display: 'grid',
+          gridTemplateColumns: 'repeat(auto-fit, minmax(480px, 1fr))',
+          gap: 48,
+        }}
+      >
+        <div>
+          <h3 style={{ fontSize: 15, fontWeight: 600, margin: '0 0 16px' }}>Today: outline</h3>
+          <Spots v="outline" />
+        </div>
+        <div>
+          <h3 style={{ fontSize: 15, fontWeight: 600, margin: '0 0 16px' }}>Swapped: secondary</h3>
+          <Spots v="secondary" />
+        </div>
+      </div>
+    </Section>
   ),
 }
 
