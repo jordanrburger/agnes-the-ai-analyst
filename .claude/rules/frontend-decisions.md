@@ -160,3 +160,12 @@ comment on it) to move its template edits to the React head. `/apps` and
 waiting for draft #3463, which follows.
 **Why:** A long-lived draft cannot hold a page's migration hostage.
 **Source:** keboola/agnes-the-ai-analyst#3132 (Q11), keboola/agnes-the-ai-analyst#3463
+
+### D19: What does a page show while it loads?
+
+**Answer:** The skeleton from `PageSkeleton`, never a spinner or a
+"Loading…" card. The archetypes draw it from `query.isPending`; a page only
+passes its `loading` text, which screen readers announce.
+**Why:** The shell, the router and every archetype then draw the same frame,
+so the page fills in where it stands instead of the footer showing first.
+**Source:** `web/src/patterns/PageSkeleton.tsx`

@@ -37,6 +37,7 @@ import {
   type SettingsSearch,
   type SettingsView,
 } from './settingsParts'
+import { PageSkeleton } from './PageSkeleton'
 import './patterns.css'
 
 export interface SettingsAreaProps<T> {
@@ -448,7 +449,12 @@ function SettingsAreaBody<T>({
 }
 
 export function SettingsArea<T>({ query, loading, failed, ...rest }: SettingsAreaProps<T>) {
-  if (query.isPending) return <SettingsFrame>{loading}</SettingsFrame>
+  if (query.isPending)
+    return (
+      <SettingsFrame>
+        <PageSkeleton kind="form" label={loading} />
+      </SettingsFrame>
+    )
   if (query.isError || query.data === undefined)
     return <SettingsFrame>{failed ?? loading}</SettingsFrame>
   return <SettingsAreaBody data={query.data} {...rest} />

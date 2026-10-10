@@ -101,7 +101,7 @@ function ServerConfigAreaRoute() {
         ) : undefined
       }
       onSave={save}
-      loading={<StateView state="loading" message="Loading settings…" />}
+      loading="Loading settings…"
       failed={
         <StateView
           state="failed"

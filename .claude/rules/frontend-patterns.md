@@ -113,6 +113,22 @@ components (`Card`, `Button`, `field.SelectField`, `TextInput`, `Textarea`,
 enforce this; `web/design-system-baseline.json` holds the pages that predate
 the rule and only shrinks.
 
+## Loading is the archetype's job
+
+A page's first load is a skeleton drawn by `PageSkeleton` (`web/src/patterns/`),
+never a spinner, a `DotsLoader` or a `StateView state="loading"` card. Pass the
+archetype its query and a short `loading` string ("Loading package…"); the
+archetype draws the skeleton while `query.isPending` and the string is what a
+screen reader hears. `IndexPage` keeps its real header and toolbar and fills
+the table or card grid with skeleton rows; `DetailPage`, `FormPage`,
+`ProseView`, `SettingsOverview` and `SettingsArea` draw their own skeleton
+kind. Before the bundle runs, the SPA shell serves the same `PageSkeleton`,
+rendered to HTML at build time, and the router shows it while a page's code
+loads, so a cold load goes skeleton → page with no blank frame. A part that
+loads after the page is shown (a panel, a section's own query) uses
+`PageSkeleton` or the design system's `Skeleton` in its slot, sized like the
+content it waits for.
+
 ## Spacing belongs to the pattern
 
 Do not fix a page's spacing in the page: no `tw:` margin, padding or gap to

@@ -54,7 +54,7 @@ function ServerConfigOverviewRoute() {
       historyHref={HISTORY_HREF}
       search={{ index: searchIndex, synonyms: SYNONYMS, answers }}
       actions={() => <ClassicPageLink />}
-      loading={<StateView state="loading" message="Loading settings…" />}
+      loading="Loading settings…"
       failed={<StateView state="failed" message="Failed to load settings" />}
     />
   )

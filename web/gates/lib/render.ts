@@ -367,7 +367,7 @@ export async function assertNotANotice(
 
 /** Fail when a React route's mount is still empty once the page has settled.
  *
- *  The shell renders `<div id="agnes-spa"></div>` and the bundle fills it. Every way the bundle
+ *  Every way the bundle
  *  can fail to run — a manifest entry pointing at a script that 404s, a module that throws before
  *  it mounts — leaves that div exactly as the server sent it, and nothing else about the page
  *  looks wrong: the status is 200, the path is the requested one, and neither notice element is
@@ -380,11 +380,14 @@ export async function assertSpaMounted(page: Page, requested: string): Promise<v
   const mount = page.locator('#agnes-spa')
   if ((await mount.count()) === 0) return
   expect(
-    await mount.evaluate((el) => el.childElementCount),
-    `${requested}: the SPA mount #agnes-spa is still empty after settling — the bundle never ` +
-      'rendered into it (a script the manifest names that the server does not serve, or one that ' +
-      'threw on the way to mounting). Run `pnpm --dir web build` and check the browser console.',
-  ).toBeGreaterThan(0)
+    await mount.evaluate(
+      (el) => el.childElementCount > 0 && !el.querySelector(':scope > [data-page-skeleton]'),
+    ),
+    `${requested}: the SPA mount #agnes-spa is still empty or still the page skeleton after ` +
+      'settling — the bundle never rendered into it (a script the manifest names that the server ' +
+      'does not serve, or one that threw on the way to mounting). Run `pnpm --dir web build` and ' +
+      'check the browser console.',
+  ).toBe(true)
 }
 
 /** Navigate, settle, and prove the landing a SECOND time — the entry point both gates use.

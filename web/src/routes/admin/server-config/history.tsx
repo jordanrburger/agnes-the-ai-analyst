@@ -44,7 +44,7 @@ function ServerConfigHistoryRoute() {
         checks: overview.isPending ? 'loading' : overview.isError ? 'failed' : 'ready',
         history: history.isPending ? 'loading' : history.isError ? 'failed' : 'ready',
       }}
-      loading={<StateView state="loading" message="Loading history…" />}
+      loading="Loading history…"
       failed={<StateView state="failed" message="Failed to load settings" />}
     />
   )

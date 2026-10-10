@@ -19,6 +19,7 @@ import {
   type RestartState,
   type SettingsSearch,
 } from './settingsParts'
+import { PageSkeleton } from './PageSkeleton'
 import './patterns.css'
 
 export interface AttentionItem {
@@ -274,7 +275,12 @@ function OverviewBody<T>({
 }
 
 export function SettingsOverview<T>({ query, loading, failed, ...rest }: SettingsOverviewProps<T>) {
-  if (query.isPending) return <SettingsFrame>{loading}</SettingsFrame>
+  if (query.isPending)
+    return (
+      <SettingsFrame>
+        <PageSkeleton kind="form" label={loading} />
+      </SettingsFrame>
+    )
   if (query.isError || query.data === undefined)
     return <SettingsFrame>{failed ?? loading}</SettingsFrame>
   return <OverviewBody data={query.data} {...rest} />

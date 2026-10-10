@@ -7,6 +7,14 @@
    thirteen of those names collide with legacy ones of a different format. */
 @import '@keboola/design/styles/compiled';
 
+#agnes-spa {
+  display: flow-root;
+}
+
+[data-theme='dark'] :is(#agnes-spa, [data-agnes-spa-portal]) {
+  --skeleton: var(--border);
+}
+
 .spa-missing {
   padding: 1rem;
   color: var(--ds-danger, var(--ds-text));
