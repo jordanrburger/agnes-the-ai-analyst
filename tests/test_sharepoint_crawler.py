@@ -7845,13 +7845,40 @@ class TestCrawlTargetsShardSeam:
             collection_id="col1",
             anonymize=False,
             exclusions=crawler._ExclusionIndex(),
-            stored_ctag_matches=lambda stable_id, ctag: (stable_id, ctag) == ("graph:item1", stored_ctag),
+            stored_ctag_matches=lambda collection_id, stable_id, ctag: (collection_id, stable_id, ctag)
+            == ("col1", "graph:item1", stored_ctag),
         )
         ingestor = FakeIngestor()
 
         self._crawl(ctx, target, self._minimal_state(), ingestor=ingestor)
 
         assert [row["stable_id"] for row in ingestor.ingested] == ingested
+
+    def test_the_stored_ctag_matcher_sees_a_shard_created_mid_reindex_and_needs_the_file_in_the_collection(
+        self, monkeypatch
+    ):
+        from connectors.sharepoint import state_store
+
+        shards: List[str] = []
+        stored = {("crawl:b!drive1", "graph:42"): "v1"}
+        monkeypatch.setattr(state_store, "list_kinds", lambda _connection_id, _prefix: list(shards))
+        monkeypatch.setattr(
+            state_store,
+            "crawl_item_has_ctag",
+            lambda _connection_id, kinds, stable_id, ctag: any(stored.get((k, stable_id)) == ctag for k in kinds),
+        )
+
+        class _Sources:
+            def resolve(self, collection_id: str, stable_id: str):
+                return "cf_1" if collection_id == "col1" else None
+
+        monkeypatch.setattr("src.repositories.corpus_file_sources_repo", lambda: _Sources())
+        matches = crawler.stored_ctag_matcher("conn1")
+        shards.append("crawl:b!drive1")
+
+        assert matches("col1", "graph:42", "v1") is True
+        assert matches("zone", "graph:42", "v1") is False
+        assert matches("col1", "graph:42", "v2") is False
 
 
 class TestFolderShardDeleteGuard:
