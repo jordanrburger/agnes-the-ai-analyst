@@ -80,7 +80,7 @@ _SKIP_SUBSTR = (
 # out of scope for the same construction reason as `claims` above.
 _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
     "POST /api/certified-queries": (
-        "creating a certified query writes `certified_queries`, a PG-only table (0258_certified_queries, A3 "
+        "creating a certified query writes `certified_queries`, a PG-only table (0259_certified_queries, A3 "
         "ratchet); the gate is a route dependency so it answers before body validation"
     ),
     "POST /auth/tokens/telemetry": (

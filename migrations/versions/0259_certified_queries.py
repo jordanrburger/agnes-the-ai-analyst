@@ -1,7 +1,7 @@
 """certified_queries, their certifications and scheduled checks
 
-Revision ID: 0258_certified_queries
-Revises: 0257_artifact_verified_numbers
+Revision ID: 0259_certified_queries
+Revises: 0258_memory_explicit_capture
 Create Date: 2026-10-10
 """
 
@@ -13,8 +13,8 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import postgresql
 
-revision: str = "0258_certified_queries"
-down_revision: str | Sequence[str] | None = "0257_artifact_verified_numbers"
+revision: str = "0259_certified_queries"
+down_revision: str | Sequence[str] | None = "0258_memory_explicit_capture"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

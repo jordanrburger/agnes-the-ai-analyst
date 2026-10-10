@@ -3724,7 +3724,7 @@ function _answerDisplayText(content) {
 const _USER_NOTE_TOOL = "remember";
 const _USER_NOTE_HOSTS = ["mcp__host__", "mcp__agnes__"];
 const _USER_NOTE_DISMISS_MS = 8000;
-const _USER_NOTE_COLLAPSED = new Set(["checking", "saved", "dismissed", "removed", "gone", "locked", "unchecked"]);
+const _USER_NOTE_COLLAPSED = new Set(["checking", "saved", "dismissed", "removed", "gone", "locked", "unchecked", "suggested"]);
 const _userNoteCalls = new Map();
 const _userNoteIndexCache = new Map();
 const _userNotePending = new Map();
@@ -3776,6 +3776,8 @@ function _userNoteFromResult(rawResult, args) {
     flags: Array.isArray(result.flags) ? result.flags : [],
     origin: args && args.origin,
     reason: args && args.reason,
+    scope: result.scope === "organization" ? "organization" : "personal",
+    canSuggest: result.can_suggest === true,
   };
 }
 
@@ -3957,6 +3959,8 @@ function _applyUserNoteRow(el, note, rows) {
   } else if (row.status === "active") {
     note.noUndo = note.status !== "active";
     _settleUserNote(el, note, note.status === "active" ? "remembered" : "saved");
+  } else if (row.status === "suggested") {
+    _settleUserNote(el, note, "suggested");
   } else if (row.status === "archived") {
     _settleUserNote(el, note, "removed");
   } else {
@@ -4007,21 +4011,43 @@ function _userNoteOutcome(note) {
   }
   if (note.state === "dismissed") return "Dismissed.";
   if (note.state === "removed") return "Removed.";
+  if (note.state === "suggested") return "Suggested for everyone. A reviewer decides whether everyone gets it.";
   if (note.state === "locked") return "Only the note's owner can change it.";
   if (note.state === "unchecked") return "Couldn't check this note. Reload to try again.";
   return "This note is no longer waiting.";
+}
+
+function _userNoteMaySuggest(note) {
+  return note.canSuggest === true && !note.replaces && note.origin !== "observed";
+}
+
+function _userNoteChoiceButtons(el, note) {
+  const save = (className) => _userNoteButton(el, note, "Save for me", className, _userNoteSave);
+  const suggest = (className) => _userNoteButton(el, note, "Suggest for everyone", className, _userNoteSuggest);
+  return note.scope === "organization"
+    ? [suggest("cloud-chat-note-save"), save("cloud-chat-note-link")]
+    : [save("cloud-chat-note-save"), suggest("cloud-chat-note-link")];
 }
 
 function _userNoteControls(el, note) {
   const actions = document.createElement("div");
   actions.className = "cloud-chat-note-actions";
   const saveLabel = note.replaces ? "Replace" : "Save";
+  const choices = (note.state === "proposal" || note.state === "editing") && _userNoteMaySuggest(note);
   if (note.state === "proposal") {
-    actions.appendChild(_userNoteButton(el, note, saveLabel, "cloud-chat-note-save", _userNoteSave));
+    if (choices) {
+      for (const button of _userNoteChoiceButtons(el, note)) actions.appendChild(button);
+    } else {
+      actions.appendChild(_userNoteButton(el, note, saveLabel, "cloud-chat-note-save", _userNoteSave));
+    }
     actions.appendChild(_userNoteLink(el, note, "Edit", _userNoteEdit));
     actions.appendChild(_userNoteLink(el, note, "Dismiss", _userNoteDismiss));
   } else if (note.state === "editing") {
-    actions.appendChild(_userNoteButton(el, note, saveLabel, "cloud-chat-note-save", _userNoteSave));
+    if (choices) {
+      for (const button of _userNoteChoiceButtons(el, note)) actions.appendChild(button);
+    } else {
+      actions.appendChild(_userNoteButton(el, note, saveLabel, "cloud-chat-note-save", _userNoteSave));
+    }
     actions.appendChild(_userNoteLink(el, note, "Cancel", _userNoteCancel));
   } else if (note.state === "saved" && !note.noUndo) {
     actions.appendChild(_userNoteLink(el, note, "Undo", _userNoteUndo));
@@ -4065,7 +4091,13 @@ function _renderUserNote(el, note) {
   } else {
     const editing = note.state === "editing";
     const heading =
-      note.state === "remembered" ? "Remembered" : note.replaces ? "Update what I remember" : "Remember for next time";
+      note.state === "remembered"
+        ? "Remembered"
+        : note.replaces
+          ? "Update what I remember"
+          : note.scope === "organization" && _userNoteMaySuggest(note)
+            ? "Remember for everyone"
+            : "Remember for next time";
     main.appendChild(_userNoteLine("cloud-chat-note-hd", heading));
     if (note.replaces && note.oldText && !(note.state === "remembered")) {
       main.appendChild(_userNoteLine("cloud-chat-note-old", note.oldText));
@@ -4125,7 +4157,7 @@ function _failUserNote(el, note, message, focus = true) {
   if (focus) _focusUserNote(el);
 }
 
-async function _userNoteWrite(el, note, body, failure, goneOnMissing) {
+async function _userNoteWrite(el, note, body, failure, goneOnMissing, failureByStatus = {}) {
   const held = _userNoteHoldsFocus(el);
   note.busy = true;
   _renderUserNote(el, note);
@@ -4140,7 +4172,7 @@ async function _userNoteWrite(el, note, body, failure, goneOnMissing) {
     } else if (goneOnMissing && err && (err.status === 404 || err.status === 409)) {
       _setUserNoteState(el, note, "gone", focus);
     } else {
-      _failUserNote(el, note, failure, focus);
+      _failUserNote(el, note, (err && failureByStatus[err.status]) || failure, focus);
     }
     return null;
   }
@@ -4173,6 +4205,31 @@ async function _userNoteSave(el, note) {
   _countUserNote(note);
   note.noUndo = false;
   _setUserNoteState(el, note, "saved", done.focus);
+}
+
+async function _userNoteSuggest(el, note) {
+  const body = { action: "suggest" };
+  if (note.state === "editing") {
+    const input = el.querySelector(".cloud-chat-note-input");
+    note.draft = input ? input.value : "";
+    if (!note.draft.trim()) {
+      _failUserNote(el, note, "A note can't be empty.");
+      return;
+    }
+    body.content = note.draft;
+  }
+  const unavailable = "Suggesting for everyone isn't available here.";
+  const done = await _userNoteWrite(el, note, body, "Couldn't suggest this note. Try again.", true, {
+    400: unavailable,
+    501: unavailable,
+  });
+  if (!done) return;
+  if (!done.reply || done.reply.status !== "suggested") {
+    _setUserNoteState(el, note, "gone", done.focus);
+    return;
+  }
+  if (body.content !== undefined) note.content = body.content;
+  _setUserNoteState(el, note, "suggested", done.focus);
 }
 
 async function _userNoteUndo(el, note) {

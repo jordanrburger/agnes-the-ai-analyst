@@ -20883,7 +20883,7 @@ export interface paths {
         };
         /**
          * List Memory Signals
-         * @description Memory signals from the current version of session analysis: what users taught or corrected, where the documented data sources are wrong or silent, and what knowledge was missing. Admin only.
+         * @description Memory signals from the current version of session analysis: what users taught or corrected, where the documented data sources are wrong or silent, and what knowledge was missing, and facts users chose to suggest for everyone. Admin only.
          */
         get: operations["list_memory_signals_api_memory_signals_get"];
         put?: never;
@@ -25368,7 +25368,17 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Remember */
+        /**
+         * Remember
+         * @description Write a note into the calling session's memory notebook.
+         *
+         *     Returns `{"id", "status"}`. With the default personal scope `status` is
+         *     `pending` or `active`, following the notebook's write mode. With
+         *     `scope: organization` the fact is recorded as an unconfirmed signal for a
+         *     reviewer and `status` is `queued_for_review`; it answers `501
+         *     organization_scope_unavailable` while corporate memory or session analysis
+         *     is off, or the instance runs on the DuckDB backend.
+         */
         post: operations["remember_api_v1_sessions__session_id__memories_post"];
         delete?: never;
         options?: never;
@@ -40930,6 +40940,8 @@ export interface components {
         };
         /** MemoryEvidenceOut */
         MemoryEvidenceOut: {
+            /** Confirmed By User */
+            confirmed_by_user?: boolean | null;
             /** Conversation End */
             conversation_end: string | null;
             /** Evidence Kind */
@@ -41263,6 +41275,10 @@ export interface components {
         MemorySignalOut: {
             /** Audience Hint */
             audience_hint: string | null;
+            /** Confirmed By User */
+            confirmed_by_user?: boolean | null;
+            /** Consumed By Proposal Id */
+            consumed_by_proposal_id?: string | null;
             /** Conversation End */
             conversation_end: string | null;
             /** Created At */
@@ -41277,6 +41293,8 @@ export interface components {
             id: string;
             /** Model */
             model: string | null;
+            /** Origin */
+            origin: string;
             /** Pii Findings */
             pii_findings: string[];
             /** Prompt Version */
@@ -41293,6 +41311,8 @@ export interface components {
             subject: string;
             /** Thread Id */
             thread_id: string;
+            /** Turn Id */
+            turn_id?: string | null;
             /** User Id */
             user_id: string | null;
         };

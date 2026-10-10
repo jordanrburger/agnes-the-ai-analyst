@@ -1,7 +1,7 @@
 """artifact_certified_query_usage: which certified queries artifacts use
 
-Revision ID: 0259_certified_query_usage
-Revises: 0258_certified_queries
+Revision ID: 0260_certified_query_usage
+Revises: 0259_certified_queries
 Create Date: 2026-10-10
 """
 
@@ -12,8 +12,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0259_certified_query_usage"
-down_revision: str | Sequence[str] | None = "0258_certified_queries"
+revision: str = "0260_certified_query_usage"
+down_revision: str | Sequence[str] | None = "0259_certified_queries"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

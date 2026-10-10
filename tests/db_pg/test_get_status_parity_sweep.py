@@ -60,7 +60,7 @@ _SKIP_SUBSTR = ("throw", "stream", "sse", "/events", "/openapi.json")
 # needs its own exemption entry even though the reason reads similarly.
 _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
     "GET /api/certified-queries": (
-        "certified_queries_repo() is PG-only (0258_certified_queries, A3 ratchet); see "
+        "certified_queries_repo() is PG-only (0259_certified_queries, A3 ratchet); see "
         "src/repositories/certified_queries_pg.py"
     ),
     "GET /api/me/phone-numbers": (
