@@ -136124,51 +136124,39 @@
         ]
       }
     },
-    "/artifacts": {
+    "/artifacts-filters": {
       "get": {
-        "description": "`/artifacts` \u2014 the caller's artifacts list: views (Mine / Shared with\nme / All I can see, plus All on instance for admins), server-side search,\nstatus / live-data / personal-tag filters, sorting and paging, with open\ncounts, age and the caller's private tags on every row.\n\nEvery filter is a query-string parameter read here by hand (not as typed\nFastAPI parameters): a stale bookmark with an unknown value must fall back\nto the default and still render, never answer a 422 page. The page asks\nthe repository for ONE decorated page of rows (`list_view`), so there is\nno per-row query for comments, opens or tags.",
-        "operationId": "artifacts_list_page_artifacts_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
+        "operationId": "artifacts_index_alias_artifacts_filters_get",
         "responses": {
           "200": {
             "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
+              "application/json": {
+                "schema": {}
               }
             },
             "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
           }
         },
-        "summary": "Artifacts List Page",
+        "summary": "Artifacts Index Alias",
+        "tags": [
+          "web"
+        ]
+      }
+    },
+    "/artifacts-preview": {
+      "get": {
+        "operationId": "artifacts_index_alias_artifacts_preview_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Artifacts Index Alias",
         "tags": [
           "web"
         ]

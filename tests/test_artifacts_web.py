@@ -165,23 +165,6 @@ def test_artifacts_page_redirects_when_disabled(web_client, owner_headers, fake_
     assert r.headers["location"] == "/"
 
 
-def test_artifacts_page_lists_owned_artifact(web_client, owner_headers, fake_service):
-    pub = fake_service.create(
-        actor={"id": "analyst1"},
-        title="My doc",
-        content={"markdown": "# Hi"},
-        visibility="instance",
-        instance_audience="shared",
-        reader_menu=True,
-        password=None,
-        design_system_ref=None,
-    )
-    r = web_client.get("/artifacts", headers=owner_headers)
-    assert r.status_code == 200
-    assert "My doc" in r.text
-    assert pub["id"] in r.text or pub["url"] in r.text
-
-
 # ---------------------------------------------------------------------------
 # /artifacts/design-systems
 # ---------------------------------------------------------------------------
@@ -346,172 +329,6 @@ def test_cadence_is_a_select_that_keeps_a_non_standard_value(web_client, owner_h
     assert 'value="120" selected' in text
 
 
-def test_list_page_admin_gets_the_instance_view(web_client, seeded_app):
-    text = web_client.get("/artifacts", headers={"Authorization": f"Bearer {seeded_app['admin_token']}"}).text
-    assert "All on instance" in text
-
-
-def test_list_page_opens_with_only_anonymous_readers(web_client, owner_headers, fake_service, fake_repo, monkeypatch):
-    """The old cell read "1 / 0 people"; anonymous-only opens now say so."""
-    _make_pub(fake_service, "Public note")
-    original = fake_repo.list_view
-
-    def with_opens(*args, **kwargs):
-        rows, total = original(*args, **kwargs)
-        for r in rows:
-            r.update(opens_total=1, opens_unique=0)
-        return rows, total
-
-    monkeypatch.setattr(fake_repo, "list_view", with_opens)
-    text = web_client.get("/artifacts", headers=owner_headers).text
-    assert "1 open<" in text
-    assert "0 people" not in text
-    assert "anonymous only" in text
-
-
-def test_list_page_empty_shared_view(web_client, owner_headers):
-    text = web_client.get("/artifacts?view=shared", headers=owner_headers).text
-    assert "Nothing shared with you yet." in text
-    assert "Group by" in text
-
-
-def test_grouping_bucket_not_everyone(web_client, owner_headers, fake_service, fake_repo, monkeypatch):
-    """A row reachable ONLY through a direct grant (`via_group_ids == []`)
-    is bucketed under "Shared with you directly" — before Task 7 it fell
-    through to the Everyone bucket for lack of any group id at all."""
-    pub = _make_pub(fake_service, "Direct doc", actor_id="someone-else")
-    original = fake_repo.list_view
-
-    def list_view(user_id, **kw):
-        rows, total = original(user_id, **kw)
-        for r in rows:
-            if r["id"] == pub["id"]:
-                r["shared_directly"] = True
-                r["via_group_ids"] = []
-        return rows, total
-
-    monkeypatch.setattr(fake_repo, "list_view", list_view)
-    text = web_client.get("/artifacts?view=shared", headers=owner_headers).text
-    assert "Direct doc" in text
-    assert "Shared with you directly" in text
-    band = text.split('data-art-group-key="__direct__"', 1)[1]
-    assert "Everyone (workspace)" not in band.split("</section>", 1)[0]
-
-
-def test_direct_and_group_listed_once(web_client, owner_headers, fake_service, fake_repo, monkeypatch):
-    """The same artifact reachable both directly AND through a group
-    (Review Focus 2) is listed exactly once — under the direct bucket, not
-    duplicated into the group bucket as well."""
-    pub = _make_pub(fake_service, "Both ways", actor_id="someone-else")
-    original = fake_repo.list_view
-
-    def list_view(user_id, **kw):
-        rows, total = original(user_id, **kw)
-        for r in rows:
-            if r["id"] == pub["id"]:
-                r["shared_directly"] = True
-                r["via_group_ids"] = ["team-a"]
-        return rows, total
-
-    monkeypatch.setattr(fake_repo, "list_view", list_view)
-    text = web_client.get("/artifacts?view=shared", headers=owner_headers).text
-    # The title itself shows up more than once per row (dialog templates
-    # carry it in a `data-*` attribute too) — the row's own table cell,
-    # keyed on the artifact id, is the part that must not be duplicated.
-    assert text.count(f'data-artifact-id="{pub["id"]}"') == 1
-    assert "Shared with you directly" in text
-
-
-def test_new_badge_shown_for_a_fresh_direct_grant(web_client, owner_headers, fake_service, fake_repo, monkeypatch):
-    pub = _make_pub(fake_service, "Fresh share", actor_id="someone-else")
-    original = fake_repo.list_view
-
-    def list_view(user_id, **kw):
-        rows, total = original(user_id, **kw)
-        for r in rows:
-            r["new_for_me"] = r["id"] == pub["id"]
-        return rows, total
-
-    monkeypatch.setattr(fake_repo, "list_view", list_view)
-    text = web_client.get("/artifacts?view=shared", headers=owner_headers).text
-    assert ">New<" in text
-
-
-def test_list_page_upgrades_private_badge_for_a_people_only_share(
-    web_client, owner_headers, fake_service, fake_repo, monkeypatch
-):
-    """The owner's list badge (fix round 1, IMPORTANT 2) must not read
-    "Private" for an artifact shared with people only, no group — the same
-    upgrade `visibility_for` makes for the sharing API, from
-    `has_user_grants` (batched with the rest of `list_view`, not a per-row
-    lookup)."""
-    # NOT `_make_pub` — its `instance_audience="everyone"` default makes the
-    # reach chip read "workspace" regardless of `share_visibility`, masking
-    # exactly the private/shared distinction this test is about.
-    pub = fake_service.create(
-        actor={"id": "analyst1"},
-        title="People only",
-        content={"markdown": "# Hi"},
-        visibility="instance",
-        instance_audience="shared",
-        reader_menu=True,
-        password=None,
-        design_system_ref=None,
-    )
-    original = fake_repo.list_view
-
-    def list_view(user_id, **kw):
-        rows, total = original(user_id, **kw)
-        for r in rows:
-            if r["id"] == pub["id"]:
-                r["has_user_grants"] = True
-        return rows, total
-
-    monkeypatch.setattr(fake_repo, "list_view", list_view)
-    text = web_client.get("/artifacts?view=mine", headers=owner_headers).text
-    # Scope the check to THIS row — "Specific groups" also appears in an
-    # unrelated CSS-sizing comment elsewhere on the page.
-    row = text.split(f'data-artifact-id="{pub["id"]}"', 1)[1].split("</tr>", 1)[0]
-    assert "detail-vis--shared" in row and "Specific groups" in row
-    assert "detail-vis--private" not in row
-
-
-def test_list_page_unknown_params_fall_back_instead_of_422(web_client, owner_headers):
-    r = web_client.get("/artifacts?view=bogus&sort=nope&offset=abc&status=zzz&tag=%20", headers=owner_headers)
-    assert r.status_code == 200
-    assert 'data-art-view="all"' in r.text
-
-
-def test_list_page_filtered_empty_state_offers_clear(web_client, owner_headers):
-    text = web_client.get("/artifacts?q=nothing-matches-this", headers=owner_headers).text
-    assert "No artifacts match these filters." in text
-    assert "Clear all" in text
-
-
-def test_list_page_owner_filtered_empty_state_clear_drops_owner(web_client, owner_headers):
-    text = web_client.get("/artifacts?owner=nobody-visible", headers=owner_headers).text
-    assert "No artifacts match these filters." in text
-    assert '<a href="/artifacts?view=all">Clear the filters</a>' in text
-
-
-def test_list_page_owner_and_watching_empty_state_is_the_filtered_one(web_client, owner_headers):
-    text = web_client.get("/artifacts?owner=nobody-visible&watching=1", headers=owner_headers).text
-    assert "You are not watching anything here." not in text
-    assert "No artifacts match these filters." in text
-    assert '<a href="/artifacts?view=all">Clear the filters</a>' in text
-
-
-def test_list_page_owner_filter_and_q_clear_each_other_on_the_owner_link(web_client, owner_headers, fake_service):
-    _make_pub(fake_service, "Owned doc")
-    text = web_client.get("/artifacts?q=owned", headers=owner_headers).text
-    # The owner link in a row must clear `q`, never carry it forward.
-    import re
-
-    m = re.search(r'href="(/artifacts\?[^"]*owner=[^"]*)"', text)
-    assert m, "expected an owner link in the rendered list"
-    assert "q=" not in m.group(1)
-
-
 # ---------------------------------------------------------------------------
 # Owner typeahead — the scoped owner set, the no-JS fallback, the chip label
 # ---------------------------------------------------------------------------
@@ -532,51 +349,6 @@ def owner_set(fake_repo, monkeypatch):
 
     monkeypatch.setattr(fake_repo, "list_view_owners", fake_owners, raising=False)
     return {"calls": calls, "owners": owners}
-
-
-def test_list_page_owner_set_json_is_html_safe(web_client, owner_headers, fake_service, owner_set):
-    owner_set["owners"].append({"owner_user_id": "u-evil", "owner_name": "</script><b>x", "owner_email": None})
-    _make_pub(fake_service, "Owned doc")
-    text = web_client.get("/artifacts", headers=owner_headers).text
-    assert "</script><b>x" not in text
-    assert "\\u003c/script\\u003e\\u003cb\\u003ex" in text
-
-
-def test_list_page_owner_links_are_capped_at_three(web_client, owner_headers, fake_service, owner_set):
-    owner_set["owners"][:] = [
-        {"owner_user_id": f"u-r{i}", "owner_name": f"Rena {i}", "owner_email": None} for i in range(5)
-    ]
-    _make_pub(fake_service, "Owned doc")
-    text = web_client.get("/artifacts?q=rena", headers=owner_headers).text
-    assert text.count("Show only artifacts owned by") == 3
-
-
-def test_list_page_owner_chip_label_comes_from_the_scoped_owner_set(web_client, owner_headers, fake_service, owner_set):
-    _make_pub(fake_service, "Owned doc")
-    # No row of u-renat is on the page, but the owner is in the visible set.
-    text = web_client.get("/artifacts?owner=u-renat", headers=owner_headers).text
-    assert 'fbar-chip__label">Owner: Renat Mašek<' in text
-    unknown = web_client.get("/artifacts?owner=u-nobody", headers=owner_headers).text
-    assert 'fbar-chip__label">Owner: Owner filter<' in unknown
-
-
-def test_list_page_owner_cell_shows_the_full_name(web_client, owner_headers, fake_service, fake_repo, monkeypatch):
-    _make_pub(fake_service, "Owned doc", actor_id="someone-else")
-    real = fake_repo.list_view
-
-    def named(*args, **kwargs):
-        rows, total = real(*args, **kwargs)
-        return [{**r, "owner_name": "Renat Mašek Longsurname"} for r in rows], total
-
-    monkeypatch.setattr(fake_repo, "list_view", named)
-    text = web_client.get("/artifacts", headers=owner_headers).text
-    assert ">Renat Mašek Longsurname</a></td>" in text
-    import re
-
-    rule = re.search(r"\.art-owner \{([^}]*)\}", text)
-    assert rule, "expected the .art-owner rule"
-    assert "ellipsis" not in rule.group(1) and "nowrap" not in rule.group(1)
-    assert re.search(r"\.art-col-owner\s*\{ width: 160px; \}", text)
 
 
 def test_comments_panel_js_never_uses_innerhtml():
@@ -626,20 +398,6 @@ def _create_summarized(fake_service, **over):
     return fake_service.create(**kwargs)
 
 
-def test_list_row_shows_the_head_summary_as_one_muted_line(web_client, owner_headers, fake_service):
-    _create_summarized(fake_service)
-    r = web_client.get("/artifacts", headers=owner_headers)
-    assert r.status_code == 200
-    # Escaped in both the text and the hover title.
-    assert (
-        '<p class="art-summary" title="Revenue by region &amp; the &#34;board&#34; view.">'
-        "Revenue by region &amp; the &#34;board&#34; view.</p>"
-    ) in r.text
-    assert ".art-summary {" in r.text and "text-overflow: ellipsis" in r.text
-    assert 'placeholder="Search artifacts or owners"' in r.text
-    assert 'title="Searches title, document text, summary, keywords, owner or your tags"' in r.text
-
-
 def test_detail_page_marks_a_model_written_summary(web_client, owner_headers, fake_service, fake_repo):
     pub = _create_summarized(fake_service)
     fake_repo._versions[(pub["id"], 1)]["summary_source"] = "llm"
@@ -657,16 +415,6 @@ def test_my_watches_page_redirects_home_while_artifacts_are_off(web_client, view
     r = web_client.get("/me/artifact-watches", headers=viewer_headers, follow_redirects=False)
     assert r.status_code == 302
     assert r.headers["location"] == "/"
-
-
-# /artifacts — "What can artifacts do?" (_artifacts_landing.html)
-# ---------------------------------------------------------------------------
-
-
-def test_an_empty_filtered_view_keeps_its_no_match_message(web_client, owner_headers):
-    text = web_client.get("/artifacts?q=nothing-matches", headers=owner_headers).text
-    assert "No artifacts match these filters." in text
-    assert "data-art-landing" not in text
 
 
 # ---------------------------------------------------------------------------
@@ -1503,50 +1251,6 @@ def test_artifact_shared_with_includes_a_role_only_group(monkeypatch, fake_repo)
     assert rows == [{"id": "grp-admins", "name": "Admins", "level": "manage", "is_everyone": False}]
 
 
-def test_owner_matcher_is_the_same_in_python_and_in_the_typeahead_js():
-    """The no-JS fallback links (`_owner_matches`) and the typeahead
-    (`artifacts_owner_suggest.js`) must agree on what a word-prefix match is."""
-    import json
-    import shutil
-    import subprocess
-    from pathlib import Path
-
-    from app.web.router import _owner_matches
-
-    node = shutil.which("node")
-    if not node:
-        pytest.skip("node is not installed")
-    cases = [
-        ("rena", "Renat Mašek", "renat.masek@example.com"),
-        ("MASEK", "Renat Mašek", "renat.masek@example.com"),
-        ("renat ma", "Renat Mašek", "renat.masek@example.com"),
-        ("renat.m", "Renat Mašek", ""),
-        ("renat.m", "Renat Mašek", "renat.masek@example.com"),
-        ("enat", "Renat Mašek", "renat.masek@example.com"),
-        ("example", "Renat Mašek", "renat.masek@example.com"),
-        ("nov", "Rosa Nováková", "rosa@example.com"),
-        ("", "Rosa Nováková", "rosa@example.com"),
-        ("ro zz", "Rosa Nováková", "rosa@example.com"),
-        ("strasse", "Hans Straße", ""),
-        ("STRASSE", "Hans Straße", ""),
-        ("ali", "Alı Yılmaz", ""),
-        ("yil", "Alı Yılmaz", ""),
-        ("strasse", "Hans Straẞe", ""),
-        ("straß", "Hans Strasse", ""),
-    ]
-    js = Path("app/web/static/js/artifacts_owner_suggest.js").resolve()
-    script = (
-        f"const m = require({json.dumps(str(js))}).matches;"
-        f"const cases = {json.dumps(cases)};"
-        "console.log(JSON.stringify(cases.map(([q, n, e]) => m(q, n, e))));"
-    )
-    out = subprocess.run([node, "-e", script], capture_output=True, text=True, check=True, timeout=30)
-    assert json.loads(out.stdout) == [_owner_matches(q, n, e) for q, n, e in cases]
-    assert [_owner_matches(q, n, e) for q, n, e in cases] == [
-        True, True, True, True, True, False, False, True, False, False, True, True, True, True, True, True,
-    ]  # fmt: skip
-
-
 @pytest.fixture
 def preview_on(monkeypatch):
     state = {"on": True}
@@ -1554,41 +1258,24 @@ def preview_on(monkeypatch):
     return state
 
 
-def test_banner_link_maps_trashed_status_to_the_trash_view(web_client, owner_headers, preview_on):
-    text = web_client.get("/artifacts?q=old&status=trashed", headers=owner_headers).text
-    assert 'href="/artifacts-preview?q=old&amp;view=trash"' in text
-
-
-def test_banner_link_carries_label_topic_owner_and_watching(web_client, owner_headers, preview_on):
-    text = web_client.get(
-        "/artifacts?tag=to-read&keyword=pricing&owner=u-1&watching=1&live=1&status=draft",
-        headers=owner_headers,
-    ).text
-    assert (
-        'href="/artifacts-preview?status=draft&amp;view=watching&amp;label=to-read&amp;topic=pricing&amp;owner=u-1"'
-    ) in text
-    assert "live=1" not in text.split('id="preview-banner"', 1)[1].split("</", 1)[0]
-
-
-def test_artifact_settings_return_to_the_design_b_list_only(web_client, owner_headers, fake_service):
+def test_artifact_settings_return_to_the_list_only(web_client, owner_headers, fake_service):
     pub = _make_pub(fake_service, title="Return doc")
-    back = "/artifacts-filters?view=mine&amp;sel=" + pub["id"]
+    back = "/artifacts?view=mine&amp;sel=" + pub["id"]
     r = web_client.get(
-        f"/artifacts/{pub['id']}?return=%2Fartifacts-filters%3Fview%3Dmine%26sel%3D{pub['id']}",
+        f"/artifacts/{pub['id']}?return=%2Fartifacts%3Fview%3Dmine%26sel%3D{pub['id']}",
         headers=owner_headers,
     )
     assert r.status_code == 200
     assert f'href="{back}"' in r.text
-    for evil in ("https://evil.example/x", "//evil.example/x", "/artifacts-filters//evil.example"):
+    for evil in ("https://evil.example/x", "//evil.example/x", "/artifacts//evil.example"):
         page = web_client.get(f"/artifacts/{pub['id']}", params={"return": evil}, headers=owner_headers).text
         assert "evil.example" not in page
 
 
-def test_content_systems_tab_is_on_every_artifacts_page(web_client, owner_headers):
-    for path in ("/artifacts", "/artifacts/content-systems"):
-        text = web_client.get(path, headers=owner_headers).text
-        assert 'href="/artifacts/content-systems"' in text, path
-        assert "Content systems (" in text, path
+def test_content_systems_tab_is_on_the_content_systems_page(web_client, owner_headers):
+    text = web_client.get("/artifacts/content-systems", headers=owner_headers).text
+    assert 'href="/artifacts/content-systems"' in text
+    assert "Content systems (" in text
 
 
 def test_content_systems_gallery_redirects_when_disabled(web_client, owner_headers, fake_config):
@@ -1700,32 +1387,6 @@ def _make_public_pub(fake_service, title="Public doc"):
 
 
 PUBLIC_DRAWER_OPTION = "Public — anyone with the link"
-
-
-def test_new_artifact_drawer_offers_the_public_option_while_links_are_allowed(web_client, owner_headers):
-    text = web_client.get("/artifacts", headers=owner_headers).text
-    assert PUBLIC_DRAWER_OPTION in text
-
-
-def test_new_artifact_drawer_omits_the_public_option_when_links_are_denied(web_client, owner_headers, fake_config):
-    fake_config["external_access"] = "deny"
-    fake_config["default_visibility"] = "instance"
-    text = web_client.get("/artifacts", headers=owner_headers).text
-    assert PUBLIC_DRAWER_OPTION not in text
-    assert "Instance — everyone signed in (per sharing)" in text
-
-
-def test_list_does_not_call_a_stored_public_artifact_open_to_anyone_when_links_are_denied(
-    web_client, owner_headers, fake_service, fake_config
-):
-    _make_public_pub(fake_service)
-    allowed = web_client.get("/artifacts", headers=owner_headers).text
-    assert "anyone with the URL can open it" in allowed
-    fake_config["external_access"] = "deny"
-    denied = web_client.get("/artifacts", headers=owner_headers).text
-    assert "anyone with the URL can open it" not in denied
-    assert "Anyone with the URL can open it" not in denied
-    assert "public links are turned off on this instance" in denied.lower()
 
 
 def test_detail_page_share_panel_offers_public_only_while_links_are_allowed(

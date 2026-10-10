@@ -1,5 +1,5 @@
 import type { FacetSelection } from '../../patterns/facets'
-import type { ArtifactRowData, ListQuery } from '../artifacts-preview/types'
+import type { ArtifactRowData, ListQuery } from './types'
 
 export type Scope = 'all' | 'mine' | 'shared' | 'instance'
 export type Sort = 'updated' | 'created' | 'title' | 'opens' | 'relevance'
@@ -133,6 +133,22 @@ function joinValues(values: readonly string[]): string | undefined {
   return values.length > 0
     ? values.map((v) => v.replace(/\\/g, '\\\\').replace(/,/g, '\\,')).join(',')
     : undefined
+}
+
+export function ownerIdsToNames(
+  owner: string | undefined,
+  rows: readonly ArtifactRowData[],
+  nameOf: (row: ArtifactRowData) => string,
+): string | undefined {
+  const values = splitValues(owner)
+  let changed = false
+  const named = values.map((value) => {
+    const row = rows.find((r) => r.owner_user_id === value)
+    if (!row) return value
+    changed = true
+    return nameOf(row)
+  })
+  return changed ? joinValues([...new Set(named)]) : undefined
 }
 
 export function validateSearch(raw: Record<string, unknown>): FiltersSearch {
@@ -295,30 +311,12 @@ export function isSentToMe(
   return row.shared_directly === true || (row.via_group_ids ?? []).some((id) => id !== 'everyone')
 }
 
-export function currentPageLink(search: FiltersSearch): string {
-  const params = new URLSearchParams()
-  if (search.view) params.set('view', search.view)
-  if (search.status) params.set('status', search.status)
-  const state = splitValues(search.state)
-  if (state.length === 1) params.set('status', state[0]!.toLowerCase())
-  if (search.q) params.set('q', search.q)
-  const tags = tagsOf(search)
-  if (tags.length === 1) params.set('tag', tags[0]!)
-  const topic = splitValues(search.topic)
-  if (topic.length === 1) params.set('keyword', topic[0]!)
-  if (search.watching) params.set('watching', '1')
-  const data = splitValues(search.data)
-  if (data.length === 1 && data[0] === LIVE_DATA) params.set('live', '1')
-  const qs = params.toString()
-  return qs ? `/artifacts?${qs}` : '/artifacts'
-}
-
 export function searchHref(search: FiltersSearch): string {
   const params = new URLSearchParams()
   for (const [key, value] of Object.entries(search))
     if (value !== undefined && value !== false) params.set(key, String(value))
   const qs = params.toString()
-  return qs ? `/artifacts-filters?${qs}` : '/artifacts-filters'
+  return qs ? `/artifacts?${qs}` : '/artifacts'
 }
 
 export function onlySelectionChanged(before: FiltersSearch, after: FiltersSearch): boolean {

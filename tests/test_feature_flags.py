@@ -182,7 +182,6 @@ class TestServerConfigFeatureFlagsInventory:
             "semantic_annotations",
             "data_apps_allow_same_origin",
             "artifacts",
-            "artifacts_list_preview",
             "library_show_unverified_trust",
             "library_auto_share_admin_uploads",
             "stack_auto_membership",
