@@ -82,6 +82,11 @@ function SemanticLayerRoute() {
   const governance = data?.metric_governance ?? false
   const tab: LayerTab =
     search.tab === 'all_metrics' && (governance || !data) ? 'models' : (search.tab ?? 'models')
+  const [panelTab, setPanelTab] = useState(tab)
+  if (panelTab !== tab) {
+    setPanelTab(tab)
+    setOpenKey(null)
+  }
   const q = search.q ?? ''
   const sort = search.sort ?? 'name_asc'
   const lists = useMemo(() => (data ? layerLists(data, sort) : undefined), [data, sort])
