@@ -55,6 +55,20 @@ Click a metric to open it. The **Definition** section shows what the metric is a
 
 The predicates are prefilled from the metric's filters and can be incomplete, so compare them with the canonical SQL, tick **I compared the required predicates with the canonical SQL** and then approve. With no dimensions, no breakdowns are approved; with no grains, no time breakdown is approved. The approval certifies this contract's calculation, not arbitrary SQL and not the quality of the data. If the metric changes while you are reviewing, you are shown what changed and must confirm again. **Revoke approval** withdraws every active approval of the metric. Changing or removing a metric's owner keeps its existing approvals. On an instance without the Postgres app-state backend the list still works, but approvals show as unavailable.
 
+### Certified queries
+
+A **certified query** is a ready-made, parameterised SELECT that answers one business question, such as "revenue by country for a given month". Its owner has run it with a reference set of parameters and confirmed that the result matches an expected result. Agents and people can then reuse the query instead of writing their own.
+
+A certified query shows one of three states:
+
+- **certified**: the newest certification was made for the query as it is today, run as its current owner.
+- **stale**: it was certified, but the SQL, the parameters or the owner has changed since. Treat its results as unverified until the owner certifies it again.
+- **uncertified**: nobody has certified it.
+
+You only see queries whose every table you can read. List them with `agnes certified-query list` and read one with `agnes certified-query show <slug>`; agents use the `certified_queries_list` and `certified_query_get` tools. Anyone who can read the tables can create a query with `agnes certified-query create`. An admin assigns the owner (`agnes certified-query owner`), and only the owner or an admin can edit, certify (`agnes certified-query certify`), revoke or delete it.
+
+Placeholders are written `$name` and are declared with a type (`string`, `int`, `float`, `bool` or `date`) and optional allowed values or a range. A placeholder can stand only for a value: in a comparison, an IN list, a BETWEEN bound or a function argument, never for a table, column or sort order. Certifying runs the query as its owner, never as the admin who certifies, so the reference result is what the owner is allowed to see. The check compares column names and order, treats NULL as equal only to NULL, compares numeric columns as exact decimals within an optional tolerance, and compares rows in order only when the query ends in an ORDER BY. A tolerance on a result of several rows therefore needs an ORDER BY. A certification vouches for the query's result on the reference run, not for the quality of the underlying data.
+
 ### Glossary terms
 
 A glossary term is a short, authoritative definition of a business word. When your question uses such a word, the agent looks it up before writing a query, so "active customer" means the same thing in your answer as it does in everyone else's.

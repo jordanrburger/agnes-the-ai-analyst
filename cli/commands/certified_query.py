@@ -1,0 +1,213 @@
+import json as json_lib
+from pathlib import Path
+from typing import Any
+
+import typer
+
+from cli.api_paths import encode_segment
+from cli.client import api_delete, api_get, api_patch, api_post, api_put, error_detail
+
+certified_query_app = typer.Typer(help="Certified queries: parameterised SELECTs checked against a reference result")
+
+
+def _fail(resp) -> None:
+    typer.echo(f"Error ({resp.status_code}): {error_detail(resp)}", err=True)
+    raise typer.Exit(1)
+
+
+def _read_json(path: Path, what: str) -> Any:
+    try:
+        return json_lib.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        typer.echo(f"Error: cannot read {what}: {e}", err=True)
+        raise typer.Exit(2)
+
+
+def _read_text(path: Path, what: str) -> str:
+    try:
+        return path.read_text(encoding="utf-8")
+    except OSError as e:
+        typer.echo(f"Error: cannot read {what}: {e}", err=True)
+        raise typer.Exit(2)
+
+
+def _ref(query_id: str) -> str:
+    return encode_segment(query_id)
+
+
+@certified_query_app.command("list")
+def list_queries(
+    owner: str = typer.Option("all", "--owner", help="all (default) or mine"),
+    state: str = typer.Option("all", "--state", help="all, certified, stale or uncertified"),
+    limit: int = typer.Option(100, "--limit", help="Maximum rows (1-500)"),
+    as_json: bool = typer.Option(False, "--json", help="Print the rows as JSON"),
+):
+    """List certified queries you can read, with their certification state."""
+    resp = api_get("/api/certified-queries", params={"owner": owner, "state": state, "limit": limit})
+    if resp.status_code != 200:
+        _fail(resp)
+    data = resp.json()
+    if as_json:
+        typer.echo(json_lib.dumps(data, indent=2, default=str))
+        return
+    for row in data["queries"]:
+        owner_ref = row.get("owner") or {}
+        typer.echo(
+            f"{row['slug']:32s} {row['certification']['state']:12s} "
+            f"{owner_ref.get('email') or 'no owner':30s} {row['title']}"
+        )
+    typer.echo(f"\n{data['count']} certified query(ies)")
+
+
+@certified_query_app.command("show")
+def show_query(
+    query_id: str = typer.Argument(..., help="Query id or slug"),
+    as_json: bool = typer.Option(False, "--json", help="Print the full query as JSON"),
+):
+    """Show a certified query: its SQL, parameters, definition hash and certification."""
+    resp = api_get(f"/api/certified-queries/{_ref(query_id)}")
+    if resp.status_code != 200:
+        _fail(resp)
+    data = resp.json()
+    if as_json:
+        typer.echo(json_lib.dumps(data, indent=2, default=str))
+        return
+    owner_ref = data.get("owner") or {}
+    cert = data["certification"]
+    typer.echo(f"{data['slug']}: {data['title']}")
+    typer.echo(f"Question:        {data['question']}")
+    typer.echo(f"Owner:           {owner_ref.get('email') or 'none (an admin assigns one)'}")
+    typer.echo(f"Definition hash: {data['definition_hash']}")
+    typer.echo(f"Certification:   {cert['state']}" + (f" ({cert['reason']})" if cert.get("reason") else ""))
+    typer.echo("Parameters:")
+    typer.echo(json_lib.dumps(data["parameters"], indent=2))
+    typer.echo("SQL:")
+    typer.echo(data["sql"])
+
+
+@certified_query_app.command("create")
+def create_query(
+    slug: str = typer.Option(..., "--slug", help="Short unique name"),
+    title: str = typer.Option(..., "--title", help="Title"),
+    question: str = typer.Option(..., "--question", help="The business question the query answers"),
+    sql_file: Path = typer.Option(..., "--sql-file", help="File holding the SELECT with $name placeholders"),
+    params_file: Path | None = typer.Option(None, "--params-file", help="JSON file holding the parameter list"),
+    metric_id: str | None = typer.Option(None, "--metric-id", help="Metric this query belongs to"),
+):
+    """Create a certified query. It starts uncertified and without an owner."""
+    body: dict[str, Any] = {
+        "slug": slug,
+        "title": title,
+        "question": question,
+        "sql": _read_text(sql_file, "the SQL file"),
+        "parameters": _read_json(params_file, "the parameters file") if params_file else [],
+    }
+    if metric_id:
+        body["metric_id"] = metric_id
+    resp = api_post("/api/certified-queries", json=body)
+    if resp.status_code != 201:
+        _fail(resp)
+    data = resp.json()
+    typer.echo(f"Created {data['slug']} (hash {data['definition_hash']}).")
+
+
+@certified_query_app.command("update")
+def update_query(
+    query_id: str = typer.Argument(..., help="Query id or slug"),
+    title: str | None = typer.Option(None, "--title"),
+    question: str | None = typer.Option(None, "--question"),
+    sql_file: Path | None = typer.Option(None, "--sql-file"),
+    params_file: Path | None = typer.Option(None, "--params-file"),
+    metric_id: str | None = typer.Option(None, "--metric-id"),
+):
+    """Edit a certified query (owner or admin). A changed definition needs certifying again."""
+    body: dict[str, Any] = {}
+    if title is not None:
+        body["title"] = title
+    if question is not None:
+        body["question"] = question
+    if sql_file is not None:
+        body["sql"] = _read_text(sql_file, "the SQL file")
+    if params_file is not None:
+        body["parameters"] = _read_json(params_file, "the parameters file")
+    if metric_id is not None:
+        body["metric_id"] = metric_id
+    if not body:
+        typer.echo("Error: nothing to change.", err=True)
+        raise typer.Exit(2)
+    resp = api_patch(f"/api/certified-queries/{_ref(query_id)}", json=body)
+    if resp.status_code != 200:
+        _fail(resp)
+    data = resp.json()
+    typer.echo(f"Updated {data['slug']} (hash {data['definition_hash']}, {data['certification']['state']}).")
+
+
+@certified_query_app.command("delete")
+def delete_query(query_id: str = typer.Argument(..., help="Query id or slug")):
+    """Delete a certified query (owner or admin). Its certifications are revoked."""
+    resp = api_delete(f"/api/certified-queries/{_ref(query_id)}")
+    if resp.status_code != 204:
+        _fail(resp)
+    typer.echo(f"Deleted {query_id}.")
+
+
+@certified_query_app.command("certify")
+def certify_query(
+    query_id: str = typer.Argument(..., help="Query id or slug"),
+    reference_file: Path = typer.Option(
+        ..., "--reference-file", help="JSON file with reference_params, expected_result and optional tolerance"
+    ),
+    expected_hash: str = typer.Option(..., "--expected-hash", help="definition_hash from `certified-query show`"),
+):
+    """Run the query as its owner and certify it when the result matches the reference."""
+    reference = _read_json(reference_file, "the reference file")
+    if not isinstance(reference, dict):
+        typer.echo("Error: the reference file must hold a JSON object.", err=True)
+        raise typer.Exit(2)
+    body = {
+        "reference_params": reference.get("reference_params", {}),
+        "expected_result": reference.get("expected_result"),
+        "tolerance": reference.get("tolerance"),
+        "expected_definition_hash": expected_hash,
+    }
+    resp = api_put(f"/api/certified-queries/{_ref(query_id)}/certification", json=body)
+    if resp.status_code != 200:
+        _fail(resp)
+    data = resp.json()
+    typer.echo(f"{data['slug']} is {data['certification']['state']}.")
+
+
+@certified_query_app.command("revoke")
+def revoke_query(
+    query_id: str = typer.Argument(..., help="Query id or slug"),
+    reason: str = typer.Option(..., "--reason", help="Why the certification is withdrawn"),
+):
+    """Revoke the certification of a query (owner or admin)."""
+    resp = api_post(f"/api/certified-queries/{_ref(query_id)}/certification/revoke", json={"reason": reason})
+    if resp.status_code != 200:
+        _fail(resp)
+    typer.echo(f"Revoked the certification of {query_id}.")
+
+
+@certified_query_app.command("owner")
+def query_owner(
+    query_id: str = typer.Argument(..., help="Query id or slug"),
+    owner: str | None = typer.Argument(None, help="Owner email or user id"),
+    remove: bool = typer.Option(False, "--remove", help="Remove the owner instead of assigning one"),
+):
+    """Assign (or with --remove, clear) the owner of a certified query (admin)."""
+    if remove == (owner is not None):
+        typer.echo("Error: give an owner email, or --remove without one.", err=True)
+        raise typer.Exit(2)
+    path = f"/api/admin/certified-query-owners/{_ref(query_id)}"
+    if remove:
+        resp = api_delete(path)
+        if resp.status_code != 204:
+            _fail(resp)
+        typer.echo(f"Removed the owner of {query_id}.")
+        return
+    resp = api_put(path, json={"owner": owner})
+    if resp.status_code != 200:
+        _fail(resp)
+    data = resp.json()
+    typer.echo(f"{data['slug']} is now owned by {(data['owner'] or {}).get('email') or owner}.")

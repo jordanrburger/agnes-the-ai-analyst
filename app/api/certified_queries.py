@@ -1,0 +1,638 @@
+import re
+from datetime import datetime
+from typing import Any, Literal
+
+import duckdb
+from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel, Field
+
+from app.api.metric_catalog_models import OwnerRef
+from app.auth.access import is_admin_session, require_admin
+from app.auth.dependencies import _get_db, get_current_user, require_person_credential
+from app.auth.session_principal import PRINCIPAL_TYPES
+from src.audit_helpers import client_kind_from_user, log_safe
+from src.rbac import get_accessible_tables, table_not_in_stack_message
+from src.repositories import certified_queries_repo, metric_repo, table_registry_repo, users_repo
+from src.repositories.certified_queries_pg import DefinitionChanged, SlugTaken
+from src.semantic import certified_query as binder
+from src.semantic import certified_result as results
+from src.semantic.certified_query import CertifiedQueryError
+
+router = APIRouter(tags=["certified-queries"])
+
+EXECUTION_TIMEOUT_S = 60
+SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,62}$")
+_HEX_ID = re.compile(r"^[0-9a-f]{32}$")
+MAX_LIST = 500
+STATE_CERTIFIED = "certified"
+STATE_STALE = "stale"
+STATE_UNCERTIFIED = "uncertified"
+
+
+class CertifiedQueryCreateBody(BaseModel):
+    slug: str = Field(min_length=1, max_length=63)
+    title: str = Field(min_length=1, max_length=200)
+    question: str = Field(min_length=1, max_length=2000)
+    sql: str = Field(min_length=1, max_length=binder.MAX_SQL_CHARS)
+    parameters: list[dict[str, Any]] = Field(default_factory=list)
+    metric_id: str | None = Field(default=None, max_length=256)
+
+
+class CertifiedQueryUpdateBody(BaseModel):
+    title: str | None = Field(default=None, min_length=1, max_length=200)
+    question: str | None = Field(default=None, min_length=1, max_length=2000)
+    sql: str | None = Field(default=None, min_length=1, max_length=binder.MAX_SQL_CHARS)
+    parameters: list[dict[str, Any]] | None = None
+    metric_id: str | None = Field(default=None, max_length=256)
+
+
+class CertifiedQueryOwnerBody(BaseModel):
+    owner: str = Field(min_length=1, max_length=320)
+
+
+class CertifiedQueryCertifyBody(BaseModel):
+    reference_params: dict[str, Any] = Field(default_factory=dict)
+    expected_result: dict[str, Any]
+    tolerance: dict[str, Any] | None = None
+    expected_definition_hash: str = Field(min_length=1, max_length=128)
+
+
+class CertifiedQueryRevokeBody(BaseModel):
+    reason: str = Field(min_length=1, max_length=500)
+
+
+class CertifiedQueryCertification(BaseModel):
+    state: Literal["certified", "stale", "uncertified"]
+    reason: str | None = None
+    certification_id: str | None = None
+    definition_hash: str | None = None
+    reference_owner: OwnerRef | None = None
+    certified_by: str | None = None
+    certified_by_email: str | None = None
+    certified_at: datetime | None = None
+    admin_override: bool | None = None
+
+
+class CertifiedQueryCapabilities(BaseModel):
+    can_manage: bool
+
+
+class CertifiedQueryReference(BaseModel):
+    certification_id: str
+    params: dict[str, Any]
+    expected_result: dict[str, Any]
+    tolerance: dict[str, Any]
+
+
+class CertifiedQuerySummary(BaseModel):
+    id: str
+    slug: str
+    title: str
+    question: str
+    parameters: list[dict[str, Any]]
+    metric_id: str | None = None
+    owner: OwnerRef | None = None
+    definition_hash: str
+    created_by: str
+    created_by_email: str | None = None
+    created_at: datetime
+    updated_at: datetime
+    certification: CertifiedQueryCertification
+    capabilities: CertifiedQueryCapabilities
+
+
+class CertifiedQueryDetail(CertifiedQuerySummary):
+    sql: str
+    reference: CertifiedQueryReference | None = None
+
+
+class CertifiedQueryList(BaseModel):
+    queries: list[CertifiedQuerySummary]
+    count: int
+
+
+def _coded(status_code: int, code: str, message: str, **extra: Any) -> HTTPException:
+    return HTTPException(status_code=status_code, detail={"code": code, "message": message, **extra})
+
+
+def _invalid(exc: CertifiedQueryError) -> HTTPException:
+    return _coded(422, exc.code, exc.message, **exc.extra)
+
+
+def _pg_ready(user: dict = Depends(require_person_credential)) -> dict:
+    certified_queries_repo()
+    return user
+
+
+def _pg_ready_admin(user: dict = Depends(require_admin), _person: dict = Depends(require_person_credential)) -> dict:
+    certified_queries_repo()
+    return user
+
+
+def _pg_ready_read(user: Any = Depends(get_current_user)) -> Any:
+    certified_queries_repo()
+    return user
+
+
+class _CatalogSnapshot:
+    def __init__(self) -> None:
+        self._repo = table_registry_repo()
+        self._rows = list(self._repo.list_all())
+
+    def list_all(self) -> list[dict[str, Any]]:
+        return self._rows
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._repo, name)
+
+    def policied_ids(self) -> set[str]:
+        return {str(r["id"]) for r in self._rows if r.get("access_policy_sql")}
+
+
+def _query_tables(sql: str, catalog: _CatalogSnapshot) -> list[str] | None:
+    from app.api.query import UnresolvedTableDependency, resolve_table_dependencies
+
+    try:
+        return resolve_table_dependencies(binder.dependency_sql(sql), catalog=catalog)
+    except (UnresolvedTableDependency, CertifiedQueryError):
+        return None
+
+
+class _Reach:
+    def __init__(self, user: Any, conn: duckdb.DuckDBPyConnection | None):
+        self.user = user
+        self.allowed = get_accessible_tables(user, conn)
+        self.allowed_set = None if self.allowed is None else set(self.allowed)
+        self.catalog = _CatalogSnapshot()
+
+    def readable(self, sql: str) -> bool:
+        if self.allowed_set is None:
+            return True
+        tables = _query_tables(sql, self.catalog)
+        return tables is not None and all(t in self.allowed_set for t in tables)
+
+    def require(self, sql: str) -> None:
+        if self.allowed_set is None:
+            return
+        from app.api.query import UnresolvedTableDependency, resolve_table_dependencies
+
+        try:
+            tables = resolve_table_dependencies(binder.dependency_sql(sql), catalog=self.catalog)
+        except UnresolvedTableDependency as exc:
+            raise _coded(422, "unresolved_table", f"cannot resolve table reference {exc.reference!r}") from None
+        except CertifiedQueryError as exc:
+            raise _invalid(exc) from None
+        for table in tables:
+            if table not in self.allowed_set:
+                raise HTTPException(status_code=403, detail=table_not_in_stack_message(table))
+
+    def has_policy(self, sql: str) -> bool:
+        tables = _query_tables(sql, self.catalog)
+        return tables is None or bool(set(tables) & self.catalog.policied_ids())
+
+
+def can_manage(user: Any, query: dict[str, Any]) -> bool:
+    if isinstance(user, PRINCIPAL_TYPES) or not isinstance(user, dict):
+        return False
+    if is_admin_session(user):
+        return True
+    return query.get("owner_user_id") is not None and user.get("id") == query["owner_user_id"]
+
+
+def _certification_block(
+    query: dict[str, Any], cert: dict[str, Any] | None, emails: dict[str, str | None]
+) -> dict[str, Any]:
+    if cert is None:
+        return {"state": STATE_UNCERTIFIED}
+    reason = None
+    if cert["definition_hash"] != query["definition_hash"]:
+        reason = "definition_changed"
+    elif cert["reference_owner_user_id"] != query.get("owner_user_id"):
+        reason = "owner_changed"
+    return {
+        "state": STATE_STALE if reason else STATE_CERTIFIED,
+        "reason": reason,
+        "certification_id": cert["id"],
+        "definition_hash": cert["definition_hash"],
+        "reference_owner": {
+            "user_id": cert["reference_owner_user_id"],
+            "email": emails.get(cert["reference_owner_user_id"]),
+        },
+        "certified_by": cert["certified_by"],
+        "certified_by_email": emails.get(cert["certified_by"]),
+        "certified_at": cert["certified_at"],
+        "admin_override": cert["admin_override"],
+    }
+
+
+def _emails(queries: list[dict[str, Any]], certs: dict[str, dict[str, Any]]) -> dict[str, str | None]:
+    ids: set[str] = set()
+    for q in queries:
+        ids.add(q["created_by"])
+        if q.get("owner_user_id"):
+            ids.add(q["owner_user_id"])
+    for c in certs.values():
+        ids.add(c["certified_by"])
+        ids.add(c["reference_owner_user_id"])
+    return users_repo().get_by_ids(sorted(ids)) if ids else {}
+
+
+def _summary(
+    query: dict[str, Any], cert: dict[str, Any] | None, emails: dict[str, str | None], user: Any
+) -> dict[str, Any]:
+    owner_id = query.get("owner_user_id")
+    return {
+        "id": query["id"],
+        "slug": query["slug"],
+        "title": query["title"],
+        "question": query["question"],
+        "parameters": query["parameters"],
+        "metric_id": query.get("metric_id"),
+        "owner": {"user_id": owner_id, "email": emails.get(owner_id)} if owner_id else None,
+        "definition_hash": query["definition_hash"],
+        "created_by": query["created_by"],
+        "created_by_email": emails.get(query["created_by"]),
+        "created_at": query["created_at"],
+        "updated_at": query["updated_at"],
+        "certification": _certification_block(query, cert, emails),
+        "capabilities": {"can_manage": can_manage(user, query)},
+    }
+
+
+def _detail(query: dict[str, Any], user: Any, reach: _Reach) -> dict[str, Any]:
+    repo = certified_queries_repo()
+    cert = repo.newest_active_certifications([query["id"]]).get(query["id"])
+    emails = _emails([query], {query["id"]: cert} if cert else {})
+    body = _summary(query, cert, emails, user)
+    body["sql"] = query["sql"]
+    body["reference"] = None
+    if cert is not None and (can_manage(user, query) or not reach.has_policy(query["sql"])):
+        body["reference"] = {
+            "certification_id": cert["id"],
+            "params": cert["reference_params"],
+            "expected_result": cert["expected_result"],
+            "tolerance": cert["tolerance"],
+        }
+    return body
+
+
+def _find(ref: str) -> dict[str, Any] | None:
+    repo = certified_queries_repo()
+    query = repo.get(ref) if _HEX_ID.match(ref) else None
+    return query or repo.get_by_slug(ref)
+
+
+def _load_visible(ref: str, reach: _Reach) -> dict[str, Any]:
+    query = _find(ref)
+    if query is None or not reach.readable(query["sql"]):
+        raise _coded(404, "certified_query_not_found", "no such certified query")
+    return query
+
+
+def _load_managed(ref: str, user: Any, reach: _Reach) -> dict[str, Any]:
+    query = _load_visible(ref, reach)
+    if not can_manage(user, query):
+        raise _coded(403, "certified_query_forbidden", "only the query owner or an admin can do that")
+    reach.require(query["sql"])
+    return query
+
+
+def _validated_definition(
+    sql: str, raw_parameters: Any, metric_id: str | None, reach: _Reach
+) -> tuple[list[binder.ParamSpec], dict[str, Any], str]:
+    from src.artifacts.queries import InvalidQueries, validate_manifest
+
+    try:
+        specs = binder.normalize_parameters(raw_parameters)
+        parsed = binder.parse_template(sql)
+        binder.check_declarations(parsed, specs)
+        dependency = binder.dependency_sql(sql)
+    except CertifiedQueryError as exc:
+        raise _invalid(exc) from None
+    try:
+        validate_manifest([{"name": "certified_query", "sql": dependency}], remote_allowed=False, catalog=reach.catalog)
+    except InvalidQueries as exc:
+        findings = getattr(exc, "findings", None) or []
+        message = findings[0]["error"] if findings else str(exc)
+        raise _coded(422, "invalid_sql", str(message)[:500]) from None
+    reach.require(sql)
+    if metric_id is not None and metric_repo().get(metric_id) is None:
+        raise _coded(422, "metric_not_found", f"metric '{metric_id}' does not exist")
+    snapshot = binder.definition_snapshot(parsed.canonical_sql(), specs, metric_id)
+    return specs, snapshot, binder.hash_snapshot(snapshot)
+
+
+def _resolve_owner(reference: str) -> dict[str, Any]:
+    users = users_repo()
+    row = users.get_by_id(reference) or users.get_by_email_ci(reference)
+    if row is None or row.get("active") is False:
+        raise _coded(404, "owner_not_found", "no active user matches that email or id")
+    return row
+
+
+def _detail_text(detail: Any) -> str:
+    if isinstance(detail, dict):
+        detail = detail.get("message") or detail.get("reason") or detail.get("error") or str(detail)
+    return str(detail)[:500]
+
+
+def _run_as_owner(owner: dict[str, Any], sql: str) -> results.Tabular:
+    from app.api.query import run_catalog_query
+
+    try:
+        outcome = run_catalog_query(
+            sql, user=owner, max_rows=results.MAX_ROWS, timeout_s=EXECUTION_TIMEOUT_S, shared_identity=False
+        )
+    except HTTPException as exc:
+        raise _coded(422, "reference_execution_failed", _detail_text(exc.detail)) from None
+    except Exception as exc:  # noqa: BLE001
+        raise _coded(422, "reference_execution_failed", _detail_text(str(exc))) from None
+    if outcome.truncated:
+        raise _coded(
+            422, "result_too_large", f"the query returned more than {results.MAX_ROWS} rows; narrow the reference run"
+        )
+    try:
+        return results.normalize_actual([str(c) for c in outcome.columns], outcome.rows)
+    except CertifiedQueryError as exc:
+        raise _invalid(exc) from None
+
+
+def _audit(user: dict, action: str, query_id: str, **params: Any) -> None:
+    log_safe(
+        user_id=user.get("id"),
+        action=action,
+        resource=f"certified_query:{query_id}",
+        params=params,
+        result="success",
+        client_kind=client_kind_from_user(user),
+    )
+
+
+@router.get("/api/certified-queries", response_model=CertifiedQueryList)
+def list_certified_queries(
+    owner: Literal["all", "mine"] = Query("all"),
+    state: Literal["all", "certified", "stale", "uncertified"] = Query("all"),
+    limit: int = Query(100, ge=1, le=MAX_LIST),
+    user: Any = Depends(_pg_ready_read),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+):
+    """List certified queries the caller can read, with their certification state.
+
+    A query is listed only when the caller can read every table its SQL reads.
+    Metadata only: the SQL and the reference result are on the detail route.
+    """
+    reach = _Reach(user, conn)
+    repo = certified_queries_repo()
+    rows = [q for q in repo.list_active() if reach.readable(q["sql"])]
+    if owner == "mine":
+        rows = [q for q in rows if isinstance(user, dict) and q.get("owner_user_id") == user.get("id")]
+    certs = repo.newest_active_certifications([q["id"] for q in rows])
+    emails = _emails(rows, certs)
+    summaries = [_summary(q, certs.get(q["id"]), emails, user) for q in rows]
+    if state != "all":
+        summaries = [s for s in summaries if s["certification"]["state"] == state]
+    summaries = summaries[:limit]
+    return {"queries": summaries, "count": len(summaries)}
+
+
+@router.post("/api/certified-queries", response_model=CertifiedQueryDetail, status_code=201)
+def create_certified_query(
+    body: CertifiedQueryCreateBody,
+    user: dict = Depends(_pg_ready),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+):
+    """Create a certified query: a parameterised SELECT with a question it answers.
+
+    The query starts uncertified and without an owner. Placeholders are `$name`
+    and are accepted only where a value stands; every one must be declared in
+    `parameters` and every declared parameter must be used.
+    """
+    if not SLUG_RE.match(body.slug) or _HEX_ID.match(body.slug):
+        raise _coded(422, "invalid_slug", "slug must be lowercase letters, digits, '-' or '_' and not look like an id")
+    reach = _Reach(user, conn)
+    specs, snapshot, digest = _validated_definition(body.sql, body.parameters, body.metric_id, reach)
+    try:
+        row = certified_queries_repo().create(
+            slug=body.slug,
+            title=body.title,
+            question=body.question,
+            sql=body.sql,
+            parameters=[s.as_dict() for s in specs],
+            metric_id=body.metric_id,
+            definition=snapshot,
+            definition_hash=digest,
+            canon_version=binder.CANON_VERSION,
+            created_by=user["id"],
+        )
+    except SlugTaken:
+        raise _coded(409, "slug_taken", "a certified query with that slug already exists") from None
+    _audit(user, "certified_query.create", row["id"], slug=row["slug"], definition_hash=digest)
+    return _detail(row, user, reach)
+
+
+@router.get("/api/certified-queries/{query_id}", response_model=CertifiedQueryDetail)
+def get_certified_query(
+    query_id: str,
+    user: Any = Depends(_pg_ready_read),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+):
+    """One certified query: SQL, parameters and, for a caller allowed to see it, the reference result."""
+    reach = _Reach(user, conn)
+    return _detail(_load_visible(query_id, reach), user, reach)
+
+
+@router.patch("/api/certified-queries/{query_id}", response_model=CertifiedQueryDetail)
+def update_certified_query(
+    query_id: str,
+    body: CertifiedQueryUpdateBody,
+    user: dict = Depends(_pg_ready),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+):
+    """Edit a certified query (owner or admin).
+
+    A change to the SQL, the parameters or the metric changes the definition hash,
+    so the current certification stops being current until the query is certified again.
+    """
+    reach = _Reach(user, conn)
+    query = _load_managed(query_id, user, reach)
+    sent = body.model_fields_set
+    fields: dict[str, Any] = {k: getattr(body, k) for k in ("title", "question") if k in sent and getattr(body, k)}
+    sql = body.sql if "sql" in sent and body.sql else query["sql"]
+    parameters = body.parameters if "parameters" in sent and body.parameters is not None else query["parameters"]
+    metric_id = body.metric_id if "metric_id" in sent else query.get("metric_id")
+    if sql != query["sql"] or parameters != query["parameters"] or metric_id != query.get("metric_id"):
+        specs, snapshot, digest = _validated_definition(sql, parameters, metric_id, reach)
+        fields.update(
+            sql=sql,
+            parameters=[s.as_dict() for s in specs],
+            metric_id=metric_id,
+            definition=snapshot,
+            definition_hash=digest,
+            canon_version=binder.CANON_VERSION,
+        )
+    row = certified_queries_repo().update(query["id"], **fields) if fields else query
+    if row is None:
+        raise _coded(404, "certified_query_not_found", "no such certified query")
+    _audit(
+        user,
+        "certified_query.update",
+        row["id"],
+        fields=sorted(fields),
+        previous_definition_hash=query["definition_hash"],
+        definition_hash=row["definition_hash"],
+    )
+    return _detail(row, user, reach)
+
+
+@router.delete("/api/certified-queries/{query_id}", status_code=204)
+def delete_certified_query(
+    query_id: str,
+    user: dict = Depends(_pg_ready),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+):
+    """Delete a certified query (owner or admin). Its certifications are revoked and kept as history."""
+    reach = _Reach(user, conn)
+    query = _load_managed(query_id, user, reach)
+    revoked = certified_queries_repo().soft_delete(query["id"], user["id"])
+    if revoked is None:
+        raise _coded(404, "certified_query_not_found", "no such certified query")
+    _audit(user, "certified_query.delete", query["id"], slug=query["slug"], revoked_certification_ids=revoked)
+
+
+@router.put("/api/certified-queries/{query_id}/certification", response_model=CertifiedQueryDetail)
+def certify_certified_query(
+    query_id: str,
+    body: CertifiedQueryCertifyBody,
+    user: dict = Depends(_pg_ready),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+):
+    """Certify a query against a reference result (owner or admin).
+
+    The query is run as its assigned owner with `reference_params` and compared with
+    `expected_result` under `tolerance`. A mismatch answers 422 `reference_mismatch` with a
+    bounded diff, a run that fails answers 422 `reference_execution_failed`, and 409
+    `definition_changed` means the definition or the owner moved since the review.
+    """
+    reach = _Reach(user, conn)
+    query = _load_managed(query_id, user, reach)
+    owner_id = query.get("owner_user_id")
+    if owner_id is None:
+        raise _coded(409, "owner_required", "an admin must assign an owner to the query before it is certified")
+    owner = users_repo().get_by_id(owner_id)
+    if owner is None or owner.get("active") is False:
+        raise _coded(409, "owner_unavailable", "the query owner is not an active account")
+    if body.expected_definition_hash != query["definition_hash"]:
+        raise _coded(
+            409,
+            "definition_changed",
+            "the query changed since it was reviewed",
+            current_definition_hash=query["definition_hash"],
+        )
+    try:
+        specs = binder.normalize_parameters(query["parameters"])
+        template = binder.parse_template(query["sql"])
+        bound = binder.bind(query["sql"], specs, body.reference_params)
+        expected = results.normalize_expected(body.expected_result)
+        tolerance = results.parse_tolerance(body.tolerance)
+        results.require_order_for_tolerance(expected, tolerance, template.ordered)
+    except CertifiedQueryError as exc:
+        raise _invalid(exc) from None
+    from src.artifacts.queries import InvalidQueries, validate_manifest
+
+    try:
+        validate_manifest([{"name": "certified_query", "sql": bound.sql}], remote_allowed=False, catalog=reach.catalog)
+    except InvalidQueries as exc:
+        findings = getattr(exc, "findings", None) or []
+        raise _coded(422, "invalid_sql", str(findings[0]["error"] if findings else exc)[:500]) from None
+    actual = _run_as_owner(owner, bound.sql)
+    try:
+        comparison = results.compare(expected, actual, ordered=template.ordered, tolerance=tolerance)
+    except CertifiedQueryError as exc:
+        raise _invalid(exc) from None
+    if not comparison.match:
+        raise _coded(422, "reference_mismatch", "the result does not match the expected result", diff=comparison.diff)
+    admin_override = user["id"] != owner_id
+    try:
+        cert = certified_queries_repo().certify(
+            query_id=query["id"],
+            expected_definition_hash=body.expected_definition_hash,
+            owner_user_id=owner_id,
+            reference_params=bound.values,
+            expected_result={"columns": expected.columns, "rows": expected.rows},
+            tolerance=tolerance.as_dict(),
+            certified_by=user["id"],
+            admin_override=admin_override,
+        )
+    except DefinitionChanged:
+        raise _coded(409, "definition_changed", "the query or its owner changed while it was being checked") from None
+    _audit(
+        user,
+        "certified_query.certify",
+        query["id"],
+        certification_id=cert["id"],
+        definition_hash=cert["definition_hash"],
+        owner_user_id=owner_id,
+        admin_override=admin_override,
+        rows=len(expected.rows),
+    )
+    fresh = certified_queries_repo().get(query["id"]) or query
+    return _detail(fresh, user, reach)
+
+
+@router.post("/api/certified-queries/{query_id}/certification/revoke", response_model=CertifiedQueryDetail)
+def revoke_certification(
+    query_id: str,
+    body: CertifiedQueryRevokeBody,
+    user: dict = Depends(_pg_ready),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+):
+    """Revoke the query's certifications (owner or admin). The rows stay as history."""
+    reach = _Reach(user, conn)
+    query = _load_managed(query_id, user, reach)
+    revoked = certified_queries_repo().revoke_active(query["id"], user["id"], body.reason)
+    if not revoked:
+        raise _coded(404, "no_active_certification", "the query has no certification to revoke")
+    _audit(user, "certified_query.revoke", query["id"], certification_ids=revoked, reason_chars=len(body.reason))
+    return _detail(query, user, reach)
+
+
+@router.put("/api/admin/certified-query-owners/{query_id}", response_model=CertifiedQuerySummary)
+def assign_certified_query_owner(
+    query_id: str,
+    body: CertifiedQueryOwnerBody,
+    user: dict = Depends(_pg_ready_admin),
+):
+    """Assign (or replace) the owner of a certified query (admin only).
+
+    The query runs as its owner when it is certified, so a new owner makes the
+    existing certification stale until it is repeated.
+    """
+    query = _find(query_id)
+    if query is None:
+        raise _coded(404, "certified_query_not_found", "no such certified query")
+    target = _resolve_owner(body.owner)
+    row = certified_queries_repo().set_owner(query["id"], target["id"])
+    if row is None:
+        raise _coded(404, "certified_query_not_found", "no such certified query")
+    _audit(
+        user,
+        "certified_query.owner_assign",
+        query["id"],
+        owner_user_id=target["id"],
+        previous_owner_user_id=query.get("owner_user_id"),
+    )
+    cert = certified_queries_repo().newest_active_certifications([row["id"]]).get(row["id"])
+    return _summary(row, cert, _emails([row], {row["id"]: cert} if cert else {}), user)
+
+
+@router.delete("/api/admin/certified-query-owners/{query_id}", status_code=204)
+def remove_certified_query_owner(
+    query_id: str,
+    user: dict = Depends(_pg_ready_admin),
+):
+    """Remove the owner of a certified query (admin only). The current certification becomes stale."""
+    query = _find(query_id)
+    if query is None or query.get("owner_user_id") is None:
+        raise _coded(404, "owner_not_set", "the query has no owner")
+    certified_queries_repo().set_owner(query["id"], None)
+    _audit(user, "certified_query.owner_remove", query["id"], previous_owner_user_id=query["owner_user_id"])

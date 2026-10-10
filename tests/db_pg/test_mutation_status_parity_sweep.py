@@ -79,6 +79,10 @@ _SKIP_SUBSTR = (
 # /api/graph/corrections/{subject_kind}/{subject_id}` are path-param routes,
 # out of scope for the same construction reason as `claims` above.
 _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
+    "POST /api/certified-queries": (
+        "creating a certified query writes `certified_queries`, a PG-only table (0256_certified_queries, A3 "
+        "ratchet); the gate is a route dependency so it answers before body validation"
+    ),
     "POST /auth/tokens/telemetry": (
         "minting a telemetry token resolves `client_sessions_repo()`, PG-only (session telemetry ingest, "
         "A3 ratchet); the gate is a route dependency so it answers before body validation"

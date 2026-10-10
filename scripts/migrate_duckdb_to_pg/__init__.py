@@ -98,6 +98,7 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "mcp_source_member_access": ["source_id"],
     "chat_upload_conversions": ["upload_id"],
     "metric_owners": ["metric_id"],
+    "certified_query_checks": ["certification_id"],
     "mcp_source_status": ["source_id"],
     "agent_trigger_deliveries": ["trigger_id", "delivery_id"],
     "facts_llm_cache": ["cache_key"],  # 0097: content-hash LLM response cache (PG-only, but keep the map honest)

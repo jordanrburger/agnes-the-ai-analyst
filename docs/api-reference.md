@@ -5351,6 +5351,74 @@ credential-provisioning exemption in CONTRIBUTING.md.
   403 `not_shared:table:<name>` on no access, 404 on an unknown id.
   `exempt:ui_support` audit posture — web-page-only, no CLI/MCP surface.
 
+### `/api/certified-queries` — Certified queries
+
+- /api/certified-queries
+- /api/certified-queries/{query_id}
+- /api/certified-queries/{query_id}/certification
+- /api/certified-queries/{query_id}/certification/revoke
+- /api/admin/certified-query-owners/{query_id}
+
+A certified query is a parameterised SELECT with the `question` it answers and an
+owner who has checked it against a reference result. `{query_id}` is the query's id
+or its slug. Writes need a person's own session or personal access token (sandbox and
+agent credentials get 403); reads work for any credential. Postgres app-state only: on
+the DuckDB backend every route answers a typed `501 requires_postgres_backend`.
+
+- `POST /api/certified-queries` takes `slug`, `title`, `question`, `sql`, `parameters`
+  and an optional `metric_id`. The creator is recorded; the owner starts unset and the
+  query starts `uncertified`. The caller must be able to read every table the SQL reads
+  (403 otherwise). `PATCH` and `DELETE` on `/api/certified-queries/{query_id}` are for
+  the owner or an admin; a changed `sql`, `parameters` or `metric_id` changes the
+  `definition_hash`; delete revokes the certifications and keeps them as history.
+- Placeholders are `$name`, declared in `parameters` as `{name, type, required, default,
+  allowed | min/max}` with `type` one of `string`, `int`, `float`, `bool`, `date`. A
+  placeholder stands for a value only: a comparison operand, an IN list item, a BETWEEN
+  bound or a scalar function argument. In a table, column, alias, type, ORDER BY,
+  GROUP BY or LIMIT position it is refused (`422 placeholder_position`), as are SQL
+  comments, `?`, `$1`, dollar quotes and `E'...'` strings. Every placeholder must be
+  declared and every declared parameter used. Values are type-strict (a boolean is not
+  an integer, a date is `YYYY-MM-DD`), checked against `allowed` or `min`/`max`, and
+  rendered as literals; the bound statement must equal the template with those
+  literals substituted, and passes the same SELECT-only checks as `POST /api/query`.
+  Remote-engine tables are not accepted.
+- `GET /api/certified-queries` (`owner=all|mine`, `state`, `limit`) lists the queries
+  whose every table the caller can read: metadata and `certification` only.
+  `GET /api/certified-queries/{query_id}` adds `sql` and, to the owner, an admin, or
+  a reader of tables that carry no access policy, the `reference` (params, expected
+  result, tolerance). A query the caller cannot read answers 404.
+- `PUT /api/certified-queries/{query_id}/certification` (owner or admin) takes
+  `reference_params`, `expected_result` (`{columns, rows}`, at most 1000 rows and 1 MiB),
+  `tolerance` (`{abs, rel}`, default 0) and `expected_definition_hash`. The query runs
+  as its assigned owner (never the admin who certifies; `admin_override` records the
+  difference) with a 60 second limit. `409 owner_required` / `owner_unavailable` mean
+  no active owner; `409 definition_changed` means the definition or the owner moved
+  before or while the check ran; `422 reference_mismatch` carries a bounded `diff`;
+  `422 reference_execution_failed` means the run itself failed; `422 result_too_large`
+  means the result was truncated or over the caps.
+- `POST /api/certified-queries/{query_id}/certification/revoke` (owner or admin) takes
+  a `reason` and revokes the non-revoked certifications.
+- `PUT /api/admin/certified-query-owners/{query_id}` takes `{"owner": "<email or user
+  id>"}` (an active user); `DELETE` removes the owner. Admin only.
+
+`certification.state` is `certified` only when the newest non-revoked certification
+holds the query's current `definition_hash` and was run as its current owner; otherwise
+`stale` (`reason` is `definition_changed` or `owner_changed`) or, with none, `uncertified`.
+An older certification never takes over.
+
+The result comparison: the columns must match by name and order and be unique; NULL
+equals only NULL; a boolean is not a number; strings compare exactly. A column is
+numeric when every non-NULL cell on both sides is a finite number (or a numeric
+string); its cells compare as exact decimals, within `max(abs, rel x |expected|)`.
+With an outermost ORDER BY the rows compare position by position; otherwise as a
+multiset that keeps duplicates. A tolerance above 0 on a result of several rows
+needs an outermost ORDER BY (`422 order_by_required`).
+
+Audited as `certified_query.create`, `.update`, `.delete`, `.certify`, `.revoke`,
+`.owner_assign` and `.owner_remove`; the audit rows hold ids and hashes, never SQL or
+results. The CLI is `agnes certified-query`; agents read through the MCP tools
+`certified_queries_list` and `certified_query_get` (the reference result is not returned).
+
 ### `/api/chat` — Chat sessions
 
 `GET /api/chat/suggestions` (spec §5.4) returns `{"items": [{"id", "label",

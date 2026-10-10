@@ -133,6 +133,7 @@ from src.models.misc import (
     TableProfile,
     TelegramLink,
 )
+from src.models.certified_queries import CertifiedQuery, CertifiedQueryCertification, CertifiedQueryCheck
 from src.models.metric_approvals import MetricApproval, MetricOwner
 from src.models.notifications import Notification, NotificationInboxSeen
 from src.models.oauth import OAuthAccessToken, OAuthAuthCode, OAuthClient, OAuthRefreshToken
@@ -372,6 +373,9 @@ __all__ = [
     "ResourceSourceTag",
     "ScriptRegistry",
     "SemanticFeedback",
+    "CertifiedQuery",
+    "CertifiedQueryCertification",
+    "CertifiedQueryCheck",
     "MetricApproval",
     "MetricOwner",
     "SemanticHealthMute",
