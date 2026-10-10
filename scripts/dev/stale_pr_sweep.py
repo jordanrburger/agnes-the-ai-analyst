@@ -21,7 +21,6 @@ from scripts.dev.pr_next_step import RELEASE_CUT_LABEL, Signals, SignalsUnavaila
 
 LIST_LIMIT = 1000
 MARKER = "<!-- stale-pr-sweep:{state}:{head} -->"
-MARKER_PREFIX = "<!-- stale-pr-sweep:"
 WORKERS = 6
 READ_ATTEMPTS = 2
 DRAFT_STEP = (
@@ -190,7 +189,7 @@ def already_posted(repo: str, row: Row) -> bool:
         "--paginate",
         f"repos/{repo}/issues/{row.pr}/comments?per_page=100",
         "--jq",
-        f'.[] | select(.body | contains("{MARKER_PREFIX}")) | .body',
+        ".[].body",
     )
     return row.marker in bodies
 
