@@ -1,0 +1,2 @@
+### Changed
+- **A query that calls a remote source's function without reading any table now says why it was refused.** A statement such as `SELECT FORMAT_DATE(...)` names no registered table, so it runs on the server's local engine, which has no such function; the refusal (still `sql_function_not_allowed`) now explains that remote-source functions work only in a statement that reads one of that source's registered tables, instead of the generic "functions that read files" message.

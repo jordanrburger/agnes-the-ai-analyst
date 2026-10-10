@@ -4,7 +4,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
 from src.sql_gate.catalog_view import CatalogView, ResolvedRelation, resolve
-from src.sql_gate.functions import function_allowed
+from src.sql_gate.functions import DENIED, function_allowed
 from src.sql_gate.parse import ParsedSql, Refusal, parse_sql
 from src.sql_safe import SQL_INTROSPECTION_RE
 
@@ -20,6 +20,12 @@ _FILE_MESSAGE = "Files and paths cannot be read in a query. Register the data as
 _FUNCTION_MESSAGE = (
     "The function {name!r} is not allowed in a query. Functions that read files, list directories, inspect "
     "the engine, change settings or run SQL given as a string are refused; query registered views by name."
+)
+_FUNCTION_UNKNOWN_LOCALLY_MESSAGE = (
+    "The function {name!r} is not available here: this statement reads no registered table, so it runs on "
+    "the server's local engine, which has no such function. A remote source's own functions (BigQuery, "
+    "Snowflake, Databricks) are available only in a statement that reads one of that source's registered "
+    "tables; query registered views by name."
 )
 
 
@@ -99,6 +105,13 @@ def authorize(parsed: ParsedSql, resolved: Sequence[ResolvedRelation], principal
         if not function_allowed(function.name, function.kind):
             if SQL_INTROSPECTION_RE.fullmatch(function.name.lower()):
                 return _metadata_refusal()
+            if not resolved and function.name.lower() not in DENIED:
+                return Refusal(
+                    "sql_function_not_allowed",
+                    400,
+                    _FUNCTION_UNKNOWN_LOCALLY_MESSAGE.format(name=function.name),
+                    subject=function.name,
+                )
             return Refusal(
                 "sql_function_not_allowed", 400, _FUNCTION_MESSAGE.format(name=function.name), subject=function.name
             )

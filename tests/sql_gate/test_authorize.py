@@ -133,6 +133,24 @@ def test_functions_refused_for_everyone(sql, admin):
     assert (refusal.code, refusal.status) == ("sql_function_not_allowed", 400)
 
 
+def test_unknown_function_without_table_explains_local_engine():
+    refusal = _check("SELECT format_date('%Y', current_date())")
+    assert (refusal.code, refusal.status) == ("sql_function_not_allowed", 400)
+    assert "reads no registered table" in refusal.message
+
+
+def test_denied_function_without_table_keeps_generic_message():
+    refusal = _check("SELECT getenv('HOME')")
+    assert refusal.code == "sql_function_not_allowed"
+    assert "reads no registered table" not in refusal.message
+
+
+def test_unknown_function_with_table_keeps_generic_message():
+    refusal = _check("SELECT format_date('%Y', current_date()) FROM orders")
+    assert refusal.code == "sql_function_not_allowed"
+    assert "reads no registered table" not in refusal.message
+
+
 def test_cte_shadowing_from_earlier_cte_is_checked():
     sql = "WITH x AS (SELECT * FROM secret), secret AS (SELECT * FROM orders) SELECT * FROM x"
     assert _check(sql).code == "sql_reference_not_allowed"
