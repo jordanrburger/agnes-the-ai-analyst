@@ -12,7 +12,7 @@ MODULE = Path(__file__).resolve().parent.parent / "app" / "web" / "static" / "js
 pytestmark = pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
 
 HARNESS = r"""
-import { createTurnStatusWatcher, assistantIdFromFingerprint, TURN_COPY, QUIESCE_COPY, QUIESCE_DEADLINE_MS, TURN_OUTCOME_COPY, quiesceRetryDelay, turnStateReconcileAction, reconcileStillValid } from "./chat_turn_status.js";
+import { createTurnStatusWatcher, assistantIdFromFingerprint, TURN_COPY, QUIESCE_COPY, QUIESCE_DEADLINE_MS, TURN_OUTCOME_COPY, STOP_COPY, quiesceRetryDelay, turnStateReconcileAction, reconcileStillValid, stopCopy, stopTargetIds, stopTargetsFromStatus, stopResolved, stopPollDelay } from "./chat_turn_status.js";
 
 const flush = async () => { for (let i = 0; i < 10; i++) await Promise.resolve(); };
 
@@ -31,6 +31,7 @@ function makeHarness(over = {}) {
     states: [],
     refused: [],
     outcomes: [],
+    stops: [],
     reconciles: [],
     fetchImpl: null,
     reconcileImpl: async () => ({ ok: true }),
@@ -56,6 +57,7 @@ function makeHarness(over = {}) {
     onState: (state, chatId) => h.states.push([state, chatId]),
     onRefused: (err, chatId) => h.refused.push([err.status, chatId]),
     onTurnOutcome: (turn, chatId) => h.outcomes.push([turn.turn_id, turn.state, chatId]),
+    onStopRequested: (turn, chatId) => h.stops.push([turn.turn_id, chatId]),
     ...over,
   });
   h.advance = async (ms) => {
@@ -645,3 +647,106 @@ console.log(JSON.stringify({
 """
     )
     assert out == {"quiet": True, "switched": False, "submitted": False, "streaming": False, "submitting": False}
+
+
+def test_a_stop_is_reported_requested_until_confirmed_and_never_stopped_early() -> None:
+    out = _run(
+        """
+console.log(JSON.stringify({
+  requested: stopCopy({ stop: "requested", state: "running" }),
+  requestedAfterOutcome: stopCopy({ stop: "requested", state: "completed" }),
+  confirmed: stopCopy({ stop: "confirmed", state: "stopped" }),
+  confirmedAfterAnswer: stopCopy({ stop: "confirmed", state: "completed" }),
+  none: stopCopy({ state: "running" }),
+  nothing: stopCopy(null),
+  copy: STOP_COPY,
+  outcome: TURN_OUTCOME_COPY.stopped,
+}));
+"""
+    )
+    assert out["requested"] == out["requestedAfterOutcome"] == out["copy"]["requested"]
+    assert out["requested"].startswith("Stop requested")
+    assert out["confirmed"] == "Stopped"
+    assert out["confirmedAfterAnswer"] == out["copy"]["confirmedAfterAnswer"]
+    assert "already finished" in out["confirmedAfterAnswer"]
+    assert out["none"] is None and out["nothing"] is None
+    assert out["outcome"] == "Stopped"
+
+
+def test_stop_targets_are_the_turns_the_page_showed_that_are_still_pending() -> None:
+    out = _run(
+        """
+const pending = (id, state) => ({ turn_id: id, seq: 1, state, exec_state: "delivered", evidence: "unknown" });
+console.log(JSON.stringify({
+  known: stopTargetIds({ tracked: ["a"], streamingTurnId: "b", turnInFlight: true }),
+  idle: stopTargetIds({ tracked: ["a"], streamingTurnId: "b", turnInFlight: false }),
+  capped: stopTargetIds({ tracked: Array.from({ length: 12 }, (_, i) => `t${i}`), streamingTurnId: null, turnInFlight: true }).length,
+  rolledOver: stopTargetsFromStatus(["old"], [pending("new", "running")]),
+  stillPending: stopTargetsFromStatus(["a", "gone"], [pending("a", "running"), pending("b", "queued")]),
+  unknownPage: stopTargetsFromStatus([], [pending("a", "running"), pending("b", "queued"), { turn_id: "c", state: "completed" }]),
+  none: stopTargetsFromStatus([], undefined),
+}));
+"""
+    )
+    assert out["known"] == ["a", "b"]
+    assert out["idle"] == ["a"]
+    assert out["capped"] == 8
+    assert out["rolledOver"] == []
+    assert out["stillPending"] == ["a"]
+    assert out["unknownPage"] == ["a", "b"]
+    assert out["none"] == []
+
+
+def test_the_stop_poll_ends_only_when_no_asked_turn_is_still_requested_and_gives_up_after_two_minutes() -> None:
+    out = _run(
+        """
+const turn = (id, stop) => ({ turn_id: id, state: "completed", exec_state: "delivered", evidence: "unknown", stop });
+console.log(JSON.stringify({
+  open: stopResolved([turn("a", "requested"), turn("b", "confirmed")], ["a", "b"]),
+  closed: stopResolved([turn("a", "confirmed")], ["a"]),
+  unrelated: stopResolved([turn("z", "requested")], ["a"]),
+  missing: stopResolved([], ["a"]),
+  early: stopPollDelay(0, 1000),
+  late: stopPollDelay(0, 120000),
+}));
+"""
+    )
+    assert out["open"] is False
+    assert out["closed"] is True and out["unrelated"] is True and out["missing"] is True
+    assert out["early"] == 3000
+    assert out["late"] is None
+
+
+def test_a_terminal_turn_with_an_outstanding_stop_keeps_the_poll_alive_until_it_is_confirmed() -> None:
+    out = _run(
+        """
+const h = makeHarness();
+h.watcher.observe("c1", 1, {
+  state: "idle",
+  last_assistant_message_id: "a1",
+  turns: [{ turn_id: "t1", seq: 1, state: "completed", exec_state: "delivered", evidence: "unknown", stop: "requested" }],
+});
+const afterObserve = snapshot(h);
+await h.advance(3000);
+const asked = h.fetches[0].tracked;
+await h.answer({
+  state: "idle",
+  last_assistant_message_id: "a1",
+  turns: [{ turn_id: "t1", seq: 1, state: "completed", exec_state: "delivered", evidence: "unknown", stop: "requested" }],
+});
+const stillPolling = snapshot(h);
+await h.advance(3000);
+await h.answer({
+  state: "idle",
+  last_assistant_message_id: "a1",
+  turns: [{ turn_id: "t1", seq: 1, state: "completed", exec_state: "quiesced", evidence: "verified", stop: "confirmed" }],
+});
+console.log(JSON.stringify({ afterObserve, asked, stillPolling, end: snapshot(h), outcomes: h.outcomes, stops: h.stops }));
+"""
+    )
+    assert out["afterObserve"]["timers"] == [3000]
+    assert out["asked"] == ["t1"]
+    assert out["stillPolling"]["timers"] == [3000]
+    assert out["outcomes"] == [["t1", "completed", "c1"]]
+    assert out["stops"] == [["t1", "c1"], ["t1", "c1"]]
+    assert out["end"]["timers"] == [] and out["end"]["active"] is False

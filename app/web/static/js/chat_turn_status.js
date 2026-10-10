@@ -6,12 +6,65 @@ export const TURN_COPY = Object.freeze({
 export const TURN_OUTCOME_COPY = Object.freeze({
   interrupted: "This answer was interrupted — ask again if you still need it",
   not_answered: "Not answered — send again",
+  stopped: "Stopped",
 });
+
+export const STOP_COPY = Object.freeze({
+  requested: "Stop requested \u2014 waiting for confirmation",
+  confirmed: "Stopped",
+  confirmedAfterAnswer: "Stopped \u2014 the answer had already finished",
+});
+
+export const STOP_POLL_MS = 3000;
+export const STOP_POLL_DEADLINE_MS = 120000;
+export const STOP_MAX_TURNS = 8;
+
+export function stopCopy(turn) {
+  if (!turn || !turn.stop) return null;
+  if (turn.stop === "requested") return STOP_COPY.requested;
+  return turn.state === "completed" ? STOP_COPY.confirmedAfterAnswer : STOP_COPY.confirmed;
+}
+
+export function stopTargetIds({ tracked, streamingTurnId, turnInFlight }) {
+  const ids = new Set(tracked || []);
+  if (turnInFlight && typeof streamingTurnId === "string" && streamingTurnId) ids.add(streamingTurnId);
+  return [...ids].slice(0, STOP_MAX_TURNS);
+}
+
+export function pendingStopIds(turns) {
+  if (!Array.isArray(turns)) return [];
+  return turns
+    .filter((t) => t && typeof t.turn_id === "string" && PENDING_TURN_STATES.has(t.state))
+    .map((t) => t.turn_id)
+    .slice(0, STOP_MAX_TURNS);
+}
+
+export function stopTargetsFromStatus(known, turns) {
+  const pending = pendingStopIds(turns);
+  if (!known || !known.length) return pending;
+  return pending.filter((id) => known.includes(id));
+}
+
+export function stopResolved(turns, ids) {
+  const wanted = new Set(ids);
+  const seen = new Map((Array.isArray(turns) ? turns : []).map((t) => [t.turn_id, t]));
+  for (const id of wanted) {
+    const turn = seen.get(id);
+    if (turn && turn.stop === "requested") return false;
+  }
+  return true;
+}
+
+export function stopPollDelay(startedAt, now) {
+  return now - startedAt >= STOP_POLL_DEADLINE_MS ? null : STOP_POLL_MS;
+}
 
 export const QUIESCE_COPY = Object.freeze({
   chat_turn_quiescing: "Finishing the interrupted answer\u2026",
   chat_owned_elsewhere: "Reconnecting to the server that runs this conversation\u2026",
 });
+
+const PENDING_TURN_STATES = new Set(["queued", "running", "stale", "quiescing"]);
 
 export const QUIESCE_DEADLINE_MS = 120000;
 const QUIESCE_FIRST_DELAY_MS = 2000;
@@ -33,7 +86,6 @@ export function quiesceRetryDelay(startedAt, now, attempt) {
 }
 
 const BUSY_STATES = new Set(["running", "possibly_running", "uncertain"]);
-const PENDING_TURN_STATES = new Set(["queued", "running", "stale", "quiescing"]);
 const REFUSED_STATUSES = new Set([401, 403, 404]);
 
 export function assistantIdFromFingerprint(fingerprint) {
@@ -67,6 +119,7 @@ export function createTurnStatusWatcher(deps) {
     onState,
     onRefused,
     onTurnOutcome = () => {},
+    onStopRequested = () => {},
     fastMs = 3000,
     slowMs = 15000,
     slowAfterMs = 120000,
@@ -152,8 +205,9 @@ export function createTurnStatusWatcher(deps) {
     if (!Array.isArray(turns)) return;
     for (const turn of turns) {
       if (!turn || typeof turn.turn_id !== "string") continue;
-      if (PENDING_TURN_STATES.has(turn.state)) {
+      if (PENDING_TURN_STATES.has(turn.state) || turn.stop === "requested") {
         if (s.tracked.size < MAX_TRACKED_TURNS) s.tracked.add(turn.turn_id);
+        if (turn.stop === "requested") onStopRequested(turn, s.chatId);
       } else if (s.tracked.delete(turn.turn_id)) {
         onTurnOutcome(turn, s.chatId);
       }
@@ -250,5 +304,10 @@ export function createTurnStatusWatcher(deps) {
     return [...(carried.get(chatId) || [])].slice(0, MAX_TRACKED_TURNS);
   }
 
-  return { observe, stop, visibilityChanged, trackedIds, isActive: () => session !== null };
+  function untrack(chatId, turnId) {
+    const set = carried.get(chatId);
+    if (set) set.delete(turnId);
+  }
+
+  return { observe, stop, visibilityChanged, trackedIds, untrack, isActive: () => session !== null };
 }

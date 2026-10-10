@@ -2058,6 +2058,28 @@ chat turn a recorded thing instead of an in-memory one. See
   Idle sessions and sessions parked with no unfinished turn keep today's pause.
   If the drain budget runs out first, the quiesce flag and the sandbox
   reference stay and the next owner finishes the recovery.
+- **Stop.** `POST /api/chat/sessions/{chat_id}/turns/cancel` is a thin adapter
+  onto the same verified-stop machinery as the agent-run cancel, not a second
+  lifecycle. It records a stop request on each named turn (and flags the turn's
+  chat `agent_runs` row in the same transaction), then signals the executing
+  turn with its turn id. The request is `requested` and stays so until the turn's
+  evidence reaches `verified` after the request: its `done` with executor-end
+  proof, a dispatch refused before the write, or a verified termination of its
+  sandbox. Confirmation is its own write-once timestamp and never rewrites the
+  outcome, so an answer persisted before `done` stays `completed` and the stop is
+  confirmed later. A provider that cannot verify termination (kai-agent) never
+  confirms from a teardown; only an engine-reported executor end does. The
+  scheduled sweep re-signals an unconfirmed request three times with backoff and
+  then escalates, only through the quiesce barrier: in one transaction it checks
+  that the request is unresolved, that the target is the executing turn by
+  execution state, that this gateway owns the chat (or acquires it when the lease
+  lapsed), and that the session's sandbox is the one recorded when the turn was
+  dispatched. Any check failing leaves the request `requested` and destroys
+  nothing, so a delayed escalation can never reach a later turn or a replacement
+  sandbox. A queued target is never escalated; the runner drops it unstarted.
+  Turns of the destroyed sandbox that were delivered behind the target end as
+  `interrupted` (`stopped_with_previous`), turns never written to the runner as
+  `not_answered`, and the target as `stopped` unless it already has an outcome.
 - **Reading.** `GET /api/chat/sessions/{chat_id}/status?turn_ids=a,b` returns,
   next to the running indicator, every pending turn and the turns asked for,
   so a page can learn how a turn it showed ended.

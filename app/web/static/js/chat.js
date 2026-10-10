@@ -12,12 +12,18 @@ import { applyInlineIcons, iconEl } from "./chat_icons.js";
 import { loadFoldCommentPrefill } from "./chat_fold_comment.js";
 import {
   QUIESCE_COPY,
+  STOP_COPY,
   TURN_COPY,
   TURN_OUTCOME_COPY,
   assistantIdFromFingerprint,
   createTurnStatusWatcher,
   quiesceRetryDelay,
   reconcileStillValid,
+  stopCopy,
+  stopPollDelay,
+  stopResolved,
+  stopTargetIds,
+  stopTargetsFromStatus,
   turnStateReconcileAction,
 } from "./chat_turn_status.js";
 import {
@@ -7326,10 +7332,19 @@ function _applyWatchedTurnState(state, chatId) {
   }
 }
 
+const _durableChats = new Set();
+
+function _noteDurable(chatId, status) {
+  if (status && status.durable === true) _durableChats.add(chatId);
+  else if (status && status.state) _durableChats.delete(chatId);
+}
+
 const _turnWatcher = createTurnStatusWatcher({
-  fetchStatus: (chatId, tracked = []) => {
+  fetchStatus: async (chatId, tracked = []) => {
     const query = tracked.length ? `?turn_ids=${encodeURIComponent(tracked.slice(0, 20).join(","))}` : "";
-    return api(`/api/chat/sessions/${chatId}/status${query}`);
+    const status = await api(`/api/chat/sessions/${chatId}/status${query}`);
+    _noteDurable(chatId, status);
+    return status;
   },
   now: () => Date.now(),
   setTimer: (fn, ms) => setTimeout(fn, ms),
@@ -7343,8 +7358,11 @@ const _turnWatcher = createTurnStatusWatcher({
   reconcile: (chatId) => reconcileHistory(chatId),
   onState: _applyWatchedTurnState,
   onTurnOutcome: (turn, chatId) => {
-    const copy = TURN_OUTCOME_COPY[turn.state];
+    const copy = stopCopy(turn) || TURN_OUTCOME_COPY[turn.state];
     if (copy && chatId === currentChatId) setStatus(copy, "info");
+  },
+  onStopRequested: (turn, chatId) => {
+    if (chatId === currentChatId) setStatus(STOP_COPY.requested, "info");
   },
   onRefused: (err) => { handleExpiredSession(err); },
 });
@@ -7413,8 +7431,9 @@ function _scheduleQuiesceRetry(chatId, reason) {
 let _submitCounter = 0;
 
 function applyTurnStateFrame(frame, attempt = 0) {
-  const copy = TURN_OUTCOME_COPY[frame.outcome];
+  const copy = stopCopy({ stop: frame.stop, state: frame.outcome }) || TURN_OUTCOME_COPY[frame.outcome];
   if (copy && currentChatId) setStatus(copy, "info");
+  if (frame.stop === "confirmed" && currentChatId) _turnWatcher.untrack(currentChatId, frame.turn_id);
   if (!currentChatId) return;
   const action = turnStateReconcileAction({
     outcome: frame.outcome,
@@ -7794,6 +7813,7 @@ async function openSession(chatId, wsUrlOverride, { restoring = false, reconnect
     if (ev.code === 1000) return;
     _scheduleWsReconnect(chatId);
   };
+  _noteDurable(chatId, turnStatus);
   _turnWatcher.observe(chatId, openGen, turnStatus);
 }
 
@@ -14295,7 +14315,83 @@ document.addEventListener("keydown", (e) => {
   else startNewChatFromGesture();
 });
 
-$("cancel-btn").onclick = () => ws?.send(JSON.stringify({ type: "cancel" }));
+$("cancel-btn").onclick = () => { requestStop(); };
+
+let _stopGeneration = 0;
+
+function _sendSocketCancel() {
+  ws?.send(JSON.stringify({ type: "cancel" }));
+}
+
+async function _stopTargets(chatId) {
+  const known = stopTargetIds({
+    tracked: _turnWatcher.trackedIds(chatId),
+    streamingTurnId: currentAssistantArticle && currentAssistantArticle.dataset ? currentAssistantArticle.dataset.turnId : null,
+    turnInFlight: _turnInFlight,
+  });
+  const query = known.length ? `?turn_ids=${encodeURIComponent(known.join(","))}` : "";
+  const status = await api(`/api/chat/sessions/${chatId}/status${query}`);
+  return stopTargetsFromStatus(known, status.turns);
+}
+
+async function _pollStopConfirmation(chatId, ids, generation, startedAt) {
+  const delay = stopPollDelay(startedAt, Date.now());
+  if (delay === null) return;
+  await new Promise((resolve) => setTimeout(resolve, delay));
+  if (generation !== _stopGeneration || chatId !== currentChatId) return;
+  let status;
+  try {
+    status = await api(`/api/chat/sessions/${chatId}/status?turn_ids=${encodeURIComponent(ids.join(","))}`);
+  } catch (err) {
+    if (err && [401, 403, 404].includes(err.status)) return;
+    return _pollStopConfirmation(chatId, ids, generation, startedAt);
+  }
+  if (generation !== _stopGeneration || chatId !== currentChatId) return;
+  const turns = Array.isArray(status.turns) ? status.turns : [];
+  if (stopResolved(turns, ids)) {
+    for (const turn of turns) {
+      if (ids.includes(turn.turn_id) && turn.stop === "confirmed") {
+        _turnWatcher.untrack(chatId, turn.turn_id);
+        const copy = stopCopy(turn);
+        if (copy) setStatus(copy, "info");
+      }
+    }
+    return;
+  }
+  return _pollStopConfirmation(chatId, ids, generation, startedAt);
+}
+
+async function requestStop() {
+  const chatId = currentChatId;
+  if (!chatId || !_durableChats.has(chatId)) {
+    _sendSocketCancel();
+    return;
+  }
+  const generation = ++_stopGeneration;
+  try {
+    const ids = await _stopTargets(chatId);
+    if (!ids.length) return;
+    const result = await api(`/api/chat/sessions/${chatId}/turns/cancel`, {
+      method: "POST",
+      body: JSON.stringify({ turn_ids: ids }),
+    });
+    if (generation !== _stopGeneration || chatId !== currentChatId) return;
+    const requested = (result.turns || []).filter((t) => t.state === "requested").map((t) => t.turn_id);
+    if (requested.length) {
+      setStatus(STOP_COPY.requested, "info");
+      _pollStopConfirmation(chatId, requested, generation, Date.now());
+    } else {
+      setStatus(STOP_COPY.confirmed, "info");
+    }
+  } catch (err) {
+    if (generation !== _stopGeneration) return;
+    if (err && [401, 403, 404].includes(err.status)) {
+      handleExpiredSession(err);
+      return;
+    }
+    setStatus("Could not send Stop \u2014 try again", "error");
+  }
+}
 
 // ---------- Sidebar mini-mode --------------------------------------------
 // Collapse the sidebar to a 56px rail showing only icons + per-row

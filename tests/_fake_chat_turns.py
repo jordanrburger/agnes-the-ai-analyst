@@ -13,9 +13,17 @@ from src.repositories.chat_turns_pg import (
     RESERVATION_OPEN_TURN,
     RESERVATION_QUIESCING,
     RESERVATION_UNTRACKED,
+    STOP_FINISHED,
+    STOP_NOT_FOUND,
+    STOP_REQUESTED,
+    STOP_STATE_CONFIRMED,
+    STOP_STATE_REQUESTED,
+    STOP_STOPPED,
     Finalized,
     RecoveredTurn,
     Reservation,
+    StopQuiesce,
+    StopRequest,
 )
 
 _RANK = {"unknown": 0, "unverified": 1, "verified": 2}
@@ -121,6 +129,10 @@ class FakeTurnsRepo:
                 "assistant_message_id": None,
                 "evidence": "unknown",
                 "evidence_source": None,
+                "stop_requested_at": None,
+                "stop_confirmed_at": None,
+                "stop_confirm_source": None,
+                "stop_signal_attempts": 0,
             }
             return Reservation(RESERVATION_OK, seq)
 
@@ -135,6 +147,9 @@ class FakeTurnsRepo:
         if _RANK[turn["evidence"]] < _RANK[level]:
             turn["evidence"] = level
             turn["evidence_source"] = source
+        if level == "verified" and turn["stop_requested_at"] is not None and turn["stop_confirmed_at"] is None:
+            turn["stop_confirmed_at"] = True
+            turn["stop_confirm_source"] = source
 
     def mark_delivered(self, chat_id, turn_id, owner, generation):
         self.calls.append("mark_delivered")
@@ -173,7 +188,10 @@ class FakeTurnsRepo:
             if turn["exec_state"] != "quiesced":
                 turn["exec_state"] = "ended"
             if turn["outcome"] is None and failure_reason is not None:
-                turn.update(outcome="failed", outcome_reason=failure_reason)
+                if turn["stop_requested_at"] is not None and failure_reason == "cancelled":
+                    turn.update(outcome="stopped", outcome_reason="stopped_by_user")
+                else:
+                    turn.update(outcome="failed", outcome_reason=failure_reason)
             self._raise(turn, evidence, evidence_source)
             return True
 
@@ -230,7 +248,18 @@ class FakeTurnsRepo:
             return list(groups.values())
 
     def recover(
-        self, chat_id, gateway, generation, sandbox_id, max_turn_generation, *, verified, reason, partials=None, clear_flag=True
+        self,
+        chat_id,
+        gateway,
+        generation,
+        sandbox_id,
+        max_turn_generation,
+        *,
+        verified,
+        reason,
+        partials=None,
+        clear_flag=True,
+        stop_turn_id=None,
     ):
         self.calls.append("recover")
         with self.lock:
@@ -245,6 +274,7 @@ class FakeTurnsRepo:
                 return None
             level = "verified" if verified else "unverified"
             source = "verified_termination" if verified else "unverified_recovery"
+            stopping = stop_turn_id is not None
             recovered = []
             for turn in self.rows_for(chat_id):
                 matches = (
@@ -254,13 +284,22 @@ class FakeTurnsRepo:
                 )
                 if not matches:
                     continue
-                turn_reason = "delivery_uncertain" if turn["exec_state"] == "ambiguous" else reason
+                is_target = stopping and turn["turn_id"] == stop_turn_id
+                never_written = stopping and turn["exec_state"] == "reserved"
+                turn_reason = "stopped_by_user" if is_target else reason
+                if turn["exec_state"] == "ambiguous" and not is_target:
+                    turn_reason = "delivery_uncertain"
                 was_ended = turn["exec_state"] == "ended"
                 if not was_ended:
                     turn["exec_state"] = "quiesced"
-                self._raise(turn, level, source)
+                self._raise(turn, level, "not_submitted" if never_written and verified else source)
+                stop_confirmed = bool(verified and turn["stop_requested_at"] is not None)
                 if turn["outcome"] is not None:
-                    recovered.append(RecoveredTurn(turn["turn_id"], False, None, None))
+                    recovered.append(RecoveredTurn(turn["turn_id"], False, None, None, stop_confirmed))
+                    continue
+                if never_written:
+                    turn.update(outcome="not_answered", outcome_reason="stopped_with_previous")
+                    recovered.append(RecoveredTurn(turn["turn_id"], True, None, "not_answered", stop_confirmed))
                     continue
                 message_id = f"msg_{len(self.messages) + 1}"
                 self.messages.append(
@@ -274,12 +313,14 @@ class FakeTurnsRepo:
                     }
                 )
                 self._mirror(chat_id, turn["turn_id"], self.messages[-1])
-                turn.update(
-                    outcome="failed" if was_ended else "interrupted",
-                    outcome_reason=turn_reason,
-                    assistant_message_id=message_id,
-                )
-                recovered.append(RecoveredTurn(turn["turn_id"], True, message_id, "failed" if was_ended else "interrupted"))
+                if is_target:
+                    final = "stopped"
+                elif was_ended:
+                    final = "failed"
+                else:
+                    final = "interrupted"
+                turn.update(outcome=final, outcome_reason=turn_reason, assistant_message_id=message_id)
+                recovered.append(RecoveredTurn(turn["turn_id"], True, message_id, final, stop_confirmed))
             if clear_flag:
                 row.update(quiesce_generation=None, quiesce_sandbox_id=None)
             if sandbox_id is not None:
@@ -287,6 +328,78 @@ class FakeTurnsRepo:
                 if session is not None and session.sandbox_id == sandbox_id:
                     self.sessions.clear_sandbox_ref(chat_id)
             return recovered
+
+    def begin_stop_quiesce(self, chat_id, gateway, generation, turn_id, sandbox_id):
+        self.calls.append("begin_stop_quiesce")
+        with self.lock:
+            row = self._held(chat_id, gateway, generation)
+            if row is None or not row["lease_live"]:
+                return StopQuiesce(False, "not_owner")
+            if row["quiesce_generation"] is not None:
+                return StopQuiesce(False, "quiescing")
+            turn = self.turns.get((chat_id, turn_id))
+            if turn is None or turn["stop_requested_at"] is None:
+                return StopQuiesce(False, "no_stop_request")
+            if turn["stop_confirmed_at"] is not None:
+                return StopQuiesce(False, "stop_resolved")
+            if turn["exec_state"] not in ("delivered", "ambiguous"):
+                return StopQuiesce(False, "not_executing")
+            if turn["sandbox_id"] != sandbox_id or turn["generation"] > generation:
+                return StopQuiesce(False, "sandbox_mismatch")
+            executing = min(
+                (t["seq"] for t in self.rows_for(chat_id) if t["exec_state"] in ("delivered", "ambiguous")),
+                default=None,
+            )
+            if executing != turn["seq"]:
+                return StopQuiesce(False, "not_executing")
+            session = self.sessions.get_session(chat_id)
+            if session is None or session.sandbox_id != sandbox_id:
+                return StopQuiesce(False, "sandbox_replaced")
+            row.update(quiesce_generation=generation, quiesce_sandbox_id=sandbox_id)
+            return StopQuiesce(True)
+
+    def request_stop(self, chat_id, turn_id, user_id):
+        self.calls.append("request_stop")
+        with self.lock:
+            turn = self.turns.get((chat_id, turn_id))
+            if turn is None:
+                return StopRequest(STOP_NOT_FOUND)
+            if turn["stop_requested_at"] is not None:
+                return StopRequest(STOP_STOPPED if turn["stop_confirmed_at"] is not None else STOP_REQUESTED)
+            proven = turn["evidence"] == "verified"
+            if proven and turn["outcome"] is not None:
+                return StopRequest(STOP_FINISHED)
+            turn["stop_requested_at"] = True
+            if proven:
+                turn["stop_confirmed_at"] = True
+                turn["stop_confirm_source"] = turn["evidence_source"]
+            return StopRequest(STOP_STOPPED if proven else STOP_REQUESTED, True)
+
+    def stop_state(self, chat_id, turn_id):
+        self.calls.append("stop_state")
+        with self.lock:
+            turn = self.turns.get((chat_id, turn_id))
+            if turn is None or turn["stop_requested_at"] is None:
+                return None
+            return STOP_STATE_CONFIRMED if turn["stop_confirmed_at"] is not None else STOP_STATE_REQUESTED
+
+    def claim_unconfirmed_stops(self, limit):
+        self.calls.append("claim_unconfirmed_stops")
+        with self.lock:
+            due = [
+                t
+                for t in self.turns.values()
+                if t["stop_requested_at"] is not None
+                and t["stop_confirmed_at"] is None
+                and t["exec_state"] in ("reserved", "delivered", "ambiguous")
+            ][:limit]
+            claimed = []
+            for turn in due:
+                claimed.append(
+                    {"chat_id": turn["chat_id"], "turn_id": turn["turn_id"], "attempts": turn["stop_signal_attempts"]}
+                )
+                turn["stop_signal_attempts"] += 1
+            return claimed
 
     def fail_unanswered(self, chat_id, turn_id, owner, generation, reason):
         self.calls.append("fail_unanswered")
@@ -314,6 +427,7 @@ class FakeTurnsRepo:
                 if t["turn_id"] in turn_ids
                 or t["outcome"] is None
                 or t["exec_state"] in ("reserved", "delivered", "ambiguous")
+                or (t["stop_requested_at"] is not None and t["stop_confirmed_at"] is None)
             ][:limit]
 
     def get_turn(self, chat_id, turn_id):

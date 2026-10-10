@@ -2332,6 +2332,24 @@ class ChatManager:
         finally:
             inbound.publish_kill_ack(chat_id, op_id, ok=verified is True, reason=reason)
 
+    async def stop_turn_teardown(self, chat_id: str, op_id: str = "", *, turn_id: str) -> bool:
+        recovered = False
+        live: LiveSession | None = None
+        try:
+            async with self._get_session_lock(chat_id):
+                live = self._live.get(chat_id)
+                barrier = live._stdin_lock if live is not None else contextlib.nullcontext()
+                async with barrier:
+                    recovered = await self._durable.escalate_stop(chat_id, turn_id, live)
+            if recovered and live is not None and self._live.get(chat_id) is live:
+                await self.kill(chat_id, reason="stop_teardown")
+            return recovered
+        except Exception:
+            logger.exception("stop teardown failed for %s", chat_id)
+            return False
+        finally:
+            inbound.publish_kill_ack(chat_id, op_id, ok=recovered, reason="" if recovered else "stop_not_applied")
+
     async def terminate_unowned_for_cancel(self, chat_id: str, *, turn_id: str | None, run_id: str | None) -> bool:
         async with self._get_session_lock(chat_id):
             if chat_id in self._live:
@@ -8317,12 +8335,17 @@ class ChatManager:
                             except Exception:
                                 logger.exception("inbound consumer: remote cancel failed for %s", chat_id)
                         elif command == agent_run_cancel.CONTROL_CANCEL_TEARDOWN:
-                            torn_down = await self.cancel_teardown(
-                                chat_id,
-                                str(entry.get("op_id") or ""),
-                                turn_id=entry.get("turn_id") or None,
-                                run_id=entry.get("run_id") or None,
-                            )
+                            if entry.get("chat_turn") and entry.get("turn_id"):
+                                torn_down = await self.stop_turn_teardown(
+                                    chat_id, str(entry.get("op_id") or ""), turn_id=str(entry["turn_id"])
+                                )
+                            else:
+                                torn_down = await self.cancel_teardown(
+                                    chat_id,
+                                    str(entry.get("op_id") or ""),
+                                    turn_id=entry.get("turn_id") or None,
+                                    run_id=entry.get("run_id") or None,
+                                )
                             if torn_down:
                                 return
                         elif command == "approval":

@@ -1,0 +1,456 @@
+from __future__ import annotations
+
+import asyncio
+from types import SimpleNamespace
+
+import pytest
+
+from app.chat import durable_turns
+from app.chat.persistence import ChatRepository
+from app.chat.types import SessionState
+from app.coordination.factory import reset_coordination_for_tests
+from tests._fake_chat_turns import FakeTurnsRepo
+from tests._system_db import migrated_system_db
+from tests.chat_fakes import FakeWS, _wait_until
+from tests.test_chat_durable_turns import (
+    EngineLikeProvider,
+    VerifyingProvider,
+    _crash,
+    _manager,
+    _open,
+    _stop,
+)
+
+
+@pytest.fixture(autouse=True)
+def _reset_coordination():
+    reset_coordination_for_tests()
+    yield
+    reset_coordination_for_tests()
+
+
+@pytest.fixture
+def server(monkeypatch):
+    who = {"id": "gw-a"}
+    monkeypatch.setattr(durable_turns, "_gateway", lambda: who["id"])
+    return who
+
+
+@pytest.fixture
+def durable(monkeypatch, server):
+    holder: dict[str, FakeTurnsRepo] = {}
+
+    def install(repo: ChatRepository) -> FakeTurnsRepo:
+        fake = FakeTurnsRepo(repo)
+        holder["repo"] = fake
+        return fake
+
+    monkeypatch.setattr(durable_turns, "enabled", lambda: True)
+    monkeypatch.setattr(durable_turns, "chat_turns_repo", lambda: holder["repo"])
+    return install
+
+
+class UnprovenDoneProvider(VerifyingProvider):
+    done_completion_default = None
+
+
+def test_a_stop_stays_requested_until_the_runner_ends_the_turn_with_proof(tmp_path, durable):
+    provider = VerifyingProvider()
+    mgr = _manager(tmp_path, provider)
+    fake = durable(mgr._repo)
+
+    async def run():
+        session, _ws, live = await _open(mgr)
+        await mgr.send_user_message(session.id, "q1", sender_email="u@x", turn_id="t1")
+        decision = fake.request_stop(session.id, "t1", "u")
+        before = fake.stop_state(session.id, "t1")
+        live.handle.emit({"type": "cancelled"})
+        live.handle.emit({"type": "done"})
+        await _wait_until(lambda: fake.turn(session.id, "t1")["exec_state"] == "ended")
+        turn = dict(fake.turn(session.id, "t1"))
+        await _stop(mgr, provider)
+        return decision, before, turn
+
+    decision, before, turn = asyncio.run(run())
+    assert decision.state == "requested" and before == "requested"
+    assert (turn["outcome"], turn["outcome_reason"]) == ("stopped", "stopped_by_user")
+    assert (turn["evidence"], turn["stop_confirmed_at"], turn["stop_confirm_source"]) == (
+        "verified",
+        True,
+        "executor_end",
+    )
+
+
+def test_a_done_without_proof_leaves_the_stop_requested(tmp_path, durable):
+    provider = UnprovenDoneProvider()
+    mgr = _manager(tmp_path, provider)
+    fake = durable(mgr._repo)
+
+    async def run():
+        session, _ws, live = await _open(mgr)
+        await mgr.send_user_message(session.id, "q1", sender_email="u@x", turn_id="t1")
+        fake.request_stop(session.id, "t1", "u")
+        live.handle.emit({"type": "done"})
+        await _wait_until(lambda: fake.turn(session.id, "t1")["exec_state"] == "ended")
+        snapshot = dict(fake.turn(session.id, "t1")), fake.stop_state(session.id, "t1")
+        await _stop(mgr, provider)
+        return snapshot
+
+    turn, state = asyncio.run(run())
+    assert (turn["evidence"], turn["stop_confirmed_at"], state) == ("unverified", None, "requested")
+
+
+def test_an_answer_that_finished_first_keeps_its_outcome_and_the_stop_is_confirmed_by_done(tmp_path, durable):
+    provider = VerifyingProvider()
+    mgr = _manager(tmp_path, provider)
+    fake = durable(mgr._repo)
+
+    async def run():
+        session, _ws, live = await _open(mgr)
+        await mgr.send_user_message(session.id, "q1", sender_email="u@x", turn_id="t1")
+        fake.request_stop(session.id, "t1", "u")
+        live.handle.emit({"type": "assistant_message", "content": "the answer"})
+        await _wait_until(lambda: fake.turn(session.id, "t1")["outcome"] == "completed")
+        before = fake.stop_state(session.id, "t1"), fake.turn(session.id, "t1")["exec_state"]
+        live.handle.emit({"type": "done"})
+        await _wait_until(lambda: fake.turn(session.id, "t1")["exec_state"] == "ended")
+        after = dict(fake.turn(session.id, "t1"))
+        contents = [m["content"] for m in fake.messages]
+        await _stop(mgr, provider)
+        return before, after, contents
+
+    before, after, contents = asyncio.run(run())
+    assert before == ("requested", "delivered")
+    assert (after["outcome"], after["stop_confirmed_at"]) == ("completed", True)
+    assert contents == ["the answer"]
+
+
+def test_a_stop_after_proof_is_finished_and_records_nothing(tmp_path, durable):
+    provider = VerifyingProvider()
+    mgr = _manager(tmp_path, provider)
+    fake = durable(mgr._repo)
+
+    async def run():
+        session, _ws, live = await _open(mgr)
+        await mgr.send_user_message(session.id, "q1", sender_email="u@x", turn_id="t1")
+        live.handle.emit({"type": "assistant_message", "content": "a"})
+        live.handle.emit({"type": "done"})
+        await _wait_until(lambda: fake.turn(session.id, "t1")["exec_state"] == "ended")
+        decision = fake.request_stop(session.id, "t1", "u")
+        recorded = fake.turn(session.id, "t1")["stop_requested_at"]
+        await _stop(mgr, provider)
+        return decision, recorded
+
+    decision, recorded = asyncio.run(run())
+    assert decision.state == "finished" and recorded is None
+
+
+def test_a_delayed_escalation_after_the_turn_rolled_over_destroys_nothing(tmp_path, durable):
+    provider = UnprovenDoneProvider()
+    mgr = _manager(tmp_path, provider)
+    fake = durable(mgr._repo)
+
+    async def run():
+        session, _ws, live = await _open(mgr)
+        await mgr.send_user_message(session.id, "q1", sender_email="u@x", turn_id="t1")
+        fake.request_stop(session.id, "t1", "u")
+        live.handle.emit({"type": "assistant_message", "content": "a"})
+        live.handle.emit({"type": "done"})
+        await _wait_until(lambda: fake.turn(session.id, "t1")["exec_state"] == "ended")
+        await mgr.send_user_message(session.id, "q2", sender_email="u@x", turn_id="t2")
+        torn_down = await mgr.stop_turn_teardown(session.id, "", turn_id="t1")
+        snapshot = (
+            torn_down,
+            list(provider.destroyed),
+            fake.turn(session.id, "t2")["exec_state"],
+            fake.get_owner(session.id)["quiesce_generation"],
+            live.state,
+            session.id in mgr._live,
+        )
+        await _stop(mgr, provider)
+        return snapshot
+
+    torn_down, destroyed, second, quiesce, state, hosted = asyncio.run(run())
+    assert torn_down is False
+    assert destroyed == []
+    assert (second, quiesce, hosted) == ("delivered", None, True)
+    assert state != SessionState.DEAD
+
+
+def test_a_delayed_escalation_after_the_sandbox_was_replaced_destroys_nothing(tmp_path, durable):
+    provider = VerifyingProvider()
+    mgr = _manager(tmp_path, provider)
+    fake = durable(mgr._repo)
+
+    async def run():
+        session, _ws, _live = await _open(mgr)
+        await mgr.send_user_message(session.id, "q1", sender_email="u@x", turn_id="t1")
+        fake.request_stop(session.id, "t1", "u")
+        mgr._repo.set_sandbox_ref(session.id, sandbox_id="replacement-sbx", runner_pid=9)
+        torn_down = await mgr.stop_turn_teardown(session.id, "", turn_id="t1")
+        snapshot = (
+            torn_down,
+            list(provider.destroyed),
+            fake.turn(session.id, "t1")["exec_state"],
+            fake.get_owner(session.id)["quiesce_generation"],
+            fake.stop_state(session.id, "t1"),
+        )
+        await _stop(mgr, provider)
+        return snapshot
+
+    torn_down, destroyed, exec_state, quiesce, state = asyncio.run(run())
+    assert torn_down is False and destroyed == []
+    assert (exec_state, quiesce, state) == ("delivered", None, "requested")
+
+
+def test_a_queued_target_is_never_escalated(tmp_path, durable):
+    provider = VerifyingProvider()
+    mgr = _manager(tmp_path, provider)
+    fake = durable(mgr._repo)
+
+    async def run():
+        session, _ws, _live = await _open(mgr)
+        await mgr.send_user_message(session.id, "q1", sender_email="u@x", turn_id="t1")
+        await mgr.send_user_message(session.id, "q2", sender_email="u@x", turn_id="t2")
+        fake.request_stop(session.id, "t2", "u")
+        torn_down = await mgr.stop_turn_teardown(session.id, "", turn_id="t2")
+        snapshot = (torn_down, list(provider.destroyed), fake.turn(session.id, "t1")["exec_state"])
+        await _stop(mgr, provider)
+        return snapshot
+
+    assert asyncio.run(run()) == (False, [], "delivered")
+
+
+def test_an_executing_target_is_stopped_with_its_sandbox_and_queued_turns_end_as_not_answered(tmp_path, durable):
+    provider = VerifyingProvider()
+    mgr = _manager(tmp_path, provider)
+    fake = durable(mgr._repo)
+
+    async def run():
+        session, _ws, live = await _open(mgr)
+        await mgr.send_user_message(session.id, "q1", sender_email="u@x", turn_id="t1")
+        await mgr.send_user_message(session.id, "q2", sender_email="u@x", turn_id="t2")
+        live.handle.emit({"type": "token", "text": "half"})
+        fake.request_stop(session.id, "t1", "u")
+        torn_down = await mgr.stop_turn_teardown(session.id, "", turn_id="t1")
+        rows = {t["turn_id"]: dict(t) for t in fake.rows_for(session.id)}
+        owner = dict(fake.get_owner(session.id))
+        ref = mgr._repo.get_session(session.id).sandbox_id
+        hosted = session.id in mgr._live
+        messages = [(m["turn_id"], m["content"]) for m in fake.messages]
+        await _stop(mgr, provider)
+        return torn_down, rows, owner, ref, hosted, messages
+
+    torn_down, rows, owner, ref, hosted, messages = asyncio.run(run())
+    assert torn_down is True
+    assert provider.destroyed[0] == "fake-sbx-0"
+    t1, t2 = rows["t1"], rows["t2"]
+    assert (t1["exec_state"], t1["outcome"], t1["outcome_reason"], t1["evidence"]) == (
+        "quiesced",
+        "stopped",
+        "stopped_by_user",
+        "verified",
+    )
+    assert (t1["stop_confirmed_at"], t1["stop_confirm_source"]) == (True, "verified_termination")
+    assert (t2["exec_state"], t2["outcome"], t2["outcome_reason"], t2["evidence"]) == (
+        "quiesced",
+        "interrupted",
+        "stopped_with_previous",
+        "verified",
+    )
+    assert t2["stop_requested_at"] is None
+    assert owner["quiesce_generation"] is None
+    assert ref is None and hosted is False
+    assert [turn for turn, _ in messages] == ["t1", "t2"]
+
+
+def test_an_unverified_teardown_leaves_the_stop_requested_and_input_refused(tmp_path, durable):
+    provider = VerifyingProvider()
+    mgr = _manager(tmp_path, provider)
+    fake = durable(mgr._repo)
+
+    async def run():
+        session, _ws, _live = await _open(mgr)
+        await mgr.send_user_message(session.id, "q1", sender_email="u@x", turn_id="t1")
+        fake.request_stop(session.id, "t1", "u")
+        provider.verify_results = [None]
+        torn_down = await mgr.stop_turn_teardown(session.id, "", turn_id="t1")
+        snapshot = (
+            torn_down,
+            dict(fake.turn(session.id, "t1")),
+            dict(fake.get_owner(session.id)),
+            mgr._repo.get_session(session.id).sandbox_id,
+            fake.stop_state(session.id, "t1"),
+        )
+        await _stop(mgr, provider)
+        return snapshot
+
+    torn_down, turn, owner, ref, state = asyncio.run(run())
+    assert torn_down is False
+    assert (turn["exec_state"], turn["outcome"], turn["stop_confirmed_at"], state) == (
+        "delivered",
+        None,
+        None,
+        "requested",
+    )
+    assert owner["quiesce_generation"] == 1 and owner["quiesce_sandbox_id"] == "fake-sbx-0"
+    assert owner["lease_live"] is False
+    assert ref == "fake-sbx-0"
+
+
+def test_a_provider_that_cannot_verify_termination_never_escalates_a_stop(tmp_path, durable):
+    provider = EngineLikeProvider()
+    mgr = _manager(tmp_path, provider)
+    fake = durable(mgr._repo)
+
+    async def run():
+        session, _ws, _live = await _open(mgr)
+        await mgr.send_user_message(session.id, "q1", sender_email="u@x", turn_id="t1")
+        fake.request_stop(session.id, "t1", "u")
+        torn_down = await mgr.stop_turn_teardown(session.id, "", turn_id="t1")
+        snapshot = (torn_down, list(provider.destroyed), fake.stop_state(session.id, "t1"))
+        await _stop(mgr, provider)
+        return snapshot
+
+    assert asyncio.run(run()) == (False, [], "requested")
+
+
+def test_an_unowned_chat_is_escalated_only_after_acquiring_ownership(tmp_path, durable, server):
+    provider = VerifyingProvider()
+    repo = ChatRepository(migrated_system_db())
+    first = _manager(tmp_path / "a", provider, repo)
+    second = _manager(tmp_path / "b", provider, repo)
+    fake = durable(repo)
+
+    async def run():
+        session, _ws, live = await _open(first)
+        await first.send_user_message(session.id, "q1", sender_email="u@x", turn_id="t1")
+        fake.request_stop(session.id, "t1", "u")
+        _crash(live)
+        server["id"] = "gw-b"
+        refused = await second.stop_turn_teardown(session.id, "", turn_id="t1")
+        fake.owners[session.id]["lease_live"] = False
+        stopped = await second.stop_turn_teardown(session.id, "", turn_id="t1")
+        snapshot = (
+            refused,
+            stopped,
+            dict(fake.turn(session.id, "t1")),
+            dict(fake.get_owner(session.id)),
+            repo.get_session(session.id).sandbox_id,
+        )
+        await _stop(second, provider)
+        return snapshot
+
+    refused, stopped, turn, owner, ref = asyncio.run(run())
+    assert refused is False and stopped is True
+    assert (turn["outcome"], turn["stop_confirmed_at"], turn["generation"]) == ("stopped", True, 1)
+    assert owner["generation"] == 2 and owner["lease_live"] is False and owner["quiesce_generation"] is None
+    assert ref is None
+
+
+def test_an_answer_then_a_restart_then_a_verified_teardown_confirms_the_stop(tmp_path, durable, server):
+    provider = VerifyingProvider()
+    repo = ChatRepository(migrated_system_db())
+    first = _manager(tmp_path / "a", provider, repo)
+    second = _manager(tmp_path / "b", provider, repo)
+    fake = durable(repo)
+
+    async def run():
+        session, _ws, live = await _open(first)
+        await first.send_user_message(session.id, "q1", sender_email="u@x", turn_id="t1")
+        fake.request_stop(session.id, "t1", "u")
+        live.handle.emit({"type": "assistant_message", "content": "the answer"})
+        await _wait_until(lambda: fake.turn(session.id, "t1")["outcome"] == "completed")
+        before = fake.stop_state(session.id, "t1")
+        _crash(live)
+        server["id"] = "gw-b"
+        fake.owners[session.id]["lease_live"] = False
+        await second.attach(session.id, FakeWS())
+        turn = dict(fake.turn(session.id, "t1"))
+        records = durable_turns.derive_turn_states(fake.rows_for(session.id), fake.get_owner(session.id))
+        contents = [m["content"] for m in fake.messages if m["turn_id"] == "t1"]
+        await _stop(second, provider)
+        return before, turn, records, contents
+
+    before, turn, records, contents = asyncio.run(run())
+    assert before == "requested"
+    assert provider.destroyed[0] == "fake-sbx-0"
+    assert (turn["exec_state"], turn["outcome"], turn["evidence"], turn["evidence_source"]) == (
+        "quiesced",
+        "completed",
+        "verified",
+        "verified_termination",
+    )
+    assert (turn["stop_confirmed_at"], turn["stop_confirm_source"]) == (True, "verified_termination")
+    assert contents == ["the answer"]
+    assert [(r["state"], r["stop"]) for r in records] == [("completed", "confirmed")]
+
+
+def test_the_kai_variant_keeps_the_stop_requested_after_an_unverified_recovery(tmp_path, durable, server):
+    provider = EngineLikeProvider()
+    repo = ChatRepository(migrated_system_db())
+    first = _manager(tmp_path / "a", provider, repo)
+    second = _manager(tmp_path / "b", provider, repo)
+    fake = durable(repo)
+
+    async def run():
+        session, _ws, live = await _open(first)
+        await first.send_user_message(session.id, "q1", sender_email="u@x", turn_id="t1")
+        fake.request_stop(session.id, "t1", "u")
+        live.handle.emit({"type": "assistant_message", "content": "the answer"})
+        await _wait_until(lambda: fake.turn(session.id, "t1")["outcome"] == "completed")
+        _crash(live)
+        server["id"] = "gw-b"
+        fake.owners[session.id]["lease_live"] = False
+        await second.attach(session.id, FakeWS())
+        turn = dict(fake.turn(session.id, "t1"))
+        records = durable_turns.derive_turn_states(fake.rows_for(session.id), fake.get_owner(session.id))
+        await _stop(second, provider)
+        return turn, records
+
+    turn, records = asyncio.run(run())
+    assert (turn["exec_state"], turn["outcome"], turn["evidence"]) == ("quiesced", "completed", "unverified")
+    assert turn["stop_confirmed_at"] is None
+    assert [(r["state"], r["stop"]) for r in records] == [("completed", "requested")]
+
+
+def test_a_remote_escalation_publishes_the_ack_for_its_operation(tmp_path, durable, monkeypatch):
+    from app.chat import inbound
+
+    provider = VerifyingProvider()
+    mgr = _manager(tmp_path, provider)
+    fake = durable(mgr._repo)
+    acks = []
+    monkeypatch.setattr(inbound, "publish_kill_ack", lambda chat_id, op_id, *, ok, reason="": acks.append((op_id, ok)))
+
+    async def run():
+        session, _ws, _live = await _open(mgr)
+        await mgr.send_user_message(session.id, "q1", sender_email="u@x", turn_id="t1")
+        fake.request_stop(session.id, "t1", "u")
+        await mgr.stop_turn_teardown(session.id, "op-1", turn_id="t1")
+        await _stop(mgr, provider)
+
+    asyncio.run(run())
+    assert acks == [("op-1", True)]
+
+
+def test_the_sweep_signals_three_times_then_escalates_through_the_owner(monkeypatch):
+    from app.chat import agent_run_cancel, routing
+
+    signalled, escalated = [], []
+    monkeypatch.setattr(
+        agent_run_cancel, "signal_run", lambda chat_id, turn_id, run_id: signalled.append((chat_id, turn_id))
+    )
+    monkeypatch.setattr(
+        agent_run_cancel,
+        "_escalate_turn_stop",
+        lambda chat_id, turn_id, owner: escalated.append((chat_id, turn_id, owner)) or "escalated",
+    )
+    monkeypatch.setattr(routing, "owner_state", lambda chat_id: SimpleNamespace(resolved=True, owner="gw-a"))
+    outcomes = [
+        agent_run_cancel._retry_one_turn_stop({"chat_id": "c1", "turn_id": "t1", "attempts": attempts})
+        for attempts in (0, 1, 2, 3)
+    ]
+    assert outcomes == ["signalled", "signalled", "signalled", "escalated"]
+    assert signalled == [("c1", "t1")] * 3
+    assert escalated == [("c1", "t1", "gw-a")]

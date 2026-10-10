@@ -5496,15 +5496,31 @@ field ever being non-empty.
   view-as gets `404`. The ticket response carries the same value as `turn_status`.
   With `chat_durable_turns` on, the answer also carries `turns`: every pending
   turn plus the ones named in `turn_ids` (comma separated, at most 20, more is
-  `422`), each `{turn_id, seq, state, exec_state, evidence}`. `state` is
+  `422`), each `{turn_id, seq, state, exec_state, evidence, stop}`. `state` is
   `queued`, `running`, `stale`, `quiescing` or the turn's outcome (`completed`,
-  `failed`, `interrupted`, `not_answered`); the list is empty otherwise. A
+  `failed`, `interrupted`, `not_answered`, `stopped`); `stop` is `requested`
+  once a Stop was asked for and `confirmed` only when the turn's execution is
+  proven over, else absent. The list is empty otherwise and `durable` is
+  absent. A
   conversation another server runs, or one whose interrupted sandbox is still
   being stopped, answers `503 chat_owned_elsewhere` or `503 chat_turn_quiescing`
   (with `Retry-After`) wherever a session has to be made live, and closes the
   chat socket with code 1013 and that reason.
 - /api/chat/sessions/{chat_id}/ticket
 - /api/chat/sessions/{chat_id}/title
+- /api/chat/sessions/{chat_id}/turns/cancel — `POST {turn_ids: [1..8 ids]}`
+  (`agnes chat stop <chat_id>`), the Stop button for a conversation that may have
+  no live socket. Each turn answers `requested` (recorded and signalled, the
+  server has no proof yet that its execution is over), `stopped` (proof exists),
+  `finished` (it had already ended with proof) or `not_found` (not a turn of this
+  conversation); `202` when any is `requested`, else `200`, plus `poll_url`
+  (`GET .../status`, whose `turns[].stop` turns `confirmed`). An executing turn
+  that ignores the signal has its sandbox torn down, but only the sandbox it was
+  dispatched into and only while the request, the turn and the sandbox still
+  match; turns of that sandbox queued behind it end as not answered. With
+  `chat_durable_turns` off the signal is sent and nothing is recorded
+  (`durable: false`). Owner or live participant only; anyone else, any
+  restricted principal, or a conversation hidden under view-as gets `404`.
 - /api/chat/skills
 - /api/chat/suggestions
 - /api/chat/status/ticket — `POST`, mints the one-shot ticket for the per-user

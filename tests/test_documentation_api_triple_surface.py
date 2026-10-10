@@ -3692,6 +3692,12 @@ _EXEMPT: dict[str, str] = {
         "reads the transcript, and an agent sees the same fact as `status` on "
         "GET /api/chat/sessions, so no CLI verb or MCP tool"
     ),
+    "/api/chat/sessions/{chat_id}/turns/cancel": (
+        "the web page's Stop button for a conversation that may have no live "
+        "socket; reachable via `agnes chat stop <chat_id>`; no MCP tool by "
+        "design — it stops a turn a person is watching in an interactive "
+        "surface, and an agent has no use for stopping a human's chat turn"
+    ),
     "/api/chat/status/ticket": (
         "one-shot 60 s ticket that only opens the browser's per-user status "
         "WebSocket (WS /api/chat/status/stream); same kind of route as the "
