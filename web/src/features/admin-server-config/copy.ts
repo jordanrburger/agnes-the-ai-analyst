@@ -196,7 +196,6 @@ export function inUse(key: string, view: SettingsView): string | undefined {
     case 'artifacts.code_review.model':
       return `The default AI model (${text(view('ai.model')) || BUILT_IN_MODEL})`
     case 'extraction.facts.model':
-    case 'corporate_memory.extraction.model':
       return BUILT_IN_MODEL
     case 'auth.allowed_domain':
       return 'Any domain'

@@ -194,21 +194,17 @@ class TestANameHitCannotCrowdOutRealMatches:
             [{"ordinal": i, "text": f"alpha bravo charlie {i}"} for i in range(6)],
         )
         knowledge = [
-            {"id": f"k{i}", "title": f"quarterly report note {i}", "content": "quarterly report", "domain": "d"}
+            {
+                "type": "knowledge",
+                "id": f"k{i}",
+                "title": f"quarterly report note {i}",
+                "snippet": "quarterly report",
+                "domain": "d",
+                "score": 1.0 / (1 + i),
+            }
             for i in range(3)
         ]
-
-        from unittest.mock import patch
-
-        with patch("src.search.unified._knowledge_search", return_value=knowledge):
-            hits = unified_search(
-                "quarterly-report",
-                corpus_ids=[cid],
-                user_groups=None,
-                granted_domains=None,
-                tables=[],
-                k=10,
-            )
+        hits = unified_search("quarterly-report", corpus_ids=[cid], tables=[], knowledge_hits=knowledge, k=10)
 
         chunks = [h for h in hits if h.get("type") == "chunk"]
         assert chunks, "the name match must still be reachable"
@@ -226,17 +222,7 @@ class TestANameHitCannotCrowdOutRealMatches:
             [{"ordinal": i, "text": f"alpha bravo charlie {i}"} for i in range(6)],
         )
 
-        from unittest.mock import patch
-
-        with patch("src.search.unified._knowledge_search", return_value=[]):
-            hits = unified_search(
-                "quarterly-report",
-                corpus_ids=[cid],
-                user_groups=None,
-                granted_domains=None,
-                tables=[],
-                k=10,
-            )
+        hits = unified_search("quarterly-report", corpus_ids=[cid], tables=[], k=10)
 
         chunks = [h for h in hits if h.get("type") == "chunk"]
         assert len(chunks) > 2, f"only {len(chunks)} chunks, but nothing else matched"

@@ -230,7 +230,6 @@
     "tests/test_admin_llm_cost_api.py": 2,
     "tests/test_admin_mcp_source_name_validation.py": 2,
     "tests/test_admin_mcp_vault.py": 1,
-    "tests/test_admin_memory_page_all_items_batch_bar.py": 2,
     "tests/test_admin_otlp_headers.py": 1,
     "tests/test_admin_prompts.py": 2,
     "tests/test_admin_register_v26_validation.py": 1,
