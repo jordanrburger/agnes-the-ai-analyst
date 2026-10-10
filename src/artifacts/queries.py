@@ -123,6 +123,8 @@ class Query:
     max_rows: int
     metric: dict[str, Any] | None = None
     pin: dict[str, Any] | None = None
+    reader_filters: tuple[str, ...] = ()
+    reader_time_range: bool = False
 
     @property
     def metric_id(self) -> str:
@@ -151,6 +153,10 @@ class Query:
         }
         if self.pin is not None:
             out["pin"] = dict(self.pin)
+        if self.reader_filters:
+            out["reader_filters"] = list(self.reader_filters)
+        if self.reader_time_range:
+            out["reader_time_range"] = True
         return out
 
 
@@ -205,6 +211,8 @@ MetricPinner = Callable[[Query], tuple[Query, str]]
 _AUTHOR_REFUSED_KEYS = ("pin", "pins", "approval_id", "definition_hash", "evidence", "compiled_sql", "verification")
 _METRIC_PARAM_KEYS = ("dimensions", "filters", "time_range", "grain")
 _PIN_KEYS = ("approval_id", "definition_hash", "table")
+_READER_KEYS = ("reader_filters", "reader_time_range")
+MAX_READER_FILTERS = 8
 
 
 def parse_manifest(raw: Any) -> Manifest:
@@ -347,8 +355,8 @@ def _shape(raw: Any, *, collect: bool = False, trusted: bool = False) -> tuple[M
             error = "pins, approvals, evidence and compiled SQL are set by Agnes, not by the bundle"
         elif is_metric:
             error = _metric_error(item, metric_id, trusted)
-        elif any(key in item for key in _METRIC_PARAM_KEYS):
-            error = "dimensions, filters, time_range and grain only apply to a metric query"
+        elif any(key in item for key in (*_METRIC_PARAM_KEYS, *_READER_KEYS)):
+            error = "dimensions, filters, time_range, grain, reader_filters and reader_time_range only apply to a metric query"
         elif not isinstance(sql, str) or not sql.strip():
             error = "give exactly one of sql or metric"
         elif len(sql) > MAX_SQL_CHARS:
@@ -381,6 +389,8 @@ def _shape(raw: Any, *, collect: bool = False, trusted: bool = False) -> tuple[M
                         "grain": item.get("grain"),
                     },
                     pin=dict(item["pin"]) if trusted and isinstance(item.get("pin"), dict) else None,
+                    reader_filters=tuple(item.get("reader_filters") or ()),
+                    reader_time_range=bool(item.get("reader_time_range")),
                 )
             )
             continue
@@ -403,6 +413,16 @@ def _metric_error(item: dict[str, Any], metric_id: Any, trusted: bool) -> str | 
         return "time_range is required for a metric query"
     if grain is not None and not isinstance(grain, str):
         return "grain must be a string"
+    reader_filters, reader_time_range = (item.get(k) for k in _READER_KEYS)
+    if reader_filters is not None and (
+        not isinstance(reader_filters, list)
+        or len(reader_filters) > MAX_READER_FILTERS
+        or len(set(reader_filters)) != len(reader_filters)
+        or any(not isinstance(d, str) for d in reader_filters)
+    ):
+        return f"reader_filters must be a list of at most {MAX_READER_FILTERS} unique dimension names"
+    if reader_time_range is not None and not isinstance(reader_time_range, bool):
+        return "reader_time_range must be true or false"
     if trusted:
         pin = item.get("pin")
         if not isinstance(pin, dict) or not all(isinstance(pin.get(k), str) and pin[k] for k in _PIN_KEYS):

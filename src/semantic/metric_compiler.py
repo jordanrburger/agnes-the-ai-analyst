@@ -123,6 +123,7 @@ def compile_metric_request(
     *,
     today: date,
     relation: str | None = None,
+    empty_filter_keys: tuple[str, ...] = (),
 ) -> CompiledQuery:
     if not isinstance(request, dict):
         raise CompileError("invalid_request", "request must be an object")
@@ -143,6 +144,9 @@ def compile_metric_request(
             raise CompileError("dimension_not_allowed", f"'{name}' is not a breakdown dimension of this metric")
 
     filters = _compile_filters(request.get("filters"), allowed_dimensions)
+    for key in empty_filter_keys:
+        if key not in allowed_dimensions:
+            raise CompileError("filter_not_allowed", f"'{key}' is not a filterable dimension of this metric")
 
     grain = request.get("grain")
     if grain is not None and grain not in contract["grains"]:
@@ -165,6 +169,8 @@ def compile_metric_request(
             conditions.append(f"{column} = {literal(values[0])}")
         else:
             conditions.append(f"{column} IN ({', '.join(literal(v) for v in values)})")
+    if empty_filter_keys:
+        conditions.append("FALSE")
     conditions.append(f"{time_column} >= {literal(start)}")
     conditions.append(f"{time_column} < {literal(end)}")
 
@@ -178,7 +184,10 @@ def compile_metric_request(
     echo = {
         "table": contract["table"],
         "dimensions": list(dimensions),
-        "filters": {name: [_echo_value(v) for v in values] for name, values in filters},
+        "filters": {
+            **{name: [_echo_value(v) for v in values] for name, values in filters},
+            **{key: [] for key in empty_filter_keys},
+        },
         "time_range": {"from": start.isoformat(), "to": end.isoformat()},
         "grain": grain,
     }

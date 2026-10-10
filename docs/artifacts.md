@@ -790,6 +790,49 @@ read-only (`can_refresh: false`; refresh and job status still need a
 token), subject to the same audience rule and trash/rotation cut-offs. A
 request that carries a bad token is refused, never downgraded to this path.
 
+**Reader-filtered runs of verified-metric entries.** A metric entry in
+`queries.json` can opt in with `"reader_filters": ["region", ...]` and
+`"reader_time_range": true`; publishing validates the names against the
+approved contract's dimensions. Opting in is only half of it: the metric
+owner's live policy (`metric_execution_policies.filterable_dimensions` and
+`reader_time_range`, set with `PUT /api/metric-approvals/{id}/policy`, `agnes
+admin metrics policy` or the metric page) decides what readers may actually
+filter, so the effective set is entry opt-in, intersected with the live policy,
+intersected with the contract's dimensions. The policy is checked at admission,
+by the worker at execution, and on every cache serve.
+
+A reader (or an agent) then runs the entry with `POST
+/p/{share}/data/{name}/runs` on the reader host, `POST
+/api/artifacts/{id}/data/{name}/runs` for authenticated callers, `agnes
+artifact query <id> <name> --filter region=EMEA --filter region=US --from
+2026-01-01 --to 2026-04-01`, or `artifact_query(filters=..., time_range=...)`.
+Values are typed (strings, integers, floats, booleans,
+`{"date": "YYYY-MM-DD"}`; the CLI takes `int:`, `float:`, `bool:` and `date:`
+prefixes) and never coerced; the request is refused for a null, a mix of
+types in one key, a repeated value, more than 100 values in a key, more than 8
+keys, or more than 4 KiB encoded. Reader filters intersect the entry's own
+filters and the contract's required predicates, never replace them; an empty
+intersection returns zero rows. A reader time range is resolved once, in UTC,
+half-open, and must lie within the entry's own `time_range`.
+
+`shared` mode queues an `artifacts-filtered-run` worker job under the
+artifact's data identity (`202 {run_key, result_url}`, poll `GET
+.../runs/{run_key}`); `viewer` mode runs inline as the reader and stays
+`unverified` (`viewer_mode`); a remote table stays `remote_table`. The result
+is cached for the artifact's refresh interval under a key made of the
+instance, artifact, query, manifest hash, approval, compiler version, data
+generation, effective principal and the canonical typed filters with resolved
+dates; there is one in-flight execution per key (a coordination lease), and
+the run is reserved against the hourly budgets and the daily refresh cap
+before it is enqueued. A failed run is charged; a cache hit or a waiter on an
+in-flight run is not. Before each cache serve Agnes re-checks the approval,
+the live policy, the viewer security hold and the identity's current table
+grants and access-policy revisions. A shared filtered result carries fresh
+evidence bound to its effective filters and its own `result_id`;
+`GET /p/{share}/numbers?result=<result_id>` inspects it for as long as it is
+cached and says so once it expired, never substituting the unfiltered
+snapshot.
+
 **Limits** (`artifacts.limits.*` in `instance.yaml`; see
 [Limits and usage](#limits-and-usage) for where they are set):
 
@@ -799,6 +842,9 @@ request that carries a bad token is refused, never downgraded to this path.
 | query timeout (`query_timeout_s`) | 60s |
 | stored/cached result size (`max_result_bytes`) | 5 MiB |
 | refreshes per artifact per day, all readers and both modes combined (`max_refreshes_per_day`) | 500 |
+| filtered runs per artifact per hour (`max_filtered_runs_per_hour`) | 60 |
+| filtered runs per data identity per hour, all artifacts (`max_filtered_runs_per_identity_per_hour`) | 300 |
+| filtered results one artifact may keep cached (`max_filtered_cache_bytes_per_artifact`) | 32 MiB |
 | floor under the author-set cadence (`min_refresh_interval_s`) | 60s |
 | cadence when the artifact sets none (`default_refresh_interval_s`) | 3600s |
 
@@ -840,6 +886,10 @@ bundle) compiles the SQL:
 {"name": "mrr_by_country", "metric": "revenue/mrr", "dimensions": ["country"],
  "time_range": {"last_days": 30}, "grain": "month", "max_rows": 100}
 ```
+
+An entry may also carry `"reader_filters": ["country"]` and
+`"reader_time_range": true` to let readers run it with their own filters; see
+"Reader-filtered runs of verified-metric entries" under the live-data limits.
 
 - **Publish.** The metric must have a current approval
   ([Approved Metric](../GLOSSARY.md)), else `422 metric_not_approved`. Agnes

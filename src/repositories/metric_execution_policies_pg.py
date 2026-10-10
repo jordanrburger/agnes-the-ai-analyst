@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from typing import Any
 
 import sqlalchemy as sa
@@ -15,7 +16,7 @@ class MetricExecutionPoliciesPgRepository:
             row = (
                 conn.execute(
                     sa.text(
-                        "SELECT metric_id, refresh_on_open, updated_by, updated_at "
+                        "SELECT metric_id, refresh_on_open, filterable_dimensions, reader_time_range, updated_by, updated_at "
                         "FROM metric_execution_policies WHERE metric_id = :metric_id"
                     ),
                     {"metric_id": metric_id},
@@ -58,6 +59,32 @@ class MetricExecutionPoliciesPgRepository:
                     """
                 ),
                 {"metric_id": metric_id, "refresh_on_open": refresh_on_open, "updated_by": updated_by},
+            )
+        return self.get(metric_id)  # type: ignore[return-value]
+
+    def set_filter_policy(
+        self, metric_id: str, filterable_dimensions: list[str], reader_time_range: bool, updated_by: str | None
+    ) -> dict[str, Any]:
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    """
+                    INSERT INTO metric_execution_policies
+                        (metric_id, filterable_dimensions, reader_time_range, updated_by, updated_at)
+                    VALUES (:metric_id, CAST(:dimensions AS jsonb), :reader_time_range, :updated_by, CURRENT_TIMESTAMP)
+                    ON CONFLICT (metric_id) DO UPDATE SET
+                        filterable_dimensions = EXCLUDED.filterable_dimensions,
+                        reader_time_range = EXCLUDED.reader_time_range,
+                        updated_by = EXCLUDED.updated_by,
+                        updated_at = CURRENT_TIMESTAMP
+                    """
+                ),
+                {
+                    "metric_id": metric_id,
+                    "dimensions": json.dumps(list(filterable_dimensions)),
+                    "reader_time_range": reader_time_range,
+                    "updated_by": updated_by,
+                },
             )
         return self.get(metric_id)  # type: ignore[return-value]
 

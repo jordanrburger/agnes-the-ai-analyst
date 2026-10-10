@@ -22,6 +22,8 @@ class ApprovalBlock(BaseModel):
     contract: dict[str, Any] | None = None
     scope: str | None = None
     refresh_on_open: bool | None = None
+    filterable_dimensions: list[str] | None = None
+    reader_time_range: bool | None = None
 
 
 class MetricModelRef(BaseModel):

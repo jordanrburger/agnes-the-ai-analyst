@@ -6,7 +6,6 @@ server-side metric registry. Read paths (list/show) live in `agnes catalog --met
 
 import json as json_lib
 from pathlib import Path
-from typing import Optional
 
 import typer
 
@@ -28,7 +27,7 @@ IMPORT_SCOPES = ("auto", "local", "server")
 @admin_metrics_app.command("import")
 def import_metrics(
     path: str = typer.Argument(..., help="Path to a YAML file or directory of YAML files"),
-    source_ref: Optional[str] = typer.Option(
+    source_ref: str | None = typer.Option(
         None,
         "--source-ref",
         help="Label this export. Narrows --prune to metrics from the same label, so two exports can coexist.",
@@ -212,7 +211,7 @@ def _echo_report(report: dict, *, path: str, dry_run: bool, prune: bool) -> None
         )
 
 
-def _audit_prune(metric_id: str, *, source_ref: Optional[str]) -> None:
+def _audit_prune(metric_id: str, *, source_ref: str | None) -> None:
     """Audit one deletion, called by the repo BEFORE the row goes.
 
     This is the only destructive metric path and it runs direct against the
@@ -391,15 +390,46 @@ def metric_revoke(
 @admin_metrics_app.command("policy")
 def metric_policy(
     metric_id: str = typer.Argument(..., help="Metric id, e.g. revenue/mrr"),
-    refresh_on_open: bool = typer.Option(
-        ...,
+    refresh_on_open: bool | None = typer.Option(
+        None,
         "--refresh-on-open/--no-refresh-on-open",
         help="Let reports refresh this metric's numbers when a reader opens them",
     ),
+    filterable_dimension: list[str] | None = typer.Option(
+        None,
+        "--filterable-dimension",
+        help="An approved dimension readers may filter by (repeat; pass --no-filterable-dimensions to clear)",
+    ),
+    no_filterable_dimensions: bool = typer.Option(
+        False, "--no-filterable-dimensions", help="Stop readers filtering by any dimension"
+    ),
+    reader_time_range: bool | None = typer.Option(
+        None,
+        "--reader-time-range/--no-reader-time-range",
+        help="Let readers narrow the time range of a report entry",
+    ),
 ):
-    """Set the refresh-on-open policy of a metric (metric owner or admin)."""
-    resp = api_put(f"/api/metric-approvals/{metric_id}/policy", json={"refresh_on_open": refresh_on_open})
+    """Set the live execution policy of a metric (metric owner or admin): refresh on open, reader filters, reader time range."""
+    body: dict = {}
+    if refresh_on_open is not None:
+        body["refresh_on_open"] = refresh_on_open
+    if filterable_dimension and no_filterable_dimensions:
+        typer.echo("Error: --filterable-dimension and --no-filterable-dimensions conflict.", err=True)
+        raise typer.Exit(2)
+    if filterable_dimension:
+        body["filterable_dimensions"] = list(filterable_dimension)
+    elif no_filterable_dimensions:
+        body["filterable_dimensions"] = []
+    if reader_time_range is not None:
+        body["reader_time_range"] = reader_time_range
+    if not body:
+        typer.echo("Error: pass at least one policy option.", err=True)
+        raise typer.Exit(2)
+    resp = api_put(f"/api/metric-approvals/{metric_id}/policy", json=body)
     if resp.status_code != 200:
         _fail(resp)
-    state = "on" if resp.json().get("refresh_on_open") else "off"
-    typer.echo(f"Refresh on open is {state} for {metric_id}.")
+    block = resp.json()
+    state = "on" if block.get("refresh_on_open") else "off"
+    dimensions = ", ".join(block.get("filterable_dimensions") or []) or "none"
+    time_range = "on" if block.get("reader_time_range") else "off"
+    typer.echo(f"{metric_id}: refresh on open {state}; reader filters: {dimensions}; reader time range {time_range}.")

@@ -51,6 +51,8 @@ def evaluate_approval(
     owner: dict[str, Any] | None,
     emails: dict[str, str | None] | None = None,
     refresh_on_open: bool = False,
+    filterable_dimensions: list[str] | None = None,
+    reader_time_range: bool = False,
 ) -> dict[str, Any]:
     block: dict[str, Any] = {
         "state": STATE_NONE,
@@ -65,6 +67,8 @@ def evaluate_approval(
         "contract": None,
         "scope": "contract",
         "refresh_on_open": refresh_on_open,
+        "filterable_dimensions": list(filterable_dimensions or []),
+        "reader_time_range": reader_time_range,
     }
     if not active_rows:
         return block
@@ -96,9 +100,15 @@ def approval_block(metric: dict[str, Any]) -> dict[str, Any]:
         policy = metric_execution_policies_repo().get(metric["id"])
     except RequiresPostgresBackend:
         return {"state": STATE_UNAVAILABLE, "reason": "requires_postgres_backend"}
-    return evaluate_approval(
-        metric, rows, owner, approver_emails(rows), refresh_on_open=bool(policy and policy["refresh_on_open"])
-    )
+    return evaluate_approval(metric, rows, owner, approver_emails(rows), **policy_fields(policy))
+
+
+def policy_fields(policy: dict[str, Any] | None) -> dict[str, Any]:
+    return {
+        "refresh_on_open": bool(policy and policy["refresh_on_open"]),
+        "filterable_dimensions": list((policy or {}).get("filterable_dimensions") or []),
+        "reader_time_range": bool(policy and policy["reader_time_range"]),
+    }
 
 
 def metric_table(metric: dict[str, Any]) -> dict[str, Any] | None:

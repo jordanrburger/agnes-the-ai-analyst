@@ -261,6 +261,10 @@ _Avoid_: Certified number, trusted number, validated number
 A metric owner's live switch that lets Artifacts refresh that metric's verified numbers when a signed-in reader opens a report, only for numbers that are due. It is outside the approval and never changes it.
 _Avoid_: Auto-refresh, auto-update
 
+**Filtered run**:
+A reader's own execution of a verified-metric entry of an Artifact with filters the entry, the Approved Metric and the metric owner's policy all allow. Filters narrow the entry's own filters, never widen them; the result is cached for a short time and, in a shared report, can be inspected like any Verified number.
+_Avoid_: Drill-down, ad-hoc query, slicer
+
 **Design system**:
 A versioned brand kit for Artifacts: design tokens, role aliases, components, and written guidance on how a document in that brand looks. An Artifact version records the design-system version it was authored against; a new version keeps its base version's design system unless the publish replaces or removes it.
 _Avoid_: Theme (that is the Agnes UI's colour scheme), brand kit, template (as the name)

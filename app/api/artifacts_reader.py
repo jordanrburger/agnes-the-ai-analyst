@@ -3297,6 +3297,82 @@ def data_auto_refresh(ctx: DataContext = _DATA, live=_LIVE) -> Response:
     )
 
 
+def filtered_runs_dependency(live=_LIVE):
+    from src.artifacts.filtered_runs import FilteredRuns
+
+    return FilteredRuns(live)
+
+
+_RUNS = Depends(filtered_runs_dependency)
+
+
+def _run_result_url(ctx: DataContext, name: str, run_key: str) -> str:
+    return f"/p/{ctx.artifact['share_id']}/data/{quote(name, safe='')}/runs/{run_key}"
+
+
+@router.post("/p/{share_id}/data/{name}/runs", dependencies=[Depends(_require_host_scope)])
+async def data_filtered_run(request: Request, name: str, ctx: DataContext = _DATA, runs=_RUNS) -> Response:
+    """Run a verified-metric entry with the reader's own filters.
+
+    Body `{filters?, time_range?}`. `200` with the result when an identical
+    run is cached, `202 {run_key, result_url}` when it was queued (`shared`)
+    or is already in flight; `viewer` mode runs inline as the reader. Every
+    filter must be one the entry, the approved contract and the metric
+    owner's live policy all allow.
+    """
+    from starlette.concurrency import run_in_threadpool
+
+    body = await _json_body(request)
+    if view_as_refresh_refused(ctx.artifact, ctx.claims):
+        raise ArtifactError("view_as_read_only", 403, "a view-as session on a shared report cannot run filters")
+    hold = _viewer_hold(ctx)
+    if hold:
+        from src.artifacts.code_review import hold_error
+
+        raise hold_error(hold)
+    status, payload, plan = await run_in_threadpool(
+        runs.admit,
+        ctx.artifact,
+        name,
+        body.get("filters"),
+        body.get("time_range"),
+        viewer=ctx.user,
+        requested_by=ctx.user_id,
+        http_request=request,
+    )
+    log_safe(
+        user_id=ctx.user_id,
+        action="artifact.data.filtered_run",
+        resource=f"artifact:{ctx.artifact['share_id']}",
+        params={
+            "query": name,
+            "filter_keys": list(plan.filter_keys),
+            "time_range": plan.used_range,
+            "run_key": plan.run_key,
+            "status": payload["status"],
+            "surface": "reader_host",
+        },
+    )
+    return _data_json({**payload, "result_url": _run_result_url(ctx, name, plan.run_key)}, status_code=status)
+
+
+@router.get("/p/{share_id}/data/{name}/runs/{run_key}", dependencies=[Depends(_require_host_scope)])
+def data_filtered_run_result(
+    request: Request, name: str, run_key: str, ctx: DataContext = _DATA, runs=_RUNS
+) -> Response:
+    """One filtered run's state and, when ready, its rows and verification projection."""
+    hold = _viewer_hold(ctx)
+    if hold:
+        from src.artifacts.code_review import hold_error
+
+        raise hold_error(hold)
+    payload = runs.result(ctx.artifact, name, run_key, viewer=ctx.user, http_request=request)
+    return _data_json(
+        {**payload, "result_url": _run_result_url(ctx, name, run_key)},
+        status_code=202 if payload["status"] == "running" else 200,
+    )
+
+
 NUMBERS_ROW_LIMIT = 20
 NUMBERS_COLUMN_LIMIT = 8
 
@@ -3335,7 +3411,13 @@ def _numbers_item(live: Any, ctx: ReaderContext, query: Any) -> dict:
 
 
 @router.get("/p/{share_id}/numbers", dependencies=[Depends(_require_host_scope)])
-def numbers(request: Request, ctx: ReaderContext = _READ, live=_LIVE) -> Response:
+def numbers(
+    request: Request,
+    ctx: ReaderContext = _READ,
+    live=_LIVE,
+    runs=_RUNS,
+    result: str | None = Query(default=None, min_length=1, max_length=64),
+) -> Response:
     """The trusted inspection page for verified numbers (Agnes-rendered, no author content).
 
     Needs a signed-in reader session: an anonymous caller, and the data
@@ -3356,7 +3438,10 @@ def numbers(request: Request, ctx: ReaderContext = _READ, live=_LIVE) -> Respons
     items: list[dict] = []
     if (artifact.get("data_mode") or "none") == "shared":
         require_audience(artifact)
-        items = [_numbers_item(live, ctx, query) for query in live.manifest(artifact).queries]
+        if result:
+            items = [runs.numbers_item(artifact, result, ctx.user)]
+        else:
+            items = [_numbers_item(live, ctx, query) for query in live.manifest(artifact).queries]
     response = HTMLResponse(
         pages.numbers_page(ctx.share_id, str(artifact["title"]), items, base_url=_host_origin()),
     )

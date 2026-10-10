@@ -2526,6 +2526,11 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "An artifact's live data was refreshed (a shared refresh job was queued, or a viewer's own run).",
     ),
+    "artifact.data.filtered_run": AuditEvent(
+        "artifact.data.filtered_run",
+        "mutation",
+        "A reader ran a verified-metric entry of an artifact with their own filters (served from cache or queued/run).",
+    ),
     "artifact.code_review.complete": AuditEvent(
         "artifact.code_review.complete",
         "system",

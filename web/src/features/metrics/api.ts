@@ -9,6 +9,12 @@ import type {
   MetricRow,
 } from './types'
 
+export type PolicyChange = {
+  refresh_on_open?: boolean
+  filterable_dimensions?: string[]
+  reader_time_range?: boolean
+}
+
 export function metricsApi(api: ApiClient) {
   return {
     list: (search: CatalogSearch): Promise<MetricCatalog> =>
@@ -60,11 +66,11 @@ export function metricsApi(api: ApiClient) {
           body: { reason },
         }),
       ),
-    setPolicy: (metricId: string, refreshOnOpen: boolean): Promise<ApprovalBlock> =>
+    setPolicy: (metricId: string, change: PolicyChange): Promise<ApprovalBlock> =>
       unwrap(
         api.PUT('/api/metric-approvals/{metric_id}/policy', {
           params: { path: { metric_id: metricId } },
-          body: { refresh_on_open: refreshOnOpen },
+          body: change,
         }),
       ),
     assignOwner: (metricId: string, owner: string) =>

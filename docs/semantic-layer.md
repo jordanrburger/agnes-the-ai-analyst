@@ -926,14 +926,16 @@ the hash with the submitted contract or the metric-only hash from
 `approval-preview`, so an approver can edit the prefilled contract.
 
 `metric_execution_policies` holds the owner's live execution policy for a metric
-(`refresh_on_open`, default off), set with `PUT /api/metric-approvals/{id}/policy`
+(`refresh_on_open`, `filterable_dimensions` and `reader_time_range`, all default off), set with `PUT /api/metric-approvals/{id}/policy`
 by the owner or an admin with a person credential and audited as
 `metric.policy_update`. It is deliberately outside the definition hash: changing
 it never invalidates an approval or a verified number, and it is read live at
 admission and again in the worker. It is shown as `refresh_on_open` in the
 `approval` block (`metric_get`, the catalog) and set with `agnes admin metrics
-policy <id> --refresh-on-open|--no-refresh-on-open`. Deleting the metric deletes
-its policy.
+policy <id> --refresh-on-open|--no-refresh-on-open --filterable-dimension <name> --reader-time-range`.
+`filterable_dimensions` must be dimensions of the approved contract; it decides, with the
+artifact entry's own `reader_filters`, which filters readers may apply to a report entry
+(see `docs/artifacts.md`). Deleting the metric deletes its policy.
 
 The tables are **Postgres-only**; on the DuckDB backend the write routes answer
 `501 requires_postgres_backend` and the `approval` block of `GET

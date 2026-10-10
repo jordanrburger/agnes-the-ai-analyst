@@ -53,6 +53,8 @@ _COHORT: dict[str, tuple[str, str]] = {
     # results (Task 2 REST, Task 3 MCP, Task 4 CLI).
     "/api/artifacts/{artifact_id}/content": ("artifact read", "artifact_read"),
     "/api/artifacts/{artifact_id}/data/{name}": ("artifact query", "artifact_query"),
+    "/api/artifacts/{artifact_id}/data/{name}/runs": ("artifact query", "artifact_query"),
+    "/api/artifacts/{artifact_id}/data/{name}/runs/{run_key}": ("artifact query", "artifact_query"),
     # Node-graph node types with caller-scoped counts (TCRD-250): the head
     # of the Library's Knowledge tab, and an agent's way to learn which
     # types exist before spending a `graph_search` call. Joins its

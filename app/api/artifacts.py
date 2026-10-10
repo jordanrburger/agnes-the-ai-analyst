@@ -52,6 +52,8 @@ from app.api.artifacts_models import (
     ArtifactDiffJson,
     ArtifactEmbedCodesResponse,
     ArtifactFacetsResponse,
+    ArtifactFilteredRun,
+    ArtifactFilteredRunRequest,
     ArtifactLinksResponse,
     ArtifactListResponse,
     ArtifactOut,
@@ -1686,6 +1688,112 @@ def get_data_query(name: str, request: Request, ctx: Any = Depends(_require_agen
         return read_query(pub, name, level=level, viewer=user, http_request=request)
     except ArtifactError as exc:
         raise _translate(exc) from exc
+
+
+def _run_surface(pub: dict, name: str, run_key: str, payload: dict) -> dict:
+    from src.artifacts.agent_access import artifact_identity
+
+    return {
+        **payload,
+        **artifact_identity(pub),
+        "result_url": f"/api/artifacts/{pub['id']}/data/{name}/runs/{run_key}",
+    }
+
+
+def _hold_filtered_viewer_data(pub: dict) -> None:
+    if (pub.get("data_mode") or "none") != "viewer":
+        return
+    from src.artifacts.code_review import hold_error, viewer_hold
+
+    hold = viewer_hold(pub, pub.get("head_version"))
+    if hold is not None:
+        raise hold_error(hold)
+
+
+@router.post(
+    "/{artifact_id}/data/{name}/runs",
+    response_model=ArtifactFilteredRun,
+    response_model_exclude_unset=True,
+    responses={202: {"model": ArtifactFilteredRun, "description": "The run was queued or is already in flight."}},
+)
+def create_filtered_run(
+    name: str,
+    body: ArtifactFilteredRunRequest,
+    request: Request,
+    response: Response,
+    ctx: Any = Depends(_require_agent_read),
+) -> dict:
+    """Run a verified-metric entry with the caller's own filters.
+
+    `200` with the result when an identical run is cached; `202` with the
+    `run_key` and `result_url` to poll when it was queued (`shared` mode) or is
+    already in flight; `viewer` mode runs inline as the caller. Filters must be
+    ones the entry (`reader_filters`), the approved contract and the metric
+    owner's live policy all allow (`403 filter_not_allowed`); values are typed
+    and never coerced (`422 invalid_filters`). Counts against the artifact's and
+    the data identity's hourly filtered-run budgets and the daily refresh cap
+    (`429`); a cache hit or a wait on an in-flight run costs nothing.
+    """
+    from src.artifacts.filtered_runs import filtered_runs
+
+    user, pub, _level = ctx
+    try:
+        _require_reader_data_parity(user, pub)
+        _hold_filtered_viewer_data(pub)
+        status, payload, plan = filtered_runs().admit(
+            pub,
+            name,
+            body.filters,
+            body.time_range,
+            viewer=user if isinstance(user, dict) else None,
+            requested_by=human_id(user),
+            http_request=request,
+        )
+    except ArtifactError as exc:
+        raise _translate(exc) from exc
+    log_safe(
+        user_id=human_id(user),
+        action="artifact.data.filtered_run",
+        resource=pub["id"],
+        params={
+            "query": name,
+            "filter_keys": list(plan.filter_keys),
+            "time_range": plan.used_range,
+            "run_key": plan.run_key,
+            "status": payload["status"],
+        },
+    )
+    response.status_code = status
+    return _run_surface(pub, name, plan.run_key, payload)
+
+
+@router.get(
+    "/{artifact_id}/data/{name}/runs/{run_key}",
+    response_model=ArtifactFilteredRun,
+    response_model_exclude_unset=True,
+    responses={202: {"model": ArtifactFilteredRun, "description": "The run is still in flight."}},
+)
+def get_filtered_run(
+    name: str, run_key: str, request: Request, response: Response, ctx: Any = Depends(_require_agent_read)
+) -> dict:
+    """One filtered run's state: `202` while it runs, `200` with rows and the
+    verification projection when ready (or failed, with `error`). Only the
+    principal that started the run can read it; an expired run is
+    `404 run_not_found`. Every serve re-checks the artifact's access, the
+    approval, the owner's live policy and the identity's table grants."""
+    from src.artifacts.filtered_runs import filtered_runs
+
+    user, pub, _level = ctx
+    try:
+        _require_reader_data_parity(user, pub)
+        _hold_filtered_viewer_data(pub)
+        payload = filtered_runs().result(
+            pub, name, run_key, viewer=user if isinstance(user, dict) else None, http_request=request
+        )
+    except ArtifactError as exc:
+        raise _translate(exc) from exc
+    response.status_code = 202 if payload["status"] == "running" else 200
+    return _run_surface(pub, name, run_key, payload)
 
 
 # ---------------------------------------------------------------------------

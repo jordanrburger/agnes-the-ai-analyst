@@ -36,6 +36,7 @@ from __future__ import annotations
 
 import base64
 import html
+import json
 import mimetypes
 import re
 from collections.abc import Sequence
@@ -1218,6 +1219,8 @@ def _numbers_item(item: dict) -> str:
         ("Checked at", html.escape(str(verification.get("checked_at") or ""))),
         ("Result id", html.escape(str(verification.get("result_id") or "none"))),
     ]
+    if item.get("filters"):
+        facts.insert(1, ("Filters", html.escape(json.dumps(item["filters"], sort_keys=True, default=str))))
     rows = "".join(f"<dt>{html.escape(k)}</dt><dd>{v}</dd>" for k, v in facts)
     values = ""
     if item.get("rows"):

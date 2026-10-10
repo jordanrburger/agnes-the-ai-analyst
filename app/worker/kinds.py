@@ -1690,6 +1690,15 @@ def _run_artifacts_refresh(payload: dict) -> dict:
                 pass
 
 
+def _run_artifacts_filtered_run(payload: dict) -> dict:
+    """``artifacts-filtered-run`` — run one reader-filtered execution of a verified-metric entry
+    under the artifact's data identity and cache the result for its readers. See
+    ``src.artifacts.filtered_runs.FilteredRuns.run_job``."""
+    from src.artifacts.filtered_runs import filtered_runs
+
+    return filtered_runs().run_job(payload)
+
+
 #: Wall-clock budget for one ``knowledge-packaging`` run (TCRD-296 synthesis
 #: C.15). A plain constant, not an env knob — the live incident this fixes
 #: was an UNBOUNDED in-request run (the scheduler's 600s CLIENT timeout was
@@ -2545,6 +2554,15 @@ def register_all_kinds() -> None:
             # default; the per-artifact coordination lease inside the
             # handler (not this job-claim lease) is what stops two runs for
             # the same artifact overlapping.
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=60,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="artifacts-filtered-run",
+            handler=_run_artifacts_filtered_run,
+            lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=60,
         )
