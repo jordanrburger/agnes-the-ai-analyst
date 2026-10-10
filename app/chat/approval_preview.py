@@ -987,7 +987,13 @@ def build_artifact_preview(tool: str | None, arguments: dict | None, user: Any, 
         wanted = args.get("status")
         preview["status"] = wanted if wanted in ("addressed", "dismissed", "open") else None
         preview["addressed_in_version"] = _int(args.get("addressed_in_version"))
-        preview["note"], preview["note_truncated"] = _text(args.get("note"), limits["note"])
+        if wanted == "open":
+            if isinstance(args.get("note"), str) and args["note"].strip():
+                preview["ignored"].append({"name": "note", "reason": "reopening a comment stores no note"})
+        else:
+            preview["note"], preview["note_truncated"] = _text(args.get("note"), limits["note"])
+        if wanted == "addressed" and preview["addressed_in_version"] is None:
+            preview["refusals"] = ["addressed_in_version is required: send the version number that incorporated it"]
     elif kind == "version":
         # The numbers are the ARTIFACT's: the service publishes
         # `next_version` and only checks `base_version` is servable, so

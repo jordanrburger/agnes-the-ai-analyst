@@ -1974,17 +1974,21 @@ function _syncArtifactDock(subject) {
   _syncArtifactsStrip(_lastArtifactsStrip);
 }
 
-function _adoptPublishedVersion(artifacts) {
+function _adoptPublishedVersion(artifacts, previous) {
   const meta = _boundDiscussMeta();
   const subject = meta && meta.subject;
   const target = subject && window.ArtifactDock ? window.ArtifactDock.targetFrom(subject) : null;
   if (!target || !Array.isArray(artifacts)) return;
-  const published = artifacts.find((item) => item
-    && (item.share_id === target.ref || item.artifact_id === target.ref)
-    && Array.isArray(item.roles) && item.roles.includes("new version")
-    && Number.isInteger(item.head_version));
-  if (!published || published.head_version <= target.version) return;
-  meta.subject = Object.assign({}, subject, { version: published.head_version });
+  const matches = (item) => item && (item.share_id === target.ref || item.artifact_id === target.ref);
+  const published = artifacts.find((item) => matches(item)
+    && Array.isArray(item.roles) && item.roles.includes("new version"));
+  if (!published) return;
+  const before = Array.isArray(previous) ? previous.find(matches) : null;
+  const hadPublished = !!before && Array.isArray(before.roles) && before.roles.includes("new version");
+  if (hadPublished && before.new_version === published.new_version) return;
+  const version = Number.isInteger(published.new_version) ? published.new_version : published.head_version;
+  if (!Number.isInteger(version) || version <= target.version) return;
+  meta.subject = Object.assign({}, subject, { version });
   _syncSubjectLine(meta.subject);
   const pinned = !!_dockedVersion && _dockedVersion.chatId === currentChatId;
   if (!pinned && !_dockDismissed) _showBesideChat(meta.subject);
@@ -2187,7 +2191,13 @@ function _composerFocusRaisesKeyboard() {
  *  With `&comment=<thread id>` (the detail page's "Incorporate into a new
  *  version" on an open comment, #2983) the prefill is that request instead,
  *  built by chat_fold_comment.js from the comment it fetches as the current
- *  user — the URL never carries the text. */
+ *  user — the URL never carries the text. The starter goes in first so the
+ *  page is never blank while the comment loads; the request replaces it
+ *  only if the person has not typed meanwhile — counted from the moment the
+ *  starter went in (`_composerInputGen`), because the text alone cannot
+ *  tell an untouched starter from a draft edited and undone back to the
+ *  same words. A comment that cannot be read yields no request, and the
+ *  starter simply stays. */
 function _prefillArtifactStarter(artifactRef, commentId, sessionId, inputGenAtStart) {
   if (!sessionId || currentChatId !== sessionId) return;
   // `newChat` awaited the agent list and a sidebar refresh with the
@@ -10530,8 +10540,10 @@ function finalizeAssistantMessage(frame) {
   onboardingNoteAnswered();
   // "Artifacts in this conversation", as of this answer — the server's list
   // (see _syncArtifactsStrip); a frame without one leaves the strip alone.
-  if (frame && Array.isArray(frame.artifacts)) _syncArtifactsStrip(frame.artifacts);
-  if (frame && Array.isArray(frame.artifacts)) _adoptPublishedVersion(frame.artifacts);
+  if (frame && Array.isArray(frame.artifacts)) {
+    _adoptPublishedVersion(frame.artifacts, _lastArtifactsStrip);
+    _syncArtifactsStrip(frame.artifacts);
+  }
   const content = (frame && frame.content) || _turnSealedText + currentAssistantText;
   // A turn short enough to finish before the painter's first tick paints its
   // first text HERE; no-op when a streamed tick already marked it.

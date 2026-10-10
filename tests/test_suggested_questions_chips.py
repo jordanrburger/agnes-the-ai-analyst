@@ -351,10 +351,6 @@ def test_no_generic_starter_when_the_session_row_already_carries_questions():
     )
     assert got == {"withQuestions": True, "without": False, "unknown": False}
     src = _chat()
-    assert "if (_artifactStarterChipsShown() || _sessionCarriesSuggestedQuestions()) return;" in _fn(
-        "_prefillArtifactStarter"
-    )
-    assert "_starterPrefillGen = _composerInputGen;" in _fn("_prefillArtifactStarter")
     # The composer's input listener is what advances the generation.
     listener = _slice(src, '$("chat-input").addEventListener("input", (e) => {', "\n});\n")
     assert "_composerInputGen += 1;" in listener

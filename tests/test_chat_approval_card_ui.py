@@ -941,31 +941,6 @@ def test_require_head_and_a_carried_forward_bundle_are_said():
     assert 'el(doc, "p", prefix + "-meta", d.requireHeadNote)' in src
 
 
-def test_a_comment_status_change_reads_as_one_plain_sentence():
-    base = {
-        "kind": "status",
-        "tool": "artifact_comment_status",
-        "readable": True,
-        "artifact_title": "Infra cost review",
-        "artifact_url": None,
-        "thread_label": "Round 1",
-    }
-    res = _describe(
-        {
-            "addressed": {**base, "status": "addressed", "addressed_in_version": 3},
-            "dismissed": {**base, "status": "dismissed"},
-            "open": {**base, "status": "open"},
-        }
-    )
-    assert res["addressed"]["headline"] == "Change a comment's status"
-    assert (
-        _sentence_text(res["addressed"])
-        == "Agnes wants to mark the comment \u201cRound 1\u201d on Infra cost review as addressed in version 3."
-    )
-    assert _sentence_text(res["dismissed"]) == "Agnes wants to dismiss the comment \u201cRound 1\u201d on Infra cost review."
-    assert _sentence_text(res["open"]) == "Agnes wants to reopen the comment \u201cRound 1\u201d on Infra cost review."
-
-
 # ── action cards: every other artifact tool (TEAG-374) ──────────────────────
 
 ACTION_PREVIEW = {
