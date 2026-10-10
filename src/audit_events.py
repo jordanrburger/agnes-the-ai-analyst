@@ -1612,6 +1612,27 @@ CATALOG: dict[str, AuditEvent] = {
     "metric.revoke": AuditEvent(
         "metric.revoke", "mutation", "A metric owner or admin revoked the approval of a business metric."
     ),
+    "certification_request.file": AuditEvent(
+        "certification_request.file",
+        "mutation",
+        "Someone (person or agent) asked for a metric or certified query to be certified, or added a vote to an open request.",
+    ),
+    "certification_request.vote": AuditEvent(
+        "certification_request.vote", "mutation", "Someone added a vote to an open certification request."
+    ),
+    "certification_request.resolve": AuditEvent(
+        "certification_request.resolve", "mutation", "An admin resolved a certification request."
+    ),
+    "metric.reference_set": AuditEvent(
+        "metric.reference_set",
+        "mutation",
+        "A metric owner or admin coupled a business metric to a certified query's result.",
+    ),
+    "metric.reference_clear": AuditEvent(
+        "metric.reference_clear",
+        "mutation",
+        "A metric owner or admin removed a business metric's certified query coupling.",
+    ),
     "metric.policy_update": AuditEvent(
         "metric.policy_update",
         "mutation",

@@ -29,6 +29,8 @@ import { Route as AdminUsersRouteImport } from './routes/admin/users'
 import { Route as AgentsSchedulesRouteImport } from './routes/agents/schedules'
 import { Route as AppsIndexRouteImport } from './routes/apps/index'
 import { Route as ArtifactsIndexRouteImport } from './routes/artifacts/index'
+import { Route as CertifiedQueriesIndexRouteImport } from './routes/certified-queries/index'
+import { Route as CertifiedQueriesSplatRouteImport } from './routes/certified-queries/$'
 import { Route as ChatsIndexRouteImport } from './routes/chats/index'
 import { Route as ConnectionsSource_idRouteImport } from './routes/connections/$source_id'
 import { Route as DocumentationIndexRouteImport } from './routes/documentation/index'
@@ -39,6 +41,7 @@ import { Route as MeIssuesRouteImport } from './routes/me/issues'
 import { Route as MeMemoriesRouteImport } from './routes/me/memories'
 import { Route as MetricCatalogIndexRouteImport } from './routes/metric-catalog/index'
 import { Route as MetricCatalogSplatRouteImport } from './routes/metric-catalog/$'
+import { Route as MetricCatalogRequestsRouteImport } from './routes/metric-catalog/requests'
 import { Route as SemanticLayerIndexRouteImport } from './routes/semantic-layer/index'
 import { Route as SlackBindRouteImport } from './routes/slack/bind'
 import { Route as StoreExamplesRouteImport } from './routes/store/examples'
@@ -181,6 +184,16 @@ const ArtifactsIndexRoute = ArtifactsIndexRouteImport.update({
   path: '/artifacts/',
   getParentRoute: () => rootRouteImport,
 } as any)
+const CertifiedQueriesIndexRoute = CertifiedQueriesIndexRouteImport.update({
+  id: '/certified-queries/',
+  path: '/certified-queries/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const CertifiedQueriesSplatRoute = CertifiedQueriesSplatRouteImport.update({
+  id: '/certified-queries/$',
+  path: '/certified-queries/$',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ChatsIndexRoute = ChatsIndexRouteImport.update({
   id: '/chats/',
   path: '/chats/',
@@ -229,6 +242,11 @@ const MetricCatalogIndexRoute = MetricCatalogIndexRouteImport.update({
 const MetricCatalogSplatRoute = MetricCatalogSplatRouteImport.update({
   id: '/metric-catalog/$',
   path: '/metric-catalog/$',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const MetricCatalogRequestsRoute = MetricCatalogRequestsRouteImport.update({
+  id: '/metric-catalog/requests',
+  path: '/metric-catalog/requests',
   getParentRoute: () => rootRouteImport,
 } as any)
 const SemanticLayerIndexRoute = SemanticLayerIndexRouteImport.update({
@@ -460,6 +478,7 @@ export interface FileRoutesByFullPath {
   '/admin/tokens': typeof AdminTokensRoute
   '/admin/users': typeof AdminUsersRoute
   '/agents/schedules': typeof AgentsSchedulesRoute
+  '/certified-queries/$': typeof CertifiedQueriesSplatRoute
   '/connections/$source_id': typeof ConnectionsSource_idRoute
   '/documentation/$slug': typeof DocumentationSlugRoute
   '/marketplace/format-guide': typeof MarketplaceFormatGuideRoute
@@ -467,6 +486,7 @@ export interface FileRoutesByFullPath {
   '/me/issues': typeof MeIssuesRoute
   '/me/memories': typeof MeMemoriesRoute
   '/metric-catalog/$': typeof MetricCatalogSplatRoute
+  '/metric-catalog/requests': typeof MetricCatalogRequestsRoute
   '/slack/bind': typeof SlackBindRoute
   '/store/examples': typeof StoreExamplesRoute
   '/wallet/access': typeof WalletAccessRoute
@@ -475,6 +495,7 @@ export interface FileRoutesByFullPath {
   '/wallet/settings': typeof WalletSettingsRoute
   '/apps/': typeof AppsIndexRoute
   '/artifacts/': typeof ArtifactsIndexRoute
+  '/certified-queries/': typeof CertifiedQueriesIndexRoute
   '/chats/': typeof ChatsIndexRoute
   '/documentation/': typeof DocumentationIndexRoute
   '/metric-catalog/': typeof MetricCatalogIndexRoute
@@ -532,6 +553,7 @@ export interface FileRoutesByTo {
   '/admin/tokens': typeof AdminTokensRoute
   '/admin/users': typeof AdminUsersRoute
   '/agents/schedules': typeof AgentsSchedulesRoute
+  '/certified-queries/$': typeof CertifiedQueriesSplatRoute
   '/connections/$source_id': typeof ConnectionsSource_idRoute
   '/documentation/$slug': typeof DocumentationSlugRoute
   '/marketplace/format-guide': typeof MarketplaceFormatGuideRoute
@@ -539,6 +561,7 @@ export interface FileRoutesByTo {
   '/me/issues': typeof MeIssuesRoute
   '/me/memories': typeof MeMemoriesRoute
   '/metric-catalog/$': typeof MetricCatalogSplatRoute
+  '/metric-catalog/requests': typeof MetricCatalogRequestsRoute
   '/slack/bind': typeof SlackBindRoute
   '/store/examples': typeof StoreExamplesRoute
   '/wallet/access': typeof WalletAccessRoute
@@ -547,6 +570,7 @@ export interface FileRoutesByTo {
   '/wallet/settings': typeof WalletSettingsRoute
   '/apps': typeof AppsIndexRoute
   '/artifacts': typeof ArtifactsIndexRoute
+  '/certified-queries': typeof CertifiedQueriesIndexRoute
   '/chats': typeof ChatsIndexRoute
   '/documentation': typeof DocumentationIndexRoute
   '/metric-catalog': typeof MetricCatalogIndexRoute
@@ -605,6 +629,7 @@ export interface FileRoutesById {
   '/admin/tokens': typeof AdminTokensRoute
   '/admin/users': typeof AdminUsersRoute
   '/agents/schedules': typeof AgentsSchedulesRoute
+  '/certified-queries/$': typeof CertifiedQueriesSplatRoute
   '/connections/$source_id': typeof ConnectionsSource_idRoute
   '/documentation/$slug': typeof DocumentationSlugRoute
   '/marketplace/format-guide': typeof MarketplaceFormatGuideRoute
@@ -612,6 +637,7 @@ export interface FileRoutesById {
   '/me/issues': typeof MeIssuesRoute
   '/me/memories': typeof MeMemoriesRoute
   '/metric-catalog/$': typeof MetricCatalogSplatRoute
+  '/metric-catalog/requests': typeof MetricCatalogRequestsRoute
   '/slack/bind': typeof SlackBindRoute
   '/store/examples': typeof StoreExamplesRoute
   '/wallet/access': typeof WalletAccessRoute
@@ -620,6 +646,7 @@ export interface FileRoutesById {
   '/wallet/settings': typeof WalletSettingsRoute
   '/apps/': typeof AppsIndexRoute
   '/artifacts/': typeof ArtifactsIndexRoute
+  '/certified-queries/': typeof CertifiedQueriesIndexRoute
   '/chats/': typeof ChatsIndexRoute
   '/documentation/': typeof DocumentationIndexRoute
   '/metric-catalog/': typeof MetricCatalogIndexRoute
@@ -679,6 +706,7 @@ export interface FileRouteTypes {
     | '/admin/tokens'
     | '/admin/users'
     | '/agents/schedules'
+    | '/certified-queries/$'
     | '/connections/$source_id'
     | '/documentation/$slug'
     | '/marketplace/format-guide'
@@ -686,6 +714,7 @@ export interface FileRouteTypes {
     | '/me/issues'
     | '/me/memories'
     | '/metric-catalog/$'
+    | '/metric-catalog/requests'
     | '/slack/bind'
     | '/store/examples'
     | '/wallet/access'
@@ -694,6 +723,7 @@ export interface FileRouteTypes {
     | '/wallet/settings'
     | '/apps/'
     | '/artifacts/'
+    | '/certified-queries/'
     | '/chats/'
     | '/documentation/'
     | '/metric-catalog/'
@@ -751,6 +781,7 @@ export interface FileRouteTypes {
     | '/admin/tokens'
     | '/admin/users'
     | '/agents/schedules'
+    | '/certified-queries/$'
     | '/connections/$source_id'
     | '/documentation/$slug'
     | '/marketplace/format-guide'
@@ -758,6 +789,7 @@ export interface FileRouteTypes {
     | '/me/issues'
     | '/me/memories'
     | '/metric-catalog/$'
+    | '/metric-catalog/requests'
     | '/slack/bind'
     | '/store/examples'
     | '/wallet/access'
@@ -766,6 +798,7 @@ export interface FileRouteTypes {
     | '/wallet/settings'
     | '/apps'
     | '/artifacts'
+    | '/certified-queries'
     | '/chats'
     | '/documentation'
     | '/metric-catalog'
@@ -823,6 +856,7 @@ export interface FileRouteTypes {
     | '/admin/tokens'
     | '/admin/users'
     | '/agents/schedules'
+    | '/certified-queries/$'
     | '/connections/$source_id'
     | '/documentation/$slug'
     | '/marketplace/format-guide'
@@ -830,6 +864,7 @@ export interface FileRouteTypes {
     | '/me/issues'
     | '/me/memories'
     | '/metric-catalog/$'
+    | '/metric-catalog/requests'
     | '/slack/bind'
     | '/store/examples'
     | '/wallet/access'
@@ -838,6 +873,7 @@ export interface FileRouteTypes {
     | '/wallet/settings'
     | '/apps/'
     | '/artifacts/'
+    | '/certified-queries/'
     | '/chats/'
     | '/documentation/'
     | '/metric-catalog/'
@@ -896,6 +932,7 @@ export interface RootRouteChildren {
   AdminTokensRoute: typeof AdminTokensRoute
   AdminUsersRoute: typeof AdminUsersRoute
   AgentsSchedulesRoute: typeof AgentsSchedulesRoute
+  CertifiedQueriesSplatRoute: typeof CertifiedQueriesSplatRoute
   ConnectionsSource_idRoute: typeof ConnectionsSource_idRoute
   DocumentationSlugRoute: typeof DocumentationSlugRoute
   MarketplaceFormatGuideRoute: typeof MarketplaceFormatGuideRoute
@@ -903,6 +940,7 @@ export interface RootRouteChildren {
   MeIssuesRoute: typeof MeIssuesRoute
   MeMemoriesRoute: typeof MeMemoriesRoute
   MetricCatalogSplatRoute: typeof MetricCatalogSplatRoute
+  MetricCatalogRequestsRoute: typeof MetricCatalogRequestsRoute
   SlackBindRoute: typeof SlackBindRoute
   StoreExamplesRoute: typeof StoreExamplesRoute
   WalletAccessRoute: typeof WalletAccessRoute
@@ -911,6 +949,7 @@ export interface RootRouteChildren {
   WalletSettingsRoute: typeof WalletSettingsRoute
   AppsIndexRoute: typeof AppsIndexRoute
   ArtifactsIndexRoute: typeof ArtifactsIndexRoute
+  CertifiedQueriesIndexRoute: typeof CertifiedQueriesIndexRoute
   ChatsIndexRoute: typeof ChatsIndexRoute
   DocumentationIndexRoute: typeof DocumentationIndexRoute
   MetricCatalogIndexRoute: typeof MetricCatalogIndexRoute
@@ -1092,6 +1131,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ArtifactsIndexRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/certified-queries/': {
+      id: '/certified-queries/'
+      path: '/certified-queries'
+      fullPath: '/certified-queries/'
+      preLoaderRoute: typeof CertifiedQueriesIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/certified-queries/$': {
+      id: '/certified-queries/$'
+      path: '/certified-queries/$'
+      fullPath: '/certified-queries/$'
+      preLoaderRoute: typeof CertifiedQueriesSplatRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/chats/': {
       id: '/chats/'
       path: '/chats'
@@ -1160,6 +1213,13 @@ declare module '@tanstack/react-router' {
       path: '/metric-catalog/$'
       fullPath: '/metric-catalog/$'
       preLoaderRoute: typeof MetricCatalogSplatRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/metric-catalog/requests': {
+      id: '/metric-catalog/requests'
+      path: '/metric-catalog/requests'
+      fullPath: '/metric-catalog/requests'
+      preLoaderRoute: typeof MetricCatalogRequestsRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/semantic-layer/': {
@@ -1464,6 +1524,7 @@ const rootRouteChildren: RootRouteChildren = {
   AdminTokensRoute: AdminTokensRoute,
   AdminUsersRoute: AdminUsersRoute,
   AgentsSchedulesRoute: AgentsSchedulesRoute,
+  CertifiedQueriesSplatRoute: CertifiedQueriesSplatRoute,
   ConnectionsSource_idRoute: ConnectionsSource_idRoute,
   DocumentationSlugRoute: DocumentationSlugRoute,
   MarketplaceFormatGuideRoute: MarketplaceFormatGuideRoute,
@@ -1471,6 +1532,7 @@ const rootRouteChildren: RootRouteChildren = {
   MeIssuesRoute: MeIssuesRoute,
   MeMemoriesRoute: MeMemoriesRoute,
   MetricCatalogSplatRoute: MetricCatalogSplatRoute,
+  MetricCatalogRequestsRoute: MetricCatalogRequestsRoute,
   SlackBindRoute: SlackBindRoute,
   StoreExamplesRoute: StoreExamplesRoute,
   WalletAccessRoute: WalletAccessRoute,
@@ -1479,6 +1541,7 @@ const rootRouteChildren: RootRouteChildren = {
   WalletSettingsRoute: WalletSettingsRoute,
   AppsIndexRoute: AppsIndexRoute,
   ArtifactsIndexRoute: ArtifactsIndexRoute,
+  CertifiedQueriesIndexRoute: CertifiedQueriesIndexRoute,
   ChatsIndexRoute: ChatsIndexRoute,
   DocumentationIndexRoute: DocumentationIndexRoute,
   MetricCatalogIndexRoute: MetricCatalogIndexRoute,

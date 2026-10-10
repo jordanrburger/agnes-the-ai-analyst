@@ -45,6 +45,8 @@ def _ref(query_id: str) -> str:
 def list_queries(
     owner: str = typer.Option("all", "--owner", help="all (default) or mine"),
     state: str = typer.Option("all", "--state", help="all, certified, stale or uncertified"),
+    query: str | None = typer.Option(None, "--query", help="Match title, slug, question or metric id"),
+    metric: str | None = typer.Option(None, "--metric", help="Only queries linked to this metric id"),
     limit: int = typer.Option(100, "--limit", help="Page size (1-500)"),
     cursor: str | None = typer.Option(None, "--cursor", help="Fetch one page from a previous next_cursor"),
     as_json: bool = typer.Option(False, "--json", help="Print the rows as JSON"),
@@ -57,6 +59,10 @@ def list_queries(
     page_cursor = cursor
     while True:
         params: dict[str, Any] = {"owner": owner, "state": state, "limit": limit}
+        if query:
+            params["q"] = query
+        if metric:
+            params["metric_id"] = metric
         if page_cursor:
             params["cursor"] = page_cursor
         resp = api_get("/api/certified-queries", params=params)

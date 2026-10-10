@@ -21,6 +21,7 @@ class ApprovalBlock(BaseModel):
     max_age_s: int | None = None
     contract: dict[str, Any] | None = None
     scope: str | None = None
+    reference: dict[str, Any] | None = None
     refresh_on_open: bool | None = None
     filterable_dimensions: list[str] | None = None
     reader_time_range: bool | None = None
