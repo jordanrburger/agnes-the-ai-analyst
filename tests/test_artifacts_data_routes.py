@@ -78,6 +78,9 @@ class FakeLive:
     def next_allowed_at(self, artifact: dict, viewer: dict | None = None):
         return self.next_at
 
+    def verification_detail(self, artifact, name, user, result_id):
+        return None
+
     def manifest(self, artifact: dict):
         from types import SimpleNamespace
 
