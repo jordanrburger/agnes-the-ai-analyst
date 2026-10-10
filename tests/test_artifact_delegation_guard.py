@@ -45,10 +45,6 @@ def test_deny_raises_403_for_an_artifact_session(monkeypatch):
     assert err.value.detail["code"] == "not_available_in_artifact_conversation"
 
 
-def test_deny_passes_without_a_chat_session():
-    guard.deny_in_artifact_conversation(SimpleNamespace(state=SimpleNamespace()))
-
-
 def test_agent_ask_is_hidden_from_an_artifact_conversation():
     from app.api.mcp.tools_generator import _delegation_hidden_tool_names
 

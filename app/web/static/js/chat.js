@@ -10540,10 +10540,8 @@ function finalizeAssistantMessage(frame) {
   onboardingNoteAnswered();
   // "Artifacts in this conversation", as of this answer — the server's list
   // (see _syncArtifactsStrip); a frame without one leaves the strip alone.
-  if (frame && Array.isArray(frame.artifacts)) {
-    _adoptPublishedVersion(frame.artifacts, _lastArtifactsStrip);
-    _syncArtifactsStrip(frame.artifacts);
-  }
+  if (frame && Array.isArray(frame.artifacts)) _adoptPublishedVersion(frame.artifacts, _lastArtifactsStrip);
+  if (frame && Array.isArray(frame.artifacts)) _syncArtifactsStrip(frame.artifacts);
   const content = (frame && frame.content) || _turnSealedText + currentAssistantText;
   // A turn short enough to finish before the painter's first tick paints its
   // first text HERE; no-op when a streamed tick already marked it.
