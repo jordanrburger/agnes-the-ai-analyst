@@ -60,6 +60,8 @@ A proposed item doesn't reach other people's agents until an admin approves it. 
 
 If you want a fact shared, you can suggest it yourself while you chat: when the line under an answer reads **Remember for everyone**, press **Suggest for everyone**. The fact goes to your organization's reviewers as a proposal, usually within minutes, and nobody receives it until a reviewer approves it. See [What the chat remembers about you](/documentation/chat-memory).
 
+If your organization also uses Kai with the same Keboola project, the notes a Kai admin approved arrive in {{ brand }} as proposals for review. Nobody receives one until a reviewer approves it. If a note is deleted in Kai, {{ brand }} proposes retiring the knowledge it supported, and only when nothing else supports it. A reviewer decides.
+
 ## Keeping a session out of it
 
 For what happens to your conversations and how to keep a session out of shared knowledge, see [Privacy and your data](/documentation/privacy-and-your-data).
