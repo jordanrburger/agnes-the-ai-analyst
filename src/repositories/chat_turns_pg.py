@@ -42,6 +42,9 @@ STOP_NOT_FOUND = "not_found"
 
 STOP_STATE_REQUESTED = "requested"
 STOP_STATE_CONFIRMED = "confirmed"
+STOP_STATE_UNCONFIRMED = "unconfirmed"
+STOP_UNCONFIRMED = "unconfirmed"
+MAX_STOP_ATTEMPTS = 6
 
 OUTCOME_STOPPED = "stopped"
 REASON_STOPPED_BY_USER = "stopped_by_user"
@@ -251,7 +254,7 @@ class ChatTurnsPgRepository:
                 return StopQuiesce(False, "not_owner")
             resuming = (
                 owner["quiesce_generation"] is not None
-                and int(owner["quiesce_generation"]) == generation
+                and int(owner["quiesce_generation"]) <= generation
                 and owner["quiesce_sandbox_id"] == sandbox_id
             )
             if owner["quiesce_generation"] is not None and not resuming:
@@ -305,7 +308,8 @@ class ChatTurnsPgRepository:
             turn = (
                 conn.execute(
                     sa.text(
-                        "SELECT outcome, evidence, evidence_source, stop_requested_at, stop_confirmed_at "
+                        "SELECT outcome, evidence, evidence_source, stop_requested_at, stop_confirmed_at, "
+                        "stop_signal_attempts "
                         "FROM chat_turns WHERE chat_id = :chat_id AND turn_id = :turn_id FOR UPDATE"
                     ),
                     {"chat_id": chat_id, "turn_id": turn_id},
@@ -316,8 +320,10 @@ class ChatTurnsPgRepository:
             if turn is None:
                 return StopRequest(STOP_NOT_FOUND)
             if turn["stop_requested_at"] is not None:
-                state = STOP_STOPPED if turn["stop_confirmed_at"] is not None else STOP_REQUESTED
-                return StopRequest(state)
+                if turn["stop_confirmed_at"] is not None:
+                    return StopRequest(STOP_STOPPED)
+                exhausted = int(turn["stop_signal_attempts"]) >= MAX_STOP_ATTEMPTS
+                return StopRequest(STOP_UNCONFIRMED if exhausted else STOP_REQUESTED)
             proven = turn["evidence"] == EVIDENCE_VERIFIED
             if proven and turn["outcome"] is not None:
                 return StopRequest(STOP_FINISHED)
@@ -348,14 +354,16 @@ class ChatTurnsPgRepository:
         with self._engine.connect() as conn:
             row = conn.execute(
                 sa.text(
-                    "SELECT stop_requested_at, stop_confirmed_at FROM chat_turns "
+                    "SELECT stop_requested_at, stop_confirmed_at, stop_signal_attempts FROM chat_turns "
                     "WHERE chat_id = :chat_id AND turn_id = :turn_id"
                 ),
                 {"chat_id": chat_id, "turn_id": turn_id},
             ).first()
         if row is None or row.stop_requested_at is None:
             return None
-        return STOP_STATE_CONFIRMED if row.stop_confirmed_at is not None else STOP_STATE_REQUESTED
+        if row.stop_confirmed_at is not None:
+            return STOP_STATE_CONFIRMED
+        return STOP_STATE_UNCONFIRMED if row.stop_signal_attempts >= MAX_STOP_ATTEMPTS else STOP_STATE_REQUESTED
 
     def claim_unconfirmed_stops(self, limit: int) -> list[dict[str, Any]]:
         with self._engine.begin() as conn:
@@ -365,6 +373,7 @@ class ChatTurnsPgRepository:
                         """WITH due AS MATERIALIZED (
                                SELECT chat_id, turn_id FROM chat_turns
                                WHERE stop_requested_at IS NOT NULL AND stop_confirmed_at IS NULL
+                                 AND stop_signal_attempts < :max_attempts
                                  AND (exec_state IN ('reserved', 'delivered', 'ambiguous')
                                       OR (exec_state IN ('ended', 'quiesced') AND evidence <> 'verified'))
                                  AND (stop_signalled_at IS NULL
@@ -380,7 +389,12 @@ class ChatTurnsPgRepository:
                            WHERE t.chat_id = due.chat_id AND t.turn_id = due.turn_id
                            RETURNING t.chat_id, t.turn_id, t.stop_signal_attempts - 1 AS attempts"""
                     ),
-                    {"base": CANCEL_RETRY_BASE_S, "cap": CANCEL_RETRY_MAX_S, "limit": max(1, int(limit))},
+                    {
+                        "base": CANCEL_RETRY_BASE_S,
+                        "cap": CANCEL_RETRY_MAX_S,
+                        "max_attempts": MAX_STOP_ATTEMPTS,
+                        "limit": max(1, int(limit)),
+                    },
                 )
                 .mappings()
                 .all()
@@ -816,7 +830,7 @@ class ChatTurnsPgRepository:
                     sa.text(
                         "SELECT t.turn_id, t.seq, t.generation, t.sandbox_id, t.exec_state, t.outcome, "
                         "t.outcome_reason, t.evidence, t.assistant_message_id, t.stop_requested_at, "
-                        "t.stop_confirmed_at "
+                        "t.stop_confirmed_at, t.stop_signal_attempts "
                         "FROM chat_turns t WHERE t.chat_id = :chat_id AND "
                         "(t.turn_id = ANY(CAST(:turn_ids AS text[])) OR t.outcome IS NULL "
                         "OR t.exec_state IN ('reserved', 'delivered', 'ambiguous') "

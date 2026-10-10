@@ -50758,6 +50758,7 @@
               "requested",
               "stopped",
               "finished",
+              "unconfirmed",
               "not_found"
             ],
             "title": "State",
@@ -50802,7 +50803,7 @@
         "type": "object"
       },
       "TurnRecordResponse": {
-        "description": "One tracked turn of a conversation when durable chat turns are on.\n`state` is `queued`, `running`, `stale` (its owner stopped renewing),\n`quiescing` (its sandbox is being stopped before input is accepted) or the\nturn's outcome (`completed`, `failed`, `interrupted`, `not_answered`);\n`exec_state` and `evidence` are the execution lifecycle and completion\nproof that the outcome is separate from. `stop` is `requested` once a Stop\nwas asked for and `confirmed` only when the turn's execution is proven\nover.",
+        "description": "One tracked turn of a conversation when durable chat turns are on.\n`state` is `queued`, `running`, `stale` (its owner stopped renewing),\n`quiescing` (its sandbox is being stopped before input is accepted) or the\nturn's outcome (`completed`, `failed`, `interrupted`, `not_answered`);\n`exec_state` and `evidence` are the execution lifecycle and completion\nproof that the outcome is separate from. `stop` is `requested` once a Stop\nwas asked for, `confirmed` only when the turn's execution is proven over and\n`unconfirmed` once the bounded retries ran out without proof (later proof can\nstill confirm it).",
         "properties": {
           "evidence": {
             "title": "Evidence",
@@ -50825,7 +50826,8 @@
               {
                 "enum": [
                   "requested",
-                  "confirmed"
+                  "confirmed",
+                  "unconfirmed"
                 ],
                 "type": "string"
               },
@@ -50854,9 +50856,15 @@
         "description": "Best-effort answer to \"is an answer still being written for this\nconversation\": `running` (the owning gateway or a fresh busy snapshot says\nso), `possibly_running` (an unanswered question inside the staleness\nwindow), `uncertain` (the evidence expired without a completion proof) or\n`idle`. `last_assistant_message_id` is the newest persisted answer, for\nreconciling a rendered transcript. `turns` lists every pending turn plus\nthe ones asked for with `turn_ids`, whatever their state, and is empty\nunless durable chat turns are on.",
         "properties": {
           "durable": {
-            "default": false,
-            "title": "Durable",
-            "type": "boolean"
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Durable"
           },
           "last_assistant_message_id": {
             "anyOf": [

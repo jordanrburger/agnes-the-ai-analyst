@@ -367,6 +367,9 @@ def chat_stop(
             _fail(status)
         turn_ids = [t["turn_id"] for t in (status.json().get("turns") or []) if t.get("exec_state") in _STOP_EXEC_STATES]
         if not turn_ids:
+            for item in status.json().get("turns") or []:
+                if item.get("stop") == "unconfirmed":
+                    typer.echo(f"  {item.get('turn_id')}: Stop not confirmed - the answer may still be running")
             typer.echo("Nothing is running in this conversation.")
             return
     resp = api_post(f"{base}/turns/cancel", json={"turn_ids": turn_ids[:8]})
@@ -380,7 +383,8 @@ def chat_stop(
         typer.echo(json.dumps(data, indent=2, default=str))
         return
     for item in data.get("turns") or []:
-        typer.echo(f"  {item.get('turn_id')}: {item.get('state')}")
+        label = "Stop not confirmed" if item.get("state") == "unconfirmed" else item.get("state")
+        typer.echo(f"  {item.get('turn_id')}: {label}")
     if any(item.get("state") == "requested" for item in data.get("turns") or []):
         typer.echo("Stop requested — not confirmed until the server has proof the answer has ended.")
 

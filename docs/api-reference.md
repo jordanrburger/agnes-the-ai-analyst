@@ -5499,8 +5499,9 @@ field ever being non-empty.
   `422`), each `{turn_id, seq, state, exec_state, evidence, stop}`. `state` is
   `queued`, `running`, `stale`, `quiescing` or the turn's outcome (`completed`,
   `failed`, `interrupted`, `not_answered`, `stopped`); `stop` is `requested`
-  once a Stop was asked for and `confirmed` only when the turn's execution is
-  proven over, else absent. The list is empty otherwise and `durable` is
+  once a Stop was asked for, `confirmed` only when the turn's execution is
+  proven over and `unconfirmed` once the bounded retries ran out without proof
+  (later proof can still confirm it), else absent. The list is empty otherwise and `durable` is
   absent. A
   conversation another server runs, or one whose interrupted sandbox is still
   being stopped, answers `503 chat_owned_elsewhere` or `503 chat_turn_quiescing`
@@ -5512,7 +5513,7 @@ field ever being non-empty.
   (`agnes chat stop <chat_id>`), the Stop button for a conversation that may have
   no live socket. Each turn answers `requested` (recorded and signalled, the
   server has no proof yet that its execution is over), `stopped` (proof exists),
-  `finished` (it had already ended with proof) or `not_found` (not a turn of this
+  `finished` (it had already ended with proof), `unconfirmed` (the bounded retries ran out without proof; the outcome is kept and later proof can still confirm it) or `not_found` (not a turn of this
   conversation); `202` when any is `requested`, else `200`, plus `poll_url`
   (`GET .../status`, whose `turns[].stop` turns `confirmed`). An executing turn
   that ignores the signal has its sandbox torn down, but only the sandbox it was

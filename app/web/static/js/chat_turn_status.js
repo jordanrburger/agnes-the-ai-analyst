@@ -13,6 +13,8 @@ export const STOP_COPY = Object.freeze({
   requested: "Stop requested \u2014 waiting for confirmation",
   confirmed: "Stopped",
   confirmedAfterAnswer: "Stopped \u2014 the answer had already finished",
+  unconfirmed: "Stop not confirmed \u2014 the answer may still be running",
+  unknown: "Could not check whether Stop is available \u2014 try again",
 });
 
 export const STOP_POLL_MS = 3000;
@@ -22,6 +24,7 @@ export const STOP_MAX_TURNS = 8;
 export function stopCopy(turn) {
   if (!turn || !turn.stop) return null;
   if (turn.stop === "requested") return STOP_COPY.requested;
+  if (turn.stop === "unconfirmed") return STOP_COPY.unconfirmed;
   return turn.state === "completed" ? STOP_COPY.confirmedAfterAnswer : STOP_COPY.confirmed;
 }
 

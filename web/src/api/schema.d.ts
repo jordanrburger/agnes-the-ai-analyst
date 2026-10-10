@@ -47019,7 +47019,7 @@ export interface components {
              * State
              * @enum {string}
              */
-            state: "requested" | "stopped" | "finished" | "not_found";
+            state: "requested" | "stopped" | "finished" | "unconfirmed" | "not_found";
             /** Turn Id */
             turn_id: string;
         };
@@ -47040,8 +47040,9 @@ export interface components {
          *     turn's outcome (`completed`, `failed`, `interrupted`, `not_answered`);
          *     `exec_state` and `evidence` are the execution lifecycle and completion
          *     proof that the outcome is separate from. `stop` is `requested` once a Stop
-         *     was asked for and `confirmed` only when the turn's execution is proven
-         *     over.
+         *     was asked for, `confirmed` only when the turn's execution is proven over and
+         *     `unconfirmed` once the bounded retries ran out without proof (later proof can
+         *     still confirm it).
          */
         TurnRecordResponse: {
             /** Evidence */
@@ -47053,7 +47054,7 @@ export interface components {
             /** State */
             state: string;
             /** Stop */
-            stop?: ("requested" | "confirmed") | null;
+            stop?: ("requested" | "confirmed" | "unconfirmed") | null;
             /** Turn Id */
             turn_id: string;
         };

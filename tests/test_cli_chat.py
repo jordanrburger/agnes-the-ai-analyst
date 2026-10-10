@@ -505,6 +505,18 @@ class TestChatStop:
         mock_post.assert_not_called()
         assert "Nothing is running" in result.output
 
+    def test_stop_says_not_confirmed_when_the_retries_ran_out(self):
+        turn = {"turn_id": "t1", "state": "completed", "exec_state": "ended", "stop": "unconfirmed"}
+        status = _resp(200, {"state": "idle", "turns": [turn]})
+        with patch("cli.commands.chat.api_get", return_value=status):
+            result = runner.invoke(app, ["chat", "stop", "chat_1"])
+        assert result.exit_code == 0, result.output
+        assert "Stop not confirmed" in result.output
+        cancel = _resp(200, {"turns": [{"turn_id": "t1", "state": "unconfirmed"}], "durable": True, "poll_url": "x"})
+        with patch("cli.commands.chat.api_post", return_value=cancel):
+            result = runner.invoke(app, ["chat", "stop", "chat_1", "--turn", "t1"])
+        assert "t1: Stop not confirmed" in result.output
+
     def test_stop_json_dumps_the_raw_payload(self):
         payload = {"turns": [{"turn_id": "t1", "state": "finished"}], "durable": True, "poll_url": "x"}
         with patch("cli.commands.chat.api_post", return_value=_resp(200, payload)):

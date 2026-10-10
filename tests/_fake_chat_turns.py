@@ -8,6 +8,7 @@ from src.repositories.chat_turns_pg import (
     FINALIZE_APPLIED,
     FINALIZE_FENCED,
     FINALIZE_UNTRACKED,
+    MAX_STOP_ATTEMPTS,
     RESERVATION_FENCED,
     RESERVATION_OK,
     RESERVATION_OPEN_TURN,
@@ -18,7 +19,9 @@ from src.repositories.chat_turns_pg import (
     STOP_REQUESTED,
     STOP_STATE_CONFIRMED,
     STOP_STATE_REQUESTED,
+    STOP_STATE_UNCONFIRMED,
     STOP_STOPPED,
+    STOP_UNCONFIRMED,
     Finalized,
     RecoveredTurn,
     Reservation,
@@ -336,7 +339,11 @@ class FakeTurnsRepo:
             row = self._held(chat_id, gateway, generation)
             if row is None or not row["lease_live"]:
                 return StopQuiesce(False, "not_owner")
-            resuming = row["quiesce_generation"] == generation and row["quiesce_sandbox_id"] == sandbox_id
+            resuming = (
+                row["quiesce_generation"] is not None
+                and row["quiesce_generation"] <= generation
+                and row["quiesce_sandbox_id"] == sandbox_id
+            )
             if row["quiesce_generation"] is not None and not resuming:
                 return StopQuiesce(False, "quiescing")
             turn = self.turns.get((chat_id, turn_id))
@@ -367,7 +374,10 @@ class FakeTurnsRepo:
             if turn is None:
                 return StopRequest(STOP_NOT_FOUND)
             if turn["stop_requested_at"] is not None:
-                return StopRequest(STOP_STOPPED if turn["stop_confirmed_at"] is not None else STOP_REQUESTED)
+                if turn["stop_confirmed_at"] is not None:
+                    return StopRequest(STOP_STOPPED)
+                exhausted = turn["stop_signal_attempts"] >= MAX_STOP_ATTEMPTS
+                return StopRequest(STOP_UNCONFIRMED if exhausted else STOP_REQUESTED)
             proven = turn["evidence"] == "verified"
             if proven and turn["outcome"] is not None:
                 return StopRequest(STOP_FINISHED)
@@ -383,7 +393,9 @@ class FakeTurnsRepo:
             turn = self.turns.get((chat_id, turn_id))
             if turn is None or turn["stop_requested_at"] is None:
                 return None
-            return STOP_STATE_CONFIRMED if turn["stop_confirmed_at"] is not None else STOP_STATE_REQUESTED
+            if turn["stop_confirmed_at"] is not None:
+                return STOP_STATE_CONFIRMED
+            return STOP_STATE_UNCONFIRMED if turn["stop_signal_attempts"] >= MAX_STOP_ATTEMPTS else STOP_STATE_REQUESTED
 
     def claim_unconfirmed_stops(self, limit):
         self.calls.append("claim_unconfirmed_stops")
@@ -393,6 +405,7 @@ class FakeTurnsRepo:
                 for t in self.turns.values()
                 if t["stop_requested_at"] is not None
                 and t["stop_confirmed_at"] is None
+                and t["stop_signal_attempts"] < MAX_STOP_ATTEMPTS
                 and (
                     t["exec_state"] in ("reserved", "delivered", "ambiguous")
                     or (t["exec_state"] in ("ended", "quiesced") and t["evidence"] != "verified")

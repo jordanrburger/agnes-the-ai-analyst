@@ -6,6 +6,7 @@ import pytest
 import sqlalchemy as sa
 
 from app.chat.types import Surface
+from src.repositories import chat_turns_pg
 from src.repositories.agent_runs_pg import AgentRunsPgRepository
 from src.repositories.agents_pg import AgentsPgRepository
 from src.repositories.chat_messages_pg import ChatMessagePgRepository
@@ -248,6 +249,8 @@ def test_escalation_is_refused_unless_the_request_the_turn_and_the_sandbox_still
     assert repo.get_owner(chat_id)["quiesce_generation"] is None
     assert repo.begin_stop_quiesce(chat_id, A, generation, "t1", SANDBOX).begun
     assert repo.get_owner(chat_id)["quiesce_generation"] == generation
+    assert repo.begin_stop_quiesce(chat_id, A, generation, "t1", SANDBOX).begun
+    assert repo.begin_quiesce(chat_id, A, generation, "other-sbx")
     assert repo.begin_stop_quiesce(chat_id, A, generation, "t1", SANDBOX).reason == "quiescing"
 
 
@@ -379,3 +382,53 @@ def test_a_pending_quiesce_for_the_same_sandbox_is_resumed_and_another_one_is_no
     assert repo.begin_stop_quiesce(chat_id, A, generation, "t1", SANDBOX).begun
     assert repo.begin_quiesce(chat_id, A, generation, "other-sbx")
     assert repo.begin_stop_quiesce(chat_id, A, generation, "t1", SANDBOX).reason == "quiescing"
+
+
+def test_a_new_owner_adopts_a_pending_quiesce_for_the_same_sandbox_and_recovers(repo, engine, chat_id):
+    first = repo.acquire_owner(chat_id, A, LEASE)
+    _deliver(repo, chat_id, "t1", first)
+    repo.request_stop(chat_id, "t1", "u_one")
+    assert repo.begin_stop_quiesce(chat_id, A, first, "t1", SANDBOX).begun
+    with engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE chat_owner SET lease_expires_at = now() - interval '1 second' WHERE chat_id = :c"),
+            {"c": chat_id},
+        )
+    second = repo.acquire_owner(chat_id, B, LEASE)
+    assert second == first + 1
+    assert repo.get_owner(chat_id)["quiesce_generation"] == first
+    assert repo.begin_stop_quiesce(chat_id, B, second, "t1", "other-sbx").reason in ("quiescing", "sandbox_mismatch")
+    assert repo.begin_stop_quiesce(chat_id, B, second, "t1", SANDBOX).begun
+    assert repo.get_owner(chat_id)["quiesce_generation"] == second
+    recovered = repo.recover(
+        chat_id, B, second, SANDBOX, second, verified=True, reason="stopped_with_previous", stop_turn_id="t1"
+    )
+    assert [r.turn_id for r in recovered] == ["t1"]
+    turn = repo.get_turn(chat_id, "t1")
+    assert (turn["outcome"], turn["exec_state"]) == ("stopped", "quiesced")
+    assert turn["stop_confirmed_at"] is not None
+
+
+def test_a_stop_request_is_unconfirmed_after_bounded_retries_and_later_proof_still_confirms_it(repo, engine, chat_id):
+    generation = repo.acquire_owner(chat_id, A, LEASE)
+    _deliver(repo, chat_id, "t1", generation)
+    repo.request_stop(chat_id, "t1", "u_one")
+    assert _done(repo, chat_id, "t1", generation, verified=False)
+    for _ in range(chat_turns_pg.MAX_STOP_ATTEMPTS):
+        with engine.begin() as conn:
+            conn.execute(
+                sa.text("UPDATE chat_turns SET stop_signalled_at = now() - interval '1 day' WHERE chat_id = :c"),
+                {"c": chat_id},
+            )
+        assert [c["turn_id"] for c in repo.claim_unconfirmed_stops(10)] == ["t1"]
+    with engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE chat_turns SET stop_signalled_at = now() - interval '1 day' WHERE chat_id = :c"),
+            {"c": chat_id},
+        )
+    assert repo.claim_unconfirmed_stops(10) == []
+    assert repo.stop_state(chat_id, "t1") == "unconfirmed"
+    assert repo.request_stop(chat_id, "t1", "u_one").state == chat_turns_pg.STOP_UNCONFIRMED
+    assert repo.get_turn(chat_id, "t1")["outcome"] == "stopped"
+    assert _done(repo, chat_id, "t1", generation, verified=True)
+    assert repo.stop_state(chat_id, "t1") == "confirmed"

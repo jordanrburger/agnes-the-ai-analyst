@@ -1158,15 +1158,16 @@ class TurnRecordResponse(BaseModel):
     turn's outcome (`completed`, `failed`, `interrupted`, `not_answered`);
     `exec_state` and `evidence` are the execution lifecycle and completion
     proof that the outcome is separate from. `stop` is `requested` once a Stop
-    was asked for and `confirmed` only when the turn's execution is proven
-    over."""
+    was asked for, `confirmed` only when the turn's execution is proven over and
+    `unconfirmed` once the bounded retries ran out without proof (later proof can
+    still confirm it)."""
 
     turn_id: str
     seq: int
     state: str
     exec_state: str
     evidence: str
-    stop: Literal["requested", "confirmed"] | None = None
+    stop: Literal["requested", "confirmed", "unconfirmed"] | None = None
 
 
 class TurnStatusResponse(BaseModel):
@@ -2545,7 +2546,7 @@ class TurnCancelBody(BaseModel):
 
 class TurnCancelItem(BaseModel):
     turn_id: str
-    state: Literal["requested", "stopped", "finished", "not_found"]
+    state: Literal["requested", "stopped", "finished", "unconfirmed", "not_found"]
     signal: str | None = None
 
 

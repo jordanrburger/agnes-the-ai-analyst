@@ -20,6 +20,7 @@ from src.repositories.chat_turns_pg import (
     EXEC_DELIVERED,
     FINALIZE_APPLIED,
     FINALIZE_FAILED,
+    MAX_STOP_ATTEMPTS,
     REASON_STOPPED_BY_USER,
     REASON_STOPPED_WITH_PREVIOUS,
     RESERVATION_FENCED,
@@ -29,6 +30,7 @@ from src.repositories.chat_turns_pg import (
     RESERVATION_UNTRACKED,
     STOP_STATE_CONFIRMED,
     STOP_STATE_REQUESTED,
+    STOP_STATE_UNCONFIRMED,
     Finalized,
 )
 
@@ -110,7 +112,11 @@ def _gateway() -> str:
 def stop_state_of(row: dict[str, Any]) -> str | None:
     if row.get("stop_requested_at") is None:
         return None
-    return STOP_STATE_CONFIRMED if row.get("stop_confirmed_at") is not None else STOP_STATE_REQUESTED
+    if row.get("stop_confirmed_at") is not None:
+        return STOP_STATE_CONFIRMED
+    if int(row.get("stop_signal_attempts") or 0) >= MAX_STOP_ATTEMPTS:
+        return STOP_STATE_UNCONFIRMED
+    return STOP_STATE_REQUESTED
 
 
 def derive_turn_states(rows: list[dict[str, Any]], owner: dict[str, Any] | None) -> list[dict[str, Any]]:
@@ -460,6 +466,39 @@ class DurableTurns:
         if stop is not None:
             fields["stop"] = stop
         self._announce_turn(live, turn_id, **fields)
+
+    async def route_late_done(self, live: LiveSession, frame: dict[str, Any], completion: str) -> bool:
+        turn_id = frame.get("turn_id")
+        if not isinstance(turn_id, str) or not turn_id or not self.active(live):
+            return False
+        if turn_id in live.turns_undone or turn_id in live.durable_turns:
+            return False
+        verified = completion_verified(completion)
+        try:
+            recorded = await asyncio.wait_for(
+                asyncio.to_thread(
+                    self._repo().record_done,
+                    live.chat_id,
+                    turn_id,
+                    _gateway(),
+                    live.owner_generation,
+                    evidence=EVIDENCE_VERIFIED if verified else EVIDENCE_UNVERIFIED,
+                    evidence_source=completion if verified else "done_unverified",
+                    failure_reason=None,
+                ),
+                timeout=OPERATION_TIMEOUT_SECONDS,
+            )
+        except Exception:
+            logger.warning("recording late evidence for turn %s in %s failed", turn_id, live.chat_id, exc_info=True)
+            return False
+        if not recorded:
+            return False
+        fields: dict[str, Any] = {"evidence": "verified" if verified else "unverified"}
+        stop = await self._stop_state_after_done(live, turn_id, verified)
+        if stop is not None:
+            fields["stop"] = stop
+        self._announce_turn(live, turn_id, **fields)
+        return True
 
     async def _stop_state_after_done(self, live: LiveSession, turn_id: str, verified: bool) -> str | None:
         if not verified:

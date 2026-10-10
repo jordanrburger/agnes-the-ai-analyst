@@ -2074,7 +2074,7 @@ chat turn a recorded thing instead of an in-memory one. See
   that the request is unresolved, that the target is the executing turn by
   execution state, that this gateway owns the chat (or acquires it when the lease
   lapsed), and that the session's sandbox is the one recorded when the turn was
-  dispatched. A teardown that could not be verified leaves the session dead but protected from cleanup, and the next sweep resumes the same pending quiesce for that sandbox and turn without a browser reconnect; the session is removed under the same lock that ran the teardown. Any check failing leaves the request `requested` and destroys
+  dispatched. A teardown that could not be verified leaves the session dead but protected from cleanup, and the next sweep resumes the same pending quiesce for that sandbox and turn without a browser reconnect; the session is removed under the same lock that ran the teardown. The sweep is bounded (six attempts: three signals, then escalation attempts), after which the request reports `unconfirmed` ("Stop not confirmed"), keeps the outcome and can still be confirmed by later verified evidence; an ended turn is never escalated into a sandbox that may be idle or reused. A pending quiesce for the same sandbox is adopted by whichever owner holds the chat now, after the target and sandbox are re-checked. Late `done` frames that name an already-ended turn upgrade its evidence by turn id. Any check failing leaves the request `requested` and destroys
   nothing, so a delayed escalation can never reach a later turn or a replacement
   sandbox. A queued target is never escalated; the runner drops it unstarted.
   Turns of the destroyed sandbox that were delivered behind the target end as

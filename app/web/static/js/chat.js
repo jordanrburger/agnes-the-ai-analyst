@@ -7347,7 +7347,7 @@ async function _resolveDurable(chatId) {
   try {
     _noteDurable(chatId, await api(`/api/chat/sessions/${chatId}/status`));
   } catch (_) {
-    return false;
+    return null;
   }
   return _durableChats.has(chatId);
 }
@@ -14363,7 +14363,7 @@ async function _pollStopConfirmation(chatId, ids, generation, startedAt) {
   const turns = Array.isArray(status.turns) ? status.turns : [];
   if (stopResolved(turns, ids)) {
     for (const turn of turns) {
-      if (ids.includes(turn.turn_id) && turn.stop === "confirmed") {
+      if (ids.includes(turn.turn_id) && (turn.stop === "confirmed" || turn.stop === "unconfirmed")) {
         _turnWatcher.untrack(chatId, turn.turn_id);
         const copy = stopCopy(turn);
         if (copy) setStatus(copy, "info");
@@ -14376,7 +14376,13 @@ async function _pollStopConfirmation(chatId, ids, generation, startedAt) {
 
 async function requestStop() {
   const chatId = currentChatId;
-  if (!chatId || !(await _resolveDurable(chatId))) {
+  if (!chatId) return;
+  const durable = await _resolveDurable(chatId);
+  if (durable === null) {
+    if (chatId === currentChatId) setStatus(STOP_COPY.unknown, "error");
+    return;
+  }
+  if (!durable) {
     _sendSocketCancel();
     return;
   }
@@ -14390,6 +14396,7 @@ async function requestStop() {
     });
     if (generation !== _stopGeneration || chatId !== currentChatId) return;
     const requested = (result.turns || []).filter((t) => t.state === "requested").map((t) => t.turn_id);
+    if ((result.turns || []).some((t) => t.state === "unconfirmed")) setStatus(STOP_COPY.unconfirmed, "info");
     if (requested.length) {
       setStatus(STOP_COPY.requested, "info");
       _pollStopConfirmation(chatId, requested, generation, Date.now());

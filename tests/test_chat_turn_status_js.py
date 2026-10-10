@@ -660,6 +660,7 @@ console.log(JSON.stringify({
   none: stopCopy({ state: "running" }),
   nothing: stopCopy(null),
   copy: STOP_COPY,
+  unconfirmed: stopCopy({ stop: "unconfirmed", state: "completed" }),
   outcome: TURN_OUTCOME_COPY.stopped,
 }));
 """
@@ -671,6 +672,7 @@ console.log(JSON.stringify({
     assert "already finished" in out["confirmedAfterAnswer"]
     assert out["none"] is None and out["nothing"] is None
     assert out["outcome"] == "Stopped"
+    assert out["unconfirmed"].startswith("Stop not confirmed")
 
 
 def test_stop_targets_are_the_turns_the_page_showed_that_are_still_pending() -> None:
@@ -710,6 +712,7 @@ def test_the_stop_poll_ends_only_when_no_asked_turn_is_still_requested_and_gives
 const turn = (id, stop) => ({ turn_id: id, state: "completed", exec_state: "delivered", evidence: "unknown", stop });
 console.log(JSON.stringify({
   open: stopResolved([turn("a", "requested"), turn("b", "confirmed")], ["a", "b"]),
+  exhausted: stopResolved([turn("a", "unconfirmed")], ["a"]),
   closed: stopResolved([turn("a", "confirmed")], ["a"]),
   unrelated: stopResolved([turn("z", "requested")], ["a"]),
   missing: stopResolved([], ["a"]),
@@ -719,6 +722,7 @@ console.log(JSON.stringify({
 """
     )
     assert out["open"] is False
+    assert out["exhausted"] is True
     assert out["closed"] is True and out["unrelated"] is True and out["missing"] is True
     assert out["early"] == 3000
     assert out["late"] is None

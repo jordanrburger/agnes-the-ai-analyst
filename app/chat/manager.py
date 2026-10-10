@@ -5676,6 +5676,10 @@ class ChatManager:
             if frame.get("type") in _RUN_END_FRAME_TYPES:
                 await self._handle_run_end_frame(live, frame)
                 continue
+            if frame.get("type") == "done" and await self._durable.route_late_done(
+                live, frame, self._done_completion(frame)
+            ):
+                continue
             # Arrival mark for the chat.tool_call duration fallback — taken
             # before the fan-out below, so a slow sink on THIS frame never
             # reads as tool time (the producers' own ``emitted_at`` stamps

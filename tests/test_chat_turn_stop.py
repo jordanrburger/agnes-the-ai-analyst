@@ -594,3 +594,106 @@ def test_recovery_cleans_up_under_the_original_session_lock_and_never_uses_the_g
     recovered, hosted = asyncio.run(run())
     assert recovered is True and hosted is False
     assert seen == [(True, True)]
+
+
+def test_a_late_verified_done_for_an_ended_turn_confirms_the_stop_through_the_manager(tmp_path, durable):
+    provider = UnprovenDoneProvider()
+    mgr = _manager(tmp_path, provider)
+    fake = durable(mgr._repo)
+
+    async def run():
+        session, ws, live = await _open(mgr)
+        await mgr.send_user_message(session.id, "q1", sender_email="u@x", turn_id="t1")
+        live.handle.emit({"type": "assistant_message", "content": "the answer"})
+        live.handle.emit({"type": "done"})
+        await _wait_until(lambda: fake.turn(session.id, "t1")["exec_state"] == "ended")
+        decision = fake.request_stop(session.id, "t1", "u")
+        before = fake.stop_state(session.id, "t1")
+        await mgr.send_user_message(session.id, "q2", sender_email="u@x", turn_id="t2")
+        queue_before = list(live.turns_undone)
+        live.handle.emit({"type": "done", "turn_id": "t1", "completion": "executor_end"})
+        await _wait_until(lambda: fake.turn(session.id, "t1")["stop_confirmed_at"] is not None)
+        snapshot = (
+            decision.state,
+            before,
+            dict(fake.turn(session.id, "t1")),
+            queue_before,
+            list(live.turns_undone),
+            dict(fake.turn(session.id, "t2")),
+        )
+        await _stop(mgr, provider)
+        return snapshot
+
+    state, before, turn, queue_before, queue_after, second = asyncio.run(run())
+    assert (state, before) == ("requested", "requested")
+    assert (turn["exec_state"], turn["outcome"], turn["evidence"], turn["stop_confirm_source"]) == (
+        "ended",
+        "completed",
+        "verified",
+        "executor_end",
+    )
+    assert queue_after == queue_before == ["t2"]
+    assert second["exec_state"] == "delivered"
+
+
+def test_a_pending_quiesce_survives_an_ownership_change_and_a_later_sweep_finishes_it(tmp_path, durable, server):
+    provider = VerifyingProvider()
+    repo = ChatRepository(migrated_system_db())
+    first = _manager(tmp_path / "a", provider, repo)
+    second = _manager(tmp_path / "b", provider, repo)
+    fake = durable(repo)
+
+    async def run():
+        session, _ws, live = await _open(first)
+        await first.send_user_message(session.id, "q1", sender_email="u@x", turn_id="t1")
+        fake.request_stop(session.id, "t1", "u")
+        provider.verify_results = [None]
+        failed = await first.stop_turn_teardown(session.id, "", turn_id="t1")
+        _crash(live)
+        server["id"] = "gw-b"
+        fake.owners[session.id]["lease_live"] = False
+        finished = await second.stop_turn_teardown(session.id, "", turn_id="t1")
+        snapshot = (failed, finished, dict(fake.turn(session.id, "t1")), dict(fake.get_owner(session.id)))
+        await _stop(second, provider)
+        return snapshot
+
+    failed, finished, turn, owner = asyncio.run(run())
+    assert failed is False and finished is True
+    assert (turn["outcome"], turn["stop_confirmed_at"], turn["evidence_source"]) == (
+        "stopped",
+        True,
+        "verified_termination",
+    )
+    assert owner["generation"] == 2 and owner["quiesce_generation"] is None
+
+
+def test_a_stop_that_ran_out_of_retries_is_reported_unconfirmed_and_late_proof_still_confirms_it(tmp_path, durable):
+    from src.repositories.chat_turns_pg import MAX_STOP_ATTEMPTS
+
+    provider = UnprovenDoneProvider()
+    mgr = _manager(tmp_path, provider)
+    fake = durable(mgr._repo)
+
+    async def run():
+        session, _ws, live = await _open(mgr)
+        await mgr.send_user_message(session.id, "q1", sender_email="u@x", turn_id="t1")
+        live.handle.emit({"type": "done"})
+        await _wait_until(lambda: fake.turn(session.id, "t1")["exec_state"] == "ended")
+        fake.request_stop(session.id, "t1", "u")
+        claimed = 0
+        while fake.claim_unconfirmed_stops(10):
+            claimed += 1
+        after = (
+            claimed,
+            fake.stop_state(session.id, "t1"),
+            fake.request_stop(session.id, "t1", "u").state,
+            [r["stop"] for r in durable_turns.derive_turn_states(fake.rows_for(session.id), fake.get_owner(session.id))],
+        )
+        live.handle.emit({"type": "done", "turn_id": "t1", "completion": "executor_end"})
+        await _wait_until(lambda: fake.stop_state(session.id, "t1") == "confirmed")
+        await _stop(mgr, provider)
+        return after
+
+    claimed, state, repeated, derived = asyncio.run(run())
+    assert claimed == MAX_STOP_ATTEMPTS
+    assert (state, repeated, derived) == ("unconfirmed", "unconfirmed", ["unconfirmed"])
