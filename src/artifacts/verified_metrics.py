@@ -72,6 +72,9 @@ def pin_entry(query: Query) -> tuple[Query, str]:
     table = table_registry_repo().get(contract["table"])
     if table is None:
         raise MetricRefused(f"the table of metric {metric_id!r} is not registered")
+    unknown = sorted(set(query.reader_filters) - set(contract["dimensions"]))
+    if unknown:
+        raise MetricRefused(f"reader_filters name dimensions the approval does not cover: {', '.join(unknown)}")
     try:
         compiled = compile_metric_request(
             contract, query.request, today=datetime.now(UTC).date(), relation=table["name"]
@@ -108,7 +111,7 @@ def lapse_reason(query: Query, approval: dict[str, Any] | None, metric: dict[str
     return None
 
 
-def resolve_for_run(query: Query, now: datetime) -> Resolution:
+def resolve_for_run(query: Query, now: datetime, empty_filter_keys: tuple[str, ...] = ()) -> Resolution:
     from src.repositories import table_registry_repo
     from src.semantic.metric_approval import approver_emails
 
@@ -121,7 +124,9 @@ def resolve_for_run(query: Query, now: datetime) -> Resolution:
     table = table_registry_repo().get(contract["table"])
     if table is None:
         return Resolution(lapse=DEFINITION_CHANGED)
-    compiled = compile_metric_request(contract, query.request, today=now.date(), relation=table["name"])
+    compiled = compile_metric_request(
+        contract, query.request, today=now.date(), relation=table["name"], empty_filter_keys=empty_filter_keys
+    )
     emails = approver_emails([approval])
     return Resolution(
         approval=approval,

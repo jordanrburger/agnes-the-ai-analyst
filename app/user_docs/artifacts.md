@@ -413,7 +413,22 @@ revoked or the metric changes, its rows are withheld until you publish a new
 version. Readers open *Check numbers* in the document menu to see, on a page
 the document's author cannot change, who approved the metric, how old the data
 is and when it expires. An approved metric is needed to publish one; ask the
-metric's owner in the metric catalog.
+metric's owner in the metric catalog. The owner can also let reports refresh
+that metric's numbers when someone opens a report (**Refresh when a reader opens
+a report** on the metric's page); only numbers from approved metrics that are
+due are refreshed, and never numbers from your own SQL.
+
+**Filters for readers.** An entry that uses an approved metric can let readers
+narrow its numbers: list the dimensions in `reader_filters` (and set
+`reader_time_range` to let them change the dates) in `queries.json`. The
+metric's owner decides which of its approved dimensions readers may really
+filter by, on the metric's page, and can switch that off at any time. A
+reader's filter narrows what the entry already shows and can never widen it;
+a filter that matches nothing returns no rows. A filtered number in a shared
+report is verified like any other and can be inspected in *Check numbers*
+while it is kept; a number computed for one reader in a per-reader report
+stays unverified. From the command line use `agnes artifact query <id> <name>
+--filter region=EMEA --from 2026-01-01 --to 2026-04-01`.
 
 A query can also name a certified query by its slug, with fixed parameters.
 It needs a current certification to publish, and its number is marked
@@ -430,6 +445,13 @@ a target the author chose. *Verified number*, *Not verified* or *Lapsed* is
 {{ brand }}'s statement about where the number comes from. A number is shown
 as *Unknown* rather than green whenever the data cannot support a status.
 Open *Check numbers* in the document menu to see the proof.
+
+A report can also offer filters, such as a region or a period. Choosing one
+re-runs the numbers it covers and shows what was applied; while it runs the
+cards say so instead of showing old numbers. A card the filter does not
+apply to says *Filter not applicable*, and a target that ignores the filter
+says so. *Reset* returns to the report as published, and *Check numbers*
+opens the proof of exactly the filtered result.
 
 **For authors: binding charts to their data.** For **Pick** and **Region**
 to hand {{ brand }} the numbers behind an element, the element must say

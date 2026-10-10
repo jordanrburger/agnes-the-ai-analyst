@@ -322,3 +322,5 @@
 0258_memory_explicit_capture
 0259_certified_queries
 0260_certified_query_usage
+0261_metric_execution_policy
+0262_metric_filter_policy

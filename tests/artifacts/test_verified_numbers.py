@@ -114,6 +114,7 @@ def sync_states(monkeypatch, tmp_path):
 @pytest.fixture
 def metrics(pg_engine, repos, catalog, sync_states, monkeypatch):
     from src.repositories.metric_approvals_pg import MetricApprovalsPgRepository
+    from src.repositories.metric_execution_policies_pg import MetricExecutionPoliciesPgRepository
     from src.repositories.metrics_pg import MetricPgRepository
     from src.semantic.metric_contract import (
         definition_hash,
@@ -124,6 +125,8 @@ def metrics(pg_engine, repos, catalog, sync_states, monkeypatch):
 
     metric_repo = MetricPgRepository(pg_engine)
     approvals = MetricApprovalsPgRepository(pg_engine)
+    policies = MetricExecutionPoliciesPgRepository(pg_engine)
+    monkeypatch.setattr("src.repositories.metric_execution_policies_repo", lambda: policies, raising=False)
     metric = metric_repo.create(
         id=METRIC_ID,
         name="mrr",
@@ -141,6 +144,7 @@ def metrics(pg_engine, repos, catalog, sync_states, monkeypatch):
     monkeypatch.setattr("src.repositories.metric_repo", lambda: metric_repo, raising=False)
     monkeypatch.setattr("src.repositories.metric_approvals_repo", lambda: approvals, raising=False)
     monkeypatch.setattr("src.semantic.metric_approval.metric_approvals_repo", lambda: approvals)
+    monkeypatch.setattr("src.semantic.metric_approval.metric_execution_policies_repo", lambda: policies)
     monkeypatch.setattr("src.semantic.metric_approval.metric_owners_repo", lambda: Owners())
     monkeypatch.setattr("src.semantic.metric_approval.users_repo", lambda: Emails())
 
@@ -156,8 +160,9 @@ def metrics(pg_engine, repos, catalog, sync_states, monkeypatch):
             max_age_s=max_age_s,
         )
 
-    yield {"metric_repo": metric_repo, "approvals": approvals, "approve": approve}
+    yield {"metric_repo": metric_repo, "approvals": approvals, "policies": policies, "approve": approve}
     with pg_engine.begin() as conn:
+        conn.execute(sa.text("DELETE FROM metric_execution_policies WHERE metric_id = :m"), {"m": METRIC_ID})
         conn.execute(sa.text("DELETE FROM metric_approvals WHERE metric_id = :m"), {"m": METRIC_ID})
         conn.execute(sa.text("DELETE FROM metric_definitions WHERE id = :m"), {"m": METRIC_ID})
 
@@ -304,6 +309,42 @@ def test_a_remote_table_is_never_verified(svc, repos, metrics, live, catalog):
 
     verification = live.snapshot(pub, "mrr_by_country")["verification"]
     assert (verification["status"], verification["reason"]) == ("unverified", "remote_table")
+
+
+def test_auto_refresh_runs_only_due_metric_entries_the_owner_allows(svc, repos, metrics, live):
+    metrics["approve"]()
+    sql_entry = {"name": "raw_orders", "sql": "SELECT 1 AS n FROM orders", "description": None}
+    pub = _artifact(svc, repos, mode="shared", queries=[dict(ENTRY), sql_entry])
+
+    assert live.auto_refresh_candidates(pub) == []
+    metrics["policies"].set_refresh_on_open(METRIC_ID, True, "u1")
+    assert live.auto_refresh_candidates(pub) == ["mrr_by_country"]
+    due = {q["name"]: q["auto_refresh_due"] for q in live.manifest_for(pub, viewer={"id": "u1"})["queries"]}
+    assert due == {"mrr_by_country": True, "raw_orders": False}
+
+    out = live.refresh_shared(pub, actor_user_id="u1", only=["mrr_by_country", "raw_orders"], auto=True)
+
+    assert out["refreshed"] is True
+    assert repos["data"].get(pub["id"], "mrr_by_country")["refreshed_at"] is not None
+    assert repos["data"].get(pub["id"], "raw_orders") is None
+    assert live.auto_refresh_candidates(pub) == []
+
+    metrics["approvals"].revoke_active(METRIC_ID, "u1", "wrong")
+    assert live.auto_refresh_candidates(pub) == []
+
+
+def test_a_policy_turned_off_before_the_worker_runs_skips_the_refresh(svc, repos, metrics, live):
+    metrics["approve"]()
+    pub = _published(svc, repos)
+    metrics["policies"].set_refresh_on_open(METRIC_ID, True, "u1")
+    admitted = live.auto_refresh_candidates(pub)
+    assert admitted == ["mrr_by_country"]
+
+    metrics["policies"].set_refresh_on_open(METRIC_ID, False, "u1")
+    out = live.refresh_shared(pub, actor_user_id="u1", only=admitted, auto=True)
+
+    assert out["refreshed"] is False
+    assert repos["data"].get(pub["id"], "mrr_by_country") is None
 
 
 def test_the_inspection_page_needs_a_session_and_ignores_a_data_token(reader_client, monkeypatch):

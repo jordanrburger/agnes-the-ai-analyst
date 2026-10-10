@@ -4013,6 +4013,20 @@
             ],
             "title": "Definition Hash"
           },
+          "filterable_dimensions": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Filterable Dimensions"
+          },
           "max_age_s": {
             "anyOf": [
               {
@@ -4034,6 +4048,17 @@
               }
             ]
           },
+          "reader_time_range": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reader Time Range"
+          },
           "reason": {
             "anyOf": [
               {
@@ -4044,6 +4069,17 @@
               }
             ],
             "title": "Reason"
+          },
+          "refresh_on_open": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Refresh On Open"
           },
           "scope": {
             "anyOf": [
@@ -6787,6 +6823,247 @@
           "total"
         ],
         "title": "ArtifactFacetsResponse",
+        "type": "object"
+      },
+      "ArtifactFilteredRun": {
+        "properties": {
+          "columns": {
+            "anyOf": [
+              {
+                "items": {},
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Columns"
+          },
+          "computed_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Computed At"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "filters": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The effective filters and resolved time range.",
+            "title": "Filters"
+          },
+          "mode": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mode"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "result_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Result Id"
+          },
+          "result_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Result Url"
+          },
+          "row_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Row Count"
+          },
+          "rows": {
+            "anyOf": [
+              {
+                "items": {},
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rows"
+          },
+          "run_key": {
+            "title": "Run Key",
+            "type": "string"
+          },
+          "share_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Share Id"
+          },
+          "status": {
+            "description": "running, ready or failed.",
+            "title": "Status",
+            "type": "string"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The artifact's title \u2014 author-written, untrusted text.",
+            "title": "Title"
+          },
+          "truncated": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Truncated"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          },
+          "verification": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArtifactVerification"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "verification_detail": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArtifactVerificationDetail"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "run_key",
+          "status"
+        ],
+        "title": "ArtifactFilteredRun",
+        "type": "object"
+      },
+      "ArtifactFilteredRunRequest": {
+        "properties": {
+          "filters": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Dimension -> value or list of values: strings, numbers, booleans or {\"date\": \"YYYY-MM-DD\"}. One type per key, no nulls, no duplicates, at most 8 keys and 100 values per key. Reader filters intersect the entry's own filters, never replace them.",
+            "title": "Filters"
+          },
+          "time_range": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "{from, to} ISO dates (UTC, half-open) or {last_days}; must lie within the entry's own range.",
+            "title": "Time Range"
+          }
+        },
+        "title": "ArtifactFilteredRunRequest",
         "type": "object"
       },
       "ArtifactLinkItem": {
@@ -38877,6 +39154,49 @@
           "name"
         ],
         "title": "PluginResponse",
+        "type": "object"
+      },
+      "PolicyBody": {
+        "properties": {
+          "filterable_dimensions": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 8,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Filterable Dimensions"
+          },
+          "reader_time_range": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reader Time Range"
+          },
+          "refresh_on_open": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Refresh On Open"
+          }
+        },
+        "title": "PolicyBody",
         "type": "object"
       },
       "PolicyCompileRequest": {
@@ -95867,6 +96187,193 @@
         ]
       }
     },
+    "/api/artifacts/{artifact_id}/data/{name}/runs": {
+      "post": {
+        "description": "Run a verified-metric entry with the caller's own filters.\n\n`200` with the result when an identical run is cached; `202` with the\n`run_key` and `result_url` to poll when it was queued (`shared` mode) or is\nalready in flight; `viewer` mode runs inline as the caller. Filters must be\nones the entry (`reader_filters`), the approved contract and the metric\nowner's live policy all allow (`403 filter_not_allowed`); values are typed\nand never coerced (`422 invalid_filters`). Counts against the artifact's and\nthe data identity's hourly filtered-run budgets and the daily refresh cap\n(`429`); a cache hit or a wait on an in-flight run costs nothing.",
+        "operationId": "create_filtered_run_api_artifacts__artifact_id__data__name__runs_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ArtifactFilteredRunRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtifactFilteredRun"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtifactFilteredRun"
+                }
+              }
+            },
+            "description": "The run was queued or is already in flight."
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Filtered Run",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/artifacts/{artifact_id}/data/{name}/runs/{run_key}": {
+      "get": {
+        "description": "One filtered run's state: `202` while it runs, `200` with rows and the\nverification projection when ready (or failed, with `error`). Only the\nprincipal that started the run can read it; an expired run is\n`404 run_not_found`. Every serve re-checks the artifact's access, the\napproval, the owner's live policy and the identity's table grants.",
+        "operationId": "get_filtered_run_api_artifacts__artifact_id__data__name__runs__run_key__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "run_key",
+            "required": true,
+            "schema": {
+              "title": "Run Key",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtifactFilteredRun"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtifactFilteredRun"
+                }
+              }
+            },
+            "description": "The run is still in flight."
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Filtered Run",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
     "/api/artifacts/{artifact_id}/decisions": {
       "get": {
         "description": "Every decision recorded on the artifact, newest first, with ``may_manage``\nsaying whether the caller may write. A cited comment thread the caller may\nnot see comes back as ``{\"available\": false}``.",
@@ -117960,6 +118467,81 @@
           }
         },
         "summary": "Approve Metric",
+        "tags": [
+          "metrics"
+        ]
+      }
+    },
+    "/api/metric-approvals/{metric_id}/policy": {
+      "put": {
+        "description": "Set the live execution policy of a metric (owner or admin): whether reports refresh its numbers when a reader opens them, which approved dimensions readers may filter by, and whether readers may narrow the time range.\n\nSend only the fields to change. `filterable_dimensions` must be a subset\nof the dimensions of the metric's approved contract. The policy sits\noutside the definition hash: changing it never invalidates an approval or\na verified number, and it is checked again at admission and by the worker\nwhen a refresh or a filtered run executes.",
+        "operationId": "set_metric_policy_api_metric_approvals__metric_id__policy_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "metric_id",
+            "required": true,
+            "schema": {
+              "title": "Metric Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PolicyBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApprovalBlock"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Metric Policy",
         "tags": [
           "metrics"
         ]

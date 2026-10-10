@@ -1612,6 +1612,11 @@ CATALOG: dict[str, AuditEvent] = {
     "metric.revoke": AuditEvent(
         "metric.revoke", "mutation", "A metric owner or admin revoked the approval of a business metric."
     ),
+    "metric.policy_update": AuditEvent(
+        "metric.policy_update",
+        "mutation",
+        "A metric owner or admin changed whether reports may refresh the metric's numbers when a reader opens them.",
+    ),
     "certified_query.create": AuditEvent(
         "certified_query.create", "mutation", "A certified query (a parameterised SELECT answering a question) was created."
     ),
@@ -2591,6 +2596,11 @@ CATALOG: dict[str, AuditEvent] = {
         "artifact.data.refresh",
         "mutation",
         "An artifact's live data was refreshed (a shared refresh job was queued, or a viewer's own run).",
+    ),
+    "artifact.data.filtered_run": AuditEvent(
+        "artifact.data.filtered_run",
+        "mutation",
+        "A reader ran a verified-metric entry of an artifact with their own filters (served from cache or queued/run).",
     ),
     "artifact.code_review.complete": AuditEvent(
         "artifact.code_review.complete",

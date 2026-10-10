@@ -1152,7 +1152,14 @@ _ARTIFACTS_EDITABLE_OBJECT_STORE_KEYS: frozenset[str] = frozenset({"endpoint_url
 #: The one `artifacts.limits` leaf an admin edits at runtime: the byte cap on a
 #: reader's answer to an artifact's form. Read per call (`service()` rebuilds
 #: from `artifacts_limits()`), so a save applies to the next answer.
-_ARTIFACTS_EDITABLE_LIMITS_KEYS: frozenset[str] = frozenset({"form_response_max_bytes"})
+_ARTIFACTS_EDITABLE_LIMITS_KEYS: frozenset[str] = frozenset(
+    {
+        "form_response_max_bytes",
+        "max_filtered_runs_per_hour",
+        "max_filtered_runs_per_identity_per_hour",
+        "max_filtered_cache_bytes_per_artifact",
+    }
+)
 
 #: The top-level keys `_validate_artifacts_section` allows under `artifacts`.
 _ARTIFACTS_EDITABLE_TOP_KEYS: frozenset[str] = frozenset(
@@ -1368,8 +1375,22 @@ def _validate_artifacts_section(sections: dict[str, dict[str, Any]]) -> None:
         if extra:
             raise HTTPException(
                 status_code=422,
-                detail=f"artifacts.limits.{extra[0]} cannot be changed here; only artifacts.limits.form_response_max_bytes is.",
+                detail=(
+                    f"artifacts.limits.{extra[0]} cannot be changed here; only form_response_max_bytes, "
+                    "max_filtered_runs_per_hour, max_filtered_runs_per_identity_per_hour and "
+                    "max_filtered_cache_bytes_per_artifact are."
+                ),
             )
+        for field in (
+            "max_filtered_runs_per_hour",
+            "max_filtered_runs_per_identity_per_hour",
+            "max_filtered_cache_bytes_per_artifact",
+        ):
+            value = limits.get(field)
+            if value is not None and (isinstance(value, bool) or not isinstance(value, int) or value < 0):
+                raise HTTPException(
+                    status_code=422, detail=f"artifacts.limits.{field} must be a non-negative integer (0 disables)"
+                )
         from src.artifacts.service import MAX_DOCUMENT_COMMENT_BYTES
 
         cap = limits.get("form_response_max_bytes")
@@ -2577,7 +2598,8 @@ _PARTIALLY_EDITABLE_LOCKED_SECTIONS: dict[str, str] = {
         "per selection) and artifacts.download_mode (redirect or stream) and "
         "artifacts.object_store.endpoint_url/region (how the artifact "
         "store is reached; its key pair is a separate vault secret) and "
-        "artifacts.limits.form_response_max_bytes (form answer size cap) and "
+        "artifacts.limits.form_response_max_bytes (form answer size cap), the three "
+        "artifacts.limits.max_filtered_* caps on reader-filtered runs and "
         "artifacts.reports.* (the recommended report design and content system); the artifacts switch "
         "stays locked and _validate_artifacts_section refuses everything else"
     ),
@@ -2618,6 +2640,9 @@ _PARTIAL_SECTION_LEAVES: dict[str, tuple[tuple[str, ...], ...]] = {
         ("object_store", "endpoint_url"),
         ("object_store", "region"),
         ("limits", "form_response_max_bytes"),
+        ("limits", "max_filtered_runs_per_hour"),
+        ("limits", "max_filtered_runs_per_identity_per_hour"),
+        ("limits", "max_filtered_cache_bytes_per_artifact"),
         ("reports", "recommended_design_system"),
         ("reports", "recommended_content_system"),
     ),
@@ -3828,6 +3853,30 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "hint": (
                         "Largest answer, in bytes, a reader may send through an artifact's form "
                         "(1024 to 204800, the document-comment size cap). Read per call, so a save applies to the next answer."
+                    ),
+                },
+                "max_filtered_runs_per_hour": {
+                    "kind": "int",
+                    "default": 60,
+                    "hint": (
+                        "Filtered runs of verified-metric entries one artifact may start per hour, "
+                        "cache hits not counted. 0 disables the cap. Read per call."
+                    ),
+                },
+                "max_filtered_runs_per_identity_per_hour": {
+                    "kind": "int",
+                    "default": 300,
+                    "hint": (
+                        "Filtered runs one data identity (the artifact's backing account, or a viewer) may start "
+                        "per hour across all artifacts. 0 disables the cap. Read per call."
+                    ),
+                },
+                "max_filtered_cache_bytes_per_artifact": {
+                    "kind": "int",
+                    "default": 33554432,
+                    "hint": (
+                        "Bytes of filtered results one artifact may hold in the cache at a time; past it new "
+                        "filtered runs wait. 0 disables the cap. Read per call."
                     ),
                 },
             },

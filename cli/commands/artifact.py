@@ -20,6 +20,7 @@ from __future__ import annotations
 import base64
 import html
 import json
+import time
 from pathlib import Path
 from typing import Any, NoReturn
 from urllib.parse import quote
@@ -1168,13 +1169,90 @@ def read(
         typer.echo(f"[truncated: next --offset {next_offset}]", err=True)
 
 
+_FILTER_TYPES = ("int", "float", "bool", "date", "str")
+_FILTER_WAIT_S = 300.0
+
+
+def _filter_value(raw: str) -> Any:
+    kind, sep, rest = raw.partition(":")
+    if not sep or kind not in _FILTER_TYPES:
+        return raw
+    if kind == "str":
+        return rest
+    if kind == "date":
+        return {"date": rest}
+    try:
+        if kind == "int":
+            return int(rest)
+        if kind == "float":
+            return float(rest)
+    except ValueError:
+        raise typer.BadParameter(f"{raw!r} is not a valid {kind}") from None
+    if rest.lower() not in ("true", "false"):
+        raise typer.BadParameter(f"{raw!r} is not a valid bool (true or false)")
+    return rest.lower() == "true"
+
+
+def _filters_body(filters: list[str] | None, date_from: str | None, date_to: str | None) -> dict:
+    body: dict[str, Any] = {}
+    if filters:
+        grouped: dict[str, list[Any]] = {}
+        for item in filters:
+            key, sep, raw = item.partition("=")
+            if not sep or not key:
+                raise typer.BadParameter(f"--filter takes NAME=VALUE, got {item!r}")
+            grouped.setdefault(key, []).append(_filter_value(raw))
+        body["filters"] = grouped
+    if date_from or date_to:
+        if not (date_from and date_to):
+            raise typer.BadParameter("--from and --to go together")
+        body["time_range"] = {"from": date_from, "to": date_to}
+    return body
+
+
+def _run_filtered(artifact_id: str, name: str, body: dict) -> dict:
+    resp = api_post(f"{_BASE}/{artifact_id}/data/{quote(name, safe='')}/runs", json=body, timeout=_QUERY_TIMEOUT_S)
+    if resp.status_code not in (200, 202):
+        _fail(resp, ref=artifact_id)
+    result = resp.json()
+    deadline = time.monotonic() + _FILTER_WAIT_S
+    delay = 1.0
+    while result.get("status") == "running":
+        if time.monotonic() >= deadline:
+            typer.echo(f"Error: the filtered run is still running; poll {result.get('result_url')}", err=True)
+            raise typer.Exit(1)
+        time.sleep(delay)
+        delay = min(delay * 1.5, 5.0)
+        polled = api_get(result["result_url"], timeout=_QUERY_TIMEOUT_S)
+        if polled.status_code not in (200, 202):
+            _fail(polled, ref=artifact_id)
+        result = polled.json()
+    if result.get("status") == "failed":
+        typer.echo(f"Error: {result.get('error') or 'the filtered run failed'}", err=True)
+        raise typer.Exit(1)
+    return result
+
+
 @artifact_app.command("query")
 def query(
     artifact_id: str = _ARTIFACT_REF_AS_GIVEN,
     name: str = typer.Argument(..., metavar="NAME", help="Query name (see `agnes artifact data`)"),
     as_json: bool = typer.Option(False, "--json"),
+    filters: list[str] | None = typer.Option(
+        None,
+        "--filter",
+        help="NAME=VALUE to filter a verified-metric entry by; repeat a name for several values. "
+        "Values are text unless prefixed int: float: bool: or date: (e.g. year=int:2026, day=date:2026-01-01)",
+    ),
+    date_from: str | None = typer.Option(None, "--from", help="Start of the time range (YYYY-MM-DD, UTC, inclusive)"),
+    date_to: str | None = typer.Option(None, "--to", help="End of the time range (YYYY-MM-DD, UTC, exclusive)"),
 ):
     """One published query's current result, as the caller would see it.
+
+    With --filter and/or --from/--to it runs a verified-metric entry with
+    your own filters (the entry, the metric's approval and its owner's policy
+    must allow them) and waits for the result; filters narrow the entry's own
+    filters, never widen them.
 
     Exits non-zero when ``error`` is set and there are no rows — a query
     failure or a revoked access, not a legitimate empty result. A first read
@@ -1188,10 +1266,17 @@ def query(
     """
     from src.artifacts.agent_access import UNTRUSTED_QUERY_NOTICE
 
-    resp = api_get(f"{_BASE}/{artifact_id}/data/{quote(name, safe='')}", timeout=_QUERY_TIMEOUT_S)
-    if resp.status_code != 200:
-        _fail(resp, ref=artifact_id)
-    body = resp.json()
+    run_body = _filters_body(filters, date_from, date_to)
+    if run_body:
+        body = _run_filtered(artifact_id, name, run_body)
+        body["refreshed_at"] = body.get("computed_at")
+        if body.get("filters"):
+            typer.echo(f"filters: {json.dumps(body['filters'], sort_keys=True)}", err=True)
+    else:
+        resp = api_get(f"{_BASE}/{artifact_id}/data/{quote(name, safe='')}", timeout=_QUERY_TIMEOUT_S)
+        if resp.status_code != 200:
+            _fail(resp, ref=artifact_id)
+        body = resp.json()
     typer.echo(UNTRUSTED_QUERY_NOTICE, err=True)
     if as_json:
         typer.echo(json.dumps(body, indent=2, default=str))

@@ -790,6 +790,49 @@ read-only (`can_refresh: false`; refresh and job status still need a
 token), subject to the same audience rule and trash/rotation cut-offs. A
 request that carries a bad token is refused, never downgraded to this path.
 
+**Reader-filtered runs of verified-metric entries.** A metric entry in
+`queries.json` can opt in with `"reader_filters": ["region", ...]` and
+`"reader_time_range": true`; publishing validates the names against the
+approved contract's dimensions. Opting in is only half of it: the metric
+owner's live policy (`metric_execution_policies.filterable_dimensions` and
+`reader_time_range`, set with `PUT /api/metric-approvals/{id}/policy`, `agnes
+admin metrics policy` or the metric page) decides what readers may actually
+filter, so the effective set is entry opt-in, intersected with the live policy,
+intersected with the contract's dimensions. The policy is checked at admission,
+by the worker at execution, and on every cache serve.
+
+A reader (or an agent) then runs the entry with `POST
+/p/{share}/data/{name}/runs` on the reader host, `POST
+/api/artifacts/{id}/data/{name}/runs` for authenticated callers, `agnes
+artifact query <id> <name> --filter region=EMEA --filter region=US --from
+2026-01-01 --to 2026-04-01`, or `artifact_query(filters=..., time_range=...)`.
+Values are typed (strings, integers, floats, booleans,
+`{"date": "YYYY-MM-DD"}`; the CLI takes `int:`, `float:`, `bool:` and `date:`
+prefixes) and never coerced; the request is refused for a null, a mix of
+types in one key, a repeated value, more than 100 values in a key, more than 8
+keys, or more than 4 KiB encoded. Reader filters intersect the entry's own
+filters and the contract's required predicates, never replace them; an empty
+intersection returns zero rows. A reader time range is resolved once, in UTC,
+half-open, and must lie within the entry's own `time_range`.
+
+`shared` mode queues an `artifacts-filtered-run` worker job under the
+artifact's data identity (`202 {run_key, result_url}`, poll `GET
+.../runs/{run_key}`); `viewer` mode runs inline as the reader and stays
+`unverified` (`viewer_mode`); a remote table stays `remote_table`. The result
+is cached for the artifact's refresh interval under a key made of the
+instance, artifact, query, manifest hash, approval, compiler version, data
+generation, effective principal and the canonical typed filters with resolved
+dates; there is one in-flight execution per key (a coordination lease), and
+the run is reserved against the hourly budgets and the daily refresh cap
+before it is enqueued. A failed run is charged; a cache hit or a waiter on an
+in-flight run is not. Before each cache serve Agnes re-checks the approval,
+the live policy, the viewer security hold and the identity's current table
+grants and access-policy revisions. A shared filtered result carries fresh
+evidence bound to its effective filters and its own `result_id`;
+`GET /p/{share}/numbers?result=<result_id>` inspects it for as long as it is
+cached and says so once it expired, never substituting the unfiltered
+snapshot.
+
 **Limits** (`artifacts.limits.*` in `instance.yaml`; see
 [Limits and usage](#limits-and-usage) for where they are set):
 
@@ -799,6 +842,9 @@ request that carries a bad token is refused, never downgraded to this path.
 | query timeout (`query_timeout_s`) | 60s |
 | stored/cached result size (`max_result_bytes`) | 5 MiB |
 | refreshes per artifact per day, all readers and both modes combined (`max_refreshes_per_day`) | 500 |
+| filtered runs per artifact per hour (`max_filtered_runs_per_hour`) | 60 |
+| filtered runs per data identity per hour, all artifacts (`max_filtered_runs_per_identity_per_hour`) | 300 |
+| filtered results one artifact may keep cached (`max_filtered_cache_bytes_per_artifact`) | 32 MiB |
 | floor under the author-set cadence (`min_refresh_interval_s`) | 60s |
 | cadence when the artifact sets none (`default_refresh_interval_s`) | 3600s |
 
@@ -845,6 +891,10 @@ bundle) compiles the SQL:
 {"name": "mrr_by_country", "metric": "revenue/mrr", "dimensions": ["country"],
  "time_range": {"last_days": 30}, "grain": "month", "max_rows": 100}
 ```
+
+An entry may also carry `"reader_filters": ["country"]` and
+`"reader_time_range": true` to let readers run it with their own filters; see
+"Reader-filtered runs of verified-metric entries" under the live-data limits.
 
 - **Publish.** The metric must have a current approval
   ([Approved Metric](../GLOSSARY.md)), else `422 metric_not_approved`. Agnes
@@ -911,6 +961,24 @@ bundle) compiles the SQL:
   metric in the main origin's metric catalog, the approver, *data as of*, when
   it expires, the result id and a bounded sample of values; SQL and
   dependencies only for a reader who can read every dependency table.
+- **Refresh on open.** A metric's owner can switch on a live policy
+  (`metric_execution_policies.refresh_on_open`, see `docs/semantic-layer.md`).
+  On load the helper calls `POST /p/{share_id}/data/auto-refresh` (data token,
+  signed-in reader, `shared` mode) once when the manifest reports an entry with
+  `auto_refresh_due`. The server selects ONLY metric entries of the head whose
+  pinned approval is current, whose metric's policy is on and whose own
+  snapshot (latest success or attempt) is older than the artifact's
+  `refresh_min_interval_s`; SQL entries and ineligible metric entries are
+  never touched. It queues one `artifacts-refresh` job per artifact
+  (`idempotency_key=artifacts-refresh:auto:{id}`, payload `auto` and `only`)
+  and answers `202 {enqueued, job_id, generation, max_wait_s}`, or `200
+  {enqueued: false}` when nothing is due. The worker passes `only` and `auto`
+  to `refresh_shared`, which recomputes eligibility and the policy, runs just
+  those entries under the usual fence, evidence and per-entry `result_id`
+  rules, leaves the other entries' snapshots as they are and charges one run
+  of the daily refresh cap per entry. A policy switched off between admission
+  and execution makes the worker skip the run. The helper follows the job and
+  fires `onData` when the new snapshots land; `Agnes.refresh()` is unchanged.
 - **Usage.** `artifact_metric_usage(artifact_id, query_name, metric_id,
   approval_id)` lists the metric entries of the HEAD version of every
   artifact that is not in the bin. It is rewritten in the same transaction as
@@ -997,16 +1065,39 @@ allowlist with no author callbacks.
   `<agnes-provenance>` links to (`target="_top"`).
 - **Docked frame.** In the chat pane's `sandbox="allow-scripts"` frame a
   `_top` link is blocked, so the *Check numbers* link posts `{type:
-  "open-numbers"}` to the parent instead. The dock ignores any payload,
-  checks the sender frame and origin like every other message, and opens
-  the current target's own `/numbers` URL in a new tab with `noopener`; the
+  "open-numbers"}` to the parent instead. The dock ignores any payload
+  except a well-formed `result` id, checks the sender frame and origin like
+  every other message, and opens the current target's own `/numbers` URL in a new tab with `noopener`; the
   sandbox is unchanged. A standalone reader follows the plain link.
 - **Metric column names.** A `metric` query's aggregate is always the column
   `value` and its time grain the column `period`.
 - **`<agnes-table>`** renders text cells, right-aligns numeric columns,
   shows the first 200 rows and says when the result is truncated.
-- **Not in v1.** Filters, tabs, a previous-period comparison. Cause and
-  action stay static author markup.
+- **Filters.** `<agnes-filter for="id,id" dimension=...>` (options from
+  `options` or from an `options-query` entry, at most 200 distinct values,
+  `multiple` for several) and `<agnes-time-filter for=...>` set a selection
+  on the listed components; each re-requests through `Agnes.run(name,
+  {filters, time_range})`, which admits a filtered run and follows it
+  (`POST /data/{name}/runs`, then `GET .../runs/{run_key}`) and resolves
+  with `{rows, columns, verification, result_id, filters_echo}`. The
+  contract stays version 1 (additive elements). A component keys its request
+  by query plus canonical selection, ignores a response for an older
+  selection, shows a pending card while the run is out (never new selection
+  over old rows), and prints the selection echoed by the result. A query
+  that does not allow the dimension shows *Filter not applicable*; a KPI
+  target that does not follow the selection says so. The chip and the
+  *Check numbers* link bind to the filtered result's `result_id`
+  (`/numbers?result=<id>`; the docked frame passes the id in the
+  `open-numbers` message and the dock validates it). An options entry is an
+  ordinary entry under the same data identity; there is no unrestricted
+  dimension enumeration.
+  The reader manifest (`GET /p/{share}/data`) lists per entry the
+  effective `reader_filters` (entry, contract and live policy intersected)
+  and `reader_time_range`, so components pre-check applicability and
+  `<agnes-time-filter>` hides when no target allows a range; the server
+  refusal stays the authority.
+- **Not in v1.** Tabs, a previous-period comparison. Cause and action stay
+  static author markup.
 
 The artifact-publisher skill documents the contract in
 `references/components.md` and a complete worked report in

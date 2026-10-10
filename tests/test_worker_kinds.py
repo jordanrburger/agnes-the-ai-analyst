@@ -118,6 +118,7 @@ class TestRegisterAllKinds:
         "voice-call-post",
         "voice-call-sweep",
         "artifacts-refresh",
+        "artifacts-filtered-run",
         "session-facets",
         "client-session-projection",
         "chat-upload-pdf-convert",
