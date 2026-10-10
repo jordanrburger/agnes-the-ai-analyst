@@ -12,6 +12,7 @@ import { Route as rootRouteImport } from './routes/__root'
 import { Route as ArtifactsAccessRouteImport } from './routes/artifacts-access'
 import { Route as InboxRouteImport } from './routes/inbox'
 import { Route as McpConnectRouteImport } from './routes/mcp-connect'
+import { Route as NewsRouteImport } from './routes/news'
 import { Route as PrivacyRouteImport } from './routes/privacy'
 import { Route as SetupAdvancedRouteImport } from './routes/setup-advanced'
 import { Route as AdminChatRouteImport } from './routes/admin/chat'
@@ -93,6 +94,11 @@ const InboxRoute = InboxRouteImport.update({
 const McpConnectRoute = McpConnectRouteImport.update({
   id: '/mcp-connect',
   path: '/mcp-connect',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const NewsRoute = NewsRouteImport.update({
+  id: '/news',
+  path: '/news',
   getParentRoute: () => rootRouteImport,
 } as any)
 const PrivacyRoute = PrivacyRouteImport.update({
@@ -445,6 +451,7 @@ export interface FileRoutesByFullPath {
   '/artifacts-access': typeof ArtifactsAccessRoute
   '/inbox': typeof InboxRoute
   '/mcp-connect': typeof McpConnectRoute
+  '/news': typeof NewsRoute
   '/privacy': typeof PrivacyRoute
   '/setup-advanced': typeof SetupAdvancedRoute
   '/admin/chat': typeof AdminChatRoute
@@ -517,6 +524,7 @@ export interface FileRoutesByTo {
   '/artifacts-access': typeof ArtifactsAccessRoute
   '/inbox': typeof InboxRoute
   '/mcp-connect': typeof McpConnectRoute
+  '/news': typeof NewsRoute
   '/privacy': typeof PrivacyRoute
   '/setup-advanced': typeof SetupAdvancedRoute
   '/admin/chat': typeof AdminChatRoute
@@ -590,6 +598,7 @@ export interface FileRoutesById {
   '/artifacts-access': typeof ArtifactsAccessRoute
   '/inbox': typeof InboxRoute
   '/mcp-connect': typeof McpConnectRoute
+  '/news': typeof NewsRoute
   '/privacy': typeof PrivacyRoute
   '/setup-advanced': typeof SetupAdvancedRoute
   '/admin/chat': typeof AdminChatRoute
@@ -664,6 +673,7 @@ export interface FileRouteTypes {
     | '/artifacts-access'
     | '/inbox'
     | '/mcp-connect'
+    | '/news'
     | '/privacy'
     | '/setup-advanced'
     | '/admin/chat'
@@ -736,6 +746,7 @@ export interface FileRouteTypes {
     | '/artifacts-access'
     | '/inbox'
     | '/mcp-connect'
+    | '/news'
     | '/privacy'
     | '/setup-advanced'
     | '/admin/chat'
@@ -808,6 +819,7 @@ export interface FileRouteTypes {
     | '/artifacts-access'
     | '/inbox'
     | '/mcp-connect'
+    | '/news'
     | '/privacy'
     | '/setup-advanced'
     | '/admin/chat'
@@ -881,6 +893,7 @@ export interface RootRouteChildren {
   ArtifactsAccessRoute: typeof ArtifactsAccessRoute
   InboxRoute: typeof InboxRoute
   McpConnectRoute: typeof McpConnectRoute
+  NewsRoute: typeof NewsRoute
   PrivacyRoute: typeof PrivacyRoute
   SetupAdvancedRoute: typeof SetupAdvancedRoute
   AdminChatRoute: typeof AdminChatRoute
@@ -971,6 +984,13 @@ declare module '@tanstack/react-router' {
       path: '/mcp-connect'
       fullPath: '/mcp-connect'
       preLoaderRoute: typeof McpConnectRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/news': {
+      id: '/news'
+      path: '/news'
+      fullPath: '/news'
+      preLoaderRoute: typeof NewsRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/privacy': {
@@ -1449,6 +1469,7 @@ const rootRouteChildren: RootRouteChildren = {
   ArtifactsAccessRoute: ArtifactsAccessRoute,
   InboxRoute: InboxRoute,
   McpConnectRoute: McpConnectRoute,
+  NewsRoute: NewsRoute,
   PrivacyRoute: PrivacyRoute,
   SetupAdvancedRoute: SetupAdvancedRoute,
   AdminChatRoute: AdminChatRoute,

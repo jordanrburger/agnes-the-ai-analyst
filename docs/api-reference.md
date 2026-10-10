@@ -1719,6 +1719,13 @@ rather than racing a second one.
 - /api/admin/news/versions
 - /api/admin/news/versions/{version}
 
+### `/api/news` — Published news
+
+- /api/news — the latest published news for any signed-in user: `version`,
+  `intro` and `content` (HTML, sanitized on save), `published_at`,
+  `published_by`. 404 `news_disabled` while `features.news_enabled` is off,
+  404 `news_not_published` before the first publish. Read by the `/news` page.
+
 ### `/api/admin/initial-workspace` — Initial workspace template
 
 Admin-only (web UI at `/admin/initial-workspace`; no analyst CLI/MCP analogue).
