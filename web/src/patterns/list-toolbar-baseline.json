@@ -1,0 +1,21 @@
+{
+  "filterSlot": [
+    "routes/admin/issues.tsx",
+    "routes/admin/store/submissions/index.tsx",
+    "routes/admin/studio/suggestions.tsx",
+    "routes/admin/tokens.tsx",
+    "routes/agents/schedules.tsx",
+    "routes/me/issues.tsx",
+    "routes/metric-catalog/index.tsx"
+  ],
+  "exclusiveFacetFilter": [
+    "features/agent-schedules/ScheduleFilterBar.tsx",
+    "features/metrics/CatalogFilters.tsx",
+    "features/store-submissions/FilterBar.tsx",
+    "features/tokens/TokenFilterBar.tsx",
+    "features/wallet/mandates/MandateFilters.tsx",
+    "routes/admin/issues.tsx",
+    "routes/admin/studio/suggestions.tsx",
+    "routes/me/issues.tsx"
+  ]
+}
