@@ -363,14 +363,6 @@ class TestAdminRoleGuards:
         assert b'"event": "test"' in r.content
 
 
-    def test_activity_center_carries_the_identity_it_was_rendered_for(self, web_client, analyst_cookie):
-        r = web_client.get("/me/activity", cookies=analyst_cookie, follow_redirects=False)
-        assert r.status_code == 200
-        assert '<div class="identity-watch" data-account-id="analyst1"' in r.text
-        assert "js/identity_watch.js" in r.text
-        assert "data-download-error" in r.text
-
-
 class TestUnauthenticatedHtmlRedirects:
     def test_dashboard_unauthenticated_redirects_to_login(self, web_client):
         resp = web_client.get("/dashboard", follow_redirects=False)

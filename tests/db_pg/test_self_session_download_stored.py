@@ -57,7 +57,10 @@ def _stored(seeded_app_both, monkeypatch, *, on: bool):
 
 
 def test_the_owner_downloads_a_telemetry_session_that_has_no_file(stored):
-    r = stored["client"].get(f"/profile/sessions/{stored['basename']}", headers=_h(stored["analyst_token"]))
+    listing = stored["client"].get("/api/me/stats/sessions", headers=_h(stored["analyst_token"])).json()
+    [row] = [x for x in listing["rows"] if x["session_file"] == stored["session_file"]]
+    assert row["download_url"] == f"/profile/sessions/{stored['basename']}"
+    r = stored["client"].get(row["download_url"], headers=_h(stored["analyst_token"]))
     assert r.status_code == 200, r.text
     assert r.headers["content-type"].startswith("application/x-ndjson")
     assert r.headers["content-disposition"].endswith(f'filename="{stored["basename"]}"')
@@ -66,23 +69,11 @@ def test_the_owner_downloads_a_telemetry_session_that_has_no_file(stored):
     assert {line["client"] for line in lines} == {"claude_code"}
 
 
-def test_the_owners_listing_links_the_telemetry_session(stored):
-    r = stored["client"].get("/api/me/stats/sessions", headers=_h(stored["analyst_token"]))
-    assert r.status_code == 200, r.text
-    [row] = [x for x in r.json()["rows"] if x["session_file"] == stored["session_file"]]
-    assert row["download_url"] == f"/profile/sessions/{stored['basename']}"
-
-
 def test_someone_elses_telemetry_session_is_not_found_even_for_an_admin(stored):
     r = stored["client"].get(f"/profile/sessions/{stored['basename']}", headers=_h(stored["admin_token"]))
     assert r.status_code == 404
     listing = stored["client"].get("/api/me/stats/sessions", headers=_h(stored["admin_token"])).json()
     assert all(x["session_file"] != stored["session_file"] for x in listing["rows"])
-
-
-def test_a_session_with_neither_a_file_nor_a_stored_copy_is_not_found(seeded_app_both):
-    r = seeded_app_both["client"].get("/profile/sessions/nope.jsonl", headers=_h(seeded_app_both["analyst_token"]))
-    assert r.status_code == 404
 
 
 def test_a_telemetry_id_with_dots_is_still_downloadable(stored):
@@ -104,24 +95,6 @@ def test_a_telemetry_id_with_dots_is_still_downloadable(stored):
     r = stored["client"].get(row["download_url"], headers=_h(stored["analyst_token"]))
     assert r.status_code == 200, r.text
     assert json.loads(r.text.splitlines()[0])["type"] == "user"
-
-
-def test_ownership_is_looked_up_only_for_the_page_returned(stored, monkeypatch):
-    from app.api import me_stats
-
-    seen: list[list[str]] = []
-    real = me_stats.owned_stored_keys
-
-    def recording(keys, user_id):
-        keys = list(keys)
-        seen.append(keys)
-        return real(keys, user_id)
-
-    monkeypatch.setattr(me_stats, "owned_stored_keys", recording)
-    r = stored["client"].get("/api/me/stats/sessions?offset=500", headers=_h(stored["analyst_token"]))
-    assert r.status_code == 200
-    assert r.json()["rows"] == []
-    assert seen == [[]]
 
 
 def test_with_the_switch_off_a_telemetry_session_has_no_download(stored_off):

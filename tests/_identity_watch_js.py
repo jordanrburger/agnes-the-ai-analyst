@@ -9,7 +9,6 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 WATCH = ROOT / "app" / "web" / "static" / "js" / "identity_watch.js"
-ACTIVITY = ROOT / "app" / "web" / "templates" / "me_activity.html"
 
 _HARNESS = r"""
 global.window = global;
@@ -59,31 +58,11 @@ const out = {};
 """
 
 
-def between(text: str, start: str, end: str) -> str:
-    a = text.index(start)
-    return text[a : text.index(end, a)]
-
-
-def run(body: str, *, with_page: bool = False) -> dict:
+def run(body: str) -> dict:
     node = shutil.which("node")
     if not node:
         pytest.skip("node not available")
-    page = ""
-    if with_page:
-        page = between(
-            ACTIVITY.read_text(),
-            "    function sessionDownloadError(status, change) {",
-            "    document.querySelector('#panel-sessions [data-rows]')",
-        )
-    script = (
-        _HARNESS
-        + WATCH.read_text()
-        + "\n"
-        + page
-        + "\n(async () => {\n"
-        + body
-        + "\nconsole.log(JSON.stringify(out));\n})();"
-    )
+    script = _HARNESS + WATCH.read_text() + "\n(async () => {\n" + body + "\nconsole.log(JSON.stringify(out));\n})();"
     proc = subprocess.run([node, "-e", script], capture_output=True, text=True, timeout=30, check=False)
     assert proc.returncode == 0, proc.stderr
     return json.loads(proc.stdout.strip().splitlines()[-1])
