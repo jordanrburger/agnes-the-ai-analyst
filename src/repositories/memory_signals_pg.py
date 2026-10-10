@@ -1,8 +1,9 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import secrets
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from datetime import datetime
 from typing import Any
 
@@ -18,10 +19,13 @@ CAPTURE_ABANDONED = "abandoned"
 _CHUNK = 500
 ORIGIN_SESSION_ANALYSIS = "session_analysis"
 ORIGIN_EXPLICIT_CAPTURE = "explicit_capture"
+ORIGIN_EXTERNAL_KB = "external_kb"
+KAI_MEMORY_SOURCE = "keboola_kai_memory"
 DIRECT_PROMPT_VERSION = 0
 EXPLICIT_SIGNAL_KIND = "user_taught"
 _CONFLICT_KEYS = {
     ORIGIN_EXPLICIT_CAPTURE: (("source", "thread_id", "turn_id", "capture_id"), "origin = 'explicit_capture'"),
+    ORIGIN_EXTERNAL_KB: (("source", "source_ref", "external_id"), "origin = 'external_kb'"),
 }
 
 _JSON_FIELDS = ("evidence_turn_ids", "entities", "pii_findings")
@@ -261,6 +265,7 @@ class MemorySignalsPgRepository:
             .where(
                 table.c.origin != ORIGIN_SESSION_ANALYSIS,
                 table.c.consumed_at.is_(None),
+                table.c.withdrawn_at.is_(None),
                 table.c.attempts < max_attempts,
                 sa.or_(table.c.claimed_until.is_(None), table.c.claimed_until <= now),
             )
@@ -304,6 +309,115 @@ class MemorySignalsPgRepository:
                 .values(**values)
                 .returning(table.c.attempts)
             ).scalar()
+
+    def upsert_external(
+        self,
+        *,
+        source: str,
+        source_ref: str,
+        external_id: str,
+        statement: str,
+        subject: str,
+        pii_findings: list[str],
+        conversation_end: datetime | None,
+        approved_upstream: bool,
+    ) -> str:
+        table = self._table
+        content_hash = hashlib.sha256(statement.encode("utf-8")).hexdigest()
+        with self._engine.begin() as conn:
+            self._lock(conn, source, f"{source_ref}/{external_id}")
+            current = conn.execute(
+                sa.select(
+                    table.c.id, table.c.content_hash, table.c.approved_upstream, table.c.withdrawn_at
+                )
+                .where(
+                    table.c.origin == ORIGIN_EXTERNAL_KB,
+                    table.c.source == source,
+                    table.c.source_ref == source_ref,
+                    table.c.external_id == external_id,
+                )
+                .with_for_update()
+            ).first()
+            if current is None:
+                self._insert_direct(
+                    conn,
+                    self._direct_values(
+                        origin=ORIGIN_EXTERNAL_KB,
+                        source=source,
+                        thread_id=f"{source_ref}/{external_id}",
+                        source_ref=source_ref,
+                        external_id=external_id,
+                        user_id=None,
+                        subject=subject,
+                        statement=statement,
+                        pii_findings=pii_findings,
+                        confirmed_by_user=None,
+                        approved_upstream=approved_upstream,
+                        content_hash=content_hash,
+                        conversation_end=conversation_end,
+                    ),
+                )
+                return "created"
+            if (
+                current.content_hash == content_hash
+                and current.approved_upstream == approved_upstream
+                and current.withdrawn_at is None
+            ):
+                return "unchanged"
+            conn.execute(
+                sa.update(table)
+                .where(table.c.id == current.id)
+                .values(
+                    statement=statement,
+                    subject=subject,
+                    pii_findings=pii_findings,
+                    conversation_end=conversation_end,
+                    approved_upstream=approved_upstream,
+                    content_hash=content_hash,
+                    consumed_at=None,
+                    consumed_by_proposal_id=None,
+                    claimed_until=None,
+                    attempts=0,
+                    withdrawn_at=None,
+                )
+            )
+            return "changed"
+
+    def external_ids(self, *, source: str, source_ref: str) -> set[str]:
+        table = self._table
+        stmt = sa.select(table.c.external_id).where(
+            table.c.origin == ORIGIN_EXTERNAL_KB,
+            table.c.source == source,
+            table.c.source_ref == source_ref,
+            table.c.withdrawn_at.is_(None),
+        )
+        with self._engine.connect() as conn:
+            return {row[0] for row in conn.execute(stmt)}
+
+    def withdraw_external(
+        self, *, source: str, source_ref: str, external_ids: Collection[str]
+    ) -> list[dict[str, Any]]:
+        wanted = list(dict.fromkeys(external_ids))
+        if not wanted:
+            return []
+        table = self._table
+        withdrawn: list[dict[str, Any]] = []
+        with self._engine.begin() as conn:
+            for start in range(0, len(wanted), _CHUNK):
+                stmt = (
+                    sa.update(table)
+                    .where(
+                        table.c.origin == ORIGIN_EXTERNAL_KB,
+                        table.c.source == source,
+                        table.c.source_ref == source_ref,
+                        table.c.external_id.in_(wanted[start : start + _CHUNK]),
+                        table.c.withdrawn_at.is_(None),
+                    )
+                    .values(withdrawn_at=sa.func.now(), claimed_until=None)
+                    .returning(*table.c)
+                )
+                withdrawn.extend(_decode(dict(r._mapping)) for r in conn.execute(stmt))
+        return sorted(withdrawn, key=lambda r: r["external_id"])
 
     def count_direct_since(self, *, origin: str, user_id: str, since: datetime) -> int:
         table = self._table

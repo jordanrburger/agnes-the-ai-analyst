@@ -319,3 +319,4 @@
 0255_chat_turn_stop
 0256_semantic_annotations
 0257_memory_explicit_capture
+0258_memory_external_signals

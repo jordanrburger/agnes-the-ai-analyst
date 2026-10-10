@@ -31,6 +31,7 @@ _EVIDENCE_FIELDS = (
     "conversation_end",
     "legacy_item_id",
     "confirmed_by_user",
+    "approved_upstream",
 )
 
 
