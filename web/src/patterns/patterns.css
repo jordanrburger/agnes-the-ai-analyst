@@ -4338,6 +4338,20 @@ a.prompt-list__item:is(:hover, :focus-visible) .prompt-list__go {
     transform: translate(-50%, -50%);
   }
 
+  .fbar button[data-variant]::after,
+  .fbar-chip__x::after,
+  .pattern-hit::after {
+    width: max(100%, 44px);
+  }
+
+  .fbar {
+    gap: 12px;
+  }
+
+  .fbar-chip {
+    gap: 14px;
+  }
+
   .fbar-menu__opt,
   .fbar-cat__btn {
     min-height: 44px;
