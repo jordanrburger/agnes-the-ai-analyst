@@ -349,6 +349,12 @@ def _wallet_purchase_exists(purchase_id: str, user: dict[str, Any]) -> bool:
         return False
 
 
+def _server_config_area_exists(area_id: str, user: dict[str, Any]) -> bool:
+    from app.api.server_config_layout import AREAS
+
+    return any(area["id"] == area_id for area in AREAS)
+
+
 def _wallet_person_exists(user_id: str, user: dict[str, Any]) -> bool:
     from src.repositories import RequiresPostgresBackend, wallet_repo
 
@@ -392,6 +398,20 @@ def _semantic_model_readable(slug: str, user: dict[str, Any], query: Mapping[str
         return _readable_model_for_link(slug, query.get("model_id", ""), user, conn) is not None
 
 
+def _metric_readable(_: str, metric_id: str, user: dict[str, Any], query: Mapping[str, str]) -> bool:
+    from contextlib import contextmanager
+
+    from app.api.metric_catalog import readable_metric
+    from app.auth.dependencies import _get_db
+
+    with contextmanager(_get_db)() as conn:
+        return readable_metric(metric_id, user, conn) is not None
+
+
+def _metric_exists(metric_id: str, user: dict[str, Any]) -> bool:
+    return False
+
+
 def _semantic_object_exists(slug: str, object_id: str, user: dict[str, Any], query: Mapping[str, str]) -> bool:
     from contextlib import contextmanager
 
@@ -407,6 +427,7 @@ def _semantic_object_exists(slug: str, object_id: str, user: dict[str, Any], que
 
 
 ENTITIES: dict[str, EntityLookup] = {
+    "server_config_area": EntityLookup(exists=_server_config_area_exists, not_found="area_not_found"),
     "data_package": EntityLookup(exists=_data_package_exists, not_found="data_package_not_found"),
     "mcp_source": EntityLookup(exists=_mcp_source_exists, not_found="connection_not_found"),
     "admin_mcp_source": EntityLookup(exists=_admin_mcp_source_exists, not_found="mcp_source_not_found"),
@@ -424,6 +445,7 @@ ENTITIES: dict[str, EntityLookup] = {
         splat_exists=_semantic_object_exists,
         exists_for_query=_semantic_model_readable,
     ),
+    "metric": EntityLookup(exists=_metric_exists, not_found="metric_not_found", splat_exists=_metric_readable),
     "data_app": EntityLookup(exists=_data_app_exists, not_found="data_app_not_found", denied=_data_app_denied),
     "doc_page": EntityLookup(exists=_doc_page_exists, not_found="Documentation page not found"),
     "recipe_by_slug": EntityLookup(exists=_recipe_slug_exists, not_found="recipe_not_found"),
@@ -541,11 +563,11 @@ def parse_spa_routes(data: dict[str, Any]) -> list[SpaRoute]:
                     f"web/pages: {where}: a parameterized route needs a registered "
                     f"'entity' (got {route.entity!r}) for {route.path!r}"
                 )
-        elif route.entity is not None:
+        elif route.entity is not None and not is_splat(route.path):
             raise ValueError(f"web/pages: {where}: 'entity' is only for a parameterized path, got {route.path!r}")
-        if is_splat(route.path) and (not params or ENTITIES[route.entity or ""].splat_exists is None):
+        if is_splat(route.path) and (route.entity not in ENTITIES or ENTITIES[route.entity].splat_exists is None):
             raise ValueError(
-                f"web/pages: {where}: a trailing '/$' needs a path parameter and an entity "
+                f"web/pages: {where}: a trailing '/$' needs an entity "
                 f"with a splat lookup: {route.path!r}"
             )
         if route.path in seen:
@@ -902,7 +924,23 @@ def build_bootstrap(
     }
     if chat_return:
         bootstrap["chat_return"] = {"href": chat_return["href"], "label": chat_return["label"]}
+    if route.guard in ARTIFACT_GUARDS:
+        bootstrap["artifacts"] = _artifact_settings()
     return bootstrap
+
+
+ARTIFACT_GUARDS = frozenset({"artifacts", "artifacts_list_preview", "artifacts_filters_preview"})
+
+
+def _artifact_settings() -> dict[str, Any]:
+    from app.instance_config import artifacts_config
+
+    cfg = artifacts_config() or {}
+    return {
+        "public_links": cfg.get("external_access") != "deny",
+        "default_visibility": "public" if cfg.get("default_visibility") == "public" else "instance",
+        "host": cfg.get("host") or None,
+    }
 
 
 def bootstrap_json(data: dict[str, Any]) -> Markup:
@@ -999,11 +1037,11 @@ def _make_handler(route: SpaRoute, routes: list[SpaRoute]) -> Callable[..., Any]
             return RedirectResponse("/", status_code=302)
         if route.access and not await run_in_threadpool(ACCESS[route.access], user):
             raise HTTPException(status_code=403, detail="Access denied")
-        if param is not None:
+        if param is not None or (splat and route.entity is not None):
             # Looked up live, not captured at build time: a test monkeypatches
             # ENTITIES after the router is already built, and a real entity's
             # existence can only be answered per-request anyway.
-            value = request.path_params[param]
+            value = request.path_params[param] if param is not None else ""
             lookup = ENTITIES[route.entity]
             if splat and lookup.splat_exists is not None:
                 found = lookup.splat_exists(value, request.path_params[_SPLAT_PARAM], user, request.query_params)

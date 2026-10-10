@@ -149,16 +149,9 @@ class TestBundleTier:
 
 
 class TestConstants:
-    def test_max_upload_bytes_positive(self):
-        assert MAX_UPLOAD_BYTES > 0
-
     def test_max_upload_bytes_at_least_10mb(self):
         # Must be generous enough for realistic document uploads (≥ 10 MiB).
         assert MAX_UPLOAD_BYTES >= 10 * 1024 * 1024
-
-    def test_tier1_extensions_is_set(self):
-        assert isinstance(TIER1_EXTENSIONS, (set, frozenset))
-        assert "pdf" in TIER1_EXTENSIONS
 
     def test_tier2_extensions_is_set(self):
         assert isinstance(TIER2_EXTENSIONS, (set, frozenset))

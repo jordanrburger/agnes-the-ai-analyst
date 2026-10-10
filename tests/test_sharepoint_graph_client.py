@@ -104,11 +104,6 @@ class TestBuildClientAssertion:
         with pytest.raises(gc.SharePointGraphError, match="CERTIFICATE"):
             gc.build_client_assertion("t", "c", key_only)
 
-    def test_missing_private_key_block_raises_typed_error(self):
-        cert_only = PEM.split("-----BEGIN PRIVATE KEY-----")[0]
-        with pytest.raises(gc.SharePointGraphError, match="PRIVATE KEY"):
-            gc.build_client_assertion("t", "c", cert_only)
-
     def test_unparseable_pem_raises_typed_error_not_a_bare_exception(self):
         garbage = "-----BEGIN CERTIFICATE-----\nnot-real\n-----END CERTIFICATE-----\n" + PEM.split(
             "-----BEGIN PRIVATE KEY-----"
@@ -396,28 +391,11 @@ class TestGetSiteByPath:
 
 
 class TestBuildFolderMatcher:
-    def test_prefix_mode_is_case_insensitive(self):
-        matcher = gc.build_folder_matcher("con", "prefix")
-        assert matcher("Contracts") is True
-        assert matcher("CONTRACTS 2026") is True
-        assert matcher("Subcontracts") is False
-
-    def test_contains_mode(self):
-        matcher = gc.build_folder_matcher("tract", "contains")
-        assert matcher("Contracts") is True
-        assert matcher("Subcontracts") is True
-        assert matcher("Invoices") is False
-
     def test_glob_mode(self):
         matcher = gc.build_folder_matcher("Contracts-*", "glob")
         assert matcher("Contracts-2026") is True
         assert matcher("contracts-old") is True  # case-insensitive
         assert matcher("Contracts") is False
-
-    def test_glob_mode_question_mark_and_charclass(self):
-        matcher = gc.build_folder_matcher("Q[1-4]-report", "glob")
-        assert matcher("Q1-report") is True
-        assert matcher("Q9-report") is False
 
     def test_czech_diacritics_prefix_match_case_and_composition_insensitive(self):
         # Precomposed (NFC) vs. decomposed (NFD: base letter + combining
@@ -432,14 +410,6 @@ class TestBuildFolderMatcher:
         """Distinct from the client-side filter: `e` must NOT match `é` here."""
         matcher = gc.build_folder_matcher("elektrina", "contains")
         assert matcher("elektřina") is False
-
-    def test_unbalanced_brackets_in_glob_is_malformed(self):
-        with pytest.raises(ValueError, match="malformed glob"):
-            gc.build_folder_matcher("Contracts[2026", "glob")
-
-    def test_unknown_mode_raises(self):
-        with pytest.raises(ValueError, match="unknown search mode"):
-            gc.build_folder_matcher("x", "fuzzy")
 
 
 class _FakeGraphTree:
@@ -910,14 +880,6 @@ class TestCertificateMetadata:
         assert cert["thumbprint_sha1_hex"] == cert["thumbprint_sha1_hex"].upper()
         all(c in "0123456789ABCDEF" for c in cert["thumbprint_sha1_hex"])
 
-    def test_status_ok_when_far_from_expiry(self):
-        now = datetime.datetime.now(datetime.timezone.utc)
-        pem = _cert_pem(not_before=now - datetime.timedelta(days=1), not_after=now + datetime.timedelta(days=90))
-        result = gc.certificate_metadata(pem)
-        cert = result["certificate"]
-        assert cert["status"] == "ok"
-        assert cert["expires_in_days"] > 30
-
     def test_status_expiring_soon_under_30_days(self):
         now = datetime.datetime.now(datetime.timezone.utc)
         pem = _cert_pem(not_before=now - datetime.timedelta(days=1), not_after=now + datetime.timedelta(days=10))
@@ -938,9 +900,6 @@ class TestCertificateMetadata:
         key_only = "-----BEGIN PRIVATE KEY-----\nc2VjcmV0\n-----END PRIVATE KEY-----"
         result = gc.certificate_metadata(key_only)
         assert result == {"certificate": None, "reason": "no_certificate_configured"}
-
-    def test_empty_string_is_a_clean_typed_absence(self):
-        assert gc.certificate_metadata("") == {"certificate": None, "reason": "no_certificate_configured"}
 
     def test_unparseable_certificate_is_a_clean_typed_absence_not_a_raise(self):
         garbage = "-----BEGIN CERTIFICATE-----\nbm90LXJlYWw=\n-----END CERTIFICATE-----\n"

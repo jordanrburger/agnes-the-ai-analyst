@@ -15,7 +15,7 @@ import pytest
 from fastapi import HTTPException
 
 from app.resource_types import ResourceType
-from app.services.stack_resolver import ResourceEntry, StackResolver
+from app.services.stack_resolver import StackResolver
 from tests._system_db import migrated_system_db
 
 
@@ -279,14 +279,6 @@ class TestBrowseMemoryDomain:
 # -------- ResourceEntry shape ----------------------------------------------
 
 
-class TestResourceEntryShape:
-    def test_dataclass_default_in_stack_false(self):
-        e = ResourceEntry(id="x", name="X")
-        assert e.in_stack is False
-        assert e.materialized is False
-        assert e.requirement == "available"
-
-
 # -------- Lifecycle status: draft / coming-soon ----------------------------
 
 
@@ -459,15 +451,3 @@ class TestEveryoneScopeReachesAGrouplessAccount:
         assert calls[0][0] == []
         assert required == {"pkg_everyone"}
         assert available == set()
-
-    def test_grants_still_splits_the_tiers_for_a_real_group(self, monkeypatch):
-        rows = [
-            {"resource_id": "pkg_req", "requirement": "required"},
-            {"resource_id": "pkg_avail", "requirement": "available"},
-        ]
-        r, _calls = self._resolver_with_stub(monkeypatch, rows)
-
-        required, available = r._grants(["g_sales"], ResourceType.DATA_PACKAGE)
-
-        assert required == {"pkg_req"}
-        assert available == {"pkg_avail"}

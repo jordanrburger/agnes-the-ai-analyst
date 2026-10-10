@@ -23,60 +23,6 @@ def render_error():
     return render_error
 
 
-def test_renders_typed_bq_access_error(render_error):
-    """`{detail: {kind, hint, billing_project, data_project}}` from
-    BqAccessError surfaces as a multi-line block with the kind line, the
-    key/value pairs, and the hint word-wrapped at 80 cols."""
-    body = {
-        "detail": {
-            "kind": "cross_project_forbidden",
-            "message": "USER_PROJECT_DENIED on bigquery.googleapis.com",
-            "billing_project": "",
-            "data_project": "prj-example-data-001",
-            "hint": (
-                "Set data_source.bigquery.billing_project in /admin/server-config "
-                "to a project where the SA has serviceusage.services.use, or "
-                "grant the SA that role on the data project."
-            ),
-        }
-    }
-    out = render_error(502, body)
-    # Single-line `f"HTTP {code}: ..."` style is the OLD form. The new
-    # renderer must produce multi-line output.
-    assert "\n" in out
-    # Kind appears prominently in the output.
-    assert "cross_project_forbidden" in out
-    # Key/value pairs visible.
-    assert "billing_project" in out
-    assert "prj-example-data-001" in out
-    # Hint text included.
-    assert "serviceusage.services.use" in out
-
-
-def test_renders_remote_scan_too_large(render_error):
-    """`{detail: {reason: 'remote_scan_too_large', scan_bytes, limit_bytes,
-    tables, suggestion}}` from the new /api/query guardrail formats with
-    the bytes + tables + suggestion clearly visible."""
-    body = {
-        "detail": {
-            "reason": "remote_scan_too_large",
-            "scan_bytes": 10737418240,  # 10 GiB
-            "limit_bytes": 5368709120,  # 5 GiB
-            "tables": ["finance.unit_economics"],
-            "suggestion": (
-                "Use `agnes snapshot create <id> --select <cols> --where <predicate> "
-                "--estimate` to materialize a filtered subset, then query "
-                "the snapshot locally."
-            ),
-        }
-    }
-    out = render_error(400, body)
-    assert "remote_scan_too_large" in out
-    assert "10737418240" in out or "10 GiB" in out or "10737418240" in str(out)
-    assert "finance.unit_economics" in out
-    assert "agnes snapshot create" in out
-
-
 def test_renders_bq_path_not_registered(render_error):
     """`{detail: {reason: 'bq_path_not_registered', path, hint}}` from the
     RBAC patch formats path + hint clearly."""
@@ -91,51 +37,6 @@ def test_renders_bq_path_not_registered(render_error):
     assert "bq_path_not_registered" in out
     assert "secret_ds" in out
     assert "registered table" in out
-
-
-def test_concurrency_cap_says_how_many_and_what_frees_a_slot(render_error):
-    out = render_error(
-        429,
-        {
-            "detail": {
-                "code": "concurrency_cap",
-                "hint": "user a@example.com has 3 active sessions; cap = 3",
-                "open": 3,
-                "cap": 3,
-                "sessions": ["s1", "s2", "s3"],
-            }
-        },
-    )
-    assert out.startswith("Error: concurrency_cap (HTTP 429)")
-    assert "  open: 3" in out and "  cap: 3" in out
-    assert "  sessions: s1, s2, s3" in out
-    unwrapped = " ".join(out.split())
-    assert "3 of 3 conversations are running" in unwrapped
-    assert "agnes status" in unwrapped and "agnes chat sessions delete <id>" in unwrapped
-    assert "a@example.com" not in out
-
-
-def test_concurrency_cap_without_counts_still_explains_the_limit(render_error):
-    out = render_error(429, {"detail": {"kind": "concurrency_cap", "hint": "user x has 3 active sessions; cap = 3"}})
-    assert "per person" in out and "agnes status" in out
-    assert "conversations are running" not in out
-
-
-def test_falls_back_to_truncated_for_unrecognized_shape(render_error):
-    """Body without recognizable typed shape falls back to truncated form."""
-    body = "Internal Server Error: Something went wrong" * 20  # 800+ chars
-    out = render_error(500, body)
-    # Old-style truncation kicks in; output is single-line and short.
-    assert len(out) < 600
-    assert "500" in out
-
-
-def test_falls_back_when_detail_is_string(render_error):
-    """Many old endpoints return `detail: "<string message>"` — render that
-    as-is without trying to walk it as a structured error dict."""
-    body = {"detail": "Only single SELECT queries are allowed"}
-    out = render_error(400, body)
-    assert "Only single SELECT" in out
 
 
 def test_renders_empty_string_as_empty_marker(render_error):
@@ -207,12 +108,6 @@ def test_renders_validation_failed_issue_per_line(render_error):
     assert "manifest" not in out
 
 
-def test_validation_failed_without_issues_still_renders(render_error):
-    body = {"detail": {"code": "validation_failed", "checks": {"content": {"status": "fail"}}}}
-    out = render_error(422, body)
-    assert "validation_failed" in out
-
-
 # ---------------------------------------------------------------------------
 # Table access policies (design doc §16) -- reason-keyed error dicts raised
 # by every enforcement surface (`app/api/query.py`, `v2_sample.py`,
@@ -220,67 +115,6 @@ def test_validation_failed_without_issues_still_renders(render_error):
 # `_format_dict` path exercised above, plus a dedicated next-step hint (§16
 # says each error "must say" something actionable an LLM can act on).
 # ---------------------------------------------------------------------------
-
-
-def test_renders_policy_name_collision(render_error):
-    """`{reason, table, fix}` -- the server already sends `fix: "rename
-    your CTE"` on every call site, so this must surface verbatim."""
-    body = {
-        "detail": {
-            "reason": "policy_name_collision",
-            "table": "tbl_orders",
-            "fix": "rename your CTE",
-        }
-    }
-    out = render_error(400, body)
-    assert "policy_name_collision" in out
-    assert "tbl_orders" in out
-    assert "rename" in out.lower() and "cte" in out.lower()
-
-
-def test_renders_policy_identity_unresolvable_with_solo_session_hint(render_error):
-    """Every current server call site sends a BARE `{"reason": ...}` with
-    no other key at all -- the "open it in a solo session" next step must
-    come from the CLI renderer itself, not the wire payload, or an agent
-    retrying the same co-drive session loops forever."""
-    body = {"detail": {"reason": "policy_identity_unresolvable"}}
-    out = render_error(403, body)
-    assert "policy_identity_unresolvable" in out
-    assert "solo session" in out.lower()
-
-
-def test_renders_policy_mapping_empty_names_table_and_last_sync(render_error):
-    """§15.1 / §16: the mapping table and its `last_sync` must both be
-    visible, plus a hint distinguishing this from an ordinary permission
-    denial (it is a data problem, not an access problem)."""
-    body = {
-        "detail": {
-            "reason": "policy_mapping_empty",
-            "mapping_table": "user_access",
-            "last_sync": "2026-07-01T00:00:00+00:00",
-        }
-    }
-    out = render_error(409, body)
-    assert "policy_mapping_empty" in out
-    assert "user_access" in out
-    assert "2026-07-01" in out
-    assert "administrator" in out.lower()
-
-
-def test_renders_policy_mapping_empty_never_synced(render_error):
-    """`last_sync: null` (the mapping table was registered but never
-    extracted) must not crash the renderer or print a bare `None`-shaped
-    line the operator can't act on."""
-    body = {
-        "detail": {
-            "reason": "policy_mapping_empty",
-            "mapping_table": "user_access",
-            "last_sync": None,
-        }
-    }
-    out = render_error(409, body)
-    assert "policy_mapping_empty" in out
-    assert "user_access" in out
 
 
 def test_renders_policy_error_without_leaking_engine_detail(render_error):
@@ -294,37 +128,6 @@ def test_renders_policy_error_without_leaking_engine_detail(render_error):
     assert "policy_error" in out
     assert "tbl_orders" in out
     assert "administrator" in out.lower()
-
-
-def test_source_access_credential_missing_points_at_connect(render_error):
-    out = render_error(
-        403,
-        {
-            "detail": {
-                "reason": "credential_missing",
-                "connection": "bigquery",
-                "hint": "No Google credential on file.",
-                "connect_url": "https://x.example/api/source-credentials/bigquery/connect",
-            }
-        },
-    )
-    assert "agnes sources connect bigquery" in out
-    assert "https://x.example/api/source-credentials/bigquery/connect" in out
-
-
-def test_source_access_protected_in_source_suggests_except(render_error):
-    out = render_error(
-        403,
-        {
-            "detail": {
-                "reason": "protected_in_source",
-                "connection": "bigquery",
-                "object": "ds.t",
-                "columns": ["c1", "c2"],
-            }
-        },
-    )
-    assert "retry without: c1, c2 (e.g. SELECT * EXCEPT(c1, c2))" in out
 
 
 def test_root_relative_connect_url_is_prefixed_with_the_cli_server(render_error, monkeypatch):

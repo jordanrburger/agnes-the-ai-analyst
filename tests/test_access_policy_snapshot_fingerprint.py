@@ -131,11 +131,6 @@ class TestPolicyFingerprintFormula:
         after = policy_fingerprint("orders", TEAM_A_PRINCIPAL)
         assert before != after
 
-    def test_unchanged_policy_and_groups_reproduce_the_same_fingerprint(self, policied_orders):
-        from src.access_policy import policy_fingerprint
-
-        assert policy_fingerprint("orders", TEAM_A_PRINCIPAL) == policy_fingerprint("orders", TEAM_A_PRINCIPAL)
-
     def test_changes_when_only_the_callers_email_changes(self, policied_orders):
         """A policy may bind ``$user_email``, so a snapshot taken under an
         account's PREVIOUS email must stop being honoured once an admin

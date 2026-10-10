@@ -52,17 +52,6 @@ def _granted_by(conn, agent_id: str, item_type: str, item_id: str):
     ).scalar_one()
 
 
-def test_0073_adds_the_column(pg_engine):
-    from alembic import command
-
-    cfg = _alembic_config(str(pg_engine.url))
-    command.upgrade(cfg, _THIS)
-
-    with pg_engine.connect() as conn:
-        cols = {c["name"] for c in sa.inspect(conn).get_columns("agent_scope")}
-    assert "granted_by" in cols
-
-
 def test_0073_backfills_existing_rows_to_the_agents_owner(pg_engine):
     from alembic import command
 

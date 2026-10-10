@@ -17,14 +17,15 @@ export function headerActions({
 }: HeaderActionsProps): Pick<PageHeaderProps, 'primaryAction' | 'secondaryAction'> {
   const ask = `Walk me through the ${recipeTitle} recipe and adapt it to my data.`
   return {
-    secondaryAction: canChat ? (
-      <Button asChild variant="outline">
-        <a className="page-header__action-button" href={chatHref(ask)}>
-          <SparklesIcon className="tw:size-4" aria-hidden="true" />
-          Adapt with {brand}
-        </a>
-      </Button>
-    ) : undefined,
+    secondaryAction:
+      canChat && sql ? (
+        <Button asChild variant="outline">
+          <a className="page-header__action-button" href={chatHref(ask)}>
+            <SparklesIcon className="tw:size-4" aria-hidden="true" />
+            Adapt with {brand}
+          </a>
+        </Button>
+      ) : undefined,
     primaryAction: sql ? (
       <TooltipProvider>
         <ClipboardButton text={sql} variant="primary" tooltip="Copy SQL">

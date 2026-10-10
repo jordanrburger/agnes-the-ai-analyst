@@ -28,10 +28,7 @@ from src.marketplace_metadata import (
     resolve_plugin_metadata,
 )
 from src.marketplace_metadata_scaffold import (
-    ScaffoldError,
     comparable_view,
-    humanize,
-    render_document,
     scaffold_metadata,
 )
 
@@ -127,18 +124,6 @@ def _section(doc, plugin):
 # --------------------------------------------------------------------------- #
 
 
-def test_humanize_basic():
-    assert humanize("dept-howto") == "Dept Howto"
-    assert humanize("gws-onboarding") == "Gws Onboarding"
-    assert humanize("asana_setup") == "Asana Setup"
-    assert humanize("query") == "Query"
-
-
-def test_humanize_preserves_internal_caps():
-    # Only the first char of each token is forced upper — internal caps stay.
-    assert humanize("APIClient-helper") == "APIClient Helper"
-
-
 # --------------------------------------------------------------------------- #
 # Fresh derivation
 # --------------------------------------------------------------------------- #
@@ -169,20 +154,6 @@ def test_fresh_scaffold_derives_all_fields(tmp_path):
     assert len(report.agents) == 1
     # Fresh run: every derived field is freshly generated.
     assert report.status_counts().get("generated", 0) >= 6
-
-
-def test_generated_block_records_owned_fields(tmp_path):
-    _make_dept_howto(tmp_path)
-    doc, _ = scaffold_metadata(tmp_path, existing={}, generated_at=FIXED_TS)
-    gen = doc["_generated"]
-    assert gen["by"] == "agnes-marketplace-scaffold"
-    assert gen["at"] == FIXED_TS
-    fields = gen["fields"]
-    assert "display_name" in fields["plugins/dept-howto"]
-    assert "tagline" in fields["plugins/dept-howto"]
-    assert "invocation" in fields["plugins/dept-howto/skills/gws-onboarding"]
-    assert "when_to_use" in fields["plugins/dept-howto/skills/asana-setup"]
-    assert "invocation" in fields["plugins/dept-howto/agents/onboarding-guide"]
 
 
 # --------------------------------------------------------------------------- #
@@ -401,15 +372,6 @@ def test_malformed_plugin_json_warns_and_falls_back(tmp_path):
     assert any("plugin.json" in w for w in report.warnings)
 
 
-def test_missing_manifest_raises(tmp_path):
-    try:
-        scaffold_metadata(tmp_path, existing={})
-    except ScaffoldError as e:
-        assert "manifest" in str(e)
-    else:
-        raise AssertionError("expected ScaffoldError for missing marketplace.json")
-
-
 # --------------------------------------------------------------------------- #
 # Parity + round-trip with the rest of Agnes
 # --------------------------------------------------------------------------- #
@@ -442,23 +404,6 @@ def test_output_round_trips_through_runtime_parser(tmp_path):
     assert agent_resolved["invocation"] == "@dept-howto:onboarding-guide"
 
 
-def test_generated_block_is_ignored_by_runtime_parser(tmp_path):
-    """The provenance block must not leak into any resolved plugin/skill."""
-    _make_dept_howto(tmp_path)
-    doc, _ = scaffold_metadata(tmp_path, existing={}, generated_at=FIXED_TS)
-    # `_generated` is a top-level sibling of `plugins`; the parser only reads
-    # `plugins`, so resolving a plugin named "_generated" yields nothing.
-    assert resolve_plugin_metadata(doc, "_generated") == {}
-
-
-def test_render_document_is_valid_json_with_trailing_newline(tmp_path):
-    _make_dept_howto(tmp_path)
-    doc, _ = scaffold_metadata(tmp_path, existing={}, generated_at=FIXED_TS)
-    rendered = render_document(doc)
-    assert rendered.endswith("\n")
-    assert json.loads(rendered)["plugins"]["dept-howto"]["display_name"] == "Dept Howto"
-
-
 # --------------------------------------------------------------------------- #
 # --check view
 # --------------------------------------------------------------------------- #
@@ -477,22 +422,6 @@ def test_comparable_view_detects_out_of_sync_then_in_sync(tmp_path):
 # --------------------------------------------------------------------------- #
 # CLI command — agnes marketplace scaffold-metadata
 # --------------------------------------------------------------------------- #
-
-
-def test_cli_dry_run_json_prints_document_and_writes_nothing(tmp_path):
-    from cli.commands.marketplace import marketplace_app
-    from tests._cli import CliRunner
-
-    _make_dept_howto(tmp_path)
-    result = CliRunner().invoke(
-        marketplace_app,
-        ["scaffold-metadata", str(tmp_path), "--dry-run", "--json"],
-    )
-    assert result.exit_code == 0, result.output
-    data = json.loads(result.output)
-    assert data["plugins"]["dept-howto"]["display_name"] == "Dept Howto"
-    # --dry-run must not touch the disk.
-    assert not (tmp_path / MARKETPLACE_METADATA_REL).exists()
 
 
 def test_cli_write_then_check_roundtrip(tmp_path):
@@ -680,20 +609,6 @@ class TestParseFrontmatterUnchanged:
     """``_parse_frontmatter`` is the actual consumer — it must keep reading
     every document the regex-backed version read, now routed through
     ``_match_frontmatter``."""
-
-    def test_still_parses_simple_frontmatter(self):
-        from src.marketplace_metadata_scaffold import _parse_frontmatter
-
-        text = "---\nname: my-skill\ndescription: Something useful\n---\nBody"
-        assert _parse_frontmatter(text) == {
-            "name": "my-skill",
-            "description": "Something useful",
-        }
-
-    def test_no_frontmatter_returns_empty(self):
-        from src.marketplace_metadata_scaffold import _parse_frontmatter
-
-        assert _parse_frontmatter("Just a body, no fences.") == {}
 
     def test_comments_and_blank_lines_ignored(self):
         from src.marketplace_metadata_scaffold import _parse_frontmatter

@@ -116,9 +116,15 @@ class TestReprocess:
         result = runner.invoke(app, ["reprocess"])
         assert result.exit_code == 0, _clean(result.output)
         out = _clean(result.output)
-        assert "reprocess" in out.lower() or "deleted" in out.lower() or "usage" in out.lower()
-        # Should show per-key deleted counts
-        assert "events" in out or "state" in out or "summaries" in out
+        for key in (
+            "state_rows",
+            "events",
+            "summaries",
+            "tool_daily",
+            "marketplace_item_daily",
+            "marketplace_item_window",
+        ):
+            assert f"  deleted {key}: 0" in out.splitlines()
 
     def test_reprocess_non_admin_exits_1(self, cli_non_admin):
         runner, app = cli_non_admin
@@ -145,7 +151,7 @@ class TestPrune:
         result = runner.invoke(app, ["prune"])
         assert result.exit_code == 0, _clean(result.output)
         out = _clean(result.output)
-        assert "skipped" in out.lower() or "unset" in out.lower() or "0" in out
+        assert out.startswith("Skipped: usage_events retention window unset or 0")
 
     def test_prune_success_prints_summary(self, cli_admin, monkeypatch, fresh_db):
         monkeypatch.setenv("USAGE_EVENTS_RETENTION_DAYS", "7")
@@ -166,8 +172,7 @@ class TestPrune:
         result = runner.invoke(app, ["prune"])
         assert result.exit_code == 0, _clean(result.output)
         out = _clean(result.output)
-        # Summary line should mention deleted count and retention window
-        assert "pruned" in out.lower() or "deleted" in out.lower() or "1" in out
+        assert "Pruned 1 events older than 7 days" in out
 
     def test_prune_json_flag_emits_json(self, cli_admin, monkeypatch):
         monkeypatch.delenv("USAGE_EVENTS_RETENTION_DAYS", raising=False)

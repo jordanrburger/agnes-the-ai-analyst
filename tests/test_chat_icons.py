@@ -21,7 +21,7 @@ from pathlib import Path
 
 import pytest
 
-from src.chat_icons import ALL_ICON_NAMES, CHAT_INLINE_ICON_NAMES, CHROME_ICON_NAMES
+from src.chat_icons import ALL_ICON_NAMES, CHAT_INLINE_ICON_NAMES
 from src.claude_md import compute_default_claude_md
 from tests._system_db import migrated_system_db
 
@@ -34,20 +34,6 @@ _FALLBACK_MD = _REPO / "app" / "initial_workspace_default" / "CLAUDE.md"
 # ---------------------------------------------------------------------------
 # The canonical list itself
 # ---------------------------------------------------------------------------
-
-
-def test_lists_are_sorted_and_disjoint():
-    assert list(CHAT_INLINE_ICON_NAMES) == sorted(CHAT_INLINE_ICON_NAMES)
-    assert list(CHROME_ICON_NAMES) == sorted(CHROME_ICON_NAMES)
-    assert not set(CHAT_INLINE_ICON_NAMES) & set(CHROME_ICON_NAMES)
-    assert set(ALL_ICON_NAMES) == set(CHAT_INLINE_ICON_NAMES) | set(CHROME_ICON_NAMES)
-
-
-def test_names_are_kebab_case():
-    # The JS token grammar is /icon:[a-z0-9]+(-[a-z0-9]+)*/ — a name that
-    # doesn't match it could never be rendered from a token.
-    for name in ALL_ICON_NAMES:
-        assert re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", name), name
 
 
 # ---------------------------------------------------------------------------

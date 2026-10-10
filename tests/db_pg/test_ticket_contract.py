@@ -133,7 +133,13 @@ def test_resolve_expired_returns_none(repo):
 
 
 def test_revoke_unknown_token_is_idempotent(repo):
-    repo.revoke("never-existed")  # must not raise
+    keep = repo.mint("chat_k", "main")
+    repo.revoke("never-existed")
+    assert repo.resolve(keep) is not None
+    other = repo.mint("chat_k", "mcp")
+    repo.revoke(keep)
+    assert repo.resolve(keep) is None
+    assert repo.resolve(other) is not None
 
 
 def test_revoke_session_invalidates_all_tickets_for_session(repo):

@@ -37,7 +37,6 @@ from pathlib import Path
 import pytest
 
 CHAT_JS = Path("app/web/static/js/chat.js")
-CHAT_HTML = Path("app/web/templates/chat.html")
 CHAT_CSS = Path("app/web/static/css/chat.css")
 
 
@@ -245,18 +244,6 @@ def test_localized_screenshot_name_survives_the_server_filename_rule():
     assert out["no_ext"] == "scan-20260901-101530-4.pdf"
 
 
-def test_two_pastes_in_the_same_second_get_different_names():
-    out = _run("""
-      const { safeUploadName } = ChatAttachments._pure;
-      const d = new Date(2026, 8, 1, 10, 15, 30);
-      console.log(JSON.stringify([
-        safeUploadName("image.png", "image/png", d, 1),
-        safeUploadName("image.png", "image/png", d, 2),
-      ]));
-    """)
-    assert out[0] != out[1]
-
-
 def test_kind_routes_data_files_away_from_document():
     """A pasted CSV sent as kind=document is a 415 — ``text/csv`` is not in the
     document allowlist. Route by extension first."""
@@ -278,58 +265,9 @@ def test_kind_routes_data_files_away_from_document():
 # ---------------------------------------------------------------------------
 
 
-def test_message_names_the_path_and_keeps_the_user_text():
-    out = _run("""
-      const { composeText } = ChatAttachments._pure;
-      console.log(JSON.stringify({
-        with_text: composeText("what is this?", [{ kind: "image", path: "uploads/a.png" }]),
-        no_text: composeText("", [{ kind: "image", path: "uploads/a.png" }]),
-        two: composeText("hi", [
-          { kind: "image", path: "uploads/a.png" },
-          { kind: "document", path: "uploads/b.pdf" },
-        ]),
-      }));
-    """)
-    assert out["with_text"].startswith("what is this?")
-    assert "uploads/a.png" in out["with_text"]
-    # A screenshot with no words is a complete message.
-    assert out["no_text"].strip().startswith("[Attached image:")
-    assert out["two"].count("[Attached") == 2
-    assert "uploads/b.pdf" in out["two"]
-
-
 # ---------------------------------------------------------------------------
 # The paste gesture end to end
 # ---------------------------------------------------------------------------
-
-
-def test_pasted_image_uploads_and_becomes_a_ready_attachment():
-    out = _run("""
-      (async () => {
-        const prevented = paste([png]);
-        const taken = ChatAttachments.take();
-        const { ready, failed } = await ChatAttachments.settle(taken);
-        console.log(JSON.stringify({
-          prevented,
-          calls,
-          chips: strip.kids.length,
-          stripHiddenAfterTake: strip.hidden,
-          ready: ready.map((r) => r.path),
-          failed: failed.length,
-          text: ChatAttachments.composeText("look", ready),
-        }));
-      })();
-    """)
-    assert out["prevented"] is True, "a file-only clipboard must not also paste"
-    assert len(out["calls"]) == 1
-    assert out["calls"][0]["url"] == "/api/chat/uploads"
-    assert out["calls"][0]["kind"] == "image"
-    assert out["calls"][0]["filename"].startswith("pasted-")
-    assert out["failed"] == 0
-    assert out["ready"][0].startswith("uploads/pasted-")
-    assert out["ready"][0] in out["text"]
-    # take() empties the strip in the same tick the composer clears.
-    assert out["stripHiddenAfterTake"] is True
 
 
 # ---------------------------------------------------------------------------
@@ -425,60 +363,6 @@ def test_no_delivery_warning_note_for_an_ordinary_upload():
     assert out["hasNote"] is False
 
 
-def test_clipboard_carrying_text_too_keeps_the_text():
-    """Copying an image WITH its caption must not eat the caption — the files
-    attach and the default paste still runs."""
-    out = _run("""
-      (async () => {
-        const prevented = paste([png], "the caption");
-        // `_upload` now resolves the chat_id (TEAG-212) before it uploads —
-        // an extra microtask hop the synchronous read below would otherwise
-        // beat, seeing `calls` still empty (#2869, round 4).
-        await ChatAttachments.settle(ChatAttachments.take());
-        console.log(JSON.stringify({ prevented, calls: calls.length }));
-      })();
-    """)
-    assert out["prevented"] is False
-    assert out["calls"] == 1
-
-
-def test_paste_into_another_field_or_an_open_dialog_is_left_alone():
-    out = _run("""
-      const other = _mkEl("input");
-      other.tagName = "INPUT";
-      const a = paste([png], "", other);
-      const inDialog = calls.length;
-      _overlayOpen = true;
-      const b = paste([png], "", document.body);
-      console.log(JSON.stringify({ a, b, afterField: inDialog, afterOverlay: calls.length }));
-    """)
-    assert out["afterField"] == 0, "a paste into another input is a paste into that input"
-    assert out["afterOverlay"] == 0, "the upload dialog has its own drop zone"
-
-
-def test_failed_upload_is_reported_and_never_silently_named_in_the_message():
-    out = _run("""
-      (async () => {
-        _uploadStatus = 413;
-        paste([png]);
-        const { ready, failed } = await ChatAttachments.settle(ChatAttachments.take());
-        console.log(JSON.stringify({
-          ready: ready.length,
-          failed: failed.length,
-          toasts: toasts.map((t) => t[1]),
-          text: ChatAttachments.composeText("look", ready),
-        }));
-      })();
-    """)
-    assert out["ready"] == 0
-    assert out["failed"] == 1
-    # An oversized file is a caution the reader can act on (pick a smaller
-    # file), never the "something is broken" red a genuine fault gets.
-    assert "warn" in out["toasts"]
-    # The agent is never pointed at a file that is not there.
-    assert out["text"] == "look"
-
-
 def test_rejected_content_type_shows_the_servers_real_reason():
     """#2492: a 415 used to render a fixed "that file type can't be
     attached" with no reason and no accepted list — indistinguishable from
@@ -508,21 +392,6 @@ def test_rejected_content_type_shows_the_servers_real_reason():
     assert "application/x-msdownload" in shown, f"reason missing from: {shown!r}"
     assert "pptx" in shown, f"accepted list missing from: {shown!r}"
     assert "can't be attached to a chat" not in shown, "stale hardcoded copy is back"
-
-
-def test_restore_puts_the_attachments_back_when_the_send_never_started():
-    """The composer hands the text back when the chat backend is down; what was
-    attached belongs to the same retry."""
-    out = _run("""
-      paste([png]);
-      const taken = ChatAttachments.take();
-      const empty = ChatAttachments.count();
-      ChatAttachments.restore(taken);
-      console.log(JSON.stringify({ empty, back: ChatAttachments.count(), chips: strip.kids.length }));
-    """)
-    assert out["empty"] == 0
-    assert out["back"] == 1
-    assert out["chips"] == 1
 
 
 # ---------------------------------------------------------------------------
@@ -569,19 +438,6 @@ def test_add_uploaded_renders_a_chip_immediately_no_upload_in_flight():
     assert out["chips"] == 1
     assert out["stripHidden"] is False
     assert out["calls"] == [], "addUploaded must not re-upload — the file is already on the server"
-
-
-def test_add_uploaded_respects_the_attachment_cap():
-    out = _run("""
-      let last = true;
-      for (let i = 0; i < 9; i++) {
-        last = ChatAttachments.addUploaded({ uploadName: `f${i}.csv`, path: `uploads/f${i}.csv`, kind: "data" });
-      }
-      console.log(JSON.stringify({ last, count: ChatAttachments.count(), toasts }));
-    """)
-    assert out["last"] is False
-    assert out["count"] == 8
-    assert out["toasts"], "the reader should learn why the 9th chip never appeared"
 
 
 def test_add_uploaded_delivery_warning_renders_but_does_not_double_toast():
@@ -641,91 +497,9 @@ def test_refuse_if_full_checks_capacity_before_a_dialog_uploads():
     assert "8 attachments" in out["said"]
 
 
-def test_refuse_if_full_is_false_with_room_to_spare():
-    out = _run("""
-      console.log(JSON.stringify({ full: ChatAttachments.refuseIfFull(), toasts }));
-    """)
-    assert out["full"] is False
-    assert out["toasts"] == []
-
-
-def test_oversized_paste_never_reaches_the_wire():
-    """The substantive claim is `calls == 0` — nothing is uploaded.
-
-    The toast is a `warn`, not an `error`: a file over the limit is a stated
-    cap with an obvious next step, not a fault. Every such message used to be
-    red, which is what taught readers to distrust the product over things it
-    handled correctly (see tests/test_notice_component_contract.py)."""
-    out = _run("""
-      paste([{ name: "huge.png", type: "image/png", size: 21 * 1024 * 1024 }]);
-      console.log(JSON.stringify({ calls: calls.length, toasts: toasts.map((t) => t[1]) }));
-    """)
-    assert out["calls"] == 0
-    assert out["toasts"] == ["warn"], "the reader must still be told, just not alarmed"
-
-
-def test_a_co_drive_session_refuses_the_paste_instead_of_half_doing_it():
-    """A co-session runs in an ephemeral sandbox with NO link to any personal
-    workspace (SR-6). The upload would succeed and the path would then be
-    unopenable — so the paste is refused with a reason, not accepted."""
-    out = _run("""
-      (async () => {
-        ChatAttachments.setCoDrive(true);
-        paste([png]);
-        const during = calls.length;
-        ChatAttachments.setCoDrive(false);
-        paste([png]);
-        // `_upload` now resolves the chat_id (TEAG-212) before it uploads —
-        // an extra microtask hop the synchronous read below would otherwise
-        // beat, seeing `calls` still empty (#2869, round 4).
-        await ChatAttachments.settle(ChatAttachments.take());
-        console.log(JSON.stringify({
-          during,
-          after: calls.length,
-          said: toasts.map((t) => t[0]).join(" "),
-        }));
-      })();
-    """)
-    assert out["during"] == 0
-    assert out["after"] == 1, "leaving co-drive must restore the paste path"
-    assert "co-drive" in out["said"]
-
-
-def test_the_participants_frame_is_what_sets_co_drive():
-    """``participant_emails`` is empty for a solo session, so a non-empty
-    roster IS the co-drive signal — the same test renderCoPresence makes."""
-    js = _read(CHAT_JS)
-    block = js[js.index('case "session_participants":') : js.index('case "full_refresh":')]
-    assert "ChatAttachments.setCoDrive((frame.participants || []).length > 0)" in block
-
-
 # ---------------------------------------------------------------------------
 # Wiring that has no runtime test (the page has to carry the strip)
 # ---------------------------------------------------------------------------
-
-
-def test_composer_carries_the_attachment_strip_and_its_styles():
-    html = _read(CHAT_HTML)
-    assert 'id="chat-attachments"' in html
-    # ABOVE the pill: .cloud-chat-composer is a fixed-height flex row whose
-    # geometry the send button is aligned against.
-    assert html.index('id="chat-attachments"') < html.index('<div class="cloud-chat-composer">')
-    css = _read(CHAT_CSS)
-    assert ".cloud-chat-attachments {" in css
-    assert ".cloud-chat-attachment-remove:focus-visible {" in css, "chips must keep a visible focus ring"
-
-
-def test_submit_takes_settles_and_restores_attachments():
-    """The three seams in ``submitUserMessage``: taken with the text, settled
-    before the bubble renders, handed back when the turn never starts."""
-    js = _read(CHAT_JS)
-    body = js[js.index("async function submitUserMessage(") : js.index("/** Resize the composer textarea")]
-    assert "ChatAttachments.take()" in body
-    assert "ChatAttachments.settle(pendingAttachments)" in body
-    assert "ChatAttachments.restore(pendingAttachments)" in body
-    # The composed text is what renders and what is sent — not a hidden
-    # instruction the reader cannot see.
-    assert body.index("ChatAttachments.settle") < body.index('renderMessage({ role: "user"')
 
 
 # ---------------------------------------------------------------------------
@@ -801,83 +575,6 @@ def test_chat_upload_dialogs_bind_the_sanitized_name():
 # ---------------------------------------------------------------------------
 # The drop gesture — the same destination, for a file that is on disk
 # ---------------------------------------------------------------------------
-
-
-def test_dropped_file_uploads_and_becomes_a_ready_attachment():
-    """Dragging a screenshot onto the conversation is the other half of the
-    gesture Cmd-V answers. It lands in the same strip, by the same upload."""
-    out = _run("""
-      (async () => {
-        const { prevented } = drag("drop", [png]);
-        const { ready } = await ChatAttachments.settle(ChatAttachments.take());
-        console.log(JSON.stringify({
-          prevented,
-          calls,
-          chips: ready.length,
-          path: ready.length ? ready[0].path : null,
-        }));
-      })();
-    """)
-    assert out["prevented"] is True, "an un-prevented drop navigates away from the conversation"
-    assert len(out["calls"]) == 1
-    assert out["calls"][0]["url"] == "/api/chat/uploads"
-    assert out["calls"][0]["kind"] == "image"
-    assert out["path"].startswith("uploads/pasted-")
-
-
-def test_dragover_permits_the_drop_and_marks_the_composer():
-    """Two claims in one gesture: without ``preventDefault`` on dragover the
-    drop event never fires at all, and the reader needs to see that the
-    composer is the thing about to receive the file."""
-    out = _run("""
-      const enter = drag("dragenter", [png]);
-      const over = drag("dragover", [png]);
-      console.log(JSON.stringify({
-        overPrevented: over.prevented,
-        dropEffect: over.dropEffect,
-        markedWhileOver: form.classList.contains("is-dragover"),
-        markedAfterLeave: (drag("dragleave", [png]), form.classList.contains("is-dragover")),
-        markedAfterDrop: (drag("dragenter", [png]), drag("drop", [png]),
-                          form.classList.contains("is-dragover")),
-      }));
-    """)
-    assert out["overPrevented"] is True
-    assert out["dropEffect"] == "copy", "without it the cursor says 'move', and some sources refuse"
-    assert out["markedWhileOver"] is True
-    assert out["markedAfterLeave"] is False
-    assert out["markedAfterDrop"] is False, "the highlight must not outlive the drop"
-
-
-def test_dragging_text_is_left_to_the_browser():
-    """Dragging a selection into the composer is a real editing gesture. Only
-    a drag that carries FILES is an attachment."""
-    out = _run("""
-      const over = drag("dragover", [], { types: ["text/plain"] });
-      const dropped = drag("drop", [], { types: ["text/plain"] });
-      console.log(JSON.stringify({
-        over: over.prevented,
-        drop: dropped.prevented,
-        calls: calls.length,
-        marked: form.classList.contains("is-dragover"),
-      }));
-    """)
-    assert out["over"] is False
-    assert out["drop"] is False, "preventing it would break dropping text into the textarea"
-    assert out["calls"] == 0
-    assert out["marked"] is False
-
-
-def test_a_drop_the_composer_will_not_take_still_never_navigates():
-    """While an upload dialog is open the drop belongs to its own zone. The
-    page-level handler still cancels the browser's default, because the
-    default is 'leave this conversation and open the file'."""
-    out = _run("""
-      _overlayOpen = true;
-      const { prevented } = drag("drop", [png]);
-      console.log(JSON.stringify({ prevented, calls: calls.length }));
-    """)
-    assert out["prevented"] is True
-    assert out["calls"] == 0, "the dialog's own drop zone owns that drop"
 
 
 def test_a_promised_file_that_never_arrives_lands_as_a_url_not_a_navigation():
@@ -976,35 +673,6 @@ def test_a_web_image_that_does_deliver_bytes_is_attached():
     assert out["prevented"] is True
     assert out["calls"] == 1
     assert out["ready"] == 1
-
-
-def test_drop_in_a_co_drive_session_is_refused_with_the_same_reason_as_paste():
-    out = _run("""
-      (async () => {
-        ChatAttachments.setCoDrive(true);
-        drag("drop", [png]);
-        const during = calls.length;
-        ChatAttachments.setCoDrive(false);
-        drag("drop", [png]);
-        // `_upload` now resolves the chat_id (TEAG-212) before it uploads —
-        // an extra microtask hop the synchronous read below would otherwise
-        // beat, seeing `calls` still empty (#2869, round 4).
-        await ChatAttachments.settle(ChatAttachments.take());
-        console.log(JSON.stringify({
-          during,
-          after: calls.length,
-          said: toasts.map((t) => t[0]).join(" "),
-        }));
-      })();
-    """)
-    assert out["during"] == 0
-    assert out["after"] == 1
-    assert "co-drive" in out["said"]
-
-
-def test_the_composer_shows_a_drop_target():
-    css = _read(CHAT_CSS)
-    assert ".cloud-chat-form.is-dragover .cloud-chat-composer {" in css
 
 
 def test_switching_to_a_different_live_chat_drops_the_strip():

@@ -797,6 +797,22 @@ def test_build_bootstrap_shape(monkeypatch: pytest.MonkeyPatch) -> None:
     }
 
 
+def test_build_bootstrap_carries_artifact_settings_only_on_artifact_pages(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import app.instance_config as instance_config
+
+    monkeypatch.setattr(
+        instance_config,
+        "artifacts_config",
+        lambda: {"external_access": "deny", "default_visibility": "public", "host": "hub.example.com"},
+    )
+    artifacts = spa.SpaRoute(path="/artifacts-filters", spa=True, title="Artifacts", guard="artifacts_filters_preview")
+    data = spa.build_bootstrap(PLAIN_USER, "tok", artifacts, [artifacts])
+    assert data["artifacts"] == {"public_links": False, "default_visibility": "public", "host": "hub.example.com"}
+    assert "artifacts" not in spa.build_bootstrap(PLAIN_USER, "tok", ROUTES[2], list(ROUTES))
+
+
 def test_literal_siblings_lists_only_literal_get_paths_the_template_matches() -> None:
     from fastapi.responses import PlainTextResponse
 

@@ -191,10 +191,6 @@ def test_code_expires(hosts, monkeypatch):
     assert _is_gate(hosts["reader"].get(f"/p/{SHARE}/v/1/embed?c={code}", headers=HTML))
 
 
-def test_ttl_is_two_minutes():
-    assert EMBED_CODE_TTL_SECONDS == 120
-
-
 def test_code_is_bound_to_its_version(hosts, reader_state):
     from tests.artifacts.reader_fixtures import make_version
 

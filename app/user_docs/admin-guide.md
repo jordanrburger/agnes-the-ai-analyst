@@ -175,6 +175,29 @@ uses the API whenever a server and token are configured. The same import is
 available to the API as `POST /api/admin/metrics/import` with
 `mode=directory`.
 
+### Owners and approval (technical)
+
+To mark a metric as verified, give it an owner and approve it under an explicit
+contract. Approval needs the Postgres app-state backend.
+
+```
+agnes admin metrics owner revenue/mrr owner@example.com
+agnes admin metrics approval-preview revenue/mrr
+agnes admin metrics approve revenue/mrr --contract contract.json --max-age 86400 --expected-hash <hash>
+agnes admin metrics revoke revenue/mrr --reason "definition under review"
+```
+
+Only admins assign owners. The owner or an admin can preview, approve and revoke.
+`approval-preview` prints a contract prefilled from the metric (its table, its
+aggregate expression, its filters as required predicates, its time column and
+dimensions) and the hash to pass as `--expected-hash`. The prefilled predicates
+come from the metric's filters, which can omit conditions that the metric's
+canonical SQL applies, so compare them with the SQL it prints before approving.
+The contract is a JSON file with `table`, `aggregate`, `required_predicates`,
+`time_column`, `dimensions` and `grains` (`day`, `week`, `month`; `timezone` is
+`UTC`). A definition change after approval lapses it until it is approved again;
+an owner may also be removed with `agnes admin metrics owner <id> --remove`.
+
 ## 7. Skills, plugins and tools
 
 - [Marketplaces](/admin/marketplaces): register the git repositories of

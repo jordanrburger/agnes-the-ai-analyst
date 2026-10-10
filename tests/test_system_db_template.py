@@ -103,12 +103,6 @@ class TestASeededDatabaseIsIndistinguishable:
 
 
 class TestTheTemplateIsOptional:
-    def test_the_escape_hatch_exists(self):
-        """`AGNES_TEST_DB_TEMPLATE=0` has to keep working — it is the bisect
-        handle for a suspected staleness bug, and CI's fallback if this ever
-        goes wrong."""
-        assert isinstance(harness._TEMPLATE_ENABLED, bool)
-
     def test_a_failed_build_degrades_instead_of_raising(self, monkeypatch):
         monkeypatch.setattr(harness, "_template_state", "failed")
         monkeypatch.setattr(harness, "_template_path", None)

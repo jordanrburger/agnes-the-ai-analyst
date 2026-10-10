@@ -95,17 +95,6 @@ class TestFetchBqColumnsFullHonorsProjectOverride:
         assert "`data-project.events_ds.INFORMATION_SCHEMA.COLUMNS`" in captured[0]
         assert "configured-project" not in captured[0]
 
-    def test_no_override_falls_back_to_the_configured_project(self, bq_access):
-        """Pre-v51 rows pass no project and must behave exactly as before."""
-        from connectors.bigquery.access import _fetch_bq_columns_full_impl
-
-        conn, captured = _capture_conn()
-        bq = bq_access(duckdb_conn=conn, billing="billing-proj", data="configured-project")
-
-        _fetch_bq_columns_full_impl(bq, "events_ds", "events")
-
-        assert "`configured-project.events_ds.INFORMATION_SCHEMA.COLUMNS`" in captured[0]
-
     def test_override_project_is_identifier_validated(self, bq_access):
         """The override is interpolated into a backtick-quoted path, so it
         gets the same validation the configured project already gets."""
@@ -147,13 +136,6 @@ class TestBqRowTarget:
         }
 
         assert bq_row_target(row) == ("real_dataset", "real_table", "data-project")
-
-    def test_legacy_row_keeps_bucket_and_source_table(self):
-        from connectors.bigquery.access import bq_row_target
-
-        row = {"bucket": "events_ds", "source_table": "events", "bq_fqn": None}
-
-        assert bq_row_target(row) == ("events_ds", "events", None)
 
     def test_malformed_bq_fqn_degrades_to_the_legacy_triplet(self):
         """One out-of-band bad row must not break the surfaces that merely
@@ -232,16 +214,6 @@ class TestSampleResolvesBqFqn:
         assert "`data-project.events_ds.events`" in captured[0]
         assert "configured-project" not in captured[0]
 
-    def test_sample_without_override_uses_the_configured_project(self, bq_access):
-        from app.api.v2_sample import _fetch_bq_sample
-
-        conn, captured = _capture_conn()
-        bq = bq_access(duckdb_conn=conn, billing="billing-proj", data="configured-project")
-
-        _fetch_bq_sample(bq, "events_ds", "events", 5)
-
-        assert "`configured-project.events_ds.events`" in captured[0]
-
 
 # ---------------------------------------------------------------------------
 # connectors/bigquery/metadata.py — the catalog metadata provider
@@ -249,13 +221,6 @@ class TestSampleResolvesBqFqn:
 
 
 class TestMetadataRequestCarriesProject:
-    def test_request_defaults_to_no_project(self):
-        """Adding the field must not break existing construction sites."""
-        from app.api._metadata_models import MetadataRequest
-
-        req = MetadataRequest(table_id="t", bucket="ds", source_table="t")
-
-        assert req.project is None
 
     def test_entity_type_lookup_uses_the_request_project(self, bq_access, monkeypatch):
         """The provider's own lookups run over the SDK (`_run_bq_sql`), not

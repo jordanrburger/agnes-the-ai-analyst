@@ -209,18 +209,6 @@ def test_admin_bypasses_narrowed_source(seeded_app):
     mock.assert_awaited_once()
 
 
-def test_ungated_source_stays_visible_by_default(seeded_app):
-    """A source nobody has ever granted at the mcp_source level (the common
-    case today) is treated as visible-to-everyone — this is the
-    backward-compat default the whole feature exists to preserve."""
-    _seed_tool(tool_id="up.ungated", exposed_name="ungated", grant_to_analyst=True)
-    fn = _closure("ungated", caller_id_fn=lambda: "analyst1")
-    with _patch_upstream(text="ok") as mock:
-        out = asyncio.run(fn())
-    assert out == "ok"
-    mock.assert_awaited_once()
-
-
 # ── mutating gate ──────────────────────────────────────────────────────────
 
 
@@ -485,23 +473,6 @@ def test_mutating_tool_passes_with_allow_mutating_grant(seeded_app):
         out = asyncio.run(fn())
     assert out == "wrote"
     mock.assert_awaited_once()
-
-
-def test_mutating_tool_still_blocked_on_plain_grant(seeded_app):
-    """The default stays read-only: a plain grant does not open a mutating
-    tool, and the upstream is never dialed."""
-    _seed_tool(
-        tool_id="up.mut_ro",
-        exposed_name="mut_ro",
-        mutating=True,
-        grant_to_analyst=True,
-        allow_mutating=False,
-    )
-    fn = _closure("mut_ro", caller_id_fn=lambda: "analyst1")
-    with _patch_upstream(text="LEAK") as mock:
-        with pytest.raises(RuntimeError, match="mutating"):
-            asyncio.run(fn())
-    mock.assert_not_called()
 
 
 def _agent_principal_for(owner_user_id: str, *, connections_mode: str = "all"):

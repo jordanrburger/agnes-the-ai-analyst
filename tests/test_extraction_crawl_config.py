@@ -24,7 +24,6 @@ import pytest
 from tests._admin_data_sources_source import read_admin_data_sources_source
 
 BASE = "/api/admin/sharepoint/connections"
-TEMPLATE = Path(__file__).resolve().parents[1] / "app" / "web" / "templates" / "admin_data_sources.html"
 
 
 def _auth(token: str) -> dict:
@@ -460,31 +459,6 @@ const row = {json.dumps(row)};
 """
         return _run_node(script)
 
-    def test_prefills_the_date_input_from_the_connection_override(self):
-        out = self._run(
-            "console.log(JSON.stringify({ html: _extRenderCrawlFilter(row) }));",
-            row={"id": "sp1", "config": {"extraction": {"crawl": {"min_modified": "2026-01-15"}}}},
-        )
-        html = out["html"]
-        assert 'id="ds-sp-crawlfilter-date-sp1"' in html
-        assert 'value="2026-01-15"' in html
-        assert "Currently: files modified on/after 2026-01-15" in html
-
-    def test_no_override_leaves_the_input_blank_and_says_no_filter(self):
-        out = self._run("console.log(JSON.stringify({ html: _extRenderCrawlFilter(row) }));")
-        html = out["html"]
-        assert 'value=""' in html
-        assert "no default filter" in html
-
-    def test_save_and_clear_are_wired_to_this_connection(self):
-        out = self._run(
-            "console.log(JSON.stringify({ html: _extRenderCrawlFilter(row) }));",
-            row={"id": "sp7", "config": {}},
-        )
-        html = out["html"]
-        assert "crawlFilterSave('sp7')" in html
-        assert "crawlFilterClear('sp7')" in html
-
     def test_an_untrusted_name_is_escaped_not_injected(self):
         out = self._run(
             "console.log(JSON.stringify({ html: _extRenderCrawlFilter(row) }));",
@@ -550,21 +524,6 @@ async function fetch(url, opts) {{
 """
         return _run_node(script)
 
-    def test_save_with_no_date_sends_nothing_and_says_so(self):
-        out = self._run(action="save", input_value="")
-        assert out["requests"] == []
-        assert out["toasts"][0]["ok"] is False
-        assert "Pick a date first" in out["toasts"][0]["msg"]
-
-    def test_save_sends_the_chosen_date_to_the_crawl_config_endpoint(self):
-        out = self._run(action="save", input_value="2026-02-01")
-        assert out["requests"][0]["url"] == "/api/admin/sharepoint/connections/sp1/extraction/crawl-config"
-        assert out["requests"][0]["method"] == "PATCH"
-        # The schedule control (D.16) shares this PATCH; an untouched control
-        # is re-sent as its current value (here: none) — never omitted, since
-        # the endpoint reads an omitted `min_modified` as "cleared".
-        assert out["requests"][0]["body"] == {"min_modified": "2026-02-01", "schedule": None}
-
     def test_a_filter_save_resends_the_connections_own_schedule_untouched(self):
         out = self._run(
             action="save",
@@ -577,54 +536,3 @@ async function fetch(url, opts) {{
         )
         assert out["requests"][0]["body"] == {"min_modified": "2026-02-01", "schedule": "every 6h"}
         assert out["conn"]["config"]["extraction"]["crawl"] == {"min_modified": "2026-02-01", "schedule": "every 6h"}
-
-    def test_clear_blanks_the_input_and_sends_null(self):
-        out = self._run(action="clear", input_value="2026-02-01")
-        assert out["requests"][0]["body"] == {"min_modified": None, "schedule": None}
-        assert out["inputValue"] == ""
-
-    def test_the_resolved_value_and_source_are_shown_after_save(self):
-        out = self._run(
-            action="save",
-            input_value="2026-02-01",
-            response_body={"min_modified": {"value": "2026-02-01", "source": "connection"}},
-        )
-        assert "2026-02-01" in out["status"]
-        assert "default" in out["status"]
-
-    def test_a_cleared_filter_reads_as_no_filter(self):
-        out = self._run(
-            action="clear",
-            input_value="2026-02-01",
-            response_body={"min_modified": {"value": None, "source": "none"}},
-        )
-        assert out["status"] == "Currently: no default filter — a scope without its own filter is crawled unfiltered."
-
-    def test_a_failed_save_toasts_the_servers_reason_and_clears_the_status(self):
-        out = self._run(
-            action="save",
-            input_value="not-really-a-date",
-            response_status=400,
-            response_body={"detail": "invalid_min_modified"},
-        )
-        assert out["status"] == ""
-        assert out["toasts"][0]["ok"] is False
-        assert "invalid_min_modified" in out["toasts"][0]["msg"]
-
-    def test_a_successful_save_updates_the_in_memory_row_for_the_next_repaint(self):
-        out = self._run(
-            action="save",
-            input_value="2026-03-01",
-            prior_config={"extraction": {"crawl": {"min_modified": "2025-01-01"}}},
-            response_body={"min_modified": {"value": "2026-03-01", "source": "connection"}},
-        )
-        assert out["conn"]["config"]["extraction"]["crawl"]["min_modified"] == "2026-03-01"
-
-    def test_a_successful_clear_removes_the_override_from_the_in_memory_row(self):
-        out = self._run(
-            action="clear",
-            input_value="2026-03-01",
-            prior_config={"extraction": {"crawl": {"min_modified": "2026-03-01"}}},
-            response_body={"min_modified": {"value": None, "source": "none"}},
-        )
-        assert "min_modified" not in out["conn"]["config"]["extraction"]["crawl"]

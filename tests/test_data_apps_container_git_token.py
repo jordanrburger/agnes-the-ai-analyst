@@ -27,6 +27,8 @@ import json
 import re
 from pathlib import Path
 
+from tests.test_data_apps_git import _basic, data_apps_git_env  # noqa: F401
+
 SOURCE = Path("app/api/data_apps.py")
 
 
@@ -46,10 +48,27 @@ def test_the_deploy_path_does_not_hand_the_service_token_to_git():
     )
 
 
-def test_the_container_token_is_git_scoped():
-    src = SOURCE.read_text(encoding="utf-8")
-    body = src[src.index("def _mint_container_git_token") : src.index("_GIT_CREDENTIAL_TTL")]
-    assert 'f"data-app-git:{repo_slug}"' in body, "must carry the scope the git surface admits"
+def test_the_two_minted_credentials_carry_their_own_scope_and_no_expiry(data_apps_git_env):  # noqa: F811
+    from app.api.data_apps import _mint_container_git_token, _mint_service_token
+    from src.repositories import access_token_repo
+
+    owner = {"id": "owner1", "email": "owner@test.local"}
+    git_id, git_tok = _mint_container_git_token("sales", "sales-draft", owner)
+    service_id, service_tok = _mint_service_token("sales-draft", owner)
+
+    git_claims = _claims(git_tok)
+    assert git_claims["scope"] == "data-app-git:sales"
+    assert git_claims["git_write"] is False
+    assert "exp" not in git_claims
+
+    service_claims = _claims(service_tok)
+    assert service_claims["scope"] == "data-app:sales-draft"
+    assert "git_write" not in service_claims
+    assert "exp" not in service_claims
+
+    assert git_id != service_id
+    assert access_token_repo().get_by_id(git_id)["expires_at"] is None
+    assert access_token_repo().get_by_id(service_id)["expires_at"] is None
 
 
 def test_the_container_token_is_scoped_to_the_repo_not_the_app():
@@ -67,16 +86,6 @@ def test_the_container_token_is_scoped_to_the_repo_not_the_app():
     assert resolve_at < mint_at, "repo_slug must be resolved to the parent before the mint"
 
 
-def test_the_container_token_does_not_expire():
-    """The container re-clones whenever it is recreated, including waking from
-    `sleep_mode: recreate`. A 24h token would leave an app that deployed on
-    Monday unable to wake on Wednesday — indistinguishable from a hosting bug."""
-    src = SOURCE.read_text(encoding="utf-8")
-    body = src[src.index("def _mint_container_git_token") : src.index("_GIT_CREDENTIAL_TTL")]
-    assert "expires_at=None" in body
-    assert "_GIT_CREDENTIAL_TTL" not in body, "that TTL belongs to the analyst's authoring credential"
-
-
 def test_a_failed_deploy_revokes_the_unused_container_token():
     """Symmetry with `_rollback_new_service_token`: a credential no container
     ever received is dead weight if left live."""
@@ -85,16 +94,6 @@ def test_a_failed_deploy_revokes_the_unused_container_token():
     assert "_revoke_quietly(git_token_id)" in up_block
     spec_block = src[src.index("        config_json = build_config_json(") :][:1400]
     assert "_revoke_quietly(git_token_id)" in spec_block
-
-
-def test_the_two_minters_stay_distinct():
-    """They differ in scope AND lifetime; collapsing them re-creates the bug in
-    one direction or breaks `AGNES_TOKEN` in the other — the service token is
-    what the app calls the rest of the REST API with, and `data-app-git:` is
-    refused everywhere except the git surface."""
-    src = SOURCE.read_text(encoding="utf-8")
-    service = src[src.index("def _mint_service_token") : src.index("def _revoke_quietly")]
-    assert 'f"data-app:{slug}"' in service, "the service token must NOT become git-scoped"
 
 
 def test_scope_prefixes_match_what_the_git_surface_admits():
@@ -204,20 +203,6 @@ def test_the_mint_path_goes_through_the_helper():
 # ---------------------------------------------------------------------------
 
 
-def test_the_container_token_is_marked_clone_only():
-    """The scope says WHICH repo, never what may be done to it.
-
-    `data-app-git:<slug>` is the same scope the analyst's 24-hour authoring
-    PAT carries, and the container's credential is minted for the app's
-    OWNER — so the git surface saw an owner and allowed pushes. "The clone
-    token" was in fact a non-expiring read/write credential, sitting in every
-    hosted container's `config.json` where any code in the app can read it.
-    """
-    src = SOURCE.read_text(encoding="utf-8")
-    body = src[src.index("def _mint_container_git_token") : src.index("def _container_git_token_name")]
-    assert '"git_write": False' in body, "the container credential is still push-capable"
-
-
 def test_the_analyst_authoring_credential_is_not_marked_clone_only():
     """It exists to push. Absent claim = writable, so it and every token
     minted before this release are unaffected."""
@@ -226,47 +211,20 @@ def test_the_analyst_authoring_credential_is_not_marked_clone_only():
     assert "git_write" not in body
 
 
-def test_the_git_surface_denies_a_push_from_a_clone_only_token():
-    import pathlib
+def test_the_git_surface_denies_a_push_from_a_clone_only_token(data_apps_git_env):  # noqa: F811
+    from app.api.data_apps import _mint_container_git_token
 
-    git_src = (
-        pathlib.Path(__file__).resolve().parents[1] / "app" / "api" / "data_apps_git.py"
-    ).read_text(encoding="utf-8")
+    _token_id, tok = _mint_container_git_token("sales", "sales", {"id": "owner1", "email": "owner@test.local"})
+    c = data_apps_git_env["client"]
+    headers = {"Authorization": _basic("x", tok)}
 
-    block = git_src[git_src.index("is_push = _is_push_request") : git_src.index("return user, app_row, allowed")]
-    assert 'payload.get("git_write") is False' in block, "nothing enforces the clone-only claim"
-    # …and it must be checked BEFORE ownership, or an owner-minted token passes.
-    assert block.index('payload.get("git_write")') < block.index("allowed = is_owner or admin")
+    assert c.get("/data-apps.git/sales/info/refs?service=git-receive-pack", headers=headers).status_code == 403
+    assert c.get("/data-apps.git/sales/info/refs?service=git-upload-pack", headers=headers).status_code == 200
 
 
-def test_absent_claim_still_allows_a_push():
+def test_absent_claim_still_allows_a_push(data_apps_git_env):  # noqa: F811
     """`is False`, not falsy: a token with no claim must keep working."""
-    import pathlib
+    c = data_apps_git_env["client"]
+    headers = {"Authorization": _basic("x", data_apps_git_env["git_scoped_pat"])}
 
-    git_src = (
-        pathlib.Path(__file__).resolve().parents[1] / "app" / "api" / "data_apps_git.py"
-    ).read_text(encoding="utf-8")
-    assert 'not payload.get("git_write")' not in git_src, (
-        "a falsy check would revoke push for every pre-existing token"
-    )
-
-
-def test_neither_unbounded_token_carries_a_jwt_expiry():
-    """Devin Review on #1239: the record said "never", the JWT said 30 days.
-
-    `create_access_token` embeds the default expiry unless `omit_exp=True`, so
-    both of these carried one while their `access_tokens` rows were written
-    with `expires_at=None`. The container re-clones on every recreate —
-    including waking from `sleep_mode: recreate` long after the deploy, which
-    is the entire reason the credential is unbounded — so a hosted app that
-    slept more than a month could not fetch its own code, and crash-looped
-    with nothing anywhere saying why.
-    """
-    src = SOURCE.read_text(encoding="utf-8")
-    for fn, end in (
-        ("def _mint_service_token", "def _mint_container_git_token"),
-        ("def _mint_container_git_token", "def _container_git_token_name"),
-    ):
-        body = src[src.index(fn) : src.index(end)]
-        assert "expires_at=None" in body, f"{fn} no longer claims to be unbounded — re-point this guard"
-        assert "omit_exp=True" in body, f"{fn}'s JWT still carries an expiry its record denies"
+    assert c.get("/data-apps.git/sales/info/refs?service=git-receive-pack", headers=headers).status_code == 200

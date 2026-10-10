@@ -1,14 +1,17 @@
-import { FactList, type DetailSection, type Fact } from '../../../patterns'
+import { FactList, type DetailSection, type Fact, type PageHeaderStatus } from '../../../patterns'
 import { shortHash } from '../format'
 import { SpaLink } from '../purchases/SpaLink'
 import { networkLabel, txExplorerUrl } from '../shell/network'
+import { STATE_COLOR } from '../shell/StatusBadge'
 import {
   AgentName,
   CopyButton,
   DELIVERY_OUTCOME_TEXT,
   PAYMENT_STATE_TEXT,
   PersonName,
+  agentLabel,
   money,
+  personLabel,
   stateText,
   utcText,
 } from '../ui'
@@ -42,6 +45,17 @@ export function purchaseTitle(purchase: PurchaseDetail): string {
   const merchant = merchantName(purchase)
   const amount = money(purchase.amount_usd)
   return merchant ? `${amount} to ${merchant}` : `${amount} purchase`
+}
+
+export function purchaseStatus(p: PurchaseDetail): PageHeaderStatus {
+  return {
+    label: stateText(PAYMENT_STATE_TEXT, p.payment_state),
+    color: STATE_COLOR[p.payment_state] ?? 'gray-inverse',
+  }
+}
+
+export function purchaseSubtitle(p: PurchaseDetail): string {
+  return `Made by ${agentLabel(p.agent)} for ${personLabel(p.funding_user)}`
 }
 
 function timeText(at: string | null | undefined): string {
@@ -250,7 +264,6 @@ export function mainSections(p: PurchaseDetail): DetailSection[] {
 export function summarySection(p: PurchaseDetail): DetailSection {
   const facts: Fact[] = [
     { label: 'Amount', value: money(p.amount_usd) },
-    { label: 'Payment State', value: stateText(PAYMENT_STATE_TEXT, p.payment_state) },
     { label: 'Delivery Outcome', value: stateText(DELIVERY_OUTCOME_TEXT, p.delivery_outcome) },
     { label: 'Network', value: networkLabel(p.network) },
     { label: 'Reserved', value: timeText(p.reserved_at) },

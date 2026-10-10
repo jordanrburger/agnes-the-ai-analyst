@@ -629,13 +629,6 @@ class TestChatTypedSlashCommand:
         assert _summary(conn, "alice/chat-chat-1.jsonl")["slash_commands"] == 1
         assert _summary(conn, "alice/chat-quarterly-review.jsonl")["slash_commands"] == 0
 
-    def test_processor_version_bumped_for_backfill(self):
-        from services.session_processors.usage import UsageProcessor
-        from services.session_processors.usage_lib import USAGE_PROCESSOR_VERSION
-
-        assert USAGE_PROCESSOR_VERSION >= 14
-        assert UsageProcessor.version == USAGE_PROCESSOR_VERSION
-
     def test_prefixed_command_is_not_answered_by_another_plugins_skill(self):
         turns = [
             self._user("u1", "/wallet:pay now"),

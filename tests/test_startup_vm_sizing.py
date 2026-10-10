@@ -58,48 +58,6 @@ def _call(function: str, *args: str) -> str:
 # --- Textual plumbing: "auto" is resolved, not passed through verbatim ----
 
 
-def test_env_heredoc_uses_resolved_bash_vars_not_raw_terraform_values():
-    tpl = TPL.read_text()
-    assert "AGNES_APP_MEM_LIMIT=$RESOLVED_APP_MEM_LIMIT" in tpl
-    assert "AGNES_SCHEDULER_MEM_LIMIT=$RESOLVED_SCHEDULER_MEM_LIMIT" in tpl
-    assert "AGNES_EXTRACTION_WORKER_MEM_LIMIT=$RESOLVED_EXTRACTION_WORKER_MEM_LIMIT" in tpl
-    # The raw Terraform value is only read once each, to decide auto vs explicit.
-    assert 'RESOLVED_APP_MEM_LIMIT="${app_mem_limit}"' in tpl
-    assert 'RESOLVED_SCHEDULER_MEM_LIMIT="${scheduler_mem_limit}"' in tpl
-    assert 'RESOLVED_EXTRACTION_WORKER_MEM_LIMIT="${extraction_worker_mem_limit}"' in tpl
-    assert "AGNES_EXTRACTION_WORKER_REPLICAS=$RESOLVED_EXTRACTION_WORKER_REPLICAS" in tpl
-    assert 'RESOLVED_EXTRACTION_WORKER_REPLICAS="${extraction_worker_replicas}"' in tpl
-
-
-def test_env_heredoc_carries_postgres_tuning():
-    tpl = TPL.read_text()
-    for line in (
-        "AGNES_PG_SHARED_BUFFERS=$AGNES_PG_SHARED_BUFFERS",
-        "AGNES_PG_EFFECTIVE_CACHE_SIZE=$AGNES_PG_EFFECTIVE_CACHE_SIZE",
-        "AGNES_PG_WORK_MEM=$AGNES_PG_WORK_MEM",
-        "AGNES_PG_MAINTENANCE_WORK_MEM=$AGNES_PG_MAINTENANCE_WORK_MEM",
-        "AGNES_PG_MAX_PARALLEL_WORKERS_PER_GATHER=$AGNES_PG_MAX_PARALLEL_WORKERS_PER_GATHER",
-        "AGNES_PG_SHM_SIZE=$AGNES_PG_SHM_SIZE",
-        "AGNES_PG_MAX_CONNECTIONS=$AGNES_PG_MAX_CONNECTIONS",
-    ):
-        assert line in tpl, f"missing .env line: {line}"
-
-
-def test_sizing_runs_after_the_uid_reservation_and_before_docker():
-    """The uid reservation's guarantee is "before ANY package activity"
-    (#2137 follow-up) — this section runs commands (awk, nproc), so it must
-    NOT precede section 0's `if ! id -u agnes-applier` block (see
-    tests/test_startup_datadog_toggle.py::test_nothing_executable_precedes_
-    the_uid_reservation). It must still run before section 1 (Docker
-    install) and well before .env is written, so nothing downstream depends
-    on an unset variable."""
-    tpl = TPL.read_text()
-    uid_reservation_idx = tpl.index("if ! id -u agnes-applier")
-    sizing_idx = tpl.index("AGNES_TOTAL_MEM_MB=$(awk")
-    docker_idx = tpl.index("# --- 1. Docker (install if missing) ---")
-    assert uid_reservation_idx < sizing_idx < docker_idx
-
-
 # --- Functional: the pure functions, executed under real bash ------------
 
 

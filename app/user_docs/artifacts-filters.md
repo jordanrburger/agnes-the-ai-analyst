@@ -1,6 +1,6 @@
 ---
 title: Artifacts with search and filters
-summary: Try the Artifacts list with view tabs, Library-style filters, saved views and display choices, and tell us what you think.
+summary: Try the Artifacts list with view tabs, Library-style filters, saved views and display choices.
 section: Building with Agnes
 order: 32
 requires: artifacts_filters_preview
@@ -43,7 +43,8 @@ Below that sit the view's filters as chips: select a chip to change it, its
 another. The icon at the end of that row is **Display**, for the view's
 order, grouping and fields.
 While you create or edit a view, the search box and toolbar step aside. A view
-keeps the tab it starts from, its filters, its sort and its display choices.
+keeps the tab it starts from, its filters, its sort and its grouping and fields.
+The List or Grid layout is not part of a view: it is one choice for every tab.
 It does not keep a search; if one is active, the note says so. Each view needs its own name. The view becomes a tab of its
 own, named on the page with its description; when there are more views than
 fit, the rest wait under **more** after the tabs. Design systems, Content
@@ -60,7 +61,7 @@ the message brings a deleted view back. When tabs do not fit,
 the rest wait in the **more** menu after them, built-in tabs included; when
 the open view is in there, the menu is highlighted and offers to edit it.
 On a phone, one menu holds every view, Design systems and Trash.
-Display choices on the built-in tabs belong to each tab, so grouping My work
+Grouping and fields on the built-in tabs belong to each tab, so grouping My work
 does not regroup All I can see. A link to a saved view opened in a browser
 that does not have it shows its filters and says so. Saved views
 are yours alone and, for now, stay in the browser you made them in.
@@ -97,12 +98,17 @@ the search box, such as "Owner: You, Priya Raman" or "Tags, all of: board,
 q3". Select a chip to change its values, its × to remove it, or **Clear
 all**.
 
-Filters look at up to 200 artifacts in the view you are in, in the current
-order. When a place holds more, the page says so; search to reach the rest.
+The list loads 200 artifacts at a time, in the current order, and loads the
+next ones as you scroll to the end (or select **Load more**). The line under the
+list says how many of how many are loaded. A search, a single topic and a tag
+look through everything; the other filters look at the loaded artifacts, and a
+count with a + means more may match further down.
 
-**Display** first chooses the **Layout**: **List** (a table) or **Grid**,
-where each artifact is a card that opens with a small preview of how it
-looks now. A preview loads once its card comes near the screen. It is read
+**Display** first chooses the **Layout**: **Grid**, the default, where each
+artifact is a card that opens with a small preview of how it looks now, or
+**List** (a table). The layout you pick applies on every tab and is remembered
+in this browser. A preview loads once its card comes on screen and is let go
+when it scrolls away, so a long grid stays quick. It is read
 only: live data and the reader menu load only when you open the artifact
 itself. Select a card to see its details, as with a row. Each card has a checkbox
 in the corner of its preview, shown on hover and on every card once you have
@@ -110,19 +116,28 @@ ticked one, for the same actions on several artifacts as in the list. When an ar
 [cover image](/documentation/artifacts), the card shows it instead of the live preview. A card shows a plain
 placeholder when there is nothing to preview, for example in the trash.
 
-Display then sets the order under **Ordering**: last edited, created or title,
-and best match while you search. When the order is not the default, Display
+Display then sets the order under **Ordering**: last edited, created, title or
+most opened, and best match while you search. When the order is not the default, Display
 carries a dot and the bar above the list says so (for example "Sorted by
 title"). Display also groups the list by status,
 owner, agent, tag, access or when it was last edited, each group with a count
 that you can fold away, and chooses what each artifact shows: its status,
 tags, summary, marks (new, live data, open comments, link warnings), who made
-it, who can open it, and when it was created or last edited. An artifact with
+it, who can open it, how often it was opened (on artifacts you manage with
+readership on; off by default), and when it was created or last edited. An artifact with
 several tags appears under each of them, and tags are ordered as in your
 **Tags** list, most used first. {{ brand }} remembers your display
 choices in this browser, and **Reset to default** brings back the usual view.
-**New artifact** creates an artifact. On the Design systems tab, **New
-design system** creates a design system instead.
+**New artifact** opens a dialog to upload an HTML or Markdown file or paste
+Markdown, with who can open the link, a document type, a writing style and a
+design system. Publishing opens the new artifact. On the Design systems tab,
+**New design system** creates a design system instead.
+
+**What can artifacts do?** (the ⓘ button) shows six situations, each with a
+prompt to copy and hand your assistant. When All I can see or My
+work is empty, the same situations show in full, with **New artifact**.
+**My watches** on every view opens your [watches page](/me/artifact-watches), where
+you choose where notifications go.
 
 If nothing matches, the page says which filter to remove to get results back.
 
@@ -141,7 +156,10 @@ password or a public link that expires soon.
 
 The eye at the end of a row watches the artifact, your own included: you hear
 about new versions and comments on your default notification channel, which
-you choose on your [watches page](/me/artifact-watches). On everything you
+you choose on your [watches page](/me/artifact-watches). The first time you
+watch something without a channel, a dialog asks where changes should go: one
+of your channels, or a new one (your agent, or a URL of yours). That choice
+becomes your default, so the next watch is one click. On everything you
 watch the eye sits on a filled background; select it again to stop.
 
 ## Details beside the list
@@ -214,9 +232,7 @@ back, and Escape closes the menu. Pointing at a filter with the mouse opens it
 too. Tab moves through the rows, and Enter shows the details of the row you
 are on.
 
-## Giving feedback
+## Going back to the current page
 
-Use **Feedback** at the top of the page to give a thumbs up or down and, if
-you like, a short comment. Your vote is kept separately from the other new
-design, so you can rate both. To go back, use **Back to the current page**;
-your search and filters come along.
+Use **Back to the current page** to return to the current Artifacts page; your
+search and filters come along.

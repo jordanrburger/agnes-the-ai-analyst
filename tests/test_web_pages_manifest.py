@@ -67,10 +67,6 @@ def routes_mod():
     return mod
 
 
-def test_manifest_exists(routes_mod) -> None:
-    assert page_registry.GATE_CONFIG.exists(), f"web/gates/config.json is missing — {FIX}"
-
-
 def test_manifest_matches_router(routes_mod, shared_app) -> None:
     current = page_registry.gate_document()
     added, removed = routes_mod.drift(

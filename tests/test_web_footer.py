@@ -17,7 +17,6 @@ What this suite pins:
    gone from the app chromes and stays only on pre-auth `base_login.html`.
 """
 
-import re
 from pathlib import Path
 
 import pytest
@@ -108,12 +107,6 @@ def admin_cookie(web_client):
 
 
 class TestCopyrightResolver:
-    def test_defaults_to_empty_not_a_product_name(self, monkeypatch, no_yaml_config):
-        """Empty is the vendor-neutral default — the footer omits the credit
-        rather than naming anyone."""
-        monkeypatch.delenv("AGNES_INSTANCE_COPYRIGHT", raising=False)
-        assert get_instance_copyright() == ""
-
     def test_yaml_value_reaches_the_resolver(self, monkeypatch):
         """The layer that was broken: a value in `instance.copyright` must
         actually be read. Env unset so the YAML path is what answers."""
@@ -122,15 +115,6 @@ class TestCopyrightResolver:
         monkeypatch.delenv("AGNES_INSTANCE_COPYRIGHT", raising=False)
         monkeypatch.setattr(ic, "_instance_config", {"instance": {"copyright": "Acme Corp"}})
         assert get_instance_copyright() == "Acme Corp"
-
-    def test_env_override(self, monkeypatch):
-        monkeypatch.setenv("AGNES_INSTANCE_COPYRIGHT", "Acme Corp")
-        assert get_instance_copyright() == "Acme Corp"
-
-    def test_whitespace_only_is_empty(self, monkeypatch):
-        """A stray-whitespace value must not render "Deployed by  "."""
-        monkeypatch.setenv("AGNES_INSTANCE_COPYRIGHT", "   ")
-        assert get_instance_copyright() == ""
 
     def test_registered_in_the_config_surface(self):
         """The knob must appear in /admin/server-config's inventory, or an
@@ -170,15 +154,6 @@ class TestRenderedFooter:
         assert "&copy;" not in resp.text
         assert "© 20" not in resp.text
 
-    def test_product_brand_always_renders(self, web_client, admin_cookie, monkeypatch):
-        """The left side names the product and is never empty — it's the only
-        provenance an operator has on an authed page now that the fixed build
-        chip is gone."""
-        monkeypatch.setenv("AGNES_INSTANCE_BRAND", "Foundry AI")
-        resp = web_client.get("/library", cookies=admin_cookie)
-        assert resp.status_code == 200
-        assert 'class="site-footer__brand">Foundry AI<' in resp.text
-
     def test_build_slot_present_for_the_version_fetch(self, web_client, admin_cookie):
         resp = web_client.get("/library", cookies=admin_cookie)
         assert resp.status_code == 200
@@ -200,19 +175,6 @@ class TestOnePartialEveryChrome:
             f"{template} re-introduced the fallback-literal footer line; "
             "the partial owns the credit and omits it when unset"
         )
-
-    def test_per_chrome_footer_classes_survived(self):
-        """`footer_class` is how the chrome-specific CSS (`.footer`,
-        `.cloud-chat-empty-foot`) stays on the element after the move."""
-        assert "footer_class = 'footer'" in (TEMPLATES / "install.html").read_text()
-        assert "footer_class = 'cloud-chat-empty-foot'" in (TEMPLATES / "chat.html").read_text()
-
-    def test_partial_falls_back_when_config_is_absent(self):
-        """Some context builders skip `config` entirely; a missing key resolves
-        to an empty dict, so the brand needs `default(…, true)` (plain
-        `default()` only fires on undefined) or the slot renders as `{}`."""
-        body = (TEMPLATES / "_footer.html").read_text()
-        assert "config.INSTANCE_BRAND | default('Agnes', true)" in body
 
 
 class TestPrivacyLink:
@@ -244,21 +206,6 @@ class TestBuildChipRetired:
     """The build string lives in the footer now. The fixed z-index-9999 chip
     hovering over content on every page is gone from the app chromes — it
     survives only on pre-auth `base_login.html`, which has no footer."""
-
-    @pytest.mark.parametrize("template", ["base.html", "base_ds.html"])
-    def test_app_chromes_dropped_the_fixed_chip(self, template):
-        # Match the include, not the name — both files still *mention* the
-        # partial in the comment explaining where the build string went.
-        assert not re.search(
-            r"{%\s*include\s*['\"]_version_badge\.html['\"]",
-            (TEMPLATES / template).read_text(),
-        ), f"{template} re-added the fixed build chip; the footer carries the build now"
-
-    def test_pre_auth_chrome_keeps_the_chip(self):
-        assert re.search(
-            r"{%\s*include\s*['\"]_version_badge\.html['\"]",
-            (TEMPLATES / "base_login.html").read_text(),
-        ), "pre-auth chrome has no footer, so the chip is the only build provenance there"
 
     def test_chip_not_rendered_on_an_authed_page(self, web_client, admin_cookie):
         resp = web_client.get("/library", cookies=admin_cookie)

@@ -228,26 +228,22 @@ def test_email_verify_get_rate_limited_after_10_requests(app_with_ratelimit, fre
     assert statuses[10] == 429, f"expected 11th to 429, got {statuses[10]} (full: {statuses})"
 
 
-def test_rate_limit_disabled_via_env(monkeypatch, fresh_db):
-    """``AGNES_AUTH_RATELIMIT_ENABLED=0`` (operator escape hatch) must let
-    every request through, no matter how many fire in the same window."""
-    monkeypatch.setenv("TESTING", "1")
-    monkeypatch.setenv("JWT_SECRET_KEY", "test-jwt-secret-key-minimum-32-chars!!")
-    # Email is opt-in-only by default (B6) — name it explicitly, this test is
-    # about the rate-limit escape hatch, not the default-offering policy.
-    monkeypatch.setenv("AGNES_AUTH_PROVIDERS", "email,password")
-    from app.auth.rate_limit import limiter
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        pytest.param("0", False, id="zero"),
+        pytest.param("false", False, id="false"),
+        pytest.param("OFF", False, id="off"),
+        pytest.param("no", False, id="no"),
+        pytest.param("1", True, id="one"),
+        pytest.param(None, True, id="unset"),
+    ],
+)
+def test_rate_limit_disabled_via_env(monkeypatch, value, expected):
+    from app.auth import rate_limit
 
-    limiter.enabled = False  # mirrors what the env-var would do at module load
-    limiter.reset()
-    from app.main import app
-
-    client = TestClient(app)
-    statuses = [
-        client.post(
-            "/auth/email/send-link",
-            json={"email": f"x{i}@example.com"},
-        ).status_code
-        for i in range(20)
-    ]
-    assert all(s == 200 for s in statuses), f"unexpected throttling: {statuses}"
+    if value is None:
+        monkeypatch.delenv("AGNES_AUTH_RATELIMIT_ENABLED", raising=False)
+    else:
+        monkeypatch.setenv("AGNES_AUTH_RATELIMIT_ENABLED", value)
+    assert rate_limit._enabled_default() is expected

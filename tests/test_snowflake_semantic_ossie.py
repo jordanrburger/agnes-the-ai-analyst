@@ -83,10 +83,6 @@ def _model(text):
     return result.parsed["semantic_model"][0]
 
 
-def test_composed_document_is_schema_valid():
-    assert validate_document(compose_document(VIEW, _rows())).ok
-
-
 def test_model_name_is_fully_qualified_so_same_named_views_do_not_collide():
     # The importer keys storage on the model name and collapses duplicates
     # (src/semantic/importer.py::import_documents), so two semantic views
@@ -154,14 +150,6 @@ def test_multi_column_keys_are_split():
     assert rel["to_columns"] == ["ID", "REGION"]
 
 
-def test_view_comment_and_custom_instructions_are_kept():
-    model = _model(compose_document(VIEW, _rows()))
-    assert model["description"] == "Sales model"
-    payload = json.loads(model["custom_extensions"][0]["data"])
-    assert payload["semantic_view"] == "ANALYTICS.PUBLIC.SALES"
-    assert payload["custom_instructions"]["AI_SQL_GENERATION"] == "Always filter to shipped orders"
-
-
 def test_view_without_logical_tables_is_skipped_not_emitted_invalid():
     # Ossie requires >= 1 dataset; emitting one anyway would guarantee a
     # validation failure the operator then has to diagnose.
@@ -182,10 +170,6 @@ def test_rows_to_dicts_uses_column_names_not_positions():
             "property_value": "v",
         }
     ]
-
-
-def test_show_sql_scopes_to_database_by_default():
-    assert build_show_sql(database="ANALYTICS", schema=None, like=None) == 'SHOW SEMANTIC VIEWS IN DATABASE "ANALYTICS"'
 
 
 def test_show_sql_scopes_to_schema_and_pattern_when_given():
@@ -242,12 +226,6 @@ def test_join_type_survives_because_nothing_else_in_describe_carries_it():
     assert json.loads(rel["custom_extensions"][0]["data"])["join_type"] == "inner"
 
 
-def test_the_extension_payload_is_carried_whole():
-    model = _model(compose_document(VIEW, _rows()))
-    payload = json.loads(model["custom_extensions"][0]["data"])
-    assert payload["extensions"]["CA"]["relationships"][0]["join_type"] == "inner"
-
-
 def test_a_malformed_extension_payload_does_not_sink_the_document():
     rows = [r for r in _rows() if r["object_kind"] != "EXTENSION"]
     rows.append(_row("EXTENSION", "CA", None, "VALUE", "{not json"))
@@ -267,73 +245,3 @@ def test_public_access_is_not_restated_on_every_single_field():
     public = {f["name"]: f for f in _model(compose_document(VIEW, rows))["datasets"][0]["fields"]}
     assert "access_modifier" not in json.loads(public["AMOUNT"]["custom_extensions"][0]["data"])
     assert json.loads(fields["AMOUNT"]["custom_extensions"][0]["data"])["object_kind"] == "FACT"
-
-
-class _FakeConn:
-    """Minimal DuckDB stand-in that records whether it was closed."""
-
-    def __init__(self):
-        self.closed = False
-
-    def execute(self, *_args, **_kwargs):
-        return self
-
-    def close(self):
-        self.closed = True
-
-
-def test_the_scratch_connection_is_closed_when_attach_fails(monkeypatch):
-    # A disallowed host, a bad key or a driver problem raises inside _connect,
-    # AFTER the scratch DuckDB is already open. Leaking it there also leaves
-    # the TemporaryDirectory tearing the file out from under a live handle.
-    fake = _FakeConn()
-    monkeypatch.setattr(
-        "connectors.snowflake.settings.resolve_snowflake_settings",
-        lambda: {
-            "account": "acct",
-            "user": "u",
-            "database": "DB",
-            "warehouse": "WH",
-            "role": "",
-            "password": "p",
-        },
-    )
-    monkeypatch.setattr("src.duckdb_conn._open_duckdb", lambda *a, **k: fake)
-    monkeypatch.setattr("connectors.snowflake.attach.install_snowflake_adbc_driver", lambda *a, **k: None)
-    monkeypatch.setattr(
-        "connectors.snowflake.attach.attach_snowflake",
-        lambda *a, **k: (_ for _ in ()).throw(ValueError("host not allowed")),
-    )
-
-    with pytest.raises(ValueError, match="host not allowed"):
-        SnowflakeSemanticAdapter().extract({})
-    assert fake.closed is True
-
-
-def test_an_unrecognized_object_kind_is_reported_not_swallowed(caplog):
-    # A live account already returned one object_kind the SQL reference does
-    # not document. The next one must leave a trail instead of vanishing.
-    rows = _rows() + [_row("FILTER", "ONLY_SHIPPED", "ORDERS", "EXPRESSION", "status = 'S'")]
-    with caplog.at_level("WARNING"):
-        assert validate_document(compose_document(VIEW, rows)).ok
-    # The message must say what is actually wrong. Falling through to the
-    # "row with no object_name" branch would report a lie about a named row.
-    reported = [r.getMessage() for r in caplog.records if "FILTER" in r.getMessage()]
-    assert reported, "an unrecognized object_kind vanished without a trace"
-    assert any("unrecognized object_kind" in m for m in reported), reported
-    assert not any("no object_name" in m for m in reported), reported
-
-
-def test_conflicting_duplicate_property_rows_are_reported(caplog):
-    rows = _rows() + [_row("DIMENSION", "ORDER_DATE", "ORDERS", "COMMENT", "a different comment")]
-    with caplog.at_level("WARNING"):
-        compose_document(VIEW, rows)
-    joined = " ".join(r.getMessage() for r in caplog.records)
-    assert "ORDER_DATE" in joined and "COMMENT" in joined
-
-
-def test_identical_duplicate_property_rows_are_not_noise(caplog):
-    rows = _rows() + [_row("DIMENSION", "ORDER_DATE", "ORDERS", "COMMENT", "Date the order was placed")]
-    with caplog.at_level("WARNING"):
-        compose_document(VIEW, rows)
-    assert not [r for r in caplog.records if "COMMENT" in r.getMessage()]

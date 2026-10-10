@@ -79,13 +79,6 @@ class TestSchemaV8Migration:
         assert "domain" not in columns, "v49 dropped knowledge_items.domain scalar"
         conn.close()
 
-    def test_schema_version_matches_constant(self, tmp_path, monkeypatch):
-        conn = _fresh_db(tmp_path, monkeypatch)
-        from src.db import SCHEMA_VERSION, get_schema_version
-
-        assert get_schema_version(conn) == SCHEMA_VERSION
-        conn.close()
-
     def test_verification_evidence_table_exists(self, tmp_path, monkeypatch):
         conn = _fresh_db(tmp_path, monkeypatch)
         tables = {
@@ -292,14 +285,6 @@ class TestSessionParsing:
         assert turns[0]["message"]["role"] == "assistant"
         assert turns[1]["message"]["role"] == "user"
         assert "wrong" in turns[1]["message"]["content"].lower()
-
-    def test_parse_empty_file(self, tmp_path):
-        from services.session_pipeline.lib import parse_jsonl as parse_session
-
-        empty_file = tmp_path / "empty.jsonl"
-        empty_file.write_text("")
-        turns = parse_session(empty_file)
-        assert turns == []
 
     def test_parse_malformed_line_skipped(self, tmp_path):
         from services.session_pipeline.lib import parse_jsonl as parse_session

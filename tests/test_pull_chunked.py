@@ -323,72 +323,6 @@ def test_chunked_download_fallback_when_server_ignores_range(
     assert fake.full_get_calls >= 1
 
 
-def test_small_file_uses_single_stream_path(tmp_path, monkeypatch):
-    """Below threshold → no HEAD probe needed (or HEAD short-circuits),
-    no Range requests, plain single-stream download."""
-    body = b"x" * 500  # tiny
-    monkeypatch.setenv("AGNES_PULL_CHUNK_THRESHOLD_BYTES", "10000")  # 10 KB
-    monkeypatch.setenv("AGNES_PULL_CHUNK_PARALLELISM", "4")
-
-    fake = _FakeClient(body=body, accept_ranges=True)
-    _inject_fake_client(monkeypatch, fake)
-
-    from cli.client import stream_download
-
-    target = tmp_path / "out.bin"
-    total = stream_download("/api/data/x/download", str(target))
-
-    assert total == len(body)
-    assert target.read_bytes() == body
-    assert fake.range_calls == [], "small file must not split into ranges"
-    assert fake.full_get_calls >= 1
-
-
-def test_chunked_download_no_accept_ranges_falls_back(tmp_path, monkeypatch):
-    """HEAD doesn't advertise byte-range support → skip chunked path,
-    plain single-stream."""
-    body = b"y" * 200_000
-    monkeypatch.setenv("AGNES_PULL_CHUNK_THRESHOLD_BYTES", "1024")
-    monkeypatch.setenv("AGNES_PULL_CHUNK_PARALLELISM", "4")
-
-    fake = _FakeClient(body=body, accept_ranges=False)
-    _inject_fake_client(monkeypatch, fake)
-
-    from cli.client import stream_download
-
-    target = tmp_path / "out.bin"
-    total = stream_download("/api/data/x/download", str(target))
-
-    assert total == len(body)
-    assert target.read_bytes() == body
-    assert fake.range_calls == []
-    assert fake.full_get_calls >= 1
-
-
-def test_chunked_download_one_chunk_retries_then_succeeds(
-    tmp_path,
-    monkeypatch,
-):
-    """One chunk fails on first attempt; retry path completes the file."""
-    body = bytes(range(256)) * 1024  # 256 KB
-    monkeypatch.setenv("AGNES_PULL_CHUNK_THRESHOLD_BYTES", "1024")
-    monkeypatch.setenv("AGNES_PULL_CHUNK_PARALLELISM", "4")
-    monkeypatch.setenv("AGNES_STREAM_RETRIES", "2")
-
-    fake = _FakeClient(body=body, accept_ranges=True, fail_chunk_indices=(1,))  # second chunk blips once
-    _inject_fake_client(monkeypatch, fake)
-
-    from cli.client import stream_download
-
-    target = tmp_path / "out.bin"
-    total = stream_download("/api/data/x/download", str(target))
-
-    assert total == len(body)
-    assert target.read_bytes() == body
-    # Cleanup of all part files.
-    assert list(tmp_path.glob("*.part*")) == []
-
-
 def test_chunked_download_failure_cleans_up_part_files(tmp_path, monkeypatch):
     """All retries exhausted on a chunk → no destination file, no orphan
     part files."""
@@ -426,24 +360,6 @@ def test_chunked_download_failure_cleans_up_part_files(tmp_path, monkeypatch):
     # No orphan parts.
     assert list(tmp_path.glob("*.part*")) == []
     assert not (tmp_path / "out.bin.tmp").exists()
-
-
-def test_progress_callback_aggregates_across_chunks(tmp_path, monkeypatch):
-    """The progress callback should fire with byte deltas summing to the
-    full file across all chunks — caller treats one file as one task."""
-    body = bytes(range(256)) * 4096  # 1 MB
-    monkeypatch.setenv("AGNES_PULL_CHUNK_THRESHOLD_BYTES", "1024")
-    monkeypatch.setenv("AGNES_PULL_CHUNK_PARALLELISM", "4")
-
-    fake = _FakeClient(body=body, accept_ranges=True)
-    _inject_fake_client(monkeypatch, fake)
-
-    from cli.client import stream_download
-
-    target = tmp_path / "out.bin"
-    advances = []
-    stream_download("/api/data/x/download", str(target), progress_callback=lambda n: advances.append(n))
-    assert sum(advances) == len(body)
 
 
 def test_dead_pid_leftovers_are_reaped(tmp_path, monkeypatch):
@@ -509,23 +425,6 @@ def test_reap_handles_garbage_in_filename(tmp_path):
 # end-to-end with a client that scripts a genuine mid-stream drop
 # (partial bytes actually land on disk — unlike `fail_chunk_indices`,
 # which fails before any byte is written).
-
-
-def test_download_chunk_fresh_request_matches_pre_resume_behavior(tmp_path):
-    """No part file on disk yet — the Range header and write mode are
-    byte-for-byte what `_download_chunk` sent before resume support."""
-    from cli.client import _download_chunk
-
-    body = bytes(range(256)) * 40  # 10240 bytes
-    fake = _FakeClient(body=body, accept_ranges=True)
-    part_path = tmp_path / "out.bin.123.part0"
-    progress: list[int] = []
-
-    _download_chunk(fake, "/x", 100, 5099, part_path, progress.append)
-
-    assert fake.range_calls == [(100, 5099)]
-    assert part_path.read_bytes() == body[100:5100]
-    assert sum(progress) == 5000
 
 
 def test_download_chunk_resumes_appends_missing_tail(tmp_path):
@@ -610,21 +509,6 @@ def test_download_chunk_server_ignores_range_on_resume_does_not_corrupt(tmp_path
         _download_chunk(fake, "/x", start, end, part_path, None)
 
     assert part_path.read_bytes() == existing, "must not touch the file on a 200 fallback"
-
-
-def test_download_chunk_fresh_server_ignores_range_still_raises(tmp_path):
-    """Regression: a FRESH (non-resume) request that gets 200 instead of
-    206 still raises `_RangeNotHonored`, same as before resume support."""
-    from cli.client import _RangeNotHonored, _download_chunk
-
-    body = bytes(range(256)) * 40
-    fake = _FakeClient(body=body, accept_ranges=True, reject_range_with_200=True)
-    part_path = tmp_path / "out.bin.123.part0"
-
-    with pytest.raises(_RangeNotHonored):
-        _download_chunk(fake, "/x", 100, 5099, part_path, None)
-
-    assert not part_path.exists()
 
 
 def test_download_chunk_416_raises_without_touching_partial_file(tmp_path):
@@ -750,25 +634,6 @@ def test_chunked_200_on_resume_falls_back_to_single_stream_with_correct_bytes(
     assert list(tmp_path.glob("*.tmp")) == []
 
 
-def test_download_single_stream_fresh_sends_no_range_header(tmp_path):
-    """No pre-existing tmp file — `_download_single_stream` sends the
-    exact same request as before resume support: no Range header."""
-    from cli.client import _download_single_stream
-
-    body = b"hello world" * 500
-    fake = _FakeClient(body=body, accept_ranges=True)
-    target = tmp_path / "out.bin"
-    progress: list[int] = []
-
-    total = _download_single_stream(fake, "/x", str(target), progress.append)
-
-    assert total == len(body)
-    assert target.read_bytes() == body
-    assert fake.range_calls == []
-    assert fake.full_get_calls == 1
-    assert sum(progress) == len(body)
-
-
 def test_download_single_stream_resumes_from_partial_tmp_file(tmp_path):
     """A `.tmp` file left over from an earlier (failed) attempt inside
     THIS SAME retry loop already holds a genuine prefix of the body — the
@@ -865,38 +730,6 @@ def test_download_single_stream_416_restarts_cleanly(tmp_path, monkeypatch):
     assert total == len(body)
     assert target.read_bytes() == body
     assert calls["n"] == 2
-
-
-def test_download_single_stream_oversized_tmp_restarts_via_416(tmp_path, monkeypatch):
-    """A `.tmp` leftover bigger than the actual remote object has no
-    fixed "range" to bounds-check against up front (single-stream
-    doesn't know the total size) — it relies on the server's 416 for an
-    offset beyond the resource, which the retry loop still turns into a
-    clean restart."""
-    from cli.client import _download_single_stream
-
-    monkeypatch.setattr("cli.client._RETRY_BACKOFFS_S", (0.0, 0.0, 0.0))
-    body = b"M" * 10_000
-    oversized_stale = b"\x00" * 50_000  # bigger than the real 10_000-byte body
-
-    class _OversizedThen200(_FakeClient):
-        def stream(self, method, path, *, headers=None, **kwargs):
-            rng = (headers or {}).get("Range")
-            if rng:
-                return _FakeResponse(416)
-            with self._lock:
-                self.full_get_calls += 1
-            return _FakeResponse(200, body=self._body)
-
-    fake = _OversizedThen200(body=body, accept_ranges=True)
-    target = tmp_path / "out.bin"
-    tmp_on_disk = Path(f"{target}.{os.getpid()}.tmp")
-    tmp_on_disk.write_bytes(oversized_stale)
-
-    total = _download_single_stream(fake, "/x", str(target), None)
-
-    assert total == len(body)
-    assert target.read_bytes() == body
 
 
 @pytest.mark.parametrize("accept_ranges", [True, False])

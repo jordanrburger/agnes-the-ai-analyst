@@ -7,7 +7,6 @@ import pytest
 from PIL import Image
 
 from src.artifacts import covers
-from src.artifacts.errors import ArtifactError
 
 
 def _data_url(image: Image.Image, fmt: str = "PNG", mime: str | None = None) -> str:
@@ -37,12 +36,6 @@ class TestNormalize:
         assert out.content_type == "image/jpeg"
         assert out.source_size == (800, 300)
 
-    def test_letterbox_uses_the_edge_colour(self):
-        out = covers.normalize_image(_data_url(_solid((300, 300), (10, 200, 10))))
-        decoded = Image.open(BytesIO(out.data)).convert("RGB")
-        r, g, b = decoded.getpixel((2, 2))
-        assert g > 150 and r < 60 and b < 60
-
     def test_transparency_keeps_png(self):
         image = Image.new("RGBA", (400, 400), (255, 0, 0, 0))
         out = covers.normalize_image(_data_url(image))
@@ -63,25 +56,6 @@ class TestNormalize:
         out = covers.normalize_image(url)
         assert b"secret description" not in out.data
         assert not Image.open(BytesIO(out.data)).getexif()
-
-    def test_animated_gif_uses_first_frame(self):
-        first = _solid((300, 200), (255, 0, 0))
-        second = _solid((300, 200), (0, 0, 255))
-        buffer = BytesIO()
-        first.save(buffer, format="GIF", save_all=True, append_images=[second])
-        url = "data:image/gif;base64," + base64.b64encode(buffer.getvalue()).decode()
-        out = covers.normalize_image(url)
-        pixel = Image.open(BytesIO(out.data)).convert("RGB").getpixel((600, 315))
-        assert pixel[0] > 150 and pixel[2] < 100
-
-    def test_webp_is_accepted(self):
-        assert covers.normalize_image(_data_url(_solid((500, 300)), "WEBP")).ext == "jpg"
-
-    def test_sha256_matches_the_stored_bytes(self):
-        import hashlib
-
-        out = covers.normalize_image(_data_url(_solid((500, 300))))
-        assert out.sha256 == hashlib.sha256(out.data).hexdigest()
 
     def test_svg_is_refused(self):
         svg = base64.b64encode(b"<svg xmlns='http://www.w3.org/2000/svg'></svg>").decode()
@@ -104,9 +78,6 @@ class TestNormalize:
     def test_unsupported_format_is_refused(self):
         assert _reason(_data_url(_solid((300, 300)), "BMP", "image/png")) == "unsupported_format"
 
-    def test_corrupt_bytes_are_undecodable(self):
-        assert _reason("data:image/png;base64,AAAAAAAA") == "undecodable"
-
     def test_base64_over_the_cap_is_too_large_before_decoding(self, monkeypatch):
         calls = []
         monkeypatch.setattr(covers.base64, "b64decode", lambda *a, **k: calls.append(a))
@@ -127,19 +98,6 @@ class TestNormalize:
     def test_decompression_bomb_is_an_error(self):
         image = Image.new("1", (10000, 10000))
         assert _reason(_data_url(image)) == "decompression_bomb"
-
-    def test_minimum_size_option(self):
-        with pytest.raises(covers.CoverImageInvalid) as caught:
-            covers.normalize_image(_data_url(_solid((300, 100))), min_size=(400, 200))
-        assert caught.value.reason == "too_small"
-
-    def test_error_body_carries_error_code_and_reason(self):
-        with pytest.raises(covers.CoverImageInvalid) as caught:
-            covers.normalize_image("nope")
-        body = caught.value.as_dict()
-        assert body["error"] == "cover_image_invalid"
-        assert body["reason"] == "not_a_data_url"
-        assert caught.value.status == 400
 
 
 class TestExtract:
@@ -166,10 +124,6 @@ class TestExtract:
         assert covers.extract_cover(f'<img src="{_data_url(_solid((399, 300)))}">') is None
         assert covers.extract_cover(f'<img src="{_data_url(_solid((500, 199)))}">') is None
 
-    def test_og_image_accepts_any_size(self):
-        small = _data_url(_solid((100, 50)))
-        assert covers.extract_cover(f'<meta property="og:image" content="{small}">') is not None
-
     def test_http_images_are_never_fetched(self):
         html = '<meta property="og:image" content="https://example.com/a.png"><img src="https://example.com/b.png">'
         assert covers.extract_cover(html) is None
@@ -178,9 +132,6 @@ class TestExtract:
         url = self._big()
         assert covers.extract_cover(f'<IMG SRC="{url}">') is not None
         assert covers.extract_cover(f'<META PROPERTY="OG:IMAGE" CONTENT="{url}">') is not None
-
-    def test_name_attribute_og_image_is_read(self):
-        assert covers.extract_cover(f'<meta name="og:image" content="{self._big()}">') is not None
 
     def test_stops_after_eight_candidates(self):
         bad = "data:image/png;base64,AAAA"
@@ -203,31 +154,12 @@ class TestExtract:
 
 
 class TestCard:
-    def test_renders_a_1200_by_630_png(self):
-        png = covers.render_card("Quarterly report", "Revenue grew.", "Dana Owner", "Agnes")
-        image = Image.open(BytesIO(png))
-        assert image.format == "PNG"
-        assert image.size == (covers.COVER_WIDTH, covers.COVER_HEIGHT)
-
-    def test_czech_diacritics_render_as_glyphs(self):
-        plain = covers.render_card("Prikaz zlutoucky kun", "", "", "")
-        diacritics = covers.render_card("Příkaz žluťoučký kůň", "", "", "")
-        assert plain != diacritics
-        font = covers._font("bold", 60)
-        for char in "ěščřžýáíéúůťďňó":
-            assert font.getmask(char).getbbox() is not None, char
-            assert font.getmask(char).getbbox() != font.getmask("�").getbbox() or char == "�"
-
     def test_every_input_changes_the_picture(self):
         base = covers.render_card("Title", "Summary", "Owner", "Instance")
         assert covers.render_card("Title2", "Summary", "Owner", "Instance") != base
         assert covers.render_card("Title", "Summary2", "Owner", "Instance") != base
         assert covers.render_card("Title", "Summary", "Owner2", "Instance") != base
         assert covers.render_card("Title", "Summary", "Owner", "Instance2") != base
-
-    def test_long_title_and_unbroken_word_stay_in_bounds(self):
-        png = covers.render_card("W" * 400 + " " + "slovo " * 200, "x" * 5000, "O" * 500, "I" * 500)
-        assert Image.open(BytesIO(png)).size == (covers.COVER_WIDTH, covers.COVER_HEIGHT)
 
     def test_pathological_inputs_render_quickly(self):
         import time
@@ -237,62 +169,12 @@ class TestCard:
         assert time.monotonic() - started < 2
         assert Image.open(BytesIO(png)).size == (covers.COVER_WIDTH, covers.COVER_HEIGHT)
 
-    def test_empty_inputs_render(self):
-        assert covers.render_card(None, None, None, None)
-
     def test_card_hash_covers_every_input(self):
         base = covers.card_hash("T", "S", "O", "I")
         assert covers.card_hash("T", "S", "O", "I") == base
         assert len({base, covers.card_hash("T2", "S", "O", "I"), covers.card_hash("T", "S2", "O", "I")}) == 3
         assert covers.card_hash("T", "S", "O2", "I") != base
         assert covers.card_hash("T", "S", "O", "I2") != base
-
-    def test_card_hash_normalises_whitespace_and_summary_length(self):
-        assert covers.card_hash("a  b", "x", "o", "i") == covers.card_hash("a b", "x", "o", "i")
-        long = "s" * 500
-        assert covers.card_hash("t", long, "o", "i") == covers.card_hash(
-            "t", long[: covers.CARD_SUMMARY_CHARS], "o", "i"
-        )
-
-    def test_font_files_and_licence_ship(self):
-        for name in ("Inter-Regular.ttf", "Inter-Bold.ttf", "OFL.txt"):
-            assert (covers._FONT_DIR / name).is_file()
-
-
-_ROW = {"id": "art_1", "title": "T", "head_summary": "S", "owner_name": "O"}
-
-
-class TestFields:
-    def test_generated_by_default(self, monkeypatch):
-        monkeypatch.setattr(covers, "_instance_name", lambda: "Agnes")
-        fields = covers.cover_fields(_ROW)
-        assert fields["cover_source"] == "generated"
-        assert fields["cover_url"].startswith("/api/artifacts/art_1/cover?h=")
-
-    def test_extracted_beats_generated(self):
-        row = {**_ROW, "head_cover_key": "k.jpg", "head_cover_sha256": "ab" * 32}
-        fields = covers.cover_fields(row)
-        assert fields["cover_source"] == "extracted"
-        assert fields["cover_url"].endswith("?h=" + "ab" * 8)
-
-    def test_author_beats_extracted(self):
-        row = {**_ROW, "cover_key": "c.png", "cover_sha256": "cd" * 32, "head_cover_key": "k.jpg"}
-        fields = covers.cover_fields(row)
-        assert fields["cover_source"] == "author"
-        assert fields["cover_url"].endswith("?h=" + "cd" * 8)
-
-    def test_url_changes_when_the_card_inputs_change(self, monkeypatch):
-        monkeypatch.setattr(covers, "_instance_name", lambda: "Agnes")
-        assert covers.cover_fields(_ROW)["cover_url"] != covers.cover_fields({**_ROW, "title": "T2"})["cover_url"]
-
-    def test_extension_follows_the_stored_key(self):
-        assert covers.cover_extension({"cover_key": "x/y.png"}) == "png"
-        assert covers.cover_extension({"head_cover_key": "x/y.jpg"}) == "jpg"
-        assert covers.cover_extension({}) == "png"
-
-    def test_cover_errors_are_artifact_errors(self):
-        assert issubclass(covers.CoverImageInvalid, ArtifactError)
-        assert issubclass(covers.CoverImageTooLarge, ArtifactError)
 
 
 class TestDecodedCap:

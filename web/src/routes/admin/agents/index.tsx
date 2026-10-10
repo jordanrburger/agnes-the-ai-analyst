@@ -202,9 +202,8 @@ function AdminAgentsRoute() {
                 tone="warn"
                 id="adm-ag-leavers"
                 action={{
-                  label: 'Show only these →',
+                  label: 'Show only these',
                   href: '/admin/agents?owner=left',
-                  variant: 'primary',
                 }}
               >
                 {leaverText(inventory.leaver_count, inventory.leaver_tokens)}

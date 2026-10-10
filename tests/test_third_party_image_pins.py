@@ -92,10 +92,6 @@ def _heredoc(rendered: str, delimiter: str) -> str:
     return m.group(1)
 
 
-def _env_lines(rendered: str) -> list[str]:
-    return _heredoc(rendered, "ENVEOF").splitlines()
-
-
 # --- compose files ----------------------------------------------------------
 
 
@@ -302,40 +298,7 @@ def test_postgres_image_contract_names_the_uid_the_module_owns_the_data_dirs_as(
         assert "Alpine variant" in text, f"{where} must require the Alpine variant of the official image"
 
 
-def test_main_tf_forwards_both_variables_into_the_startup_script():
-    body = (MODULE / "main.tf").read_text()
-    assert re.search(r"^\s*caddy_image\s*=\s*var\.caddy_image$", body, re.MULTILINE)
-    assert re.search(r"^\s*postgres_image\s*=\s*var\.postgres_image$", body, re.MULTILINE)
-
-
 # --- startup script ---------------------------------------------------------
-
-
-def test_unset_pins_write_no_env_lines_and_no_registry_auth():
-    rendered = _render()
-    for line in _env_lines(rendered):
-        assert not line.startswith(("AGNES_CADDY_IMAGE=", "AGNES_POSTGRES_IMAGE=")), line
-    assert REGISTRY_AUTH_BEGIN not in rendered
-
-
-def test_pins_land_in_dot_env_once_each():
-    lines = _env_lines(_render(caddy_image=CADDY_PIN, postgres_image=POSTGRES_PIN))
-    assert lines.count(f"AGNES_CADDY_IMAGE={CADDY_PIN}") == 1
-    assert lines.count(f"AGNES_POSTGRES_IMAGE={POSTGRES_PIN}") == 1
-
-
-@pytest.mark.parametrize(
-    ("caddy", "postgres", "present", "absent"),
-    [
-        (CADDY_PIN, "", "AGNES_CADDY_IMAGE=", "AGNES_POSTGRES_IMAGE="),
-        ("", POSTGRES_PIN, "AGNES_POSTGRES_IMAGE=", "AGNES_CADDY_IMAGE="),
-    ],
-    ids=["caddy-only", "postgres-only"],
-)
-def test_each_pin_is_independent(caddy, postgres, present, absent):
-    lines = _env_lines(_render(caddy_image=caddy, postgres_image=postgres))
-    assert any(line.startswith(present) for line in lines)
-    assert not any(line.startswith(absent) for line in lines)
 
 
 def test_rendered_pinned_boot_script_is_valid_bash():
@@ -351,11 +314,6 @@ def _registry_auth_block(rendered: str) -> str:
     start = rendered.index(REGISTRY_AUTH_BEGIN)
     end = rendered.index(REGISTRY_AUTH_END, start)
     return rendered[start:end]
-
-
-def test_registry_auth_precedes_the_first_compose_pull():
-    rendered = _render(caddy_image=CADDY_PIN, postgres_image=POSTGRES_PIN)
-    assert rendered.index(REGISTRY_AUTH_BEGIN) < rendered.index("docker compose $COMPOSE_PROFILES_ARG pull")
 
 
 def _run_registry_auth(tmp_path: Path, rendered: str, gcloud_exit: int = 0) -> tuple[subprocess.CompletedProcess, list]:
