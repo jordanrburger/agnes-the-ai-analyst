@@ -201,6 +201,18 @@ class LiveDataService:
             raw, remote_allowed=bool(artifact.get("remote_allowed")), catalog=self.catalog, trusted=True
         )
 
+    def _reader_capability(self, query: Any) -> dict[str, Any]:
+        capability: dict[str, Any] = {"reader_filters": [], "reader_time_range": False}
+        if query.metric is None or not (query.reader_filters or query.reader_time_range):
+            return capability
+        from src.artifacts.filtered_runs import FilteredRuns
+
+        try:
+            _approval, allowed, allow_range = FilteredRuns(self)._policy(query)
+        except Exception:
+            return capability
+        return {"reader_filters": sorted(allowed), "reader_time_range": allow_range}
+
     def manifest_for(self, artifact: dict, *, viewer: dict | None = None) -> dict:
         """What ``GET /p/{s}/data`` answers: queries, mode and freshness."""
         mode = artifact.get("data_mode") or "none"
@@ -229,6 +241,7 @@ class LiveDataService:
                 "last_attempt_at": None,
                 "auto_refresh_due": query.name in due,
             }
+            entry.update(self._reader_capability(query))
             if mode == "shared" and query.name in rows:
                 row = rows[query.name]
                 refreshed = _aware(row.get("refreshed_at"))

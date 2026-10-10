@@ -28,6 +28,7 @@
 
   var STYLE = [
     "agnes-filter,agnes-time-filter{display:inline-block;margin:0 1rem 1rem 0;font-family:var(--agnes-font,var(--ds-font-body,inherit));color:var(--agnes-text,var(--ds-text,inherit))}",
+    "agnes-filter[hidden],agnes-time-filter[hidden]{display:none}",
     ".agnes-filter-box{display:flex;flex-wrap:wrap;align-items:center;gap:.4rem}",
     ".agnes-filter-box label{display:flex;flex-direction:column;gap:.2rem;font-size:.85em;color:var(--agnes-muted,var(--ds-muted,#667085))}",
     "agnes-kpi,agnes-table,agnes-chart,agnes-provenance{display:block;box-sizing:border-box;font-family:var(--agnes-font,var(--ds-font-body,inherit));color:var(--agnes-text,var(--ds-text,inherit))}",
@@ -197,9 +198,21 @@
     };
   }
 
+  function selectionRefused(name, selection) {
+    var entry = typeof window.Agnes.query === "function" ? window.Agnes.query(name) : null;
+    if (!entry || !Array.isArray(entry.reader_filters)) { return false; }
+    var dims = Object.keys(selection.filters);
+    return dims.some(function (dim) { return entry.reader_filters.indexOf(dim) < 0; }) ||
+      (!!selection.range && !entry.reader_time_range);
+  }
+
   function fetchQuery(name, selection) {
     if (!name) { return Promise.resolve(normalise(null)); }
     var canon = canonical(selection);
+    if (canon && selectionRefused(name, selection)) {
+      var refused = failure({ code: "filter_not_allowed" }, true);
+      return Promise.resolve(refused);
+    }
     var key = canon ? name + "\u0000" + canon : name;
     if (!inflight.has(key)) {
       inflight.set(key, new Promise(function (resolve) {
@@ -726,10 +739,24 @@
     }
   });
 
+  function anyTargetAllowsRange(el) {
+    var entry = typeof window.Agnes.query === "function" ? window.Agnes.query : null;
+    if (!entry) { return true; }
+    return targetsOf(el).some(function (target) {
+      var info = entry(target.getAttribute("query"));
+      return !info || !Array.isArray(info.reader_filters) || info.reader_time_range;
+    });
+  }
+
   window.customElements.define("agnes-time-filter", class extends HTMLElement {
     connectedCallback() {
       installStyle();
       var self = this;
+      var visibility = function () {
+        self.hidden = !anyTargetAllowsRange(self);
+      };
+      whenReady().then(visibility);
+      document.addEventListener("agnes:data", visibility);
       var days = csv(attr(this, "presets") || "7,30,90").map(Number).filter(function (n) {
         return n > 0 && n <= 3650 && Math.floor(n) === n;
       });

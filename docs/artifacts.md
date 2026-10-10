@@ -1049,6 +1049,11 @@ allowlist with no author callbacks.
   `open-numbers` message and the dock validates it). An options entry is an
   ordinary entry under the same data identity; there is no unrestricted
   dimension enumeration.
+  The reader manifest (`GET /p/{share}/data`) lists per entry the
+  effective `reader_filters` (entry, contract and live policy intersected)
+  and `reader_time_range`, so components pre-check applicability and
+  `<agnes-time-filter>` hides when no target allows a range; the server
+  refusal stays the authority.
 - **Not in v1.** Tabs, a previous-period comparison. Cause and action stay
   static author markup.
 
