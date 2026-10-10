@@ -299,10 +299,7 @@ export function ArtifactDisplayMenu({
         onChange: (shown) =>
           onChange({
             ...prefs,
-            hidden: [
-              ...prefs.hidden.filter((p) => !shown.includes(p)),
-              ...PROPERTIES.filter((p) => !shown.includes(p) && !prefs.hidden.includes(p)),
-            ],
+            hidden: PROPERTIES.filter((p) => !shown.includes(p)),
           }),
       }}
       changed={!isDefaultDisplay(prefs) || sortChanged}

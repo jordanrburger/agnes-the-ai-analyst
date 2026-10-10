@@ -91,7 +91,6 @@ export function FlatBody({ flat, state }: { flat: FlatList<unknown>; state: Shar
   const pending = sections.some((s) => s.isPending)
   const failed = sections.some((s) => s.isError)
   const filtered = sections.map((s) => filterSection(state, s, s.rows ?? []))
-  // A kind without `toFlat` cannot join the one table; count only the kinds that do.
   const source = sections.reduce((n, s) => n + (s.toFlat ? (s.rows?.length ?? 0) : 0), 0)
   if (import.meta.env.DEV && sections.some((s) => !s.toFlat))
     console.error('sharedToolbar.flat: every sharedSection needs toFlat to join the flat table')

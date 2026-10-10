@@ -265,8 +265,9 @@ describe('ArtifactsFiltersPage', () => {
     mount()
     const search = await screen.findByRole('searchbox', { name: 'Search artifacts' })
     const button = screen.getByRole('button', { name: 'New' })
-    expect(search.closest('.fbar')).not.toContainElement(button)
-    expect(button.closest('.page-header')).not.toBeNull()
+    const title = screen.getByRole('heading', { level: 1 })
+    expect(title.compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(button.compareDocumentPosition(search) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(screen.queryByRole('link', { name: 'New report' })).not.toBeInTheDocument()
     await user.click(button)
     expect(await screen.findByRole('menuitem', { name: 'New report' })).toBeInTheDocument()
@@ -1244,9 +1245,8 @@ describe('ArtifactsFiltersPage', () => {
     await user.click(drafts)
     expect(drafts).toHaveAttribute('aria-expanded', 'false')
     expect(screen.queryByText('Rough notes')).not.toBeInTheDocument()
-    expect(
-      JSON.parse(window.localStorage.getItem('agnes.artifacts-filters.display') ?? '{}'),
-    ).toEqual({
+    const saved = JSON.parse(window.localStorage.getItem('agnes.artifacts-filters.display') ?? '{}')
+    expect({ ...saved, hidden: [...saved.hidden].sort() }).toEqual({
       group: 'status',
       hidden: ['created', 'opens', 'summary'],
       shown: [],

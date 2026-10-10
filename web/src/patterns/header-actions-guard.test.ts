@@ -17,9 +17,6 @@ function sourceFiles(dir: string): string[] {
   })
 }
 
-// A header built in place or by an inline function (`header={(e) => ({ ...,
-// actions })}`) carries an object literal with an `actions` key somewhere
-// below the attribute; nested JSX is skipped so a child's own props don't count.
 function hasActionsProperty(node: ts.Node, sf: ts.SourceFile): boolean {
   if (ts.isJsxElement(node) || ts.isJsxSelfClosingElement(node) || ts.isJsxFragment(node))
     return false
@@ -35,7 +32,6 @@ export function headerUses(source: string): { freeActions: boolean; handBuiltTit
   const sf = ts.createSourceFile('x.tsx', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX)
   const found = { freeActions: false, handBuiltTitle: false }
   const visit = (node: ts.Node): void => {
-    // A helper typed as PageHeaderProps that builds a header with `actions`.
     if (
       (ts.isFunctionDeclaration(node) ||
         ts.isArrowFunction(node) ||

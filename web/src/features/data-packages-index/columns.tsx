@@ -277,7 +277,16 @@ export const FLAT_COLUMNS: Column<FlatEntry>[] = [
     header: 'Contents',
     col: { width: '14%' },
     cell: (e) =>
-      e.contents === 0 ? (
+      e.contents === 0 && e.package ? (
+        <a
+          className="adp-chip adp-chip--warn"
+          href={`/admin/tables?assign_to=${encodeURIComponent(e.package.id)}`}
+          title="This package carries no tables — nothing is delivered until it does"
+        >
+          <WarnGlyph />
+          <span>None</span>
+        </a>
+      ) : e.contents === 0 ? (
         <span className="adp-chip adp-chip--warn">
           <span>None</span>
         </span>

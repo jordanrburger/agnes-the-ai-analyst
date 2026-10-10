@@ -39,7 +39,8 @@ export interface DisplayMenuProps {
   }
   changed?: boolean
   onReset?: () => void
-  compact?: boolean // icon-only trigger; defaults to on at phone width
+  /** Icon-only trigger; on by default at phone width. */
+  compact?: boolean
 }
 
 function toItems(choices: readonly DisplayChoice[]): SelectItem[] {

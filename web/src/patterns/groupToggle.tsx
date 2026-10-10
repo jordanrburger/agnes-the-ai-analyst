@@ -1,8 +1,5 @@
 import { useEffect, useRef, type ReactNode } from 'react'
 
-// Folding a group can swap the element that holds its toggle (the table's
-// head row while open, a stand-alone row while folded). The toggle that
-// mounts for the same group takes focus back so the keyboard stays put.
 let pendingFocus: string | null = null
 
 export function GroupToggle({

@@ -16,8 +16,10 @@ export interface PageHeaderMedia {
 export interface PageHeaderProps {
   eyebrow?: string
   title: string
-  count?: ReactNode // the record count beside a list title, e.g. "244" or "12 of 244"
-  help?: ReactNode // one icon button after the title that explains the page in place (a dialog), never a link out
+  /** The record count beside a list title, e.g. "244" or "12 of 244". */
+  count?: ReactNode
+  /** One icon button after the title that explains the page in a dialog, never a link out. */
+  help?: ReactNode
   subtitle?: ReactNode // JSX, never an HTML string
   back?: { href: string; label: string }
   /** @deprecated Free-form actions. Use secondaryAction, primaryAction and menu; frozen by header-actions-guard.test.ts. */

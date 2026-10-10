@@ -115,7 +115,7 @@ describe('data packages: one list grouped by kind', () => {
     await waitFor(() => expect(history.location.search).toContain('group=sharing'))
     expect(screen.getAllByRole('table')).toHaveLength(1)
     expect(screen.getByRole('columnheader', { name: 'Kind' })).toBeInTheDocument()
-    const groups = [...document.querySelectorAll('.fbar-grouptoggle')].map((b) => b.textContent)
+    const groups = screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent)
     expect(groups[0]).toContain('Not shared')
     expect(groups[0]).toContain('2')
     expect(groups[1]).toContain('Shared')

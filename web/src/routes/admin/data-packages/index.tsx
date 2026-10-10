@@ -50,8 +50,6 @@ function validateSearch(raw: Record<string, unknown>): DataPackagesSearch {
     const value = nonEmpty(raw[key])
     if (value !== undefined) out[key] = value
   }
-  // Set even when unknown: the root route passes raw params through, so a
-  // missing key here would let `?group=bogus` reach the page.
   const group = nonEmpty(raw.group)
   out.group = group !== undefined && GROUPS.has(group) ? group : undefined
   const order = nonEmpty(raw.order)
@@ -59,7 +57,6 @@ function validateSearch(raw: Record<string, unknown>): DataPackagesSearch {
   return out
 }
 
-// A comma separates values; a value's own comma or backslash is escaped.
 const joinValues = (values: readonly string[]) =>
   values.length > 0
     ? values.map((v) => v.replace(/\\/g, '\\\\').replace(/,/g, '\\,')).join(',')

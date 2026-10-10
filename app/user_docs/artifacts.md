@@ -37,10 +37,10 @@ There are four ways in:
   who can open the link and, optionally, a design system.
 - **From your Library.** An HTML or Markdown file in your [Library](/library)
   has the same **Publish** action.
-- **Directly.** At [Artifacts](/artifacts), choose **New artifact** and
-  upload an HTML or Markdown file, or paste Markdown.
+- **Directly.** At [Artifacts](/artifacts), choose **New** → **New artifact**
+  and upload an HTML or Markdown file, or paste Markdown.
 
-- **A new report.** At [Artifacts](/artifacts), choose **New report**. {{ brand }}
+- **A new report.** At [Artifacts](/artifacts), choose **New** → **New report**. {{ brand }}
   opens a chat and builds a decision report from your organization's starter:
   the recommended design system and document type, and a skeleton whose numbers
   say "not configured" until {{ brand }} connects them to your data.

@@ -166,11 +166,10 @@ function SharedToolbarRow({ toolbar }: { toolbar: SharedToolbar }) {
   const { search, facets, sections, display, flat } = toolbar
   const merged = mergeFacets(sections)
   if (!search && !facets && !display && !flat) return null
-  // Nothing to search on an instance with no records: each section shows its own empty state.
   const nothingAtAll = sections.every(
     (s) => !s.isPending && !s.isError && (s.rows?.length ?? 0) === 0,
   )
-  if (nothingAtAll) return null
+  if (nothingAtAll && !search?.value && appliedCount(facets?.selection ?? {}) === 0) return null
   const selection = facets?.selection ?? {}
   const shared = facets && { ...facets, list: merged.list }
   return (
@@ -397,7 +396,7 @@ function SingleList<T>({
           <FacetChipRow facets={facets} menu={menu} />
           {facets.noun && (
             <span className="fbar__count" role="status" aria-live="polite">
-              {countText(rows.length, all.length, facets.noun)}
+              {state === 'loading' ? '' : countText(rows.length, all.length, facets.noun)}
             </span>
           )}
         </div>
