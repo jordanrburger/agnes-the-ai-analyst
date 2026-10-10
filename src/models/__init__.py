@@ -133,6 +133,7 @@ from src.models.misc import (
     TableProfile,
     TelegramLink,
 )
+from src.models.metric_approvals import MetricApproval, MetricOwner
 from src.models.notifications import Notification, NotificationInboxSeen
 from src.models.oauth import OAuthAccessToken, OAuthAuthCode, OAuthClient, OAuthRefreshToken
 from src.models.ontology_drafts import OntologyDraft
@@ -373,6 +374,8 @@ __all__ = [
     "ScriptRegistry",
     "SemanticAnnotation",
     "SemanticFeedback",
+    "MetricApproval",
+    "MetricOwner",
     "SemanticHealthMute",
     "SemanticModel",
     "SemanticSource",

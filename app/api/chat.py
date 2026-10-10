@@ -358,6 +358,10 @@ def _resolve_agent_id(agent_slug: str | None, user: dict) -> str:
     row = agents_repo().get_runnable_by_slug(user["id"], agent_slug)
     if not row:
         raise HTTPException(status_code=404, detail={"kind": "agent_not_found", "hint": agent_slug})
+    from app.auth.run_identity import agent_owner_paused
+
+    if agent_owner_paused(row, user["id"]):
+        raise HTTPException(status_code=403, detail={"kind": "agent_owner_deactivated", "hint": agent_slug})
     return str(row["id"])
 
 
@@ -2723,11 +2727,17 @@ def _files_by_turn(chat_id: str) -> dict[str, list[dict]]:
     from app.chat.artifact_harvest import is_helper_script_name, sanitize_filename
 
     by_turn: dict[str, list[dict]] = {}
-    for row in _harvested_rows(chat_id):
+    rows = _harvested_rows(chat_id)
+    newest_turn_by_name = {
+        sanitize_filename(str(row.get("filename") or "")): row.get("turn_id") for row in rows if row.get("turn_id")
+    }
+    for row in rows:
         turn_id = row.get("turn_id")
         if not turn_id:
             continue
         name = sanitize_filename(str(row.get("filename") or ""))
+        if newest_turn_by_name.get(name) != turn_id:
+            continue
         by_turn.setdefault(turn_id, []).append(
             {
                 "path": f"{_OUTPUTS_PREFIX}{name}",
@@ -3405,6 +3415,57 @@ async def _compose_user_msg(
     return composed
 
 
+def _session_agent_paused(repo: Any, chat_id: str, sender_email: str) -> bool:
+    from app.auth.run_identity import agent_owner_paused
+    from src.repositories import users_repo
+
+    if repo is None:
+        return False
+    try:
+        session = repo.get_session(chat_id)
+        agent_id = getattr(session, "agent_id", None) if session is not None else None
+        if not agent_id:
+            return False
+        sender = users_repo().get_by_email_ci(sender_email) if sender_email else None
+        return agent_owner_paused(agents_repo().get_by_id(str(agent_id)), (sender or {}).get("id"))
+    except Exception:
+        logger.warning("chat: could not check whether the agent of %s is paused", chat_id, exc_info=True)
+        return False
+
+
+_PAUSE_RECHECK_S = 30.0
+
+
+class _PausedAgentCheck:
+    def __init__(self, repo: Any, chat_id: str, sender_email: str) -> None:
+        self._args = (repo, chat_id, sender_email)
+        self._checked_at: float | None = None
+        self._paused = False
+
+    async def paused(self) -> bool:
+        now = time.monotonic()
+        if self._checked_at is None or now - self._checked_at >= _PAUSE_RECHECK_S:
+            self._paused = await asyncio.to_thread(_session_agent_paused, *self._args)
+            self._checked_at = now
+        return self._paused
+
+
+async def _refuse_paused_agent_turn(ws: WebSocket, chat_id: str, client_msg_id: str | None) -> None:
+    kind = "agent_owner_deactivated"
+    err: dict[str, Any] = {
+        "type": "error",
+        "kind": kind,
+        "persisted": False,
+        "message": "This agent is paused: its owner's account is deactivated.",
+    }
+    nack: dict[str, Any] = {"type": "user_message_nack", "reason": kind}
+    if client_msg_id:
+        err["client_msg_id"] = client_msg_id
+        nack["client_msg_id"] = client_msg_id
+    await _send_answer_frame(ws, chat_id, err)
+    await _send_answer_frame(ws, chat_id, nack)
+
+
 async def _submit_with_selection(
     ws: WebSocket,
     mgr: Any,
@@ -3681,6 +3742,8 @@ async def ws_stream(ws: WebSocket, chat_id: str, ticket: str, last_seq: int = 0)
 
     await ws.accept()
     mgr: ChatManager = ws.app.state.chat_manager
+    pause_check = _PausedAgentCheck(getattr(ws.app.state, "chat_repo", None), chat_id_v, user_email)
+    await pause_check.paused()
     # CRITICAL fix (2026-07-18): wrap ws in a GapReplayGate and seat the
     # GATE as the live sink (via attach() below) BEFORE computing the
     # gap-replay/full_refresh decision — see _flush_gap_replay's docstring
@@ -3712,6 +3775,9 @@ async def ws_stream(ws: WebSocket, chat_id: str, ticket: str, last_seq: int = 0)
                     # an older client — the manager treats that as today.
                     raw_cmid = frame.get("client_msg_id")
                     client_msg_id = raw_cmid[:128] if isinstance(raw_cmid, str) and raw_cmid else None
+                    if await pause_check.paused():
+                        await _refuse_paused_agent_turn(ws, chat_id_v, client_msg_id)
+                        continue
                     # Ask Agnes (C3): a companion page's staged quote rides
                     # as `selection`; grounded server-side or the frame is
                     # refused (`_compose_user_msg`). The composer's
@@ -3866,6 +3932,8 @@ async def ws_join(ws: WebSocket, session_id: str, ticket: str, last_seq: int = 0
     gate = GapReplayGate(ws)
 
     refusal_budget = _RefusalBudget()
+    pause_check = _PausedAgentCheck(getattr(ws.app.state, "chat_repo", None), session_id, participant_email)
+    await pause_check.paused()
 
     async def joiner_reader_loop() -> None:
         try:
@@ -3879,6 +3947,9 @@ async def ws_join(ws: WebSocket, session_id: str, ticket: str, last_seq: int = 0
                     # owner's does.
                     raw_cmid = frame.get("client_msg_id")
                     client_msg_id = raw_cmid[:128] if isinstance(raw_cmid, str) and raw_cmid else None
+                    if await pause_check.paused():
+                        await _refuse_paused_agent_turn(ws, session_id, client_msg_id)
+                        continue
                     if frame.get("selection") is not None:
                         # A companion is never co-driven, so a co-driver's
                         # `selection` has nothing to ground against: the

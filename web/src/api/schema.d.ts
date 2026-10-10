@@ -366,6 +366,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/chat/secrets/anthropic_api_key": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove Chat Key
+         * @description Remove the chat key saved from the admin page. A key set in the server's own
+         *     environment can't be removed here (it would come back on restart): 409.
+         */
+        delete: operations["remove_chat_key_admin_chat_secrets_anthropic_api_key_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/chat/secrets/test": {
         parameters: {
             query?: never;
@@ -1067,7 +1088,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/admin/server-config": {
+    "/admin/server-config/classic": {
         parameters: {
             query?: never;
             header?: never;
@@ -1085,7 +1106,7 @@ export interface paths {
          *     ``_DANGER_SECTIONS`` in the API). Saves trigger the "restart required"
          *     banner — hot-reload is out of scope for #91.
          */
-        get: operations["admin_server_config_page_admin_server_config_get"];
+        get: operations["admin_server_config_page_admin_server_config_classic_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1978,6 +1999,36 @@ export interface paths {
         put?: never;
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/ai/key": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Ai Key Status
+         * @description Whether the AI features have a key saved from the admin page.
+         */
+        get: operations["ai_key_status_api_admin_ai_key_get"];
+        /**
+         * Set Ai Key
+         * @description Store the AI key in the secrets vault. The AI features use it on their next call, ahead of
+         *     any `ai.api_key` in the configuration.
+         */
+        put: operations["set_ai_key_api_admin_ai_key_put"];
+        post?: never;
+        /**
+         * Remove Ai Key
+         * @description Remove the AI key saved from the admin page. The `ai.api_key` in the configuration, if any,
+         *     takes over.
+         */
+        delete: operations["remove_ai_key_api_admin_ai_key_delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -4821,6 +4872,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/metric-owners/{metric_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Assign Metric Owner
+         * @description Assign (or replace) the owner of a metric (admin only).
+         */
+        put: operations["assign_metric_owner_api_admin_metric_owners__metric_id__put"];
+        post?: never;
+        /**
+         * Remove Metric Owner
+         * @description Remove the owner of a metric (admin only). Existing approvals are kept.
+         */
+        delete: operations["remove_metric_owner_api_admin_metric_owners__metric_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/metrics": {
         parameters: {
             query?: never;
@@ -7280,6 +7355,56 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/server-config/connection-tests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Connection Tests
+         * @description The latest recorded test of each connection on the redesigned page, so a
+         *     card can say "Working, checked 2 days ago" after a reload.
+         */
+        get: operations["get_connection_tests_api_admin_server_config_connection_tests_get"];
+        put?: never;
+        /**
+         * Post Connection Test
+         * @description Record the result of a connection test run from the page (audited as
+         *     ``connection.test``; the plain result only, never a key).
+         */
+        post: operations["post_connection_test_api_admin_server_config_connection_tests_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/server-config/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Server Config History
+         * @description Plain-language list of recent configuration changes, newest first.
+         *
+         *     Read from the audit log: settings saves (with layout labels and readable
+         *     values, secrets only as "updated") and the secret / connection actions of
+         *     the hand-built cards.
+         */
+        get: operations["get_server_config_history_api_admin_server_config_history_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/server-config/overlay": {
         parameters: {
             query?: never;
@@ -7334,6 +7459,54 @@ export interface paths {
          *     prompt-injected chat session, not an agent affordance.
          */
         get: operations["get_server_config_overlay_api_admin_server_config_overlay_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/server-config/overview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Server Config Overview
+         * @description What needs attention, one status line per area, setup progress and
+         *     settings still waiting for a restart: the redesigned page's home view.
+         *
+         *     Every item comes from a real check (sign-in domains, AI key, email relay,
+         *     chat key, connected sources) or the audit log; nothing is sampled.
+         */
+        get: operations["get_server_config_overview_api_admin_server_config_overview_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/server-config/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Server Config Settings
+         * @description Every setting of the redesigned server-config page as one typed list.
+         *
+         *     Presentation comes from ``app.api.server_config_layout``; value, source,
+         *     env locks, effect and danger come from the same registry and helpers the
+         *     ``GET /server-config`` editor uses. Secret values are never returned.
+         */
+        get: operations["get_server_config_settings_api_admin_server_config_settings_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -20688,6 +20861,76 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/metric-approvals/{metric_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Approve Metric
+         * @description Approve a metric under an explicit contract (owner or admin).
+         *
+         *     Creates a new immutable approval. Answers 409 ``definition_changed`` when
+         *     ``expected_definition_hash`` matches neither the hash of the live metric with
+         *     this contract nor the hash of the live metric alone, and 422 when the contract
+         *     is invalid or does not compile against the metric's registered table.
+         */
+        put: operations["approve_metric_api_metric_approvals__metric_id__put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/metric-approvals/{metric_id}/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Preview Metric Approval
+         * @description Prefill an approval contract from the metric row so the approver can review and edit it.
+         *
+         *     ``definition_hash`` is the hash of the prefilled contract; ``metric_definition_hash``
+         *     covers the metric row alone and is accepted as ``expected_definition_hash`` when the
+         *     contract is edited before approving. Prefilled predicates come from the metric's
+         *     ``filters`` and must be compared with ``canonical_sql`` before approving.
+         */
+        get: operations["preview_metric_approval_api_metric_approvals__metric_id__preview_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/metric-approvals/{metric_id}/revoke": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Revoke Metric Approval
+         * @description Revoke the metric's current approval (owner or admin).
+         */
+        post: operations["revoke_metric_approval_api_metric_approvals__metric_id__revoke_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/metrics": {
         parameters: {
             query?: never;
@@ -30655,6 +30898,19 @@ export interface components {
             /** Events */
             events: components["schemas"]["AgentShareEvent"][];
         };
+        /** AiKeyBody */
+        AiKeyBody: {
+            /** Value */
+            value: string;
+        };
+        /**
+         * AiKeyStatus
+         * @description Whether an AI key is saved from the admin page. Never the key itself.
+         */
+        AiKeyStatus: {
+            /** Set */
+            set: boolean;
+        };
         /** AllowanceBody */
         AllowanceBody: {
             /** Daily Usd */
@@ -30834,6 +31090,43 @@ export interface components {
             /** Template Sha */
             template_sha?: string | null;
         };
+        /** ApprovalBlock */
+        ApprovalBlock: {
+            /** Admin Override */
+            admin_override?: boolean | null;
+            /** Approval Id */
+            approval_id?: string | null;
+            /** Approved At */
+            approved_at?: string | null;
+            /** Approved By */
+            approved_by?: string | null;
+            /** Contract */
+            contract?: {
+                [key: string]: unknown;
+            } | null;
+            /** Definition Hash */
+            definition_hash?: string | null;
+            /** Max Age S */
+            max_age_s?: number | null;
+            owner?: components["schemas"]["OwnerRef"] | null;
+            /** Reason */
+            reason?: string | null;
+            /** Scope */
+            scope?: string | null;
+            /** State */
+            state: string;
+        };
+        /** ApprovalBody */
+        ApprovalBody: {
+            /** Contract */
+            contract: {
+                [key: string]: unknown;
+            };
+            /** Expected Definition Hash */
+            expected_definition_hash: string;
+            /** Max Age S */
+            max_age_s: number;
+        };
         /**
          * ApprovalDecisionBody
          * @description `POST /api/v1/sessions/{id}/approvals/{request_id}`.
@@ -30858,6 +31151,37 @@ export interface components {
              */
             decision?: string | null;
         };
+        /** ApprovalFinding */
+        ApprovalFinding: {
+            /** Code */
+            code: string;
+            /** Message */
+            message: string;
+            /** Path */
+            path: string;
+        };
+        /** ApprovalPreview */
+        ApprovalPreview: {
+            /** Canonical Sql */
+            canonical_sql?: string | null;
+            /** Contract */
+            contract: {
+                [key: string]: unknown;
+            };
+            /** Definition Hash */
+            definition_hash: string;
+            /** Eligible */
+            eligible: boolean;
+            /** Findings */
+            findings: components["schemas"]["ApprovalFinding"][];
+            /** Metric Definition Hash */
+            metric_definition_hash: string;
+            /** Metric Id */
+            metric_id: string;
+            owner?: components["schemas"]["OwnerRef"] | null;
+            /** Warnings */
+            warnings: string[];
+        };
         /** ArchiveSessionBody */
         ArchiveSessionBody: {
             /** Archived */
@@ -30876,6 +31200,16 @@ export interface components {
             total: number;
             /** Unknown */
             unknown: number;
+        };
+        /** AreaStatus */
+        AreaStatus: {
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "ok" | "warn" | "bad" | "off";
+            /** Summary */
+            summary: string;
         };
         /**
          * ArtifactAudienceRequest
@@ -32471,6 +32805,24 @@ export interface components {
             /** Schedule Id */
             schedule_id?: string | null;
         };
+        /** AttentionItem */
+        AttentionItem: {
+            /** Action */
+            action: string;
+            /** Area */
+            area: string;
+            /** Id */
+            id: string;
+            /**
+             * Severity
+             * @enum {string}
+             */
+            severity: "bad" | "warn";
+            /** Target */
+            target: string;
+            /** Text */
+            text: string;
+        };
         /**
          * AttentionSummaryOut
          * @description One schedule's line in the Needs-you panel — see
@@ -33181,6 +33533,15 @@ export interface components {
             columns: components["schemas"]["CatalogTableColumn"][];
             /** Description */
             description?: string | null;
+            /**
+             * Gotchas
+             * @default []
+             */
+            gotchas: components["schemas"]["TableGotcha"][];
+            /** Grain */
+            grain?: string | null;
+            /** History */
+            history?: string | null;
             /** Icon */
             icon?: string | null;
             /** Id */
@@ -33193,6 +33554,13 @@ export interface components {
             pairs_well_with: components["schemas"]["CatalogRelatedTable"][];
             /** Parent Packages */
             parent_packages: components["schemas"]["CatalogParentPackage"][];
+            /** Partition Col */
+            partition_col?: string | null;
+            /**
+             * Platforms
+             * @default []
+             */
+            platforms: string[];
             /**
              * Query Mode
              * @default local
@@ -33267,10 +33635,94 @@ export interface components {
             /** Observed At */
             observed_at: string | null;
         };
+        /**
+         * ChatLlmRuntime
+         * @description The last classified LLM-credential failure chat hit at runtime.
+         */
+        ChatLlmRuntime: {
+            /** At */
+            at?: string | null;
+            /**
+             * Detail
+             * @default
+             */
+            detail: string;
+            /** Reason */
+            reason: string;
+            /** Status Code */
+            status_code?: number | null;
+        };
+        /** ChatProbeResult */
+        ChatProbeResult: {
+            /**
+             * Detail
+             * @default
+             */
+            detail: string;
+            /** Ok */
+            ok: boolean;
+        };
+        /**
+         * ChatReadinessResponse
+         * @description Presence-only chat readiness; never carries a secret value.
+         */
+        ChatReadinessResponse: {
+            /**
+             * Anthropic Api Key Server Fallback
+             * @default false
+             */
+            anthropic_api_key_server_fallback: boolean;
+            /**
+             * Anthropic Api Key Source
+             * @default unset
+             * @enum {string}
+             */
+            anthropic_api_key_source: "page" | "server" | "unset";
+            /** Enabled */
+            enabled: boolean;
+            /** Llm Provider */
+            llm_provider: string;
+            llm_runtime?: components["schemas"]["ChatLlmRuntime"] | null;
+            /** Missing */
+            missing: string[];
+            /** Provider */
+            provider: string;
+            /** Ready */
+            ready: boolean;
+            /** Secrets */
+            secrets: {
+                [key: string]: components["schemas"]["ChatSecretState"];
+            };
+            /**
+             * Unmetered Caps
+             * @default []
+             */
+            unmetered_caps: string[];
+        };
+        /** ChatSecretState */
+        ChatSecretState: {
+            /** Required */
+            required: boolean;
+            /** Set */
+            set: boolean;
+        };
         /** ChatSecretsBody */
         ChatSecretsBody: {
             /** Anthropic Api Key */
             anthropic_api_key?: string | null;
+        };
+        /** ChatSecretsSaveResponse */
+        ChatSecretsSaveResponse: {
+            /** Changed */
+            changed: string[];
+            /** Restart Required */
+            restart_required: boolean;
+            status: components["schemas"]["ChatReadinessResponse"];
+        };
+        /** ChatSecretsTestResponse */
+        ChatSecretsTestResponse: {
+            anthropic_api_key: components["schemas"]["ChatProbeResult"];
+            docker_sandbox?: components["schemas"]["ChatProbeResult"] | null;
         };
         /** ChatUploadListItem */
         ChatUploadListItem: {
@@ -33653,6 +34105,61 @@ export interface components {
             kind: string;
             /** Name */
             name: string;
+        };
+        /**
+         * ConnectionTestRecord
+         * @description One test the page ran. Only known connection cards are accepted, so the log can't fill
+         *     up with ids no page shows.
+         */
+        ConnectionTestRecord: {
+            /**
+             * Connection
+             * @description The connection card's id, e.g. card-chat-section
+             */
+            connection: string;
+            /**
+             * Fingerprint
+             * @description Short hash of the non-secret settings the test ran against; a later change makes the result stale
+             * @default
+             */
+            fingerprint: string;
+            /** Ok */
+            ok: boolean;
+            /**
+             * Text
+             * @description The plain result shown to the admin
+             * @default
+             */
+            text: string;
+        };
+        /** ConnectionTestResult */
+        ConnectionTestResult: {
+            /** At */
+            at: string;
+            /** By */
+            by: string;
+            /**
+             * Fingerprint
+             * @default
+             */
+            fingerprint: string;
+            /** Ok */
+            ok: boolean;
+            /**
+             * Stale
+             * @description This connection's key or settings were saved after the test
+             * @default false
+             */
+            stale: boolean;
+            /** Text */
+            text: string;
+        };
+        /** ConnectionTestsResponse */
+        ConnectionTestsResponse: {
+            /** Results */
+            results: {
+                [key: string]: components["schemas"]["ConnectionTestResult"];
+            };
         };
         /**
          * ConnectorMeta
@@ -35124,9 +35631,7 @@ export interface components {
              * Gotchas
              * @default []
              */
-            gotchas: {
-                [key: string]: unknown;
-            }[];
+            gotchas: components["schemas"]["TableGotcha"][];
             /** Grain */
             grain?: string | null;
             /** History */
@@ -35149,6 +35654,8 @@ export interface components {
              * @default local
              */
             query_mode: string;
+            /** Rows */
+            rows?: number | null;
             /**
              * Sample Questions
              * @default []
@@ -35580,6 +36087,11 @@ export interface components {
             decided_by_name?: string | null;
             /** Group Id */
             group_id: string;
+            /**
+             * Group Name
+             * @description Display name; `Everyone` for the workspace.
+             */
+            group_name?: string | null;
             /** Note */
             note?: string | null;
         };
@@ -37282,6 +37794,36 @@ export interface components {
             /** Number */
             number?: number | null;
         };
+        /**
+         * HistoryChange
+         * @description One line of an entry: the sentence, its area, and the setting it changed (to link to).
+         */
+        HistoryChange: {
+            /** Area */
+            area?: string | null;
+            /** Key */
+            key?: string | null;
+            /** Text */
+            text: string;
+        };
+        /** HistoryEntry */
+        HistoryEntry: {
+            /** Area */
+            area?: string | null;
+            /** At */
+            at: string;
+            /**
+             * Changes
+             * @default []
+             */
+            changes: components["schemas"]["HistoryChange"][];
+            /** Id */
+            id: string;
+            /** Items */
+            items: string[];
+            /** Who */
+            who: string;
+        };
         /** HistoryFilters */
         HistoryFilters: {
             /** Agent Id */
@@ -38210,6 +38752,19 @@ export interface components {
             expires_at: number;
             /** Token */
             token: string;
+        };
+        /** KeboolaTestConnectionResponse */
+        KeboolaTestConnectionResponse: {
+            /** Bucket Count */
+            bucket_count: number;
+            /** Elapsed Ms */
+            elapsed_ms: number;
+            /** Ok */
+            ok: boolean;
+            /** Scope */
+            scope: string;
+            /** Stack Url */
+            stack_url: string;
         };
         /** KnobEntry */
         KnobEntry: {
@@ -41037,6 +41592,13 @@ export interface components {
             /** Onboarded */
             onboarded: boolean;
         };
+        /** OnlyWhen */
+        OnlyWhen: {
+            /** Key */
+            key: string;
+            /** Values */
+            values: (string | boolean)[];
+        };
         /** OntologyDraftCreate */
         OntologyDraftCreate: {
             /**
@@ -41245,12 +41807,37 @@ export interface components {
             /** Word */
             word: string;
         };
+        /** OwnerAssignment */
+        OwnerAssignment: {
+            /**
+             * Assigned At
+             * Format: date-time
+             */
+            assigned_at: string;
+            /** Assigned By */
+            assigned_by?: string | null;
+            /** Metric Id */
+            metric_id: string;
+            owner: components["schemas"]["OwnerRef"];
+        };
+        /** OwnerBody */
+        OwnerBody: {
+            /** Owner */
+            owner: string;
+        };
         /** OwnerOption */
         OwnerOption: {
             /** Display Name */
             display_name: string;
             /** Entity Count */
             entity_count: number;
+            /** User Id */
+            user_id: string;
+        };
+        /** OwnerRef */
+        OwnerRef: {
+            /** Email */
+            email?: string | null;
             /** User Id */
             user_id: string;
         };
@@ -41433,6 +42020,24 @@ export interface components {
             tags?: string[] | null;
             /** Title */
             title?: string | null;
+        };
+        /** PendingRestart */
+        PendingRestart: {
+            /** Area */
+            area: string;
+            /** Key */
+            key: string;
+            /** Label */
+            label: string;
+            /** Saved At */
+            saved_at: string;
+            /** Saved By */
+            saved_by: string;
+            /**
+             * Targets
+             * @default []
+             */
+            targets: string[];
         };
         /**
          * PerUserSecretCoverage
@@ -42980,12 +43585,28 @@ export interface components {
             latest_id: number;
             pending: components["schemas"]["RestartRequestOut"] | null;
         };
+        /** RestartState */
+        RestartState: {
+            /** Can Restart */
+            can_restart: boolean;
+            /** Last Started At */
+            last_started_at: string;
+            /** Pending */
+            pending: components["schemas"]["PendingRestart"][];
+            /** Reason */
+            reason?: string | null;
+        };
         /** ResumeScanBody */
         ResumeScanBody: {
             /** Reason */
             reason?: string | null;
             /** Wallet Id */
             wallet_id?: string | null;
+        };
+        /** RevokeBody */
+        RevokeBody: {
+            /** Reason */
+            reason: string;
         };
         /** RotateSecretRequest */
         RotateSecretRequest: {
@@ -44008,6 +44629,37 @@ export interface components {
                 [key: string]: unknown;
             } | null;
         };
+        /** ServerConfigHistoryResponse */
+        ServerConfigHistoryResponse: {
+            /** Entries */
+            entries: components["schemas"]["HistoryEntry"][];
+        };
+        /** ServerConfigOverviewResponse */
+        ServerConfigOverviewResponse: {
+            /** Areas */
+            areas: {
+                [key: string]: components["schemas"]["AreaStatus"];
+            };
+            /** Attention */
+            attention: components["schemas"]["AttentionItem"][];
+            restart: components["schemas"]["RestartState"];
+            /** Setup */
+            setup: components["schemas"]["SetupStep"][];
+            /**
+             * Signin Methods
+             * @default []
+             */
+            signin_methods: string[];
+        };
+        /** ServerConfigSettingsResponse */
+        ServerConfigSettingsResponse: {
+            /** Areas */
+            areas: components["schemas"]["SettingsArea"][];
+            /** Cards */
+            cards: components["schemas"]["SettingsCard"][];
+            /** Settings */
+            settings: components["schemas"]["SettingEntry"][];
+        };
         /**
          * ServerConfigUpdateRequest
          * @description Patch payload for POST /api/admin/server-config.
@@ -44047,6 +44699,28 @@ export interface components {
                     [key: string]: unknown;
                 };
             };
+        };
+        /** ServerConfigUpdateResponse */
+        ServerConfigUpdateResponse: {
+            /** Danger Fields */
+            danger_fields: string[];
+            /** Diff Count */
+            diff_count: number;
+            /** Restart Required */
+            restart_required: boolean;
+            /** Restart Targets */
+            restart_targets: string[];
+            /** Sections Effect */
+            sections_effect: {
+                [key: string]: "live" | "restart" | "deploy";
+            };
+            /** Sections Updated */
+            sections_updated: string[];
+            /**
+             * Status
+             * @constant
+             */
+            status: "ok";
         };
         /** ServiceAccountResponse */
         ServiceAccountResponse: {
@@ -44280,6 +44954,117 @@ export interface components {
              */
             users?: components["schemas"]["ShareUser"][] | null;
         };
+        /** SettingEntry */
+        SettingEntry: {
+            /** Area */
+            area: string;
+            /** Control */
+            control?: string | null;
+            /** Default */
+            default?: unknown;
+            /** Display Scale */
+            display_scale?: number | null;
+            /**
+             * Effect
+             * @enum {string}
+             */
+            effect: "live" | "restart" | "deploy";
+            /** Env Var */
+            env_var?: string | null;
+            /** Essential */
+            essential?: number | null;
+            /** Group */
+            group: string;
+            /** Help */
+            help?: string | null;
+            /** Key */
+            key: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "text" | "integer" | "number" | "toggle" | "select" | "list" | "map" | "json" | "secret" | "readonly";
+            /** Label */
+            label: string;
+            /** Lock Reason */
+            lock_reason?: string | null;
+            /**
+             * Locked
+             * @default false
+             */
+            locked: boolean;
+            /**
+             * Needs Confirmation
+             * @default false
+             */
+            needs_confirmation: boolean;
+            only_when?: components["schemas"]["OnlyWhen"] | null;
+            /** Option Labels */
+            option_labels?: {
+                [key: string]: string[];
+            } | null;
+            /** Options */
+            options?: string[] | null;
+            /**
+             * Overridden
+             * @default false
+             */
+            overridden: boolean;
+            /** Path */
+            path: string[];
+            /**
+             * Reset Source
+             * @default default
+             * @enum {string}
+             */
+            reset_source: "default" | "config_file";
+            /** Reset Value */
+            reset_value?: unknown;
+            /** Secret Set */
+            secret_set?: boolean | null;
+            /** Section */
+            section: string;
+            /**
+             * Source
+             * @enum {string}
+             */
+            source: "default" | "changed" | "config_file" | "env";
+            /**
+             * Tier
+             * @enum {string}
+             */
+            tier: "basic" | "advanced";
+            /** Unit */
+            unit?: string | null;
+            /** Value */
+            value?: unknown;
+        };
+        /** SettingsArea */
+        SettingsArea: {
+            /** About */
+            about: string;
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Operator */
+            operator: boolean;
+        };
+        /** SettingsCard */
+        SettingsCard: {
+            /** Area */
+            area: string;
+            /** Card Id */
+            card_id: string;
+            /** Group */
+            group: string;
+            /** Href */
+            href: string;
+            /** Items */
+            items: string[];
+            /** Title */
+            title: string;
+        };
         /** SettingsUpdate */
         SettingsUpdate: {
             /** Chat Agent Id */
@@ -44343,6 +45128,19 @@ export interface components {
             expires_at: string;
             /** Server Url */
             server_url: string;
+        };
+        /** SetupStep */
+        SetupStep: {
+            /** Area */
+            area: string;
+            /** Done */
+            done: boolean;
+            /** Id */
+            id: string;
+            /** Label */
+            label: string;
+            /** Target */
+            target: string;
         };
         /** SetupTokenItem */
         SetupTokenItem: {
@@ -44623,6 +45421,26 @@ export interface components {
         SlackSecretBody: {
             /** Value */
             value: string;
+        };
+        /**
+         * SlackSecretStatus
+         * @description One Slack token's presence and source. Never its value.
+         */
+        SlackSecretStatus: {
+            /** Has Value */
+            has_value: boolean;
+            /** Name */
+            name: string;
+            /** Source */
+            source: string;
+        };
+        /**
+         * SlackSecretsStatus
+         * @description What ``GET /api/admin/slack-secrets`` answers.
+         */
+        SlackSecretsStatus: {
+            /** Secrets */
+            secrets: components["schemas"]["SlackSecretStatus"][];
         };
         /**
          * SlidePreview
@@ -44915,10 +45733,91 @@ export interface components {
             /** Tenant Id */
             tenant_id?: string | null;
         };
+        /**
+         * SsoConfigStatus
+         * @description Config status for the admin panel. Never carries the client secret.
+         */
+        SsoConfigStatus: {
+            /** Allowed Email Domains */
+            allowed_email_domains: string[];
+            /** Client Id */
+            client_id: string | null;
+            /** Configured */
+            configured: boolean;
+            /** Display Name */
+            display_name: string | null;
+            /** Enabled */
+            enabled: boolean;
+            /** Has Client Secret */
+            has_client_secret: boolean;
+            /** Idp Registration */
+            idp_registration: {
+                [key: string]: components["schemas"]["SsoIdpRegistration"];
+            };
+            /** Issuer */
+            issuer: string | null;
+            /** Preset */
+            preset: string | null;
+            /** Provider Type */
+            provider_type: string | null;
+            /** Tenant Id */
+            tenant_id: string | null;
+            /** Updated At */
+            updated_at?: unknown;
+            /** Updated By */
+            updated_by: string | null;
+            /** Vault Key Configured */
+            vault_key_configured: boolean;
+        };
+        /**
+         * SsoIdpRegistration
+         * @description What the identity provider's admin registers for one preset.
+         */
+        SsoIdpRegistration: {
+            /** Admin Enters */
+            admin_enters: string;
+            /** App Type */
+            app_type: string;
+            /** Assignment */
+            assignment: string;
+            /** Label */
+            label: string;
+            /** Preset */
+            preset: string;
+            /** Realm Claim */
+            realm_claim: string;
+            /** Redirect Uri */
+            redirect_uri: string;
+            /** Required Claims */
+            required_claims: string[];
+            /** Scopes */
+            scopes: string;
+            /** Subject Claim */
+            subject_claim: string;
+        };
         /** SsoSecretBody */
         SsoSecretBody: {
             /** Value */
             value: string;
+        };
+        /**
+         * SsoTestConfigResult
+         * @description Outcome of the discovery probe: ``ok`` plus ``error`` on a failure, or the
+         *     provider's published endpoints on success. Keys a branch does not set are absent.
+         */
+        SsoTestConfigResult: {
+            /** Authorization Endpoint */
+            authorization_endpoint?: string | null;
+            /** Error */
+            error?: string | null;
+            /** Issuer */
+            issuer?: string | null;
+            /** Ok */
+            ok: boolean;
+            /** Preset */
+            preset?: string | null;
+            /** Token Endpoint */
+            token_endpoint?: string | null;
         };
         /** StackItem */
         StackItem: {
@@ -45479,6 +46378,16 @@ export interface components {
             sample_questions?: string[] | null;
             /** Things To Know */
             things_to_know?: string | null;
+        };
+        /** TableGotcha */
+        TableGotcha: {
+            /** Body */
+            body: string;
+            /**
+             * Key
+             * @default false
+             */
+            key: boolean;
         };
         /**
          * TablePolicyDiagnosis
@@ -48264,7 +49173,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["ChatReadinessResponse"];
                 };
             };
             /** @description Validation Error */
@@ -48299,8 +49208,37 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["ChatSecretsSaveResponse"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_chat_key_admin_chat_secrets_anthropic_api_key_delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {
@@ -48330,7 +49268,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["ChatSecretsTestResponse"];
                 };
             };
             /** @description Validation Error */
@@ -49046,7 +49984,7 @@ export interface operations {
             };
         };
     };
-    admin_server_config_page_admin_server_config_get: {
+    admin_server_config_page_admin_server_config_classic_get: {
         parameters: {
             query?: never;
             header?: {
@@ -50644,6 +51582,141 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ToolsetOut"];
                 };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    ai_key_status_api_admin_ai_key_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AiKeyStatus"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_ai_key_api_admin_ai_key_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AiKeyBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_ai_key_api_admin_ai_key_delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Not authenticated */
             401: {
@@ -55344,7 +56417,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["KeboolaTestConnectionResponse"];
                 };
             };
             /** @description Not authenticated */
@@ -57799,6 +58872,102 @@ export interface operations {
                 content: {
                     "application/json": unknown;
                 };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    assign_metric_owner_api_admin_metric_owners__metric_id__put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                metric_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OwnerBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OwnerAssignment"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_metric_owner_api_admin_metric_owners__metric_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                metric_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Not authenticated */
             401: {
@@ -62899,7 +64068,150 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["ServerConfigUpdateResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_connection_tests_api_admin_server_config_connection_tests_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectionTestsResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_connection_test_api_admin_server_config_connection_tests_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConnectionTestRecord"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectionTestResult"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_server_config_history_api_admin_server_config_history_get: {
+        parameters: {
+            query?: {
+                /** @description Only changes that touched this area */
+                area?: string | null;
+                limit?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServerConfigHistoryResponse"];
                 };
             };
             /** @description Not authenticated */
@@ -62945,6 +64257,96 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_server_config_overview_api_admin_server_config_overview_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServerConfigOverviewResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_server_config_settings_api_admin_server_config_settings_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServerConfigSettingsResponse"];
                 };
             };
             /** @description Not authenticated */
@@ -66746,7 +68148,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["SlackSecretsStatus"];
                 };
             };
             /** @description Not authenticated */
@@ -67544,7 +68946,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["SsoConfigStatus"];
                 };
             };
             /** @description Not authenticated */
@@ -67593,7 +68995,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["SsoConfigStatus"];
                 };
             };
             /** @description Not authenticated */
@@ -67774,7 +69176,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["SsoTestConfigResult"];
                 };
             };
             /** @description Not authenticated */
@@ -87402,6 +88804,155 @@ export interface operations {
             };
         };
     };
+    approve_metric_api_metric_approvals__metric_id__put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                metric_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ApprovalBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApprovalBlock"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    preview_metric_approval_api_metric_approvals__metric_id__preview_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                metric_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApprovalPreview"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    revoke_metric_approval_api_metric_approvals__metric_id__revoke_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                metric_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RevokeBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApprovalBlock"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_metrics_api_metrics_get: {
         parameters: {
             query?: {
@@ -95865,7 +97416,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description agent_not_accessible or instructions_not_accessible */
+            /** @description agent_not_accessible, agent_owner_deactivated or instructions_not_accessible */
             403: {
                 headers: {
                     [name: string]: unknown;

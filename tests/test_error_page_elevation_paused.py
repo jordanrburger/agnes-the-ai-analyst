@@ -159,7 +159,7 @@ class TestRenderedPage:
         monkeypatch.setattr("app.auth.elevation.elevation_paused", lambda *_: True)
         c = seeded_app["client"]
         c.cookies.set("access_token", seeded_app["admin_token"])
-        r = c.get("/admin/server-config", headers={"Accept": "text/html"})
+        r = c.get("/admin/server-config/classic", headers={"Accept": "text/html"})
 
         assert r.status_code == 403
         body = r.text
@@ -170,7 +170,7 @@ class TestRenderedPage:
         """A non-admin hitting an admin page is not told to un-pause anything."""
         c = seeded_app["client"]
         c.cookies.set("access_token", seeded_app["analyst_token"])
-        r = c.get("/admin/server-config", headers={"Accept": "text/html"})
+        r = c.get("/admin/server-config/classic", headers={"Accept": "text/html"})
 
         if r.status_code == 403:
             assert "Re-enable admin mode" not in r.text

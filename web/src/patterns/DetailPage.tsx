@@ -13,17 +13,23 @@ export interface DetailSection {
   body: ReactNode
   footer?: ReactNode
   collapsible?: 'open' | 'closed'
+  frame?: boolean
+  tone?: 'danger'
 }
+
+export type DetailHeader = Omit<PageHeaderProps, 'eyebrow'> & { eyebrow: string }
 
 export interface DetailPageProps<T> {
   query: QueryLike<T>
-  header: (entity: T) => PageHeaderProps
+  header: (entity: T) => DetailHeader
   notes?: (entity: T) => ReactNode // zero or more <Note>
   sections: (entity: T) => DetailSection[] // main column
   aside?: (entity: T) => DetailSection[] // facts column
   loading: ReactNode
   failed?: ReactNode
   notFound: ReactNode // shown when query.error is ApiError with status 404
+  wide?: boolean
+  variant?: 'default' | 'showcase'
   children?: ReactNode
 }
 
@@ -32,6 +38,26 @@ function isNotFound(error: unknown): boolean {
 }
 
 function Section({ section }: { section: DetailSection }) {
+  if (section.frame === false) {
+    return (
+      <section
+        id={section.id}
+        className="detail-page__open"
+        aria-labelledby={`${section.id}-title`}
+      >
+        <div className="detail-page__open-head">
+          <h3 id={`${section.id}-title`} className="detail-page__open-title">
+            {section.title}
+          </h3>
+          {section.badges}
+          {section.actions && <div className="detail-page__open-actions">{section.actions}</div>}
+        </div>
+        {section.meta && <div className="pattern-section__meta">{section.meta}</div>}
+        <div className="detail-page__open-body">{section.body}</div>
+        {section.footer && <p className="detail-page__section-footer">{section.footer}</p>}
+      </section>
+    )
+  }
   return (
     <SectionCard
       id={section.id}
@@ -40,6 +66,7 @@ function Section({ section }: { section: DetailSection }) {
       meta={section.meta}
       actions={section.actions}
       collapsible={section.collapsible}
+      tone={section.tone}
     >
       {section.body}
       {section.footer && <p className="detail-page__section-footer">{section.footer}</p>}
@@ -63,6 +90,8 @@ export function DetailPage<T>({
   loading,
   failed,
   notFound,
+  wide = false,
+  variant = 'default',
   children,
 }: DetailPageProps<T>) {
   if (query.isPending) return <>{loading}</>
@@ -76,10 +105,10 @@ export function DetailPage<T>({
   const single = mainSections.length === 0
   return (
     <>
-      <div className="detail-page">
+      <div className="detail-page" data-variant={variant}>
         <PageHeader {...header(entity)} />
         {notes?.(entity)}
-        <div className={`detail-page__cols${single ? ' detail-page__cols--single' : ''}`}>
+        <div className={`detail-page__cols${single || wide ? ' detail-page__cols--single' : ''}`}>
           <div className="detail-page__main">
             {(single ? asideSections : mainSections).map((s) => (
               <Section key={s.id} section={s} />
@@ -88,7 +117,7 @@ export function DetailPage<T>({
           {!single && asideSections.length > 0 && (
             <div className="detail-page__aside">
               {asideSections.map((s) => (
-                <Section key={s.id} section={s} />
+                <Section key={s.id} section={{ ...s, frame: false }} />
               ))}
             </div>
           )}

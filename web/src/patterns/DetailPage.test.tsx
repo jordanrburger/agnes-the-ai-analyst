@@ -15,7 +15,7 @@ const ENTITY: Entity = { id: '1', name: 'Widgets' }
 function baseProps(query: QueryLike<Entity>) {
   return {
     query,
-    header: (e: Entity) => ({ title: e.name }),
+    header: (e: Entity) => ({ eyebrow: 'Data package', title: e.name }),
     sections: (e: Entity): DetailSection[] => [
       { id: 'facts', title: 'Facts', body: <p>{e.id}</p> },
     ],
@@ -64,7 +64,7 @@ describe('DetailPage — state derivation', () => {
     const { container } = render(
       <DetailPage
         query={{ isPending: false, isError: true, error: new Error('boom') }}
-        header={(e: Entity) => ({ title: e.name })}
+        header={(e: Entity) => ({ eyebrow: 'Data package', title: e.name })}
         sections={(e: Entity): DetailSection[] => [
           { id: 'facts', title: 'Facts', body: <p>{e.id}</p> },
         ]}
@@ -168,7 +168,11 @@ describe('DetailPage — ready content', () => {
     rerender(
       <DetailPage
         {...baseProps({ isPending: false, isError: false, data: ENTITY })}
-        header={(e) => ({ title: e.name, actions: <a href="/edit">Edit</a> })}
+        header={(e) => ({
+          eyebrow: 'Data package',
+          title: e.name,
+          actions: <a href="/edit">Edit</a>,
+        })}
       />,
     )
     expect(container.querySelector('.page-header')).toHaveClass('page-header--with-actions')
@@ -196,5 +200,52 @@ describe('DetailPage — ready content', () => {
       />,
     )
     expect(screen.getByRole('cell', { name: 'Widgets' })).toBeInTheDocument()
+  })
+})
+
+describe('DetailPage — open sections', () => {
+  it('renders a frame: false section as a headed region without a card', () => {
+    render(
+      <DetailPage
+        {...baseProps({ isPending: false, isError: false, data: ENTITY })}
+        sections={() => [
+          { id: 'about', title: 'About', frame: false, body: <p>Plain prose.</p> },
+          { id: 'facts', title: 'Facts', body: <p>Boxed.</p> },
+        ]}
+      />,
+    )
+    const open = screen.getByRole('region', { name: 'About' })
+    expect(open).toHaveClass('detail-page__open')
+    expect(open.closest('.pattern-section')).toBeNull()
+    expect(screen.getByText('Boxed.').closest('.pattern-section')).not.toBeNull()
+  })
+})
+
+describe('DetailPage — width', () => {
+  it('keeps two columns when a page has a rail', () => {
+    const { container } = render(
+      <DetailPage
+        {...baseProps({ isPending: false, isError: false, data: ENTITY })}
+        aside={() => [{ id: 'rail', title: 'Rail', body: <p>Rail</p> }]}
+      />,
+    )
+    expect(container.querySelector('.detail-page__cols--single')).toBeNull()
+  })
+
+  it('spans the full width when the page says it has no rail', () => {
+    const { container } = render(
+      <DetailPage {...baseProps({ isPending: false, isError: false, data: ENTITY })} wide />,
+    )
+    expect(container.querySelector('.detail-page__cols--single')).not.toBeNull()
+  })
+
+  it('does not widen a page whose rail is merely empty', () => {
+    const { container } = render(
+      <DetailPage
+        {...baseProps({ isPending: false, isError: false, data: ENTITY })}
+        aside={() => []}
+      />,
+    )
+    expect(container.querySelector('.detail-page__cols--single')).toBeNull()
   })
 })

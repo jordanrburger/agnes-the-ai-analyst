@@ -87,7 +87,7 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
     "GET /api/notifications": "reads `notifications`, a PG-only table (0210_notifications, A3 ratchet)",
     "GET /api/notifications/unread-count": "reads `notifications`, a PG-only table (0210_notifications, A3 ratchet)",
     "GET /api/admin/semantic-annotations": (
-        "semantic_annotations_repo() is PG-only (0254_semantic_annotations, A3 ratchet); the repo resolves "
+        "semantic_annotations_repo() is PG-only (0255_semantic_annotations, A3 ratchet); the repo resolves "
         "before the switch is checked, so DuckDB answers the typed 501 where Postgres answers 409 "
         "feature_disabled with the switch off"
     ),

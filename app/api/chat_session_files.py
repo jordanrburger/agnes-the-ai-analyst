@@ -754,6 +754,10 @@ def _chat_upload_entries(email: str, chat_id: str) -> list[dict]:
     ]
 
 
+def _in_output_subfolder(path: str) -> bool:
+    return path.startswith(_OUTPUTS_PREFIX) and "/" in path[len(_OUTPUTS_PREFIX) :]
+
+
 def _walk_session_files(email: str, chat_id: str) -> tuple[list[dict], bool]:
     """Collect files reachable from the session dir (symlinks followed while
     they stay inside the containment bases), deliverables first, capped.
@@ -782,7 +786,8 @@ def _walk_session_files(email: str, chat_id: str) -> tuple[list[dict], bool]:
         # already-visited real dirs (symlink cycle guard).
         at_top = root_path == sdir
         kept_dirs = []
-        for d in sorted(dirs):
+        in_outputs = root_path == sdir / _OUTPUTS_PREFIX.rstrip("/")
+        for d in [] if in_outputs else sorted(dirs):
             if d in _SKIP_DIR_NAMES or (at_top and d in _TEMPLATE_ENTRIES):
                 continue
             try:
@@ -1148,6 +1153,8 @@ async def _list_engine_files(user: dict, chat_id: str, cfg: object) -> SessionFi
         try:
             _validate_rel_path(entry["path"])
         except HTTPException:
+            continue
+        if _in_output_subfolder(entry["path"]):
             continue
         files.append(SessionFileEntry(**entry))
     # Engine listings carry no mtime to sort by, but the deliverables-first

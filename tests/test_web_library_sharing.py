@@ -693,11 +693,11 @@ def test_share_state_names_groups_an_admin_added_that_the_owner_cannot_pick(seed
     assert theirs in state["group_ids"]
 
 
-def test_share_state_has_no_locked_groups_for_other_types(seeded_app):
+def test_share_state_lists_locked_groups_for_every_type(seeded_app):
     tok = seeded_app["admin_token"]
     col = _create_collection(seeded_app, "Plain Deck", tok)
     state = seeded_app["client"].get(f"/api/sharing/collection/{col['id']}", headers=_auth(tok)).json()
-    assert state.get("locked_groups") is None
+    assert state.get("locked_groups") == []
 
 
 def test_agent_shared_with_me_is_not_in_my_library(seeded_app):

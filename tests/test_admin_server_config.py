@@ -36,7 +36,7 @@ class TestServerConfigPageAuth:
         # to /login (the same pattern the existing admin-UI tests use).
         c.cookies.set("access_token", token)
         try:
-            resp = c.get("/admin/server-config", headers={"Accept": "text/html"})
+            resp = c.get("/admin/server-config/classic", headers={"Accept": "text/html"})
         finally:
             c.cookies.clear()
         assert resp.status_code == 200, resp.text
@@ -92,7 +92,7 @@ class TestServerConfigPageRendersSections:
         c = seeded_app["client"]
         c.cookies.set("access_token", seeded_app["admin_token"])
         try:
-            resp = c.get("/admin/server-config")
+            resp = c.get("/admin/server-config/classic")
         finally:
             c.cookies.clear()
         assert resp.status_code == 200
@@ -113,7 +113,7 @@ class TestServerConfigPageRendersSections:
         c = seeded_app["client"]
         c.cookies.set("access_token", seeded_app["admin_token"])
         try:
-            resp = c.get("/admin/server-config")
+            resp = c.get("/admin/server-config/classic")
         finally:
             c.cookies.clear()
         body = resp.text
@@ -1232,7 +1232,7 @@ class TestDangerFields:
         c = seeded_app["client"]
         c.cookies.set("access_token", seeded_app["admin_token"])
         try:
-            body = c.get("/admin/server-config").text
+            body = c.get("/admin/server-config/classic").text
         finally:
             c.cookies.clear()
         assert "original.danger_fields" in body
@@ -2293,7 +2293,7 @@ class TestServerConfigCopyMatchesReality:
         c = seeded_app["client"]
         c.cookies.set("access_token", seeded_app["admin_token"])
         try:
-            resp = c.get("/admin/server-config")
+            resp = c.get("/admin/server-config/classic")
         finally:
             c.cookies.clear()
         assert resp.status_code == 200
@@ -2310,7 +2310,7 @@ class TestServerConfigCopyMatchesReality:
         c = seeded_app["client"]
         c.cookies.set("access_token", seeded_app["admin_token"])
         try:
-            resp = c.get("/admin/server-config")
+            resp = c.get("/admin/server-config/classic")
         finally:
             c.cookies.clear()
         assert resp.status_code == 200

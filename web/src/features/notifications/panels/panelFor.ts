@@ -12,6 +12,7 @@ export type PanelSpec =
   | { name: 'share_request'; requestId: string }
   | { name: 'schedule'; scheduleId: string | null }
   | { name: 'sharing'; agentId: string; kind: 'agent_share_decision' | 'agent_share_changed' }
+  | { name: 'declines'; agentId: string }
 
 type PanelItem = Pick<NotificationItem, 'kind' | 'url' | 'target_id'> &
   Partial<Pick<NotificationItem, 'target_type'>>
@@ -53,6 +54,9 @@ export function panelFor(item: PanelItem): PanelSpec | null {
   if (!artifactId) return null
   if (item.kind === 'admin_queue' && item.target_type === SHARE_REQUEST_QUEUE) {
     return { name: 'share_request', requestId: artifactId }
+  }
+  if (item.kind === 'agent_share_declined') {
+    return { name: 'declines', agentId: artifactId }
   }
   if (item.kind === 'agent_share_decision' || item.kind === 'agent_share_changed') {
     return { name: 'sharing', agentId: artifactId, kind: item.kind }

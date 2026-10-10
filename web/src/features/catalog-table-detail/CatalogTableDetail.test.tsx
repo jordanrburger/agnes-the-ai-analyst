@@ -51,6 +51,11 @@ const BASE_TABLE: CatalogTableDetail = {
   pairs_well_with: [{ id: 'tbl2', name: 'customers' }],
   sample_questions: ['What were total sales last week?'],
   things_to_know: 'Refreshed nightly around 02:00 UTC.',
+  grain: null,
+  platforms: [],
+  partition_col: null,
+  history: null,
+  gotchas: [],
 }
 
 function table(overrides: Partial<CatalogTableDetail> = {}): CatalogTableDetail {
@@ -175,29 +180,72 @@ describe('CatalogTableDetail — Good to know and Example questions', () => {
     expect(await screen.findByText('Refreshed nightly around 02:00 UTC.')).toBeInTheDocument()
   })
 
-  it('links each sample question to a prefilled chat when the user can chat', async () => {
+  it('links a sample question to a prefilled chat when the user can chat', async () => {
     mount(PATH, ok(table()))
-    const title = await screen.findByText('What were total sales last week?')
-    expect(title.closest('a')).toHaveAttribute(
+    const link = await screen.findByRole('link', { name: 'What were total sales last week?' })
+    expect(link).toHaveAttribute(
       'href',
       `/chat?q=${encodeURIComponent('What were total sales last week?')}`,
     )
   })
 
-  it('renders sample questions as static text without chat access', async () => {
+  it('offers sample questions to copy, with a note, without chat access', async () => {
     mount(PATH, ok(table()), false)
     const title = await screen.findByText('What were total sales last week?')
     expect(title.closest('a')).toBeNull()
+    expect(screen.getByText(/Chat isn't turned on for your account/)).toBeInTheDocument()
+  })
+})
+
+describe('CatalogTableDetail — gotchas and shape of the data', () => {
+  it('raises key gotchas in a warning callout under the header', async () => {
+    mount(PATH, ok(table({ gotchas: [{ key: true, body: 'order_id repeats before 2025.' }] })))
+    const body = await screen.findByText('order_id repeats before 2025.')
+    expect(body.closest('.detail-page__main')).toBeNull()
+    expect(screen.getByText('Key gotcha')).toHaveClass('note__heading')
+  })
+
+  it('lists other gotchas under Good to know', async () => {
+    mount(PATH, ok(table({ gotchas: [{ key: false, body: 'Refunds arrive a day late.' }] })))
+    const note = await screen.findByText('Refunds arrive a day late.')
+    expect(note.closest('#td-things-to-know')).not.toBeNull()
+    expect(screen.queryByText('Key gotcha')).not.toBeInTheDocument()
+  })
+
+  it('shows grain, history, partition and platforms as the shape of the data', async () => {
+    mount(
+      PATH,
+      ok(
+        table({
+          grain: 'One row per order',
+          history: 'Full history since 2024',
+          partition_col: 'order_date',
+          platforms: ['web', 'mobile'],
+        }),
+      ),
+    )
+    const shape = (await screen.findByText('Shape of the data')).closest('section') as HTMLElement
+    expect(within(shape).getByText('One row per order')).toBeInTheDocument()
+    expect(within(shape).getByText('Full history since 2024')).toBeInTheDocument()
+    expect(within(shape).getByText('order_date')).toBeInTheDocument()
+    expect(within(shape).getByText('web · mobile')).toBeInTheDocument()
+  })
+
+  it('omits the shape section when the table has no structured docs', async () => {
+    mount(PATH, ok(table()))
+    await screen.findByRole('heading', { name: 'orders' })
+    expect(screen.queryByText('Shape of the data')).not.toBeInTheDocument()
   })
 })
 
 describe('CatalogTableDetail — At a glance', () => {
-  it('renders the query mode, row count and size facts', async () => {
+  it('renders the query mode, row count and size in the header fact strip', async () => {
     mount(PATH, ok(table()))
     await screen.findByRole('heading', { name: 'orders' })
-    expect(screen.getByText('local')).toBeInTheDocument()
-    expect(screen.getByText('125,000')).toBeInTheDocument()
-    expect(screen.getByText('3.2 MiB')).toBeInTheDocument()
+    const facts = screen.getByLabelText('At a glance')
+    expect(within(facts).getByText('local')).toBeInTheDocument()
+    expect(within(facts).getByText('125,000')).toBeInTheDocument()
+    expect(within(facts).getByText('3.4 MB')).toBeInTheDocument()
   })
 
   it('omits rows and size facts when the table has neither', async () => {
@@ -212,7 +260,7 @@ describe('CatalogTableDetail — Belongs to and Pairs well with', () => {
   it('links each parent package', async () => {
     mount(PATH, ok(table()))
     const heading = await screen.findByText('Belongs to')
-    const section = heading.closest('.pattern-section') as HTMLElement
+    const section = heading.closest('section') as HTMLElement
     const link = within(section).getByRole('link', { name: /^Revenue Core/ })
     expect(link).toHaveAttribute('href', '/catalog/p/revenue-core')
   })

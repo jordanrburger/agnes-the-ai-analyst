@@ -211,6 +211,8 @@ __all__ = [
     "resource_source_tags_repo",
     # Semantic-layer feedback queue (F4.5) — Postgres-only
     "semantic_feedback_repo",
+    "metric_owners_repo",
+    "metric_approvals_repo",
     # Muted semantic-layer health checks (F4.3) — Postgres-only
     "semantic_health_mutes_repo",
     # Per-chat upload visibility (TEAG-212) — Postgres-only
@@ -819,6 +821,12 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     # Per-chat upload visibility (TEAG-212) — POSTGRES-ONLY. Scopes which
     # chat(s) an uploaded file is delivered into; see
     # src/repositories/chat_uploads_pg.py.
+    "metric_owners": {
+        PG: ("src.repositories.metric_owners_pg", "MetricOwnersPgRepository"),
+    },
+    "metric_approvals": {
+        PG: ("src.repositories.metric_approvals_pg", "MetricApprovalsPgRepository"),
+    },
     "chat_uploads": {
         PG: ("src.repositories.chat_uploads_pg", "ChatUploadsPgRepository"),
     },
@@ -1174,6 +1182,14 @@ def sync_state_repo() -> Any:
 # config / templates / tokens
 def metric_repo() -> Any:
     return _build("metric")
+
+
+def metric_owners_repo() -> Any:
+    return _build("metric_owners")
+
+
+def metric_approvals_repo() -> Any:
+    return _build("metric_approvals")
 
 
 def glossary_repo() -> Any:

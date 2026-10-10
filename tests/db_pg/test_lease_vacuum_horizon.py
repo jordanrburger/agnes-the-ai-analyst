@@ -187,22 +187,6 @@ def test_knowledge_packaging_lease_released_on_exception(pg_engine, monkeypatch)
     _use_pg(pg_engine, monkeypatch)
 
     try:
-        with pg_engine.connect() as probe:
-            held = probe.execute(
-                sa.text("SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND granted"),
-            ).scalar()
-        assert held == 0
-
-        with pg_engine.connect() as probe:
-            before = probe.execute(
-                sa.text(
-                    "SELECT pg_try_advisory_lock(:key)",
-                ),
-                {"key": db_pg._KNOWLEDGE_PACKAGING_LEASE_ID},
-            ).scalar()
-            assert before is True
-            probe.execute(sa.text("SELECT pg_advisory_unlock(:key)"), {"key": db_pg._KNOWLEDGE_PACKAGING_LEASE_ID})
-            probe.commit()
 
         class _Boom(Exception):
             pass

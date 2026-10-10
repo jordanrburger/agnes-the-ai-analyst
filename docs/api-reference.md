@@ -277,6 +277,10 @@ Runs a table's stored access policy — or a **candidate** policy, checked befor
 ever saved — as a chosen persona, and reports what that persona would see. A policy is
 attached/replaced/cleared via `PUT /api/admin/registry/{table_id}` (`access_policy_sql`
 + mandatory `access_policy_note`, `policy_mapping`); this endpoint never writes anything.
+Setting or changing a policy returns `data_app_share_warnings` (slug, `kind`, group ids, package ids) plus a
+`hint` when a shared hosted data app in `owner` data identity (`kind: "hosted"`), or a shared linked app
+(`kind: "linked"`, which Agnes does not run, so its data identity is not Agnes's to switch), declares a package containing the table;
+each one is audited as `data_app.broad_share_risk_on_policy`. Nothing is changed automatically.
 Every call is recorded to the audit log (`access_policy.preview`) — it shows one admin
 another person's data slice.
 
@@ -756,6 +760,11 @@ Platform-wide settings live here, including the data source connection configura
 | `GET` | `/api/admin/server-config` | Return current config + `known_fields` self-documentation |
 | `POST` | `/api/admin/server-config` | **Partial-patch** (preferred) — only the sections you send are changed |
 | `GET` | `/api/admin/server-config/overlay` | Raw, editable-section-only instance.yaml overlay (unresolved, secrets stripped) — the `agnes admin config export`/`apply` round-trip projection |
+| `GET` | `/api/admin/server-config/overview` | Home view of the redesigned page: items needing attention, one status per area, setup progress, restart state and settings still waiting for a restart (all from real checks and the audit log) |
+| `GET` | `/api/admin/server-config/history` | Plain-language list of recent configuration changes (`area`, `limit` query params), newest first, read from the audit log; secrets only as "updated" |
+| `GET` | `/api/admin/server-config/connection-tests` | Latest recorded test result of each connection card on the redesigned page (`ok`, plain result, when, by whom), read from the audit log |
+| `POST` | `/api/admin/server-config/connection-tests` | Record a connection test the page just ran (`connection`, `ok`, plain `text`); audited as `connection.test`, never a key |
+| `GET` | `/api/admin/server-config/settings` | Typed flat list of every setting on the redesigned page: label, area, group, kind, value in force, source, env lock, effect, danger flag (secrets never returned) |
 | `POST` | `/api/admin/configure` | Full wizard-style setup; missing fields get nulled. Prefer the partial-patch above. |
 
 `POST /api/admin/server-config` accepts a `sections` object keyed by section name
@@ -1088,6 +1097,10 @@ fabricated one is dropped rather than corrected.
 
 - /api/admin/server-config
 - /api/admin/server-config/overlay
+- /api/admin/server-config/overview
+- /api/admin/server-config/history
+- /api/admin/server-config/connection-tests
+- /api/admin/server-config/settings
 - /api/admin/configure
 
 ### `/api/admin/processes` — Restart Agnes's own processes (spec 2026-09-29)
@@ -1393,6 +1406,7 @@ The Studio is **hidden by default** since the admin cleanup (`studio.enabled` /
 - /api/admin/metrics
 - /api/admin/metrics/import
 - /api/admin/metrics/{metric_id}
+- /api/admin/metric-owners/{metric_id}
 
 `POST /api/admin/metrics` never accepts `source`: it stamps `manual`, and a
 request carrying the field is refused with 422. `POST /api/admin/metrics/import`
@@ -1403,6 +1417,12 @@ rule as `agnes admin metrics import`. `mode=upload` (default) stamps
 `<dir>/<file>.yml` parts and is the only mode that accepts `prune` and
 `source_ref`. `dry_run` writes nothing. The response lists `added`, `updated`,
 `adopted`, `deleted`, `unreadable` and `skipped` metric ids and filenames.
+
+`PUT /api/admin/metric-owners/{metric_id}` takes `{"owner": "<email or user id>"}`
+and assigns (or replaces) the metric's owner, an active user; `DELETE` removes
+it and keeps existing approvals. Both audit as `metric.owner_assign` /
+`metric.owner_remove`. Postgres app-state only: on the DuckDB backend they answer
+a typed `501 requires_postgres_backend`.
 
 ### `/api/admin/recipes` — Recipe management (admin)
 
@@ -3199,6 +3219,19 @@ Admin-only, write-only vault for datasource secrets (`KEBOOLA_STORAGE_TOKEN`, `B
 `POST /api/admin/validate-gws-credentials` format-checks a Google Workspace OAuth `client_id` (no network call, no persistence) for the UI "Test" button; returns `{"valid": bool}`.
 
 - /api/admin/validate-gws-credentials
+
+### `/api/admin/ai/key` — AI key
+
+Admin-only, write-only vault secret `ai/api_key`. `GET` → `{set}` (presence
+only), `PUT {value}` → `204` (`422` empty, `409 vault_key_not_configured` or
+`vault_key_invalid`), `DELETE` → `204`. The AI features read the row on every
+call and prefer it over `ai.api_key` in the configuration; after a `DELETE`
+that configured key, if any, applies again. The value is never returned or
+audited (`ai.key.update`, `ai.key.read`). CLI: `agnes admin ai-key
+status|set|clear` (`set` reads the key from a hidden prompt or one line of
+stdin, never argv); no MCP tool (vault writes are never MCP-exposed).
+
+- /api/admin/ai/key
 
 ### `/api/admin/slack-secrets` — Slack secret management
 
@@ -6706,7 +6739,7 @@ metered server-side.
   (hybrid lexical+vector), corporate-memory knowledge items (fulltext),
   table catalog cards, business metrics and the glossary; typed results
   (`chunk | knowledge | table | metric | glossary | plugin`) with
-  citations, RBAC fail-closed per source (the glossary is public, no RBAC).
+  citations, RBAC fail-closed per source (an agent or session sees only glossary terms of semantic models it can read).
   With `corporate_memory_v2.enabled` on (Postgres), `knowledge` hits are memory items and
   carry `revision`.
   Params: `q` (required), `k` (1–50,
@@ -7225,6 +7258,49 @@ retired), in the admin shape of `GET /api/admin/semantic-annotations`, and
 
 - /api/metrics
 - /api/metrics/{metric_id}
+- /api/metric-approvals/{metric_id}
+- /api/metric-approvals/{metric_id}/preview
+- /api/metric-approvals/{metric_id}/revoke
+
+`GET /api/metrics/{metric_id}` carries an `approval` block: `state` is `approved`
+(the live definition still hashes to a non-revoked approval), `lapsed` (an
+approval exists but the definition changed since) or `none`, with `approval_id`,
+`definition_hash`, `owner`, `approved_by`, `approved_at`, `admin_override`,
+`max_age_s` and the approved `contract`. `scope` is always `contract`: the approval certifies the contract's
+calculation, which is what verified numbers use, not the metric's canonical `sql`
+text. The contract `aggregate` must equal the metric's own `expression` when it has
+one (`422 aggregate_mismatch`); predicates, dimensions and grains are the approver's
+explicit additions. Deleting a metric through `DELETE /api/admin/metrics/{metric_id}`
+revokes its approvals and removes its owner. On the DuckDB app-state backend `state`
+is `unavailable`.
+
+A metric is approved under an explicit contract: one registered `table`, one
+`aggregate` expression, the `required_predicates` that always apply, the
+`time_column`, `timezone` (`UTC` only), the `dimensions` a caller may break down
+or filter by and the `grains` (`day`, `week`, `month`). Only column references,
+literals, arithmetic, CASE/COALESCE/NULLIF/CAST, comparisons, IN, BETWEEN,
+IS NULL and the aggregates SUM, COUNT, COUNT(DISTINCT), AVG, MIN, MAX are
+accepted; anything else is refused with `422 metric_not_eligible` and a list of
+`findings`. Every column the contract references must exist in the table's
+profiled columns (`unknown_column`); a table with no column metadata yet is not
+eligible (`columns_unknown`). Approval mutations need a person's own session or
+personal access token; sandbox and agent credentials get 403.
+
+- `GET /api/metric-approvals/{metric_id}/preview` (owner or admin) returns a
+  contract prefilled from the metric row, its `definition_hash`, the
+  `metric_definition_hash` of the row alone, `eligible`/`findings`, the metric's
+  `canonical_sql` and warnings: the prefilled predicates come from the metric's
+  `filters` and must be checked against `canonical_sql`.
+- `PUT /api/metric-approvals/{metric_id}` (owner or admin) takes `contract`,
+  `max_age_s` (at least 60) and `expected_definition_hash` and creates a new
+  immutable approval. `409 definition_changed` (with `current_definition_hash`)
+  means the metric changed since it was reviewed; `409 owner_required` means no
+  owner is assigned yet; `422` carries the contract findings. An admin who is
+  not the owner approves with `admin_override` recorded.
+- `POST /api/metric-approvals/{metric_id}/revoke` (owner or admin) takes a
+  `reason` and revokes the metric's non-revoked approvals.
+
+Audited as `metric.approve` and `metric.revoke`. Postgres app-state only.
 
 ### `/api/my-stack` — User stack subscriptions
 

@@ -83,12 +83,12 @@ class GlossaryPgRepository:
             )
         return dict(row) if row else None
 
-    def list(self, limit: int = 100) -> List[Dict[str, Any]]:
+    def list(self, limit: int = 100, offset: int = 0) -> List[Dict[str, Any]]:
         with self._engine.connect() as conn:
             rows = (
                 conn.execute(
-                    sa.text("SELECT * FROM glossary_terms ORDER BY term LIMIT :limit"),
-                    {"limit": limit},
+                    sa.text("SELECT * FROM glossary_terms ORDER BY term, id LIMIT :limit OFFSET :offset"),
+                    {"limit": limit, "offset": offset},
                 )
                 .mappings()
                 .all()
@@ -124,11 +124,11 @@ class GlossaryPgRepository:
             )
         return True
 
-    def search(self, query: str, limit: int = 20) -> List[Dict[str, Any]]:
+    def search(self, query: str, limit: int = 20, offset: int = 0) -> List[Dict[str, Any]]:
         """Relevance-ranked search across term + definition via Postgres
         ``to_tsvector`` / ``plainto_tsquery`` / ``ts_rank`` with an ILIKE
         fallback. Mirrors ``KnowledgePgRepository.search``."""
-        params: Dict[str, Any] = {"q": query, "limit": limit}
+        params: Dict[str, Any] = {"q": query, "limit": limit, "offset": offset}
 
         fts_sql = (
             "SELECT *, ts_rank("
@@ -137,7 +137,7 @@ class GlossaryPgRepository:
             ") AS bm25_score FROM glossary_terms "
             "WHERE to_tsvector('english', coalesce(term,'') || ' ' || coalesce(definition,'')) "
             "  @@ plainto_tsquery('english', :q) "
-            "ORDER BY bm25_score DESC, term LIMIT :limit"
+            "ORDER BY bm25_score DESC, term, id LIMIT :limit OFFSET :offset"
         )
         try:
             with self._engine.connect() as conn:
@@ -152,9 +152,9 @@ class GlossaryPgRepository:
                         sa.text(
                             "SELECT *, NULL AS bm25_score FROM glossary_terms "
                             "WHERE (term ILIKE :p OR definition ILIKE :p) "
-                            "ORDER BY term LIMIT :limit"
+                            "ORDER BY term, id LIMIT :limit OFFSET :offset"
                         ),
-                        {"p": pattern, "limit": limit},
+                        {"p": pattern, "limit": limit, "offset": offset},
                     )
                     .mappings()
                     .all()

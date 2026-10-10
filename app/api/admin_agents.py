@@ -250,6 +250,9 @@ def admin_delete_agent(agent_id: str, user: dict = Depends(require_admin)) -> No
     # half-finished delete the row is already a tombstone and this is a no-op.
     if row.get("deleted_at") is None:
         agents_repo().soft_delete(agent_id)
+    from app.services.agent_share_notify import sync_owner_declines
+
+    sync_owner_declines(agent_id)
     # The cleanup steps are independent writes and each is idempotent (revoke
     # of already-revoked rows, deletes of already-deleted rows). If one fails,
     # the audit row says so and the caller gets a retryable 500 — and because

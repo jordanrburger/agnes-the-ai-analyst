@@ -1,7 +1,7 @@
 """semantic_annotations: Agnes-side caveats and corrections to source-owned semantic models
 
-Revision ID: 0254_semantic_annotations
-Revises: 0253_drop_memory_mining_consent
+Revision ID: 0255_semantic_annotations
+Revises: 0254_metric_approvals
 Create Date: 2026-10-09
 """
 
@@ -12,8 +12,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0254_semantic_annotations"
-down_revision: str | Sequence[str] | None = "0253_drop_memory_mining_consent"
+revision: str = "0255_semantic_annotations"
+down_revision: str | Sequence[str] | None = "0254_metric_approvals"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

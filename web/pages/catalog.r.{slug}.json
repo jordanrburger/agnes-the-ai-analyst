@@ -6,6 +6,7 @@
   "route": {
     "spa": true,
     "legacy": false,
+    "sheet": true,
     "title": "Recipe",
     "chrome": "app",
     "admin": false,

@@ -1,112 +1,106 @@
 import { Button } from '@keboola/design'
+import { ArrowRightIcon } from '@keboola/design/icons'
+import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
-import { FactList, type DetailSection } from '../../patterns'
-import type { RecipeDetail } from './types'
+import type { ApiClient } from '../../api/client'
+import { CodeBlock, KindTile, RelatedList, SidePanel, type DetailSection } from '../../patterns'
+import { StateView } from '../../patterns/StateView'
+import { TableDocs } from '../catalog-common/TableDocs'
+import { tableDetailApi } from '../catalog-table-detail/api'
+import type { RecipeDetail, RecipeRelatedTable } from './types'
 
-function CopySqlButton({ sql }: { sql: string }) {
-  const [copy, setCopy] = useState<'idle' | 'copied' | 'failed'>('idle')
+function tableHref(id: string) {
+  return `/catalog/t/${encodeURIComponent(id)}`
+}
 
-  const settle = (state: 'copied' | 'failed') => {
-    setCopy(state)
-    setTimeout(() => setCopy('idle'), 1500)
-  }
-
-  const copySql = () => {
-    if (!navigator.clipboard) {
-      settle('failed')
-      return
-    }
-    navigator.clipboard.writeText(sql).then(
-      () => settle('copied'),
-      () => settle('failed'),
-    )
-  }
-
+function RecipeTables({
+  tables,
+  api,
+  canChat,
+}: {
+  tables: RecipeRelatedTable[]
+  api: ApiClient
+  canChat: boolean
+}) {
+  const [open, setOpen] = useState<RecipeRelatedTable | null>(null)
+  const detail = useQuery({
+    queryKey: ['catalog-table-detail', open?.id],
+    queryFn: () => tableDetailApi(api).get(open!.id),
+    enabled: open !== null,
+  })
   return (
-    <Button type="button" variant="outline" onClick={copySql}>
-      {copy === 'copied' ? '✓ Copied' : copy === 'failed' ? 'Copy failed' : 'Copy SQL'}
-    </Button>
+    <>
+      <RelatedList
+        label="Tables this recipe uses"
+        variant="chips"
+        limit={8}
+        items={tables.map((t) => ({ href: tableHref(t.id), label: t.name, kind: 'table' }))}
+        onSelect={(item) => setOpen(tables.find((t) => tableHref(t.id) === item.href) ?? null)}
+      />
+      <SidePanel
+        open={open !== null}
+        onOpenChange={(next) => !next && setOpen(null)}
+        title={open?.name ?? ''}
+        subtitle={detail.data?.description ?? undefined}
+        lead={<KindTile kind="table" size={40} />}
+        footer={
+          open && (
+            <Button asChild variant="outline">
+              <a href={tableHref(open.id)}>
+                Open table page
+                <ArrowRightIcon className="tw:size-4" aria-hidden="true" />
+              </a>
+            </Button>
+          )
+        }
+      >
+        {detail.isPending ? (
+          <StateView state="loading" message="Loading table…" />
+        ) : detail.data ? (
+          <TableDocs table={detail.data} canChat={canChat} />
+        ) : (
+          <StateView state="failed" message="Couldn't load this table." />
+        )}
+      </SidePanel>
+    </>
   )
 }
 
-function RelatedTables({ items }: { items: { href: string; label: string }[] }) {
-  return (
-    <ul>
-      {items.map((item) => (
-        <li key={item.href}>
-          <a href={item.href}>{item.label}</a>
-        </li>
-      ))}
-    </ul>
-  )
-}
-
-export function mainSections(recipe: RecipeDetail): DetailSection[] {
+export function mainSections(
+  recipe: RecipeDetail,
+  brand: string,
+  canChat: boolean,
+  api: ApiClient,
+): DetailSection[] {
   return [
     {
       id: 'rcp-sql-section',
+      frame: false,
       title: 'Query template',
-      actions: recipe.sql_template ? <CopySqlButton sql={recipe.sql_template} /> : undefined,
-      body: recipe.sql_template ? (
-        <pre
-          id="rcp-sql"
-          className="tw:m-0 tw:max-h-96 tw:overflow-auto tw:rounded-md tw:bg-muted tw:p-3 tw:font-mono tw:text-xs"
-        >
-          {recipe.sql_template}
-        </pre>
+      footer: !recipe.sql_template ? undefined : canChat ? (
+        <>
+          A recipe is a starting point, not a query to run as-is. Copy the SQL, adjust the date
+          range and filters to your question, or ask {brand} to adapt it.
+        </>
       ) : (
-        <p>No SQL template authored yet.</p>
+        <>
+          A recipe is a starting point, not a query to run as-is. Copy the SQL and adjust the date
+          range and filters to your question.
+        </>
       ),
-    },
-  ]
-}
-
-export function asideSections(recipe: RecipeDetail, brand: string): DetailSection[] {
-  return [
-    {
-      id: 'rcp-facts',
-      title: 'At a glance',
       body: (
-        <FactList
-          facts={[
-            {
-              label: 'Tables',
-              value:
-                recipe.related_tables.length > 0
-                  ? String(recipe.related_tables.length)
-                  : 'None linked',
-            },
-            {
-              label: 'SQL template',
-              value: recipe.sql_template ? 'Authored' : 'Not yet authored',
-            },
-          ]}
-        />
-      ),
-    },
-    {
-      id: 'rcp-touches-tables',
-      title: 'Touches tables',
-      body:
-        recipe.related_tables.length > 0 ? (
-          <RelatedTables
-            items={recipe.related_tables.map((t) => ({
-              href: `/catalog/t/${encodeURIComponent(t.id)}`,
-              label: t.name,
-            }))}
-          />
-        ) : (
-          <p>No related tables linked.</p>
-        ),
-    },
-    {
-      id: 'rcp-how-to-use',
-      title: 'How to use it',
-      body: (
-        <p>
-          A recipe is a starting point, not a query to run as-is. Copy the SQL, point it at your own
-          tables, and ask {brand} to adapt it.
-        </p>
+        <div className="tw:flex tw:flex-col tw:gap-4">
+          {recipe.related_tables.length > 0 ? (
+            <RecipeTables tables={recipe.related_tables} api={api} canChat={canChat} />
+          ) : (
+            <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">No tables linked yet.</p>
+          )}
+          {recipe.sql_template ? (
+            <CodeBlock id="rcp-sql" code={recipe.sql_template} label="SQL template" />
+          ) : (
+            <p>No SQL template authored yet.</p>
+          )}
+        </div>
       ),
     },
   ]

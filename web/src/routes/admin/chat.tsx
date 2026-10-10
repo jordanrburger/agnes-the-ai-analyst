@@ -48,7 +48,7 @@ function AdminChatRoute() {
   return (
     <IndexPage
       header={{
-        eyebrow: 'Activity Center',
+        eyebrow: 'Activity center',
         title: 'Chat runners',
         subtitle:
           'Live chat sessions and their sandbox runners — tail a run.log or kill a stuck session. For collected transcripts see Analyst sessions.',

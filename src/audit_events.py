@@ -291,6 +291,8 @@ CATALOG: dict[str, AuditEvent] = {
     ),
     "chat.question_answer": AuditEvent("chat.question_answer", "mutation", "A chat Q&A turn completed."),
     "chat.secrets.update": AuditEvent("chat.secrets.update", "mutation", "A chat sandbox's secrets were updated."),
+    "ai.key.update": AuditEvent("ai.key.update", "mutation", "The AI key saved from the admin page was set or removed."),
+    "ai.key.read": AuditEvent("ai.key.read", "read", "Whether an AI key is saved from the admin page was read."),
     "chat.session_killed": AuditEvent("chat.session_killed", "mutation", "A chat session was force-killed."),
     "chat.tool_call": AuditEvent("chat.tool_call", "mutation", "A chat sandbox tool call ran."),
     "co_session_fork": AuditEvent("co_session_fork", "mutation", "A co-presence chat session was forked."),
@@ -1201,6 +1203,11 @@ CATALOG: dict[str, AuditEvent] = {
     "chat.secrets.test": AuditEvent(
         "chat.secrets.test", "read", "An admin tested the configured chat-engine secrets' connectivity."
     ),
+    "connection.test": AuditEvent(
+        "connection.test",
+        "mutation",
+        "The server config page reported the result of a connection test an admin ran (a key or an address).",
+    ),
     "chat.session.tail_ticket_issue": AuditEvent(
         "chat.session.tail_ticket_issue",
         "mutation",
@@ -1589,6 +1596,18 @@ CATALOG: dict[str, AuditEvent] = {
     ),
     "table_metadata.push": AuditEvent(
         "table_metadata.push", "mutation", "A table's metadata was pushed back to its upstream source system."
+    ),
+    "metric.owner_assign": AuditEvent(
+        "metric.owner_assign", "mutation", "An admin assigned or replaced the owner of a business metric."
+    ),
+    "metric.owner_remove": AuditEvent(
+        "metric.owner_remove", "mutation", "An admin removed the owner of a business metric."
+    ),
+    "metric.approve": AuditEvent(
+        "metric.approve", "mutation", "A metric owner or admin approved a business metric under an explicit contract."
+    ),
+    "metric.revoke": AuditEvent(
+        "metric.revoke", "mutation", "A metric owner or admin revoked the approval of a business metric."
     ),
     "metric_definition.delete": AuditEvent(
         "metric_definition.delete", "mutation", "A business metric definition was deleted."
@@ -2013,6 +2032,12 @@ CATALOG: dict[str, AuditEvent] = {
         "A hosted data app's data identity (owner|viewer — whose grants it "
         "reads data with) was changed by its owner or an Admin; params carry "
         "from/to and whether the container was redeployed.",
+    ),
+    "data_app.broad_share_risk_on_policy": AuditEvent(
+        "data_app.broad_share_risk_on_policy",
+        "mutation",
+        "An admin set or changed a table access policy while a shared data app in owner data identity "
+        "declares a package containing that table; params carry the table id, package ids and group ids.",
     ),
     "data_app.set_data_package_ids": AuditEvent(
         "data_app.set_data_package_ids",

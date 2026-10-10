@@ -99,16 +99,20 @@ POSTURE: dict[str, str] = {
     "POST /api/admin/run-session-collector": "run_session_collector",
     "POST /api/admin/run-session-processor": "run_session_processor:dynamic",
     "POST /api/admin/server-config": "instance_config.update",
+    "POST /api/admin/server-config/connection-tests": "connection.test",
     "POST /api/admin/store/submissions/{submission_id}/override": "store.submission.overridden",
     "POST /api/admin/store/submissions/{submission_id}/rescan": "store.submission.rescan",
     "POST /api/admin/store/submissions/{submission_id}/retry": "store.submission.retry",
     "PUT /api/admin/registry/{table_id}": "update_table",
+    "PUT /api/admin/ai/key": "ai.key.update",
+    "DELETE /api/admin/ai/key": "ai.key.update",
     # -- app.api.admin_analytics -----------------------------------------------
     "POST /api/admin/analytics/migrate": "analytics.migrate",
     # -- app.api.admin_bigquery_test -------------------------------------------
     "POST /api/admin/bigquery/test-connection": "data_source.bigquery_connection_test",
     # -- app.api.admin_chat ----------------------------------------------------
     "DELETE /admin/chat/{chat_id}": "chat.session.admin_kill",
+    "DELETE /admin/chat/secrets/anthropic_api_key": "chat.secrets.update",
     "POST /admin/chat/secrets": "chat.secrets.update",
     "POST /admin/chat/secrets/test": "chat.secrets.test",
     "POST /admin/chat/{chat_id}/tail-ticket": "chat.session.tail_ticket_issue",
@@ -711,6 +715,10 @@ POSTURE: dict[str, str] = {
     "POST /api/admin/metadata/{table_id}/push": "table_metadata.push",
     # -- app.api.metrics -------------------------------------------------------
     "DELETE /api/admin/metrics/{metric_id:path}": "metric_definition.delete",
+    "DELETE /api/admin/metric-owners/{metric_id:path}": "metric.owner_remove",
+    "PUT /api/admin/metric-owners/{metric_id:path}": "metric.owner_assign",
+    "PUT /api/metric-approvals/{metric_id:path}": "metric.approve",
+    "POST /api/metric-approvals/{metric_id:path}/revoke": "metric.revoke",
     "POST /api/admin/metrics": "metric_definition.upsert",
     "POST /api/admin/metrics/import": "metric_definition.import",
     # -- app.api.my_stack ------------------------------------------------------
@@ -1166,6 +1174,10 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/registry/{table_id}/policy/revisions": "access_policy.revisions_view",
     "GET /api/admin/server-config": "server_config.read",
     "GET /api/admin/server-config/overlay": "server_config.read",
+    "GET /api/admin/server-config/connection-tests": "server_config.read",
+    "GET /api/admin/server-config/history": "server_config.read",
+    "GET /api/admin/server-config/overview": "server_config.read",
+    "GET /api/admin/server-config/settings": "server_config.read",
     # Same fold the /admin/data-sources template inlines at render time, for
     # the page's own repaint — no data content, secrets, or other users' data.
     "GET /api/admin/source-pipelines": "exempt:ui_support",
@@ -1323,6 +1335,7 @@ READ_POSTURE: dict[str, str] = {
     # `split-plan` above; same disclosure class (folder counts, never
     # document content).
     "GET /api/admin/sharepoint/connections/{connection_id}/shard-plan": "sharepoint_connection.shard_plan_read",
+    "GET /api/admin/ai/key": "ai.key.read",
     # -- app.api.admin_slack_secrets --
     "GET /api/admin/slack-secrets": "slack.secret.read",
     "GET /api/admin/wallet/secrets": "wallet.secrets.read",
@@ -1784,6 +1797,7 @@ READ_POSTURE: dict[str, str] = {
     # -- app.api.metrics --
     "GET /api/metrics": "exempt:ui_support",
     "GET /api/metrics/{metric_id:path}": "exempt:ui_support",
+    "GET /api/metric-approvals/{metric_id:path}/preview": "exempt:ui_support",
     # -- app.api.my_stack --
     "GET /api/my-stack": "exempt:self",
     # -- app.api.news --
@@ -2003,6 +2017,9 @@ READ_POSTURE: dict[str, str] = {
     "GET /admin/semantic-layer": "exempt:ui_support",
     "GET /admin/semantic-sources": "exempt:ui_support",
     "GET /admin/server-config": "exempt:ui_support",
+    "GET /admin/server-config/classic": "exempt:ui_support",
+    "GET /admin/server-config/history": "exempt:ui_support",
+    "GET /admin/server-config/{area}": "exempt:ui_support",
     "GET /admin/session-analysis": "exempt:ui_support",
     "GET /admin/sessions": "exempt:ui_support",
     "GET /admin/sessions/{username}/{session_file}": "exempt:ui_support",
@@ -2011,6 +2028,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /admin/store/submissions": "exempt:ui_support",
     "GET /_legacy/admin/store/submissions": "exempt:ui_support",
     "GET /_legacy/admin/mcp-sources/{source_id}": "exempt:ui_support",
+    "GET /_legacy/admin/users": "exempt:ui_support",
     "GET /admin/store/submissions/{submission_id}": "exempt:ui_support",
     "GET /admin/studio": "exempt:ui_support",
     "GET /admin/studio/suggestions": "exempt:ui_support",
@@ -2128,6 +2146,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /memory/d/{slug}": "exempt:ui_support",
     "GET /news": "exempt:ui_support",
     "GET /privacy": "exempt:ui_support",
+    "GET /_legacy/privacy": "exempt:ui_support",
     "GET /profile/sessions": "exempt:ui_support",
     "GET /profile/sessions/{filename}": "session_download",
     "GET /semantic-layer": "exempt:ui_support",
