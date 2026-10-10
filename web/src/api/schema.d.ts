@@ -31676,6 +31676,9 @@ export interface components {
             stale_seconds?: number | null;
             /** Truncated */
             truncated?: boolean | null;
+            verification?: components["schemas"]["ArtifactVerification"] | null;
+            /** @description Compiled SQL and the tables read; only for a caller who may read every one of those tables. */
+            verification_detail?: components["schemas"]["ArtifactVerificationDetail"] | null;
         };
         /**
          * ArtifactDetail
@@ -32345,6 +32348,9 @@ export interface components {
              * @description Reader link; null when no reader host is configured.
              */
             url?: string | null;
+            verification?: components["schemas"]["ArtifactVerification"] | null;
+            /** @description Compiled SQL and the tables read; only for a caller who may read every one of those tables. */
+            verification_detail?: components["schemas"]["ArtifactVerificationDetail"] | null;
         };
         /**
          * ArtifactRead
@@ -32499,6 +32505,55 @@ export interface components {
             bytes: number;
             /** Versions */
             versions: number;
+        };
+        /** ArtifactVerification */
+        ArtifactVerification: {
+            /** Approved By Email */
+            approved_by_email?: string | null;
+            /** Checked At */
+            checked_at: string;
+            /** Data As Of */
+            data_as_of?: string | null;
+            /** Expires At */
+            expires_at?: string | null;
+            /** Kind */
+            kind: string;
+            /** Metric Id */
+            metric_id?: string | null;
+            /** Metric Name */
+            metric_name?: string | null;
+            /** Reason */
+            reason?: string | null;
+            /** Result Id */
+            result_id?: string | null;
+            /**
+             * Status
+             * @description verified, unverified or lapsed.
+             */
+            status: string;
+        };
+        /** ArtifactVerificationDetail */
+        ArtifactVerificationDetail: {
+            /** Approval Id */
+            approval_id?: string | null;
+            /** Compiled Sql */
+            compiled_sql?: string | null;
+            /** Compiler Version */
+            compiler_version?: number | null;
+            /** Definition Hash */
+            definition_hash?: string | null;
+            /** Dependencies */
+            dependencies?: {
+                [key: string]: unknown;
+            }[];
+            /** Params Echo */
+            params_echo?: {
+                [key: string]: unknown;
+            } | null;
+            /** Resolved */
+            resolved?: {
+                [key: string]: unknown;
+            } | null;
         };
         /**
          * ArtifactVersion

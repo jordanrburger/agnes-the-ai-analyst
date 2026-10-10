@@ -393,6 +393,17 @@ ways they can run:
 Live data is easiest to set up with an assistant: ask it to add live
 queries to your artifact, or use the `agnes artifact data-settings` command.
 
+**Verified numbers.** A query can name an approved metric instead of
+carrying SQL of its own. {{ brand }} then writes the SQL from the metric's
+approved definition, and each number is marked *verified* only while the
+approval still stands, the data behind it can be traced and it is fresh
+enough. A number from your own SQL is never verified; if the approval is
+revoked or the metric changes, its rows are withheld until you publish a new
+version. Readers open *Check numbers* in the document menu to see, on a page
+the document's author cannot change, who approved the metric, how old the data
+is and when it expires. An approved metric is needed to publish one; ask the
+metric's owner in the metric catalog.
+
 **For authors: binding charts to their data.** For **Pick** and **Region**
 to hand {{ brand }} the numbers behind an element, the element must say
 which live query fed it. Put `data-agnes-query="<query name>"` on a chart
