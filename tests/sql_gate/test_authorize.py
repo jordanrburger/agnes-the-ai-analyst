@@ -133,22 +133,18 @@ def test_functions_refused_for_everyone(sql, admin):
     assert (refusal.code, refusal.status) == ("sql_function_not_allowed", 400)
 
 
-def test_unknown_function_without_table_explains_local_engine():
-    refusal = _check("SELECT format_date('%Y', current_date())")
+@pytest.mark.parametrize(
+    "sql, local_engine_hint",
+    [
+        ("SELECT format_date('%Y', current_date())", True),
+        ("SELECT getenv('HOME')", False),
+        ("SELECT format_date('%Y', current_date()) FROM orders", False),
+    ],
+)
+def test_function_refusal_explains_the_local_engine_only_without_a_table(sql, local_engine_hint):
+    refusal = _check(sql)
     assert (refusal.code, refusal.status) == ("sql_function_not_allowed", 400)
-    assert "reads no registered table" in refusal.message
-
-
-def test_denied_function_without_table_keeps_generic_message():
-    refusal = _check("SELECT getenv('HOME')")
-    assert refusal.code == "sql_function_not_allowed"
-    assert "reads no registered table" not in refusal.message
-
-
-def test_unknown_function_with_table_keeps_generic_message():
-    refusal = _check("SELECT format_date('%Y', current_date()) FROM orders")
-    assert refusal.code == "sql_function_not_allowed"
-    assert "reads no registered table" not in refusal.message
+    assert ("reads no registered table" in refusal.message) is local_engine_hint
 
 
 def test_cte_shadowing_from_earlier_cte_is_checked():
