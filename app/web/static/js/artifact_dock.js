@@ -257,9 +257,7 @@
       if (data.type === "open-numbers") {
         var resultId = typeof data.result === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(data.result) ? data.result : "";
         var numbersUrl = current.url + "/numbers" + (resultId ? "?result=" + encodeURIComponent(resultId) : "");
-        if (onReaderHost(current.url) && !window.open(numbersUrl, "_blank", "noopener")) {
-          setStatus("Your browser blocked the new tab. Open Check numbers from the artifact's own menu instead.");
-        }
+        if (onReaderHost(current.url)) { window.open(numbersUrl, "_blank", "noopener"); }
         return;
       }
       if (data.type === "ask-select" || data.type === "ask-pick" || data.type === "ask-region" || data.type === "ask-capture-start") {

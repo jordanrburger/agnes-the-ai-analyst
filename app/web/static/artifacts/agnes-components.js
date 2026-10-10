@@ -215,7 +215,7 @@
     }
     var key = canon ? name + "\u0000" + canon : name;
     if (!inflight.has(key)) {
-      inflight.set(key, new Promise(function (resolve) {
+      var pending = new Promise(function (resolve) {
         try {
           if (canon && typeof window.Agnes.run !== "function") {
             resolve(failure(null, true));
@@ -229,7 +229,12 @@
         } catch (err) {
           resolve(canon ? failure(err, true) : normalise(null));
         }
-      }));
+      });
+      var release = function () {
+        if (inflight.get(key) === pending) { inflight.delete(key); }
+      };
+      pending.then(release, release);
+      inflight.set(key, pending);
     }
     return inflight.get(key);
   }
