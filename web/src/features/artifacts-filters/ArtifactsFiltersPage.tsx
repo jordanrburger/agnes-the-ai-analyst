@@ -53,7 +53,7 @@ import { ArtifactExamples, ArtifactExamplesButton, useArtifactsGuide } from './A
 import { ArtifactPreview } from './ArtifactPreview'
 import { ContentSystemsList, matchesContentSystem, type ContentSystemRow } from './ContentSystems'
 import { LoadMoreOnScroll } from './LoadMoreOnScroll'
-import { NewArtifactButton, NewArtifactContext } from './Menus'
+import { NewArtifactButton, NewArtifactContext, NewReportButton } from './Menus'
 import { SearchBox } from './SearchBox'
 import { NewArtifactDialog } from './NewArtifactDialog'
 import { WatchChannelDialog } from './WatchChannelDialog'
@@ -869,13 +869,23 @@ export function ArtifactsFiltersPage({
     if (place === 'mine')
       return {
         message: 'You have not made any artifacts yet.',
-        action: <NewArtifactButton />,
+        action: (
+          <>
+            <NewReportButton />
+            <NewArtifactButton />
+          </>
+        ),
       }
     if (place === 'instance') return { message: 'No artifacts on this instance yet.' }
     return {
       message:
         'No artifacts yet. An artifact is a document or page you or your assistant publish at a stable link, for others to read, comment on and build on.',
-      action: <NewArtifactButton />,
+      action: (
+        <>
+          <NewReportButton />
+          <NewArtifactButton />
+        </>
+      ),
     }
   }
 
@@ -1365,7 +1375,12 @@ export function ArtifactsFiltersPage({
                           <ArrowUpRight aria-hidden size={14} />
                         </a>
                       </Button>
-                      {narrow && !nothingAtAll && <NewArtifactButton />}
+                      {narrow && !nothingAtAll && (
+                        <>
+                          <NewReportButton />
+                          <NewArtifactButton />
+                        </>
+                      )}
                     </span>
                   )}
             </div>
@@ -1467,7 +1482,12 @@ export function ArtifactsFiltersPage({
                     {filterButton()}
                     <span className="fbar__end tw:flex tw:items-center tw:gap-2">
                       {displayMenu(docked || narrow)}
-                      {!narrow && <NewArtifactButton />}
+                      {!narrow && (
+                        <>
+                          <NewReportButton />
+                          <NewArtifactButton />
+                        </>
+                      )}
                     </span>
                   </div>
                 )}

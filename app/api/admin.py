@@ -1166,7 +1166,12 @@ _ARTIFACTS_EDITABLE_TOP_KEYS: frozenset[str] = frozenset(
         "external_access",
         "object_store",
         "limits",
+        "reports",
     }
+)
+
+_ARTIFACTS_EDITABLE_REPORTS_KEYS: frozenset[str] = frozenset(
+    {"recommended_design_system", "recommended_content_system"}
 )
 
 
@@ -1197,7 +1202,7 @@ def _validate_artifacts_section(sections: dict[str, dict[str, Any]]) -> None:
                 f"artifacts.{unknown[0]} cannot be changed here; only artifacts.code_review.model, "
                 "artifacts.status_bars.*, artifacts.expiry_reminders.*, artifacts.usage_telemetry.* and "
                 "artifacts.chat.enabled, artifacts.chat.selection_images, artifacts.limits.form_response_max_bytes, "
-                "artifacts.external_access "
+                "artifacts.external_access, artifacts.reports.* "
                 "and artifacts.object_store.endpoint_url and region are editable at runtime. The rest of artifacts is set in "
                 "instance.yaml or by the deployment."
             ),
@@ -1375,8 +1380,68 @@ def _validate_artifacts_section(sections: dict[str, dict[str, Any]]) -> None:
                 status_code=422,
                 detail=f"artifacts.limits.form_response_max_bytes must be an integer from 1024 to {MAX_DOCUMENT_COMMENT_BYTES}",
             )
+    if "reports" in patch:
+        _validate_artifacts_reports(patch["reports"])
     if "object_store" in patch:
         _validate_artifacts_object_store(patch["object_store"])
+
+
+def _validate_artifacts_reports(reports: Any) -> None:
+    if not isinstance(reports, dict):
+        raise HTTPException(status_code=422, detail="artifacts.reports must be an object")
+    extra = sorted(k for k in reports if k not in _ARTIFACTS_EDITABLE_REPORTS_KEYS)
+    if extra:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"artifacts.reports.{extra[0]} cannot be changed here; only recommended_design_system "
+                "and recommended_content_system are."
+            ),
+        )
+    for key, value in reports.items():
+        if value is not None and not isinstance(value, str):
+            raise HTTPException(status_code=422, detail=f"artifacts.reports.{key} must be a string")
+
+
+def _validate_artifacts_reports_refs(sections: dict[str, dict[str, Any]], user: dict) -> None:
+    patch = sections.get("artifacts")
+    reports = patch.get("reports") if isinstance(patch, dict) else None
+    if not isinstance(reports, dict):
+        return
+    design_ref = (reports.get("recommended_design_system") or "").strip()
+    if design_ref:
+        from src.artifacts.errors import ArtifactError
+        from src.artifacts.service import ArtifactsService
+        from src.repositories import RequiresPostgresBackend, design_systems_repo
+
+        try:
+            ArtifactsService._check_design_system_ref(design_ref, design_systems_repo())
+        except RequiresPostgresBackend:
+            pass
+        except ArtifactError as exc:
+            raise HTTPException(
+                status_code=422,
+                detail=f"artifacts.reports.recommended_design_system {design_ref!r} is not usable: {exc}",
+            ) from exc
+    content_ref = (reports.get("recommended_content_system") or "").strip()
+    if content_ref:
+        from src.content_systems import resolve
+
+        try:
+            found = resolve.resolve(content_ref, str(user.get("id") or ""))
+        except resolve.ContentSystemError as exc:
+            raise HTTPException(
+                status_code=422,
+                detail=f"artifacts.reports.recommended_content_system {content_ref!r} is not usable: {exc}",
+            ) from exc
+        if found.content_kind != "structure":
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    f"artifacts.reports.recommended_content_system {content_ref!r} is a writing style; "
+                    "a report follows a document type"
+                ),
+            )
 
 
 def _validate_artifacts_object_store(object_store: Any) -> None:
@@ -2512,7 +2577,8 @@ _PARTIALLY_EDITABLE_LOCKED_SECTIONS: dict[str, str] = {
         "per selection) and artifacts.download_mode (redirect or stream) and "
         "artifacts.object_store.endpoint_url/region (how the artifact "
         "store is reached; its key pair is a separate vault secret) and "
-        "artifacts.limits.form_response_max_bytes (form answer size cap); the artifacts switch "
+        "artifacts.limits.form_response_max_bytes (form answer size cap) and "
+        "artifacts.reports.* (the recommended report design and content system); the artifacts switch "
         "stays locked and _validate_artifacts_section refuses everything else"
     ),
     "data_apps": (
@@ -2552,6 +2618,8 @@ _PARTIAL_SECTION_LEAVES: dict[str, tuple[tuple[str, ...], ...]] = {
         ("object_store", "endpoint_url"),
         ("object_store", "region"),
         ("limits", "form_response_max_bytes"),
+        ("reports", "recommended_design_system"),
+        ("reports", "recommended_content_system"),
     ),
     "observability": (("otlp", "endpoint"),),
     "data_apps": (("deploy_wait_seconds",),),
@@ -3691,6 +3759,33 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                         "reader's question, 1 to 3 (a Pick sends at most one). Pictures beyond "
                         "the limit are left out and the selection says so. Read per call, so a "
                         "save applies immediately."
+                    ),
+                },
+            },
+        },
+        "reports": {
+            "kind": "object",
+            "hint": (
+                "What a new report starts from: the design system and the document type that are "
+                "recommended, applied when someone starts a report from the Artifact starter."
+            ),
+            "fields": {
+                "recommended_design_system": {
+                    "kind": "string",
+                    "default": "",
+                    "hint": (
+                        "A design system as <slug or id>@<version>, for example brand@3. Empty means none. "
+                        "Pinned to that version when a report is created, so changing it never restyles "
+                        "existing reports. Read per call, so a save applies immediately."
+                    ),
+                },
+                "recommended_content_system": {
+                    "kind": "string",
+                    "default": "",
+                    "hint": (
+                        "A document type as agnes/<slug>@<n> or <store item id>@<version>. Empty uses "
+                        "agnes/decision-report@1. A writing style is refused. Pinned when a report is "
+                        "created. Read per call, so a save applies immediately."
                     ),
                 },
             },
@@ -7236,6 +7331,7 @@ def update_server_config(
     _validate_voice_switchboard_number(scrubbed_sections)
     _validate_agents_section(scrubbed_sections)
     _validate_wallet_section(scrubbed_sections)
+    _validate_artifacts_reports_refs(scrubbed_sections, user)
     _probe_artifacts_code_review_model(scrubbed_sections, user)
 
     # Serialize read-modify-write across concurrent admin saves. Without the

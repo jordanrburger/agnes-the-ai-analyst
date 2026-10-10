@@ -1156,6 +1156,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "artifact_link_remove",
     "artifact_webhook_add",
     "artifact_webhook_test",
+    "artifact_starter_get",
     "design_system_list",
     "design_system_get",
     "content_system_list",
@@ -8859,11 +8860,14 @@ def register_foundation_tools(
         keywords: list[str] | None = None,
         content_system: str | None = None,
         writing_style: str | None = None,
+        starter: Literal["report"] | None = None,
+        no_design_system: bool = False,
     ) -> dict:
         """Publish a new self-contained HTML/Markdown document to a stable reader-host link.
 
         Send exactly one of ``html`` or ``markdown`` — sending both or
-        neither is a 400. Prefer ``markdown``: the reader host renders it
+        neither is a 400, unless ``starter`` is set (then neither is fine
+        and the starter's skeleton is published). Prefer ``markdown``: the reader host renders it
         with GFM tables, task lists, fenced ```mermaid``` diagrams and
         syntax-highlighted code, with no CSS to write. Reach for raw
         ``html`` only when the layout genuinely needs it, and when you do,
@@ -8921,6 +8925,17 @@ def register_foundation_tools(
                               It governs sentence length and word choice
                               and authorises nothing. A writing style only;
                               a document type goes in ``content_system``.
+            starter:         ``"report"`` starts from the Artifact starter:
+                              the design system and content system this
+                              instance recommends (only ones you can use) and,
+                              when you send no ``html``/``markdown``, a decision
+                              report skeleton whose numbers say "not
+                              configured" until you add ``queries``. Anything
+                              you send explicitly wins. Read
+                              ``artifact_starter_get`` first to see what it
+                              resolves to.
+            no_design_system: With ``starter``, start without a design
+                              system even if one is recommended.
 
         Returns the created artifact — ``{"id", "share_id", "status",
         "head_version", "url", "raw_url", "meta_url", "versions_url",
@@ -8940,11 +8955,34 @@ def register_foundation_tools(
             payload["content_system"] = content_system
         if writing_style is not None:
             payload["writing_style"] = writing_style
+        if starter is not None:
+            payload["starter"] = starter
+        if no_design_system:
+            if design_system is not None:
+                raise ValueError("design_system and no_design_system are mutually exclusive")
+            payload["design_system"] = None
         if queries is not None:
             payload["queries"] = queries
         _artifact_summary_payload(payload, summary, keywords)
         async with httpx.AsyncClient() as c:
             r = await c.post(f"{base_url}/api/artifacts", json=payload, headers=headers_fn(), timeout=60)
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True)
+    async def artifact_starter_get(kind: Literal["report"] = "report") -> dict:
+        """Read what an Artifact starter would start a new artifact from, for you.
+
+        Returns ``{"kind", "design_system", "content_system", "notes",
+        "skeleton_html", "skeleton_markdown", "queries"}``: the design
+        system and document type the instance recommends and you may use
+        (``null`` plus a note when a recommendation is not available to
+        you), and a skeleton with no queries. Mirrors
+        ``GET /api/artifact-starters/{kind}`` and ``agnes artifact starter``.
+        Pass ``starter`` to ``artifact_create`` to publish it.
+        """
+        async with httpx.AsyncClient() as c:
+            r = await c.get(f"{base_url}/api/artifact-starters/{kind}", headers=headers_fn(), timeout=30)
             _raise_for_status_with_detail(r)
             return r.json()
 
