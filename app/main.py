@@ -1486,7 +1486,6 @@ async def lifespan(app):
     if role_enabled(Role.WORKER):
         _maybe_rebuild_on_boot()
 
-    # Rebuild the glossary_terms FTS BM25 index at boot (DuckDB-only; #1294).
     from src.repositories import use_pg as _use_pg
 
     if not _use_pg():

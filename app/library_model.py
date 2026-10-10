@@ -2236,8 +2236,6 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
         dom_slugs = {r["id"]: r.get("slug") for r in memory_domains_repo().list(limit=100000)}
     except Exception:
         dom_slugs = {}
-    # ``None`` means the counts are UNKNOWN (the read failed) — the rows below
-    # then render without counts and without the empty-domain hiding rule.
     dom_counts: dict[str, int] | None
     try:
         from src.corporate_memory.domain_items import counts_by_domain

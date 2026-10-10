@@ -80,11 +80,6 @@ _DETAIL_BUILDERS: dict[str, str] = {
 #: `_PRINCIPAL_SAFE_DETAIL_KINDS`).
 _ID_ONLY_DETAIL_KINDS = frozenset({"data_package"})
 
-#: Kinds whose builder DOES take `(item_id, user, conn)` and is written to
-#: handle a restricted principal itself, fail-closed — so they are exempt
-#: from the "withhold detail from an `AgentPrincipal`" rule below rather
-#: than losing their detail model. Today: `memory_domain`, whose payload
-#: filters items by the caller's corporate memory audience.
 _PRINCIPAL_SAFE_DETAIL_KINDS = frozenset({"memory_domain", "mcp_source"})
 
 #: The one wire message for every load_errors entry — deliberately generic
