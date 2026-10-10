@@ -444,6 +444,15 @@ class FakeTurnsRepo:
                 if c == chat_id
             )
 
+    def has_unconfirmed_stops(self, chat_id):
+        self.calls.append("has_unconfirmed_stops")
+        with self.lock:
+            return any(
+                t["stop_requested_at"] is not None and t["stop_confirmed_at"] is None
+                for (c, _), t in self.turns.items()
+                if c == chat_id
+            )
+
     def record_stop_attempt(self, chat_id, turn_id):
         self.calls.append("record_stop_attempt")
         with self.lock:

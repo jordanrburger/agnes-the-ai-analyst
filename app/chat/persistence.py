@@ -663,33 +663,6 @@ class ChatRepository:
             [paused_at, session_id],
         )
 
-    def mark_paused_if_current(self, session_id: str, sandbox_id: str, paused_at: datetime) -> bool:
-        """Set the paused timestamp only while the row still names ``sandbox_id``
-        and is not already paused. True when this call wrote it."""
-        if self._sessions_pg is not None:
-            return self._sessions_pg.mark_paused_if_current(session_id, sandbox_id, paused_at)
-        rows = self._conn.execute(
-            "UPDATE chat_sessions SET sandbox_paused_at = ? "
-            "WHERE id = ? AND sandbox_id = ? AND sandbox_paused_at IS NULL RETURNING id",
-            [paused_at, session_id, sandbox_id],
-        ).fetchall()
-        return bool(rows)
-
-    def clear_sandbox_ref_if_paused(self, session_id: str, sandbox_id: str, paused_before: datetime) -> bool:
-        """Compare-and-set claim for the paused-TTL sweep: wipe the sandbox
-        columns only while the row still names ``sandbox_id`` AND is still
-        paused before ``paused_before``. True when this call won the claim."""
-        if self._sessions_pg is not None:
-            return self._sessions_pg.clear_sandbox_ref_if_paused(session_id, sandbox_id, paused_before)
-        rows = self._conn.execute(
-            "UPDATE chat_sessions SET sandbox_id = NULL, runner_pid = NULL, sandbox_paused_at = NULL, "
-            "relay_protocol_version = NULL "
-            "WHERE id = ? AND sandbox_id = ? AND sandbox_paused_at IS NOT NULL AND sandbox_paused_at < ? "
-            "RETURNING id",
-            [session_id, sandbox_id, paused_before],
-        ).fetchall()
-        return bool(rows)
-
     def list_paused_sessions(self, *, paused_before: datetime) -> list[ChatSession]:
         """Return sessions whose sandbox_paused_at is set and older than paused_before."""
         if self._sessions_pg is not None:

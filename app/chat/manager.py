@@ -1140,6 +1140,7 @@ class LiveSession:
     run_for_turn: dict[str, str] = field(default_factory=dict)
     cancel_teardown_pending: bool = False
     stop_teardown_pending: bool = False
+    stop_strand_warned: bool = False
 
     def __post_init__(self) -> None:
         if self.profile == ARTIFACT_COMPANION_SLUG:
@@ -2394,16 +2395,18 @@ class ChatManager:
                 return
             if not live.stop_teardown_pending or not await self._durable.teardown_settled(live):
                 return
-            logger.warning(
-                "stop teardown of %s settled without this manager's verified cleanup; dropping the local session only",
-                chat_id,
-            )
-            own_sandbox = getattr(live.handle, "sandbox_id", None)
-            if own_sandbox:
-                await asyncio.to_thread(self._repo.mark_paused_if_current, chat_id, own_sandbox, datetime.now(UTC))
+            if await self._durable.stop_unconfirmed(live):
+                if not live.stop_strand_warned:
+                    live.stop_strand_warned = True
+                    logger.warning(
+                        "stop of %s ended without proof that its sandbox stopped; the session stays registered "
+                        "until it is reconnected or this gateway restarts",
+                        chat_id,
+                    )
+                return
             live.cancel_teardown_pending = False
             live.stop_teardown_pending = False
-            await self._kill_locked(chat_id, reason="stop_teardown", local_only=True)
+            await self._kill_locked(chat_id, reason="stop_teardown", sandbox_destroyed=True)
 
     async def stop_turn_teardown(self, chat_id: str, op_id: str = "", *, turn_id: str) -> bool:
         recovered = False
@@ -2430,7 +2433,7 @@ class ChatManager:
                         if recovered:
                             live.cancel_teardown_pending = False
                             live.stop_teardown_pending = False
-                            await self._kill_locked(chat_id, reason="stop_teardown", local_only=True)
+                            await self._kill_locked(chat_id, reason="stop_teardown", sandbox_destroyed=True)
                         elif live.state != SessionState.DEAD:
                             live.cancel_teardown_pending = False
                             live.stop_teardown_pending = False
@@ -4656,7 +4659,6 @@ class ChatManager:
                 return
             import time as _t
 
-            self._repo.set_sandbox_paused_at(live.chat_id, None)
             try:
                 handle = await self._provider.resume(
                     sandbox_id=session.sandbox_id,
@@ -4668,9 +4670,6 @@ class ChatManager:
                 self._repo.clear_sandbox_ref(live.chat_id)
                 await self._respawn_fresh(live)
                 return
-            except BaseException:
-                self._restore_pause_marker(session)
-                raise
             await self._install_runner(live, handle)
             live.state = SessionState.ACTIVE
             live.active_since = _t.monotonic()
@@ -4692,16 +4691,6 @@ class ChatManager:
             # out (TCRD-290). Retry now: nothing else would, since a finished
             # turn is not replayed.
             self._retry_auto_title_if_untitled(live)
-
-    def _restore_pause_marker(self, session: ChatSession) -> None:
-        if not session.sandbox_id:
-            return
-        try:
-            self._repo.mark_paused_if_current(
-                session.id, session.sandbox_id, session.sandbox_paused_at or datetime.now(UTC)
-            )
-        except Exception:
-            logger.warning("restoring the paused marker of %s failed", session.id, exc_info=True)
 
     async def _destroy_old_sandbox(self, session: ChatSession) -> None:
         """Best-effort teardown of a session's paused sandbox before its
@@ -4763,7 +4752,6 @@ class ChatManager:
             return await self._spawn_live(session)
         import time as _t
 
-        self._repo.set_sandbox_paused_at(session.id, None)
         try:
             handle = await self._provider.resume(
                 sandbox_id=session.sandbox_id,
@@ -4778,9 +4766,6 @@ class ChatManager:
             await self._destroy_old_sandbox(session)
             self._repo.clear_sandbox_ref(session.id)
             return None
-        except BaseException:
-            self._restore_pause_marker(session)
-            raise
         # Mirror _spawn_live's workspace selection: co-sessions get the
         # ephemeral grant-intersection dir (SR-6), never a personal one —
         # the crash-respawn path re-uploads the workspace from session_dir.
@@ -9424,7 +9409,7 @@ class ChatManager:
         self._publish_status(live, outcome="error", state="idle")
 
     async def _kill_locked(
-        self, chat_id: str, *, reason: str, revoke_preview_tokens: bool = True, local_only: bool = False
+        self, chat_id: str, *, reason: str, revoke_preview_tokens: bool = True, sandbox_destroyed: bool = False
     ) -> None:
         # Spawn-time profile is no longer needed once the session is torn down;
         # drop it so the map doesn't grow unboundedly with studio usage.
@@ -9439,8 +9424,7 @@ class ChatManager:
         # security fix). Runs before the early-return so a not-live session
         # still gets its stale tickets cleared. (Devin review on #849.)
         try:
-            if not local_only:
-                self._revoke_native_tickets(chat_id)
+            self._revoke_native_tickets(chat_id)
         except Exception:
             logger.warning("broker ticket revocation failed for %s on kill (non-fatal)", chat_id)
         # Wave 3C Q4 (spec §7): SessionEnd hard cap on any `data-app-preview:*`
@@ -9449,7 +9433,7 @@ class ChatManager:
         # real backstop (a failure here just means the window stays open a
         # little longer, never a hang or an error surfaced to the caller).
         try:
-            session_for_preview = self._repo.get_session(chat_id) if revoke_preview_tokens and not local_only else None
+            session_for_preview = self._repo.get_session(chat_id) if revoke_preview_tokens else None
             if session_for_preview is not None:
                 from app.api.data_apps import revoke_preview_tokens_for_user
                 from src.repositories import users_repo
@@ -9507,7 +9491,7 @@ class ChatManager:
         await self._release_routing_lease(chat_id)
         live.state = SessionState.DEAD
         await self._partial_save(live, reason=reason)
-        if live.handle is not None and not local_only:
+        if live.handle is not None and not sandbox_destroyed:
             await live.handle.kill()
             if getattr(self._provider, "sandbox_outlives_handle", False) is True:
                 try:
@@ -9522,11 +9506,10 @@ class ChatManager:
         # must stop it explicitly.
         if live.inbound_task is not None:
             live.inbound_task.cancel()
-        if not local_only:
-            if self._durable.active(live):
-                await self._durable.clear_refs(live)
-            elif not live.fenced:
-                self._repo.clear_sandbox_ref(chat_id)
+        if self._durable.active(live):
+            await self._durable.clear_refs(live)
+        elif not live.fenced:
+            self._repo.clear_sandbox_ref(chat_id)
         await self._durable.release_chat(chat_id)
         write_audit(
             user_email=live.user_email,
@@ -10250,33 +10233,20 @@ class ChatManager:
                     # clear_sandbox_ref (DB hiccup) previously aborted the
                     # sweep. Each session makes as much progress as it can.
                     try:
-                        claimed_live = self._live.get(session.id)
-                        if not self._repo.clear_sandbox_ref_if_paused(session.id, session.sandbox_id, paused_cutoff):
-                            continue
                         try:
                             await self._provider.destroy(sandbox_id=session.sandbox_id)
                         except Exception:
                             logger.debug("destroy sandbox %s failed (already gone?)", session.sandbox_id)
-                        async with self._get_session_lock(session.id):
-                            current = self._live.get(session.id)
-                            handle = getattr(current, "handle", None)
-                            still_ours = current is claimed_live and (
-                                current is None
-                                or (
-                                    current.state == SessionState.PAUSED
-                                    and getattr(handle, "sandbox_id", session.sandbox_id) == session.sandbox_id
-                                )
+                        self._repo.clear_sandbox_ref(session.id)
+                        self._live.pop(session.id, None)
+                        self._drop_run_dispatch(session.id)
+                        try:
+                            await self._release_routing_lease(session.id)
+                        except Exception:
+                            logger.debug(
+                                "routing lease release failed for %s during paused-sandbox sweep",
+                                session.id,
                             )
-                            if still_ours:
-                                self._live.pop(session.id, None)
-                                self._drop_run_dispatch(session.id)
-                                try:
-                                    await self._release_routing_lease(session.id)
-                                except Exception:
-                                    logger.debug(
-                                        "routing lease release failed for %s during paused-sandbox sweep",
-                                        session.id,
-                                    )
                     except Exception:
                         logger.exception("reaper: paused-TTL teardown failed for %s; continuing", session.id)
             finally:

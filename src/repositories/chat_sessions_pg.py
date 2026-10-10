@@ -780,30 +780,6 @@ class ChatSessionPgRepository:
                 {"paused_at": paused_at, "id": session_id},
             )
 
-    def mark_paused_if_current(self, session_id: str, sandbox_id: str, paused_at: datetime) -> bool:
-        with self._engine.begin() as conn:
-            result = conn.execute(
-                sa.text(
-                    "UPDATE chat_sessions SET sandbox_paused_at = :paused_at "
-                    "WHERE id = :id AND sandbox_id = :sandbox_id AND sandbox_paused_at IS NULL"
-                ),
-                {"paused_at": paused_at, "id": session_id, "sandbox_id": sandbox_id},
-            )
-        return result.rowcount == 1
-
-    def clear_sandbox_ref_if_paused(self, session_id: str, sandbox_id: str, paused_before: datetime) -> bool:
-        with self._engine.begin() as conn:
-            result = conn.execute(
-                sa.text(
-                    "UPDATE chat_sessions SET sandbox_id = NULL, runner_pid = NULL, sandbox_paused_at = NULL, "
-                    "relay_protocol_version = NULL "
-                    "WHERE id = :id AND sandbox_id = :sandbox_id "
-                    "AND sandbox_paused_at IS NOT NULL AND sandbox_paused_at < :cutoff"
-                ),
-                {"id": session_id, "sandbox_id": sandbox_id, "cutoff": paused_before},
-            )
-        return result.rowcount == 1
-
     def list_paused_sessions(self, *, paused_before: datetime) -> list[ChatSession]:
         """Return sessions whose sandbox_paused_at is set and older than paused_before."""
         with self._engine.connect() as conn:

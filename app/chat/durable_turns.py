@@ -794,6 +794,15 @@ class DurableTurns:
             logger.warning("reading the open turns of %s failed", live.chat_id, exc_info=True)
             return False
 
+    async def stop_unconfirmed(self, live: LiveSession) -> bool:
+        if not self.active(live):
+            return False
+        try:
+            return bool(await asyncio.to_thread(self._repo().has_unconfirmed_stops, live.chat_id))
+        except Exception:
+            logger.warning("reading the stop state of %s failed", live.chat_id, exc_info=True)
+            return True
+
     async def _stop_runner_for_stop(self, live: LiveSession) -> LiveSession | None:
         live.cancel_teardown_pending = True
         live.stop_teardown_pending = True
