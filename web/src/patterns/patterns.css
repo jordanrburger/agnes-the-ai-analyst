@@ -56,7 +56,7 @@
 .index-cards {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 360px), 1fr));
-  gap: 12px;
+  gap: 20px;
 }
 
 .index-card {
@@ -93,10 +93,34 @@
 
 .index-card--activatable {
   cursor: pointer;
+  transition:
+    box-shadow 0.15s ease,
+    border-color 0.15s ease;
 }
 
 .index-card--activatable:hover {
-  border-color: var(--ds-primary);
+  border-color: transparent;
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--ds-text-primary) 6%, transparent),
+    0 2px 6px -2px color-mix(in srgb, var(--ds-text-primary) 8%, transparent),
+    0 14px 32px -14px color-mix(in srgb, var(--ds-primary) 24%, transparent);
+}
+
+.index-card [data-card-title],
+.index-row [data-card-title] {
+  color: var(--ds-text-primary);
+  transition: color 0.15s ease;
+}
+
+.index-card--activatable:hover [data-card-title] {
+  color: var(--ds-primary);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .index-card--activatable,
+  .index-card [data-card-title] {
+    transition: none;
+  }
 }
 
 .index-row--activatable.is-selected,
