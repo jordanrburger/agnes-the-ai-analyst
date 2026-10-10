@@ -87,7 +87,7 @@ class Owners:
 
 
 @pytest.fixture(autouse=True)
-def _metric_governance_on(monkeypatch):
+def _metric_governance_on(e2e_env, monkeypatch):
     enable_metric_governance(monkeypatch)
 
 
