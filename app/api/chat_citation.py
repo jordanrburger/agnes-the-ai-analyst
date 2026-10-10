@@ -55,7 +55,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from app.auth.access import require_chat_access
 from app.auth.dependencies import _get_db
 from app.web.semantic_layer_view import DIRECT_LABEL, DeclaringModels
-from src.metric_urls import metric_path
+from src.metric_urls import metric_link, metrics_browse_path
 
 logger = logging.getLogger(__name__)
 
@@ -194,7 +194,7 @@ def _metric(ref: str, user: dict, conn: duckdb.DuckDBPyConnection) -> dict[str, 
     if metric is None:
         out["status"] = "missing"
         out["detail"] = "The answer named this metric, but nothing by that id is defined here."
-        return _browse_door(out, "/metric-catalog", "Browse all metrics")
+        return _browse_door(out, metrics_browse_path(), "Browse all metrics")
 
     accessible_ids = get_accessible_tables(user, conn)
     allowed = None if accessible_ids is None else set(accessible_ids)
@@ -204,7 +204,9 @@ def _metric(ref: str, user: dict, conn: duckdb.DuckDBPyConnection) -> dict[str, 
         # raises — one rule, stated once.
         raise HTTPException(status_code=403, detail=table_not_in_stack_message(denial_id))
 
-    out["href"] = metric_path(str(metric.get("id") or ref))
+    out["href"] = metric_link(
+        str(metric.get("id") or ref), str(metric.get("name") or metric.get("display_name") or ref)
+    )
     out["title"] = metric.get("display_name") or metric.get("name") or ref
     out["subtitle"] = metric.get("id") or ref
     out["summary"] = plain_description(metric) or None

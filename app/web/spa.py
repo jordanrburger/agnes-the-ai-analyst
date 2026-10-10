@@ -57,6 +57,7 @@ from app.instance_config import (
     get_instance_theme,
     get_knowledge_digests_ui_enabled,
     get_mcp_connector_ui_enabled,
+    get_metric_governance_enabled,
     get_privacy_policy_url,
     get_store_moderation_enabled,
     get_studio_enabled,
@@ -116,7 +117,9 @@ GUARDS: dict[str, Callable[[], bool]] = {
     "chat_user_memory": _chat_user_memory_available,
     "contribute_skill": get_contribute_skill_enabled,
     "mcp_connector_ui": get_mcp_connector_ui_enabled,
+    "metric_governance": get_metric_governance_enabled,
 }
+NOT_FOUND_GUARDS: Final = frozenset({"metric_governance"})
 ACCESS: dict[str, Callable[[dict[str, Any]], bool]] = {
     "wallet": wallet_page_visible,
     "wallet_settings": wallet_settings_visible,
@@ -1005,6 +1008,8 @@ def _make_handler(route: SpaRoute, routes: list[SpaRoute]) -> Callable[..., Any]
             if target:
                 return RedirectResponse(target, status_code=302)
         if route.guard and not GUARDS[route.guard]():
+            if route.guard in NOT_FOUND_GUARDS:
+                raise HTTPException(status_code=404, detail="Not found")
             return RedirectResponse("/", status_code=302)
         if route.access and not await run_in_threadpool(ACCESS[route.access], user):
             raise HTTPException(status_code=403, detail="Access denied")

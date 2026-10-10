@@ -832,6 +832,11 @@ session.
 
 ### Verified numbers: metric queries
 
+Behind the `metric_governance` switch (`features.metric_governance_enabled`, off by default, read on every
+call). Off: publishing a `metric` entry is refused with `422 feature_disabled`, existing metric entries are
+served as `unverified` with reason `feature_disabled` (rows are not withheld), `/p/{share}/numbers` answers
+404 and the reader menu has no "Check numbers" entry.
+
 A `queries.json` entry has either `sql` or `metric`, never both. A metric
 entry names an approved metric and the request to answer, and Agnes (not the
 bundle) compiles the SQL:

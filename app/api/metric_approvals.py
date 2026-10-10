@@ -30,7 +30,18 @@ from src.semantic.metric_contract import (
     prefill_contract,
 )
 
-router = APIRouter(tags=["metrics"])
+
+def require_metric_governance() -> None:
+    from app.instance_config import get_metric_governance_enabled
+
+    if not get_metric_governance_enabled():
+        raise HTTPException(
+            status_code=404,
+            detail={"code": "feature_disabled", "message": "metric governance is turned off on this instance"},
+        )
+
+
+router = APIRouter(tags=["metrics"], dependencies=[Depends(require_metric_governance)])
 
 MAX_AGE_CEILING_S = 5 * 365 * 24 * 3600
 

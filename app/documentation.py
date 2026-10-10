@@ -156,6 +156,12 @@ def _gate_news() -> bool:
     return bool(get_news_enabled())
 
 
+def _gate_metric_governance() -> bool:
+    from app.instance_config import get_metric_governance_enabled
+
+    return bool(get_metric_governance_enabled())
+
+
 def _gate_semantic_annotations() -> bool:
     from src.semantic.effective import annotations_enabled
 
@@ -174,6 +180,7 @@ FEATURE_GATES: dict[str, Callable[[], bool]] = {
     "issue_reports": _gate_issue_reports,
     "mcp_connector_ui": _gate_mcp_connector_ui,
     "news": _gate_news,
+    "metric_governance": _gate_metric_governance,
     "bigquery_passthrough": _gate_bigquery_passthrough,
     "notifications": _gate_notifications,
     "wallet": _gate_wallet,
@@ -297,6 +304,7 @@ GATED_PATHS: dict[str, str] = {
     "/me/issues": "issue_reports",
     "/mcp-connect": "mcp_connector_ui",
     "/news": "news",
+    "/metric-catalog": "metric_governance",
     "/inbox": "notifications",
 }
 
