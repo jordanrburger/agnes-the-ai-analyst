@@ -83,6 +83,18 @@ def test_a_tick_seeds_the_runner_and_runs_the_checks_on_the_chat_runtime(job, ch
     budget = job.CHECK_TICK_BUDGET_SECONDS
     assert started + budget <= seen["deadline"] <= time.monotonic() + budget
     assert "owner" not in seen
+    assert seen["proposal_ids"] is None
+
+
+def test_a_requested_job_limits_the_run_to_its_proposals(job, chat_runtime, monkeypatch):
+    seen = {}
+    monkeypatch.setattr("app.auth.system_users.ensure_memory_check_runner_user", lambda: None)
+    monkeypatch.setattr(job, "get_session_analysis_config", dict)
+    monkeypatch.setattr("app.worker.kinds_corporate_memory._build_extractor", lambda model: object())
+    monkeypatch.setattr(job, "_catalog", lambda: object())
+    monkeypatch.setattr("src.corporate_memory.check_runner.run_checks", lambda **kwargs: seen.update(kwargs) or {})
+    job.run_corporate_memory_checks({"proposal_ids": ["prop_1", "prop_2"]})
+    assert seen["proposal_ids"] == ["prop_1", "prop_2"]
 
 
 def test_the_catalog_lists_registered_tables_and_metrics(monkeypatch):

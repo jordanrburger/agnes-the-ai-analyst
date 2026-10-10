@@ -173,10 +173,19 @@ def _requeue_orphans(now: datetime) -> int:
     return len(requeued)
 
 
-def _open_or_resume(config: Mapping, owner: str, stats: dict) -> list[tuple[dict, dict]]:
+def _leasable_for(proposal_ids: Sequence[str] | None) -> list[dict]:
+    checks = memory_checks_repo()
+    if proposal_ids is None:
+        return checks.leasable_evaluations(limit=MAX_PROPOSALS_PER_TICK)
+    return checks.leasable_evaluations(limit=len(proposal_ids), proposal_ids=proposal_ids)
+
+
+def _open_or_resume(
+    config: Mapping, owner: str, stats: dict, proposal_ids: Sequence[str] | None = None
+) -> list[tuple[dict, dict]]:
     checks, proposals = memory_checks_repo(), improvement_proposals_repo()
     work: list[tuple[dict, dict]] = []
-    for evaluation in checks.leasable_evaluations(limit=MAX_PROPOSALS_PER_TICK):
+    for evaluation in _leasable_for(proposal_ids):
         if not checks.lease_evaluation(evaluation["id"], owner=owner, seconds=LEASE_SECONDS):
             continue
         checks.abandon_running_attempts(evaluation["id"])
@@ -186,10 +195,15 @@ def _open_or_resume(config: Mapping, owner: str, stats: dict) -> list[tuple[dict
             continue
         work.append((proposal, checks.get_evaluation(evaluation["id"]) or evaluation))
         stats["resumed"] += 1
-    room = MAX_PROPOSALS_PER_TICK - len(work)
-    if room <= 0 or budget_left(config) <= 0:
+    if proposal_ids is None:
+        room = MAX_PROPOSALS_PER_TICK - len(work)
+        if room <= 0:
+            return work
+    else:
+        room = len(proposal_ids)
+    if budget_left(config) <= 0:
         return work
-    for proposal in proposals.claim_for_evaluation(limit=room):
+    for proposal in proposals.claim_for_evaluation(limit=room, proposal_ids=proposal_ids):
         try:
             evaluation = checks.open_evaluation(
                 proposal_id=proposal["id"],
@@ -524,6 +538,7 @@ def run_checks(
     catalog: Catalog,
     owner: str | None = None,
     now: datetime | None = None,
+    proposal_ids: Sequence[str] | None = None,
 ) -> dict:
     config = get_memory_config()
     if config is None:
@@ -539,7 +554,7 @@ def run_checks(
     stats["orphaned"] = _requeue_orphans(moment)
     if not _room_for_an_attempt(deadline):
         return stats
-    work = _open_or_resume(config, tick_owner, stats)
+    work = _open_or_resume(config, tick_owner, stats, proposal_ids)
     checks = memory_checks_repo()
     try:
         for proposal, evaluation in work:

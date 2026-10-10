@@ -147,7 +147,7 @@ def _create_proposal(statement=NEW, *, evidence=(), **payload):
     )
 
 
-def _run(executor, *, extractor=None, deadline=None, owner=None, now=None):
+def _run(executor, *, extractor=None, deadline=None, owner=None, now=None, proposal_ids=None):
     from src.corporate_memory.check_runner import Catalog, run_checks
 
     return run_checks(
@@ -157,6 +157,7 @@ def _run(executor, *, extractor=None, deadline=None, owner=None, now=None):
         catalog=Catalog(tables=frozenset(), metrics=frozenset()),
         owner=owner,
         now=now,
+        proposal_ids=proposal_ids,
     )
 
 
@@ -911,3 +912,189 @@ def test_check_runs_record_cost_and_fingerprints(world):
     assert candidate["overlay"] == [proposal["id"]]
     baseline = next(r for r in runs if r["arm"] == "baseline")
     assert baseline["retrieval_set"] == [item_id]
+
+
+def _eligible(ids):
+    from src.corporate_memory import checks as requests
+
+    return requests._eligible(ids, dict(CONFIG))
+
+
+def _settled(proposal_id, reason, *, status="unverified"):
+    from src.repositories import improvement_proposals_repo, memory_checks_repo
+
+    proposals, checks = improvement_proposals_repo(), memory_checks_repo()
+    proposals.claim_for_evaluation(limit=10, proposal_ids=[proposal_id])
+    evaluation = checks.open_evaluation(
+        proposal_id=proposal_id,
+        trigger="proposal",
+        runs_per_arm=2,
+        margin=0.5,
+        leased_by="done",
+        lease_seconds=420,
+        attempt_count=checks.evaluation_count(proposal_id) + 1,
+    )
+    checks.close_evaluation(
+        evaluation["id"],
+        status=status,
+        reason=reason,
+        baseline_rate=None,
+        candidate_rate=None,
+        cost_usd=0.0,
+    )
+    proposals.finish_evaluation(proposal_id, status=status)
+    return evaluation
+
+
+def test_a_drafted_proposal_is_eligible_without_being_touched(world):
+    proposal = _create_proposal()
+    eligible, skipped = _eligible([proposal["id"]])
+    assert [p["id"] for p in eligible] == [proposal["id"]]
+    assert skipped == []
+    assert _status(proposal["id"]) == "drafted"
+
+
+def test_an_unverified_proposal_with_a_budget_reason_is_requeued_while_budget_is_left(world):
+    proposal = _create_proposal()
+    _settled(proposal["id"], "budget_exhausted")
+    assert _status(proposal["id"]) == "unverified"
+    eligible, skipped = _eligible([proposal["id"]])
+    assert [p["id"] for p in eligible] == [proposal["id"]]
+    assert skipped == []
+    assert eligible[0]["status"] == "drafted"
+    assert _status(proposal["id"]) == "drafted"
+
+
+def test_new_evidence_does_not_reopen_a_proposal_while_the_budget_is_spent(world):
+    proposal = _create_proposal()
+    _settled(proposal["id"], "budget_exhausted")
+    _seed_llm_call(cost_usd=5.01, created_at=datetime.now(UTC))
+    eligible, skipped = _eligible([proposal["id"]])
+    assert eligible == []
+    assert skipped == [proposal["id"]]
+    assert _status(proposal["id"]) == "unverified"
+
+
+def test_a_failing_proposal_stops_being_requeued(world):
+    proposal = _create_proposal()
+    _settled(proposal["id"], "error")
+    eligible, skipped = _eligible([proposal["id"]])
+    assert [p["id"] for p in eligible] == [proposal["id"]]
+    assert _status(proposal["id"]) == "drafted"
+    _settled(proposal["id"], "error")
+    eligible, skipped = _eligible([proposal["id"]])
+    assert eligible == []
+    assert skipped == [proposal["id"]]
+    assert _status(proposal["id"]) == "unverified"
+
+
+@pytest.mark.parametrize("reason", ["no_lift", "regression", "audience_not_checkable"])
+def test_a_proposal_whose_inputs_have_not_changed_is_skipped(world, reason):
+    proposal = _create_proposal()
+    _settled(proposal["id"], reason)
+    eligible, skipped = _eligible([proposal["id"]])
+    assert eligible == []
+    assert skipped == [proposal["id"]]
+    assert _status(proposal["id"]) == "unverified"
+
+
+def test_a_verified_proposal_is_never_requeued_by_the_hook(world):
+    proposal = _create_proposal()
+    _settled(proposal["id"], "verified", status="verified")
+    eligible, skipped = _eligible([proposal["id"]])
+    assert eligible == []
+    assert skipped == [proposal["id"]]
+    assert _status(proposal["id"]) == "verified"
+
+
+def test_evaluating_applied_and_semantic_proposals_are_skipped(world):
+    from src.db_pg import get_engine
+    from src.repositories import improvement_proposals_repo
+
+    evaluating = _create_proposal("Evaluating BENCH-NEW statement")
+    applied = _create_proposal("Applied BENCH-NEW statement")
+    improvement_proposals_repo().claim_for_evaluation(limit=10, proposal_ids=[evaluating["id"]])
+    with get_engine().begin() as conn:
+        conn.execute(sa.text("UPDATE improvement_proposals SET status = 'applied' WHERE id = :i"), {"i": applied["id"]})
+        conn.execute(
+            sa.text(
+                "INSERT INTO improvement_proposals (id, target_kind, action, status, subject, payload) "
+                "VALUES ('prop_semantic', 'semantic_model', 'update', 'drafted', 'margin', CAST(:p AS jsonb))"
+            ),
+            {"p": '{"statement": "BENCH-NEW margin", "audience": "all"}'},
+        )
+    eligible, skipped = _eligible([evaluating["id"], applied["id"], "prop_semantic", "prop_missing"])
+    assert eligible == []
+    assert skipped == [evaluating["id"], applied["id"], "prop_semantic", "prop_missing"]
+    assert _status(evaluating["id"]) == "evaluating"
+    assert _status(applied["id"]) == "applied"
+
+
+def test_a_requested_run_evaluates_only_those_proposals(world):
+    first = _create_proposal("First BENCH-NEW statement")
+    second = _create_proposal("Second BENCH-NEW statement")
+    executor = _executor()
+    stats = _run(executor, proposal_ids=[second["id"]])
+    assert stats["claimed"] == 1
+    assert _latest(first["id"]) is None
+    assert _status(first["id"]) == "drafted"
+    assert _latest(second["id"]) is not None
+    assert _status(second["id"]) != "drafted"
+
+
+def test_a_requested_run_ignores_the_per_tick_cap(world):
+    from src.corporate_memory.check_runner import MAX_PROPOSALS_PER_TICK
+
+    proposals = [_create_proposal(f"Statement {n} BENCH-NEW") for n in range(MAX_PROPOSALS_PER_TICK + 1)]
+    stats = _run(_executor(), proposal_ids=[p["id"] for p in proposals])
+    assert stats["claimed"] == MAX_PROPOSALS_PER_TICK + 1
+
+
+def test_a_requested_run_resumes_only_the_named_proposals(world):
+    from src.repositories import memory_checks_repo
+
+    named = _create_proposal("Named BENCH-NEW statement")
+    other = _create_proposal("Other BENCH-NEW statement")
+    named_evaluation = _leasable_evaluation_for(named["id"])
+    other_evaluation = _leasable_evaluation_for(other["id"])
+    stats = _run(_executor(), proposal_ids=[named["id"]])
+    assert stats["resumed"] == 1
+    checks = memory_checks_repo()
+    assert checks.get_evaluation(named_evaluation["id"])["status"] != "running"
+    assert checks.get_evaluation(other_evaluation["id"])["status"] == "running"
+
+
+def _leasable_evaluation_for(proposal_id):
+    from src.repositories import improvement_proposals_repo, memory_checks_repo
+
+    improvement_proposals_repo().claim_for_evaluation(limit=10, proposal_ids=[proposal_id])
+    evaluation = memory_checks_repo().open_evaluation(
+        proposal_id=proposal_id, trigger="proposal", runs_per_arm=2, margin=0.5, leased_by="dead", lease_seconds=420
+    )
+    _expire_lease(evaluation["id"])
+    return evaluation
+
+
+def test_a_request_after_the_job_passed_the_proposal_is_not_absorbed(world):
+    from app.worker.kinds_memory_checks import request_key
+
+    first = _create_proposal("First BENCH-NEW statement")
+    second = _create_proposal("Second BENCH-NEW statement")
+    ids = [first["id"], second["id"]]
+    before, _ = _eligible(ids)
+    key_before = request_key(before)
+    assert request_key(_eligible(ids)[0]) == key_before
+
+    _run(_executor(errors={1: "turn_failed", 2: "timeout"}), proposal_ids=[first["id"]])
+    assert _status(first["id"]) == "unverified"
+    assert _latest(first["id"])["reason"] == "error"
+
+    after, skipped = _eligible(ids)
+    assert [p["id"] for p in after] == sorted(ids)
+    assert skipped == []
+    assert request_key(after) != key_before
+
+    _run(_executor(prefix="t"), proposal_ids=[first["id"]])
+    from src.repositories import memory_checks_repo
+
+    assert memory_checks_repo().evaluation_count(first["id"]) == 2

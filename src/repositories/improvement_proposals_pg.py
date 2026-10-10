@@ -266,15 +266,18 @@ class ImprovementProposalsPgRepository:
             )
         )
 
-    def claim_for_evaluation(self, *, limit: int) -> list[dict]:
+    def claim_for_evaluation(self, *, limit: int, proposal_ids: Sequence[str] | None = None) -> list[dict]:
         proposals = self._proposals
+        select = sa.select(proposals.c.id).where(
+            proposals.c.target_kind.in_(CHECKED_TARGET_KINDS), proposals.c.status == STATUS_DRAFTED
+        )
+        if proposal_ids is not None:
+            select = select.where(proposals.c.id.in_(list(proposal_ids)))
         with self._engine.begin() as conn:
             ids = [
                 row[0]
                 for row in conn.execute(
-                    sa.select(proposals.c.id)
-                    .where(proposals.c.target_kind.in_(CHECKED_TARGET_KINDS), proposals.c.status == STATUS_DRAFTED)
-                    .order_by(proposals.c.created_at, proposals.c.id)
+                    select.order_by(proposals.c.created_at, proposals.c.id)
                     .limit(limit)
                     .with_for_update(skip_locked=True)
                 )

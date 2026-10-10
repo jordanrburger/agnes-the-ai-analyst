@@ -1,12 +1,17 @@
 from __future__ import annotations
 
+import hashlib
 import time
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 
 from app.instance_config import get_memory_config, get_session_analysis_config
+from app.worker.registry import job_max_attempts
+from src.repositories import jobs_repo
 from src.repository_errors import RequiresPostgresBackend
 
+KIND = "corporate-memory-check"
 CHECK_TICK_BUDGET_SECONDS = 780
+CHECK_REQUEST_PRIORITY = 10
 
 
 def _require_postgres() -> None:
@@ -32,6 +37,21 @@ def _catalog():
     return Catalog(tables=_ids(table_registry_repo().list_all()), metrics=_ids(metric_repo().list()))
 
 
+def request_key(proposals: Sequence[Mapping]) -> str:
+    generation = sorted(f"{p['id']}@{p['updated_at'].isoformat()}" for p in proposals)
+    return f"{KIND}:{hashlib.sha256(','.join(generation).encode()).hexdigest()[:16]}"
+
+
+def enqueue_memory_checks(proposals: Sequence[Mapping]) -> dict | None:
+    return jobs_repo().enqueue(
+        KIND,
+        {"proposal_ids": sorted({p["id"] for p in proposals})},
+        priority=CHECK_REQUEST_PRIORITY,
+        max_attempts=job_max_attempts(KIND),
+        idempotency_key=request_key(proposals),
+    )
+
+
 def run_corporate_memory_checks(payload: dict) -> dict:
     if get_memory_config() is None:
         return {"status": "skipped", "reason": "corporate_memory_v2 disabled"}
@@ -54,5 +74,6 @@ def run_corporate_memory_checks(payload: dict) -> dict:
         extractor=_build_extractor(cfg.get("model")),
         deadline=time.monotonic() + CHECK_TICK_BUDGET_SECONDS,
         catalog=_catalog(),
+        proposal_ids=payload.get("proposal_ids"),
     )
     return {"status": "ok", **stats}

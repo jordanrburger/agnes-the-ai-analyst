@@ -1,0 +1,108 @@
+from __future__ import annotations
+
+import logging
+from collections.abc import Mapping, Sequence
+from typing import Any
+
+from app.instance_config import get_memory_config
+from src.repository_errors import RequiresPostgresBackend
+
+logger = logging.getLogger(__name__)
+
+BUDGET_REASON = "budget_exhausted"
+RETRY_REASONS = frozenset({"error", "stale", "no_checks"})
+
+
+def _require_postgres() -> None:
+    from src.repositories import memory_checks_repo
+
+    memory_checks_repo()
+
+
+def _rerun_allowed(proposal_id: str, latest: Mapping | None, config: Mapping, checks) -> bool:
+    from src.corporate_memory.check_budget import budget_left
+    from src.corporate_memory.check_runner import MAX_EVALUATIONS_PER_PROPOSAL
+
+    if latest is None:
+        return True
+    reason = latest.get("reason")
+    if reason == BUDGET_REASON:
+        return budget_left(config) > 0
+    if reason in RETRY_REASONS:
+        return checks.evaluation_count(proposal_id) < MAX_EVALUATIONS_PER_PROPOSAL
+    return False
+
+
+def _eligible(proposal_ids: Sequence[str], config: Mapping) -> tuple[list[dict], list[str]]:
+    from src.repositories import improvement_proposals_repo, memory_checks_repo
+
+    proposals, checks = improvement_proposals_repo(), memory_checks_repo()
+    eligible: list[dict] = []
+    skipped: list[str] = []
+    for proposal_id in dict.fromkeys(proposal_ids):
+        proposal = proposals.get(proposal_id)
+        status = (proposal or {}).get("status")
+        if proposal is None or (proposal.get("target_kind") or "memory") != "memory":
+            skipped.append(proposal_id)
+        elif status == "drafted":
+            eligible.append(proposal)
+        elif (
+            status in ("unverified", "verified")
+            and _rerun_allowed(proposal_id, checks.latest_evaluation(proposal_id), config, checks)
+            and proposals.requeue_for_evaluation(proposal_id, statuses=("unverified", "verified"))
+        ):
+            eligible.append(proposals.get(proposal_id))
+        else:
+            skipped.append(proposal_id)
+    return sorted(eligible, key=lambda p: p["id"]), skipped
+
+
+def _enqueue(proposals: Sequence[Mapping]) -> dict | None:
+    from app.worker.kinds_memory_checks import enqueue_memory_checks
+
+    return enqueue_memory_checks(proposals)
+
+
+def _ids(proposal_ids: Any) -> list[str]:
+    try:
+        return [str(i) for i in proposal_ids or []]
+    except Exception:
+        logger.warning("memory checks: the proposal ids of a check request were unreadable", exc_info=True)
+        return []
+
+
+def _request(ids: list[str]) -> dict:
+    config = get_memory_config()
+    if config is None:
+        return {"status": "disabled", "reason": "corporate_memory_v2 disabled", "proposal_ids": ids}
+    try:
+        _require_postgres()
+    except RequiresPostgresBackend:
+        return {"status": "disabled", "reason": "requires the Postgres app-state backend", "proposal_ids": ids}
+    if float(config.get("check_daily_budget_usd") or 0.0) <= 0:
+        return {"status": "disabled", "reason": "check budget is 0", "proposal_ids": ids}
+    eligible, skipped = _eligible(ids, config)
+    if not eligible:
+        return {"status": "none", "proposal_ids": [], "skipped": skipped}
+    try:
+        row = _enqueue(eligible)
+    except Exception:
+        logger.warning("memory checks: could not queue a requested run; the next tick picks it up", exc_info=True)
+        return {"status": "error", "reason": "enqueue_failed", "proposal_ids": ids}
+    return {
+        "status": "queued",
+        "proposal_ids": [p["id"] for p in eligible],
+        "skipped": skipped,
+        "job_id": (row or {}).get("id"),
+    }
+
+
+def request_memory_checks(proposal_ids: Sequence[str]) -> dict:
+    ids = _ids(proposal_ids)
+    try:
+        return _request(ids)
+    except Exception:
+        logger.warning(
+            "memory checks: a check request failed inside the hook; the next tick picks it up", exc_info=True
+        )
+        return {"status": "error", "reason": "internal_error", "proposal_ids": ids}

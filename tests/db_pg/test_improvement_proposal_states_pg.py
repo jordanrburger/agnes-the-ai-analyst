@@ -127,3 +127,11 @@ def test_requeue_can_be_narrowed_to_the_statuses_a_person_may_requeue(proposals)
     proposals.finish_evaluation(evaluating["id"], status="verified")
     assert proposals.requeue_for_evaluation(evaluating["id"], statuses=("unverified", "verified")) is True
     assert proposals.get(evaluating["id"])["status"] == "drafted"
+
+
+def test_a_targeted_claim_takes_only_the_named_proposals(proposals):
+    older = _create(proposals, "Fiscal year starts in July.")
+    named = _create(proposals)
+    claimed = proposals.claim_for_evaluation(limit=5, proposal_ids=[named["id"]])
+    assert [p["id"] for p in claimed] == [named["id"]]
+    assert proposals.get(older["id"])["status"] == "drafted"

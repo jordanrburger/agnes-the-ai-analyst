@@ -279,14 +279,12 @@ class MemoryChecksPgRepository:
             ).first()
         return _row(row) if row is not None else None
 
-    def leasable_evaluations(self, *, limit: int) -> list[dict]:
+    def leasable_evaluations(self, *, limit: int, proposal_ids: Sequence[str] | None = None) -> list[dict]:
         evaluations = self._evaluations
-        stmt = (
-            sa.select(evaluations)
-            .where(evaluations.c.status == EVALUATION_RUNNING, _lease_is_free(evaluations))
-            .order_by(evaluations.c.started_at, evaluations.c.id)
-            .limit(limit)
-        )
+        stmt = sa.select(evaluations).where(evaluations.c.status == EVALUATION_RUNNING, _lease_is_free(evaluations))
+        if proposal_ids is not None:
+            stmt = stmt.where(evaluations.c.proposal_id.in_(list(proposal_ids)))
+        stmt = stmt.order_by(evaluations.c.started_at, evaluations.c.id).limit(limit)
         with self._engine.connect() as conn:
             return [_row(r) for r in conn.execute(stmt)]
 
