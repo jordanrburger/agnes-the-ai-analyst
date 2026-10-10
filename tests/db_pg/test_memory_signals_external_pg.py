@@ -204,3 +204,15 @@ def test_an_approval_flip_is_stored_without_reopening_the_signal(repo, pg_engine
     for column in ("consumed_at", "consumed_by_proposal_id", "claimed_until", "attempts", "statement", "content_hash"):
         assert after[column] == before[column]
     assert _claim(repo) == []
+
+
+def test_withdrawn_external_ids_lists_only_this_connections_withdrawn_notes(repo):
+    _upsert(repo, external_id="n1")
+    _upsert(repo, external_id="n2")
+    _upsert(repo, ref="conn2", external_id="n1")
+    repo.withdraw_external(source=SOURCE, source_ref="conn1", external_ids=["n1"])
+    repo.withdraw_external(source=SOURCE, source_ref="conn2", external_ids=["n1"])
+    assert repo.withdrawn_external_ids(source=SOURCE, source_ref="conn1") == {"n1"}
+    assert _upsert(repo, external_id="n1") == "changed"
+    assert repo.withdrawn_external_ids(source=SOURCE, source_ref="conn1") == set()
+    assert repo.withdrawn_external_ids(source=SOURCE, source_ref="conn2") == {"n1"}

@@ -740,3 +740,101 @@ class TestASourceWhoseConnectorIsGone:
         raw = rows[0].get("params")
         params = json.loads(raw) if isinstance(raw, str) else (raw or {})
         assert params["skipped_not_configured"] == 1
+
+
+class TestKaiMemoryRidesTheSweep:
+    @pytest.fixture(autouse=True)
+    def _no_legacy_env(self, monkeypatch):
+        monkeypatch.delenv("KEBOOLA_STACK_URL", raising=False)
+        monkeypatch.delenv("KEBOOLA_STORAGE_TOKEN", raising=False)
+
+    @pytest.fixture
+    def fake_import(self, monkeypatch):
+        import app.api.semantic_sources_refresh as endpoint_module
+
+        monkeypatch.setattr(endpoint_module, "import_source", lambda source_id: _FAKE_REPORT)
+
+    def _sources(self, c, token):
+        keboola_id = _create_source(
+            c,
+            token,
+            kind="connection",
+            name="A Keboola project",
+            adapter="keboola_metastore",
+            config={"connection_id": "conn-a"},
+        )
+        git_id = _create_source(
+            c, token, kind="git", name="A repo", config={"repo_url": "https://example.com/models.git"}
+        )
+        return keboola_id, git_id
+
+    def test_only_the_keboola_entry_carries_kai_memory(self, seeded_app, monkeypatch, fake_import):
+        import app.api.semantic_sources_refresh as endpoint_module
+
+        calls: list[str] = []
+
+        def fake_sync(connection_id):
+            calls.append(connection_id)
+            return {"status": "ok", "approved": 2, "created": 2}
+
+        monkeypatch.setattr(endpoint_module, "sync_kai_memory", fake_sync)
+        c = seeded_app["client"]
+        token = seeded_app["admin_token"]
+        keboola_id, git_id = self._sources(c, token)
+
+        r = c.post("/api/admin/run-semantic-sources-refresh", headers=_auth(token))
+        assert r.status_code == 200, r.text
+        entries = {s["id"]: s for s in r.json()["sources"]}
+        assert calls == ["conn-a"]
+        assert entries[keboola_id]["kai_memory"] == {"status": "ok", "approved": 2, "created": 2}
+        assert "kai_memory" not in entries[git_id]
+
+    def test_a_raising_kai_sync_leaves_the_semantic_sync_ok(self, seeded_app, monkeypatch, fake_import):
+        import app.api.semantic_sources_refresh as endpoint_module
+
+        def boom(connection_id):
+            raise RuntimeError("kai exploded")
+
+        monkeypatch.setattr(endpoint_module, "sync_kai_memory", boom)
+        c = seeded_app["client"]
+        token = seeded_app["admin_token"]
+        keboola_id, git_id = self._sources(c, token)
+
+        r = c.post("/api/admin/run-semantic-sources-refresh", headers=_auth(token))
+        assert r.status_code == 200, r.text
+        body = r.json()
+        entries = {s["id"]: s for s in body["sources"]}
+        assert entries[keboola_id]["status"] == "ok"
+        assert entries[keboola_id]["kai_memory"] == {"status": "error", "error": "kai exploded"}
+        assert entries[git_id]["status"] == "ok"
+        assert body["synced"] == 2
+        assert body["failed"] == 0
+
+    def test_a_sweep_without_keboola_rows_has_no_kai_memory(self, seeded_app, monkeypatch, fake_import):
+        import app.api.semantic_sources_refresh as endpoint_module
+
+        def never(connection_id):
+            raise AssertionError("no Keboola row, no Kai read")
+
+        monkeypatch.setattr(endpoint_module, "sync_kai_memory", never)
+        c = seeded_app["client"]
+        token = seeded_app["admin_token"]
+        _create_source(c, token, kind="git", name="A repo", config={"repo_url": "https://example.com/models.git"})
+        _create_source(c, token, kind="upload", name="Bundle", config={"documents": [DOC]})
+
+        r = c.post("/api/admin/run-semantic-sources-refresh", headers=_auth(token))
+        assert r.status_code == 200, r.text
+        assert all("kai_memory" not in s for s in r.json()["sources"])
+
+    def test_with_corporate_memory_off_the_keboola_entry_reports_absent(self, seeded_app, fake_import):
+        c = seeded_app["client"]
+        token = seeded_app["admin_token"]
+        keboola_id, _git_id = self._sources(c, token)
+
+        r = c.post("/api/admin/run-semantic-sources-refresh", headers=_auth(token))
+        assert r.status_code == 200, r.text
+        body = r.json()
+        entry = {s["id"]: s for s in body["sources"]}[keboola_id]
+        assert entry["status"] == "ok"
+        assert entry["kai_memory"]["status"] == "absent"
+        assert body["failed"] == 0

@@ -40513,6 +40513,8 @@ export interface components {
             thread_id: string | null;
             /** User Id */
             user_id: string | null;
+            /** Withdrawn At */
+            withdrawn_at?: string | null;
         };
         /** MemoryItemContributor */
         MemoryItemContributor: {

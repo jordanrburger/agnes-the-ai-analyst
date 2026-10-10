@@ -392,6 +392,17 @@ class MemorySignalsPgRepository:
         with self._engine.connect() as conn:
             return {row[0] for row in conn.execute(stmt)}
 
+    def withdrawn_external_ids(self, *, source: str, source_ref: str) -> set[str]:
+        table = self._table
+        stmt = sa.select(table.c.external_id).where(
+            table.c.origin == ORIGIN_EXTERNAL_KB,
+            table.c.source == source,
+            table.c.source_ref == source_ref,
+            table.c.withdrawn_at.is_not(None),
+        )
+        with self._engine.connect() as conn:
+            return {row[0] for row in conn.execute(stmt)}
+
     def withdraw_external(
         self, *, source: str, source_ref: str, external_ids: Collection[str]
     ) -> list[dict[str, Any]]:
