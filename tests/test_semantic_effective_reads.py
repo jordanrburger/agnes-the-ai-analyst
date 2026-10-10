@@ -20,6 +20,7 @@ RAW_READERS: dict[tuple[str, str], str] = {
     ("src/semantic/cache_render.py", "render_semantic_cache"): "receives rows its callers made effective",
     ("src/semantic/coverage.py", "_metrics_missing_relationships"): "health check over the document's structure, not its text",
     ("src/semantic/projection.py", "_sibling_column_claims"): "prune scoping over stored documents",
+    ("src/semantic/projection.py", "_stored_model_candidates"): "maps projected models back to their stored row ids by model key",
     ("src/semantic_coverage.py", "tables_without_semantic_coverage"): "coverage bookkeeping over dataset bindings",
 }
 
