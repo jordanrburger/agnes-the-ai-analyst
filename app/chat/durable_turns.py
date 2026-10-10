@@ -645,6 +645,7 @@ class DurableTurns:
         partials: dict[str, dict[str, Any]] | None = None,
         clear_flag: bool = True,
         stop_turn_id: str | None = None,
+        on_verified: Callable[[], None] | None = None,
     ) -> bool:
         repo = self._repo()
         gateway = _gateway()
@@ -670,6 +671,8 @@ class DurableTurns:
                 teardown = await self.teardown_matching(sandbox_id)
             if teardown == TEARDOWN_VERIFIED:
                 allowed = verified = True
+                if on_verified is not None:
+                    on_verified()
             elif teardown == TEARDOWN_NOT_VERIFIED and self._isolated_on_new_handle(sandbox_id, disposed):
                 allowed = True
         if not allowed:
@@ -843,6 +846,7 @@ class DurableTurns:
                 stop_runner=lambda: self._stop_runner_for_stop(live),
                 partials=self._m._partial_snapshot(live, REASON_STOPPED_BY_USER),
                 stop_turn_id=turn_id,
+                on_verified=lambda: setattr(live, "stop_teardown_verified", True),
             )
             if not recovered and live.state == SessionState.DEAD:
                 await self._release_quietly(chat_id, live.owner_generation)

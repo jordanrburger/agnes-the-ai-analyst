@@ -14351,8 +14351,8 @@ $("cancel-btn").onclick = () => { requestStop(); };
 
 let _stopGeneration = 0;
 
-function _sendSocketCancel() {
-  ws?.send(JSON.stringify({ type: "cancel" }));
+function _sendSocketCancel(socket = ws) {
+  socket?.send(JSON.stringify({ type: "cancel" }));
 }
 
 async function _stopTargets(chatId) {
@@ -14390,6 +14390,7 @@ async function _pollStopConfirmation(chatId, ids, generation, startedAt, attempt
 
 async function requestStop() {
   const chatId = currentChatId;
+  const clickedSocket = ws;
   if (!chatId) return;
   const durable = await _resolveDurable(chatId);
   if (durable === null) {
@@ -14397,7 +14398,7 @@ async function requestStop() {
     return;
   }
   if (!durable) {
-    _sendSocketCancel();
+    if (chatId === currentChatId && ws === clickedSocket) _sendSocketCancel(clickedSocket);
     return;
   }
   const generation = ++_stopGeneration;

@@ -55,6 +55,10 @@ class UnprovenDoneProvider(VerifyingProvider):
     done_completion_default = None
 
 
+class OutlivingProvider(VerifyingProvider):
+    sandbox_outlives_handle = True
+
+
 def test_a_stop_stays_requested_until_the_runner_ends_the_turn_with_proof(tmp_path, durable):
     provider = VerifyingProvider()
     mgr = _manager(tmp_path, provider)
@@ -1309,3 +1313,74 @@ def test_an_exhausted_stop_leaves_the_session_registered_with_no_provider_calls_
         return snapshot
 
     assert asyncio.run(run()) == (True, True, 0, True, True, "fake-sbx-0", 1)
+
+
+def test_a_late_verified_done_does_not_stand_in_for_a_verified_sandbox_teardown(tmp_path, durable):
+    provider = OutlivingProvider()
+    mgr = _manager(tmp_path, provider)
+    fake = durable(mgr._repo)
+
+    async def run():
+        session, _ws, live = await _open(mgr)
+        await mgr.send_user_message(session.id, "q1", sender_email="u@x", turn_id="t1")
+        fake.request_stop(session.id, "t1", "u")
+        provider.verify_results = [None]
+        failed = await mgr.stop_turn_teardown(session.id, "", turn_id="t1")
+        destroyed_after_failure = provider.destroyed.count("fake-sbx-0")
+        fake.turn(session.id, "t1").update(
+            exec_state="ended", outcome="failed", evidence="verified", stop_confirmed_at=True
+        )
+        await mgr._finish_settled_stop_teardown(session.id, live)
+        snapshot = (failed, live.stop_teardown_verified, destroyed_after_failure, provider.destroyed.count("fake-sbx-0"))
+        await _stop(mgr, provider)
+        return snapshot, session.id in mgr._live
+
+    (failed, verified, before, after), hosted = asyncio.run(run())
+    assert failed is False and verified is False
+    assert after == before + 1 and hosted is False
+
+
+def test_a_verified_teardown_with_a_surviving_sandbox_provider_destroys_exactly_once(tmp_path, durable):
+    provider = OutlivingProvider()
+    mgr = _manager(tmp_path, provider)
+    fake = durable(mgr._repo)
+
+    async def run():
+        session, _ws, live = await _open(mgr)
+        await mgr.send_user_message(session.id, "q1", sender_email="u@x", turn_id="t1")
+        fake.request_stop(session.id, "t1", "u")
+        recovered = await mgr.stop_turn_teardown(session.id, "", turn_id="t1")
+        snapshot = (recovered, live.stop_teardown_verified, list(provider.destroyed))
+        await _stop(mgr, provider)
+        return snapshot
+
+    assert asyncio.run(run()) == (True, True, ["fake-sbx-0"])
+
+
+def test_a_verified_stop_ends_the_turn_for_the_browser_and_closes_its_socket_for_a_reconnect(tmp_path, durable):
+    provider = VerifyingProvider()
+    mgr = _manager(tmp_path, provider)
+    fake = durable(mgr._repo)
+
+    async def run():
+        session, ws, live = await _open(mgr)
+        closed = {}
+
+        async def close(code=1000, reason=None):
+            closed["args"] = (code, reason)
+
+        ws.close = close
+        await mgr.send_user_message(session.id, "q1", sender_email="u@x", turn_id="t1")
+        fake.request_stop(session.id, "t1", "u")
+        before = len(ws.sent)
+        recovered = await mgr.stop_turn_teardown(session.id, "", turn_id="t1")
+        frames = [f["type"] for f in ws.sent[before:]]
+        snapshot = (recovered, frames, closed.get("args"), live.sinks)
+        await _stop(mgr, provider)
+        return snapshot
+
+    recovered, frames, closed, sinks = asyncio.run(run())
+    assert recovered is True
+    assert "done" in frames
+    assert closed == (1012, "stop_teardown")
+    assert sinks == []

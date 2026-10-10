@@ -1141,6 +1141,7 @@ class LiveSession:
     cancel_teardown_pending: bool = False
     stop_teardown_pending: bool = False
     stop_strand_warned: bool = False
+    stop_teardown_verified: bool = False
 
     def __post_init__(self) -> None:
         if self.profile == ARTIFACT_COMPANION_SLUG:
@@ -1307,6 +1308,7 @@ def _apply_unpaired_approval(unpaired: dict[str, str], frame: dict) -> None:
 #: cancelled and nothing should be retried.
 CANCEL_LOOKUP_FAILED = "cancel_lookup_failed"
 CANCEL_DELIVERED = "delivered"
+STOP_RECONNECT_CLOSE_CODE = 1012
 CANCEL_TURN_CHANGED = "turn_changed"
 CANCEL_PUBLISHED = "published"
 CANCEL_NO_RUNNER = "no_runner"
@@ -2406,7 +2408,23 @@ class ChatManager:
                 return
             live.cancel_teardown_pending = False
             live.stop_teardown_pending = False
-            await self._kill_locked(chat_id, reason="stop_teardown", sandbox_destroyed=True)
+            await self._release_sinks_after_stop(live)
+            await self._kill_locked(chat_id, reason="stop_teardown", sandbox_destroyed=live.stop_teardown_verified)
+
+    async def _release_sinks_after_stop(self, live: LiveSession) -> None:
+        try:
+            await self._broadcast(live, {"type": "done", "completion": COMPLETION_UNVERIFIED})
+        except Exception:
+            logger.warning("stop teardown: the terminal frame for %s could not be sent", live.chat_id, exc_info=True)
+        sinks = [entry.sink for entry in live.sinks]
+        live.sinks = []
+        for sink in sinks:
+            try:
+                await sink.close(code=STOP_RECONNECT_CLOSE_CODE, reason="stop_teardown")
+            except TypeError:
+                await self._safe_close(sink)
+            except Exception:
+                logger.debug("stop teardown: closing a sink of %s failed", live.chat_id, exc_info=True)
 
     async def stop_turn_teardown(self, chat_id: str, op_id: str = "", *, turn_id: str) -> bool:
         recovered = False
@@ -2433,7 +2451,10 @@ class ChatManager:
                         if recovered:
                             live.cancel_teardown_pending = False
                             live.stop_teardown_pending = False
-                            await self._kill_locked(chat_id, reason="stop_teardown", sandbox_destroyed=True)
+                            await self._release_sinks_after_stop(live)
+                            await self._kill_locked(
+                                chat_id, reason="stop_teardown", sandbox_destroyed=live.stop_teardown_verified
+                            )
                         elif live.state != SessionState.DEAD:
                             live.cancel_teardown_pending = False
                             live.stop_teardown_pending = False
