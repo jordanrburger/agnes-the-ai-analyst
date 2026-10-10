@@ -924,7 +924,7 @@ bundle) compiles the SQL:
   freshness, `result_id` and truncation checks above: the pinned
   certification is current (revoked → `lapsed` `certification_revoked`; the
   query or its owner changed → `lapsed` `definition_changed`; a newer
-  certification exists → `lapsed` `certification_superseded`); its daily check
+  certification exists → `lapsed` `certification_superseded`, which only a republish of the artifact clears, because only the newest certification is checked); its daily check
   is healthy (no check yet → `unverified` `check_missing`; mismatch, error or
   overdue → `lapsed` `check_mismatch`, `check_error`, `check_overdue`); and the
   artifact's data identity (now and when the rows were produced) is the
@@ -934,8 +934,10 @@ bundle) compiles the SQL:
   result as that person, and access policies can give another account other
   rows. `shared_identity` is not a difference: it only makes BigQuery
   passthrough tables refuse, never widens what is read. `certification_revoked`
-  and `definition_changed` withhold the rows; `data_as_of` plus 26 hours is the
-  freshness window. The projection adds `certified_query_slug`,
+  and `definition_changed` withhold the rows; a result is `lapsed` `data_too_old`
+  26 hours after its `data_as_of` (no certification carries its own max age, so
+  the check's overdue window is used; a table synced less often than daily will
+  show it). The projection adds `certified_query_slug`,
   `certified_query_title`, `certified_by_email` (signed-in readers only),
   `check_health` and `last_check_at`; REST, CLI and MCP return the same object
   and the inspection page shows it. `artifact_certified_query_usage` lists the
