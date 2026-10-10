@@ -324,6 +324,14 @@ def _load_thread(artifact: dict, user: Any, level: str | None, thread_id: str) -
         return None
 
 
+
+def _status_note_max() -> int:
+    from annotated_types import MaxLen
+
+    from app.api.artifact_comments import CommentStatusUpdate
+
+    return next(m.max_length for m in CommentStatusUpdate.model_fields["note"].metadata if isinstance(m, MaxLen))
+
 def _thread_label(thread: dict | None) -> str | None:
     if not thread:
         return None
@@ -992,8 +1000,14 @@ def build_artifact_preview(tool: str | None, arguments: dict | None, user: Any, 
                 preview["ignored"].append({"name": "note", "reason": "reopening a comment stores no note"})
         else:
             preview["note"], preview["note_truncated"] = _text(args.get("note"), limits["note"])
+        refusals = []
         if wanted == "addressed" and preview["addressed_in_version"] is None:
-            preview["refusals"] = ["addressed_in_version is required: send the version number that incorporated it"]
+            refusals.append("addressed_in_version is required: send the version number that incorporated it")
+        note_max = _status_note_max()
+        if isinstance(args.get("note"), str) and len(args["note"]) > note_max:
+            refusals.append(f"note is longer than {note_max} characters")
+        if refusals:
+            preview["refusals"] = refusals
     elif kind == "version":
         # The numbers are the ARTIFACT's: the service publishes
         # `next_version` and only checks `base_version` is servable, so

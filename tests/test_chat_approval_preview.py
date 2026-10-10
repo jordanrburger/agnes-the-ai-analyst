@@ -2018,6 +2018,7 @@ def test_a_comment_status_change_is_refused_or_ignored_as_the_service_does(reada
     assert preview(status="addressed", addressed_in_version=3)["refusals"] == []
     reopened = preview(status="open", note="dup")
     assert reopened["note"] is None and [i["name"] for i in reopened["ignored"]] == ["note"]
+    assert preview(status="open", note="x" * 501)["refusals"]
 
 
 def test_the_writing_style_is_previewed_as_inherited_replaced_or_cleared(monkeypatch):
