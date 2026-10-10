@@ -20,7 +20,7 @@ either.
   only the shared filter patterns. A missing element is added to the patterns
   in its own PR with a story, never as a one-off component next to the route.
 - **Route record.** `web/pages/<page>.json` with `"spa": true`,
-  `"legacy": false` (no twin, no mirror entry) and no `stylesheets` entry
+  `"legacy": false` (no twin, no mirror entry) and no page stylesheet
   (decision D17). App pages sit on the white sheet by default (decision D18).
 - Page-specific parts (columns, API calls) live under
   `web/src/features/<page>/`, built from the patterns and `@keboola/design`

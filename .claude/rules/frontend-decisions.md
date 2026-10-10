@@ -163,10 +163,12 @@ waiting for draft #3463, which follows.
 
 ### D17: Can a page add its own stylesheet?
 
-**Answer:** No. A new or migrated React page adds no `stylesheets` entry to its
-route record; its look comes from the patterns and `@keboola/design`. The
-entries that exist are frozen in `web/design-system-baseline.json` and only
-shrink. Supersedes D2.
+**Answer:** No. A new or migrated React page adds no page stylesheet to its
+route record; its look comes from the patterns and `@keboola/design`. The one
+exception is `css/filter_toolbar.css`, the shared filter toolbar's stylesheet,
+which `web/src/design-system-baseline.test.ts` allows as a pattern stylesheet.
+The page entries that exist are frozen in `web/design-system-baseline.json` and
+only shrink. Supersedes D2.
 **Why:** Page CSS is how pages drift apart; one fix in `patterns.css` reaches
 every page.
 **Source:** `web/src/design-system-baseline.test.ts`, `.claude/rules/frontend-patterns.md`
