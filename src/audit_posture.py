@@ -715,6 +715,10 @@ POSTURE: dict[str, str] = {
     "POST /api/admin/metadata/{table_id}/push": "table_metadata.push",
     # -- app.api.metrics -------------------------------------------------------
     "DELETE /api/admin/metrics/{metric_id:path}": "metric_definition.delete",
+    "DELETE /api/admin/metric-owners/{metric_id:path}": "metric.owner_remove",
+    "PUT /api/admin/metric-owners/{metric_id:path}": "metric.owner_assign",
+    "PUT /api/metric-approvals/{metric_id:path}": "metric.approve",
+    "POST /api/metric-approvals/{metric_id:path}/revoke": "metric.revoke",
     "POST /api/admin/metrics": "metric_definition.upsert",
     "POST /api/admin/metrics/import": "metric_definition.import",
     # -- app.api.my_stack ------------------------------------------------------
@@ -1792,6 +1796,7 @@ READ_POSTURE: dict[str, str] = {
     # -- app.api.metrics --
     "GET /api/metrics": "exempt:ui_support",
     "GET /api/metrics/{metric_id:path}": "exempt:ui_support",
+    "GET /api/metric-approvals/{metric_id:path}/preview": "exempt:ui_support",
     # -- app.api.my_stack --
     "GET /api/my-stack": "exempt:self",
     # -- app.api.news --
@@ -2122,6 +2127,8 @@ READ_POSTURE: dict[str, str] = {
     # the ALREADY-declared /api/issues* routes above, which carry their own
     # posture (GET /api/issues/mine, GET /api/issues/{issue_id}, …).
     "GET /me/issues": "exempt:ui_support",
+    "GET /metric-catalog": "exempt:ui_support",
+    "GET /metric-catalog/{_splat:path}": "exempt:ui_support",
     "GET /me/artifact-watches": "exempt:ui_support",
     "GET /me/mcp": "exempt:ui_support",
     "GET /me/memories": "exempt:ui_support",
