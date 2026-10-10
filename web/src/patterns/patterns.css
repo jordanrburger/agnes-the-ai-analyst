@@ -106,8 +106,7 @@
     0 14px 32px -14px color-mix(in srgb, var(--ds-primary) 24%, transparent);
 }
 
-.index-card [data-card-title],
-.index-row [data-card-title] {
+[data-card-title] {
   color: var(--ds-text-primary);
   transition: color 0.15s ease;
 }
@@ -118,7 +117,7 @@
 
 @media (prefers-reduced-motion: reduce) {
   .index-card--activatable,
-  .index-card [data-card-title] {
+  [data-card-title] {
     transition: none;
   }
 }
