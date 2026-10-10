@@ -13331,10 +13331,6 @@ def artifacts_handoff(
 # `/{full_path:path}` catch-all just below — so Starlette's registration-
 # order matching resolves them before the catch-all swallows the path (the
 # same reasoning `artifacts_handoff` above already documents for itself).
-# `/artifacts/design-systems` is registered BEFORE
-# `/artifacts/{artifact_id}` for the same reason: a literal segment
-# must win the match race against a variable one declared later, or
-# "design-systems" would be captured as a `artifact_id`.
 #
 # Every route below builds its context directly from the service/repos
 # (never an internal HTTP call to `/api/artifacts*`) and spreads
@@ -13466,6 +13462,16 @@ async def artifacts_index_alias(request: Request):
     return RedirectResponse(url=f"/artifacts?{query}" if query else "/artifacts", status_code=308)
 
 
+@router.get("/artifacts/design-systems", response_class=HTMLResponse)
+async def artifacts_design_systems_alias():
+    return RedirectResponse(url="/artifacts?view=design-systems", status_code=308)
+
+
+@router.get("/artifacts/content-systems", response_class=HTMLResponse)
+async def artifacts_content_systems_alias():
+    return RedirectResponse(url="/artifacts?view=content-systems", status_code=308)
+
+
 _ALL_CONTENT_SYSTEMS = 1_000_000
 
 
@@ -13513,41 +13519,6 @@ def _content_system_cards(user: dict) -> list[dict]:
             }
         )
     return cards
-
-
-@router.get("/artifacts/content-systems", response_class=HTMLResponse)
-async def artifacts_content_systems_page(request: Request, user: dict = Depends(get_current_user)):
-    from app.instance_config import artifacts_config
-
-    if not artifacts_config().get("enabled"):
-        return RedirectResponse(url="/", status_code=302)
-
-    from app.api.artifacts import _service
-    from app.api.content_system_examples import example_link_for, missing_example_slugs
-    from app.artifacts.access import human_id
-    from app.auth.access import is_user_admin
-
-    svc = _service()
-    cards = _content_system_cards(user)
-    for card in cards:
-        card["example_url"] = (
-            example_link_for(card["link"], user) if card["builtin"] and card["content_kind"] != "style" else None
-        )
-    is_admin = is_user_admin(human_id(user))
-    return templates.TemplateResponse(
-        request,
-        "artifacts_content_systems.html",
-        {
-            **_chrome_ctx(request, user),
-            "is_page_admin": is_admin,
-            "missing_examples": missing_example_slugs() if is_admin else [],
-            "content_systems": cards,
-            "document_types": [c for c in cards if c["content_kind"] != "style"],
-            "writing_styles": [c for c in cards if c["content_kind"] == "style"],
-            "content_systems_count": len(cards),
-            "design_systems_count": len(svc.design_systems.list()),
-        },
-    )
 
 
 @router.get("/artifacts/content-systems/{ref:path}", response_class=HTMLResponse)

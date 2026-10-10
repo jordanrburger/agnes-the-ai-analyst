@@ -299,7 +299,7 @@ function NewArtifactForm({
               onValueChange={(next) => onChoices({ designSystem: next })}
             />
             <FormGroup.Help>
-              Manage them under <a href="/artifacts/design-systems">Design systems</a>.
+              Manage them under <a href="/artifacts?view=design-systems">Design systems</a>.
             </FormGroup.Help>
           </FormGroup>
         </div>

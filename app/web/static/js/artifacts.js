@@ -1,11 +1,10 @@
 /* =====================================================================
  * artifacts.js — the Artifacts web section (plan Task 11).
  *
- * Three pages share this one file (guarded by element presence, the same
+ * Two pages share this one file (guarded by element presence, the same
  * convention chat.js/library.js use for their multi-purpose scripts):
  *
  *   - /artifacts                — "New artifact" modal
- *   - /artifacts/design-systems — "New design system" modal
  *   - /artifacts/{id}              — every detail-page action: the compare
  *                                    modal, data panel, access analytics,
  *                                    (webhooks/watches: js/artifact_watch.js),
@@ -226,87 +225,6 @@
         showErr(errEl, "Could not create the Artifact: " + (e && e.message ? e.message : e));
       } finally {
         setBusy(submitBtn, false, "Publish");
-      }
-    });
-  })();
-
-  // ── /artifacts/design-systems — "New design system" ─────────────────
-  (function newDesignSystemDialog() {
-    const modal = $("ds-new-modal");
-    if (!modal) return;
-
-    const openBtn = $("ds-new-btn");
-    const cancelBtn = $("ds-new-cancel");
-    const submitBtn = $("ds-new-submit");
-    const errEl = $("ds-new-err");
-    const slugInput = $("ds-new-slug");
-    const nameInput = $("ds-new-name");
-    const descInput = $("ds-new-description");
-
-    function reset() {
-      clearErr(errEl);
-      slugInput.value = "";
-      nameInput.value = "";
-      descInput.value = "";
-      setBusy(submitBtn, false, "Create");
-    }
-
-    if (openBtn) openBtn.addEventListener("click", function () { reset(); openModal(modal); const aiCopy = $("ds-new-ai-copy"); if (aiCopy) aiCopy.focus(); });
-    if (cancelBtn) cancelBtn.addEventListener("click", function () { closeModal(modal); });
-    modal.addEventListener("click", function (e) { if (e.target === modal) closeModal(modal); });
-
-    if (submitBtn) submitBtn.addEventListener("click", async function () {
-      clearErr(errEl);
-      const slug = slugInput.value.trim();
-      const name = nameInput.value.trim();
-      if (!slug || !name) { showErr(errEl, "Slug and name are both required."); return; }
-      setBusy(submitBtn, true, "Creating…");
-      try {
-        const res = await postJSON("/api/design-systems", {
-          slug: slug, name: name, description: descInput.value.trim() || null,
-        });
-        if (!res.ok) { showErr(errEl, await errorMessage(res, "Could not create the design system")); return; }
-        window.location.reload();
-      } catch (e) {
-        showErr(errEl, "Could not create the design system: " + (e && e.message ? e.message : e));
-      } finally {
-        setBusy(submitBtn, false, "Create");
-      }
-    });
-  })();
-
-  // ── /artifacts/design-systems — "Import the starter design systems" ──
-  // Admin-only one-shot (`POST /api/admin/design-systems/import-examples`);
-  // the button is rendered only while some of the shipped systems are
-  // missing, and the endpoint is idempotent anyway, so a double click can
-  // never duplicate anything.
-  (function importExampleDesignSystems() {
-    const btn = $("ds-import-examples");
-    if (!btn) return;
-    btn.addEventListener("click", async function () {
-      setBusy(btn, true, "Importing…");
-      try {
-        const res = await postJSON("/api/admin/design-systems/import-examples", {});
-        if (!res.ok) {
-          await window.alertModal(await errorMessage(res, "Could not import the starter design systems"));
-          return;
-        }
-        const body = await res.json();
-        const added = (body.imported || []).length;
-        const upgraded = (body.upgraded || []).length;
-        const conflicts = (body.conflicts || []).length;
-        const parts = [];
-        if (added) parts.push("imported " + added);
-        if (upgraded) parts.push("updated " + upgraded);
-        if (conflicts) parts.push(conflicts + " left alone because they were changed");
-        toast("success", parts.length
-          ? "Starter design systems: " + parts.join(", ")
-          : "Every starter design system was already current");
-        window.location.reload();
-      } catch (e) {
-        await window.alertModal("Could not import the starter design systems: " + (e && e.message ? e.message : e));
-      } finally {
-        setBusy(btn, false, "Import the starter design systems");
       }
     });
   })();

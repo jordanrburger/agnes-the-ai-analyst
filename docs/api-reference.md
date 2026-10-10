@@ -5045,8 +5045,8 @@ shipped starter (digest listed in
 `src/artifacts/design_system_shipped_digests.json`) gets the current starter
 as a new version (`upgraded`); any other existing slug is a `conflict` and is
 never touched, so re-running it after a new starter file lands imports only
-that one. It is the Import-starter-systems button on
-`/artifacts/design-systems` and has no CLI or MCP sibling (`agnes
+that one. It is the Add-starter-design-systems button on the Artifacts
+page's Design systems tab (`/artifacts?view=design-systems`) and has no CLI or MCP sibling (`agnes
 design-system version` already covers pushing any single bundle).
 
 **Postgres-only** (A3 ratchet), same posture as `/api/artifacts` above.

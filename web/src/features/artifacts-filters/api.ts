@@ -1,4 +1,5 @@
 import type { ApiClient } from '../../api/client'
+import type { components } from '../../api/schema'
 import { ApiError, unwrap } from '../../api/errors'
 import type {
   ArtifactListPage,
@@ -11,6 +12,8 @@ import type {
 
 export const NEW_ARTIFACT_PATH = '/artifacts?new=1'
 export const WATCHES_PATH = '/me/artifact-watches'
+
+const CONTENT_SYSTEMS_PAGE = 200
 
 export const KEYS = {
   all: ['artifacts-filters'] as const,
@@ -171,11 +174,24 @@ export function artifactsFiltersApi(api: ApiClient) {
     clearPassword: (id: string) =>
       unwrap(api.DELETE('/api/artifacts/{artifact_id}/password', artifactPath(id))),
     designSystems: () => unwrap(api.GET('/api/design-systems')),
-    contentSystems: () => unwrap(api.GET('/api/content-systems')),
+    contentSystems: async () => {
+      const content_systems: components['schemas']['ContentSystemSummary'][] = []
+      for (;;) {
+        const page = await unwrap(
+          api.GET('/api/content-systems', {
+            params: { query: { limit: CONTENT_SYSTEMS_PAGE, offset: content_systems.length } },
+          }),
+        )
+        content_systems.push(...page.content_systems)
+        if (page.content_systems.length < CONTENT_SYSTEMS_PAGE) return { content_systems }
+      }
+    },
     createDesignSystem: (body: { slug: string; name: string; description?: string | null }) =>
       unwrap(api.POST('/api/design-systems', { body })),
     designSystemExamples: () => unwrap(api.GET('/api/admin/design-systems/examples')),
     importDesignSystemExamples: () => unwrap(api.POST('/api/admin/design-systems/import-examples')),
+    importContentSystemExamples: () =>
+      unwrap(api.POST('/api/admin/content-systems/import-examples')),
   }
 }
 

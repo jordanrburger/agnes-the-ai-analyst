@@ -344,6 +344,7 @@ describe('ArtifactsFiltersPage', () => {
       'https://artifacts.example.com/ds/exec-report',
     )
     await user.click(screen.getByRole('button', { name: 'New design system' }))
+    expect(await screen.findByText(/agnes design-system create/)).toBeInTheDocument()
     await user.type(await screen.findByLabelText('Name'), 'Board pack')
     expect(screen.getByLabelText('Short name for links')).toHaveValue('board-pack')
     await user.click(screen.getByRole('button', { name: 'Create' }))
@@ -1119,6 +1120,36 @@ describe('ArtifactsFiltersPage', () => {
     const styles = screen.getByRole('region', { name: 'Writing styles' })
     expect(within(styles).getByText('Plain language')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Filter' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Import worked examples' })).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Add content system' }))
+    const panel = await screen.findByRole('dialog', { name: 'Add a content system' })
+    expect(
+      within(panel).getByText(/model a document type on agnes\/design-proposal/),
+    ).toBeInTheDocument()
+  })
+
+  it('an admin imports the worked examples from the content systems tab', async () => {
+    const user = userEvent.setup()
+    let imports = 0
+    mount(
+      {
+        'GET /api/content-systems': () => json({ content_systems: [] }),
+        'POST /api/admin/content-systems/import-examples': () => {
+          imports += 1
+          return json({
+            imported: ['runbook', 'showcase'],
+            updated: [],
+            skipped: [],
+            conflicts: [],
+          })
+        },
+      },
+      '/artifacts?view=content-systems',
+      true,
+    )
+    await user.click(await screen.findByRole('button', { name: 'Import worked examples' }))
+    expect(await screen.findByText('Worked examples: added 2 examples')).toBeInTheDocument()
+    expect(imports).toBe(1)
   })
 
   it('offers Save as view when only the display of a built-in tab changed', async () => {

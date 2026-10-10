@@ -51,7 +51,12 @@ import {
 } from './Display'
 import { ArtifactExamples, ArtifactExamplesButton, useArtifactsGuide } from './ArtifactExamples'
 import { ArtifactPreview } from './ArtifactPreview'
-import { ContentSystemsList, matchesContentSystem, type ContentSystemRow } from './ContentSystems'
+import {
+  AddContentSystemPanel,
+  ContentSystemsList,
+  matchesContentSystem,
+  type ContentSystemRow,
+} from './ContentSystems'
 import { LoadMoreOnScroll } from './LoadMoreOnScroll'
 import { NewArtifactButton, NewArtifactContext } from './Menus'
 import { SearchBox } from './SearchBox'
@@ -173,6 +178,7 @@ export interface ArtifactsFiltersPageProps {
   search: FiltersSearch
   currentUserId: string | null
   isAdmin: boolean
+  instanceName: string
   instanceSettings?: ArtifactSettings
   newArtifactRequest?: number
   onSearch: (next: FiltersSearch, options?: { replace?: boolean }) => void
@@ -189,6 +195,7 @@ export function ArtifactsFiltersPage({
   search,
   currentUserId: me,
   isAdmin,
+  instanceName,
   instanceSettings,
   newArtifactRequest = 0,
   onSearch,
@@ -454,6 +461,25 @@ export function ArtifactsFiltersPage({
     setNewDesignSystemError(null)
     setNewDesignSystemOpen(true)
   }
+  const [addContentSystemOpen, setAddContentSystemOpen] = useState(false)
+  const importWorkedExamples = useMutation({
+    mutationFn: api.importContentSystemExamples,
+    onSuccess: (result) => {
+      const parts = [
+        result.imported.length > 0 && `added ${plural(result.imported.length, 'example')}`,
+        (result.updated?.length ?? 0) > 0 && `updated ${result.updated?.length}`,
+        (result.conflicts?.length ?? 0) > 0 &&
+          `left ${result.conflicts?.length} alone because they were changed`,
+      ].filter(Boolean)
+      toast.success(
+        parts.length > 0
+          ? `Worked examples: ${parts.join(', ')}`
+          : 'Every worked example is already current',
+      )
+      return queryClient.invalidateQueries({ queryKey: ['artifacts-filters', 'list'] })
+    },
+    onError: (error) => toast.error(readableError(error)),
+  })
   const [newArtifactOpen, setNewArtifactOpen] = useState(false)
   useEffect(() => {
     if (newArtifactRequest > 0) setNewArtifactOpen(true)
@@ -1345,29 +1371,40 @@ export function ArtifactsFiltersPage({
                   {placeLede}
                 </p>
               </div>
-              {isDesignSystems
-                ? narrow && (
-                    <Button
-                      type="button"
-                      variant="primary"
-                      size="small"
-                      onClick={openNewDesignSystem}
-                    >
-                      New design system
-                    </Button>
-                  )
-                : !isContentSystems && (
-                    <span className="tw:flex tw:shrink-0 tw:items-center tw:gap-2">
-                      <Button asChild variant="outline" size="small">
-                        <a href={WATCHES_PATH} title="Opens your watches and notification channels">
-                          <Bell aria-hidden size={16} />
-                          {narrow ? 'Watches' : 'My watches'}
-                          <ArrowUpRight aria-hidden size={14} />
-                        </a>
-                      </Button>
-                      {narrow && !nothingAtAll && <NewArtifactButton />}
-                    </span>
-                  )}
+              {isDesignSystems ? (
+                narrow && (
+                  <Button
+                    type="button"
+                    variant="primary"
+                    size="small"
+                    onClick={openNewDesignSystem}
+                  >
+                    New design system
+                  </Button>
+                )
+              ) : isContentSystems ? (
+                narrow && (
+                  <Button
+                    type="button"
+                    variant="primary"
+                    size="small"
+                    onClick={() => setAddContentSystemOpen(true)}
+                  >
+                    Add content system
+                  </Button>
+                )
+              ) : (
+                <span className="tw:flex tw:shrink-0 tw:items-center tw:gap-2">
+                  <Button asChild variant="outline" size="small">
+                    <a href={WATCHES_PATH} title="Opens your watches and notification channels">
+                      <Bell aria-hidden size={16} />
+                      {narrow ? 'Watches' : 'My watches'}
+                      <ArrowUpRight aria-hidden size={14} />
+                    </a>
+                  </Button>
+                  {narrow && !nothingAtAll && <NewArtifactButton />}
+                </span>
+              )}
             </div>
             {viewTabs}
             {isDesignSystems && (
@@ -1430,6 +1467,30 @@ export function ArtifactsFiltersPage({
                       onCommit={commitSearch}
                     />
                   </div>
+                  <span className="fbar__end tw:flex tw:items-center tw:gap-2">
+                    {isAdmin && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="small"
+                        disabled={importWorkedExamples.isPending}
+                        title="Publishes one example artifact per document type and a showcase of the writing styles"
+                        onClick={() => importWorkedExamples.mutate()}
+                      >
+                        {importWorkedExamples.isPending ? 'Importing…' : 'Import worked examples'}
+                      </Button>
+                    )}
+                    {!narrow && (
+                      <Button
+                        type="button"
+                        variant="primary"
+                        size="small"
+                        onClick={() => setAddContentSystemOpen(true)}
+                      >
+                        Add content system
+                      </Button>
+                    )}
+                  </span>
                 </div>
                 <ContentSystemsList
                   rows={contentSystemRows}
@@ -1442,6 +1503,7 @@ export function ArtifactsFiltersPage({
                   }
                   narrow={narrow}
                   searching={Boolean(search.q)}
+                  onAdd={() => setAddContentSystemOpen(true)}
                   onClearSearch={() => onSearch(placeSearch('content-systems'))}
                 />
               </>
@@ -1554,9 +1616,15 @@ export function ArtifactsFiltersPage({
               key={newDesignSystemOpen ? 'open' : 'closed'}
               open={newDesignSystemOpen}
               onOpenChange={setNewDesignSystemOpen}
+              instanceName={instanceName}
               submitting={createDesignSystem.isPending}
               error={newDesignSystemError}
               onCreate={(body) => createDesignSystem.mutate(body)}
+            />
+            <AddContentSystemPanel
+              open={addContentSystemOpen}
+              onOpenChange={setAddContentSystemOpen}
+              instanceName={instanceName}
             />
           </div>
           {docked && drawerOpen && (

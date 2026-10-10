@@ -27019,8 +27019,8 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Artifacts Content Systems Page */
-        get: operations["artifacts_content_systems_page_artifacts_content_systems_get"];
+        /** Artifacts Content Systems Alias */
+        get: operations["artifacts_content_systems_alias_artifacts_content_systems_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -27038,6 +27038,23 @@ export interface paths {
         };
         /** Artifacts Content System Detail Page */
         get: operations["artifacts_content_system_detail_page_artifacts_content_systems__ref__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/artifacts/design-systems": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Artifacts Design Systems Alias */
+        get: operations["artifacts_design_systems_alias_artifacts_design_systems_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -102464,12 +102481,10 @@ export interface operations {
             };
         };
     };
-    artifacts_content_systems_page_artifacts_content_systems_get: {
+    artifacts_content_systems_alias_artifacts_content_systems_get: {
         parameters: {
             query?: never;
-            header?: {
-                authorization?: string | null;
-            };
+            header?: never;
             path?: never;
             cookie?: never;
         };
@@ -102482,15 +102497,6 @@ export interface operations {
                 };
                 content: {
                     "text/html": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -102524,6 +102530,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    artifacts_design_systems_alias_artifacts_design_systems_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/html": string;
                 };
             };
         };

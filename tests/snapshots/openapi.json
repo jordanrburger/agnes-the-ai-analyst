@@ -136164,25 +136164,7 @@
     },
     "/artifacts/content-systems": {
       "get": {
-        "operationId": "artifacts_content_systems_page_artifacts_content_systems_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
+        "operationId": "artifacts_content_systems_alias_artifacts_content_systems_get",
         "responses": {
           "200": {
             "content": {
@@ -136193,19 +136175,9 @@
               }
             },
             "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
           }
         },
-        "summary": "Artifacts Content Systems Page",
+        "summary": "Artifacts Content Systems Alias",
         "tags": [
           "web"
         ]
@@ -136264,6 +136236,27 @@
           }
         },
         "summary": "Artifacts Content System Detail Page",
+        "tags": [
+          "web"
+        ]
+      }
+    },
+    "/artifacts/design-systems": {
+      "get": {
+        "operationId": "artifacts_design_systems_alias_artifacts_design_systems_get",
+        "responses": {
+          "200": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Artifacts Design Systems Alias",
         "tags": [
           "web"
         ]

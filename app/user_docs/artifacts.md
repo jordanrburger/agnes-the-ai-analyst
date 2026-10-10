@@ -42,7 +42,7 @@ There are three ways in:
 
 A **design system** gives an artifact your organization's colours, fonts and
 components. Browse the available ones at
-[Design systems](/artifacts/design-systems). A new version keeps the design
+[Design systems](/artifacts?view=design-systems). A new version keeps the design
 system of the version it was based on; change it, or remove it, only when
 you publish the version that should differ.
 
@@ -89,28 +89,28 @@ agnes content-system check agnes/plain-language@1 --markdown report.md --languag
 agnes artifact create --markdown report.md --content-system agnes/data-report@2 --writing-style agnes/plain-language@1
 ```
 
-Browse them all at [Content systems](/artifacts/content-systems), in two
-groups: **Document types** and **Writing styles**. A document type's card shows
-what it is for, when to use it and when not to, and its outline, with optional
-sections marked; **Open guide and example** shows the full guide and a worked
-example, a fictional company written in that document type, which you can also
-copy as Markdown. A writing style's card shows what it is for, its languages and
-its limits; **Open guide** shows its rules, the words to avoid and what to use
-instead, before-and-after examples and its checklist, and for a built-in style
-the same article written in that style. When an administrator has imported the
-worked examples, a document type's card and page also link **Open the example
-artifact**, and a style's page links the showcase article opened on that style.
-Administrators see an **Import worked examples** button on this page until all
-of them are imported; importing never overwrites an example someone changed.
+Browse them all under [Content systems](/artifacts?view=content-systems), a
+tab of the Artifacts page, in two groups: **Document types** and **Writing
+styles**. Each card shows what it is for, who publishes it and whether it is
+built in or from the Store. **Open guide and example** on a document type shows
+the full guide, its outline with optional sections marked, and a worked example,
+a fictional company written in that document type, which you can also copy as
+Markdown. **Open guide** on a writing style shows its rules, the words to avoid
+and what to use instead, before-and-after examples and its checklist, and for a
+built-in style the same article written in that style. When an administrator has
+imported the worked examples, a document type's page also links **Open the
+example artifact**, and a style's page links the showcase article opened on that
+style. Administrators import them with **Import worked examples** on the
+Content systems tab; importing never overwrites an example someone changed.
 
 To add your own, choose **Add content system**. A content system is best
 written with an AI agent (Claude Code, Codex or the {{ brand }} chat): describe
 whether you want a document type or a writing style and who reads the result, and the agent drafts it following the
 `artifact-content-systems` skill, checks it, and publishes it to the Store. The
-dialog has a ready prompt to copy. Likewise, **New design system** on
-[Design systems](/artifacts/design-systems) leads with a prompt for building one
-with an agent, and still offers an empty design system if you prefer to start
-from scratch.
+panel has a ready prompt to copy. Likewise, **New design system** on the
+[Design systems](/artifacts?view=design-systems) tab leads with a prompt for
+building one with an agent, and still offers an empty design system if you
+prefer to start from scratch.
 
 ## Sharing
 

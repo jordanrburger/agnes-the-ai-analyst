@@ -2,6 +2,7 @@ import { Badge, Button, Card, FormGroup, Label } from '@keboola/design'
 import { ExternalLink } from '@keboola/design/icons'
 import { useState } from 'react'
 import { SidePanel, StateView } from '../../patterns'
+import { AgentPrompt } from './AgentPrompt'
 import { T } from './styles'
 import { dateText } from './columns'
 
@@ -142,6 +143,9 @@ export function DesignSystemsList({
 
 const SLUG_PATTERN = /^[a-z0-9][a-z0-9-]{1,39}$/
 
+export const DESIGN_SYSTEM_PROMPT =
+  'Build an Agnes design system from our brand guidelines and our codebase. Follow the artifact-publisher skill, create it with agnes design-system create, then push the bundle as a version with agnes design-system version <slug> bundle.json (POST /api/design-systems/{ref}/versions).'
+
 export function slugFrom(name: string): string {
   return name
     .trim()
@@ -154,12 +158,14 @@ export function slugFrom(name: string): string {
 export function NewDesignSystemPanel({
   open,
   onOpenChange,
+  instanceName,
   submitting,
   error,
   onCreate,
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
+  instanceName: string
   submitting: boolean
   error: string | null
   onCreate: (body: { slug: string; name: string; description: string | null }) => void
@@ -176,7 +182,7 @@ export function NewDesignSystemPanel({
       open={open}
       onOpenChange={onOpenChange}
       title="New design system"
-      subtitle="Give it a name. You publish its tokens and components as a first version afterwards."
+      subtitle={`A design system is best built with an AI agent: Claude Code, Codex or the ${instanceName} chat. Give it your brand guidelines or your codebase and it drafts the tokens and components.`}
       footer={
         <span className="tw:flex tw:justify-end tw:gap-2">
           <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
@@ -200,6 +206,15 @@ export function NewDesignSystemPanel({
       }
     >
       <div className="tw:flex tw:flex-col tw:gap-4">
+        <AgentPrompt prompt={DESIGN_SYSTEM_PROMPT} />
+        <div className="tw:flex tw:flex-col tw:gap-1 tw:pt-2">
+          <h3 className="tw:text-sm tw:font-semibold" style={{ color: T.text, margin: 0 }}>
+            Or create an empty one
+          </h3>
+          <p className="tw:text-sm" style={{ color: T.textSecondary, margin: 0 }}>
+            Give it a name. You publish its tokens and components as a first version afterwards.
+          </p>
+        </div>
         <FormGroup>
           <Label htmlFor="ds-new-name">Name</Label>
           <FormGroup.TextInput
