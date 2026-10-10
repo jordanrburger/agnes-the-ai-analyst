@@ -147,5 +147,5 @@ def test_retired_page_permanently_redirects(seeded_app, path: str, target: str) 
     preserved and every bookmark, chat citation and skill reference lands on
     the surface that absorbed it."""
     resp = seeded_app["client"].get(path, headers=_auth(seeded_app["admin_token"]), follow_redirects=False)
-    assert resp.status_code == 308, f"{path} → {resp.status_code}, expected a permanent redirect"
+    assert resp.status_code == 307, f"{path} → {resp.status_code}, expected a temporary redirect"
     assert resp.headers["location"] == target

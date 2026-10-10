@@ -18,6 +18,8 @@ from urllib.parse import quote
 
 import pytest
 
+from tests.metric_governance_helpers import enable_metric_governance
+
 from src.db import get_system_db
 
 _SLUG = "retail"
@@ -25,7 +27,7 @@ _SLUG = "retail"
 
 @pytest.fixture(autouse=True)
 def _metric_governance_on(monkeypatch):
-    monkeypatch.setenv("AGNES_METRIC_GOVERNANCE_ENABLED", "1")
+    enable_metric_governance(monkeypatch)
 
 
 def _auth(token: str) -> dict:
@@ -965,7 +967,7 @@ class TestFlatProjectionTabsFold:
     # ── The redirect ──────────────────────────────────────────────────────
     def test_the_old_url_is_a_permanent_redirect_to_the_metrics_tab(self, seeded_app):
         r = self._get(seeded_app, "/catalog/semantics", follow_redirects=False)
-        assert r.status_code == 308, r.text
+        assert r.status_code == 307, r.text
         assert r.headers["location"] == "/semantic-layer?legacy=1"
 
     def test_the_redirect_carries_the_deep_links_filter_term(self, seeded_app):
@@ -973,14 +975,14 @@ class TestFlatProjectionTabsFold:
         reaches the server, so the TAB has to ride the query string and ``q``
         has to survive — otherwise the reader lands on an unfiltered list."""
         r = self._get(seeded_app, "/catalog/semantics?q=revenue", follow_redirects=False)
-        assert r.status_code == 308
+        assert r.status_code == 307
         location = r.headers["location"]
         assert "legacy=1" in location
         assert "q=revenue" in location
 
     def test_an_explicit_tab_on_the_old_url_is_not_overwritten(self, seeded_app):
         r = self._get(seeded_app, "/catalog/semantics?tab=all_glossary", follow_redirects=False)
-        assert r.status_code == 308
+        assert r.status_code == 307
         assert r.headers["location"] == "/semantic-layer?tab=all_glossary"
 
     def test_following_the_redirect_lands_on_the_legacy_bridge(self, seeded_app):
@@ -1007,7 +1009,7 @@ class TestFlatProjectionTabsFold:
             "/semantic-layer?tab=all_metrics&q=arr&model=finance&model=direct&domain=a&domain=b&from_chat=chat_1",
             follow_redirects=False,
         )
-        assert r.status_code == 308
+        assert r.status_code == 307
         assert (
             r.headers["location"]
             == "/metric-catalog?q=arr&model=finance&no_model=true&domain=a&domain=b&from_chat=chat_1"

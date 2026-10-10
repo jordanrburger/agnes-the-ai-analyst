@@ -200,10 +200,6 @@ def evaluate(
         return _projection(query, "unverified", VIEWER_MODE, now)
     if query is None or query.metric is None:
         return _projection(query, "unverified", SQL_ENTRY, now)
-    from app.instance_config import get_metric_governance_enabled
-
-    if not get_metric_governance_enabled():
-        return _projection(query, "unverified", FEATURE_DISABLED, now)
     row = row or {}
     evidence = row.get("evidence")
     if not isinstance(evidence, dict) or evidence.get("kind") != "metric":
@@ -215,6 +211,10 @@ def evaluate(
     reason = lapse_reason(query, approval, metric)
     if reason is not None:
         return _projection(query, "lapsed", reason, now, evidence, result_id)
+    from app.instance_config import get_metric_governance_enabled
+
+    if not get_metric_governance_enabled():
+        return _projection(query, "unverified", FEATURE_DISABLED, now, evidence, result_id)
     if not has_object or not result_id:
         return _projection(query, "unverified", provenance.PROVENANCE_UNKNOWN, now, evidence)
     if evidence.get("unverified"):

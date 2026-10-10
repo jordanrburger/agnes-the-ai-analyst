@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import pytest
 
+from tests.metric_governance_helpers import enable_metric_governance
 from src.artifacts.errors import ArtifactError
 from src.artifacts.queries import Query
 from src.artifacts.verified_metrics import pin_entry
@@ -9,11 +10,6 @@ from src.artifacts.verified_metrics import pin_entry
 
 def _auth(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}
-
-
-@pytest.fixture(autouse=True)
-def _switch_off(monkeypatch):
-    monkeypatch.delenv("AGNES_METRIC_GOVERNANCE_ENABLED", raising=False)
 
 
 @pytest.mark.parametrize("path", ["/metric-catalog", "/metric-catalog/revenue/mrr"])
@@ -40,10 +36,28 @@ def test_publishing_a_metric_entry_is_refused():
     assert raised.value.code == "feature_disabled"
 
 
-def test_switch_on_lifts_the_approval_api_gate(seeded_app, monkeypatch):
-    monkeypatch.setenv("AGNES_METRIC_GOVERNANCE_ENABLED", "1")
-    resp = seeded_app["client"].get(
-        "/api/metric-approvals/revenue/mrr/preview", headers=_auth(seeded_app["admin_token"])
+def test_switch_on_serves_the_catalog_page(seeded_app, monkeypatch):
+    enable_metric_governance(monkeypatch)
+    resp = seeded_app["client"].get("/metric-catalog", headers=_auth(seeded_app["analyst_token"]))
+    assert resp.status_code == 200
+
+
+def test_revoked_approval_still_withholds_rows_when_off():
+    from datetime import UTC, datetime
+
+    from src.artifacts.verified_metrics import evaluate, withholds_rows
+
+    query = Query(
+        name="mrr",
+        sql="",
+        description=None,
+        max_rows=10,
+        metric={"id": "revenue/mrr"},
+        pin={"approval_id": "missing", "definition_hash": "h"},
     )
-    detail = resp.json().get("detail")
-    assert not (isinstance(detail, dict) and detail.get("code") == "feature_disabled")
+    row = {"evidence": {"kind": "metric", "metric_id": "revenue/mrr"}, "result_id": "r1"}
+    verification = evaluate(
+        query, mode="shared", row=row, has_object=True, now=datetime.now(UTC), loaded=(None, None)
+    )
+    assert verification["status"] == "lapsed"
+    assert withholds_rows(verification)

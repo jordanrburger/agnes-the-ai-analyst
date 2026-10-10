@@ -976,7 +976,7 @@ SWITCHES: tuple[Switch, ...] = (
     Switch(
         name="metric_governance",
         config_keys=("features", "metric_governance_enabled"),
-        env_var="AGNES_METRIC_GOVERNANCE_ENABLED",
+        env_var="",
         kind="bool",
         default=False,
         effect="live",

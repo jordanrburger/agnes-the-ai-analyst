@@ -32,6 +32,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.metric_governance_helpers import enable_metric_governance
+
 PANEL_JS = Path("app/web/static/js/chat_citation_panel.js").resolve()
 CHAT_JS = Path("app/web/static/js/chat.js")
 
@@ -62,7 +64,7 @@ def _spa_bootstrap(page: str) -> dict:
 
 @pytest.fixture(autouse=True)
 def _metric_governance_on(monkeypatch):
-    monkeypatch.setenv("AGNES_METRIC_GOVERNANCE_ENABLED", "1")
+    enable_metric_governance(monkeypatch)
 
 
 def _auth(token):

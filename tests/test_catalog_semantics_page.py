@@ -19,10 +19,12 @@ from __future__ import annotations
 
 import pytest
 
+from tests.metric_governance_helpers import enable_metric_governance
+
 
 @pytest.fixture(autouse=True)
 def _metric_governance_on(monkeypatch):
-    monkeypatch.setenv("AGNES_METRIC_GOVERNANCE_ENABLED", "1")
+    enable_metric_governance(monkeypatch)
 
 
 def _direct_key() -> str:

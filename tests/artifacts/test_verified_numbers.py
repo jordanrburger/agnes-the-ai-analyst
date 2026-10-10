@@ -7,6 +7,8 @@ import time
 from datetime import UTC, datetime, timedelta
 
 import pytest
+
+from tests.metric_governance_helpers import enable_metric_governance
 import sqlalchemy as sa
 
 import app.api.metric_approvals  # noqa: F401
@@ -86,7 +88,7 @@ class Owners:
 
 @pytest.fixture(autouse=True)
 def _metric_governance_on(monkeypatch):
-    monkeypatch.setenv("AGNES_METRIC_GOVERNANCE_ENABLED", "1")
+    enable_metric_governance(monkeypatch)
 
 
 @pytest.fixture
