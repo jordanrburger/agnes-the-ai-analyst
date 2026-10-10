@@ -324,5 +324,6 @@
 0260_certified_query_usage
 0261_metric_execution_policy
 0262_metric_filter_policy
-0263_certification_requests
-0264_metric_reference_links
+0263_drop_knowledge_items
+0264_certification_requests
+0265_metric_reference_links

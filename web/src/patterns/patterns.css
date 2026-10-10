@@ -699,6 +699,15 @@ tr.is-expired,
   overflow-wrap: anywhere;
 }
 
+.page-header__count {
+  margin-left: 8px;
+  font-size: 1rem;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  color: var(--ds-text-muted);
+}
+
 .page-header--plain .page-header__badges {
   display: inline-flex;
   flex-wrap: wrap;
@@ -2201,6 +2210,42 @@ tr.is-expired,
   padding: 0;
   background: var(--ds-surface);
   border-bottom: 1px solid var(--ds-border);
+}
+
+.data-table thead .fbar-grouprow td {
+  padding: 8px 16px;
+}
+
+.index-section.index-section--grouped + .index-section.index-section--grouped {
+  margin-top: 0;
+}
+
+.index-section--grouped .data-table-wrap,
+.index-section--grouped .data-table {
+  margin: 0;
+}
+
+.index-section--grouped .data-table {
+  border-radius: 0;
+  border-top-width: 0;
+  border-bottom-width: 0;
+}
+
+.index-section--grouped:not(.index-section--grouped + .index-section--grouped) .data-table {
+  border-top-width: 1px;
+  border-top-left-radius: 12px;
+  border-top-right-radius: 12px;
+}
+
+.index-section--grouped:not(:has(+ .index-section--grouped)) .data-table {
+  border-bottom-width: 1px;
+  border-bottom-left-radius: 12px;
+  border-bottom-right-radius: 12px;
+}
+
+.fbar-group__heading {
+  display: block;
+  margin: 0;
 }
 
 .fbar-grouptoggle {
@@ -4257,4 +4302,9 @@ a.prompt-list__item:is(:hover, :focus-visible) .prompt-list__go {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
+}
+
+.index-toolbar__search input[type='search']::-webkit-search-cancel-button,
+.fbar__search-input input[type='search']::-webkit-search-cancel-button {
+  display: none;
 }

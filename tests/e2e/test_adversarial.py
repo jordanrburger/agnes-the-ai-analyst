@@ -734,7 +734,7 @@ print(len(hits))
     leaked = container_exec_python(
         f"""
 from src.search.unified import unified_search
-results = unified_search({marker!r}, corpus_ids=[], user_groups=['group:Everyone'], granted_domains=[], tables=[], k=25)
+results = unified_search({marker!r}, corpus_ids=[], tables=[], k=25)
 hits = [r for r in results if {marker!r} in str(r)]
 print(len(hits))
 """

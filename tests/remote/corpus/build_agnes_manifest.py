@@ -184,24 +184,13 @@ def semantic_entries(conns):
 
 
 def memory_entry():
-    p = AGNES / "memory" / "facts.yaml"
+    p = AGNES / "memory" / "domains.yaml"
     d = yaml.safe_load(p.read_text())
-    items = d["items"]
-    dup_keys = {pair["duplicate"] for pair in d["near_duplicates"]}
     return {
         "path": str(p.relative_to(CORPUS)),
         "kind": "memory",
-        "items": len(items),
-        "unique_items": len(items) - len(dup_keys),
         "domains": [x["slug"] for x in d["domains"]],
-        "categories": sorted({i["category"] for i in items}),
-        "prefix_fields": ["title", "domains[].slug"],
-        "near_duplicates": [[x["original"], x["duplicate"]] for x in d["near_duplicates"]],
-        "contradictions": [[x["a"], x["b"]] for x in d["contradictions"]],
-        "expect_duplicate_on_create": sorted(dup_keys),
-        "planted": [
-            {"key": i["key"], "token": TOKEN_RE.search(i["content"]).group(0), "text": i["content"]} for i in items
-        ],
+        "prefix_fields": ["domains[].slug"],
     }
 
 

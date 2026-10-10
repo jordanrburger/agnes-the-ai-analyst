@@ -202,10 +202,6 @@ test_content_tables.py::test_unregister_removes_sample_tables:
   finding: NEW-TABLES-2
   issue: '#3244'
   note: unregistered collection table stays queryable by admin
-test_content_memory.py::test_memory_create_has_cli_and_mcp_equivalent:
-  finding: N07
-  issue: ''
-  note: POST /api/memory has no CLI or MCP equivalent
 test_content_chat.py::test_n07_cli_offers_chat_upload_attach:
   finding: N07
   issue: ''

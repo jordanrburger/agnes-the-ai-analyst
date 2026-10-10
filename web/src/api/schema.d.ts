@@ -511,11 +511,8 @@ export interface paths {
         };
         /**
          * Corporate Memory Admin
-         * @description Curated Memory review queue — admin-only.
-         *
-         *     The governance surface paired with the user-facing ``/corporate-memory``
-         *     page: pending items awaiting review, contradictions, duplicate
-         *     candidates, and the audit trail. Reached from the Admin nav dropdown.
+         * @description Memory domains admin — admin-only: create, edit, share and delete the
+         *     domains corporate memory items are grouped in.
          */
         get: operations["corporate_memory_admin_admin_corporate_memory_get"];
         put?: never;
@@ -4856,7 +4853,7 @@ export interface paths {
         };
         /**
          * Get Memory Domain
-         * @description Detail view including the list of items tagged with this domain.
+         * @description Detail view including the active memory items in this domain.
          */
         get: operations["get_memory_domain_api_admin_memory_domains__domain_id__get"];
         /** Update Memory Domain */
@@ -4864,40 +4861,6 @@ export interface paths {
         post?: never;
         /** Delete Memory Domain */
         delete: operations["delete_memory_domain_api_admin_memory_domains__domain_id__delete"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/admin/memory-domains/{domain_id}/items": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Add Item To Domain */
-        post: operations["add_item_to_domain_api_admin_memory_domains__domain_id__items_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/admin/memory-domains/{domain_id}/items/{item_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post?: never;
-        /** Remove Item From Domain */
-        delete: operations["remove_item_from_domain_api_admin_memory_domains__domain_id__items__item_id__delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -6483,30 +6446,6 @@ export interface paths {
          *     run_knowledge_packaging's audit + error posture.
          */
         post: operations["run_knowledge_digests_api_admin_run_knowledge_digests_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/admin/run-knowledge-migration": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Run Knowledge Migration
-         * @description Retroactively import knowledge items from knowledge.json into the DB.
-         *
-         *     One-time migration for instances where collect_all() ran before v0.71.60
-         *     (which added the DB sync step). Idempotent — items already in the DB are
-         *     skipped. Remove this endpoint after all instances have been migrated.
-         */
-        post: operations["run_knowledge_migration_api_admin_run_knowledge_migration_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -15219,40 +15158,12 @@ export interface paths {
          *
          *     Gated like feedback: owner or live participant, 404 for a stranger, and the
          *     turn must be one of THIS session's. The text is verified against what the
-         *     turn actually offered — the assistant message's own ``next_actions`` lines,
-         *     or the memory follow-up served under it — and refused otherwise, so a
-         *     client cannot feed an arbitrary sentence into the mining job. Records one
-         *     ``chat.next_action.accept`` usage event; never audited (telemetry), never
-         *     the reader's own words (only ``edited``).
+         *     turn actually offered — the assistant message's own ``next_actions`` lines
+         *     — and refused otherwise, so a client cannot record an arbitrary sentence.
+         *     Records one ``chat.next_action.accept`` usage event; never audited
+         *     (telemetry), never the reader's own words (only ``edited``).
          */
         post: operations["accept_next_action_api_chat_sessions__chat_id__next_actions_accept_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/chat/sessions/{chat_id}/next-actions/memory": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Memory Next Actions
-         * @description At most one follow-up corporate memory offers under this turn (spec
-         *     2026-09-16 §2.4): keyed on the answer's ``sources`` refs, filtered by the
-         *     bundle's visibility predicate, the agent's memory scope, the caller's
-         *     query reach, and deduplicated against the model's own chips. Empty when
-         *     nothing qualifies — never an error the reader can see.
-         *
-         *     No DuckDB connection is taken: the reach gate's ``get_accessible_tables``
-         *     needs none on Postgres (the only backend past the repo dependency above).
-         */
-        get: operations["memory_next_actions_api_chat_sessions__chat_id__next_actions_memory_get"];
-        put?: never;
-        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -20270,31 +20181,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/memory": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * List Knowledge
-         * @description List knowledge items with filtering, pagination, search.
-         *
-         *     ``upvoted_by_me=true`` narrows to items the caller upvoted (powers the
-         *     "My Upvotes" filter on /corporate-memory — replaces the old dead
-         *     "My Rules" category sentinel).
-         */
-        get: operations["list_knowledge_api_memory_get"];
-        put?: never;
-        /** Create Knowledge */
-        post: operations["create_knowledge_api_memory_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/memory-domain-suggestions": {
         parameters: {
             query?: never;
@@ -20334,203 +20220,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/memory/admin/approve": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Admin Approve
-         * @description Approve an item — status → approved.
-         *
-         *     The response echoes ``delivery_warnings`` because approval is the moment
-         *     the item enters the rules channel, and a caller that approves through the
-         *     API (or the CLI on top of it) never sees the review page's banner. The
-         *     count also lands on the audit row, so "who approved a note carrying agent
-         *     directives" is answerable after the fact.
-         */
-        post: operations["admin_approve_api_memory_admin_approve_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/memory/admin/audit": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Admin Audit
-         * @description Get governance audit log.
-         *
-         *     Filters ``corporate_memory.<action>`` rows AND legacy ``km_<action>``
-         *     rows. The dual prefix is here because rows already in the audit log keep
-         *     the legacy ``km_*`` action name (no migration of historical audit rows —
-         *     they are write-once); new rows use the ``corporate_memory.*`` namespace.
-         *     See issue #62 decision E.
-         */
-        get: operations["admin_audit_api_memory_admin_audit_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/memory/admin/batch": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Admin Batch
-         * @description Batch governance action on multiple items.
-         *
-         *     v49: ``mandate`` flips the new ``is_required`` boolean to TRUE (was
-         *     ``status='mandatory'`` overload). Other actions still drive ``status``.
-         *
-         *     ``approve`` and ``mandate`` are the two actions that put an item into the
-         *     ``.claude/rules/`` delivery channel, so those responses carry
-         *     ``delivery_warnings`` per item — this endpoint backs ``agnes admin memory
-         *     approve``, where a batch of ids is exactly the path on which nobody reads
-         *     the content first. ``reject`` and ``revoke`` take items *out* of the
-         *     channel and report nothing.
-         */
-        post: operations["admin_batch_api_memory_admin_batch_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/memory/admin/bulk-reject": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Admin Bulk Reject
-         * @description Reject every ``pending`` id in ``item_ids`` — the bulk counterpart to
-         *     ``POST /admin/reject`` (issue #1957: the review queue otherwise forces an
-         *     admin to reject harvested candidates one at a time).
-         *
-         *     ``bulk-update`` above excludes ``status`` from its allowlist because a
-         *     bulk status flip would bypass the dedicated governance endpoints and
-         *     their per-item audit rows (PR #126 review) — that objection was about
-         *     AUDIT, not about bulkness. This endpoint resolves it by looping the exact
-         *     single-item governance path instead of a generic field setter: the same
-         *     status transition (``repo.update_status(item_id, "rejected")``) and the
-         *     same ``corporate_memory.reject`` audit action per item that a one-by-one
-         *     click would write (``batch: True`` in the params distinguishes it from a
-         *     single click, the same convention ``/admin/batch``'s reject action uses).
-         *
-         *     Only ``pending`` items are rejected. Anything else — already approved or
-         *     revoked, or an unknown id — is reported per-id and never raises, so one
-         *     stale id in a large selection can't abort the rest. 200 even on partial
-         *     failure, mirroring ``admin_bulk_update``.
-         *
-         *     Deliberately NO bulk-approve sibling. Approving in bulk injects items
-         *     into every analyst's ``.claude/rules/`` without a human reading each one
-         *     first (issue #1957's own warning), so that capability stays single-item
-         *     (``POST /admin/approve``) or on the audited-but-broader ``/admin/batch``
-         *     surface — this narrower, safety-focused endpoint adds no path to it.
-         */
-        post: operations["admin_bulk_reject_api_memory_admin_bulk_reject_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/memory/admin/bulk-update": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Admin Bulk Update
-         * @description Apply ``updates`` to every id in ``item_ids``. Per-id audit rows.
-         *
-         *     Returns a per-id status map plus rolled-up convenience lists (200 even on
-         *     partial failure — the body distinguishes successes from misses).
-         */
-        post: operations["admin_bulk_update_api_memory_admin_bulk_update_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/memory/admin/contradictions": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Admin Contradictions
-         * @description List knowledge contradictions for admin review.
-         *
-         *     By default (`exclude_personal=True`), personal items are replaced with
-         *     {id, hidden: true} so the contradiction record is still visible for
-         *     governance but personal content is not exposed. Pass exclude_personal=false
-         *     to opt in to full content (KM_ADMIN only — see ADR Decision 1).
-         */
-        get: operations["admin_contradictions_api_memory_admin_contradictions_get"];
-        put?: never;
-        /**
-         * Admin Create Contradiction
-         * @description Admin endpoint for manually recording a contradiction between two knowledge items.
-         */
-        post: operations["admin_create_contradiction_api_memory_admin_contradictions_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/memory/admin/contradictions/{contradiction_id}/resolve": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Admin Resolve Contradiction
-         * @description Resolve a knowledge contradiction.
-         */
-        post: operations["admin_resolve_contradiction_api_memory_admin_contradictions__contradiction_id__resolve_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/memory/admin/detection-runs": {
         parameters: {
             query?: never;
@@ -20556,205 +20245,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/memory/admin/duplicate-candidates": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Admin Duplicate Candidates
-         * @description List duplicate-candidate relations for admin review.
-         *
-         *     Pass ``resolved=true`` or ``resolved=false`` to filter; omit both to fetch
-         *     every state (the original UI default). The web UI keeps surfacing the
-         *     actionable backlog by passing ``resolved=false`` explicitly.
-         *
-         *     With ``exclude_personal=true`` (default) personal items in the pair are
-         *     replaced with ``{id, hidden: true}`` — the relation row is still visible
-         *     so admins can resolve it, but content stays inside the personal-item
-         *     privacy boundary (ADR Decision 1 precedent).
-         */
-        get: operations["admin_duplicate_candidates_api_memory_admin_duplicate_candidates_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/memory/admin/duplicate-candidates/resolve": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Admin Resolve Duplicate Candidate
-         * @description Resolve a duplicate-candidate relation.
-         *
-         *     Admin chooses: ``duplicate`` (acknowledge), ``different`` (false
-         *     positive), or ``dismissed`` (don't surface again, but no judgment).
-         *     Idempotent re-resolve is rejected with 400 — the audit trail wants one
-         *     decision per pair.
-         */
-        post: operations["admin_resolve_duplicate_candidate_api_memory_admin_duplicate_candidates_resolve_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/memory/admin/edit": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Admin Edit */
-        post: operations["admin_edit_api_memory_admin_edit_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/memory/admin/mandate": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Admin Mandate
-         * @description v49: Required tier rides on ``knowledge_items.is_required`` boolean —
-         *     ``status`` is reserved for lifecycle (pending/approved/rejected/revoked/
-         *     expired). This endpoint keeps the path stable for back-compat; response
-         *     shape now surfaces ``is_required: True`` instead of ``status: 'mandatory'``.
-         */
-        post: operations["admin_mandate_api_memory_admin_mandate_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/memory/admin/pending": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Admin Pending
-         * @description Get pending items queue for admin review.
-         *
-         *     ``search`` narrows by title/content substring (same ``repo.search``
-         *     backing the main list endpoint, pinned to ``status='pending'``) so an
-         *     admin can find specific items inside a large review queue without
-         *     paging through it.
-         *
-         *     Each row carries ``delivery_warnings`` — the spans that will read as
-         *     instructions once the item is approved and ``agnes pull`` writes it into
-         *     every analyst's ``.claude/rules/``. ``delivery_notice`` states what that
-         *     channel is, once per response rather than per row.
-         */
-        get: operations["admin_pending_api_memory_admin_pending_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/memory/admin/reject": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Admin Reject */
-        post: operations["admin_reject_api_memory_admin_reject_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/memory/admin/revoke": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Admin Revoke */
-        post: operations["admin_revoke_api_memory_admin_revoke_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/memory/admin/{item_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Admin Get Item
-         * @description Single-item GET — powers the ``#item-<id>`` deep link from
-         *     `/memory/d/<slug>`'s Edit affordance. The admin page uses this to
-         *     fetch the row directly (bypassing pagination of the All-Items list)
-         *     so the edit modal opens reliably regardless of which page the item
-         *     happens to fall on. Returns the same dict shape as the list rows.
-         *
-         *     Route placement note: declared AFTER all named ``/admin/<word>`` GET
-         *     routes (pending, audit, contradictions, duplicate-candidates) so the
-         *     catch-all ``{item_id}`` doesn't shadow them — FastAPI matches in
-         *     declaration order.
-         *
-         *     Carries ``delivery_warnings`` for the same reason the pending queue does:
-         *     this is the row the edit modal reads, and an admin editing a note before
-         *     approving it should see which of its lines will read as an instruction.
-         */
-        get: operations["admin_get_item_api_memory_admin__item_id__get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        /**
-         * Admin Patch Item
-         * @description Partial update — accepts category/domain/tags/audience/title/content.
-         *
-         *     Replaces the narrow ``POST /api/memory/admin/edit`` (kept one release as
-         *     a thin alias). Audit row tagged ``corporate_memory.update_item`` records
-         *     which fields changed (not the full diff — keep audit rows compact).
-         */
-        patch: operations["admin_patch_item_api_memory_admin__item_id__patch"];
-        trace?: never;
-    };
     "/api/memory/bundle": {
         parameters: {
             query?: never;
@@ -20764,29 +20254,18 @@ export interface paths {
         };
         /**
          * Get Bundle
-         * @description Token-budgeted bundle of knowledge items for AI agent injection.
+         * @description Token-budgeted bundle of memory items for AI agent injection.
          *
-         *     Mandatory items are always included regardless of the token budget.
-         *     Approved items are first narrowed to whichever ones
-         *     ``corporate_memory.distribution_mode`` grants this caller
-         *     (``select_distributable_items``, #1573 — the same predicate the
-         *     per-domain markdown and manifest md5 use), then confidence×recency-ranked
-         *     and included until the budget is exhausted. Audience-filtered by the
-         *     caller's group memberships (admins see everything RBAC-wise; distribution
-         *     mode narrows on top of that for everyone, admins included).
+         *     Every active memory item in the caller's audience and granted domains, the
+         *     ranked core set within the token budget (``approved``; ``mandatory`` is
+         *     always empty and kept for older clients). Empty while
+         *     ``corporate_memory_v2`` is off.
          *
-         *     The selection itself lives in :func:`build_agent_bundle` — a chat sandbox
-         *     materializes the same bundle server-side without coming through this route
-         *     (#2293).
-         *
-         *     v49: when ``?domain=<slug>`` is supplied the response shape switches
-         *     to ``text/markdown`` containing a deterministic per-domain bundle —
-         *     that's what ``agnes pull`` writes to ``~/.claude/memory/<slug>/bundle.md``.
-         *     RBAC: the caller must have a ``MEMORY_DOMAIN`` grant on the domain
-         *     (admins bypass per ``can_access``). The markdown body sorts items
-         *     alphabetically by title and includes both required and approved
-         *     items (required first, with a marker) so the bundle md5 in the
-         *     manifest matches what the CLI re-renders.
+         *     With ``?domain=<slug>`` the response is ``text/markdown``: the
+         *     deterministic per-domain bundle ``agnes pull`` writes to
+         *     ``~/.claude/memory/<slug>/bundle.md``, whose md5 the sync manifest
+         *     carries. RBAC: the caller must have a ``MEMORY_DOMAIN`` grant on the
+         *     domain (admins bypass per ``can_access``).
          */
         get: operations["get_bundle_api_memory_bundle_get"];
         put?: never;
@@ -20806,13 +20285,10 @@ export interface paths {
         };
         /**
          * List Memory Domains
-         * @description List all memory domains for chip-input typeahead + dropdown population.
+         * @description List all memory domains for pickers and dropdowns.
          *
-         *     v49: replaces the hardcoded ``VALID_DOMAINS`` constant. Returns every
-         *     row in ``memory_domains`` (admin-administered + the six canonical seed
-         *     rows) so the frontend can render the picker without a separate /admin
-         *     endpoint. Authenticated users only — domain catalog is non-sensitive
-         *     metadata that powers the item-edit UI.
+         *     Returns every row in ``memory_domains``. Authenticated users only — the
+         *     domain catalog is non-sensitive metadata.
          */
         get: operations["list_memory_domains_api_memory_domains_get"];
         put?: never;
@@ -20832,18 +20308,9 @@ export interface paths {
         };
         /**
          * View Memory Domain
-         * @description Public-ish detail view of a memory domain with its items.
-         *
-         *     TWO gates, both required. `_require_access` below decides whether this
-         *     caller may see the DOMAIN at all; `domain_detail_payload` then filters
-         *     the items inside it with the same per-item rule `/api/memory`'s browse
-         *     applies (`app.api.memory._can_view_item`), so a personal item stays with
-         *     its contributor even inside a domain the caller can reach. Both callers
-         *     of that payload — this route and `GET /api/library/memory_domain/{id}`
-         *     — pass their caller, which is why the argument is positional (Devin
-         *     Review on #2529, round 9: the payload used to take no `user` and filter
-         *     nothing, and the Library route turned that into a second way to read
-         *     restricted knowledge).
+         * @description Detail view of a memory domain with the active memory items the caller
+         *     receives. `_require_access` decides whether the caller may see the domain;
+         *     `domain_detail_payload` then filters its items by audience.
          */
         get: operations["view_memory_domain_api_memory_domains__slug__get"];
         put?: never;
@@ -20896,55 +20363,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/memory/items/{item_id}/mark-mandatory": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Mark Mandatory
-         * @description Promote an item to required (``is_required = TRUE``).
-         *
-         *     v49: explicit path-segment variant of the legacy ``/admin/mandate`` query-
-         *     param endpoint, matching the spec's Section 6 mapping table. Same audit
-         *     pattern but no audience / reason fields — those stay on /admin/mandate.
-         */
-        post: operations["mark_mandatory_api_memory_items__item_id__mark_mandatory_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/memory/items/{item_id}/mark-unmandatory": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Mark Unmandatory
-         * @description Demote an item from required (``is_required = FALSE``).
-         *
-         *     v49 — inverse of mark-mandatory. The item stays in the catalog with its
-         *     existing ``status`` (typically ``approved``); only the required-tier flag
-         *     flips. Audit row writes ``memory_item.set_required`` with
-         *     ``{new_value: false}``.
-         */
-        post: operations["mark_unmandatory_api_memory_items__item_id__mark_unmandatory_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/memory/items/{item_id}/retire": {
         parameters: {
             query?: never;
@@ -20967,46 +20385,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/memory/my-contributions": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get My Contributions
-         * @description Get knowledge items contributed by the current user.
-         */
-        get: operations["get_my_contributions_api_memory_my_contributions_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/memory/my-votes": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get My Votes
-         * @description Get current user's votes on all items.
-         */
-        get: operations["get_my_votes_api_memory_my_votes_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/memory/overview": {
         parameters: {
             query?: never;
@@ -21016,9 +20394,8 @@ export interface paths {
         };
         /**
          * Memory Overview
-         * @description Browse/Yours memory-domain overview behind the `/corporate-memory`
-         *     SPA page (issue #3132): the same domain lists and admin pending-review
-         *     count the Jinja page computes, as JSON.
+         * @description Browse/Yours memory-domain overview: the caller's browsable and stacked
+         *     memory domains with the number of active items each holds for them.
          *
          *     Scoped per caller by `StackResolver` (group grants only, admin
          *     god-mode inside it) — the only gate is authentication, same as
@@ -21100,158 +20477,6 @@ export interface paths {
         get: operations["list_memory_signals_api_memory_signals_get"];
         put?: never;
         post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/memory/stats": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get Stats
-         * @description Get corporate memory statistics.
-         *
-         *     Aggregations exclude personal items for non-privileged callers — otherwise
-         *     `total` and the `by_*` counts would change in observable ways when a
-         *     colleague flags or unflags a personal item, leaking existence info per
-         *     ADR Decision 1.
-         *
-         *     Uses SQL aggregation rather than ``repo.list_items()`` to keep the
-         *     endpoint cheap on large knowledge bases (the loader path materializes
-         *     every row + parses JSON tags/contributors per row, which blocks the
-         *     event loop on N>1k items). Audience filter mirrors what list_items
-         *     applies: ``audience IS NULL OR audience = 'all'`` plus, for non-admins,
-         *     membership in any of the caller's group-prefixed audiences.
-         */
-        get: operations["get_stats_api_memory_stats_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/memory/tree": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get Tree
-         * @description Server-side grouping for the Browse / Group-by tree (issue #62).
-         *
-         *     Returns ``{groups: [{key, label, count, items: [...]}]}`` already
-         *     RBAC-filtered + chip-filtered. The same ``_effective_groups`` and
-         *     ``_can_view_item`` helpers used by ``GET /api/memory`` apply, so a
-         *     non-admin caller never sees personal items belonging to others, and
-         *     audience-restricted items only surface for members of the audience
-         *     group.
-         *
-         *     On the ``tag`` axis a single item appears once per tag it holds — that
-         *     is the intended "overlapping bucket" affordance. Every other axis puts
-         *     each item in its single canonical bucket.
-         */
-        get: operations["get_tree_api_memory_tree_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/memory/{item_id}/dismiss": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Dismiss Item
-         * @description Per-user opt-out — remove an item from the caller's AI bundle.
-         *
-         *     Idempotent: re-dismissing an already-dismissed item is a no-op success.
-         *     Mandatory items can never be dismissed — the governance hard rule —
-         *     so a POST against one returns 400 with a clear detail message.
-         */
-        post: operations["dismiss_item_api_memory__item_id__dismiss_post"];
-        /**
-         * Undismiss Item
-         * @description Idempotent un-dismiss — a second DELETE still returns 204.
-         *
-         *     Returns 404 if the item itself doesn't exist (consistent with the rest
-         *     of the per-item endpoints); the dismissal row's existence is not
-         *     consulted because absence is the success state.
-         */
-        delete: operations["undismiss_item_api_memory__item_id__dismiss_delete"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/memory/{item_id}/personal": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Toggle Personal Flag
-         * @description Toggle personal/excluded flag on a knowledge item (only by the contributor).
-         */
-        post: operations["toggle_personal_flag_api_memory__item_id__personal_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/memory/{item_id}/provenance": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get Provenance
-         * @description Get source provenance for a knowledge item.
-         */
-        get: operations["get_provenance_api_memory__item_id__provenance_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/memory/{item_id}/vote": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Vote Knowledge */
-        post: operations["vote_knowledge_api_memory__item_id__vote_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -28698,20 +27923,10 @@ export interface paths {
         };
         /**
          * Corporate Memory
-         * @description Curated Memory web view — any authenticated user.
-         *
-         *     v49 (Task 8.4): the top-level page is a Browse of memory domains
-         *     using the shared `_stack_card.html` macro; the per-item richness
-         *     (votes, contributors, tags, edit, dismiss) moves to /memory/d/<slug>
-         *     (Task 8.5). The admin review queue lives separately at
-         *     /admin/corporate-memory behind require_admin.
-         *
-         *     Gating matches the underlying ``/api/memory/*`` endpoints, which
-         *     already run on ``get_current_user`` — CLI / agent flows that POST a
-         *     knowledge item or read ``/api/memory`` work for any authenticated
-         *     user, so the web view does too. Admin-only affordances on this page
-         *     (the pending-review banner) stay gated server-side: ``is_admin_view``
-         *     zeroes ``pending_review_count`` for non-admins.
+         * @description Retired per-domain Memory browse. 302 to `/memory` when named browse
+         *     destinations are on, else to the Library's Memory band when it holds a row
+         *     for the caller; otherwise the Memory listing renders here with its own
+         *     empty state.
          */
         get: operations["corporate_memory_corporate_memory_get"];
         put?: never;
@@ -29804,11 +29019,8 @@ export interface paths {
         };
         /**
          * Memory Domain Detail
-         * @description Per-domain drill-down — header + per-item richness (Task 8.5).
-         *
-         *     Preserves the full per-item affordance set from the legacy /corporate-
-         *     memory page: votes, contributors, tags, category/source/required
-         *     badges, dismiss/undismiss, mark-personal toggle, admin edit link.
+         * @description Per-domain drill-down: header, stack membership and the active memory
+         *     items in the domain that the caller receives.
          */
         get: operations["memory_domain_detail_memory_d__slug__get"];
         put?: never;
@@ -30607,11 +29819,6 @@ export interface components {
             /** Group Id */
             group_id: string;
         };
-        /** AddItemRequest */
-        AddItemRequest: {
-            /** Item Id */
-            item_id: string;
-        };
         /**
          * AddManualSiteBody
          * @description The URL an admin pasted into "Add a site by URL" (step 2) — the SAME
@@ -30642,13 +29849,6 @@ export interface components {
         AddUserToGroupRequest: {
             /** Group Id */
             group_id: string;
-        };
-        /** AdminActionRequest */
-        AdminActionRequest: {
-            /** Audience */
-            audience?: string | null;
-            /** Reason */
-            reason?: string | null;
         };
         /**
          * AdminAgentPendingShare
@@ -33617,17 +32817,6 @@ export interface components {
             /** Content */
             content: string;
         };
-        /** BatchActionRequest */
-        BatchActionRequest: {
-            /** Action */
-            action: string;
-            /** Audience */
-            audience?: string | null;
-            /** Item Ids */
-            item_ids: string[];
-            /** Reason */
-            reason?: string | null;
-        };
         /** BigQueryTestConnectionResponse */
         BigQueryTestConnectionResponse: {
             /** Billing Project */
@@ -34035,21 +33224,6 @@ export interface components {
             plugin_candidates?: components["schemas"]["PluginCandidate"][];
         };
         /**
-         * BulkRejectRequest
-         * @description Reject every ``pending`` id in ``item_ids``. Issue #1957.
-         *
-         *     Deliberately narrower than ``BulkUpdateRequest``: no ``updates`` dict and
-         *     no action choice — this is a bulk REJECT only, never a generic bulk
-         *     status setter. See ``admin_bulk_reject`` for why there is no bulk-approve
-         *     counterpart.
-         */
-        BulkRejectRequest: {
-            /** Item Ids */
-            item_ids: string[];
-            /** Reason */
-            reason?: string | null;
-        };
-        /**
          * BulkScopeBody
          * @description One shot: turn a list of admin-typed folder paths into confirmed
          *     scopes, without the wizard's own click-through-the-tree flow (see
@@ -34120,18 +33294,6 @@ export interface components {
             all: boolean;
             /** Source Scope Ids */
             source_scope_ids?: string[] | null;
-        };
-        /**
-         * BulkUpdateRequest
-         * @description Apply ``updates`` to every id in ``item_ids``. Issue #62.
-         */
-        BulkUpdateRequest: {
-            /** Item Ids */
-            item_ids: string[];
-            /** Updates */
-            updates: {
-                [key: string]: unknown;
-            };
         };
         /** BundleSubmit */
         BundleSubmit: {
@@ -35761,19 +34923,6 @@ export interface components {
             /** Token Env */
             token_env?: string | null;
         };
-        /** CreateContradictionRequest */
-        CreateContradictionRequest: {
-            /** Explanation */
-            explanation: string;
-            /** Item A Id */
-            item_a_id: string;
-            /** Item B Id */
-            item_b_id: string;
-            /** Severity */
-            severity?: string | null;
-            /** Suggested Resolution */
-            suggested_resolution?: string | null;
-        };
         /**
          * CreateDataAppRequest
          * @description Body of ``POST /api/data-apps``. Two shapes, selected by ``repo_mode``:
@@ -35978,23 +35127,6 @@ export interface components {
             /** Title */
             title: string;
         };
-        /** CreateKnowledgeRequest */
-        CreateKnowledgeRequest: {
-            /** Category */
-            category: string;
-            /** Content */
-            content: string;
-            /** Domain */
-            domain?: string | null;
-            /** Entities */
-            entities?: string[] | null;
-            /** Source Type */
-            source_type?: string | null;
-            /** Tags */
-            tags?: string[] | null;
-            /** Title */
-            title: string;
-        };
         /** CreateMCPSourceRequest */
         CreateMCPSourceRequest: {
             /** Args */
@@ -36055,10 +35187,6 @@ export interface components {
         CreateMemoryDomainRequest: {
             /** Color */
             color?: string | null;
-            /** Content */
-            content?: string | null;
-            /** Content Title */
-            content_title?: string | null;
             /** Cover Image Url */
             cover_image_url?: string | null;
             /** Description */
@@ -37507,13 +36635,6 @@ export interface components {
             /** Services */
             services: components["schemas"]["DiscoveredService"][];
         };
-        /** DismissResponse */
-        DismissResponse: {
-            /** Dismissed */
-            dismissed: boolean;
-            /** Id */
-            id: string;
-        };
         /** DisplayNameRequest */
         DisplayNameRequest: {
             /**
@@ -37632,13 +36753,6 @@ export interface components {
             domain: string;
             /** Has Value */
             has_value: boolean;
-        };
-        /** EditRequest */
-        EditRequest: {
-            /** Content */
-            content?: string | null;
-            /** Title */
-            title?: string | null;
         };
         /** EffectiveAccessItem */
         EffectiveAccessItem: {
@@ -38533,17 +37647,6 @@ export interface components {
             /** Up To Date As Of */
             up_to_date_as_of: string | null;
         };
-        /**
-         * FollowUpIn
-         * @description One follow-up: the prompt and the typed catalog refs it applies to
-         *     (``table:<id>``, ``metric:<id>``, ``glossary:<term>``, ``document:<name>``).
-         */
-        FollowUpIn: {
-            /** Applies To */
-            applies_to?: string[];
-            /** Text */
-            text: string;
-        };
         /** ForkRequest */
         ForkRequest: {
             /** Description */
@@ -39339,8 +38442,6 @@ export interface components {
             items_count: number;
             /** Name */
             name: string;
-            /** Required Count */
-            required_count: number;
             /** Sharing */
             sharing: components["schemas"]["InventoryShare"][];
         };
@@ -41516,8 +40617,6 @@ export interface components {
             items: components["schemas"]["MemoryDomainItemSummary"][];
             /** Name */
             name?: string | null;
-            /** Required Count */
-            required_count: number;
             /**
              * Requirement
              * @enum {string}
@@ -41528,52 +40627,18 @@ export interface components {
         };
         /** MemoryDomainItemSummary */
         MemoryDomainItemSummary: {
-            /** Category */
-            category?: string | null;
-            /** Confidence */
-            confidence?: number | null;
+            /** Audience */
+            audience?: string | null;
             /** Content */
             content?: string | null;
-            /**
-             * Contributors
-             * @default []
-             */
-            contributors: components["schemas"]["MemoryItemContributor"][];
-            /**
-             * Dismissed By Me
-             * @default false
-             */
-            dismissed_by_me: boolean;
-            /**
-             * Downvotes
-             * @default 0
-             */
-            downvotes: number;
-            /**
-             * Follow Ups
-             * @default []
-             */
-            follow_ups: components["schemas"]["MemoryItemFollowUp"][];
             /** Id */
             id: string;
-            /** Is Required */
-            is_required: boolean;
-            /** Source Type */
-            source_type?: string | null;
+            /** Revision */
+            revision?: number | null;
             /** Status */
             status?: string | null;
-            /**
-             * Tags
-             * @default []
-             */
-            tags: string[];
             /** Title */
             title?: string | null;
-            /**
-             * Upvotes
-             * @default 0
-             */
-            upvotes: number;
         };
         /** MemoryEvidenceOut */
         MemoryEvidenceOut: {
@@ -41599,13 +40664,6 @@ export interface components {
             thread_id: string | null;
             /** User Id */
             user_id: string | null;
-        };
-        /** MemoryItemContributor */
-        MemoryItemContributor: {
-            /** Initials */
-            initials: string;
-            /** Name */
-            name: string;
         };
         /** MemoryItemDetailOut */
         MemoryItemDetailOut: {
@@ -41637,18 +40695,6 @@ export interface components {
             updated_at: string | null;
             /** Verification */
             verification: string;
-        };
-        /** MemoryItemFollowUp */
-        MemoryItemFollowUp: {
-            /**
-             * Applies To
-             * @default []
-             */
-            applies_to: string[];
-            /** Source */
-            source?: string | null;
-            /** Text */
-            text: string;
         };
         /** MemoryItemListResponse */
         MemoryItemListResponse: {
@@ -41714,8 +40760,6 @@ export interface components {
             items_count: number;
             /** Name */
             name?: string | null;
-            /** Required Count */
-            required_count: number;
             /**
              * Requirement
              * @enum {string}
@@ -41730,8 +40774,6 @@ export interface components {
         MemoryOverviewResponse: {
             /** Entries */
             entries: components["schemas"]["MemoryOverviewEntry"][];
-            /** Pending Review Count */
-            pending_review_count: number;
             /** Stack Entries */
             stack_entries: components["schemas"]["MemoryOverviewEntry"][];
         };
@@ -41961,33 +41003,6 @@ export interface components {
             };
             /** Signals */
             signals: components["schemas"]["MemorySignalOut"][];
-        };
-        /** MemoryStatsResponse */
-        MemoryStatsResponse: {
-            /** By Audience */
-            by_audience: {
-                [key: string]: number;
-            };
-            /** By Domain */
-            by_domain: {
-                [key: string]: number;
-            };
-            /** By Source Type */
-            by_source_type: {
-                [key: string]: number;
-            };
-            /** By Status */
-            by_status: {
-                [key: string]: number;
-            };
-            /** By Tag */
-            by_tag: {
-                [key: string]: number;
-            };
-            /** Categories */
-            categories: string[];
-            /** Total */
-            total: number;
         };
         /** MerchantControlResult */
         MerchantControlResult: {
@@ -42461,9 +41476,9 @@ export interface components {
             item_id?: string | null;
             /**
              * Source
-             * @enum {string}
+             * @constant
              */
-            source: "model" | "memory";
+            source: "model";
             /** Text */
             text: string;
             /** Turn Id */
@@ -43238,40 +42253,6 @@ export interface components {
             /** Description */
             description?: string | null;
         };
-        /**
-         * PatchItemRequest
-         * @description Partial update for a knowledge item via PATCH /api/memory/admin/{id}.
-         *
-         *     Replaces the narrow ``EditRequest`` (title + content only). Any field
-         *     left as ``None`` is unchanged. Domain is validated against
-         *     ``VALID_DOMAINS`` when supplied.
-         *
-         *     ``domain_ids`` is the M:N junction write path (knowledge_item_domains)
-         *     used by the admin item-edit modal's chip-input — pass a list of
-         *     memory_domains.id strings and the endpoint replaces the item's full
-         *     domain membership atomically. Empty list ``[]`` clears all
-         *     memberships. Supplying both ``domain`` and ``domain_ids`` is allowed
-         *     (the legacy single ``domain`` write happens first, the junction
-         *     replace overrides it).
-         */
-        PatchItemRequest: {
-            /** Audience */
-            audience?: string | null;
-            /** Category */
-            category?: string | null;
-            /** Content */
-            content?: string | null;
-            /** Domain */
-            domain?: string | null;
-            /** Domain Ids */
-            domain_ids?: string[] | null;
-            /** Follow Ups */
-            follow_ups?: components["schemas"]["FollowUpIn"][] | null;
-            /** Tags */
-            tags?: string[] | null;
-            /** Title */
-            title?: string | null;
-        };
         /** PendingRestart */
         PendingRestart: {
             /** Area */
@@ -43314,11 +42295,6 @@ export interface components {
             id: string;
             /** Name */
             name: string | null;
-        };
-        /** PersonalFlagRequest */
-        PersonalFlagRequest: {
-            /** Is Personal */
-            is_personal: boolean;
         };
         /**
          * PhoneCall
@@ -44741,23 +43717,6 @@ export interface components {
         ResolveBody: {
             /** Note */
             note?: string | null;
-        };
-        /** ResolveContradictionRequest */
-        ResolveContradictionRequest: {
-            /** Resolution */
-            resolution: string;
-        };
-        /**
-         * ResolveDuplicateRequest
-         * @description Resolve a duplicate-candidate relation row.
-         *
-         *     ``resolution`` is one of ``duplicate`` / ``different`` / ``dismissed``
-         *     (decision 2 in issue #62 — no auto-merge action; merging is a separate
-         *     larger feature).
-         */
-        ResolveDuplicateRequest: {
-            /** Resolution */
-            resolution: string;
         };
         /** ResolveRequest */
         ResolveRequest: {
@@ -49545,18 +48504,6 @@ export interface components {
             calls_this_month: number;
             /** Minutes This Month */
             minutes_this_month: number;
-        };
-        /** VoteCountsResponse */
-        VoteCountsResponse: {
-            /** Downvotes */
-            downvotes: number;
-            /** Upvotes */
-            upvotes: number;
-        };
-        /** VoteRequest */
-        VoteRequest: {
-            /** Vote */
-            vote: number;
         };
         /** WalletCatalogRefresh */
         WalletCatalogRefresh: {
@@ -60390,103 +59337,6 @@ export interface operations {
             };
         };
     };
-    add_item_to_domain_api_admin_memory_domains__domain_id__items_post: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                domain_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["AddItemRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
-                };
-            };
-            /** @description Not authenticated */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Insufficient permissions */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    remove_item_from_domain_api_admin_memory_domains__domain_id__items__item_id__delete: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                domain_id: string;
-                item_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Not authenticated */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Insufficient permissions */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     restore_memory_domain_api_admin_memory_domains__domain_id__restore_post: {
         parameters: {
             query?: never;
@@ -63987,51 +62837,6 @@ export interface operations {
         };
     };
     run_knowledge_digests_api_admin_run_knowledge_digests_post: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
-                };
-            };
-            /** @description Not authenticated */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Insufficient permissions */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    run_knowledge_migration_api_admin_run_knowledge_migration_post: {
         parameters: {
             query?: never;
             header?: {
@@ -79974,55 +78779,6 @@ export interface operations {
             };
         };
     };
-    memory_next_actions_api_chat_sessions__chat_id__next_actions_memory_get: {
-        parameters: {
-            query: {
-                turn_id: string;
-            };
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                chat_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
-                };
-            };
-            /** @description Not authenticated */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Insufficient permissions */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     open_in_full_chat_api_chat_sessions__chat_id__open_in_full_chat_post: {
         parameters: {
             query?: never;
@@ -89188,113 +87944,6 @@ export interface operations {
             };
         };
     };
-    list_knowledge_api_memory_get: {
-        parameters: {
-            query?: {
-                status_filter?: string | null;
-                category?: string | null;
-                domain?: string | null;
-                source_type?: string | null;
-                search?: string | null;
-                exclude_personal?: boolean;
-                upvoted_by_me?: boolean;
-                hide_dismissed?: boolean;
-                is_required?: boolean | null;
-                page?: number;
-                per_page?: number;
-                sort?: string;
-            };
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
-                };
-            };
-            /** @description Not authenticated */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Insufficient permissions */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    create_knowledge_api_memory_post: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["CreateKnowledgeRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
-                };
-            };
-            /** @description Not authenticated */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Insufficient permissions */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     suggest_domain_api_memory_domain_suggestions_post: {
         parameters: {
             query?: never;
@@ -89389,397 +88038,6 @@ export interface operations {
             };
         };
     };
-    admin_approve_api_memory_admin_approve_post: {
-        parameters: {
-            query: {
-                item_id: string;
-            };
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
-                };
-            };
-            /** @description Not authenticated */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Insufficient permissions */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    admin_audit_api_memory_admin_audit_get: {
-        parameters: {
-            query?: {
-                page?: number;
-                per_page?: number;
-                action?: string | null;
-            };
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
-                };
-            };
-            /** @description Not authenticated */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Insufficient permissions */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    admin_batch_api_memory_admin_batch_post: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["BatchActionRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
-                };
-            };
-            /** @description Not authenticated */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Insufficient permissions */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    admin_bulk_reject_api_memory_admin_bulk_reject_post: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["BulkRejectRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
-                };
-            };
-            /** @description Not authenticated */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Insufficient permissions */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    admin_bulk_update_api_memory_admin_bulk_update_post: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["BulkUpdateRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
-                };
-            };
-            /** @description Not authenticated */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Insufficient permissions */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    admin_contradictions_api_memory_admin_contradictions_get: {
-        parameters: {
-            query?: {
-                resolved?: boolean | null;
-                exclude_personal?: boolean;
-            };
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
-                };
-            };
-            /** @description Not authenticated */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Insufficient permissions */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    admin_create_contradiction_api_memory_admin_contradictions_post: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["CreateContradictionRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
-                };
-            };
-            /** @description Not authenticated */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Insufficient permissions */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    admin_resolve_contradiction_api_memory_admin_contradictions__contradiction_id__resolve_post: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                contradiction_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ResolveContradictionRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
-                };
-            };
-            /** @description Not authenticated */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Insufficient permissions */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     admin_detection_runs_api_memory_admin_detection_runs_get: {
         parameters: {
             query?: {
@@ -89793,459 +88051,6 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
-                };
-            };
-            /** @description Not authenticated */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Insufficient permissions */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    admin_duplicate_candidates_api_memory_admin_duplicate_candidates_get: {
-        parameters: {
-            query?: {
-                resolved?: boolean | null;
-                exclude_personal?: boolean;
-                limit?: number;
-            };
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
-                };
-            };
-            /** @description Not authenticated */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Insufficient permissions */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    admin_resolve_duplicate_candidate_api_memory_admin_duplicate_candidates_resolve_post: {
-        parameters: {
-            query: {
-                item_a_id: string;
-                item_b_id: string;
-            };
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ResolveDuplicateRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
-                };
-            };
-            /** @description Not authenticated */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Insufficient permissions */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    admin_edit_api_memory_admin_edit_post: {
-        parameters: {
-            query: {
-                item_id: string;
-            };
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["EditRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
-                };
-            };
-            /** @description Not authenticated */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Insufficient permissions */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    admin_mandate_api_memory_admin_mandate_post: {
-        parameters: {
-            query: {
-                item_id: string;
-            };
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["AdminActionRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
-                };
-            };
-            /** @description Not authenticated */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Insufficient permissions */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    admin_pending_api_memory_admin_pending_get: {
-        parameters: {
-            query?: {
-                category?: string | null;
-                search?: string | null;
-                page?: number;
-                per_page?: number;
-            };
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
-                };
-            };
-            /** @description Not authenticated */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Insufficient permissions */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    admin_reject_api_memory_admin_reject_post: {
-        parameters: {
-            query: {
-                item_id: string;
-            };
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["AdminActionRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
-                };
-            };
-            /** @description Not authenticated */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Insufficient permissions */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    admin_revoke_api_memory_admin_revoke_post: {
-        parameters: {
-            query: {
-                item_id: string;
-            };
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["AdminActionRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
-                };
-            };
-            /** @description Not authenticated */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Insufficient permissions */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    admin_get_item_api_memory_admin__item_id__get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                item_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
-                };
-            };
-            /** @description Not authenticated */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Insufficient permissions */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    admin_patch_item_api_memory_admin__item_id__patch: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                item_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["PatchItemRequest"];
-            };
-        };
         responses: {
             /** @description Successful Response */
             200: {
@@ -90519,100 +88324,6 @@ export interface operations {
             };
         };
     };
-    mark_mandatory_api_memory_items__item_id__mark_mandatory_post: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                item_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
-                };
-            };
-            /** @description Not authenticated */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Insufficient permissions */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    mark_unmandatory_api_memory_items__item_id__mark_unmandatory_post: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                item_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
-                };
-            };
-            /** @description Not authenticated */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Insufficient permissions */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     retire_memory_item_api_memory_items__item_id__retire_post: {
         parameters: {
             query?: never;
@@ -90637,96 +88348,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MemoryItemOut"];
-                };
-            };
-            /** @description Not authenticated */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Insufficient permissions */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    get_my_contributions_api_memory_my_contributions_get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
-                };
-            };
-            /** @description Not authenticated */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Insufficient permissions */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    get_my_votes_api_memory_my_votes_get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
                 };
             };
             /** @description Not authenticated */
@@ -90967,348 +88588,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MemorySignalsResponse"];
-                };
-            };
-            /** @description Not authenticated */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Insufficient permissions */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    get_stats_api_memory_stats_get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["MemoryStatsResponse"];
-                };
-            };
-            /** @description Not authenticated */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Insufficient permissions */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    get_tree_api_memory_tree_get: {
-        parameters: {
-            query?: {
-                axis?: string;
-                status_filter?: string | null;
-                source_type?: string | null;
-                audience?: string | null;
-                q?: string | null;
-                has_duplicate?: boolean;
-                exclude_personal?: boolean;
-                is_required?: boolean | null;
-                page?: number;
-                per_page?: number;
-            };
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
-                };
-            };
-            /** @description Not authenticated */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Insufficient permissions */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    dismiss_item_api_memory__item_id__dismiss_post: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                item_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DismissResponse"];
-                };
-            };
-            /** @description Not authenticated */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Insufficient permissions */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    undismiss_item_api_memory__item_id__dismiss_delete: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                item_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Not authenticated */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Insufficient permissions */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    toggle_personal_flag_api_memory__item_id__personal_post: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                item_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["PersonalFlagRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
-                };
-            };
-            /** @description Not authenticated */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Insufficient permissions */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    get_provenance_api_memory__item_id__provenance_get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                item_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
-                };
-            };
-            /** @description Not authenticated */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Insufficient permissions */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    vote_knowledge_api_memory__item_id__vote_post: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                item_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["VoteRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["VoteCountsResponse"];
                 };
             };
             /** @description Not authenticated */

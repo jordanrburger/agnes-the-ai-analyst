@@ -554,7 +554,7 @@ SWITCHES: tuple[Switch, ...] = (
             "The rebuilt corporate memory. Session analysis records what users teach, "
             "correct or find missing as memory signals (GET /api/memory/signals). Adds one "
             "LLM call per lesson found, not per conversation. Needs `session_analysis` on. "
-            "Postgres-only. While on, the legacy `corporate_memory` settings are hidden."
+            "Postgres-only. While off, no corporate memory is delivered."
         ),
     ),
     Switch(

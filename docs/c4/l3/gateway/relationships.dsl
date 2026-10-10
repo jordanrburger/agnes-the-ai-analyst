@@ -9,7 +9,7 @@ gwChatApi -> gwReplay "Replays the gap since last_seq; forwards a kill to the ow
 gwChatApi -> gwRouting "Reads which replica owns a session" "in-process"
 gwChatApi -> gwFileIntake "Upload type checks, office and deck previews, thumbnails" "in-process"
 gwChatApi -> gwArtifactChat "Validates artifact bindings and grounds reader selections" "in-process"
-gwChatApi -> gwGrounding "Sources verdict, document links, follow-ups and suggested starters" "in-process"
+gwChatApi -> gwGrounding "Sources verdict, document links and suggested starters" "in-process"
 gwChatApi -> gwProvider "Lists, previews and downloads session files from the engine sandbox" "in-process"
 gwChatApi -> apiCollectionsIngest "Saves a session file or chat upload to the Library" "in-process"
 

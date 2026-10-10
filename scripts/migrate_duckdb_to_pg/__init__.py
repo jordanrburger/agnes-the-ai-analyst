@@ -128,10 +128,6 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "store_lint_dismissals": ["entity_id", "rule_id"],
     "store_lint_entity_state": ["entity_id"],
     "user_plugin_optouts": ["user_id", "marketplace_id", "plugin_name"],
-    "knowledge_item_relations": ["item_a_id", "item_b_id", "relation_type"],
-    "knowledge_votes": ["item_id", "user_id"],
-    "knowledge_item_user_dismissed": ["user_id", "item_id"],
-    "knowledge_item_domains": ["item_id", "domain_id"],
     "data_package_tables": ["package_id", "table_id"],
     "user_stack_subscriptions": ["user_id", "resource_type", "resource_id"],
     # v63-v67 MCP / Cowork tables

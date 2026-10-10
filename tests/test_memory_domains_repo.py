@@ -1,4 +1,4 @@
-"""Repository tests for ``memory_domains`` + ``knowledge_item_domains`` (v49).
+"""Repository tests for ``memory_domains`` (v49).
 
 The schema migration seeds six canonical rows (md_finance, md_engineering, …)
 so a freshly-migrated DB starts non-empty. Each test explicitly wipes the
@@ -109,24 +109,6 @@ class TestDelete:
         assert clean_repo.get(did) is None
         assert clean_repo.get(did, include_deleted=True) is not None
 
-    def test_delete_preserves_junction(self, clean_repo):
-        # v54: junction rows survive soft-delete so restore brings the
-        # domain back whole (knowledge_item_domains untouched).
-        did = clean_repo.create(
-            name="Finance", slug="finance", description=None,
-            icon=None, color=None, created_by="admin",
-        )
-        clean_repo.conn.execute(
-            "INSERT INTO knowledge_items(id, title, status) VALUES ('k1', 't', 'approved')"
-        )
-        clean_repo.add_item(did, "k1", added_by="admin")
-        clean_repo.delete(did)
-        n = clean_repo.conn.execute(
-            "SELECT COUNT(*) FROM knowledge_item_domains WHERE domain_id = ?",
-            [did],
-        ).fetchone()[0]
-        assert n == 1
-
     def test_restore_brings_row_back(self, clean_repo):
         did = clean_repo.create(
             name="Finance", slug="finance", description=None,
@@ -137,21 +119,12 @@ class TestDelete:
         clean_repo.restore(did)
         assert clean_repo.get(did) is not None
 
-    def test_hard_delete_cascades_junction(self, clean_repo):
+    def test_hard_delete_removes_the_row(self, clean_repo):
         did = clean_repo.create(
             name="Finance", slug="finance", description=None,
             icon=None, color=None, created_by="admin",
         )
-        clean_repo.conn.execute(
-            "INSERT INTO knowledge_items(id, title, status) VALUES ('k1', 't', 'approved')"
-        )
-        clean_repo.add_item(did, "k1", added_by="admin")
         clean_repo.hard_delete(did)
-        n = clean_repo.conn.execute(
-            "SELECT COUNT(*) FROM knowledge_item_domains WHERE domain_id = ?",
-            [did],
-        ).fetchone()[0]
-        assert n == 0
         assert clean_repo.get(did, include_deleted=True) is None
 
 
@@ -166,71 +139,3 @@ class TestSlugUniqueness:
                 name="Finance B", slug="finance", description=None,
                 icon=None, color=None, created_by="admin",
             )
-
-
-class TestItemJunction:
-    def test_add_item_inserts_row(self, clean_repo):
-        did = clean_repo.create(
-            name="Finance", slug="finance", description=None,
-            icon=None, color=None, created_by="admin",
-        )
-        clean_repo.conn.execute(
-            "INSERT INTO knowledge_items(id, title, status) VALUES ('k1', 't', 'approved')"
-        )
-        assert clean_repo.add_item(did, "k1", added_by="admin") is True
-
-    def test_add_item_idempotent(self, clean_repo):
-        did = clean_repo.create(
-            name="Finance", slug="finance", description=None,
-            icon=None, color=None, created_by="admin",
-        )
-        clean_repo.conn.execute(
-            "INSERT INTO knowledge_items(id, title, status) VALUES ('k1', 't', 'approved')"
-        )
-        clean_repo.add_item(did, "k1", added_by="admin")
-        assert clean_repo.add_item(did, "k1", added_by="admin") is False
-
-    def test_remove_item(self, clean_repo):
-        did = clean_repo.create(
-            name="Finance", slug="finance", description=None,
-            icon=None, color=None, created_by="admin",
-        )
-        clean_repo.conn.execute(
-            "INSERT INTO knowledge_items(id, title, status) VALUES ('k1', 't', 'approved')"
-        )
-        clean_repo.add_item(did, "k1", added_by="admin")
-        assert clean_repo.remove_item(did, "k1") is True
-        assert clean_repo.list_items_of_domain(did) == []
-
-    def test_list_items_of_domain(self, clean_repo):
-        did = clean_repo.create(
-            name="Finance", slug="finance", description=None,
-            icon=None, color=None, created_by="admin",
-        )
-        clean_repo.conn.execute(
-            "INSERT INTO knowledge_items(id, title, status) VALUES ('k1', 'A', 'approved')"
-        )
-        clean_repo.conn.execute(
-            "INSERT INTO knowledge_items(id, title, status) VALUES ('k2', 'B', 'approved')"
-        )
-        clean_repo.add_item(did, "k1", added_by="admin")
-        clean_repo.add_item(did, "k2", added_by="admin")
-        items = clean_repo.list_items_of_domain(did)
-        assert {it["id"] for it in items} == {"k1", "k2"}
-
-    def test_list_domains_of_item(self, clean_repo):
-        d1 = clean_repo.create(
-            name="Finance", slug="finance", description=None,
-            icon=None, color=None, created_by="admin",
-        )
-        d2 = clean_repo.create(
-            name="Engineering", slug="engineering", description=None,
-            icon=None, color=None, created_by="admin",
-        )
-        clean_repo.conn.execute(
-            "INSERT INTO knowledge_items(id, title, status) VALUES ('k1', 't', 'approved')"
-        )
-        clean_repo.add_item(d1, "k1", added_by="admin")
-        clean_repo.add_item(d2, "k1", added_by="admin")
-        domains = clean_repo.list_domains_of_item("k1")
-        assert {d["id"] for d in domains} == {d1, d2}

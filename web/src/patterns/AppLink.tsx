@@ -12,6 +12,7 @@ export function AppLink({
   children: ReactNode
   'aria-current'?: 'page' | undefined
   'aria-label'?: string
+  title?: string
 }) {
   const router = useRouter()
   const onClick = (e: MouseEvent<HTMLAnchorElement>) => {

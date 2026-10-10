@@ -1041,7 +1041,7 @@ Try it: `./scripts/dev/mtier-smoke.sh`.
 
 The `worker` role runs the durable job queue's worker runtime instead of
 handling HTTP traffic: three lanes — heavy (`data-refresh`, `jira-refresh`),
-light (`marketplaces-sync`, `session-collector`, `corporate-memory`) and
+light (`marketplaces-sync`, `session-collector`, `corporate-memory-improve`) and
 agent (`agent_response`, four slots, so long agent turns never queue behind
 scheduled maintenance) — each claim rows off the `jobs` table with a lease + retry lifecycle and
 run the corresponding handler. The scheduler now enqueues these kinds via

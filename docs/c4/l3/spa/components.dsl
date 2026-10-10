@@ -9,5 +9,5 @@ group "Pages" {
     spaAdminStore = component "Admin pages for the store and marketplaces" "React pages for store moderation, submissions and lint, studio domains and authoring suggestions, marketplaces, contributed skills and knowledge digests." "React"
     spaCatalog = component "Catalog, connections and docs pages" "Catalog table, package and recipe detail, semantic-layer objects, MCP connection detail and personal connections, MCP connect, advanced setup, in-app documentation, marketplace guides and the hosted data-apps index." "React"
     spaArtifacts = component "Artifacts pages" "Artifacts list, filters, preview and access requests, design- and content-system pages, and the deck-preview island the Jinja chat page mounts. An island entry must also be a Vite rollup input." "React"
-    spaPersonal = component "Personal pages" "The caller's agent memories and memory mining, issue reports (reused by /admin/issues), the notification inbox and agent schedules and runs." "React"
+    spaPersonal = component "Personal pages" "The caller's agent memories, issue reports (reused by /admin/issues), the notification inbox and agent schedules and runs." "React"
 }

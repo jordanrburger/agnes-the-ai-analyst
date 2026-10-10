@@ -260,6 +260,21 @@ describe('ArtifactsFiltersPage', () => {
     expect(screen.queryByRole('searchbox', { name: 'Search artifacts' })).not.toBeInTheDocument()
   }, 20_000)
 
+  it('puts one New menu in the page header, with New artifact and New report', async () => {
+    const user = userEvent.setup()
+    mount()
+    const search = await screen.findByRole('searchbox', { name: 'Search artifacts' })
+    const button = screen.getByRole('button', { name: 'New' })
+    const title = screen.getByRole('heading', { level: 1 })
+    expect(title.compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(button.compareDocumentPosition(search) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(screen.queryByRole('link', { name: 'New report' })).not.toBeInTheDocument()
+    await user.click(button)
+    expect(await screen.findByRole('menuitem', { name: 'New report' })).toBeInTheDocument()
+    await user.click(screen.getByRole('menuitem', { name: 'New artifact' }))
+    expect(await screen.findByRole('dialog', { name: /New artifact/ })).toBeInTheDocument()
+  })
+
   it('Sent to me keeps what was sent to you or your groups', async () => {
     const shared = [
       artifact('s1', 'Team plan', 'draft', {
@@ -1223,16 +1238,15 @@ describe('ArtifactsFiltersPage', () => {
     expect(screen.queryByText('Rough notes summary')).not.toBeInTheDocument()
     await user.click(screen.getByRole('combobox', { name: 'Grouping' }))
     await user.click(await screen.findByRole('option', { name: 'Status' }))
-    const drafts = await screen.findByRole('button', { name: /^Draft\s*2$/ })
+    const drafts = await screen.findByRole('button', { name: /^Draft,?\s*2$/ })
     expect(drafts).toHaveAttribute('aria-expanded', 'true')
-    expect(screen.getByRole('button', { name: /^Final\s*1$/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /^Final,?\s*1$/ })).toBeInTheDocument()
     await user.keyboard('{Escape}')
     await user.click(drafts)
     expect(drafts).toHaveAttribute('aria-expanded', 'false')
     expect(screen.queryByText('Rough notes')).not.toBeInTheDocument()
-    expect(
-      JSON.parse(window.localStorage.getItem('agnes.artifacts-filters.display') ?? '{}'),
-    ).toEqual({
+    const saved = JSON.parse(window.localStorage.getItem('agnes.artifacts-filters.display') ?? '{}')
+    expect({ ...saved, hidden: [...saved.hidden].sort() }).toEqual({
       group: 'status',
       hidden: ['created', 'opens', 'summary'],
       shown: [],

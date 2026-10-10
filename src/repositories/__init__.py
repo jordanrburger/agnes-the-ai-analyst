@@ -128,8 +128,6 @@ __all__ = [
     "user_curated_subscriptions_repo",
     "store_submissions_repo",
     "store_lint_repo",
-    # Knowledge
-    "knowledge_repo",
     # Data packages / memory / recipes / subscriptions
     "data_packages_repo",
     "authoring_suggestions_repo",
@@ -276,8 +274,6 @@ __all__ = [
     # Session facets (0122_session_facets) — Postgres-only
     "session_facets_repo",
     "client_sessions_repo",
-    # Knowledge item follow-ups (0123_knowledge_item_follow_ups) — Postgres-only
-    "knowledge_follow_ups_repo",
     # Human annotations on a session (0138_session_annotations) — Postgres-only
     "session_annotations_repo",
     # Named filter sets on the sessions browser (0144_session_saved_views) — Postgres-only
@@ -531,17 +527,6 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "store_lint": {
         DUCKDB: ("src.repositories.store_lint", "StoreLintRepository"),
         PG: ("src.repositories.store_lint_pg", "StoreLintPgRepository"),
-    },
-    # knowledge
-    "knowledge": {
-        DUCKDB: ("src.repositories.knowledge", "KnowledgeRepository"),
-        PG: ("src.repositories.knowledge_pg", "KnowledgePgRepository"),
-    },
-    # Knowledge item follow-ups (0123_knowledge_item_follow_ups, spec
-    # 2026-09-16 §2.1) — POSTGRES-ONLY under the A3 ratchet: a side table of
-    # the frozen knowledge pair, so no DuckDB sibling and no DuckDB step.
-    "knowledge_follow_ups": {
-        PG: ("src.repositories.knowledge_follow_ups_pg", "KnowledgeFollowUpsPgRepository"),
     },
     # data packages / memory / recipes / subscriptions
     "data_packages": {
@@ -1342,21 +1327,6 @@ def store_submissions_repo() -> Any:
 
 def store_lint_repo() -> Any:
     return _build("store_lint")
-
-
-# knowledge
-def knowledge_repo() -> Any:
-    return _build("knowledge")
-
-
-# Knowledge item follow-ups (spec 2026-09-16 §2.1) — POSTGRES-ONLY. Raises
-# RequiresPostgresBackend on a DuckDB-backed instance, naming the feature the
-# way the 501 body and the CLI hint read it.
-def knowledge_follow_ups_repo() -> Any:
-    try:
-        return _build("knowledge_follow_ups")
-    except RequiresPostgresBackend:
-        raise RequiresPostgresBackend("knowledge follow-ups") from None
 
 
 # data packages / memory / recipes / subscriptions
