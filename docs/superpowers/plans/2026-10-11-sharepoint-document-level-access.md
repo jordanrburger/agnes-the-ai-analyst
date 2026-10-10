@@ -35,8 +35,8 @@ Verified on 2026-10-10 on the production-shaped test tenant and a local instance
 - `/permissions` throttles at about 1,100 resource units per minute on a small tenant; `$batch` sub-requests need
   their own retry.
 - Every `/permissions` shape on the 467 roots is mapped (design §3.2); site groups need SharePoint REST consent.
-- The read predicate is fast enough when expressed as readable ACL sets joined through bindings (2.16 s broad,
-  0.47 s narrow, on 2.92 M chunks).
+- The read predicate is fast enough when expressed as readable ACL sets joined through bindings: at production
+  scale (12.7 M chunks) 2.33 s for a broad and 1.95 s for a narrow reader, against 1.39 s today.
 - Today's code: an Agnes admin reads everything; a unique-permission file is readable by its folder's collection;
   mirrored mode deletes content and cannot be undone by switching back.
 
@@ -340,9 +340,11 @@ ACL set's version.
    reads ≥1 document in it, and counts count readable documents), collection detail, file list and count, preview,
    raw, publish, collections search, chat document links. The audience-tier check moves into SQL for knowledge search
    (H7).
-3. **Plan test** (`tests/db_pg/test_sp_read_predicate_plan.py`): a scaled-down copy of the benchmark shape (one broad
-   and one narrow reader) asserting that the plan joins through bindings and the readable-set CTE, never a
-   per-file list and never a filter after the full-text heap fetch (validation §2.5).
+3. **Index and plan test.** The covering partial index `sp_file_bindings (acl_set_id, corpus_file_id) WHERE
+   binding_state = 'verified'` (validation §2.5: narrow reader 2.71 s → 1.95 s at production scale). A plan test
+   (`tests/db_pg/test_sp_read_predicate_plan.py`) on a scaled-down copy of the benchmark shape (one broad and one
+   narrow reader) asserts that the plan joins through bindings and the readable-set CTE, never a per-file list and
+   never a filter after the full-text heap fetch.
 4. **Switch guard** for `document` (§2 of this plan): one function, called by the server-config save and the admin
    endpoint; audited both ways; the connection page shows why it is refused.
 
@@ -351,8 +353,8 @@ slice 2's walk, `document` mode:
 
 - S03, S06, S07, S21 pass for the text surfaces; S08's text part: `p-admin` sees nothing; F01: `p-nosso` (no `sso`
   binding) sees nothing.
-- Latency: knowledge search for a common term on the benchmark shape (validation §2.5) stays within 2× today's for a
-  broad reader; measured on the customer-shaped data before the switch.
+- Latency: knowledge search for a common term stays within 2× today's for a broad and a narrow reader (measured at
+  production scale: 1.7× and 1.4×, validation §2.5); re-measured on the customer's data before the switch.
 - Switch refused while one drive has no completed walk; accepted afterwards.
 
 ---

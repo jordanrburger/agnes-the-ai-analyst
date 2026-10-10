@@ -33,7 +33,7 @@ Status: ✅ confirmed, ❌ the design (or today's code) is wrong, ⚠ confirmed 
 | E1 | `shared` facet vs the 467 roots the #3776 manifest declares | `shared` on exactly 471 rows: the drive root, the 467 manifest roots, and 3 fixture roots. **0 missing, 0 extra.** Combining the four `Prefer` values does not break `hierarchicalsharing`. | ✅ |
 | E1 | Files without `cTag`/`eTag` in a full listing | 0 | ✅ |
 | E5c | A permission-only delta row (file grant) | carries `cTag` and `eTag`, so #3599's tagless abort is not triggered by permission changes. Closes that §9 item. | ✅ |
-| E6 | SharePoint REST list query with `HasUniqueRoleAssignments` (`$top=5000`) as an alternative way to find roots | about 20 s per 5,000-item page, about **79 min** for the library: slower than the Graph delta. Not a faster path. | ✅ (rejected) |
+| E6 | SharePoint REST list query with `HasUniqueRoleAssignments` (`$top=5000`) as an alternative way to find roots | 233 pages, 1,160,161 items, **83 min**, no throttling: slower than the Graph delta, so not a faster path. It found exactly **470** items with unique permissions, the same 470 as E1's `shared` rows: an independent confirmation of `hierarchicalsharing` on the whole library. | ✅ (path rejected, result confirms E1) |
 
 ### 2.2 Change detection at scale
 
@@ -97,6 +97,21 @@ D11 ("links grant nobody") stays safe, because it is narrower than SharePoint. B
 `grantedToIdentitiesV2` on organization and anyone links explicitly, and the product owner must know that people
 who redeemed a link lose that access in Agnes (decision N1 in the design).
 
+### 2.4b The permission model against what SharePoint allows
+
+A prototype of the design (P1): each fixture file's `/permissions` mapped with the table of design §3.2; each
+persona's principals from Entra (`transitiveMemberOf`, `accountEnabled`) and from the site groups through SharePoint
+REST (members by `AadObjectId`); a file is readable when its principals and the persona's intersect. Compared with
+what each persona can actually open (delegated download, §2.7):
+
+| Persona | Model = SharePoint? |
+|---|---|
+| `p-full`, `p-a-only`, `p-direct`, `p-none`, `p-admin`, `p-disabled` | yes, file for file |
+| `p-link` | no: SharePoint opens `B/linked.docx` (a redeemed organization link), the model does not. Intended (D11, N1). |
+
+No entry shape was unmapped. The model is therefore exact for direct user grants, an Entra security group, the site
+Members group (users added directly) and a unique-permission file, and narrower by design for redeemed links.
+
 ### 2.5 The read predicate (benchmark)
 
 Knowledge search candidate query, today's shape (`rank_cap` 20,000, `limit` 5,000), 2.92 M chunks, second run of each.
@@ -109,7 +124,17 @@ Knowledge search candidate query, today's shape (`rank_cap` 20,000, `limit` 5,00
 | **Readable ACL sets first, chunks joined through bindings** | **2.16 s** | **0.65 s** | **0.47 s** | **4 ms** |
 | Denormalized `acl_set_id` on chunks | 1.31 s | 0.73 s | **11.7 s** | 3 ms |
 
-Express the predicate as the caller's readable **ACL set ids** and join chunks through `sp_file_bindings`. Do not
+**At production scale** (B3: 12,657,164 chunks, 13 chunks per file as on the production instance, 13 GB):
+
+| Query shape | member, common term | member, rare term | member, two common words | narrow, common term | narrow, rare term | narrow, two common words |
+|---|---|---|---|---|---|---|
+| Today, no predicate | 1.39 s | 20 ms | 0.66 s | — | — | — |
+| `file_id IN (readable files)` | 7.02 s | 251 ms | 1.60 s | 5.93 s | 109 ms | 1.36 s |
+| Readable ACL sets first | 2.38 s | 132 ms | 0.69 s | 2.71 s | 103 ms | 0.76 s |
+| Readable ACL sets first + index `sp_file_bindings (acl_set_id, corpus_file_id) WHERE binding_state = 'verified'` | **2.33 s** | 414 ms | **0.66 s** | **1.95 s** | **9 ms** | **0.68 s** |
+
+Express the predicate as the caller's readable **ACL set ids** and join chunks through `sp_file_bindings`, with the
+covering index above. For common terms that costs 1.4–1.7× today's query at production scale. Do not
 build a list of readable file ids, and do not denormalize: the denormalized plan is as fast as today for broad readers
 but takes 12–14 s for narrow ones, because the full-text matches are filtered only after the heap fetch. A plan test
 with one broad and one narrow user must guard the query.

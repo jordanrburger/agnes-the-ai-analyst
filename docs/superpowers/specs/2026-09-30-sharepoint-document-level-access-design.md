@@ -522,11 +522,12 @@ How snapshots are built:
 
 ### 3.6 The read predicate
 
-**v6: the predicate is expressed as readable ACL sets first, then joined to chunks and files through the bindings.**
-The benchmark (validation §2.5, 2.92 M chunks, mirror-a shape) measured the per-file form below at 6.46 s for a
-broad reader where today's query takes 1.29 s; the ACL-set form takes 2.16 s for that reader and 0.47 s for a narrow
-one. A denormalized `acl_set_id` on chunks took 11.7 s for the narrow reader, so it is rejected. The build keeps a
-plan test with one broad and one narrow reader.
+**v6: the predicate is expressed as readable ACL sets first, then joined to chunks and files through the bindings,**
+with a covering index `sp_file_bindings (acl_set_id, corpus_file_id) WHERE binding_state = 'verified'`. The
+benchmark (validation §2.5, mirror-a shape) at production scale (12.7 M chunks): today's query 1.39 s for a common
+term; the per-file form below 7.02 s; the ACL-set form 2.33 s for a broad reader and 1.95 s for a narrow one. A
+denormalized `acl_set_id` on chunks took 11.7 s for a narrow reader at 2.9 M chunks, so it is rejected. The build
+keeps a plan test with one broad and one narrow reader.
 
 ```sql
 readable_sp_sets(user) :=
