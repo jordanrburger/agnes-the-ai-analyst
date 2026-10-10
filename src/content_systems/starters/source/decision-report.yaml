@@ -50,13 +50,13 @@ payload:
       answers: "What should be done about each problem?"
       presence: "required"
       max_words: 350
-      guidance: "One action per problem, from the action list, with owner and expected effect; monitor when the evidence is weak."
+      guidance: "One action per problem, from the action list, with owner and expected effect; when the evidence is insufficient, say so and choose monitor instead of an unsupported action."
     - id: "provenance"
       title: "Data and verification"
       answers: "Which numbers are verified, and how fresh is the data?"
       presence: "required"
       max_words: 200
-      guidance: "Verified against an approved metric or certified query, data age, and anything unverified."
+      guidance: "Report the verification status Agnes shows for each number (approved metric or certified query, data age) and name anything unverified. Writing that a number is verified never makes it verified; only Agnes' own verification does."
   hierarchy: Lead first, then the action list and status. Problems and recommendations follow in the same order; data and verification close the report.
   voice:
     rules:

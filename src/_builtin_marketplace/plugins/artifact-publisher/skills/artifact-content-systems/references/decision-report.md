@@ -45,9 +45,9 @@ Put each section's marker on its own line directly before the section's heading.
 - `<!-- cs:problems -->` **Problems and likely causes** — Why is each off-track or at-risk item where it is? (required; at most 500 words)
   For each problem, the likely cause as a hypothesis, the evidence for it and how sure we are.
 - `<!-- cs:recommendations -->` **Recommended actions** — What should be done about each problem? (required; at most 350 words)
-  One action per problem, from the action list, with owner and expected effect; monitor when the evidence is weak.
+  One action per problem, from the action list, with owner and expected effect; when the evidence is insufficient, say so and choose monitor instead of an unsupported action.
 - `<!-- cs:provenance -->` **Data and verification** — Which numbers are verified, and how fresh is the data? (required; at most 200 words)
-  Verified against an approved metric or certified query, data age, and anything unverified.
+  Report the verification status Agnes shows for each number (approved metric or certified query, data age) and name anything unverified. Writing that a number is verified never makes it verified; only Agnes' own verification does.
 
 ## Hierarchy
 
