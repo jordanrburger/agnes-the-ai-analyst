@@ -341,7 +341,7 @@ class LiveDataService:
             # valid empty answer, so say it is unavailable instead — no rows,
             # no count — and let the reader chrome show the error.
             return {
-                "columns": row.get("columns") or [],
+                "columns": [],
                 "row_count": None,
                 "truncated": False,
                 "refreshed_at": _iso(refreshed),
@@ -367,7 +367,7 @@ class LiveDataService:
         )
         withheld = verified_metrics.withholds_rows(verification)
         return {
-            "columns": row.get("columns") or (payload or {}).get("columns") or [],
+            "columns": [] if withheld else row.get("columns") or (payload or {}).get("columns") or [],
             "rows": [] if withheld else (payload or {}).get("rows") or [],
             "row_count": None if withheld else row.get("row_count") or 0,
             "truncated": False if withheld else bool(row.get("truncated")),

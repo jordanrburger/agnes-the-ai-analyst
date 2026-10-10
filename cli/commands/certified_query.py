@@ -142,8 +142,12 @@ def update_query(
     sql_file: Path | None = typer.Option(None, "--sql-file"),
     params_file: Path | None = typer.Option(None, "--params-file"),
     metric_id: str | None = typer.Option(None, "--metric-id"),
+    clear_metric_id: bool = typer.Option(False, "--clear-metric-id", help="Detach the query from its metric"),
 ):
     """Edit a certified query (owner or admin). A changed definition needs certifying again."""
+    if clear_metric_id and metric_id is not None:
+        typer.echo("Error: --metric-id and --clear-metric-id cannot be combined.", err=True)
+        raise typer.Exit(2)
     body: dict[str, Any] = {}
     if title is not None:
         body["title"] = title
@@ -155,6 +159,8 @@ def update_query(
         body["parameters"] = _read_json(params_file, "the parameters file")
     if metric_id is not None:
         body["metric_id"] = metric_id
+    if clear_metric_id:
+        body["metric_id"] = None
     if not body:
         typer.echo("Error: nothing to change.", err=True)
         raise typer.Exit(2)

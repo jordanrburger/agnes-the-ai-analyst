@@ -22,6 +22,11 @@ STRING_PARAM = [{"name": "c", "type": "string"}]
 INT_PARAM = [{"name": "n", "type": "int"}]
 
 
+def test_a_huge_integer_for_a_float_parameter_is_refused_not_a_crash():
+    specs = normalize_parameters([{"name": "x", "type": "float"}])
+    assert _code(lambda: bind("SELECT 1 WHERE 1 < $x", specs, {"x": 10**400})) == "invalid_parameter_value"
+
+
 def _code(call) -> str:
     with pytest.raises(CertifiedQueryError) as info:
         call()
