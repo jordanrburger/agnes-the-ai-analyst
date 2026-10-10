@@ -160,3 +160,24 @@ comment on it) to move its template edits to the React head. `/apps` and
 waiting for draft #3463, which follows.
 **Why:** A long-lived draft cannot hold a page's migration hostage.
 **Source:** keboola/agnes-the-ai-analyst#3132 (Q11), keboola/agnes-the-ai-analyst#3463
+
+### D17: Can a page add its own stylesheet?
+
+**Answer:** No. A new or migrated React page adds no `stylesheets` entry to its
+route record; its look comes from the patterns and `@keboola/design`. The
+entries that exist are frozen in `web/design-system-baseline.json` and only
+shrink. Supersedes D2.
+**Why:** Page CSS is how pages drift apart; one fix in `patterns.css` reaches
+every page.
+**Source:** `web/src/design-system-baseline.test.ts`, `.claude/rules/frontend-patterns.md`
+
+### D18: Does a new page sit on the white sheet or the grey canvas?
+
+**Answer:** The white sheet. A new app-chrome route record sets
+`"sheet": true` (admin chrome already gets a white container); without it the
+page shows the grey body canvas. Many older app-chrome SPA records predate
+this and still leave `sheet` unset; copy the key, not their omission.
+**Why:** The Jinja pages all sit on a white sheet, and a page left on the grey
+reads as a different product.
+**Source:** `app/web/spa.py` (`sheet`), `app/web/static/css/style-custom.css` (`body.page-sheet`), keboola/agnes-the-ai-analyst#3435
+

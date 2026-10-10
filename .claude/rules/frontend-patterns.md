@@ -5,7 +5,13 @@ paths: ["web/src/**"]
 # Frontend patterns
 
 Answered frontend questions live in `.claude/rules/frontend-decisions.md`;
-read it before asking one.
+read it before asking one. The quick map from what a page needs to the pattern
+that does it is `web/src/patterns/README.md`: read it before planning a page,
+and look a need up there before writing any markup of your own.
+
+These rules win over generic Keboola UI skills (for example a design-system
+skill that says to import `@keboola/design` components into a page): in Agnes
+the page's layout comes from an archetype and its slots from these patterns.
 
 ## Find the archetype first
 
@@ -79,8 +85,9 @@ plain result; only a passing test may read as working. It can hold several
 keys under one status (`keyFields`), starts compact unless something needs
 fixing, and the feature's `TrackedConnectionCard` keeps the last test result. Import each from its own file.
 `/admin/server-config` is the reference consumer; reach for `FormPage`
-first and these only when the settings outgrow it. Both sit in `SideNavPage`
-(`patterns/SideNavPage`), the layout for any page with a secondary sidebar: a
+first and these only when the settings outgrow it. Both render `SideNavPage`
+(`patterns/SideNavPage`) themselves; it is not an archetype a route can root
+in. It is the layout for a surface with a secondary sidebar: a
 `SideNav` column of sections that is part of the app chrome (full height, flush
 with the main menu, never scrolling with the content, a dropdown on phones), with
 the site footer moved into the content column while the page is shown. Use it for
@@ -102,6 +109,16 @@ enforced by `web/src/patterns/stories-coverage.test.ts` and published at
 Storybook*). Changing an
 existing archetype re-verifies every page already built on it in the same
 change, since every consumer shares the one implementation.
+
+## Filters come from the patterns
+
+A list's filters go in `IndexPage`'s `filter` slot (or `IndexSection`'s
+`facets`) and are built only from the shared filter patterns: at most one
+`ExclusiveFacetFilter` for an always-on scope or status, every optional filter
+in one `FacetFilter` menu with its `FacetChips` (an on/off filter is a facet
+in that menu; `FacetToggle` has no page styles yet). A feature does not build its own filter bar, and a
+design-system `Select` is not a list filter. The filter bars already in
+`web/src/features/` predate this rule; do not copy them.
 
 ## Design-system components, not page CSS
 
