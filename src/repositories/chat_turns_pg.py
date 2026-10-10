@@ -233,7 +233,8 @@ class ChatTurnsPgRepository:
             owner = (
                 conn.execute(
                     sa.text(
-                        "SELECT owner_gateway, generation, quiesce_generation, lease_expires_at > now() AS lease_live "
+                        "SELECT owner_gateway, generation, quiesce_generation, quiesce_sandbox_id, "
+                        "lease_expires_at > now() AS lease_live "
                         "FROM chat_owner WHERE chat_id = :chat_id FOR UPDATE"
                     ),
                     {"chat_id": chat_id},
@@ -248,7 +249,12 @@ class ChatTurnsPgRepository:
                 or not owner["lease_live"]
             ):
                 return StopQuiesce(False, "not_owner")
-            if owner["quiesce_generation"] is not None:
+            resuming = (
+                owner["quiesce_generation"] is not None
+                and int(owner["quiesce_generation"]) == generation
+                and owner["quiesce_sandbox_id"] == sandbox_id
+            )
+            if owner["quiesce_generation"] is not None and not resuming:
                 return StopQuiesce(False, "quiescing")
             turn = (
                 conn.execute(
@@ -359,7 +365,8 @@ class ChatTurnsPgRepository:
                         """WITH due AS MATERIALIZED (
                                SELECT chat_id, turn_id FROM chat_turns
                                WHERE stop_requested_at IS NOT NULL AND stop_confirmed_at IS NULL
-                                 AND exec_state IN ('reserved', 'delivered', 'ambiguous')
+                                 AND (exec_state IN ('reserved', 'delivered', 'ambiguous')
+                                      OR (exec_state IN ('ended', 'quiesced') AND evidence <> 'verified'))
                                  AND (stop_signalled_at IS NULL
                                       OR stop_signalled_at + make_interval(
                                            secs => LEAST(:base * power(2, GREATEST(stop_signal_attempts - 1, 0)), :cap)) <= now())
@@ -517,19 +524,23 @@ class ChatTurnsPgRepository:
             row = conn.execute(
                 sa.text(
                     "UPDATE chat_turns SET "
-                    "exec_state = CASE WHEN exec_state = 'quiesced' THEN 'quiesced' ELSE 'ended' END, "
-                    "exec_at = CASE WHEN exec_state = 'quiesced' THEN exec_at ELSE now() END, "
-                    "outcome = CASE WHEN outcome IS NULL AND CAST(:failure AS text) IS NOT NULL "
-                    "THEN CASE WHEN stop_requested_at IS NOT NULL AND CAST(:failure AS text) = 'cancelled' "
+                    "exec_state = CASE WHEN exec_state IN ('quiesced', 'ended') THEN exec_state ELSE 'ended' END, "
+                    "exec_at = CASE WHEN exec_state IN ('quiesced', 'ended') THEN exec_at ELSE now() END, "
+                    "outcome = CASE WHEN outcome IS NULL AND exec_state <> 'ended' "
+                    "AND CAST(:failure AS text) IS NOT NULL "
+                    "THEN CASE WHEN stop_requested_at IS NOT NULL "
+                    "AND CAST(:failure AS text) IN ('cancelled', 'no_answer') "
                     "THEN 'stopped' ELSE 'failed' END ELSE outcome END, "
-                    "outcome_reason = CASE WHEN outcome IS NULL AND CAST(:failure AS text) IS NOT NULL "
-                    "THEN CASE WHEN stop_requested_at IS NOT NULL AND CAST(:failure AS text) = 'cancelled' "
+                    "outcome_reason = CASE WHEN outcome IS NULL AND exec_state <> 'ended' "
+                    "AND CAST(:failure AS text) IS NOT NULL "
+                    "THEN CASE WHEN stop_requested_at IS NOT NULL "
+                    "AND CAST(:failure AS text) IN ('cancelled', 'no_answer') "
                     "THEN 'stopped_by_user' ELSE CAST(:failure AS text) END ELSE outcome_reason END, "
-                    "outcome_at = CASE WHEN outcome IS NULL AND CAST(:failure AS text) IS NOT NULL "
-                    "THEN now() ELSE outcome_at END, "
+                    "outcome_at = CASE WHEN outcome IS NULL AND exec_state <> 'ended' "
+                    "AND CAST(:failure AS text) IS NOT NULL THEN now() ELSE outcome_at END, "
                     f"{_raise_evidence(level, evidence_source)} "
                     "WHERE chat_id = :chat_id AND turn_id = :turn_id AND generation = :generation "
-                    f"AND exec_state <> 'ended' AND {_OWNED} "
+                    f"AND {_OWNED} "
                     "RETURNING stop_requested_at IS NOT NULL AS stopping"
                 ),
                 {

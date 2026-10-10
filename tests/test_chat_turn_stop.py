@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from types import SimpleNamespace
 
 import pytest
@@ -439,7 +440,7 @@ def test_the_sweep_signals_three_times_then_escalates_through_the_owner(monkeypa
 
     signalled, escalated = [], []
     monkeypatch.setattr(
-        agent_run_cancel, "signal_run", lambda chat_id, turn_id, run_id: signalled.append((chat_id, turn_id))
+        agent_run_cancel, "signal_turn", lambda chat_id, turn_id: signalled.append((chat_id, turn_id))
     )
     monkeypatch.setattr(
         agent_run_cancel,
@@ -454,3 +455,142 @@ def test_the_sweep_signals_three_times_then_escalates_through_the_owner(monkeypa
     assert outcomes == ["signalled", "signalled", "signalled", "escalated"]
     assert signalled == [("c1", "t1")] * 3
     assert escalated == [("c1", "t1", "gw-a")]
+
+
+def test_a_durable_stop_signal_writes_only_the_targeted_frame_and_announces_nothing(tmp_path, durable):
+    provider = VerifyingProvider()
+    mgr = _manager(tmp_path, provider)
+    fake = durable(mgr._repo)
+
+    async def run():
+        session, ws, live = await _open(mgr)
+        await mgr.send_user_message(session.id, "q1", sender_email="u@x", turn_id="t1")
+        fake.request_stop(session.id, "t1", "u")
+        before_frames = len(ws.sent)
+        before_rows = len(mgr._repo.list_messages(session.id))
+        results = [await mgr.signal_turn_cancel(session.id, "t1") for _ in range(3)]
+        changed = await mgr.signal_turn_cancel(session.id, "other")
+        cancels = [
+            json.loads(b)
+            for b in live.handle._stdin_buf
+            if b.strip().startswith(b"{") and json.loads(b).get("type") == "cancel"
+        ]
+        snapshot = (
+            results,
+            changed,
+            cancels,
+            [f["type"] for f in ws.sent[before_frames:]],
+            len(mgr._repo.list_messages(session.id)) - before_rows,
+            live.last_turn_outcome,
+        )
+        await _stop(mgr, provider)
+        return snapshot
+
+    results, changed, cancels, frames, rows, outcome = asyncio.run(run())
+    assert results == ["delivered"] * 3 and changed == "turn_changed"
+    assert cancels == [{"type": "cancel", "turn_id": "t1"}] * 3
+    assert "cancelled" not in frames and "tool_result" not in frames
+    assert rows == 0 and outcome is None
+
+
+def test_the_stop_request_signals_through_the_signal_only_path(monkeypatch):
+    from app.chat import agent_run_cancel
+
+    sent = []
+    monkeypatch.setattr(agent_run_cancel, "signal_turn", lambda chat_id, turn_id: sent.append(turn_id) or "delivered")
+    monkeypatch.setattr(
+        agent_run_cancel,
+        "signal_run",
+        lambda *args: (_ for _ in ()).throw(AssertionError("the announcing cancel must not be used")),
+    )
+    fake = FakeTurnsRepo(sessions=None)
+    fake.turns[("c1", "t1")] = {
+        "chat_id": "c1",
+        "turn_id": "t1",
+        "seq": 1,
+        "generation": 1,
+        "sandbox_id": "sbx",
+        "exec_state": "delivered",
+        "outcome": None,
+        "evidence": "unknown",
+        "evidence_source": None,
+        "stop_requested_at": None,
+        "stop_confirmed_at": None,
+        "stop_confirm_source": None,
+        "stop_signal_attempts": 0,
+    }
+    monkeypatch.setattr("src.repositories.chat_turns_repo", lambda: fake)
+    decisions = agent_run_cancel.request_turn_cancel("c1", ["t1"], "u")
+    assert decisions == [{"turn_id": "t1", "state": "requested", "signal": "delivered"}]
+    assert sent == ["t1"]
+
+
+def test_a_failed_teardown_is_resumed_by_a_later_sweep_without_a_reconnect(tmp_path, durable):
+    provider = VerifyingProvider()
+    mgr = _manager(tmp_path, provider)
+    fake = durable(mgr._repo)
+
+    async def run():
+        session, _ws, live = await _open(mgr)
+        await mgr.send_user_message(session.id, "q1", sender_email="u@x", turn_id="t1")
+        fake.request_stop(session.id, "t1", "u")
+        provider.verify_results = [None]
+        first = await mgr.stop_turn_teardown(session.id, "", turn_id="t1")
+        protected = (live.state, live.cancel_teardown_pending, session.id in mgr._live)
+        flagged = fake.get_owner(session.id)["quiesce_generation"]
+        second = await mgr.stop_turn_teardown(session.id, "", turn_id="t1")
+        snapshot = (
+            first,
+            protected,
+            flagged,
+            second,
+            dict(fake.turn(session.id, "t1")),
+            dict(fake.get_owner(session.id)),
+            session.id in mgr._live,
+            mgr._repo.get_session(session.id).sandbox_id,
+        )
+        await _stop(mgr, provider)
+        return snapshot
+
+    first, protected, flagged, second, turn, owner, hosted, ref = asyncio.run(run())
+    assert first is False
+    assert protected == (SessionState.DEAD, True, True)
+    assert flagged == 1
+    assert second is True
+    assert (turn["exec_state"], turn["outcome"], turn["stop_confirmed_at"]) == ("quiesced", "stopped", True)
+    assert owner["quiesce_generation"] is None
+    assert hosted is False and ref is None
+    assert provider.destroyed.count("fake-sbx-0") >= 2
+
+
+def test_recovery_cleans_up_under_the_original_session_lock_and_never_uses_the_generic_kill(
+    tmp_path, durable, monkeypatch
+):
+    provider = VerifyingProvider()
+    mgr = _manager(tmp_path, provider)
+    fake = durable(mgr._repo)
+    seen = []
+    original = mgr._kill_locked
+
+    async def watching(chat_id, **kwargs):
+        seen.append((mgr._get_session_lock(chat_id).locked(), mgr._live.get(chat_id) is not None))
+        await original(chat_id, **kwargs)
+
+    async def generic_kill(*args, **kwargs):
+        raise AssertionError("the generic kill re-acquires the lock and can hit a replacement session")
+
+    monkeypatch.setattr(mgr, "_kill_locked", watching)
+    monkeypatch.setattr(mgr, "kill", generic_kill)
+
+    async def run():
+        session, _ws, _live = await _open(mgr)
+        await mgr.send_user_message(session.id, "q1", sender_email="u@x", turn_id="t1")
+        fake.request_stop(session.id, "t1", "u")
+        recovered = await mgr.stop_turn_teardown(session.id, "", turn_id="t1")
+        hosted = session.id in mgr._live
+        await _stop(mgr, provider)
+        return recovered, hosted
+
+    recovered, hosted = asyncio.run(run())
+    assert recovered is True and hosted is False
+    assert seen == [(True, True)]

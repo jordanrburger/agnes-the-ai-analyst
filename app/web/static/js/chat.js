@@ -7333,10 +7333,23 @@ function _applyWatchedTurnState(state, chatId) {
 }
 
 const _durableChats = new Set();
+const _durableResolved = new Set();
 
 function _noteDurable(chatId, status) {
-  if (status && status.durable === true) _durableChats.add(chatId);
-  else if (status && status.state) _durableChats.delete(chatId);
+  if (!status || !status.state) return;
+  _durableResolved.add(chatId);
+  if (status.durable === true) _durableChats.add(chatId);
+  else _durableChats.delete(chatId);
+}
+
+async function _resolveDurable(chatId) {
+  if (_durableResolved.has(chatId)) return _durableChats.has(chatId);
+  try {
+    _noteDurable(chatId, await api(`/api/chat/sessions/${chatId}/status`));
+  } catch (_) {
+    return false;
+  }
+  return _durableChats.has(chatId);
 }
 
 const _turnWatcher = createTurnStatusWatcher({
@@ -14363,7 +14376,7 @@ async function _pollStopConfirmation(chatId, ids, generation, startedAt) {
 
 async function requestStop() {
   const chatId = currentChatId;
-  if (!chatId || !_durableChats.has(chatId)) {
+  if (!chatId || !(await _resolveDurable(chatId))) {
     _sendSocketCancel();
     return;
   }

@@ -183,12 +183,13 @@ class FakeTurnsRepo:
         self.calls.append("record_done")
         with self.lock:
             turn = self._live_turn(chat_id, turn_id, owner, generation)
-            if turn is None or turn["exec_state"] == "ended":
+            if turn is None:
                 return False
-            if turn["exec_state"] != "quiesced":
+            was_ended = turn["exec_state"] == "ended"
+            if not was_ended and turn["exec_state"] != "quiesced":
                 turn["exec_state"] = "ended"
-            if turn["outcome"] is None and failure_reason is not None:
-                if turn["stop_requested_at"] is not None and failure_reason == "cancelled":
+            if turn["outcome"] is None and failure_reason is not None and not was_ended:
+                if turn["stop_requested_at"] is not None and failure_reason in ("cancelled", "no_answer"):
                     turn.update(outcome="stopped", outcome_reason="stopped_by_user")
                 else:
                     turn.update(outcome="failed", outcome_reason=failure_reason)
@@ -335,7 +336,8 @@ class FakeTurnsRepo:
             row = self._held(chat_id, gateway, generation)
             if row is None or not row["lease_live"]:
                 return StopQuiesce(False, "not_owner")
-            if row["quiesce_generation"] is not None:
+            resuming = row["quiesce_generation"] == generation and row["quiesce_sandbox_id"] == sandbox_id
+            if row["quiesce_generation"] is not None and not resuming:
                 return StopQuiesce(False, "quiescing")
             turn = self.turns.get((chat_id, turn_id))
             if turn is None or turn["stop_requested_at"] is None:
@@ -391,7 +393,10 @@ class FakeTurnsRepo:
                 for t in self.turns.values()
                 if t["stop_requested_at"] is not None
                 and t["stop_confirmed_at"] is None
-                and t["exec_state"] in ("reserved", "delivered", "ambiguous")
+                and (
+                    t["exec_state"] in ("reserved", "delivered", "ambiguous")
+                    or (t["exec_state"] in ("ended", "quiesced") and t["evidence"] != "verified")
+                )
             ][:limit]
             claimed = []
             for turn in due:

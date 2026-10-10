@@ -29,6 +29,7 @@ def signals(monkeypatch):
         return "delivered"
 
     monkeypatch.setattr(agent_run_cancel, "signal_run", signal)
+    monkeypatch.setattr(agent_run_cancel, "signal_turn", lambda chat_id, turn_id: signal(chat_id, turn_id, ""))
     return sent
 
 
@@ -230,7 +231,7 @@ def test_a_failed_signal_is_reported_as_pending_retry_and_the_request_stays(dura
     def broken(chat_id, turn_id, run_id):
         raise RuntimeError("no route to the owner")
 
-    monkeypatch.setattr(agent_run_cancel, "signal_run", broken)
+    monkeypatch.setattr(agent_run_cancel, "signal_turn", lambda chat_id, turn_id: broken(chat_id, turn_id, ""))
     client, _repo, session = _client_and_session()
     _seed(durable, session.id, "t1")
     response = _cancel(client, session.id, ["t1"])

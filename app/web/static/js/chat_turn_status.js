@@ -31,10 +31,17 @@ export function stopTargetIds({ tracked, streamingTurnId, turnInFlight }) {
   return [...ids].slice(0, STOP_MAX_TURNS);
 }
 
+const STOP_EXEC_STATES = new Set(["reserved", "delivered", "ambiguous"]);
+
 export function pendingStopIds(turns) {
   if (!Array.isArray(turns)) return [];
   return turns
-    .filter((t) => t && typeof t.turn_id === "string" && PENDING_TURN_STATES.has(t.state))
+    .filter(
+      (t) =>
+        t &&
+        typeof t.turn_id === "string" &&
+        (STOP_EXEC_STATES.has(t.exec_state) || (!t.exec_state && PENDING_TURN_STATES.has(t.state))),
+    )
     .map((t) => t.turn_id)
     .slice(0, STOP_MAX_TURNS);
 }

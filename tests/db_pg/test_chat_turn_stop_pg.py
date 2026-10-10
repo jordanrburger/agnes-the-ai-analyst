@@ -155,8 +155,24 @@ def test_an_unverified_done_does_not_confirm_a_stop(repo, chat_id):
     turn = repo.get_turn(chat_id, "t1")
     assert (turn["evidence"], turn["stop_confirmed_at"]) == ("unverified", None)
     assert repo.request_stop(chat_id, "t1", "u_one").state == STOP_REQUESTED
-    assert _done(repo, chat_id, "t1", generation, verified=True) is False
     assert repo.stop_state(chat_id, "t1") == "requested"
+    assert [c["turn_id"] for c in repo.claim_unconfirmed_stops(10)] == ["t1"]
+
+
+def test_a_later_verified_proof_for_an_ended_turn_upgrades_evidence_without_a_second_transition(repo, chat_id):
+    generation = repo.acquire_owner(chat_id, A, LEASE)
+    _deliver(repo, chat_id, "t1", generation)
+    repo.request_stop(chat_id, "t1", "u_one")
+    assert _done(repo, chat_id, "t1", generation, verified=False)
+    ended = repo.get_turn(chat_id, "t1")
+    assert (ended["exec_state"], ended["outcome"], ended["evidence"]) == ("ended", "stopped", "unverified")
+    assert _done(repo, chat_id, "t1", generation, verified=True, failure="cancelled")
+    proven = repo.get_turn(chat_id, "t1")
+    assert (proven["exec_state"], proven["outcome"], proven["evidence"]) == ("ended", "stopped", "verified")
+    assert proven["exec_at"] == ended["exec_at"]
+    assert proven["stop_confirmed_at"] is not None and proven["stop_confirm_source"] == "executor_end"
+    assert _done(repo, chat_id, "t1", generation, verified=False)
+    assert repo.get_turn(chat_id, "t1")["evidence"] == "verified"
 
 
 def test_a_later_verified_proof_upgrades_unverified_evidence_and_confirms_the_stop(repo, chat_id):
@@ -353,3 +369,13 @@ def test_an_unconfirmed_request_is_listed_even_after_the_turn_ended(repo, chat_i
     listed = repo.list_turns(chat_id, [])
     assert [(t["turn_id"], t["stop_requested_at"] is not None) for t in listed] == [("t1", True)]
     assert repo.request_stop(chat_id, "t1", "u_one").state != STOP_STOPPED
+
+
+def test_a_pending_quiesce_for_the_same_sandbox_is_resumed_and_another_one_is_not(repo, chat_id):
+    generation = repo.acquire_owner(chat_id, A, LEASE)
+    _deliver(repo, chat_id, "t1", generation)
+    repo.request_stop(chat_id, "t1", "u_one")
+    assert repo.begin_stop_quiesce(chat_id, A, generation, "t1", SANDBOX).begun
+    assert repo.begin_stop_quiesce(chat_id, A, generation, "t1", SANDBOX).begun
+    assert repo.begin_quiesce(chat_id, A, generation, "other-sbx")
+    assert repo.begin_stop_quiesce(chat_id, A, generation, "t1", SANDBOX).reason == "quiescing"

@@ -2332,17 +2332,41 @@ class ChatManager:
         finally:
             inbound.publish_kill_ack(chat_id, op_id, ok=verified is True, reason=reason)
 
+    async def signal_turn_cancel(self, chat_id: str, turn_id: str) -> str:
+        live = self._live.get(chat_id)
+        if live is None or live.handle is None:
+            if live is None:
+                this_gw = routing.this_gateway_id()
+                owner = await asyncio.to_thread(routing.owner_of, chat_id)
+                if owner is not None and owner != this_gw:
+                    await inbound.publish_control(chat_id, "cancel", extra={"turn_id": turn_id, "signal_only": "1"})
+                    return CANCEL_PUBLISHED
+            return CANCEL_NO_RUNNER
+        payload = json.dumps({"type": "cancel", "turn_id": turn_id}) + "\n"
+        async with live._stdin_lock:
+            if turn_id not in live.turns_undone:
+                return CANCEL_TURN_CHANGED
+            live.handle.stdin.write(payload.encode("utf-8"))
+            await live.handle.stdin.drain()
+        return CANCEL_DELIVERED
+
     async def stop_turn_teardown(self, chat_id: str, op_id: str = "", *, turn_id: str) -> bool:
         recovered = False
-        live: LiveSession | None = None
         try:
             async with self._get_session_lock(chat_id):
                 live = self._live.get(chat_id)
                 barrier = live._stdin_lock if live is not None else contextlib.nullcontext()
                 async with barrier:
-                    recovered = await self._durable.escalate_stop(chat_id, turn_id, live)
-            if recovered and live is not None and self._live.get(chat_id) is live:
-                await self.kill(chat_id, reason="stop_teardown")
+                    if live is not None:
+                        live.cancel_teardown_pending = True
+                    try:
+                        recovered = await self._durable.escalate_stop(chat_id, turn_id, live)
+                    finally:
+                        if live is not None and live.state != SessionState.DEAD:
+                            live.cancel_teardown_pending = False
+                if recovered and live is not None and self._live.get(chat_id) is live:
+                    live.cancel_teardown_pending = False
+                    await self._kill_locked(chat_id, reason="stop_teardown")
             return recovered
         except Exception:
             logger.exception("stop teardown failed for %s", chat_id)
@@ -8325,7 +8349,12 @@ class ChatManager:
                             # LiveSession.inbound_task) — stop consuming
                             # instead of racing the pending cancellation.
                             return
-                        if command == "cancel":
+                        if command == "cancel" and entry.get("signal_only") and entry.get("turn_id"):
+                            try:
+                                await self.signal_turn_cancel(chat_id, str(entry["turn_id"]))
+                            except Exception:
+                                logger.exception("inbound consumer: remote stop signal failed for %s", chat_id)
+                        elif command == "cancel":
                             try:
                                 await self.cancel(
                                     chat_id,

@@ -337,7 +337,7 @@ def chat_cost(
         typer.echo(f"  note: {note}")
 
 
-_STOP_PENDING_STATES = ("queued", "running")
+_STOP_EXEC_STATES = ("reserved", "delivered", "ambiguous")
 
 
 @chat_app.command("stop")
@@ -365,7 +365,7 @@ def chat_stop(
             raise typer.Exit(1)
         if status.status_code != 200:
             _fail(status)
-        turn_ids = [t["turn_id"] for t in (status.json().get("turns") or []) if t.get("state") in _STOP_PENDING_STATES]
+        turn_ids = [t["turn_id"] for t in (status.json().get("turns") or []) if t.get("exec_state") in _STOP_EXEC_STATES]
         if not turn_ids:
             typer.echo("Nothing is running in this conversation.")
             return

@@ -685,6 +685,12 @@ console.log(JSON.stringify({
   stillPending: stopTargetsFromStatus(["a", "gone"], [pending("a", "running"), pending("b", "queued")]),
   unknownPage: stopTargetsFromStatus([], [pending("a", "running"), pending("b", "queued"), { turn_id: "c", state: "completed" }]),
   none: stopTargetsFromStatus([], undefined),
+  byExecution: stopTargetsFromStatus([], [
+    { turn_id: "answered", state: "completed", exec_state: "delivered", evidence: "unknown" },
+    { turn_id: "stale", state: "stale", exec_state: "delivered", evidence: "unknown" },
+    { turn_id: "over", state: "completed", exec_state: "ended", evidence: "verified" },
+    { turn_id: "gone", state: "interrupted", exec_state: "quiesced", evidence: "verified" },
+  ]),
 }));
 """
     )
@@ -695,6 +701,7 @@ console.log(JSON.stringify({
     assert out["stillPending"] == ["a"]
     assert out["unknownPage"] == ["a", "b"]
     assert out["none"] == []
+    assert out["byExecution"] == ["answered", "stale"]
 
 
 def test_the_stop_poll_ends_only_when_no_asked_turn_is_still_requested_and_gives_up_after_two_minutes() -> None:

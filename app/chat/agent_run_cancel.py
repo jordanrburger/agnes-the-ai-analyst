@@ -198,7 +198,7 @@ def request_turn_cancel(chat_id: str, turn_ids: list[str], user_id: str) -> list
         decision: dict[str, Any] = {"turn_id": turn_id, "state": request.state, "signal": None}
         if request.state == CHAT_STOP_REQUESTED:
             try:
-                decision["signal"] = signal_run(chat_id, turn_id, request.run_id or "")
+                decision["signal"] = signal_turn(chat_id, turn_id)
             except Exception:
                 logger.warning(
                     "chat turn %s of %s: the stop signal could not be sent; the sweep retries it",
@@ -235,7 +235,7 @@ def _retry_one_turn_stop(row: Mapping[str, Any]) -> str:
     if not owner.resolved:
         return "skipped"
     if int(row.get("attempts") or 0) < TARGETED_SIGNAL_ATTEMPTS:
-        signal_run(chat_id, turn_id, "")
+        signal_turn(chat_id, turn_id)
         return "signalled"
     return _escalate_turn_stop(chat_id, turn_id, owner.owner)
 
@@ -252,6 +252,19 @@ def _escalate_turn_stop(chat_id: str, turn_id: str, owner: str | None) -> str:
         return "skipped"
     _on_loop(loop, manager.stop_turn_teardown(chat_id, op_id, turn_id=turn_id))
     return "escalated"
+
+
+def signal_turn(chat_id: str, turn_id: str) -> str:
+    manager, loop = _manager_and_loop()
+    if manager is not None and loop is not None:
+        outcome = _on_loop(loop, manager.signal_turn_cancel(chat_id, turn_id))
+        return SIGNAL_FORWARDED if outcome == "published" else str(outcome)
+    from app.chat import routing
+
+    if routing.owner_of(chat_id) is None:
+        return SIGNAL_NOT_RUNNING_HERE
+    _publish(chat_id, CONTROL_CANCEL, {"turn_id": turn_id, "signal_only": "1"})
+    return SIGNAL_FORWARDED
 
 
 def retry_unconfirmed(limit: int = SWEEP_BATCH) -> dict[str, Any]:

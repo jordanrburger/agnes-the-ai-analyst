@@ -450,9 +450,12 @@ class TestChatStop:
             {
                 "state": "running",
                 "turns": [
-                    {"turn_id": "t0", "state": "completed"},
-                    {"turn_id": "t1", "state": "running"},
-                    {"turn_id": "t2", "state": "queued"},
+                    {"turn_id": "t0", "state": "completed", "exec_state": "ended"},
+                    {"turn_id": "t1", "state": "running", "exec_state": "delivered"},
+                    {"turn_id": "t2", "state": "queued", "exec_state": "delivered"},
+                    {"turn_id": "t3", "state": "completed", "exec_state": "delivered"},
+                    {"turn_id": "t4", "state": "stale", "exec_state": "ambiguous"},
+                    {"turn_id": "t5", "state": "interrupted", "exec_state": "quiesced"},
                 ],
             },
         )
@@ -475,7 +478,7 @@ class TestChatStop:
         assert result.exit_code == 0, result.output
         assert mock_get.call_args.args[0] == "/api/chat/sessions/chat_1/status"
         assert mock_post.call_args.args[0] == "/api/chat/sessions/chat_1/turns/cancel"
-        assert mock_post.call_args.kwargs["json"] == {"turn_ids": ["t1", "t2"]}
+        assert mock_post.call_args.kwargs["json"] == {"turn_ids": ["t1", "t2", "t3", "t4"]}
         assert "Stop requested" in result.output
         assert "t1: requested" in result.output
 
@@ -492,7 +495,7 @@ class TestChatStop:
         assert "Stop requested" not in result.output
 
     def test_stop_says_so_when_nothing_is_running(self):
-        status = _resp(200, {"state": "idle", "turns": [{"turn_id": "t0", "state": "completed"}]})
+        status = _resp(200, {"state": "idle", "turns": [{"turn_id": "t0", "state": "completed", "exec_state": "ended"}]})
         with (
             patch("cli.commands.chat.api_get", return_value=status),
             patch("cli.commands.chat.api_post") as mock_post,

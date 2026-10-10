@@ -2062,7 +2062,7 @@ chat turn a recorded thing instead of an in-memory one. See
   onto the same verified-stop machinery as the agent-run cancel, not a second
   lifecycle. It records a stop request on each named turn (and flags the turn's
   chat `agent_runs` row in the same transaction), then signals the executing
-  turn with its turn id. The request is `requested` and stays so until the turn's
+  turn with its turn id through a signal-only path: one targeted cancel frame to the runner, no `cancelled` broadcast and no transcript row, so retries repeat nothing and the page keeps showing the answer as running until proof. The request is `requested` and stays so until the turn's
   evidence reaches `verified` after the request: its `done` with executor-end
   proof, a dispatch refused before the write, or a verified termination of its
   sandbox. Confirmation is its own write-once timestamp and never rewrites the
@@ -2074,7 +2074,7 @@ chat turn a recorded thing instead of an in-memory one. See
   that the request is unresolved, that the target is the executing turn by
   execution state, that this gateway owns the chat (or acquires it when the lease
   lapsed), and that the session's sandbox is the one recorded when the turn was
-  dispatched. Any check failing leaves the request `requested` and destroys
+  dispatched. A teardown that could not be verified leaves the session dead but protected from cleanup, and the next sweep resumes the same pending quiesce for that sandbox and turn without a browser reconnect; the session is removed under the same lock that ran the teardown. Any check failing leaves the request `requested` and destroys
   nothing, so a delayed escalation can never reach a later turn or a replacement
   sandbox. A queued target is never escalated; the runner drops it unstarted.
   Turns of the destroyed sandbox that were delivered behind the target end as
