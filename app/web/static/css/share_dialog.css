@@ -88,7 +88,7 @@
 .share-dialog__option .share-dialog__ico { width: 28px; height: 28px; border-radius: 7px; }
 .share-dialog__ico svg { width: 16px; height: 16px; }
 .share-dialog__ico--info { background: var(--ds-accent-info-bg); color: var(--ds-accent-info-ink); }
-.share-dialog__ico--warn { background: var(--ds-accent-warn-bg); color: var(--ds-accent-warn-ink); }
+.share-dialog__ico--warn { background: var(--ds-accent-warn-bg); color: var(--ds-accent-warn-icon); }
 .share-dialog__ico--danger { background: var(--ds-accent-danger-bg); color: var(--ds-accent-danger-ink); }
 
 .share-dialog__main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }

@@ -1105,7 +1105,7 @@ html[data-ui-layout="rail"] .rail-chatsec.is-collapsed .rail-chatsec-toggle[data
     height: 6px;
     margin-left: 2px;
     border-radius: 50%;
-    background: var(--ds-accent-warn-ink);
+    background: var(--ds-accent-warn-icon);
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -1274,12 +1274,12 @@ html[data-ui-layout="rail"] .rail.rail-icon-mode #nav-chats[data-attention]::aft
     width: 8px;
     height: 8px;
     border-radius: 50%;
-    background: var(--ds-accent-warn-ink);
+    background: var(--ds-accent-warn-icon);
     box-shadow: 0 0 0 2px var(--ds-surface);
 }
 
 html[data-ui-layout="rail"] .rail-history .cloud-chat-list-status[data-state="attention"] {
-    background: var(--ds-accent-warn-ink);
+    background: var(--ds-accent-warn-icon);
     box-shadow: 0 0 0 2px var(--ds-accent-warn-bg);
     animation: cloud-chat-status-pulse 2s ease-in-out infinite;
 }

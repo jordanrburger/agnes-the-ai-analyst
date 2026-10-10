@@ -1,10 +1,10 @@
 ### Changed
-- **Warning notes read as amber, not brown.** A warning note's text is now the
-  normal text colour, with an amber warning icon in front of it, on its amber
-  tint without a border. Before, the whole sentence was a dark amber that most
-  people read as brown: any amber dark enough to pass 4.5:1 for text on white
-  looks brown, so the colour now sits on the icon instead (new
-  `--ds-accent-warn-icon` token, 3.2:1 or better on white and on the tint).
+- **Warnings read as amber, not brown.** Warning text across the app is a
+  warmer, more orange amber (`#b45309`, 5.0:1 on white) instead of the olive
+  `#a16207` most people read as brown. Warning icons and status dots use a
+  brighter amber (new `--ds-accent-warn-icon`, `#d47206`, 3.2:1 or better on
+  white and on the warning tint), and a warning note no longer draws a border
+  around its tint.
 
 ### Fixed
 - **Toolbar and row buttons are easy to tap on a phone.** On touch screens,

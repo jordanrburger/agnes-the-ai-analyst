@@ -462,10 +462,12 @@ tr.is-checked:hover,
 .note--warn {
   border-color: transparent;
   background: var(--ds-warn-bg);
-  color: var(--ds-text-primary);
+  color: var(--ds-warn-ink);
 }
 
-.note--warn .note__icon {
+.note--warn .note__icon,
+[class~='tw:text-warning'] svg,
+svg[class~='tw:text-warning'] {
   color: var(--ds-accent-warn-icon);
 }
 

@@ -24,7 +24,7 @@
       "destructive": "209 34 34",
       "destructiveForeground": "255 255 255",
       "success": "15 118 110",
-      "warning": "161 98 7",
+      "warning": "180 83 9",
       "info": "7 89 133"
     },
     "colorsDark": {
@@ -99,10 +99,10 @@
         "--ds-info-ink": "#075985",
         "--ds-info-line": "#7dd3fc",
         "--ds-warn-bg": "#fff7e8",
-        "--ds-warn-ink": "#a16207",
+        "--ds-warn-ink": "#b45309",
         "--ds-warn-line": "#f6dfb4",
         "--ds-accent-warn-bg": "#fff7e8",
-        "--ds-accent-warn-ink": "#a16207",
+        "--ds-accent-warn-ink": "#b45309",
         "--ds-accent-warn-line": "#f6dfb4",
         "--ds-accent-warn-icon": "#d47206",
         "--ds-accent-success-bg": "#e6f6f4",
