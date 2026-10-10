@@ -46,17 +46,6 @@ def _approved(item_id: str, **attributes) -> dict:
     return {"type": KAI_MEMORY_TYPE, "id": item_id, "attributes": base}
 
 
-def test_fixture_yields_two_notes_and_two_unreadable_ids():
-    client, session = _client()
-    result = read_approved_notes(client)
-    assert isinstance(result, KaiRead)
-    assert [n.uuid for n in result.notes] == [FIRST, SECOND]
-    assert result.unreadable_ids == (ARCHIVED, NO_CONTENT)
-    assert result.schema_missing is False
-    assert result.listed == len(FIXTURE["data"])
-    assert session.get.call_args.args[0].endswith(f"/repository/{KAI_MEMORY_TYPE}")
-
-
 def test_pending_notes_are_not_returned_and_not_unreadable():
     client, _ = _client()
     result = read_approved_notes(client)
@@ -65,8 +54,13 @@ def test_pending_notes_are_not_returned_and_not_unreadable():
 
 
 def test_note_fields_are_parsed():
-    client, _ = _client()
-    first, second = read_approved_notes(client).notes
+    client, session = _client()
+    result = read_approved_notes(client)
+    assert session.get.call_args.args[0].endswith(f"/repository/{KAI_MEMORY_TYPE}")
+    assert result.unreadable_ids == (ARCHIVED, NO_CONTENT)
+    assert result.schema_missing is False
+    assert result.listed == len(FIXTURE["data"])
+    first, second = result.notes
     assert first == KaiNote(
         uuid=FIRST,
         content="Our fiscal year starts in July.",
@@ -86,21 +80,16 @@ def test_last_updated_is_timezone_aware():
     assert parsed.utcoffset() == timedelta(0)
 
 
-@pytest.mark.parametrize(
-    "stamp, expected_offset",
-    [
-        ("2026-09-30T12:15:00+02:00", timedelta(hours=2)),
-        ("2026-09-30T12:15:00", timedelta(0)),
-        ("2026-09-30T12:15:00.123Z", timedelta(0)),
-    ],
-)
-def test_last_updated_variants_are_aware(stamp, expected_offset):
-    item = _approved(FIRST)
-    item["meta"] = {"lastUpdated": stamp}
-    client, _ = _client(body={"data": [item]})
-    parsed = read_approved_notes(client).notes[0].last_updated
-    assert parsed is not None
-    assert parsed.utcoffset() == expected_offset
+def test_last_updated_variants_are_aware():
+    variants = {
+        "s0": ("2026-09-30T12:15:00+02:00", timedelta(hours=2)),
+        "s1": ("2026-09-30T12:15:00", timedelta(0)),
+        "s2": ("2026-09-30T12:15:00.123Z", timedelta(0)),
+    }
+    items = [{**_approved(item_id), "meta": {"lastUpdated": stamp}} for item_id, (stamp, _) in variants.items()]
+    client, _ = _client(body={"data": items})
+    offsets = {note.uuid: note.last_updated.utcoffset() for note in read_approved_notes(client).notes}
+    assert offsets == {item_id: offset for item_id, (_, offset) in variants.items()}
 
 
 def test_unparseable_last_updated_does_not_make_the_note_unreadable():
@@ -145,9 +134,8 @@ def test_note_over_the_cap_is_unreadable():
     assert result.unreadable_ids == (FIRST,)
 
 
-@pytest.mark.parametrize(
-    "attributes",
-    [
+def test_malformed_attributes_are_unreadable():
+    variants = [
         {"content": 5},
         {"content": None},
         {"chatId": 7},
@@ -155,26 +143,23 @@ def test_note_over_the_cap_is_unreadable():
         {"createdBy": 3},
         {"status": "Approved"},
         {"status": None},
-    ],
-)
-def test_malformed_attributes_are_unreadable(attributes):
-    client, _ = _client(body={"data": [_approved(FIRST, **attributes)]})
+    ]
+    ids = tuple(f"m{i}" for i in range(len(variants)))
+    items = [_approved(item_id, **attributes) for item_id, attributes in zip(ids, variants, strict=True)]
+    client, _ = _client(body={"data": items})
     result = read_approved_notes(client)
     assert result.notes == ()
-    assert result.unreadable_ids == (FIRST,)
+    assert result.unreadable_ids == ids
 
 
-@pytest.mark.parametrize(
-    "item",
-    [
-        {"type": KAI_MEMORY_TYPE, "id": FIRST},
-        {"type": KAI_MEMORY_TYPE, "id": FIRST, "attributes": "text"},
-        {"type": KAI_MEMORY_TYPE, "id": FIRST, "attributes": None},
-    ],
-)
-def test_missing_or_non_object_attributes_are_unreadable(item):
-    client, _ = _client(body={"data": [item]})
-    assert read_approved_notes(client) == KaiRead((), (FIRST,), False, 1)
+def test_missing_or_non_object_attributes_are_unreadable():
+    items = [
+        {"type": KAI_MEMORY_TYPE, "id": "a0"},
+        {"type": KAI_MEMORY_TYPE, "id": "a1", "attributes": "text"},
+        {"type": KAI_MEMORY_TYPE, "id": "a2", "attributes": None},
+    ]
+    client, _ = _client(body={"data": items})
+    assert read_approved_notes(client) == KaiRead((), ("a0", "a1", "a2"), False, 3)
 
 
 def test_non_object_entries_and_missing_ids_are_reported_with_the_sentinel():
@@ -187,24 +172,24 @@ def test_non_object_entries_and_missing_ids_are_reported_with_the_sentinel():
     assert result.unreadable_ids == ("<no id>",) * 4
 
 
-@pytest.mark.parametrize("body", [{"data": None}, {"data": {}}])
-def test_non_list_data_field_raises(body):
-    client, _ = _client(body=body)
-    with pytest.raises(MetastoreApiError) as caught:
-        read_approved_notes(client)
-    assert caught.value.status == 200
+def test_non_list_data_field_raises():
+    for body in ({"data": None}, {"data": {}}):
+        client, _ = _client(body=body)
+        with pytest.raises(MetastoreApiError) as caught:
+            read_approved_notes(client)
+        assert caught.value.status == 200
 
 
-@pytest.mark.parametrize("status", ["pending", "rejected"])
-def test_blank_content_on_a_non_approved_note_is_not_unreadable(status):
-    client, _ = _client(body={"data": [_approved(FIRST, status=status, content="")]})
-    assert read_approved_notes(client) == KaiRead((), (), False, 1)
+def test_blank_content_on_a_non_approved_note_is_not_unreadable():
+    items = [_approved("p0", status="pending", content=""), _approved("p1", status="rejected", content="")]
+    client, _ = _client(body={"data": items})
+    assert read_approved_notes(client) == KaiRead((), (), False, 2)
 
 
-@pytest.mark.parametrize("content", ["", "   \n\t"])
-def test_blank_content_on_an_approved_note_is_unreadable(content):
-    client, _ = _client(body={"data": [_approved(FIRST, content=content)]})
-    assert read_approved_notes(client) == KaiRead((), (FIRST,), False, 1)
+def test_blank_content_on_an_approved_note_is_unreadable():
+    items = [_approved("b0", content=""), _approved("b1", content="   \n\t")]
+    client, _ = _client(body={"data": items})
+    assert read_approved_notes(client) == KaiRead((), ("b0", "b1"), False, 2)
 
 
 def test_untrusted_ids_are_logged_with_repr(caplog):
