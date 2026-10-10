@@ -161,6 +161,7 @@ class TestRegistration:
             "voice-call-post",
             "voice-call-sweep",
             "artifacts-refresh",
+            "artifacts-filtered-run",
             "artifact-webhook-deliver",
             "artifact-watch-deliver",
             "artifact-watch-relay",

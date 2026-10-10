@@ -58,6 +58,8 @@ _COHORT: dict[str, tuple[str, str]] = {
     # results (Task 2 REST, Task 3 MCP, Task 4 CLI).
     "/api/artifacts/{artifact_id}/content": ("artifact read", "artifact_read"),
     "/api/artifacts/{artifact_id}/data/{name}": ("artifact query", "artifact_query"),
+    "/api/artifacts/{artifact_id}/data/{name}/runs": ("artifact query", "artifact_query"),
+    "/api/artifacts/{artifact_id}/data/{name}/runs/{run_key}": ("artifact query", "artifact_query"),
     # Node-graph node types with caller-scoped counts (TCRD-250): the head
     # of the Library's Knowledge tab, and an agent's way to learn which
     # types exist before spending a `graph_search` call. Joins its
@@ -420,6 +422,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     # themselves (Task 10) shipped in the same plan.
     "/api/artifacts": ("artifact list", "artifact_list"),
     "/api/artifacts/facets": ("artifact facets", "artifact_facets"),
+    "/api/artifact-starters/{kind}": ("artifact starter", "artifact_starter_get"),
     "/api/artifacts/{artifact_id}": ("artifact show", "artifact_get"),
     "/api/artifacts/{artifact_id}/versions": ("artifact update", "artifact_update"),
     # Wave 3: edit one version's summary + keywords after publishing.
@@ -1254,6 +1257,10 @@ _EXEMPT: dict[str, str] = {
         "coupling a metric to a certified query is an owner/admin governance decision, reached by "
         "`agnes admin metrics reference`; an agent reads the link in `approval.reference` of `metric_get` "
         "and cannot change it, so there is no MCP tool"
+    ),
+    "/api/metric-approvals/{metric_id}/policy": (
+        "the owner's refresh-on-open switch, reached by `agnes admin metrics policy`; an agent reads it in the "
+        "`approval` block of `metric_get` and cannot change it, so there is no MCP tool"
     ),
     "/api/metric-approvals/{metric_id}/revoke": (
         "revoking a metric approval is an owner/admin governance decision, reached by "

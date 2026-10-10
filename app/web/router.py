@@ -13331,10 +13331,6 @@ def artifacts_handoff(
 # `/{full_path:path}` catch-all just below — so Starlette's registration-
 # order matching resolves them before the catch-all swallows the path (the
 # same reasoning `artifacts_handoff` above already documents for itself).
-# `/artifacts/design-systems` is registered BEFORE
-# `/artifacts/{artifact_id}` for the same reason: a literal segment
-# must win the match race against a variable one declared later, or
-# "design-systems" would be captured as a `artifact_id`.
 #
 # Every route below builds its context directly from the service/repos
 # (never an internal HTTP call to `/api/artifacts*`) and spreads
@@ -13466,7 +13462,19 @@ async def artifacts_index_alias(request: Request):
     return RedirectResponse(url=f"/artifacts?{query}" if query else "/artifacts", status_code=308)
 
 
-_ALL_CONTENT_SYSTEMS = 1_000_000
+def _systems_tab_url(view: str, request: Request) -> str:
+    kept = [(k, v) for k, v in request.query_params.multi_items() if k != "view"]
+    return "/artifacts?" + urlencode([("view", view), *kept])
+
+
+@router.get("/artifacts/design-systems", response_class=HTMLResponse)
+async def artifacts_design_systems_alias(request: Request):
+    return RedirectResponse(url=_systems_tab_url("design-systems", request), status_code=308)
+
+
+@router.get("/artifacts/content-systems", response_class=HTMLResponse)
+async def artifacts_content_systems_alias(request: Request):
+    return RedirectResponse(url=_systems_tab_url("content-systems", request), status_code=308)
 
 
 def _content_system_viewer(user: dict) -> str:
@@ -13476,80 +13484,6 @@ def _content_system_viewer(user: dict) -> str:
     return ArtifactsService.content_system_viewer(user) or human_id(user)
 
 
-def _content_system_cards(user: dict) -> list[dict]:
-    from src.content_systems import resolve, starters
-
-    viewer = _content_system_viewer(user)
-    cards = []
-    for summary in resolve.list_available(viewer, limit=_ALL_CONTENT_SYSTEMS):
-        try:
-            found = resolve.resolve(summary["ref"], viewer)
-        except resolve.ContentSystemError:
-            continue
-        payload = found.payload
-        builtin = found.kind == "starter"
-        slug = found.ref.split("/", 1)[1].split("@", 1)[0] if builtin else None
-        example = starters.example_markdown(slug) if slug else None
-        example_title = next((line[2:].strip() for line in (example or "").splitlines() if line.startswith("# ")), None)
-        is_style = found.content_kind == "style"
-        cards.append(
-            {
-                "ref": found.ref,
-                "link": slug or found.ref,
-                "example_title": example_title,
-                "title": found.title,
-                "builtin": builtin,
-                "content_kind": found.content_kind,
-                "purpose": payload["purpose"],
-                "when_to_use": payload.get("when_to_use"),
-                "when_not_to_use": payload.get("when_not_to_use"),
-                "sections": [] if is_style else payload["sections"],
-                "languages": payload.get("languages", []) if is_style else [],
-                "max_words_in_lists": payload.get("sentence", {}).get("max_words_in_lists") if is_style else None,
-                "max_words_in_paragraphs": (
-                    payload.get("sentence", {}).get("max_words_in_paragraphs") if is_style else None
-                ),
-                "max_sentences": payload.get("paragraph", {}).get("max_sentences") if is_style else None,
-            }
-        )
-    return cards
-
-
-@router.get("/artifacts/content-systems", response_class=HTMLResponse)
-async def artifacts_content_systems_page(request: Request, user: dict = Depends(get_current_user)):
-    from app.instance_config import artifacts_config
-
-    if not artifacts_config().get("enabled"):
-        return RedirectResponse(url="/", status_code=302)
-
-    from app.api.artifacts import _service
-    from app.api.content_system_examples import example_link_for, missing_example_slugs
-    from app.artifacts.access import human_id
-    from app.auth.access import is_user_admin
-
-    svc = _service()
-    cards = _content_system_cards(user)
-    for card in cards:
-        card["example_url"] = (
-            example_link_for(card["link"], user) if card["builtin"] and card["content_kind"] != "style" else None
-        )
-    is_admin = is_user_admin(human_id(user))
-    return templates.TemplateResponse(
-        request,
-        "artifacts_content_systems.html",
-        {
-            **_chrome_ctx(request, user),
-            "is_page_admin": is_admin,
-            "missing_examples": missing_example_slugs() if is_admin else [],
-            "content_systems": cards,
-            "document_types": [c for c in cards if c["content_kind"] != "style"],
-            "writing_styles": [c for c in cards if c["content_kind"] == "style"],
-            "content_systems_count": len(cards),
-            "design_systems_count": len(svc.design_systems.list()),
-        },
-    )
-
-
 @router.get("/artifacts/content-systems/{ref:path}", response_class=HTMLResponse)
 async def artifacts_content_system_detail_page(ref: str, request: Request, user: dict = Depends(get_current_user)):
     from app.instance_config import artifacts_config
@@ -13557,10 +13491,8 @@ async def artifacts_content_system_detail_page(ref: str, request: Request, user:
     if not artifacts_config().get("enabled"):
         return RedirectResponse(url="/", status_code=302)
 
-    from app.api.artifacts import _service
     from src.content_systems import render, resolve, starters
 
-    svc = _service()
     viewer = _content_system_viewer(user)
     builtin_slug = None
     try:
@@ -13603,8 +13535,8 @@ async def artifacts_content_system_detail_page(ref: str, request: Request, user:
             "showcase_url": f"{showcase_url}#style={builtin_slug}" if showcase_url else None,
             "latest_ref": latest_ref if builtin_slug and latest_ref != found.ref else None,
             "latest_link": builtin_slug,
-            "design_systems_count": len(svc.design_systems.list()),
-            "content_systems_count": len(_content_system_cards(user)),
+            "back_href": "/artifacts?"
+            + urlencode({"view": "content-systems", "sel": builtin_slug or found.ref.split("@", 1)[0]}),
         },
     )
 

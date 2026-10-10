@@ -50,7 +50,7 @@ import logging
 import math
 import secrets
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
@@ -202,8 +202,26 @@ class LiveDataService:
             raw, remote_allowed=bool(artifact.get("remote_allowed")), catalog=self.catalog, trusted=True
         )
 
+    def _reader_capability(self, query: Any) -> dict[str, Any]:
+        from app.instance_config import get_metric_governance_enabled
+
+        if not get_metric_governance_enabled():
+            return {}
+        capability: dict[str, Any] = {"reader_filters": [], "reader_time_range": False}
+        if query.metric is None or not (query.reader_filters or query.reader_time_range):
+            return capability
+        from src.artifacts.filtered_runs import FilteredRuns
+
+        try:
+            _approval, allowed, allow_range = FilteredRuns(self)._policy(query)
+        except Exception:
+            return capability
+        return {"reader_filters": sorted(allowed), "reader_time_range": allow_range}
+
     def manifest_for(self, artifact: dict, *, viewer: dict | None = None) -> dict:
         """What ``GET /p/{s}/data`` answers: queries, mode and freshness."""
+        from app.instance_config import get_metric_governance_enabled
+
         mode = artifact.get("data_mode") or "none"
         manifest = self.manifest(artifact) if mode != "none" else parse_manifest(None)
         rows = self._current_rows(artifact, manifest) if mode == "shared" else {}
@@ -213,6 +231,9 @@ class LiveDataService:
         if cached is not None and viewer:
             cached = {**cached, "results": self._entitled(manifest, viewer, cached.get("results") or {})}
         now = datetime.now(UTC)
+        due = self._auto_refresh_due(artifact, manifest, rows, now) if mode == "shared" and not withheld else set()
+        if not get_metric_governance_enabled():
+            due = set()
         queries = []
         for query in manifest.queries:
             entry: dict[str, Any] = {
@@ -227,7 +248,9 @@ class LiveDataService:
                 # When a refresh last TRIED this query — differs from
                 # `refreshed_at` exactly when the latest attempt failed.
                 "last_attempt_at": None,
+                "auto_refresh_due": query.name in due,
             }
+            entry.update(self._reader_capability(query))
             if mode == "shared" and query.name in rows:
                 row = rows[query.name]
                 refreshed = _aware(row.get("refreshed_at"))
@@ -396,14 +419,15 @@ class LiveDataService:
         if mode == "shared":
             manifest = self.manifest(artifact)
             rows = self._current_rows(artifact, manifest)
-            if any(
-                (row := rows.get(name)) is None or row.get("last_error") or row.get("refreshed_at") is None
-                for name in manifest.names
-            ):
+            if any(rows.get(name) is None for name in manifest.names):
                 return None
-            # From the last SUCCESSFUL refresh of the CURRENT query set.
-            stamps = [stamp for stamp in (_aware(r.get("refreshed_at")) for r in rows.values()) if stamp is not None]
-            last = max(stamps) if stamps else None
+            attempts = [
+                _aware(rows[name].get("last_attempt_at")) or _aware(rows[name].get("refreshed_at"))
+                for name in manifest.names
+            ]
+            if any(stamp is None for stamp in attempts):
+                return None
+            last = min(attempts) if attempts else None
         elif mode == "viewer" and viewer:
             cached = self._viewer_cached(artifact, viewer)
             manifest = self.manifest(artifact)
@@ -428,7 +452,53 @@ class LiveDataService:
     # refreshing
     # ------------------------------------------------------------------
 
-    def refresh_shared(self, artifact: dict, *, actor_user_id: str | None, by_principal: bool = False) -> dict:
+    def _auto_refresh_due(self, artifact: dict, manifest: Manifest, rows: dict[str, dict], now: datetime) -> set[str]:
+        from src.repositories import RequiresPostgresBackend, metric_execution_policies_repo
+
+        metric_queries = [q for q in manifest.queries if q.metric is not None]
+        if not metric_queries:
+            return set()
+        try:
+            allowed = metric_execution_policies_repo().refresh_on_open_ids([q.metric_id for q in metric_queries])
+        except RequiresPostgresBackend:
+            return set()
+        floor = timedelta(seconds=self._interval(artifact))
+        due: set[str] = set()
+        for query in metric_queries:
+            if query.metric_id not in allowed:
+                continue
+            approval, metric = verified_metrics.load_pinned(query)
+            if verified_metrics.lapse_reason(query, approval, metric) is not None:
+                continue
+            row = rows.get(query.name) or {}
+            stamps = [
+                stamp
+                for stamp in (_aware(row.get("refreshed_at")), _aware(row.get("last_attempt_at")))
+                if stamp is not None
+            ]
+            if not stamps or now - max(stamps) >= floor:
+                due.add(query.name)
+        return due
+
+    def auto_refresh_candidates(self, artifact: dict) -> list[str]:
+        if (artifact.get("data_mode") or "none") != "shared":
+            return []
+        manifest = self.manifest(artifact)
+        rows = self._current_rows(artifact, manifest)
+        if rows and self._shared_bigquery_refused(artifact):
+            return []
+        due = self._auto_refresh_due(artifact, manifest, rows, datetime.now(UTC))
+        return [q.name for q in manifest.queries if q.name in due]
+
+    def refresh_shared(
+        self,
+        artifact: dict,
+        *,
+        actor_user_id: str | None,
+        by_principal: bool = False,
+        only: Sequence[str] | None = None,
+        auto: bool = False,
+    ) -> dict:
         """Run every query under the artifact's data identity and store it.
 
         ``by_principal``: the refresh was requested by a restricted principal
@@ -436,7 +506,7 @@ class LiveDataService:
         the usage event then carries no personal identity."""
         self._require_mode(artifact, "shared")
         pid = artifact["id"]
-        pending = self.next_allowed_at(artifact)
+        pending = self.next_allowed_at(artifact) if only is None else None
         if pending is not None:
             return self._unchanged(artifact, pending)
 
@@ -446,7 +516,16 @@ class LiveDataService:
         # owner's memberships or the account's audience may have moved.
         self._require_audience(artifact)
         manifest = self.manifest(artifact)
-        if manifest.queries:
+        queries = list(manifest.queries)
+        if only is not None:
+            names = set(only)
+            if auto:
+                names &= set(self.auto_refresh_candidates(artifact))
+            queries = [q for q in queries if q.name in names]
+            if not queries:
+                return self._unchanged(artifact, None)
+            queries = queries[: self._reserve_daily(pid, len(queries))]
+        elif queries:
             # An empty manifest runs nothing, so it is not charged. Both
             # routes refuse to enqueue that case (``shared_refresh_pending``);
             # this covers a job queued before the head lost its queries,
@@ -466,7 +545,7 @@ class LiveDataService:
         writes: list[dict[str, Any]] = []
         results: dict[str, Any] = {}
         clock = datetime.now(UTC)
-        for query in manifest.queries:
+        for query in queries:
             key = self._object_key(pid, query.name, generation=generation, run=run)
             prior = previous.get(query.name)
             resolution = None
@@ -802,6 +881,20 @@ class LiveDataService:
             if any(table in passthrough for table in tables):
                 names.add(query.name)
         return names
+
+    def enqueue_auto_refresh(self, artifact_id: str, actor_user_id: str | None, names: Sequence[str]) -> str:
+        row = self.jobs.enqueue(
+            REFRESH_JOB_KIND,
+            {
+                "artifact_id": artifact_id,
+                "requested_by": actor_user_id,
+                "generation": self.data_repo.latest_generation(artifact_id) + 1,
+                "auto": True,
+                "only": sorted(names),
+            },
+            idempotency_key=f"{REFRESH_JOB_KIND}:auto:{artifact_id}",
+        )
+        return str(row["id"])
 
     def enqueue_refresh(self, artifact_id: str, actor_user_id: str | None, *, by_principal: bool = False) -> str:
         """Queue ONE shared refresh for this artifact; return the job id.
@@ -1176,6 +1269,26 @@ class LiveDataService:
         except ArtifactError:
             return False
         return True
+
+    def _reserve_daily(self, artifact_id: str, wanted: int) -> int:
+        cap = int(self.limits.get("max_refreshes_per_day", 0) or 0)
+        if not cap:
+            return wanted
+        day = datetime.now(UTC).strftime("%Y-%m-%d")
+        with self.repo.engine.begin() as conn:
+            used = self.repo.bump_counter(conn, "refreshes", artifact_id, day, amount=wanted)
+            over = max(0, used - cap)
+            granted = wanted - over
+            if granted <= 0:
+                raise ArtifactError(
+                    "refresh_quota_exhausted",
+                    429,
+                    f"this artifact reached its daily refresh limit ({cap})",
+                    hint="try again tomorrow, or raise artifacts.limits.max_refreshes_per_day",
+                )
+            if over:
+                self.repo.bump_counter(conn, "refreshes", artifact_id, day, amount=-over)
+        return granted
 
     def _charge_daily(self, artifact_id: str) -> None:
         """Charge one run against the artifact's daily refresh cap.

@@ -140,7 +140,7 @@ from src.models.certified_queries import (
     CertifiedQueryCertification,
     CertifiedQueryCheck,
 )
-from src.models.metric_approvals import MetricApproval, MetricOwner, MetricReferenceLink
+from src.models.metric_approvals import MetricApproval, MetricExecutionPolicy, MetricOwner, MetricReferenceLink
 from src.models.notifications import Notification, NotificationInboxSeen
 from src.models.oauth import OAuthAccessToken, OAuthAuthCode, OAuthClient, OAuthRefreshToken
 from src.models.ontology_drafts import OntologyDraft
@@ -389,6 +389,7 @@ __all__ = [
     "CertifiedQueryCertification",
     "CertifiedQueryCheck",
     "MetricApproval",
+    "MetricExecutionPolicy",
     "MetricOwner",
     "MetricReferenceLink",
     "SemanticHealthMute",

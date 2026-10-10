@@ -1,7 +1,7 @@
 import { Link } from '@keboola/design'
 import { useQuery } from '@tanstack/react-query'
 import type { ApiClient } from '../../api/client'
-import { Note } from '../../patterns'
+import { Note, StateView } from '../../patterns'
 import { certifiedQueriesApi } from './api'
 import { StateBadge } from './columns'
 import { certifiedQueryPath } from './url'
@@ -11,7 +11,7 @@ export function LinkedQueries({ api, metricId }: { api: ApiClient; metricId: str
     queryKey: ['certified-queries', 'metric', metricId],
     queryFn: () => certifiedQueriesApi(api).forMetric(metricId),
   })
-  if (query.isPending) return <p>Loading…</p>
+  if (query.isPending) return <StateView state="loading" message="Loading…" />
   if (query.isError) {
     return <Note tone="neutral">Certified queries are not available on this instance.</Note>
   }

@@ -10,6 +10,7 @@ import {
 import { ApiError } from '../api/errors'
 import { Note } from './Note'
 import { PageHeader, type PageHeaderProps } from './PageHeader'
+import { PageSkeleton } from './PageSkeleton'
 import type { QueryLike } from './IndexPage'
 import { outlineOf, proseRemarkPlugin, sectionsRemarkPlugin, type ProseHeading } from './prose'
 import './patterns.css'
@@ -249,7 +250,7 @@ export function ProseView<T>({
   failed,
   notFound,
 }: ProseViewProps<T>) {
-  if (query.isPending) return <>{loading}</>
+  if (query.isPending) return <PageSkeleton kind="prose" label={loading} />
   if (query.isError) {
     if (isNotFound(query.error)) return <>{notFound}</>
     return failed !== undefined ? <>{failed}</> : null

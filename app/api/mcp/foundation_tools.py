@@ -1161,6 +1161,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "artifact_link_remove",
     "artifact_webhook_add",
     "artifact_webhook_test",
+    "artifact_starter_get",
     "design_system_list",
     "design_system_get",
     "content_system_list",
@@ -9032,11 +9033,14 @@ def register_foundation_tools(
         keywords: list[str] | None = None,
         content_system: str | None = None,
         writing_style: str | None = None,
+        starter: Literal["report"] | None = None,
+        no_design_system: bool = False,
     ) -> dict:
         """Publish a new self-contained HTML/Markdown document to a stable reader-host link.
 
         Send exactly one of ``html`` or ``markdown`` — sending both or
-        neither is a 400. Prefer ``markdown``: the reader host renders it
+        neither is a 400, unless ``starter`` is set (then neither is fine
+        and the starter's skeleton is published). Prefer ``markdown``: the reader host renders it
         with GFM tables, task lists, fenced ```mermaid``` diagrams and
         syntax-highlighted code, with no CSS to write. Reach for raw
         ``html`` only when the layout genuinely needs it, and when you do,
@@ -9094,6 +9098,17 @@ def register_foundation_tools(
                               It governs sentence length and word choice
                               and authorises nothing. A writing style only;
                               a document type goes in ``content_system``.
+            starter:         ``"report"`` starts from the Artifact starter:
+                              the design system and content system this
+                              instance recommends (only ones you can use) and,
+                              when you send no ``html``/``markdown``, a decision
+                              report skeleton whose numbers say "not
+                              configured" until you add ``queries``. Anything
+                              you send explicitly wins. Read
+                              ``artifact_starter_get`` first to see what it
+                              resolves to.
+            no_design_system: With ``starter``, start without a design
+                              system even if one is recommended.
 
         Returns the created artifact — ``{"id", "share_id", "status",
         "head_version", "url", "raw_url", "meta_url", "versions_url",
@@ -9113,11 +9128,34 @@ def register_foundation_tools(
             payload["content_system"] = content_system
         if writing_style is not None:
             payload["writing_style"] = writing_style
+        if starter is not None:
+            payload["starter"] = starter
+        if no_design_system:
+            if design_system is not None:
+                raise ValueError("design_system and no_design_system are mutually exclusive")
+            payload["design_system"] = None
         if queries is not None:
             payload["queries"] = queries
         _artifact_summary_payload(payload, summary, keywords)
         async with httpx.AsyncClient() as c:
             r = await c.post(f"{base_url}/api/artifacts", json=payload, headers=headers_fn(), timeout=60)
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True)
+    async def artifact_starter_get(kind: Literal["report"] = "report") -> dict:
+        """Read what an Artifact starter would start a new artifact from, for you.
+
+        Returns ``{"kind", "design_system", "content_system", "notes",
+        "skeleton_html", "skeleton_markdown", "queries"}``: the design
+        system and document type the instance recommends and you may use
+        (``null`` plus a note when a recommendation is not available to
+        you), and a skeleton with no queries. Mirrors
+        ``GET /api/artifact-starters/{kind}`` and ``agnes artifact starter``.
+        Pass ``starter`` to ``artifact_create`` to publish it.
+        """
+        async with httpx.AsyncClient() as c:
+            r = await c.get(f"{base_url}/api/artifact-starters/{kind}", headers=headers_fn(), timeout=30)
             _raise_for_status_with_detail(r)
             return r.json()
 
@@ -9971,8 +10009,23 @@ def register_foundation_tools(
         }
 
     @tool(read_only=True, title="Query Artifact Data")
-    async def artifact_query(artifact_id: str, name: str) -> dict:
+    async def artifact_query(
+        artifact_id: str, name: str, filters: dict | None = None, time_range: dict | None = None
+    ) -> dict:
         """Read one published query's current result — the numbers you see are the ones the caller sees.
+
+        Pass ``filters`` and/or ``time_range`` to run a verified-metric entry
+        with your own filters instead of reading its published snapshot (the
+        entry's ``reader_filters``, the metric's approval and its owner's live
+        policy must allow them; they narrow the entry's own filters, never
+        widen them). ``filters`` is ``{dimension: value-or-list}`` with typed
+        values (strings, numbers, booleans, or ``{"date": "YYYY-MM-DD"}``; one
+        type per key, no nulls, no duplicates); ``time_range`` is
+        ``{"from": "YYYY-MM-DD", "to": "YYYY-MM-DD"}`` (UTC, ``to`` exclusive)
+        within the entry's own range. The call waits for the run and returns
+        the same shape plus ``run_key``, ``result_id`` and the effective
+        ``filters``; a viewer-mode result stays unverified. Mirrors
+        ``POST /api/artifacts/{id}/data/{name}/runs``.
 
         In ``"viewer"`` data mode, a caller's FIRST read of a query
         computes it fresh under that caller's own access (cooldown-gated
@@ -10007,15 +10060,28 @@ def register_foundation_tools(
         from src.artifacts.agent_access import UNTRUSTED_QUERY_NOTICE
 
         artifact_id = _artifact_ref_as_given(artifact_id)
+        data_url = f"{base_url}/api/artifacts/{_path_segment(artifact_id)}/data/{_path_segment(name)}"
         async with httpx.AsyncClient() as c:
-            r = await c.get(
-                f"{base_url}/api/artifacts/{_path_segment(artifact_id)}/data/{_path_segment(name)}",
+            if filters is None and time_range is None:
+                r = await c.get(data_url, headers=headers_fn(), timeout=300)
+                _raise_for_status_with_detail(r)
+                return {**r.json(), "untrusted": True, "notice": UNTRUSTED_QUERY_NOTICE}
+            r = await c.post(
+                f"{data_url}/runs",
+                json={"filters": filters, "time_range": time_range},
                 headers=headers_fn(),
-                # A first viewer-mode read runs every published query inline.
                 timeout=300,
             )
             _raise_for_status_with_detail(r)
-            return {**r.json(), "untrusted": True, "notice": UNTRUSTED_QUERY_NOTICE}
+            result = r.json()
+            waited = 0.0
+            while result.get("status") == "running" and waited < 300:
+                await asyncio.sleep(2.0)
+                waited += 2.0
+                r = await c.get(f"{base_url}{result['result_url']}", headers=headers_fn(), timeout=300)
+                _raise_for_status_with_detail(r)
+                result = r.json()
+            return {**result, "untrusted": True, "notice": UNTRUSTED_QUERY_NOTICE}
 
     @tool(read_only=False, idempotent=True)
     async def artifact_refresh(artifact_id: str) -> dict:

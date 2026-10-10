@@ -79,6 +79,8 @@ log = logging.getLogger(__name__)
 REPO_ROOT: Final = Path(__file__).resolve().parents[2]
 STATIC_DIR: Final = Path(__file__).resolve().parent / "static"
 MANIFEST_PATH: Final = STATIC_DIR / "spa" / ".vite" / "manifest.json"
+PAGE_SKELETON_PATH: Final = STATIC_DIR / "spa" / "page-skeleton.json"
+_ROUTE_PARAM: Final = re.compile(r"\{([a-z_][a-z0-9_]*)\}")
 SPA_ENTRY: Final = "src/main.tsx"
 SPA_PUBLIC_BASE: Final = "/static/spa/"
 # Deliberately an environment variable, not an ``instance.yaml`` key: this
@@ -599,6 +601,15 @@ def read_manifest(path: Path | None = None) -> dict[str, Any] | None:
     return manifest
 
 
+def page_skeleton(path: str) -> Markup:
+    try:
+        skeletons = json.loads(PAGE_SKELETON_PATH.read_text(encoding="utf-8"))
+        kind = skeletons["routes"].get(_ROUTE_PARAM.sub(r"$\1", path), "page")
+        return Markup(skeletons["kinds"].get(kind) or skeletons["kinds"]["page"])
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return Markup("")
+
+
 def _dev_server_base(dev_server: str) -> str | None:
     """The dev server's asset base, or ``None`` when the value is not a plain URL.
 
@@ -1006,6 +1017,7 @@ def render_shell(request: Request, user: dict | None, route: SpaRoute, routes: l
             )
         ),
         spa_asset_tags=asset_tags(None if serving_from_dev else read_manifest(), dev_server),
+        spa_skeleton=Markup("") if serving_from_dev else page_skeleton(route.path),
         spa_tokens_css=Markup(brand_tokens_css()),
     )
     response = templates.TemplateResponse(request, _SHELL_TEMPLATES[route.chrome], ctx)

@@ -670,6 +670,7 @@ from app.api.artifacts_access_requests import router as artifacts_access_request
 from app.api.artifact_comments import router as artifact_comments_router
 from app.api.artifact_decisions import router as artifact_decisions_router
 from app.api.artifact_watches import router as artifact_watches_router
+from app.api.artifact_starters import router as artifact_starters_router
 from app.api.artifacts_admin import router as artifacts_admin_router
 from app.api.artifacts_gc import router as artifacts_gc_router
 from app.api.admin_kai_e2b_key import router as admin_kai_e2b_key_router
@@ -3560,6 +3561,7 @@ def create_app() -> FastAPI:
     app.include_router(artifact_comments_router)
     app.include_router(artifact_decisions_router)
     app.include_router(artifact_watches_router)
+    app.include_router(artifact_starters_router)
     app.include_router(design_systems_router)
     app.include_router(design_systems_admin_router)
     app.include_router(content_systems_router)

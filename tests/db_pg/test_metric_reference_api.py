@@ -5,6 +5,7 @@ from types import SimpleNamespace
 import pytest
 
 from tests.db_pg._parity_sweep_util import build_seeded_client
+from tests.metric_governance_helpers import enable_metric_governance
 from tests.db_pg.test_metric_approvals_api import METRIC_ID, _approve, _assign_owner, create_metric
 
 REFERENCE_SQL = "SELECT 100 AS value FROM (SELECT 0 AS x) t WHERE x = $n"
@@ -18,6 +19,7 @@ def _h(token: str) -> dict:
 @pytest.fixture
 def reference_env(tmp_path, monkeypatch, pg_engine):
     client, admin_token = build_seeded_client("pg", tmp_path, monkeypatch, pg_engine)
+    enable_metric_governance(monkeypatch)
     from src.repositories import metric_repo, profile_repo, table_registry_repo
 
     table_registry_repo().register(id="subs_tbl", name="subs", source_type="local", query_mode="local")

@@ -99,12 +99,14 @@ feature-specific filter bar or use a `Select` as a list filter:
 
 ### Status, notices and empty states
 
-| Need                                             | Use                                                                                |
-| ------------------------------------------------ | ---------------------------------------------------------------------------------- |
-| Loading, empty, nothing found, failed, no access | `StateView` (the archetypes already use it)                                        |
-| A page-level warning or note                     | `Note` in `IndexPage` `notice`, or `DetailPage`/`FormPage`/`ProseView` `notes`     |
-| A note inside a section                          | `Note`                                                                             |
-| A status on a record                             | the `DetailPage` header `status` slot; in a table, a `Badge` from a feature column |
+| Need                                             | Use                                                                                                                                                                                                                                                                 |
+| ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Loading, empty, nothing found, failed, no access | `StateView` (the archetypes already use it)                                                                                                                                                                                                                         |
+| A page's or list's first load                    | nothing to add: the archetype draws `PageSkeleton` from `query.isPending` (pass `loading` text for screen readers); the shell and router draw it too. Its pieces are `SkeletonRows`, `SkeletonCards` and `SkeletonBlock` (what `StateView state="loading"` renders) |
+| A secondary nav while its page loads             | `SideNavSkeleton` (`SettingsFrame` uses it)                                                                                                                                                                                                                         |
+| A page-level warning or note                     | `Note` in `IndexPage` `notice`, or `DetailPage`/`FormPage`/`ProseView` `notes`                                                                                                                                                                                      |
+| A note inside a section                          | `Note`                                                                                                                                                                                                                                                              |
+| A status on a record                             | the `DetailPage` header `status` slot; in a table, a `Badge` from a feature column                                                                                                                                                                                  |
 
 ### Navigation and identity
 

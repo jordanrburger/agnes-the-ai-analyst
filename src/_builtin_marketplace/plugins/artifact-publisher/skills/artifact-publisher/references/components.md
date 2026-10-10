@@ -136,5 +136,38 @@ metric instead of `sql`) for every number the report's decision rests on.
 ## What stays plain markup
 
 The cause of a result and the action to take are the author's words and
-stay ordinary headings and paragraphs; there is no element for them. There
-are no filter or tab elements in version 1.
+stay ordinary headings and paragraphs; there is no element for them. There is no tab element.
+
+## `<agnes-filter>` and `<agnes-time-filter>`
+
+Let a reader narrow numbers. They only work on `metric` entries that opt in
+with `reader_filters` (and `reader_time_range`) in `queries.json`, within
+what the approved metric and its owner allow; see `artifact-live-data`.
+
+```html
+<agnes-filter for="kpi1,by_region" dimension="region" label="Region"
+              options="EMEA,US,APAC"></agnes-filter>
+<agnes-filter for="kpi1" dimension="country" label="Country"
+              options-query="countries" options-column="country" multiple></agnes-filter>
+<agnes-time-filter for="kpi1,trend" label="Period" presets="7,30,90"></agnes-time-filter>
+<agnes-kpi id="kpi1" query="mrr_now" value="value"></agnes-kpi>
+```
+
+| Attribute | Meaning |
+|---|---|
+| `for` | comma-separated element ids of the components to filter |
+| `dimension` | the dimension name to filter by |
+| `label` | text above the control |
+| `options` | comma-separated fixed choices |
+| `options-query`, `options-column` | choices from another entry's column; the entry must return at most 200 rows, otherwise the control says "Too many options" |
+| `multiple` | allow several values |
+| `presets` | (time filter) comma-separated day counts, default `7,30,90` |
+
+The selection narrows the entry's own constraints, never widens them, and
+Reset restores the entry as published. A component shows a pending note
+while the filtered run is out, then the numbers, the selection the result
+echoes and the chip of that filtered result; "Check numbers" opens exactly
+that result. A component whose query does not allow the dimension shows
+"Filter not applicable". A KPI whose `target-query` does not allow it
+keeps the unfiltered target and says "Target unaffected by filter". The
+options entry is a normal entry under the same data identity.

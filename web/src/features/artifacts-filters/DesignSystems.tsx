@@ -1,7 +1,8 @@
-import { Badge, Button, Card, FormGroup, Label } from '@keboola/design'
-import { ExternalLink } from '@keboola/design/icons'
-import { useState } from 'react'
-import { SidePanel, StateView } from '../../patterns'
+import { Badge, Button, FormGroup, Label, Tooltip } from '@keboola/design'
+import { ExternalLink, X } from '@keboola/design/icons'
+import { useState, type MouseEvent } from 'react'
+import { IndexBody, SidePanel, StateView } from '../../patterns'
+import { AgentPrompt } from './AgentPrompt'
 import { T } from './styles'
 import { dateText } from './columns'
 
@@ -47,27 +48,62 @@ function GuideLink({ row }: { row: DesignSystemRow }) {
       style={{ color: T.link }}
       data-row-activate-ignore
     >
-      Style guide
+      Open style guide
       <ExternalLink aria-hidden size={14} />
     </a>
   )
 }
 
-function DesignSystemCard({ row }: { row: DesignSystemRow }) {
+export function designSystemKey(row: DesignSystemRow): string {
+  return row.slug || row.id
+}
+
+function firstVersionPrompt(row: DesignSystemRow): string {
+  return `Build the first version of the Agnes design system ${row.slug} from our brand guidelines and our codebase. Follow the artifact-publisher skill and push the bundle with agnes design-system version ${row.slug} bundle.json.`
+}
+
+export function designSystemChatPrompt(row: DesignSystemRow): string {
+  return `Use the ${row.name || row.slug} design system (Agnes design system ${row.slug}) for how the artifact looks.`
+}
+
+function designSystemHref(row: DesignSystemRow): string {
+  return `/artifacts?view=design-systems&sel=${encodeURIComponent(designSystemKey(row))}`
+}
+
+function plainClick(event: MouseEvent<HTMLElement>): boolean {
+  return !(event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0)
+}
+
+function DesignSystemCard({
+  row,
+  selected,
+  onSelect,
+}: {
+  row: DesignSystemRow
+  selected: boolean
+  onSelect: () => void
+}) {
   const { label, title } = dateText(row.updated_at)
   return (
-    <Card bordered padding="medium" className="tw:flex tw:h-full tw:flex-col tw:gap-3">
+    <div className="tw:flex tw:h-full tw:flex-col tw:gap-2">
       <div className="tw:flex tw:items-start tw:justify-between tw:gap-3">
-        <div className="tw:flex tw:min-w-0 tw:flex-col tw:gap-1">
-          <h2 className="tw:text-base tw:font-semibold" style={{ color: T.text, margin: 0 }}>
+        <h3 className="tw:min-w-0 tw:text-base tw:font-semibold" style={{ margin: 0 }}>
+          <a
+            href={designSystemHref(row)}
+            aria-current={selected ? 'true' : undefined}
+            data-row-title={designSystemKey(row)}
+            data-card-title=""
+            onClick={(event) => {
+              if (!plainClick(event)) return
+              event.preventDefault()
+              onSelect()
+            }}
+            className="tw:rounded tw:text-foreground tw:focus-visible:outline-none tw:focus-visible:ring-2 tw:focus-visible:ring-ring/50"
+            style={{ textDecoration: 'none' }}
+          >
             {row.name || row.slug}
-          </h2>
-          <span className="tw:truncate tw:text-xs" style={{ color: T.textMuted }}>
-            {row.slug && <span className="tw:font-mono">{row.slug}</span>}
-            {row.slug && ' · '}
-            <span title={title}>Updated {label}</span>
-          </span>
-        </div>
+          </a>
+        </h3>
         <VersionCell row={row} />
       </div>
       {row.description && (
@@ -75,31 +111,30 @@ function DesignSystemCard({ row }: { row: DesignSystemRow }) {
           {row.description}
         </p>
       )}
-      <div
-        className="tw:mt-auto tw:flex tw:items-center tw:justify-between tw:gap-3 tw:pt-3 tw:text-xs"
-        style={{ color: T.textMuted, borderTop: `1px solid ${T.borderLight}` }}
-      >
-        <span className="tw:min-w-0 tw:truncate" title={row.owner_email ?? undefined}>
-          {row.owner_email}
-        </span>
-        <GuideLink row={row} />
-      </div>
-    </Card>
+      <span className="tw:mt-auto tw:truncate tw:text-xs" style={{ color: T.textMuted }}>
+        <span title={title}>Updated {label}</span>
+        {row.owner_email && ` · ${row.owner_email}`}
+      </span>
+    </div>
   )
 }
 
 export function DesignSystemsList({
   rows,
   state,
-  narrow,
   searching,
+  canAddStarters,
+  selectedKey,
+  onSelect,
   onNew,
   onClearSearch,
 }: {
   rows: DesignSystemRow[]
   state: 'loading' | 'failed' | 'ready'
-  narrow: boolean
   searching: boolean
+  canAddStarters: boolean
+  selectedKey: string | undefined
+  onSelect: (row: DesignSystemRow) => void
   onNew: () => void
   onClearSearch: () => void
 }) {
@@ -117,7 +152,11 @@ export function DesignSystemsList({
     ) : (
       <StateView
         state="empty"
-        message="No design systems yet. Create one, then publish its first version with agnes design-system version."
+        message={
+          canAddStarters
+            ? 'No design systems yet. Add the starter design systems, or create one and publish its first version with agnes design-system version.'
+            : 'No design systems yet. Create one, then publish its first version with agnes design-system version.'
+        }
         action={
           <Button type="button" variant="primary" size="small" onClick={onNew}>
             New design system
@@ -129,18 +168,135 @@ export function DesignSystemsList({
   if (state === 'failed')
     return <StateView state="failed" message="The design systems could not be loaded." />
   return (
-    <div
-      className="tw:grid tw:gap-4"
-      style={{ gridTemplateColumns: narrow ? '1fr' : 'repeat(auto-fill, minmax(280px, 1fr))' }}
-    >
-      {rows.map((row) => (
-        <DesignSystemCard key={row.id} row={row} />
-      ))}
+    <IndexBody<DesignSystemRow>
+      view="cards"
+      columns={[]}
+      rows={rows}
+      rowKey={designSystemKey}
+      state="ready"
+      messages={{ loading: 'Loading design systems…', empty: null }}
+      selectedKey={selectedKey ?? null}
+      onRowActivate={onSelect}
+      card={(row) => (
+        <DesignSystemCard
+          row={row}
+          selected={selectedKey === designSystemKey(row)}
+          onSelect={() => onSelect(row)}
+        />
+      )}
+    />
+  )
+}
+
+export function DesignSystemDetails({
+  row,
+  inSheet,
+  onClose,
+  onUse,
+}: {
+  row: DesignSystemRow
+  inSheet: boolean
+  onClose: () => void
+  onUse: (row: DesignSystemRow) => void
+}) {
+  const { label, title } = dateText(row.updated_at)
+  const published = Boolean(row.head_version)
+  return (
+    <div className="tw:flex tw:flex-col tw:gap-6">
+      <div className="tw:flex tw:flex-col tw:gap-3">
+        <div className="tw:flex tw:items-center tw:justify-between tw:gap-1">
+          <span className="tw:text-xs tw:font-medium" style={{ color: T.textMuted }}>
+            {inSheet ? null : 'Design system'}
+          </span>
+          <span className="tw:flex tw:items-center tw:gap-1">
+            {published && row.guide_url && (
+              <Tooltip tooltip="Open style guide" triggerAsChild>
+                <Button asChild variant="invisible" size="small">
+                  <a
+                    href={row.guide_url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    aria-label="Open style guide"
+                  >
+                    <ExternalLink aria-hidden size={16} />
+                  </a>
+                </Button>
+              </Tooltip>
+            )}
+            {!inSheet && (
+              <Button
+                type="button"
+                variant="invisible"
+                size="small"
+                aria-label="Close details"
+                onClick={onClose}
+              >
+                <X aria-hidden size={16} />
+              </Button>
+            )}
+          </span>
+        </div>
+        <h2 className="tw:text-xl tw:font-semibold" style={{ color: T.text, margin: 0 }}>
+          {row.name || row.slug}
+        </h2>
+        <VersionCell row={row} />
+        {row.description && (
+          <p className="tw:text-sm" style={{ color: T.textSecondary, margin: 0, lineHeight: 1.5 }}>
+            {row.description}
+          </p>
+        )}
+      </div>
+      {published ? (
+        <section className="tw:flex tw:flex-col tw:gap-3" aria-label="Use it">
+          <AgentPrompt prompt={designSystemChatPrompt(row)} />
+          <span className="tw:flex tw:flex-wrap tw:items-center tw:gap-3">
+            <Button type="button" variant="outline" size="small" onClick={() => onUse(row)}>
+              Use in new artifact
+            </Button>
+            <span className="tw:text-xs" style={{ color: T.textMuted }}>
+              The artifact renders with this look.
+            </span>
+          </span>
+        </section>
+      ) : (
+        <section className="tw:flex tw:flex-col tw:gap-3" aria-label="Publish a first version">
+          <p className="tw:text-sm" style={{ color: T.textSecondary, margin: 0 }}>
+            No version yet, so artifacts can&apos;t use it. Ask your agent to build its first
+            version.
+          </p>
+          <AgentPrompt prompt={firstVersionPrompt(row)} />
+        </section>
+      )}
+      <dl
+        className="tw:grid tw:gap-x-4 tw:gap-y-2 tw:text-sm"
+        style={{ gridTemplateColumns: 'max-content minmax(0, 1fr)', margin: 0 }}
+      >
+        <dt style={{ color: T.textMuted }}>Short name</dt>
+        <dd className="tw:font-mono" style={{ color: T.text, margin: 0 }}>
+          {row.slug}
+        </dd>
+        {row.owner_email && (
+          <>
+            <dt style={{ color: T.textMuted }}>Owner</dt>
+            <dd className="tw:truncate" style={{ color: T.text, margin: 0 }}>
+              {row.owner_email}
+            </dd>
+          </>
+        )}
+        <dt style={{ color: T.textMuted }}>Updated</dt>
+        <dd style={{ color: T.text, margin: 0 }} title={title}>
+          {label}
+        </dd>
+      </dl>
+      <GuideLink row={row} />
     </div>
   )
 }
 
 const SLUG_PATTERN = /^[a-z0-9][a-z0-9-]{1,39}$/
+
+export const DESIGN_SYSTEM_PROMPT =
+  'Build an Agnes design system from our brand guidelines and our codebase. Follow the artifact-publisher skill, create it with agnes design-system create, then push the bundle as a version with agnes design-system version <slug> bundle.json (POST /api/design-systems/{ref}/versions).'
 
 export function slugFrom(name: string): string {
   return name
@@ -154,12 +310,14 @@ export function slugFrom(name: string): string {
 export function NewDesignSystemPanel({
   open,
   onOpenChange,
+  instanceName,
   submitting,
   error,
   onCreate,
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
+  instanceName: string
   submitting: boolean
   error: string | null
   onCreate: (body: { slug: string; name: string; description: string | null }) => void
@@ -176,7 +334,7 @@ export function NewDesignSystemPanel({
       open={open}
       onOpenChange={onOpenChange}
       title="New design system"
-      subtitle="Give it a name. You publish its tokens and components as a first version afterwards."
+      subtitle={`A design system is best built with an AI agent: Claude Code, Codex or the ${instanceName} chat. Give it your brand guidelines or your codebase and it drafts the tokens and components.`}
       footer={
         <span className="tw:flex tw:justify-end tw:gap-2">
           <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
@@ -200,6 +358,15 @@ export function NewDesignSystemPanel({
       }
     >
       <div className="tw:flex tw:flex-col tw:gap-4">
+        <AgentPrompt prompt={DESIGN_SYSTEM_PROMPT} />
+        <div className="tw:flex tw:flex-col tw:gap-1" style={{ paddingTop: 8 }}>
+          <h3 className="tw:text-sm tw:font-semibold" style={{ color: T.text, margin: 0 }}>
+            Or create an empty one
+          </h3>
+          <p className="tw:text-sm" style={{ color: T.textSecondary, margin: 0 }}>
+            Give it a name. You publish its tokens and components as a first version afterwards.
+          </p>
+        </div>
         <FormGroup>
           <Label htmlFor="ds-new-name">Name</Label>
           <FormGroup.TextInput

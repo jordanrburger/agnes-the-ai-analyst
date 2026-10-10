@@ -29,7 +29,6 @@ import { Route as AdminUsersRouteImport } from './routes/admin/users'
 import { Route as AgentsSchedulesRouteImport } from './routes/agents/schedules'
 import { Route as AppsIndexRouteImport } from './routes/apps/index'
 import { Route as ArtifactsIndexRouteImport } from './routes/artifacts/index'
-import { Route as ArtifactsDesignSystemsRouteImport } from './routes/artifacts/design-systems'
 import { Route as CertifiedQueriesIndexRouteImport } from './routes/certified-queries/index'
 import { Route as CertifiedQueriesSplatRouteImport } from './routes/certified-queries/$'
 import { Route as ConnectionsSource_idRouteImport } from './routes/connections/$source_id'
@@ -180,11 +179,6 @@ const AppsIndexRoute = AppsIndexRouteImport.update({
 const ArtifactsIndexRoute = ArtifactsIndexRouteImport.update({
   id: '/artifacts/',
   path: '/artifacts/',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const ArtifactsDesignSystemsRoute = ArtifactsDesignSystemsRouteImport.update({
-  id: '/artifacts/design-systems',
-  path: '/artifacts/design-systems',
   getParentRoute: () => rootRouteImport,
 } as any)
 const CertifiedQueriesIndexRoute = CertifiedQueriesIndexRouteImport.update({
@@ -466,7 +460,6 @@ export interface FileRoutesByFullPath {
   '/admin/tokens': typeof AdminTokensRoute
   '/admin/users': typeof AdminUsersRoute
   '/agents/schedules': typeof AgentsSchedulesRoute
-  '/artifacts/design-systems': typeof ArtifactsDesignSystemsRoute
   '/certified-queries/$': typeof CertifiedQueriesSplatRoute
   '/connections/$source_id': typeof ConnectionsSource_idRoute
   '/documentation/$slug': typeof DocumentationSlugRoute
@@ -539,7 +532,6 @@ export interface FileRoutesByTo {
   '/admin/tokens': typeof AdminTokensRoute
   '/admin/users': typeof AdminUsersRoute
   '/agents/schedules': typeof AgentsSchedulesRoute
-  '/artifacts/design-systems': typeof ArtifactsDesignSystemsRoute
   '/certified-queries/$': typeof CertifiedQueriesSplatRoute
   '/connections/$source_id': typeof ConnectionsSource_idRoute
   '/documentation/$slug': typeof DocumentationSlugRoute
@@ -613,7 +605,6 @@ export interface FileRoutesById {
   '/admin/tokens': typeof AdminTokensRoute
   '/admin/users': typeof AdminUsersRoute
   '/agents/schedules': typeof AgentsSchedulesRoute
-  '/artifacts/design-systems': typeof ArtifactsDesignSystemsRoute
   '/certified-queries/$': typeof CertifiedQueriesSplatRoute
   '/connections/$source_id': typeof ConnectionsSource_idRoute
   '/documentation/$slug': typeof DocumentationSlugRoute
@@ -688,7 +679,6 @@ export interface FileRouteTypes {
     | '/admin/tokens'
     | '/admin/users'
     | '/agents/schedules'
-    | '/artifacts/design-systems'
     | '/certified-queries/$'
     | '/connections/$source_id'
     | '/documentation/$slug'
@@ -761,7 +751,6 @@ export interface FileRouteTypes {
     | '/admin/tokens'
     | '/admin/users'
     | '/agents/schedules'
-    | '/artifacts/design-systems'
     | '/certified-queries/$'
     | '/connections/$source_id'
     | '/documentation/$slug'
@@ -834,7 +823,6 @@ export interface FileRouteTypes {
     | '/admin/tokens'
     | '/admin/users'
     | '/agents/schedules'
-    | '/artifacts/design-systems'
     | '/certified-queries/$'
     | '/connections/$source_id'
     | '/documentation/$slug'
@@ -908,7 +896,6 @@ export interface RootRouteChildren {
   AdminTokensRoute: typeof AdminTokensRoute
   AdminUsersRoute: typeof AdminUsersRoute
   AgentsSchedulesRoute: typeof AgentsSchedulesRoute
-  ArtifactsDesignSystemsRoute: typeof ArtifactsDesignSystemsRoute
   CertifiedQueriesSplatRoute: typeof CertifiedQueriesSplatRoute
   ConnectionsSource_idRoute: typeof ConnectionsSource_idRoute
   DocumentationSlugRoute: typeof DocumentationSlugRoute
@@ -1103,13 +1090,6 @@ declare module '@tanstack/react-router' {
       path: '/artifacts'
       fullPath: '/artifacts/'
       preLoaderRoute: typeof ArtifactsIndexRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/artifacts/design-systems': {
-      id: '/artifacts/design-systems'
-      path: '/artifacts/design-systems'
-      fullPath: '/artifacts/design-systems'
-      preLoaderRoute: typeof ArtifactsDesignSystemsRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/certified-queries/': {
@@ -1484,7 +1464,6 @@ const rootRouteChildren: RootRouteChildren = {
   AdminTokensRoute: AdminTokensRoute,
   AdminUsersRoute: AdminUsersRoute,
   AgentsSchedulesRoute: AgentsSchedulesRoute,
-  ArtifactsDesignSystemsRoute: ArtifactsDesignSystemsRoute,
   CertifiedQueriesSplatRoute: CertifiedQueriesSplatRoute,
   ConnectionsSource_idRoute: ConnectionsSource_idRoute,
   DocumentationSlugRoute: DocumentationSlugRoute,

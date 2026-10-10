@@ -12719,6 +12719,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/artifact-starters/{kind}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Artifact Starter
+         * @description The starting point for a new artifact of this kind: the design system and content system an instance recommends (only ones the caller can use), and a skeleton with no queries.
+         *
+         *     Today the only kind is `report`. A starter fills `POST /api/artifacts` when `starter` is sent; whatever the caller sends explicitly wins.
+         */
+        get: operations["get_artifact_starter_api_artifact_starters__kind__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/artifacts": {
         parameters: {
             query?: never;
@@ -13285,6 +13307,59 @@ export interface paths {
          *     would read indistinguishably from "the query ran and found nothing".
          */
         get: operations["get_data_query_api_artifacts__artifact_id__data__name__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/{artifact_id}/data/{name}/runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create Filtered Run
+         * @description Run a verified-metric entry with the caller's own filters.
+         *
+         *     `200` with the result when an identical run is cached; `202` with the
+         *     `run_key` and `result_url` to poll when it was queued (`shared` mode) or is
+         *     already in flight; `viewer` mode runs inline as the caller. Filters must be
+         *     ones the entry (`reader_filters`), the approved contract and the metric
+         *     owner's live policy all allow (`403 filter_not_allowed`); values are typed
+         *     and never coerced (`422 invalid_filters`). Counts against the artifact's and
+         *     the data identity's hourly filtered-run budgets and the daily refresh cap
+         *     (`429`); a cache hit or a wait on an in-flight run costs nothing.
+         */
+        post: operations["create_filtered_run_api_artifacts__artifact_id__data__name__runs_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/{artifact_id}/data/{name}/runs/{run_key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Filtered Run
+         * @description One filtered run's state: `202` while it runs, `200` with rows and the
+         *     verification projection when ready (or failed, with `error`). Only the
+         *     principal that started the run can read it; an expired run is
+         *     `404 run_not_found`. Every serve re-checks the artifact's access, the
+         *     approval, the owner's live policy and the identity's table grants.
+         */
+        get: operations["get_filtered_run_api_artifacts__artifact_id__data__name__runs__run_key__get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -21184,6 +21259,32 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/metric-approvals/{metric_id}/policy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set Metric Policy
+         * @description Set the live execution policy of a metric (owner or admin): whether reports refresh its numbers when a reader opens them, which approved dimensions readers may filter by, and whether readers may narrow the time range.
+         *
+         *     Send only the fields to change. `filterable_dimensions` must be a subset
+         *     of the dimensions of the metric's approved contract. The policy sits
+         *     outside the definition hash: changing it never invalidates an approval or
+         *     a verified number, and it is checked again at admission and by the worker
+         *     when a refresh or a filtered run executes.
+         */
+        put: operations["set_metric_policy_api_metric_approvals__metric_id__policy_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/metric-approvals/{metric_id}/preview": {
         parameters: {
             query?: never;
@@ -27320,8 +27421,8 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Artifacts Content Systems Page */
-        get: operations["artifacts_content_systems_page_artifacts_content_systems_get"];
+        /** Artifacts Content Systems Alias */
+        get: operations["artifacts_content_systems_alias_artifacts_content_systems_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -27339,6 +27440,23 @@ export interface paths {
         };
         /** Artifacts Content System Detail Page */
         get: operations["artifacts_content_system_detail_page_artifacts_content_systems__ref__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/artifacts/design-systems": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Artifacts Design Systems Alias */
+        get: operations["artifacts_design_systems_alias_artifacts_design_systems_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -31461,15 +31579,21 @@ export interface components {
             } | null;
             /** Definition Hash */
             definition_hash?: string | null;
+            /** Filterable Dimensions */
+            filterable_dimensions?: string[] | null;
             /** Max Age S */
             max_age_s?: number | null;
             owner?: components["schemas"]["OwnerRef"] | null;
+            /** Reader Time Range */
+            reader_time_range?: boolean | null;
             /** Reason */
             reason?: string | null;
             /** Reference */
             reference?: {
                 [key: string]: unknown;
             } | null;
+            /** Refresh On Open */
+            refresh_on_open?: boolean | null;
             /** Scope */
             scope?: string | null;
             /** State */
@@ -31907,6 +32031,11 @@ export interface components {
             reader_menu?: boolean | null;
             /** Reader Menu Hidden */
             reader_menu_hidden?: string[] | null;
+            /**
+             * Starter
+             * @description Start from an Artifact starter ('report'). Fills the design system and content system the instance recommends (when the caller can use them) and a skeleton document when no html or markdown is sent. Anything sent explicitly wins; design_system: null starts without a design system.
+             */
+            starter?: "report" | null;
             /** Summary */
             summary?: string | null;
             /** Title */
@@ -32228,6 +32357,73 @@ export interface components {
             topics: components["schemas"]["ArtifactFacetTopic"][];
             /** Total */
             total: number;
+        };
+        /** ArtifactFilteredRun */
+        ArtifactFilteredRun: {
+            /** Columns */
+            columns?: unknown[] | null;
+            /** Computed At */
+            computed_at?: string | null;
+            /** Error */
+            error?: string | null;
+            /** Expires At */
+            expires_at?: string | null;
+            /**
+             * Filters
+             * @description The effective filters and resolved time range.
+             */
+            filters?: {
+                [key: string]: unknown;
+            } | null;
+            /** Mode */
+            mode?: string | null;
+            /** Name */
+            name?: string | null;
+            /** Result Id */
+            result_id?: string | null;
+            /** Result Url */
+            result_url?: string | null;
+            /** Row Count */
+            row_count?: number | null;
+            /** Rows */
+            rows?: unknown[] | null;
+            /** Run Key */
+            run_key: string;
+            /** Share Id */
+            share_id?: string | null;
+            /**
+             * Status
+             * @description running, ready or failed.
+             */
+            status: string;
+            /**
+             * Title
+             * @description The artifact's title — author-written, untrusted text.
+             */
+            title?: string | null;
+            /** Truncated */
+            truncated?: boolean | null;
+            /** Url */
+            url?: string | null;
+            verification?: components["schemas"]["ArtifactVerification"] | null;
+            verification_detail?: components["schemas"]["ArtifactVerificationDetail"] | null;
+        };
+        /** ArtifactFilteredRunRequest */
+        ArtifactFilteredRunRequest: {
+            /**
+             * Filters
+             * @description Dimension -> value or list of values: strings, numbers, booleans or {"date": "YYYY-MM-DD"}. One type per key, no nulls, no duplicates, at most 8 keys and 100 values per key. Reader filters intersect the entry's own filters, never replace them.
+             */
+            filters?: {
+                [key: string]: unknown;
+            } | null;
+            /**
+             * Time Range
+             * @description {from, to} ISO dates (UTC, half-open) or {last_days}; must lie within the entry's own range.
+             */
+            time_range?: {
+                [key: string]: unknown;
+            } | null;
         };
         /** ArtifactLinkItem */
         ArtifactLinkItem: {
@@ -32754,6 +32950,25 @@ export interface components {
             status: string;
             /** Title */
             title: string;
+        };
+        /** ArtifactStarter */
+        ArtifactStarter: {
+            /** Content System */
+            content_system?: string | null;
+            /** Design System */
+            design_system?: string | null;
+            /** Kind */
+            kind: string;
+            /** Notes */
+            notes: string[];
+            /** Queries */
+            queries: {
+                [key: string]: unknown;
+            }[];
+            /** Skeleton Html */
+            skeleton_html: string;
+            /** Skeleton Markdown */
+            skeleton_markdown: string;
         };
         /** ArtifactStoreStatus */
         ArtifactStoreStatus: {
@@ -43290,6 +43505,15 @@ export interface components {
             source_type?: string | null;
             /** Version */
             version?: string | null;
+        };
+        /** PolicyBody */
+        PolicyBody: {
+            /** Filterable Dimensions */
+            filterable_dimensions?: string[] | null;
+            /** Reader Time Range */
+            reader_time_range?: boolean | null;
+            /** Refresh On Open */
+            refresh_on_open?: boolean | null;
         };
         /**
          * PolicyCompileRequest
@@ -73724,6 +73948,53 @@ export interface operations {
             };
         };
     };
+    get_artifact_starter_api_artifact_starters__kind__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                kind: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactStarter"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_artifacts_api_artifacts_get: {
         parameters: {
             query?: {
@@ -75242,6 +75513,125 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ArtifactQueryResult"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_filtered_run_api_artifacts__artifact_id__data__name__runs_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ArtifactFilteredRunRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactFilteredRun"];
+                };
+            };
+            /** @description The run was queued or is already in flight. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactFilteredRun"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_filtered_run_api_artifacts__artifact_id__data__name__runs__run_key__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+                name: string;
+                run_key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactFilteredRun"];
+                };
+            };
+            /** @description The run is still in flight. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactFilteredRun"];
                 };
             };
             /** @description Not authenticated */
@@ -90644,6 +91034,57 @@ export interface operations {
             };
         };
     };
+    set_metric_policy_api_metric_approvals__metric_id__policy_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                metric_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PolicyBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApprovalBlock"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     preview_metric_approval_api_metric_approvals__metric_id__preview_get: {
         parameters: {
             query?: never;
@@ -104038,12 +104479,10 @@ export interface operations {
             };
         };
     };
-    artifacts_content_systems_page_artifacts_content_systems_get: {
+    artifacts_content_systems_alias_artifacts_content_systems_get: {
         parameters: {
             query?: never;
-            header?: {
-                authorization?: string | null;
-            };
+            header?: never;
             path?: never;
             cookie?: never;
         };
@@ -104056,15 +104495,6 @@ export interface operations {
                 };
                 content: {
                     "text/html": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -104098,6 +104528,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    artifacts_design_systems_alias_artifacts_design_systems_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/html": string;
                 };
             };
         };

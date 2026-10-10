@@ -356,7 +356,8 @@ def _age_snapshots(repos, artifact_id: str, *, seconds: int) -> None:
     with repos["data"].engine.begin() as conn:
         conn.execute(
             sa.text(
-                "UPDATE artifact_data_snapshots SET refreshed_at = refreshed_at - CAST(:s AS INTERVAL) "
+                "UPDATE artifact_data_snapshots SET refreshed_at = refreshed_at - CAST(:s AS INTERVAL), "
+                "last_attempt_at = last_attempt_at - CAST(:s AS INTERVAL) "
                 "WHERE artifact_id = :pid"
             ),
             {"s": f"{seconds} seconds", "pid": artifact_id},
@@ -892,7 +893,7 @@ def test_overlapping_runs_write_distinct_objects(svc, repos, live, store, monkey
     assert published and not (published & loser_keys)
 
 
-def test_a_failed_retry_keeps_the_last_successful_time_and_does_not_block_the_next(svc, repos, live, runner):
+def test_a_failed_retry_keeps_the_last_successful_time_and_the_cadence_counts_from_the_attempt(svc, repos, live, runner):
     pub = _artifact(svc, repos, mode="shared", refresh_min_interval_s=3600)
     live.refresh_shared(pub, actor_user_id="u1")
     _age_snapshots(repos, pub["id"], seconds=7200)
@@ -906,8 +907,7 @@ def test_a_failed_retry_keeps_the_last_successful_time_and_does_not_block_the_ne
     assert row["refreshed_at"] == before  # stale data is not relabelled fresh
     assert row["last_attempt_at"] is not None and row["last_attempt_at"] > before
     assert live.snapshot(pub, "revenue")["stale_seconds"] >= 7200
-    # The cadence counts from the last SUCCESS, so a retry is allowed now.
-    assert live.can_refresh(pub) is True
+    assert live.can_refresh(pub) is False
 
 
 def test_a_first_run_that_fails_has_no_refresh_time(svc, repos, live, runner):
@@ -949,19 +949,14 @@ def test_a_viewer_result_over_the_byte_cap_is_refused_per_query(svc, repos, live
     assert all(len(v) < 1000 for v in cache.values.values())
 
 
-def test_a_failed_query_is_retried_even_when_a_sibling_succeeded(svc, repos, live, runner):
+def test_a_failing_entry_does_not_keep_manual_refresh_always_available(svc, repos, live, runner):
     pub = _artifact(svc, repos, mode="shared", refresh_min_interval_s=3600)
     runner.results["SELECT 2 AS n FROM orders"] = RuntimeError("warehouse is down")
     live.refresh_shared(pub, actor_user_id="u1")
-    # revenue succeeded just now, regions failed: the cadence must not hold
-    # regions empty for the whole hour.
-    assert live.can_refresh(pub) is True
-
-    del runner.results["SELECT 2 AS n FROM orders"]
-    out = live.refresh_shared(pub, actor_user_id="u1")
-    assert out["refreshed"] is True and out["results"]["regions"]["error"] is None
-    # Once the whole manifest has succeeded, the cadence applies again.
     assert live.can_refresh(pub) is False
+    assert live.refresh_shared(pub, actor_user_id="u1")["refreshed"] is False
+    _age_snapshots(repos, pub["id"], seconds=7200)
+    assert live.can_refresh(pub) is True
 
 
 def test_a_failed_viewer_query_is_retried_inside_the_cadence(svc, repos, live, runner):
@@ -972,17 +967,6 @@ def test_a_failed_viewer_query_is_retried_inside_the_cadence(svc, repos, live, r
     del runner.results["SELECT 1 AS n FROM orders"]
     live.refresh_viewer(pub, viewer=VIEWER)
     assert live.can_refresh(pub, VIEWER) is False
-
-
-def test_retrying_a_failed_query_is_still_bounded_by_the_daily_cap(svc, repos, live, runner, limits):
-    limits["max_refreshes_per_day"] = 2
-    pub = _artifact(svc, repos, mode="shared")
-    runner.results["SELECT 2 AS n FROM orders"] = RuntimeError("warehouse is down")
-    live.refresh_shared(pub, actor_user_id="u1")
-    live.refresh_shared(pub, actor_user_id="u1")
-    with pytest.raises(ArtifactError) as err:
-        live.refresh_shared(pub, actor_user_id="u1")
-    assert err.value.code == "refresh_quota_exhausted"
 
 
 # -- third review round --------------------------------------------------

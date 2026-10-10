@@ -25,7 +25,7 @@ from src.repositories.certification_requests_pg import (
     RequestNotAuthorized,
     normalize_description,
 )
-from src.semantic.metric_approval import evaluate_approval
+from src.semantic.metric_approval import evaluate_approval, policy_fields
 
 logger = logging.getLogger(__name__)
 router = APIRouter(tags=["certification-requests"], dependencies=[Depends(require_metric_governance)])
@@ -401,8 +401,14 @@ def _approval_state(metric_id: str) -> str | None:
     governance = _load_governance()
     if metric is None or governance is None:
         return None
-    owners, active, emails = governance
-    return evaluate_approval(metric, active.get(metric_id, []), owners.get(metric_id), emails)["state"]
+    owners, active, emails, policies = governance
+    return evaluate_approval(
+        metric,
+        active.get(metric_id, []),
+        owners.get(metric_id),
+        emails,
+        **policy_fields(policies.get(metric_id)),
+    )["state"]
 
 
 def _notify_resolution(row: dict[str, Any], repo: Any, kind: str, ref: str | None) -> None:

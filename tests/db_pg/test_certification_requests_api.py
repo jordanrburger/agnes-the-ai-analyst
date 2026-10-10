@@ -5,6 +5,7 @@ from concurrent.futures import ThreadPoolExecutor
 import pytest
 
 from tests.db_pg._parity_sweep_util import build_seeded_client
+from tests.metric_governance_helpers import enable_metric_governance
 
 FILE = "/api/certification-requests"
 QUEUE = "/api/admin/certification-requests"
@@ -17,6 +18,7 @@ def _h(token: str) -> dict:
 @pytest.fixture
 def cr_env(tmp_path, monkeypatch, pg_engine):
     client, admin_token = build_seeded_client("pg", tmp_path, monkeypatch, pg_engine)
+    enable_metric_governance(monkeypatch)
     from app.auth.jwt import create_access_token
     from src.repositories import metric_repo, profile_repo, table_registry_repo
 
