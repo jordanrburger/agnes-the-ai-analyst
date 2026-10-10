@@ -56250,7 +56250,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "1.5.0"
+    "version": "1.5.1"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -134879,7 +134879,7 @@
     },
     "/corporate-memory": {
       "get": {
-        "description": "Retired per-domain Memory browse: 302 to `/memory` when named browse\ndestinations are on, else to the Library's Memory band.",
+        "description": "Retired per-domain Memory browse. 302 to `/memory` when named browse\ndestinations are on, else to the Library's Memory band when it holds a row\nfor the caller; otherwise the Memory listing renders here with its own\nempty state.",
         "operationId": "corporate_memory_corporate_memory_get",
         "parameters": [
           {
