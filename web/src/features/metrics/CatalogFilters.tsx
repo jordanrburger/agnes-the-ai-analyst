@@ -16,11 +16,14 @@ export function metricFacets(
     {
       key: 'model',
       label: 'Model',
-      values: (row) => [row.model?.slug ?? DIRECT_LABEL],
-      options: [
-        ...keep(facets?.model, search.model),
-        ...(facets?.no_model?.count || search.no_model ? [DIRECT_LABEL] : []),
-      ],
+      values: (row) => (row.model?.slug ? [row.model.slug] : []),
+      options: keep(facets?.model, search.model),
+    },
+    {
+      key: 'definition',
+      label: 'Definition',
+      values: (row) => (row.model?.slug ? [] : [DIRECT_LABEL]),
+      options: facets?.no_model?.count || search.no_model ? [DIRECT_LABEL] : [],
     },
     {
       key: 'domain',
@@ -39,19 +42,19 @@ export function metricFacets(
 
 export function facetSelection(search: CatalogSearch): FacetSelection {
   return {
-    model: [...(search.model ?? []), ...(search.no_model ? [DIRECT_LABEL] : [])],
+    model: search.model ?? [],
+    definition: search.no_model ? [DIRECT_LABEL] : [],
     domain: search.domain ?? [],
     source: search.source ?? [],
   }
 }
 
 export function searchPatch(selection: FacetSelection): CatalogSearch {
-  const model = (selection.model ?? []).filter((value) => value !== DIRECT_LABEL)
   const list = (values: readonly string[] | undefined) =>
     values && values.length > 0 ? [...values] : undefined
   return {
-    model: list(model),
-    no_model: (selection.model ?? []).includes(DIRECT_LABEL) ? true : undefined,
+    model: list(selection.model),
+    no_model: (selection.definition ?? []).includes(DIRECT_LABEL) ? true : undefined,
     domain: list(selection.domain),
     source: list(selection.source),
   }
