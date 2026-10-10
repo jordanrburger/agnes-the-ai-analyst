@@ -1770,11 +1770,26 @@ def _url_origin(url: str) -> str:
     return f"{parts.scheme}://{parts.netloc}"
 
 
+def _is_oauth_source(src: dict[str, Any]) -> bool:
+    return (src.get("auth_method") or "").lower() == "oauth"
+
+
 def _require_oauth_source(src: dict[str, Any]) -> None:
-    if (src.get("auth_method") or "").lower() != "oauth":
+    if not _is_oauth_source(src):
         raise HTTPException(
             status_code=400,
             detail="source is not configured with auth_method='oauth'",
+        )
+
+
+def _refuse_materialize_on_oauth_source(src: dict[str, Any], mode: str | None) -> None:
+    if mode == "materialize" and _is_oauth_source(src):
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                "materialize_needs_shared_credential: each person signs in to this source with their own "
+                "account, so a scheduled run has no token to call it with. Register the tool as passthrough."
+            ),
         )
 
 
@@ -2385,7 +2400,7 @@ async def classify_mcp_source(
     except Exception as exc:
         logger.exception("classify (list_tools) failed for source %s", source_id)
         raise HTTPException(status_code=502, detail=f"introspect_failed: {_exc_summary(exc)}")
-    proposals = mcp_classifier.classify_all(tool_infos)
+    proposals = mcp_classifier.classify_all(tool_infos, live_only=_is_oauth_source(src))
     # The upstream's own `readOnlyHint`, per tool (None = it said nothing):
     # a registering client maps it onto `tool_registry.mutating` exactly as
     # the web builder does (`mutating = read_only is not True`). Without it
@@ -2658,9 +2673,11 @@ async def create_mcp_tool(
 
     refuse_purchased_access_source(payload.source_id, user_id=user.get("id"), surface="admin_mcp_tool_create")
     src_repo = mcp_sources_repo()
-    if not src_repo.get(payload.source_id):
+    src = src_repo.get(payload.source_id)
+    if not src:
         raise HTTPException(status_code=404, detail="mcp_source_not_found")
     _refuse_reserved_tool_name(payload.exposed_name)
+    _refuse_materialize_on_oauth_source(src, payload.mode)
     tool_id = payload.tool_id or str(uuid.uuid4())
     repo = tool_registry_repo()
     if repo.get(tool_id) is not None:
@@ -2757,6 +2774,8 @@ async def update_mcp_tool(
     merged = _merge_tool_patch(existing, payload)
     if merged["exposed_name"] != existing.get("exposed_name"):
         _refuse_reserved_tool_name(merged["exposed_name"])
+    if merged["mode"] != existing.get("mode") or merged["source_id"] != existing.get("source_id"):
+        _refuse_materialize_on_oauth_source(mcp_sources_repo().get(merged["source_id"]) or {}, merged["mode"])
     audited = ("source_id", "exposed_name", "mode", "schedule", "enabled", "mutating")
     before = {k: existing.get(k) for k in audited}
     changed_fields = sorted(k for k in payload.model_fields_set if k in merged and merged[k] != existing.get(k))

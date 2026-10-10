@@ -4299,6 +4299,13 @@ def register_foundation_tools(
         person opens the ``connect_url`` from a refusal (or runs
         ``agnes sources connect bigquery``) in their own browser; a tool
         cannot do it for them.
+
+        This covers data-source credentials only. External MCP connections
+        (Notion, Slack, …) are never listed here, so an absent one does not
+        mean it is unconnected or missing: a connected MCP source reaches you
+        as its own tools, and the person manages it on their My connections
+        page (``/me/connections``). A connected source with no tools yet
+        needs an admin to enable its tools on ``/admin/mcp-sources``.
         """
         async with httpx.AsyncClient() as c:
             r = await c.get(f"{base_url}/api/source-credentials", headers=headers_fn(), timeout=30)
