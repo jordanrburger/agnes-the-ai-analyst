@@ -1,0 +1,104 @@
+import { createFileRoute } from '@tanstack/react-router'
+import { useMemo, useState } from 'react'
+import { useInfiniteQuery } from '@tanstack/react-query'
+import { IndexPage } from '../../patterns'
+import { certifiedQueriesApi } from '../../features/certified-queries/api'
+import { LoadMore } from '../../features/certified-queries/LoadMore'
+import { queryColumns } from '../../features/certified-queries/columns'
+import { QueryFilters } from '../../features/certified-queries/QueryFilters'
+import type { CertifiedQuery, QuerySearch } from '../../features/certified-queries/types'
+import { certifiedQueryPath } from '../../features/certified-queries/url'
+
+const OWNERS = ['mine'] as const
+const STATES = ['certified', 'stale', 'uncertified'] as const
+
+function validateSearch(raw: Record<string, unknown>): QuerySearch {
+  const owner = OWNERS.find((value) => value === raw.owner)
+  const state = STATES.find((value) => value === raw.state)
+  return { ...(owner && { owner }), ...(state && { state }) }
+}
+
+export const Route = createFileRoute('/certified-queries/')({
+  validateSearch,
+  component: CertifiedQueriesRoute,
+})
+
+function matches(row: CertifiedQuery, term: string): boolean {
+  const needle = term.trim().toLowerCase()
+  if (needle === '') return true
+  return [row.title, row.slug, row.question, row.metric_id ?? '']
+    .join('\n')
+    .toLowerCase()
+    .includes(needle)
+}
+
+function CertifiedQueriesRoute() {
+  const { api } = Route.useRouteContext()
+  const client = useMemo(() => certifiedQueriesApi(api), [api])
+  const search = Route.useSearch()
+  const navigate = Route.useNavigate()
+  const [term, setTerm] = useState('')
+
+  const list = useInfiniteQuery({
+    queryKey: ['certified-queries', 'list', search],
+    queryFn: ({ pageParam }) => client.page(search, pageParam),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (last) => (last.has_more ? (last.next_cursor ?? undefined) : undefined),
+  })
+
+  const rows = useMemo(() => list.data?.pages.flatMap((page) => page.data), [list.data])
+
+  const open = (row: CertifiedQuery) => {
+    void navigate({ to: certifiedQueryPath(row.slug) })
+  }
+
+  return (
+    <IndexPage
+      header={{
+        eyebrow: 'Semantic layer',
+        title: 'Certified queries',
+        subtitle:
+          'Questions with a vetted SQL answer, who owns each one and whether its result is certified.',
+      }}
+      search={{
+        label: 'Search certified queries',
+        placeholder: 'Search by title, slug, question or metric',
+        value: term,
+        onChange: setTerm,
+        matches,
+      }}
+      filter={
+        <QueryFilters
+          search={search}
+          onChange={(patch) => {
+            void navigate({ search: (prev) => ({ ...prev, ...patch }) })
+          }}
+        />
+      }
+      query={{
+        data: rows,
+        isPending: list.isPending,
+        isError: list.isError,
+        error: list.error,
+      }}
+      body={{
+        columns: queryColumns(open),
+        rowKey: (row: CertifiedQuery) => row.id,
+        onRowActivate: open,
+        messages: {
+          loading: 'Loading…',
+          empty:
+            Object.keys(search).length > 0 ? (
+              <p>No certified queries match these filters.</p>
+            ) : (
+              <p>No certified queries have been created yet.</p>
+            ),
+          failed: list.error ? 'Failed to load: ' + list.error.message : undefined,
+        },
+        footer: list.hasNextPage ? (
+          <LoadMore loading={list.isFetchingNextPage} onClick={() => void list.fetchNextPage()} />
+        ) : undefined,
+      }}
+    />
+  )
+}

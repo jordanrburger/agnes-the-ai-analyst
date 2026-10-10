@@ -31,6 +31,8 @@ import { Route as AdminUsersRouteImport } from './routes/admin/users'
 import { Route as AgentsSchedulesRouteImport } from './routes/agents/schedules'
 import { Route as AppsIndexRouteImport } from './routes/apps/index'
 import { Route as ArtifactsDesignSystemsRouteImport } from './routes/artifacts/design-systems'
+import { Route as CertifiedQueriesIndexRouteImport } from './routes/certified-queries/index'
+import { Route as CertifiedQueriesSplatRouteImport } from './routes/certified-queries/$'
 import { Route as ConnectionsSource_idRouteImport } from './routes/connections/$source_id'
 import { Route as DocumentationIndexRouteImport } from './routes/documentation/index'
 import { Route as DocumentationSlugRouteImport } from './routes/documentation/$slug'
@@ -188,6 +190,16 @@ const AppsIndexRoute = AppsIndexRouteImport.update({
 const ArtifactsDesignSystemsRoute = ArtifactsDesignSystemsRouteImport.update({
   id: '/artifacts/design-systems',
   path: '/artifacts/design-systems',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const CertifiedQueriesIndexRoute = CertifiedQueriesIndexRouteImport.update({
+  id: '/certified-queries/',
+  path: '/certified-queries/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const CertifiedQueriesSplatRoute = CertifiedQueriesSplatRouteImport.update({
+  id: '/certified-queries/$',
+  path: '/certified-queries/$',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ConnectionsSource_idRoute = ConnectionsSource_idRouteImport.update({
@@ -457,6 +469,7 @@ export interface FileRoutesByFullPath {
   '/admin/users': typeof AdminUsersRoute
   '/agents/schedules': typeof AgentsSchedulesRoute
   '/artifacts/design-systems': typeof ArtifactsDesignSystemsRoute
+  '/certified-queries/$': typeof CertifiedQueriesSplatRoute
   '/connections/$source_id': typeof ConnectionsSource_idRoute
   '/documentation/$slug': typeof DocumentationSlugRoute
   '/marketplace/format-guide': typeof MarketplaceFormatGuideRoute
@@ -470,6 +483,7 @@ export interface FileRoutesByFullPath {
   '/wallet/reconciliation': typeof WalletReconciliationRoute
   '/wallet/settings': typeof WalletSettingsRoute
   '/apps/': typeof AppsIndexRoute
+  '/certified-queries/': typeof CertifiedQueriesIndexRoute
   '/documentation/': typeof DocumentationIndexRoute
   '/metric-catalog/': typeof MetricCatalogIndexRoute
   '/wallet/': typeof WalletIndexRoute
@@ -528,6 +542,7 @@ export interface FileRoutesByTo {
   '/admin/users': typeof AdminUsersRoute
   '/agents/schedules': typeof AgentsSchedulesRoute
   '/artifacts/design-systems': typeof ArtifactsDesignSystemsRoute
+  '/certified-queries/$': typeof CertifiedQueriesSplatRoute
   '/connections/$source_id': typeof ConnectionsSource_idRoute
   '/documentation/$slug': typeof DocumentationSlugRoute
   '/marketplace/format-guide': typeof MarketplaceFormatGuideRoute
@@ -541,6 +556,7 @@ export interface FileRoutesByTo {
   '/wallet/reconciliation': typeof WalletReconciliationRoute
   '/wallet/settings': typeof WalletSettingsRoute
   '/apps': typeof AppsIndexRoute
+  '/certified-queries': typeof CertifiedQueriesIndexRoute
   '/documentation': typeof DocumentationIndexRoute
   '/metric-catalog': typeof MetricCatalogIndexRoute
   '/wallet': typeof WalletIndexRoute
@@ -600,6 +616,7 @@ export interface FileRoutesById {
   '/admin/users': typeof AdminUsersRoute
   '/agents/schedules': typeof AgentsSchedulesRoute
   '/artifacts/design-systems': typeof ArtifactsDesignSystemsRoute
+  '/certified-queries/$': typeof CertifiedQueriesSplatRoute
   '/connections/$source_id': typeof ConnectionsSource_idRoute
   '/documentation/$slug': typeof DocumentationSlugRoute
   '/marketplace/format-guide': typeof MarketplaceFormatGuideRoute
@@ -613,6 +630,7 @@ export interface FileRoutesById {
   '/wallet/reconciliation': typeof WalletReconciliationRoute
   '/wallet/settings': typeof WalletSettingsRoute
   '/apps/': typeof AppsIndexRoute
+  '/certified-queries/': typeof CertifiedQueriesIndexRoute
   '/documentation/': typeof DocumentationIndexRoute
   '/metric-catalog/': typeof MetricCatalogIndexRoute
   '/wallet/': typeof WalletIndexRoute
@@ -673,6 +691,7 @@ export interface FileRouteTypes {
     | '/admin/users'
     | '/agents/schedules'
     | '/artifacts/design-systems'
+    | '/certified-queries/$'
     | '/connections/$source_id'
     | '/documentation/$slug'
     | '/marketplace/format-guide'
@@ -686,6 +705,7 @@ export interface FileRouteTypes {
     | '/wallet/reconciliation'
     | '/wallet/settings'
     | '/apps/'
+    | '/certified-queries/'
     | '/documentation/'
     | '/metric-catalog/'
     | '/wallet/'
@@ -744,6 +764,7 @@ export interface FileRouteTypes {
     | '/admin/users'
     | '/agents/schedules'
     | '/artifacts/design-systems'
+    | '/certified-queries/$'
     | '/connections/$source_id'
     | '/documentation/$slug'
     | '/marketplace/format-guide'
@@ -757,6 +778,7 @@ export interface FileRouteTypes {
     | '/wallet/reconciliation'
     | '/wallet/settings'
     | '/apps'
+    | '/certified-queries'
     | '/documentation'
     | '/metric-catalog'
     | '/wallet'
@@ -815,6 +837,7 @@ export interface FileRouteTypes {
     | '/admin/users'
     | '/agents/schedules'
     | '/artifacts/design-systems'
+    | '/certified-queries/$'
     | '/connections/$source_id'
     | '/documentation/$slug'
     | '/marketplace/format-guide'
@@ -828,6 +851,7 @@ export interface FileRouteTypes {
     | '/wallet/reconciliation'
     | '/wallet/settings'
     | '/apps/'
+    | '/certified-queries/'
     | '/documentation/'
     | '/metric-catalog/'
     | '/wallet/'
@@ -887,6 +911,7 @@ export interface RootRouteChildren {
   AdminUsersRoute: typeof AdminUsersRoute
   AgentsSchedulesRoute: typeof AgentsSchedulesRoute
   ArtifactsDesignSystemsRoute: typeof ArtifactsDesignSystemsRoute
+  CertifiedQueriesSplatRoute: typeof CertifiedQueriesSplatRoute
   ConnectionsSource_idRoute: typeof ConnectionsSource_idRoute
   DocumentationSlugRoute: typeof DocumentationSlugRoute
   MarketplaceFormatGuideRoute: typeof MarketplaceFormatGuideRoute
@@ -900,6 +925,7 @@ export interface RootRouteChildren {
   WalletReconciliationRoute: typeof WalletReconciliationRoute
   WalletSettingsRoute: typeof WalletSettingsRoute
   AppsIndexRoute: typeof AppsIndexRoute
+  CertifiedQueriesIndexRoute: typeof CertifiedQueriesIndexRoute
   DocumentationIndexRoute: typeof DocumentationIndexRoute
   MetricCatalogIndexRoute: typeof MetricCatalogIndexRoute
   WalletIndexRoute: typeof WalletIndexRoute
@@ -1091,6 +1117,20 @@ declare module '@tanstack/react-router' {
       path: '/artifacts/design-systems'
       fullPath: '/artifacts/design-systems'
       preLoaderRoute: typeof ArtifactsDesignSystemsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/certified-queries/': {
+      id: '/certified-queries/'
+      path: '/certified-queries'
+      fullPath: '/certified-queries/'
+      preLoaderRoute: typeof CertifiedQueriesIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/certified-queries/$': {
+      id: '/certified-queries/$'
+      path: '/certified-queries/$'
+      fullPath: '/certified-queries/$'
+      preLoaderRoute: typeof CertifiedQueriesSplatRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/connections/$source_id': {
@@ -1447,6 +1487,7 @@ const rootRouteChildren: RootRouteChildren = {
   AdminUsersRoute: AdminUsersRoute,
   AgentsSchedulesRoute: AgentsSchedulesRoute,
   ArtifactsDesignSystemsRoute: ArtifactsDesignSystemsRoute,
+  CertifiedQueriesSplatRoute: CertifiedQueriesSplatRoute,
   ConnectionsSource_idRoute: ConnectionsSource_idRoute,
   DocumentationSlugRoute: DocumentationSlugRoute,
   MarketplaceFormatGuideRoute: MarketplaceFormatGuideRoute,
@@ -1460,6 +1501,7 @@ const rootRouteChildren: RootRouteChildren = {
   WalletReconciliationRoute: WalletReconciliationRoute,
   WalletSettingsRoute: WalletSettingsRoute,
   AppsIndexRoute: AppsIndexRoute,
+  CertifiedQueriesIndexRoute: CertifiedQueriesIndexRoute,
   DocumentationIndexRoute: DocumentationIndexRoute,
   MetricCatalogIndexRoute: MetricCatalogIndexRoute,
   WalletIndexRoute: WalletIndexRoute,

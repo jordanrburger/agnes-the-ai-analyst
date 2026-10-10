@@ -382,6 +382,25 @@ def _metric_exists(metric_id: str, user: dict[str, Any]) -> bool:
     return False
 
 
+def _certified_query_readable(_: str, ref: str, user: dict[str, Any], query: Mapping[str, str]) -> bool:
+    from contextlib import contextmanager
+
+    from app.api.certified_queries import _find, _Reach
+    from app.auth.dependencies import _get_db
+    from src.repositories import RequiresPostgresBackend
+
+    try:
+        with contextmanager(_get_db)() as conn:
+            found = _find(ref)
+            return found is not None and _Reach(user, conn).readable(found["sql"])
+    except RequiresPostgresBackend:
+        return False
+
+
+def _certified_query_exists(ref: str, user: dict[str, Any]) -> bool:
+    return False
+
+
 def _semantic_object_exists(slug: str, object_id: str, user: dict[str, Any], query: Mapping[str, str]) -> bool:
     from contextlib import contextmanager
 
@@ -416,6 +435,11 @@ ENTITIES: dict[str, EntityLookup] = {
         exists_for_query=_semantic_model_readable,
     ),
     "metric": EntityLookup(exists=_metric_exists, not_found="metric_not_found", splat_exists=_metric_readable),
+    "certified_query": EntityLookup(
+        exists=_certified_query_exists,
+        not_found="certified_query_not_found",
+        splat_exists=_certified_query_readable,
+    ),
     "data_app": EntityLookup(exists=_data_app_exists, not_found="data_app_not_found"),
     "doc_page": EntityLookup(exists=_doc_page_exists, not_found="Documentation page not found"),
     "recipe_by_slug": EntityLookup(exists=_recipe_slug_exists, not_found="recipe_not_found"),

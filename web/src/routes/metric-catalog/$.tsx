@@ -3,6 +3,7 @@ import { useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useAppToast } from '../../components/Toaster'
 import { DetailPage, StateView, type DetailSection } from '../../patterns'
+import { LinkedQueries } from '../../features/certified-queries/LinkedQueries'
 import { metricsApi } from '../../features/metrics/api'
 import { ApprovalSection } from '../../features/metrics/ApprovalSection'
 import { StateBadge, metricTitle } from '../../features/metrics/columns'
@@ -45,6 +46,11 @@ function MetricDetailRoute() {
             toast={toast}
           />
         ) : null,
+    },
+    {
+      id: 'certified-queries',
+      title: 'Certified queries',
+      body: <LinkedQueries api={api} metricId={row.id} />,
     },
   ]
 

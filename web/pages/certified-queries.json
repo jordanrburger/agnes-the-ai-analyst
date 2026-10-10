@@ -1,0 +1,18 @@
+{
+  "path": "/certified-queries",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "legacy": false,
+    "title": "Certified queries",
+    "chrome": "app",
+    "admin": false
+  },
+  "gate": {
+    "maxDiffRatio": 0.001,
+    "masks": [],
+    "skip": "Postgres-only page: certified queries live in a Postgres-only repository; covered by web/src/routes/certified-queries."
+  }
+}
