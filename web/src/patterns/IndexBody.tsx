@@ -1,4 +1,4 @@
-import { Table } from '@keboola/design'
+import { Checkbox, Table } from '@keboola/design'
 import {
   useEffect,
   useRef,
@@ -42,6 +42,13 @@ export type ActionsColumn = Pick<Column<unknown>, 'className' | 'headClassName' 
 
 export type IndexView = 'table' | 'cards'
 
+export interface RowSelection<T> {
+  selected: ReadonlySet<string>
+  onChange: (next: ReadonlySet<string>) => void
+  label: (row: T) => string
+  selectable?: (row: T) => boolean
+}
+
 export interface IndexBodyProps<T> {
   columns: Column<T>[]
   rows: T[] | undefined
@@ -73,6 +80,7 @@ export interface IndexBodyProps<T> {
   card?: (row: T) => ReactNode
   onRowActivate?: (row: T) => void
   groups?: IndexGroup<T>[]
+  selection?: RowSelection<T>
 }
 
 export interface IndexGroup<T> {
@@ -209,6 +217,7 @@ export function IndexBody<T>({
   card,
   onRowActivate,
   groups,
+  selection,
 }: IndexBodyProps<T>) {
   const rowActivation = useRowActivation(onRowActivate)
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set())
@@ -222,7 +231,43 @@ export function IndexBody<T>({
   useEffect(() => {
     window.AgnesTableScrollCue?.scan()
   }, [view])
-  const colSpan = columns.length + (rowActions ? 1 : 0)
+  const colSpan = columns.length + (rowActions ? 1 : 0) + (selection ? 1 : 0)
+  const visibleRows = groups
+    ? groups.filter((g) => !collapsed.has(g.key)).flatMap((g) => g.rows)
+    : (rows ?? [])
+  const selectableKeys = selection
+    ? visibleRows.filter((row) => selection.selectable?.(row) ?? true).map(rowKey)
+    : []
+  const selectableSignature = JSON.stringify(selectableKeys)
+  useEffect(() => {
+    if (!selection || state !== 'ready') return
+    const keep = new Set(JSON.parse(selectableSignature) as string[])
+    const pruned = [...selection.selected].filter((key) => keep.has(key))
+    if (pruned.length !== selection.selected.size) selection.onChange(new Set(pruned))
+  }, [selectableSignature, selection, state])
+  const checkedCount = selection
+    ? selectableKeys.filter((key) => selection.selected.has(key)).length
+    : 0
+  const headChecked =
+    checkedCount === 0
+      ? false
+      : checkedCount === selectableKeys.length
+        ? true
+        : ('indeterminate' as const)
+  const toggleAll = () => {
+    if (!selection) return
+    const next = new Set(selection.selected)
+    if (headChecked === true) selectableKeys.forEach((key) => next.delete(key))
+    else selectableKeys.forEach((key) => next.add(key))
+    selection.onChange(next)
+  }
+  const toggleRow = (key: string) => {
+    if (!selection) return
+    const next = new Set(selection.selected)
+    if (next.has(key)) next.delete(key)
+    else next.add(key)
+    selection.onChange(next)
+  }
   const messageKey = state === 'ready' ? undefined : MESSAGE_BY_STATE[state]
   const message = messageKey ? messages[messageKey] : undefined
   const renderCard = (row: T, keyPrefix = '') => (
@@ -231,6 +276,7 @@ export function IndexBody<T>({
         'index-card',
         onRowActivate && 'index-card--activatable',
         selectedKey === rowKey(row) && 'is-selected',
+        selection?.selected.has(rowKey(row)) && 'is-checked',
         rowClassName?.(row),
       ]
         .filter(Boolean)
@@ -238,6 +284,15 @@ export function IndexBody<T>({
       key={keyPrefix + rowKey(row)}
       {...rowActivation(row)}
     >
+      {selection && (selection.selectable?.(row) ?? true) && (
+        <span className="index-select__box index-card__select" data-row-actions>
+          <Checkbox
+            checked={selection.selected.has(rowKey(row))}
+            aria-label={selection.label(row)}
+            onCheckedChange={() => toggleRow(rowKey(row))}
+          />
+        </span>
+      )}
       <div className="index-card__body">{card?.(row)}</div>
       {rowActions && (
         <div className="index-card__actions" data-row-actions>
@@ -253,6 +308,7 @@ export function IndexBody<T>({
         [
           onRowActivate && 'index-row--activatable',
           selectedKey === rowKey(row) && 'is-selected',
+          selection?.selected.has(rowKey(row)) && 'is-checked',
           rowClassName?.(row),
         ]
           .filter(Boolean)
@@ -260,6 +316,19 @@ export function IndexBody<T>({
       }
       {...rowActivation(row)}
     >
+      {selection && (
+        <Table.Cell className="index-select">
+          {(selection.selectable?.(row) ?? true) && (
+            <span className="index-select__box">
+              <Checkbox
+                checked={selection.selected.has(rowKey(row))}
+                aria-label={selection.label(row)}
+                onCheckedChange={() => toggleRow(rowKey(row))}
+              />
+            </span>
+          )}
+        </Table.Cell>
+      )}
       {columns.map((col) => (
         <Table.Cell key={col.id} className={col.className}>
           {col.cell(row)}
@@ -311,7 +380,11 @@ export function IndexBody<T>({
       </>
     )
   }
-  const cols = [...columns.map((c) => c.col), ...(rowActions ? [actionsColumn?.col] : [])]
+  const cols = [
+    ...(selection ? [{ className: 'index-select-col' }] : []),
+    ...columns.map((c) => c.col),
+    ...(rowActions ? [actionsColumn?.col] : []),
+  ]
   const classes = [
     tableClassName,
     tableExtraClassName,
@@ -342,6 +415,19 @@ export function IndexBody<T>({
             leaves, which carry no such finding. */}
         <thead>
           <tr>
+            {selection && (
+              <th className="index-select">
+                {selectableKeys.length > 0 && (
+                  <span className="index-select__box">
+                    <Checkbox
+                      checked={headChecked}
+                      aria-label="Select all shown"
+                      onCheckedChange={toggleAll}
+                    />
+                  </span>
+                )}
+              </th>
+            )}
             {columns.map((col) => (
               <th key={col.id} className={col.headClassName} title={col.headTitle}>
                 {col.header}

@@ -56,7 +56,7 @@ from src.session_listing import (
 )
 from src.session_search import scan as scan_transcripts
 from src.session_search import snippet_for
-from src.session_telemetry.legacy_turns import legacy_turns
+from src.session_telemetry.stored import find_stored_session, stored_session_turns
 
 if TYPE_CHECKING:
     from app.chat.session_export import ChatTranscriptFreshness
@@ -708,16 +708,10 @@ _STORED_ROLE = {
 
 
 def _stored_session_turns(session_dir: str, session_file: str) -> list[dict] | None:
-    try:
-        store = client_sessions_repo()
-    except RequiresPostgresBackend:
-        return None
-    session = store.find_by_legacy_key(f"{session_dir}/{session_file}")
+    session = find_stored_session(f"{session_dir}/{session_file}")
     if session is None:
         return None
-    return legacy_turns(
-        store.events(session["id"]), client_session_id=session["client_session_id"], client=session["client"]
-    )
+    return stored_session_turns(session)
 
 
 def _search_stored(keys: list[str], q: str) -> dict[str, tuple[str, str | None]] | None:

@@ -3227,6 +3227,22 @@ _EXEMPT: dict[str, str] = {
         "`semantic-model search` / MCP `semantic_model_search`; no new "
         "agent-reachable data, so no separate CLI/MCP surface"
     ),
+    "/api/admin/semantic-findings": (
+        "admin write that opens a review proposal, CLI-reachable (agnes admin semantic findings submit) "
+        "but deliberately not MCP-exposed: an agent never files and lands its own changes to what agents read"
+    ),
+    "/api/admin/semantic-annotations": (
+        "admin review data, CLI-reachable (agnes admin semantic annotations list); not MCP-exposed, "
+        "agents receive annotations already merged into semantic_model_get and get_semantic_context"
+    ),
+    "/api/admin/semantic-annotations/{annotation_id}": (
+        "admin review data, CLI-reachable (agnes admin semantic annotations show); not MCP-exposed, "
+        "agents receive annotations already merged into semantic_model_get and get_semantic_context"
+    ),
+    "/api/semantic-models/{slug}/annotations": (
+        "CLI-reachable (agnes semantic-model annotations); not a separate MCP tool because the same text "
+        "already reaches agents merged into semantic_model_get and get_semantic_context"
+    ),
     "/api/attachments/{source}/{attachment_id}/download": (
         "connector-catalogued attachment binary download (Jira first) — one-shot "
         "fetch by id consumed by `agnes attachment get`; binary byte-stream with "

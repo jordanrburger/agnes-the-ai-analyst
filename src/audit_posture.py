@@ -797,6 +797,7 @@ POSTURE: dict[str, str] = {
     "POST /api/admin/semantic-models/{model_id:path}/detach": "semantic_model.detach",
     "POST /api/admin/semantic-models/{model_id:path}/reattach": "semantic_model.reattach",
     "POST /api/admin/semantic-models/{slug}/packages": "semantic_model.link_package",
+    "POST /api/admin/semantic-findings": "semantic_finding.submit",
     # -- app.api.semantic_sources_refresh --------------------------------------
     # `run_` prefix keeps the sweep inside SCHEDULER_ACTION_SQL's liveness
     # predicate, same as the other scheduler-triggered endpoints above.
@@ -1859,6 +1860,9 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/semantic-models/{slug}.yaml": "exempt:ui_support",
     "GET /api/semantic-models/{slug}/objects/{object_id:path}": "exempt:ui_support",
     "GET /api/semantic-models/{slug}/overview": "exempt:ui_support",
+    "GET /api/semantic-models/{slug}/annotations": "semantic_model.annotations_read",
+    "GET /api/admin/semantic-annotations": "semantic_annotations.browse",
+    "GET /api/admin/semantic-annotations/{annotation_id}": "semantic_annotations.browse",
     # -- app.api.settings --
     "GET /api/settings": "exempt:self",
     # -- app.api.share_requests_admin --
@@ -2262,6 +2266,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /_pub/p/{share_id}/data": "artifact.read",
     "GET /_pub/p/{share_id}/data/{name}": "artifact.read",
     "GET /_pub/p/{share_id}/data/jobs/{job_id}": "exempt:noise",
+    "GET /_pub/p/{share_id}/numbers": "artifact.read",
     # The design-system gallery and its machine endpoints are brand
     # presentation, public on the host by design (spec §12).
     "GET /_pub/ds": "exempt:noise",
