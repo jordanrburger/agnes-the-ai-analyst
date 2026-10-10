@@ -23,6 +23,7 @@ tell the user Artifacts is not turned on for this instance; do not retry.
 | this file | always first: surfaces, publishing, access, versions, safety |
 | `references/visualizations.md` | the document has a chart, map, table widget, 3D scene, formula or diagram |
 | `references/design-systems.md` | the user names a brand or design system, or the artifact already carries one |
+| `references/components.md` | the document shows live KPIs, tables, charts or data provenance (`<agnes-kpi>` and friends); `references/report-example.md` is a complete worked report |
 | `references/tools.md` | you need the exact MCP tool, CLI command or REST route for an operation, or the full settings list |
 | `references/reader-host.md` | you read an artifact over HTTP (export, raw, source, meta), handle a password, or call the reader host directly |
 | `references/notifications.md` | readership, change webhooks, or watching an artifact for changes |

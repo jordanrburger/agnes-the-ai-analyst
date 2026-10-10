@@ -10,7 +10,7 @@ import duckdb
 from pydantic import BaseModel
 
 from app.auth.access import is_user_admin
-from app.instance_config import get_studio_enabled
+from app.instance_config import get_metric_governance_enabled, get_studio_enabled
 from app.web.semantic_layer_view import (
     DIRECT_LABEL,
     DeclaringModels,
@@ -225,7 +225,7 @@ def build_semantic_layer_context(
                 "description_rich": definition_is_rich(description_html),
                 "sql_variants": _sql_variants(m.get("sql_variants")),
                 "model_href": document_hrefs.get(m.get("id")),
-                "catalog_href": metric_path(str(m.get("id") or "")),
+                "catalog_href": metric_path(str(m.get("id") or "")) if get_metric_governance_enabled() else None,
             }
         )
     for m in rendered:
@@ -347,7 +347,7 @@ class SemanticLayerMetric(BaseModel):
     validation: str | None = None
     source: str
     model_href: str | None = None
-    catalog_href: str
+    catalog_href: str | None = None
     defined_in_label: str
     facet_model: str
     facet_domain: str
@@ -402,6 +402,7 @@ class SemanticLayerList(BaseModel):
     glossary_count_label: str
     facets: list[SemanticLayerFacet]
     can_author_model: bool
+    metric_governance: bool
     source_filter: SemanticLayerSourceFilter | None = None
 
 
@@ -513,5 +514,6 @@ def build_semantic_layer_list(
             for key, label, opts in ctx["page_facets"]
         ],
         can_author_model=ctx["can_author_model"],
+        metric_governance=get_metric_governance_enabled(),
         source_filter=source_filter,
     )

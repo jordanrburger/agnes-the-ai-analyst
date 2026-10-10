@@ -16,12 +16,17 @@ import {
   matchCounts,
   catalogHrefFromUrl,
   metricCatalogHref,
+  metricMatches,
+  metricName,
   modelMatches,
   termMatches,
 } from '../../features/semantic-layer/filter'
 import {
   LayerSortControl,
+  METRIC_COLUMNS,
   MODEL_COLUMNS,
+  MetricDetail,
+  MetricsEmpty,
   ModelsEmpty,
   NewModelAction,
   NothingFound,
@@ -74,7 +79,9 @@ function SemanticLayerRoute() {
     queryFn: () => client.list(search.source_ref),
   })
   const data = list.data
-  const tab: LayerTab = search.tab === 'all_metrics' ? 'models' : (search.tab ?? 'models')
+  const governance = data?.metric_governance ?? false
+  const tab: LayerTab =
+    search.tab === 'all_metrics' && (governance || !data) ? 'models' : (search.tab ?? 'models')
   const q = search.q ?? ''
   const sort = search.sort ?? 'name_asc'
   const lists = useMemo(() => (data ? layerLists(data, sort) : undefined), [data, sort])
@@ -87,11 +94,11 @@ function SemanticLayerRoute() {
     void navigate({ search: (prev) => validateSearch({ ...prev, ...patch }), replace })
 
   const openTab = (next: LayerTab) => {
-    if (next === 'all_metrics')
+    if (next === 'all_metrics' && governance)
       window.location.assign(metricCatalogHref(data?.facets ?? [], q, selection, search.from_chat))
     else setSearch({ tab: next })
   }
-  const redirectToCatalog = search.tab === 'all_metrics'
+  const redirectToCatalog = search.tab === 'all_metrics' && governance
 
   useEffect(() => {
     if (redirectToCatalog) window.location.replace(catalogHrefFromUrl(window.location.search))
@@ -134,6 +141,7 @@ function SemanticLayerRoute() {
     />
   )
   const pinned = Boolean(data?.source_filter)
+  const openMetric = lists?.metrics.find((m) => `metric:${m.id}` === openKey)
   const openTerm = lists?.glossary.find((t) => `term:${t.id}` === openKey)
 
   const sections =
@@ -163,6 +171,29 @@ function SemanticLayerRoute() {
           view: 'cards',
           card: modelCard(pinned),
           messages: { loading: 'Loading…', empty: 'No semantic model available.', failed },
+        }}
+      />
+    ) : tab === 'all_metrics' ? (
+      <IndexSection
+        title={TAB_LABELS.all_metrics}
+        query={query(lists?.metrics)}
+        search={searchProps(metricMatches)}
+        facets={
+          lists && lists.metricFacets.length > 0
+            ? { label: 'Filter', list: lists.metricFacets, selection, onChange: setSelection }
+            : undefined
+        }
+        toolbarExtra={sortControl}
+        count={{ noun: 'metric' }}
+        toolbarLabel="Search and filter definitions"
+        empty={<MetricsEmpty hasModels={(data?.models.length ?? 0) > 0} />}
+        nothingFound={nothingFound}
+        body={{
+          columns: METRIC_COLUMNS,
+          rowKey: (m) => `metric:${m.id}`,
+          selectedKey: openKey,
+          onRowActivate: (m) => setOpenKey(`metric:${m.id}`),
+          messages: { loading: 'Loading…', empty: 'No metrics registered yet.', failed },
         }}
       />
     ) : (
@@ -227,11 +258,12 @@ function SemanticLayerRoute() {
       sections={sections}
     >
       <SidePanel
-        open={openTerm !== undefined}
+        open={openMetric !== undefined || openTerm !== undefined}
         onOpenChange={(open) => !open && setOpenKey(null)}
-        title={openTerm?.term ?? ''}
-        subtitle={openTerm?.defined_in_label}
+        title={openMetric ? metricName(openMetric) : (openTerm?.term ?? '')}
+        subtitle={openMetric?.defined_in_label ?? openTerm?.defined_in_label}
       >
+        {openMetric && <MetricDetail metric={openMetric} />}
         {openTerm && (
           <TermDetail
             term={openTerm}

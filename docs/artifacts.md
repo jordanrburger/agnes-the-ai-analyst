@@ -830,6 +830,152 @@ what the document's own script actually calls — is `GET`/`POST
 /p/{share_id}/data*`, verified via the data token above rather than a
 session.
 
+### Verified numbers: metric queries
+
+Behind the `metric_governance` switch (`features.metric_governance_enabled`, off by default, read on every
+call). Off: publishing a `metric` entry is refused with `422 feature_disabled`, existing metric entries are
+served as `unverified` with reason `feature_disabled` (rows are not withheld), `/p/{share}/numbers` answers
+404 and the reader menu has no "Check numbers" entry.
+
+A `queries.json` entry has either `sql` or `metric`, never both. A metric
+entry names an approved metric and the request to answer, and Agnes (not the
+bundle) compiles the SQL:
+
+```json
+{"name": "mrr_by_country", "metric": "revenue/mrr", "dimensions": ["country"],
+ "time_range": {"last_days": 30}, "grain": "month", "max_rows": 100}
+```
+
+- **Publish.** The metric must have a current approval
+  ([Approved Metric](../GLOSSARY.md)), else `422 metric_not_approved`. Agnes
+  compiles once, with the current clock, only to validate (SELECT-only guard,
+  remote-table refusal unless `remote_allowed`, a request the approval's contract
+  allows) and pins `approval_id`, the approval's full `definition_hash` and the
+  contract's table into the stored `queries.json` (the manifest hash covers
+  them). A bundle that carries its own `pin`, `approval_id`,
+  `definition_hash`, `evidence`, `compiled_sql` or `verification` is refused:
+  those are Agnes's to write. Compiled SQL is never stored as something to
+  execute.
+- **Refresh (`shared` only).** One clock is captured per run. The *pinned*
+  approval is loaded directly: it must be unrevoked and its `definition_hash`
+  must equal the hash recomputed from the live metric row plus that
+  approval's contract. If not, the live definition is never substituted: the
+  entry's rows are withheld and the snapshot records `lapsed`
+  (`approval_revoked` / `definition_changed`) until a new version is
+  published. Otherwise the SQL is compiled from the pinned contract with the
+  captured clock, validated, and run by the ordinary runner under the
+  artifact's service account. The snapshot row stores a `result_id`, and an
+  `evidence` object: compiled SQL, parameters echo, resolved dates, compiler
+  version, the approver, and per dependency table the data version read
+  (`sync_state.hash`, the parquet content hash the sync wrote) with its
+  `last_sync` time. That identity is read before and after the run; if it moved
+  the table is `provenance_unknown`. The parquet files the view reads
+  (resolved with `app.utils.resolve_local_layout_target`) are also stat'ed
+  before and after the run (inode, size, mtime); they must be identical and
+  no newer than the row's `last_sync`, because the sync records the state only
+  after it publishes the file. A sync that replaced the file before recording
+  it, or files that cannot be resolved, make the table `provenance_unknown`.
+  A `remote` table is `remote_table`.
+  `data_as_of` is the oldest consumed timestamp. A viewer-mode metric entry
+  runs but is never verified.
+- **Serialisation.** Approve, revoke and metric delete take a Postgres
+  advisory lock per metric id (`pg_advisory_xact_lock(hashtext('metric-approval:'
+  || id))`). The refresh commit takes the locks of every pinned metric in
+  sorted order, inside the transaction that already row-locks the artifact,
+  re-reads the pinned approval and metric row on that same transaction and
+  commits evidence and snapshot pointer together. A revoke that commits before
+  the refresh commit therefore turns the entry into a lapsed one instead of a
+  verified one; one that commits after is caught by the serve-time evaluator.
+- **Serve-time evaluator.** Every snapshot answer carries `verification`:
+  `status` is `verified`, `unverified` (reason `sql_entry`, `viewer_mode`,
+  `provenance_unknown`, `remote_table`, `truncated`) or `lapsed` (reason
+  `approval_revoked`, `definition_changed`, `data_too_old`, the last measured
+  against the approval's `max_age_s` from `data_as_of`). `approval_revoked`
+  and `definition_changed` withhold the rows; `data_too_old` does not. The
+  object of a result that is missing, or whose `result_id` differs from the
+  row's, is not verified. The projection is `{status, reason, kind, metric_id,
+  metric_name, approved_by_email, data_as_of, expires_at, checked_at,
+  result_id}`; raw evidence is never returned.
+- **Who sees the SQL.** The compiled SQL, parameters and dependency tables
+  (`verification_detail`) appear only on the inspection page and in
+  authenticated `GET /api/artifacts/{id}/data[/{name}]`, the CLI and MCP
+  `artifact_query` for a caller who may read every dependency table.
+- **In the document.** `Agnes.verification(name)` shares the cached response
+  (and `result_id`) of `Agnes.data(name)`, expires locally at `expires_at` and
+  then refetches. The document's own script can draw a badge, but it cannot
+  vouch: the reader menu's *Check numbers* row opens
+  `GET /p/{share_id}/numbers` on the reader host, a page Agnes writes with no
+  author markup, script or asset, `frame-ancestors 'none'`, every value
+  escaped. It needs a signed-in reader session (the data token the document
+  holds is not accepted) and shows, per query, status and reason, a link to the
+  metric in the main origin's metric catalog, the approver, *data as of*, when
+  it expires, the result id and a bounded sample of values; SQL and
+  dependencies only for a reader who can read every dependency table.
+- **Usage.** `artifact_metric_usage(artifact_id, query_name, metric_id,
+  approval_id)` lists the metric entries of the HEAD version of every
+  artifact that is not in the bin. It is rewritten in the same transaction as
+  every head move, trash and restore; a purge removes it with the artifact.
+
+### Report components
+
+`/_static/agnes-components.js` (`app/web/static/artifacts/agnes-components.js`,
+on the reader-host static allowlist `_STATIC_FILES`) defines four light-DOM
+custom elements an author loads with `<script
+src="/_static/agnes-components.js">`: `<agnes-kpi>`, `<agnes-table>`,
+`<agnes-chart>` and `<agnes-provenance>`. They are a convenience over
+`Agnes.data`, not a new trust boundary: they run in the author's sandboxed
+document with the same data token and the same CSP, add no network
+destination, and the chart uses the vendored Chart.js already on the
+allowlist with no author callbacks.
+
+- **Contract version.** `window.AgnesComponents.version` is `1`
+  (mirrored as `Agnes.components.version` once the helper exists; the kit
+  never creates `window.Agnes` itself, because the helper treats an
+  already-defined global as someone else's and goes inert). Version 1
+  elements accept only the attributes of contract v1 and ignore unknown
+  ones; a later version may add attributes and elements but must keep
+  every v1 document rendering unchanged.
+- **Text only.** Every value, label and message is set with `textContent`;
+  no attribute is evaluated as code or HTML. Styling is `--agnes-*` custom
+  properties with defaults that fall back to the document's `--ds-*`
+  tokens.
+- **`<agnes-kpi>`** needs a query that returns exactly one row and a numeric
+  `value` column. A literal `target` and a `target-query`/`target-value`
+  pair are mutually exclusive. Status is the relative deviation from the
+  target in the bad direction (`direction="higher"` by default): below
+  `at-risk` (default `0.05`) is on track, below `off-track` (default `0.10`)
+  is at risk, otherwise off track. No row, several rows, a truncated
+  result, a null or non-numeric value or target, a target that is zero or
+  negative, or invalid thresholds give *Unknown*, never a green status. It
+  shows the delta against the target and no previous-period comparison.
+- **Verification chip.** The KPI and `<agnes-provenance>` read the
+  `verification` projection of the same `Agnes.data` answer that supplied
+  the number, so value and chip share one `result_id`, and render it as
+  *Verified number*, *Not verified* or *Lapsed*. The chip is worded and
+  styled apart from the author-assigned status: *On track* is the author's
+  assessment against a target, not a verification. The elements re-render
+  on every `Agnes.onData` refresh and when a verified `expires_at` passes.
+  The chip is still the author's document drawing a badge; the vouching
+  surface stays the trusted `/p/{share_id}/numbers` page, which
+  `<agnes-provenance>` links to (`target="_top"`).
+- **Docked frame.** In the chat pane's `sandbox="allow-scripts"` frame a
+  `_top` link is blocked, so the *Check numbers* link posts `{type:
+  "open-numbers"}` to the parent instead. The dock ignores any payload,
+  checks the sender frame and origin like every other message, and opens
+  the current target's own `/numbers` URL in a new tab with `noopener`; the
+  sandbox is unchanged. A standalone reader follows the plain link.
+- **Metric column names.** A `metric` query's aggregate is always the column
+  `value` and its time grain the column `period`.
+- **`<agnes-table>`** renders text cells, right-aligns numeric columns,
+  shows the first 200 rows and says when the result is truncated.
+- **Not in v1.** Filters, tabs, a previous-period comparison. Cause and
+  action stay static author markup.
+
+The artifact-publisher skill documents the contract in
+`references/components.md` and a complete worked report in
+`references/report-example.md`; both reach agents without the plugin
+through `GET /skill`.
+
 ### Viewer data: approved authors and a security check per version
 
 In `viewer` mode each query runs as the reader and **the reader's own rows
@@ -1049,10 +1195,10 @@ views:
   is in (a plain read grant, an everyone-scoped grant, or a Commenter/Editor
   role) or through instance-wide visibility (`instance` + `everyone`). The
   same four routes `app.artifacts.access.effective_level` accepts, so the
-  list never shows a row the artifact page would refuse. On the page it is
-  grouped **by group** (an artifact reachable through two groups is listed
-  under each; instance-wide and everyone-scoped sharing both appear under
-  *Everyone*) or **by owner**, switchable.
+  list never shows a row the artifact page would refuse. On the page this
+  is the *Sent to me* tab, which keeps what reached the caller directly or
+  through one of their groups and leaves everyone-scoped sharing to *All I
+  can see*.
 - **All I can see** — both (the default).
 
   Neither view lists someone else's `public` artifact that reaches the
@@ -1065,7 +1211,8 @@ views:
 - **All on instance** — every artifact, admins only (`403 admin_required`
   for anyone else on the API).
 
-The page remembers the last view and grouping per browser (localStorage).
+The page keeps its layout (Grid or List), each tab's display choices and
+saved views per browser (localStorage).
 Search (`q`) matches the title, the owner's name or email, the caller's
 own tags and the head version's [summary and keywords](#summaries-and-keywords),
 as a literal case-insensitive substring over the whole set, not just the
@@ -1404,8 +1551,8 @@ has one notifications section, and what it is depends on who you are there:
   *my agent* is your own watch on the artifact through one of your agent
   channels (see [Watches](#watches)), so it gets the same digest, agent run
   and answer delivery as any watch (version and comment events; reads go
-  to URL webhooks only). A muted line points to *Shared with me* for
-  watching.
+  to URL webhooks only). A muted line points to the artifacts list for
+  watching others.
 - **Anyone else who can read it — *Watch this artifact*.** See
   [Watches](#watches); a reader can also watch straight from the artifacts
   list.
@@ -1505,12 +1652,12 @@ invalid_content`). A comment change reaches a watcher only for a comment they
 may see: always while comments are visible to everyone; otherwise only
 Editors and the comment's own author are told.
 
-**Watch from the list.** On `/artifacts` every row that is not yours (under
-*Shared with me* and *All I can see*) has a **Watch / Watching ✓** toggle. The
+**Watch from the list.** On `/artifacts` every row, your own included, has a
+**Watch** eye, and several selected rows can be watched at once. The
 first watch asks where changes go — pick one of your channels or set one up
 ("My agent" or "A URL") — and that channel becomes your **default**; every
 later Watch is one click, for new versions and comments. The **Watching**
-filter shows only what you watch. The default is marked on *My watches*,
+tab shows only what you watch. The default is marked on *My watches*,
 where *Make default* switches it. REST: `POST /api/artifacts/{id}/watches`
 without `channel` uses the default (`409 no_default_channel` when there is
 none); `PATCH /api/me/artifact-watch-channels/{id} {"is_default": true}`
@@ -2427,8 +2574,8 @@ field.
 **Where they come from.**
 
 - **Built in.** Starters ship in the image. Document types: `design-proposal`,
-  `data-report`, `findings-report`, `strategy-brief`, `living-register`,
-  `runbook`, `company-strategy`, `product-feature` and `e2e-test-plan`;
+  `data-report`, `findings-report`, `strategy-brief`, `living-register`, `runbook`,
+  `company-strategy`, `product-feature`, `e2e-test-plan` and `decision-report`;
   writing styles: `plain-language`, `plain-language-cs`,
   `simple-technical-english`, `simple-technical-english-strict`,
   `concise-executive` and `explainer`. Referenced as `agnes/<slug>@<n>` (the first five

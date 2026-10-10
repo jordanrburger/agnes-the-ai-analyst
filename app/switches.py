@@ -638,23 +638,6 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
-        name="artifacts_list_preview",
-        config_keys=("features", "artifacts_list_preview"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Offers every user two new artifacts lists to compare, /artifacts-preview (a "
-            "sidebar) and /artifacts-filters (search and filters): a banner on /artifacts "
-            "invites them and each page collects visits and a thumbs vote with an optional, "
-            "admin-visible comment. Off hides the banner, both pages and the feedback API. "
-            "Requires artifacts and the Postgres app-state backend."
-        ),
-    ),
-    Switch(
         name="library_show_unverified_trust",
         config_keys=("library", "show_unverified_trust"),
         env_var="AGNES_LIBRARY_SHOW_UNVERIFIED_TRUST",
@@ -974,6 +957,26 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="metric_governance",
+        config_keys=("features", "metric_governance_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Metric governance: metric approvals and owners, the Metrics catalog "
+            "(/metric-catalog), and verified numbers from metrics in Artifacts "
+            "(plus the certified queries and requests that will join them). Off by "
+            "default. Off: /metric-catalog answers 404, /api/metric-approvals/* and "
+            "/api/admin/metric-owners/* answer 404 feature_disabled, metric "
+            "responses carry no approval block, publishing a metric entry in an "
+            "Artifact's queries.json is refused and existing ones are served as "
+            "unverified, and the All metrics tab of /semantic-layer works as before."
+        ),
+    ),
+    Switch(
         name="agent_profiles",
         config_keys=("agent_profiles", "enabled"),
         env_var="AGNES_AGENT_PROFILES_ENABLED",
@@ -1234,6 +1237,24 @@ SWITCHES: tuple[Switch, ...] = (
             "Hours between SharePoint ACL sync runs (scope + zone root permission "
             "re-reads). The source-side revocation window is at most this long. "
             "The scheduler re-reads it every minute, so a change applies within about a minute."
+        ),
+    ),
+    Switch(
+        name="telemetry_session_download",
+        config_keys=("features", "telemetry_session_download"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Offer Download in /me/activity for a session received over telemetry "
+            "(agnes telemetry enable), which has no uploaded file. The session is rebuilt "
+            "as JSONL from its stored events and served only to the person who owns it. "
+            "Off: telemetry sessions are listed without a Download link and "
+            "/profile/sessions/<file> serves uploaded files only, as before. Needs a "
+            "Postgres-backed instance; on DuckDB there are no stored sessions."
         ),
     ),
     Switch(

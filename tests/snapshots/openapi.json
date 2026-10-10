@@ -5820,6 +5820,27 @@
               }
             ],
             "title": "Truncated"
+          },
+          "verification": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArtifactVerification"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "verification_detail": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArtifactVerificationDetail"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Compiled SQL and the tables read; only for a caller who may read every one of those tables."
           }
         },
         "title": "ArtifactDataSnapshot",
@@ -8676,6 +8697,27 @@
             ],
             "description": "Reader link; null when no reader host is configured.",
             "title": "Url"
+          },
+          "verification": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArtifactVerification"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "verification_detail": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArtifactVerificationDetail"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Compiled SQL and the tables read; only for a caller who may read every one of those tables."
           }
         },
         "required": [
@@ -9246,6 +9288,189 @@
           "bytes"
         ],
         "title": "ArtifactUsageTotals",
+        "type": "object"
+      },
+      "ArtifactVerification": {
+        "properties": {
+          "approved_by_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Approved By Email"
+          },
+          "checked_at": {
+            "title": "Checked At",
+            "type": "string"
+          },
+          "data_as_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Data As Of"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "metric_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Metric Id"
+          },
+          "metric_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Metric Name"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "result_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Result Id"
+          },
+          "status": {
+            "description": "verified, unverified or lapsed.",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "kind",
+          "checked_at"
+        ],
+        "title": "ArtifactVerification",
+        "type": "object"
+      },
+      "ArtifactVerificationDetail": {
+        "properties": {
+          "approval_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Approval Id"
+          },
+          "compiled_sql": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Compiled Sql"
+          },
+          "compiler_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Compiler Version"
+          },
+          "definition_hash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Definition Hash"
+          },
+          "dependencies": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Dependencies",
+            "type": "array"
+          },
+          "params_echo": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Params Echo"
+          },
+          "resolved": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolved"
+          }
+        },
+        "title": "ArtifactVerificationDetail",
         "type": "object"
       },
       "ArtifactVersion": {
@@ -16151,6 +16376,22 @@
               }
             ],
             "title": "Env"
+          },
+          "member_access_group_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "minItems": 1,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Give these groups Member Access from the moment the source exists, with write tools off. Omitted on an OAuth source, Everyone gets it.",
+            "title": "Member Access Group Ids"
           },
           "name": {
             "title": "Name",
@@ -31642,6 +31883,17 @@
       },
       "MemoryEvidenceOut": {
         "properties": {
+          "confirmed_by_user": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confirmed By User"
+          },
           "conversation_end": {
             "anyOf": [
               {
@@ -32860,6 +33112,28 @@
             ],
             "title": "Audience Hint"
           },
+          "confirmed_by_user": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confirmed By User"
+          },
+          "consumed_by_proposal_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Consumed By Proposal Id"
+          },
           "conversation_end": {
             "anyOf": [
               {
@@ -32915,6 +33189,10 @@
             ],
             "title": "Model"
           },
+          "origin": {
+            "title": "Origin",
+            "type": "string"
+          },
           "pii_findings": {
             "items": {
               "type": "string"
@@ -32950,6 +33228,17 @@
             "title": "Thread Id",
             "type": "string"
           },
+          "turn_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Turn Id"
+          },
           "user_id": {
             "anyOf": [
               {
@@ -32979,7 +33268,8 @@
           "entities",
           "pii_findings",
           "model",
-          "created_at"
+          "created_at",
+          "origin"
         ],
         "title": "MemorySignalOut",
         "type": "object"
@@ -42973,6 +43263,10 @@
             "title": "Glossary Count Label",
             "type": "string"
           },
+          "metric_governance": {
+            "title": "Metric Governance",
+            "type": "boolean"
+          },
           "metrics": {
             "items": {
               "$ref": "#/components/schemas/SemanticLayerMetric"
@@ -43012,7 +43306,8 @@
           "glossary",
           "glossary_count_label",
           "facets",
-          "can_author_model"
+          "can_author_model",
+          "metric_governance"
         ],
         "title": "SemanticLayerList",
         "type": "object"
@@ -43020,8 +43315,15 @@
       "SemanticLayerMetric": {
         "properties": {
           "catalog_href": {
-            "title": "Catalog Href",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Catalog Href"
           },
           "defined_in_label": {
             "title": "Defined In Label",
@@ -43240,7 +43542,6 @@
           "filters",
           "notes",
           "source",
-          "catalog_href",
           "defined_in_label",
           "facet_model",
           "facet_domain",
@@ -70595,7 +70896,7 @@
     },
     "/api/admin/mcp-sources/{source_id}/test": {
       "post": {
-        "description": "Connectivity probe. Returns ``{ok, tool_count, error, checked,\nblocked_reason, last_check}``; HTTP 200 even on connect failure so the UI\ncan render the diagnostic. A test blocked before dialing (``url_policy``,\n``disabled``, ``missing_credential``) records no observation.",
+        "description": "Connectivity probe. Returns ``{ok, tool_count, error, checked,\nblocked_reason, last_check}``; HTTP 200 even on connect failure so the UI\ncan render the diagnostic. A test blocked before dialing (``url_policy``,\n``disabled``, ``missing_credential``, ``credential_unreadable``) records no\nobservation.",
         "operationId": "test_mcp_source_api_admin_mcp_sources__source_id__test_post",
         "parameters": [
           {
@@ -116002,7 +116303,7 @@
     },
     "/api/memory/signals": {
       "get": {
-        "description": "Memory signals from the current version of session analysis: what users taught or corrected, where the documented data sources are wrong or silent, and what knowledge was missing. Admin only.",
+        "description": "Memory signals from the current version of session analysis: what users taught or corrected, where the documented data sources are wrong or silent, and what knowledge was missing, and facts users chose to suggest for everyone. Admin only.",
         "operationId": "list_memory_signals_api_memory_signals_get",
         "parameters": [
           {
@@ -130356,6 +130657,7 @@
     },
     "/api/v1/sessions/{session_id}/memories": {
       "post": {
+        "description": "Write a note into the calling session's memory notebook.\n\nReturns `{\"id\", \"status\"}`. With the default personal scope `status` is\n`pending` or `active`, following the notebook's write mode. With\n`scope: organization` the fact is recorded as an unconfirmed signal for a\nreviewer and `status` is `queued_for_review`; it answers `501\norganization_scope_unavailable` while corporate memory or session analysis\nis off, or the instance runs on the DuckDB backend.",
         "operationId": "remember_api_v1_sessions__session_id__memories_post",
         "parameters": [
           {
@@ -136573,51 +136875,39 @@
         ]
       }
     },
-    "/artifacts": {
+    "/artifacts-filters": {
       "get": {
-        "description": "`/artifacts` \u2014 the caller's artifacts list: views (Mine / Shared with\nme / All I can see, plus All on instance for admins), server-side search,\nstatus / live-data / personal-tag filters, sorting and paging, with open\ncounts, age and the caller's private tags on every row.\n\nEvery filter is a query-string parameter read here by hand (not as typed\nFastAPI parameters): a stale bookmark with an unknown value must fall back\nto the default and still render, never answer a 422 page. The page asks\nthe repository for ONE decorated page of rows (`list_view`), so there is\nno per-row query for comments, opens or tags.",
-        "operationId": "artifacts_list_page_artifacts_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
+        "operationId": "artifacts_index_alias_artifacts_filters_get",
         "responses": {
           "200": {
             "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
+              "application/json": {
+                "schema": {}
               }
             },
             "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
           }
         },
-        "summary": "Artifacts List Page",
+        "summary": "Artifacts Index Alias",
+        "tags": [
+          "web"
+        ]
+      }
+    },
+    "/artifacts-preview": {
+      "get": {
+        "operationId": "artifacts_index_alias_artifacts_preview_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Artifacts Index Alias",
         "tags": [
           "web"
         ]
@@ -141433,7 +141723,7 @@
     },
     "/profile/sessions/{filename}": {
       "get": {
-        "description": "Download a single jsonl session file owned by the caller.\n\nPath safety: filename is single-component (no separators, no `..`,\nmust end in `.jsonl`); the served path is built under\n`${DATA_DIR}/user_sessions/<current_user.id>/` and must resolve into\nthat directory. Any deviation yields 404 \u2014 never 403, so we don't\nleak the existence of files belonging to other users.",
+        "description": "Download one of the caller's own sessions as JSONL.\n\nAn uploaded session is served from `${DATA_DIR}/user_sessions/<current_user.id>/`.\nA session received over telemetry has no file; with the\n`telemetry_session_download` switch on it is rebuilt from its stored events,\nbut only when the caller owns it. The filename is a single path\ncomponent ending in `.jsonl`; only a name without a leading `.` or a `..`\nis looked up on disk. Anything else, including another person's\nsession, answers 404, never 403, so the existence of other people's\nsessions does not leak.",
         "operationId": "profile_session_download_profile_sessions__filename__get",
         "parameters": [
           {

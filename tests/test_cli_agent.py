@@ -653,3 +653,55 @@ def test_show_bound_prompt_names_the_repo_file_not_the_stored_fallback():
     assert "Stored fallback" not in result.output
     assert "bound to the template repo file agents/research.md" in result.output
     assert "agnes agent update --prompt-file cannot change it" in result.output
+
+
+class TestMemorySuggest:
+    _PENDING_ROW = {
+        "id": "mem_1",
+        "agent_id": "ag_1",
+        "content": "The user prefers concise answers.",
+        "status": "pending",
+        "source_session_id": "sess_1",
+        "created_at": "2026-07-20",
+        "activated_at": None,
+        "archived_at": None,
+    }
+
+    def _agents_resp(self):
+        return _resp(200, {"data": [_AGENT_ROW], "has_more": False, "next_cursor": None})
+
+    def test_memory_suggest_sends_patch_with_action(self):
+        suggested = dict(self._PENDING_ROW)
+        suggested["status"] = "suggested"
+        with (
+            patch("cli.commands.agent.api_get", return_value=self._agents_resp()),
+            patch("cli.commands.agent.api_patch", return_value=_resp(200, suggested)) as m,
+        ):
+            result = runner.invoke(app, ["agent", "memory", "suggest", "research", "mem_1"])
+        assert result.exit_code == 0
+        assert m.call_args.args[0] == "/api/v1/agents/ag_1/memories/mem_1"
+        assert m.call_args.kwargs["json"] == {"action": "suggest"}
+        assert "suggested for everyone" in result.output
+
+    def test_memory_suggest_content_is_sent(self):
+        with (
+            patch("cli.commands.agent.api_get", return_value=self._agents_resp()),
+            patch("cli.commands.agent.api_patch", return_value=_resp(200, {"id": "mem_1", "status": "suggested"})) as m,
+        ):
+            result = runner.invoke(
+                app, ["agent", "memory", "suggest", "research", "mem_1", "--content", "Our fiscal year starts in July."]
+            )
+        assert result.exit_code == 0
+        assert m.call_args.kwargs["json"] == {"action": "suggest", "content": "Our fiscal year starts in July."}
+
+    def test_memory_suggest_error_renders_detail_code(self):
+        with (
+            patch("cli.commands.agent.api_get", return_value=self._agents_resp()),
+            patch(
+                "cli.commands.agent.api_patch",
+                return_value=_resp(501, {"detail": {"code": "organization_scope_unavailable"}}),
+            ),
+        ):
+            result = runner.invoke(app, ["agent", "memory", "suggest", "research", "mem_1"])
+        assert result.exit_code == 1
+        assert "organization_scope_unavailable" in result.output

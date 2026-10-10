@@ -1,7 +1,7 @@
 import { Badge, Button, Command, Popover } from '@keboola/design'
 import { Check, Plus, X } from '@keboola/design/icons'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { T } from '../artifacts-preview/styles'
+import { T } from './styles'
 
 export interface TagCount {
   tag: string

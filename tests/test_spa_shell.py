@@ -95,6 +95,20 @@ def test_load_spa_routes_rejects_bad_entries(tmp_path: Path, entry: object, need
         spa.parse_spa_routes(json.loads(p.read_text()))
 
 
+@pytest.mark.parametrize(
+    "entry, sheet",
+    [
+        ({"path": "/x", "spa": True, "chrome": "app", "admin": False}, True),
+        ({"path": "/x", "spa": True, "chrome": "app", "admin": False, "sheet": False}, False),
+        ({"path": "/x", "spa": True}, False),
+        ({"path": "/x", "spa": True, "sheet": True}, True),
+    ],
+)
+def test_app_chrome_pages_sit_on_the_white_sheet_by_default(entry: dict, sheet: bool) -> None:
+    (route,) = spa.parse_spa_routes({"routes": [entry]})
+    assert route.sheet is sheet
+
+
 def test_access_names_a_registered_check(tmp_path: Path) -> None:
     p = tmp_path / "r.json"
     p.write_text(json.dumps({"routes": [{"path": "/w", "spa": True, "access": "wallet", "admin": False}]}))
@@ -127,68 +141,28 @@ def test_switch_guard_runs_before_the_access_check(tmp_path: Path, monkeypatch: 
     assert r.status_code == 302 and r.headers["location"] == "/"
 
 
-def _preview_route() -> SpaRoute:
-    route = next(r for r in load_spa_routes() if r.path == "/artifacts-preview")
-    return route
-
-
-def test_artifacts_preview_route_is_a_guarded_app_page_without_a_twin() -> None:
-    route = _preview_route()
-    assert route.spa is True
-    assert route.chrome == "app"
-    assert route.admin is False
-    assert route.legacy is False
-    assert route.guard == "artifacts_list_preview"
-
-
-@pytest.mark.parametrize("enabled", [True, False])
-def test_artifacts_preview_guard_follows_the_preview_switch(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, enabled: bool
+@pytest.mark.parametrize("pg", [True, False])
+def test_artifacts_page_opens_only_where_artifacts_can_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pg: bool
 ) -> None:
-    seen: list[str] = []
+    import src.repositories
 
-    def fake(key: str) -> bool:
-        seen.append(key)
-        return enabled
-
-    client = _shell_client(tmp_path, monkeypatch, [_preview_route()])
-    monkeypatch.setattr(spa, "preview_enabled", fake)
-    r = client.get("/artifacts-preview", follow_redirects=False)
-    assert seen == ["artifacts-list"]
-    if enabled:
-        assert r.status_code == 200 and r.text.startswith("APP|")
+    monkeypatch.setattr(spa, "_artifacts_enabled", lambda: True)
+    monkeypatch.setattr(src.repositories, "use_pg", lambda: pg)
+    monkeypatch.setattr(spa, "_artifact_settings", dict)
+    route = next(r for r in load_spa_routes() if r.path == "/artifacts")
+    r = _shell_client(tmp_path, monkeypatch, [route]).get("/artifacts", follow_redirects=False)
+    if pg:
+        assert r.status_code == 200 and r.text.startswith("APP|Artifacts|")
     else:
         assert r.status_code == 302 and r.headers["location"] == "/"
 
 
-def _filters_route() -> SpaRoute:
-    return next(r for r in load_spa_routes() if r.path == "/artifacts-filters")
-
-
-def test_artifacts_filters_route_is_a_guarded_app_page_without_a_twin() -> None:
-    route = _filters_route()
-    assert (route.spa, route.chrome, route.admin, route.legacy) == (True, "app", False, False)
-    assert route.guard == "artifacts_filters_preview"
-
-
-@pytest.mark.parametrize("enabled", [True, False])
-def test_artifacts_filters_guard_follows_its_own_preview_key(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, enabled: bool
-) -> None:
-    seen: list[str] = []
-
-    def fake(key: str) -> bool:
-        seen.append(key)
-        return enabled
-
-    client = _shell_client(tmp_path, monkeypatch, [_filters_route()])
-    monkeypatch.setattr(spa, "preview_enabled", fake)
-    r = client.get("/artifacts-filters", follow_redirects=False)
-    assert seen == ["artifacts-filters"]
-    if enabled:
-        assert r.status_code == 200 and r.text.startswith("APP|")
-    else:
-        assert r.status_code == 302 and r.headers["location"] == "/"
+@pytest.mark.parametrize("old", ["/artifacts-preview", "/artifacts-filters"])
+def test_the_retired_artifacts_addresses_redirect_with_their_query(shared_app, old: str) -> None:
+    r = TestClient(shared_app).get(f"{old}?view=mine&keyword=pricing", follow_redirects=False)
+    assert r.status_code == 308
+    assert r.headers["location"] == "/artifacts?view=mine&keyword=pricing"
 
 
 def test_legacy_defaults_to_true_and_accepts_false(tmp_path: Path) -> None:
@@ -800,14 +774,14 @@ def test_build_bootstrap_shape(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_build_bootstrap_carries_artifact_settings_only_on_artifact_pages(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    import app.instance_config as instance_config
+    from app import instance_config
 
     monkeypatch.setattr(
         instance_config,
         "artifacts_config",
         lambda: {"external_access": "deny", "default_visibility": "public", "host": "hub.example.com"},
     )
-    artifacts = spa.SpaRoute(path="/artifacts-filters", spa=True, title="Artifacts", guard="artifacts_filters_preview")
+    artifacts = spa.SpaRoute(path="/artifacts", spa=True, title="Artifacts", guard="artifacts")
     data = spa.build_bootstrap(PLAIN_USER, "tok", artifacts, [artifacts])
     assert data["artifacts"] == {"public_links": False, "default_visibility": "public", "host": "hub.example.com"}
     assert "artifacts" not in spa.build_bootstrap(PLAIN_USER, "tok", ROUTES[2], list(ROUTES))

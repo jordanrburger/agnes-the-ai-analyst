@@ -500,6 +500,29 @@ class ArtifactDataQuery(_Out):
     sql: str | None = Field(default=None, description="Editors only.")
 
 
+class ArtifactVerification(_Out):
+    status: str = Field(description="verified, unverified or lapsed.")
+    reason: str | None = None
+    kind: str
+    metric_id: str | None = None
+    metric_name: str | None = None
+    approved_by_email: str | None = None
+    data_as_of: str | None = None
+    expires_at: str | None = None
+    checked_at: str
+    result_id: str | None = None
+
+
+class ArtifactVerificationDetail(_Out):
+    approval_id: str | None = None
+    definition_hash: str | None = None
+    compiled_sql: str | None = None
+    params_echo: dict[str, Any] | None = None
+    resolved: dict[str, Any] | None = None
+    compiler_version: int | None = None
+    dependencies: list[dict[str, Any]] = Field(default_factory=list)
+
+
 class ArtifactDataSnapshot(_Out):
     columns: list[Any] | None = None
     rows: list[Any] | None = None
@@ -509,6 +532,11 @@ class ArtifactDataSnapshot(_Out):
     stale_seconds: int | None = None
     generation: int | None = None
     last_error: str | None = None
+    verification: ArtifactVerification | None = None
+    verification_detail: ArtifactVerificationDetail | None = Field(
+        default=None,
+        description="Compiled SQL and the tables read; only for a caller who may read every one of those tables.",
+    )
 
 
 class ArtifactDataResponse(_Out):
@@ -592,6 +620,11 @@ class ArtifactQueryResult(_Out):
     description: str | None = None
     error: str | None = None
     stale_seconds: int | None = None
+    verification: ArtifactVerification | None = None
+    verification_detail: ArtifactVerificationDetail | None = Field(
+        default=None,
+        description="Compiled SQL and the tables read; only for a caller who may read every one of those tables.",
+    )
 
 
 # ---------------------------------------------------------------------------

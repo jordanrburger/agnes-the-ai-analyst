@@ -52,7 +52,9 @@ _CONNECT_CLASSES = frozenset(
 _TIMEOUT_CLASSES = frozenset({"ReadTimeout", "WriteTimeout", "PoolTimeout", "TimeoutError"})
 _UNSTORED_MESSAGE_CLASSES = frozenset({"MCPError", "Other"})
 _PERSONAL_ORIGINS = frozenset({"user", "agent"})
-_LOCAL_CLASSES = frozenset({"DestinationRefused", "SourceUrlRefused", "AgentCredentialUnavailable"})
+_LOCAL_CLASSES = frozenset(
+    {"DestinationRefused", "SourceUrlRefused", "AgentCredentialUnavailable", "PerUserCredentialUnavailable"}
+)
 
 
 @dataclass(frozen=True)

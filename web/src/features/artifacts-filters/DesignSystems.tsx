@@ -2,7 +2,7 @@ import { Badge, Button, Card, FormGroup, Label } from '@keboola/design'
 import { ExternalLink } from '@keboola/design/icons'
 import { useState } from 'react'
 import { SidePanel, StateView } from '../../patterns'
-import { T } from '../artifacts-preview/styles'
+import { T } from './styles'
 import { dateText } from './columns'
 
 export interface DesignSystemRow {

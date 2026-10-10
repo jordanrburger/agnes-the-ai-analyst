@@ -1,9 +1,9 @@
-# Corporate memory v2 — item store, review queue, improvement agent and delivery (M2a, M2b, M3)
+# Corporate memory v2 — item store, review queue, improvement agent and delivery (M2a, M2b, M3, M5a)
 
 The rebuilt Corporate Memory: an item store with full revision history and a
 review queue that admins and domain curators decide proposals through.
 Off by default (`corporate_memory_v2.enabled`), Postgres-only. This
-page covers what M2a, M2b and M3 ship. Nothing is imported from the legacy
+page covers what M2a, M2b, M3 and M5a ship. Nothing is imported from the legacy
 corporate-memory store (knowledge items, duplicate candidates, the
 `/api/memory` admin surface, `agnes admin memory tree/edit/approve/...`): the
 new store starts empty and fills only through reviewed proposals. Turning
@@ -229,6 +229,86 @@ The agent's policy is the instructions of the seeded `Memory Improvement`
 agent profile (slug `memory-improvement`): edit it on `/agents`, or bind the
 profile to git. Cost lands in the `llm_calls` ledger under workload
 `corporate_memory`, purpose `memory_improvement`, one call per new lesson.
+
+## Explicit capture (M5a)
+
+A fact a person states in chat can reach the review queue within minutes,
+without waiting for the hourly session-analysis pass. It is written as a
+**direct signal**: a `memory_signals` row with `origin = 'explicit_capture'`,
+`source = 'chat'` and `thread_id` set to the chat session id, so the
+proposal's evidence links to the conversation and purging the conversation
+deletes the capture. Direct signals carry `prompt_version = 0` and
+`signal_ordinal = 0`; `capture_id` is the server's id for the call (migration
+`0258_memory_explicit_capture`).
+
+**The line path.** `remember` with `scope: "organization"` and a confirm line
+writes the same pending row in `agent_memories` that the personal line writes
+(forced to `pending` in `auto` notebook mode) and no signal. The chat line then
+offers **Save for me** and **Suggest for everyone**. Suggest for everyone calls
+`PATCH /api/v1/agents/{agent_id}/memories/{memory_id}` with
+`{"action": "suggest"}` (`agnes agent memory suggest`), which in one
+transaction writes the signal with `confirmed_by_user = true`, `capture_id` =
+the note id and the note's own session and turn, and moves the note to the
+status `suggested` (`archived_at` set). `suggested` is a code-only value:
+`status` has no CHECK constraint, `/me/memories` shows only `pending`,
+`active` and `archived`, and materialisation reads only `active`, so a
+suggested note leaves the person's own notebook and is used nowhere until a
+reviewer approves the proposal. A second suggest for the same note answers
+`409 memory_not_pending`. Until the person chooses, nothing is in
+`memory_signals`.
+
+**The REST path.** The same `remember` call with no confirm line (an agent in
+a sandbox, no person to ask) writes the signal directly with
+`confirmed_by_user = false`, a fresh UUID as `capture_id`, and the open turn
+when there is one, and answers `queued_for_review`. Both paths are counted
+against `agent_memory_writes_per_hour` per user, answer `501
+organization_scope_unavailable` while corporate memory or session analysis is
+off or the backend is DuckDB (the improvement job that turns a signal into a
+proposal runs only with session analysis on), and refuse an `observed` or replacing note (`400
+invalid_organization_note`). Contact details are masked in the signal's
+statement before it is stored.
+
+**`confirmed_by_user` and support.** `improvement_proposal_evidence` gains
+`confirmed_by_user`. Evidence from an unconfirmed capture is kept and shown to
+the reviewer, but `_refresh_support` counts only rows where it is not `false`,
+so an agent's suggestion on its own never raises `support_distinct_users`
+toward `min_distinct_users`, and never counts toward auto-approval.
+
+**The per-signal drain.** Session analysis is consumed per conversation;
+direct signals are consumed per signal (`consumed_at`,
+`consumed_by_proposal_id`). The improvement agent claims them with
+`claim_direct`: `FOR UPDATE SKIP LOCKED`, a 300-second lease
+(`claimed_until`), at most three attempts (`attempts`), oldest first. A claim
+a run abandons because of its deadline, a rate limit or an account-level model
+error is released with its attempt refunded; one that fails inside a decision
+is released at the end of the run without a refund, and is retried until the
+third attempt; a release that leaves a signal at its third attempt is logged
+as a warning and counted in the run's `direct_exhausted`. Two runs never decide
+the same signal: consuming or releasing a signal is fenced on the
+`claimed_until` its claim returned, so a run whose lease expired cannot touch a
+signal another run has claimed since. An unconfirmed capture never hides a
+later confirmed capture or session-analysis signal of the same statement in the
+same conversation: it attaches to the same proposal and counts as support. Two facts stated in one
+turn have two `capture_id`s, so they are two signals and two proposals.
+M1's session-analysis uniqueness key now covers only `origin =
+'session_analysis'` rows, and re-analysing a conversation never deletes a
+capture made in it.
+
+**`{"only": "direct"}` jobs.** Writing a signal enqueues one
+`corporate-memory-improve` job with payload `{"only": "direct"}`, deduplicated
+by lock key `corporate-memory-improve:direct` and skipped while one is already
+queued. It drains direct signals only, within a 120-second budget, and does
+not run the conversation pass; the hourly job still drains everything. When the
+queue is unreachable the write still succeeds and the hourly job picks the
+signal up.
+
+**Checks.** After each run, `request_memory_checks(proposal_ids)` in
+`src/corporate_memory/checks.py` is called with the proposals the run wrote
+and its answer is returned as the job's `checks`. M4 (#3836) does not exist
+yet, so the hook answers `{"status": "not_available", "milestone": "M4"}`, and
+a captured fact reaches the queue `unverified`. M4 replaces this one function;
+no caller changes. The criterion 9 test is
+`tests/db_pg/test_explicit_capture_end_to_end.py`.
 
 ## What is out of scope here
 

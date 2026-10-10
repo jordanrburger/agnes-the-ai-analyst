@@ -42,7 +42,6 @@ from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from markupsafe import Markup, escape
 from starlette.routing import compile_path
 
-from app.api.ui_previews import preview_enabled
 from app.auth.access import require_admin, wallet_page_visible, wallet_settings_visible
 
 from app.auth.dependencies import get_current_user, is_local_dev_mode
@@ -57,6 +56,7 @@ from app.instance_config import (
     get_instance_theme,
     get_knowledge_digests_ui_enabled,
     get_mcp_connector_ui_enabled,
+    get_metric_governance_enabled,
     get_privacy_policy_url,
     get_store_moderation_enabled,
     get_studio_enabled,
@@ -104,19 +104,25 @@ def _chat_user_memory_available() -> bool:
     return chat_user_memory_available()
 
 
+def _artifacts_available() -> bool:
+    from src.repositories import use_pg
+
+    return _artifacts_enabled() and use_pg()
+
+
 GUARDS: dict[str, Callable[[], bool]] = {
     "knowledge_digests": get_knowledge_digests_ui_enabled,
     "studio": get_studio_enabled,
     "issue_reports": _issue_reporting_available,
     "agent_profiles": get_agent_profiles_enabled,
-    "artifacts": _artifacts_enabled,
+    "artifacts": _artifacts_available,
     "store_moderation": get_store_moderation_enabled,
-    "artifacts_list_preview": lambda: preview_enabled("artifacts-list"),
-    "artifacts_filters_preview": lambda: preview_enabled("artifacts-filters"),
     "chat_user_memory": _chat_user_memory_available,
     "contribute_skill": get_contribute_skill_enabled,
     "mcp_connector_ui": get_mcp_connector_ui_enabled,
+    "metric_governance": get_metric_governance_enabled,
 }
+NOT_FOUND_GUARDS: Final = frozenset({"metric_governance"})
 ACCESS: dict[str, Callable[[dict[str, Any]], bool]] = {
     "wallet": wallet_page_visible,
     "wallet_settings": wallet_settings_visible,
@@ -484,11 +490,12 @@ def parse_spa_routes(data: dict[str, Any]) -> list[SpaRoute]:
         stylesheets = _typed(raw, "stylesheets", list, [], where)
         if any(type(sheet) is not str for sheet in stylesheets):
             raise ValueError(f"web/pages: {where}: stylesheets must be a list of str")
+        chrome = _typed(raw, "chrome", str, "admin", where)
         route = SpaRoute(
             path=_typed(raw, "path", str, "", where),
             spa=_typed(raw, "spa", bool, False, where),
             title=_typed(raw, "title", str, "", where),
-            chrome=_typed(raw, "chrome", str, "admin", where),
+            chrome=chrome,
             guard=guard,
             access=access,
             admin=_typed(raw, "admin", bool, True, where),
@@ -497,7 +504,7 @@ def parse_spa_routes(data: dict[str, Any]) -> list[SpaRoute]:
             section_tabs=_typed(raw, "section_tabs", bool, False, where),
             detail_back=detail_back,
             legacy=_typed(raw, "legacy", bool, True, where),
-            sheet=_typed(raw, "sheet", bool, False, where),
+            sheet=_typed(raw, "sheet", bool, chrome == "app", where),
             full_width=_typed(raw, "full_width", bool, False, where),
             app_screen=_typed(raw, "app_screen", bool, False, where),
             private=_typed(raw, "private", bool, False, where),
@@ -894,12 +901,9 @@ def build_bootstrap(
     }
     if chat_return:
         bootstrap["chat_return"] = {"href": chat_return["href"], "label": chat_return["label"]}
-    if route.guard in ARTIFACT_GUARDS:
+    if route.guard == "artifacts":
         bootstrap["artifacts"] = _artifact_settings()
     return bootstrap
-
-
-ARTIFACT_GUARDS = frozenset({"artifacts", "artifacts_list_preview", "artifacts_filters_preview"})
 
 
 def _artifact_settings() -> dict[str, Any]:
@@ -1004,6 +1008,8 @@ def _make_handler(route: SpaRoute, routes: list[SpaRoute]) -> Callable[..., Any]
             if target:
                 return RedirectResponse(target, status_code=302)
         if route.guard and not GUARDS[route.guard]():
+            if route.guard in NOT_FOUND_GUARDS:
+                raise HTTPException(status_code=404, detail="Not found")
             return RedirectResponse("/", status_code=302)
         if route.access and not await run_in_threadpool(ACCESS[route.access], user):
             raise HTTPException(status_code=403, detail="Access denied")

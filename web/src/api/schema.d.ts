@@ -4538,7 +4538,8 @@ export interface paths {
          * @description Connectivity probe. Returns ``{ok, tool_count, error, checked,
          *     blocked_reason, last_check}``; HTTP 200 even on connect failure so the UI
          *     can render the diagnostic. A test blocked before dialing (``url_policy``,
-         *     ``disabled``, ``missing_credential``) records no observation.
+         *     ``disabled``, ``missing_credential``, ``credential_unreadable``) records no
+         *     observation.
          */
         post: operations["test_mcp_source_api_admin_mcp_sources__source_id__test_post"];
         delete?: never;
@@ -20741,7 +20742,7 @@ export interface paths {
         };
         /**
          * List Memory Signals
-         * @description Memory signals from the current version of session analysis: what users taught or corrected, where the documented data sources are wrong or silent, and what knowledge was missing. Admin only.
+         * @description Memory signals from the current version of session analysis: what users taught or corrected, where the documented data sources are wrong or silent, and what knowledge was missing, and facts users chose to suggest for everyone. Admin only.
          */
         get: operations["list_memory_signals_api_memory_signals_get"];
         put?: never;
@@ -25249,7 +25250,17 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Remember */
+        /**
+         * Remember
+         * @description Write a note into the calling session's memory notebook.
+         *
+         *     Returns `{"id", "status"}`. With the default personal scope `status` is
+         *     `pending` or `active`, following the notebook's write mode. With
+         *     `scope: organization` the fact is recorded as an unconfirmed signal for a
+         *     reviewer and `status` is `queued_for_review`; it answers `501
+         *     organization_scope_unavailable` while corporate memory or session analysis
+         *     is off, or the instance runs on the DuckDB backend.
+         */
         post: operations["remember_api_v1_sessions__session_id__memories_post"];
         delete?: never;
         options?: never;
@@ -27007,27 +27018,32 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/artifacts": {
+    "/artifacts-filters": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /**
-         * Artifacts List Page
-         * @description `/artifacts` — the caller's artifacts list: views (Mine / Shared with
-         *     me / All I can see, plus All on instance for admins), server-side search,
-         *     status / live-data / personal-tag filters, sorting and paging, with open
-         *     counts, age and the caller's private tags on every row.
-         *
-         *     Every filter is a query-string parameter read here by hand (not as typed
-         *     FastAPI parameters): a stale bookmark with an unknown value must fall back
-         *     to the default and still render, never answer a 422 page. The page asks
-         *     the repository for ONE decorated page of rows (`list_view`), so there is
-         *     no per-row query for comments, opens or tags.
-         */
-        get: operations["artifacts_list_page_artifacts_get"];
+        /** Artifacts Index Alias */
+        get: operations["artifacts_index_alias_artifacts_filters_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/artifacts-preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Artifacts Index Alias */
+        get: operations["artifacts_index_alias_artifacts_preview_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -29500,13 +29516,16 @@ export interface paths {
         };
         /**
          * Profile Session Download
-         * @description Download a single jsonl session file owned by the caller.
+         * @description Download one of the caller's own sessions as JSONL.
          *
-         *     Path safety: filename is single-component (no separators, no `..`,
-         *     must end in `.jsonl`); the served path is built under
-         *     `${DATA_DIR}/user_sessions/<current_user.id>/` and must resolve into
-         *     that directory. Any deviation yields 404 — never 403, so we don't
-         *     leak the existence of files belonging to other users.
+         *     An uploaded session is served from `${DATA_DIR}/user_sessions/<current_user.id>/`.
+         *     A session received over telemetry has no file; with the
+         *     `telemetry_session_download` switch on it is rebuilt from its stored events,
+         *     but only when the caller owns it. The filename is a single path
+         *     component ending in `.jsonl`; only a name without a leading `.` or a `..`
+         *     is looked up on disk. Anything else, including another person's
+         *     session, answers 404, never 403, so the existence of other people's
+         *     sessions does not leak.
          */
         get: operations["profile_session_download_profile_sessions__filename__get"];
         put?: never;
@@ -31687,6 +31706,9 @@ export interface components {
             stale_seconds?: number | null;
             /** Truncated */
             truncated?: boolean | null;
+            verification?: components["schemas"]["ArtifactVerification"] | null;
+            /** @description Compiled SQL and the tables read; only for a caller who may read every one of those tables. */
+            verification_detail?: components["schemas"]["ArtifactVerificationDetail"] | null;
         };
         /**
          * ArtifactDetail
@@ -32356,6 +32378,9 @@ export interface components {
              * @description Reader link; null when no reader host is configured.
              */
             url?: string | null;
+            verification?: components["schemas"]["ArtifactVerification"] | null;
+            /** @description Compiled SQL and the tables read; only for a caller who may read every one of those tables. */
+            verification_detail?: components["schemas"]["ArtifactVerificationDetail"] | null;
         };
         /**
          * ArtifactRead
@@ -32510,6 +32535,55 @@ export interface components {
             bytes: number;
             /** Versions */
             versions: number;
+        };
+        /** ArtifactVerification */
+        ArtifactVerification: {
+            /** Approved By Email */
+            approved_by_email?: string | null;
+            /** Checked At */
+            checked_at: string;
+            /** Data As Of */
+            data_as_of?: string | null;
+            /** Expires At */
+            expires_at?: string | null;
+            /** Kind */
+            kind: string;
+            /** Metric Id */
+            metric_id?: string | null;
+            /** Metric Name */
+            metric_name?: string | null;
+            /** Reason */
+            reason?: string | null;
+            /** Result Id */
+            result_id?: string | null;
+            /**
+             * Status
+             * @description verified, unverified or lapsed.
+             */
+            status: string;
+        };
+        /** ArtifactVerificationDetail */
+        ArtifactVerificationDetail: {
+            /** Approval Id */
+            approval_id?: string | null;
+            /** Compiled Sql */
+            compiled_sql?: string | null;
+            /** Compiler Version */
+            compiler_version?: number | null;
+            /** Definition Hash */
+            definition_hash?: string | null;
+            /** Dependencies */
+            dependencies?: {
+                [key: string]: unknown;
+            }[];
+            /** Params Echo */
+            params_echo?: {
+                [key: string]: unknown;
+            } | null;
+            /** Resolved */
+            resolved?: {
+                [key: string]: unknown;
+            } | null;
         };
         /**
          * ArtifactVersion
@@ -34939,6 +35013,11 @@ export interface components {
             env?: {
                 [key: string]: string;
             } | null;
+            /**
+             * Member Access Group Ids
+             * @description Give these groups Member Access from the moment the source exists, with write tools off. Omitted on an OAuth source, Everyone gets it.
+             */
+            member_access_group_ids?: string[] | null;
             /** Name */
             name: string;
             /** Scope */
@@ -40495,6 +40574,8 @@ export interface components {
         };
         /** MemoryEvidenceOut */
         MemoryEvidenceOut: {
+            /** Confirmed By User */
+            confirmed_by_user?: boolean | null;
             /** Conversation End */
             conversation_end: string | null;
             /** Evidence Kind */
@@ -40828,6 +40909,10 @@ export interface components {
         MemorySignalOut: {
             /** Audience Hint */
             audience_hint: string | null;
+            /** Confirmed By User */
+            confirmed_by_user?: boolean | null;
+            /** Consumed By Proposal Id */
+            consumed_by_proposal_id?: string | null;
             /** Conversation End */
             conversation_end: string | null;
             /** Created At */
@@ -40842,6 +40927,8 @@ export interface components {
             id: string;
             /** Model */
             model: string | null;
+            /** Origin */
+            origin: string;
             /** Pii Findings */
             pii_findings: string[];
             /** Prompt Version */
@@ -40858,6 +40945,8 @@ export interface components {
             subject: string;
             /** Thread Id */
             thread_id: string;
+            /** Turn Id */
+            turn_id?: string | null;
             /** User Id */
             user_id: string | null;
         };
@@ -44387,6 +44476,8 @@ export interface components {
             glossary: components["schemas"]["SemanticLayerGlossaryTerm"][];
             /** Glossary Count Label */
             glossary_count_label: string;
+            /** Metric Governance */
+            metric_governance: boolean;
             /** Metrics */
             metrics: components["schemas"]["SemanticLayerMetric"][];
             /** Models */
@@ -44398,7 +44489,7 @@ export interface components {
         /** SemanticLayerMetric */
         SemanticLayerMetric: {
             /** Catalog Href */
-            catalog_href: string;
+            catalog_href?: string | null;
             /** Defined In Label */
             defined_in_label: string;
             /** Description */
@@ -102623,12 +102714,10 @@ export interface operations {
             };
         };
     };
-    artifacts_list_page_artifacts_get: {
+    artifacts_index_alias_artifacts_filters_get: {
         parameters: {
             query?: never;
-            header?: {
-                authorization?: string | null;
-            };
+            header?: never;
             path?: never;
             cookie?: never;
         };
@@ -102640,16 +102729,27 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "text/html": string;
+                    "application/json": unknown;
                 };
             };
-            /** @description Validation Error */
-            422: {
+        };
+    };
+    artifacts_index_alias_artifacts_preview_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": unknown;
                 };
             };
         };

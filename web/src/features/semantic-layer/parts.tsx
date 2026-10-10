@@ -2,7 +2,8 @@ import { Badge, Button, Select, type SelectItem } from '@keboola/design'
 import type { ReactNode } from 'react'
 import { FactList, IndexCardLink, StateView, type Column, type Fact } from '../../patterns'
 import { ProseBlock } from '../../patterns/ProseView'
-import type { LayerModel, LayerSort, LayerTab, LayerTerm } from './types'
+import { metricName } from './filter'
+import type { LayerMetric, LayerModel, LayerSort, LayerTab, LayerTerm } from './types'
 
 const SORT_ITEMS: SelectItem[] = [
   { value: 'name_asc', label: 'A → Z' },
@@ -128,6 +129,29 @@ function NameCell({ name, text }: { name: ReactNode; text: string }) {
   )
 }
 
+export const METRIC_COLUMNS: Column<LayerMetric>[] = [
+  {
+    id: 'name',
+    header: 'Metric',
+    cell: (m) => <NameCell name={metricName(m)} text={m.description_text} />,
+  },
+  { id: 'defined_in', header: 'Defined in', cell: (m) => m.defined_in_label },
+  {
+    id: 'source',
+    header: 'Source',
+    cell: (m) => (
+      <span className="tw:flex tw:flex-wrap tw:gap-1">
+        <SourceBadge source={m.source} />
+        {m.tables.length > 0 && (
+          <Badge variant="pill" color="gray-inverse">
+            JOIN
+          </Badge>
+        )}
+      </span>
+    ),
+  },
+]
+
 export const TERM_COLUMNS: Column<LayerTerm>[] = [
   {
     id: 'term',
@@ -137,6 +161,48 @@ export const TERM_COLUMNS: Column<LayerTerm>[] = [
   { id: 'defined_in', header: 'Defined in', cell: (t) => t.defined_in_label },
   { id: 'source', header: 'Source', cell: (t) => <SourceBadge source={t.source} /> },
 ]
+
+function Code({ children }: { children: string }) {
+  return <code className="tw:whitespace-pre-wrap tw:break-words">{children}</code>
+}
+
+const listed = (values: string[]) => values.join(', ')
+
+export function MetricDetail({ metric }: { metric: LayerMetric }) {
+  const facts: Fact[] = [{ label: 'Type', value: metric.type || '—' }]
+  if (metric.unit) facts.push({ label: 'Unit', value: metric.unit })
+  if (metric.grain) facts.push({ label: 'Grain', value: metric.grain })
+  if (metric.tables.length > 0) facts.push({ label: 'Tables', value: listed(metric.tables) })
+  else if (metric.table_name) facts.push({ label: 'Table', value: metric.table_name })
+  if (metric.dimensions.length > 0)
+    facts.push({ label: 'Dimensions', value: listed(metric.dimensions) })
+  if (metric.synonyms.length > 0) facts.push({ label: 'Synonyms', value: listed(metric.synonyms) })
+  if (metric.time_column) facts.push({ label: 'Time column', value: metric.time_column })
+  if (metric.expression)
+    facts.push({ label: 'Expression', value: <Code>{metric.expression}</Code> })
+  if (metric.sql) facts.push({ label: 'SQL', value: <Code>{metric.sql}</Code> })
+  for (const [dialect, sql] of Object.entries(metric.sql_variants))
+    facts.push({
+      label: `Variant: ${dialect}`,
+      key: `variant-${dialect}`,
+      value: <Code>{sql}</Code>,
+    })
+  if (metric.filters.length > 0) facts.push({ label: 'Filters', value: listed(metric.filters) })
+  if (metric.notes.length > 0) facts.push({ label: 'Notes', value: listed(metric.notes) })
+  if (metric.validation) facts.push({ label: 'Validation', value: metric.validation, tone: 'warn' })
+  return (
+    <>
+      {metric.description_markdown ? (
+        <ProseBlock source={metric.description_markdown} />
+      ) : (
+        metric.description_text && <p>{metric.description_text}</p>
+      )}
+      <FactList facts={facts} />
+      {metric.model_href && <a href={metric.model_href}>Open in the model →</a>}
+      {metric.catalog_href && <a href={metric.catalog_href}>Review approval</a>}
+    </>
+  )
+}
 
 export function TermDetail({ term, onTerm }: { term: LayerTerm; onTerm: (label: string) => void }) {
   const facts: Fact[] = [{ label: 'Defined in', value: term.defined_in_label }]
@@ -217,6 +283,29 @@ export function ModelsEmpty({ isAdmin, canAuthor }: { isAdmin: boolean; canAutho
         here, document-backed or not.
       </p>
     </>
+  )
+}
+
+export function MetricsEmpty({ hasModels }: { hasModels: boolean }) {
+  return (
+    <StateView
+      state="empty"
+      message={
+        hasModels ? (
+          <>
+            No metrics registered yet — but this instance has a semantic model.{' '}
+            <a href="/semantic-layer">Models — its datasets and relationships →</a> Metrics are a
+            separate projection; import a starter pack with{' '}
+            <code>agnes admin metrics import docs/metrics/</code>
+          </>
+        ) : (
+          <>
+            No metrics registered yet. Import a starter pack with{' '}
+            <code>agnes admin metrics import docs/metrics/</code>
+          </>
+        )
+      }
+    />
   )
 }
 

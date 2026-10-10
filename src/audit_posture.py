@@ -2268,6 +2268,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /_pub/p/{share_id}/data": "artifact.read",
     "GET /_pub/p/{share_id}/data/{name}": "artifact.read",
     "GET /_pub/p/{share_id}/data/jobs/{job_id}": "exempt:noise",
+    "GET /_pub/p/{share_id}/numbers": "artifact.read",
     # The design-system gallery and its machine endpoints are brand
     # presentation, public on the host by design (spec §12).
     "GET /_pub/ds": "exempt:noise",

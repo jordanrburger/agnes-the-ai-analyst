@@ -1,6 +1,6 @@
 ---
 name: agnes-conventions
-description: Agnes implementation playbooks + non-negotiables. Use when implementing a feature in this repo — adding a data-source connector, REST API endpoint, HTML dashboard page, repository method/repo, or schema migration. Routes to per-task reference playbooks verified against the codebase.
+description: Agnes implementation playbooks + non-negotiables. Use when implementing a feature in this repo — adding a data-source connector, REST API endpoint, web page or UI (a React list, detail, form or settings page, or a change to a Jinja page), repository method/repo, or schema migration. Routes to per-task reference playbooks verified against the codebase.
 ---
 
 # Agnes conventions
@@ -11,8 +11,8 @@ first, then load the one playbook matching your task:
 
 - `references/connector.md` — new data-source connector (the `extract.duckdb` contract)
 - `references/endpoint-rbac.md` — new REST endpoint + the correct RBAC gate
-- `references/web-page.md` — new HTML dashboard page (design-system page shell), or a React SPA page (archetypes, mirrors, `legacy: false`)
-- `references/design-system.md` — visual standard for ANY UI work: `--ds-*` tokens, theme switch (`paper` default, `blue` etc. still supported), the rail chrome (the only layout), accent vocabularies, scoping rules
+- `references/web-page.md` — new web page (React: one archetype, slots from the pattern catalogue `web/src/patterns/README.md`), migrating a Jinja page, or changing a page that is still Jinja
+- `references/design-system.md` — visual standard for Jinja pages and shared CSS (a React page gets its look from the patterns): `--ds-*` tokens, theme switch (`paper` default, `blue` etc. still supported), the rail chrome (the only layout), accent vocabularies, scoping rules
 - `references/repo-parity.md` — new repository / method with DuckDB↔Postgres parity
 - `references/migration.md` — schema migration on both the DuckDB and Alembic ladders
 - `references/command-ux.md` — new/changed CLI command, MCP tool, or search surface (scope model, flag vocabulary, error hints, transport parity)

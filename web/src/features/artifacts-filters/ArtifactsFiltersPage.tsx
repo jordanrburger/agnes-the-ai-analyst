@@ -19,15 +19,15 @@ import {
   useFacetMenu,
 } from '../../patterns'
 import { appliedCount, applyFacets, type FacetSelection } from '../../patterns/facets'
-import { isNoDefaultChannel } from '../artifacts-preview/api'
-import { plural } from '../artifacts-preview/format'
-import { T } from '../artifacts-preview/styles'
-import type { ArtifactPatch, ArtifactRowData, FacetQuery } from '../artifacts-preview/types'
-import { KEYS, WATCHES_PATH, artifactsFiltersApi, type FiltersApi } from './api'
+import { plural } from './format'
+import { T } from './styles'
+import type { ArtifactPatch, ArtifactRowData, FacetQuery } from './types'
+import { KEYS, WATCHES_PATH, artifactsFiltersApi, isNoDefaultChannel, type FiltersApi } from './api'
 import { ArtifactDrawer } from './ArtifactDrawer'
 import {
   ArtifactCard,
   columns,
+  ownerName,
   type DetailsFocus,
   type FocusRequest,
   type RowContext,
@@ -76,12 +76,12 @@ import {
   PLACE_TITLES,
   SORT_LABELS,
   clearFilters,
-  currentPageLink,
   tagsOf,
   isFiltered,
   isSentToMe,
   listQuery,
   isLibraryView,
+  ownerIdsToNames,
   placeOf,
   placeSearch,
   searchHref,
@@ -292,10 +292,6 @@ export function ArtifactsFiltersPage({
     return () => document.removeEventListener('keydown', onKey)
   }, [])
 
-  useEffect(() => {
-    api.recordVisit().catch(() => undefined)
-  }, [api])
-
   const allPlace = useFacets(api, { view: 'all', include_trashed: false })
   const tags: TagCount[] = allPlace.data?.my_labels ?? []
 
@@ -350,6 +346,12 @@ export function ArtifactsFiltersPage({
     )
   }, [list.data])
   const listTotal = list.data?.pages[0]?.total
+  const ownerNamed = ownerIdsToNames(search.owner, loaded, (row) => ownerName(row, me))
+  const renameOwner = useRef(patch)
+  renameOwner.current = patch
+  useEffect(() => {
+    if (ownerNamed) renameOwner.current({ owner: ownerNamed }, { replace: true })
+  }, [ownerNamed])
   const baseRows = sharedPlace ? loaded.filter(isSentToMe) : loaded
   const truncated = list.hasNextPage
   const facets = rowFacets(me, place, {
@@ -1295,14 +1297,6 @@ export function ArtifactsFiltersPage({
           }}
         >
           <div className="tw:min-w-0" style={{ maxWidth: 'var(--width-wide)' }}>
-            <div className="tw:mb-4 tw:text-xs" style={{ color: T.textMuted }}>
-              <span>
-                {narrow ? 'Design B' : 'New Artifacts page, design B'} ·{' '}
-                <a href={currentPageLink(search)} style={{ color: T.link }}>
-                  {narrow ? 'Current page' : 'Back to the current page'}
-                </a>
-              </span>
-            </div>
             <div
               className={
                 narrow
