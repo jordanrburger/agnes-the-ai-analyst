@@ -49,6 +49,7 @@ from app.api.mcp_policy import (
     caller_authority,
     check_mutating,
     connection_scope_ids,
+    credential_read_refusal,
     credential_agent_id,
     enforce_passthrough_access,
     enforce_per_user_credential,
@@ -64,7 +65,7 @@ from app.api.mcp_policy import (
 )
 from app.auth.access import _user_group_ids
 from app.auth.dependencies import get_current_user
-from connectors.mcp.client import call_tool_async, credential_origin
+from connectors.mcp.client import PerUserCredentialUnavailable, call_tool_async, credential_origin
 from src.agent_credentials import AgentCredentialUnavailable
 from src.audit_helpers import log_safe
 from src.mcp_tool_shape import transport_schema_code
@@ -482,6 +483,8 @@ async def invoke_passthrough_tool(
         raise HTTPException(status_code=403, detail=str(exc)) from exc
     except AgentCredentialUnavailable as exc:
         raise HTTPException(status_code=403, detail=str(SignInUnavailable(source.get("name") or source["id"]))) from exc
+    except PerUserCredentialUnavailable as exc:
+        raise HTTPException(status_code=403, detail=credential_read_refusal(source)) from exc
 
     try:
         result = await call_tool_async(
@@ -493,6 +496,8 @@ async def invoke_passthrough_tool(
         )
     except SourceUrlRefused as exc:
         raise _source_url_refused(exc, source, authority) from exc
+    except PerUserCredentialUnavailable as exc:
+        raise HTTPException(status_code=403, detail=credential_read_refusal(source)) from exc
     except Exception as exc:
         logger.exception("passthrough call to %s failed", tool_id)
         raise HTTPException(

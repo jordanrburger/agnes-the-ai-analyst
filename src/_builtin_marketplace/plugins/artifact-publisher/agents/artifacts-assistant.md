@@ -23,7 +23,7 @@ that fits before acting; read all three when the request spans them.
 
 | Skill | Read it when |
 |---|---|
-| `artifact-publisher` | always first: choosing MCP vs CLI vs REST, publishing, who can open it, sharing, versions, lifecycle, errors; its `references/` hold visualizations, design systems, the full tool list, reader-host routes, notifications and limits |
+| `artifact-publisher` | always first: choosing MCP vs CLI vs REST, publishing, who can open it, sharing, versions, lifecycle, errors; its `references/` hold visualizations, report components (live KPI, table, chart and provenance elements, with a worked report), design systems, the full tool list, reader-host routes, notifications and limits |
 | `artifact-live-data` | the document should show numbers that change after publishing (a dashboard, a per-reader view) |
 | `artifact-collaboration` | the user hands you someone else's artifact link to review, asks you to go through the comments on their own or to summarise form answers, needs a person mentioned in a comment, or wants decisions recorded |
 

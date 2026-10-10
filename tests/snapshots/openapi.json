@@ -5820,6 +5820,27 @@
               }
             ],
             "title": "Truncated"
+          },
+          "verification": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArtifactVerification"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "verification_detail": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArtifactVerificationDetail"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Compiled SQL and the tables read; only for a caller who may read every one of those tables."
           }
         },
         "title": "ArtifactDataSnapshot",
@@ -8676,6 +8697,27 @@
             ],
             "description": "Reader link; null when no reader host is configured.",
             "title": "Url"
+          },
+          "verification": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArtifactVerification"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "verification_detail": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArtifactVerificationDetail"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Compiled SQL and the tables read; only for a caller who may read every one of those tables."
           }
         },
         "required": [
@@ -9246,6 +9288,189 @@
           "bytes"
         ],
         "title": "ArtifactUsageTotals",
+        "type": "object"
+      },
+      "ArtifactVerification": {
+        "properties": {
+          "approved_by_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Approved By Email"
+          },
+          "checked_at": {
+            "title": "Checked At",
+            "type": "string"
+          },
+          "data_as_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Data As Of"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "metric_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Metric Id"
+          },
+          "metric_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Metric Name"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "result_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Result Id"
+          },
+          "status": {
+            "description": "verified, unverified or lapsed.",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "kind",
+          "checked_at"
+        ],
+        "title": "ArtifactVerification",
+        "type": "object"
+      },
+      "ArtifactVerificationDetail": {
+        "properties": {
+          "approval_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Approval Id"
+          },
+          "compiled_sql": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Compiled Sql"
+          },
+          "compiler_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Compiler Version"
+          },
+          "definition_hash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Definition Hash"
+          },
+          "dependencies": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Dependencies",
+            "type": "array"
+          },
+          "params_echo": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Params Echo"
+          },
+          "resolved": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolved"
+          }
+        },
+        "title": "ArtifactVerificationDetail",
         "type": "object"
       },
       "ArtifactVersion": {
@@ -31658,6 +31883,17 @@
       },
       "MemoryEvidenceOut": {
         "properties": {
+          "confirmed_by_user": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confirmed By User"
+          },
           "conversation_end": {
             "anyOf": [
               {
@@ -32876,6 +33112,28 @@
             ],
             "title": "Audience Hint"
           },
+          "confirmed_by_user": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confirmed By User"
+          },
+          "consumed_by_proposal_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Consumed By Proposal Id"
+          },
           "conversation_end": {
             "anyOf": [
               {
@@ -32931,6 +33189,10 @@
             ],
             "title": "Model"
           },
+          "origin": {
+            "title": "Origin",
+            "type": "string"
+          },
           "pii_findings": {
             "items": {
               "type": "string"
@@ -32966,6 +33228,17 @@
             "title": "Thread Id",
             "type": "string"
           },
+          "turn_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Turn Id"
+          },
           "user_id": {
             "anyOf": [
               {
@@ -32995,7 +33268,8 @@
           "entities",
           "pii_findings",
           "model",
-          "created_at"
+          "created_at",
+          "origin"
         ],
         "title": "MemorySignalOut",
         "type": "object"
@@ -69943,7 +70217,7 @@
     },
     "/api/admin/mcp-sources/{source_id}/test": {
       "post": {
-        "description": "Connectivity probe. Returns ``{ok, tool_count, error, checked,\nblocked_reason, last_check}``; HTTP 200 even on connect failure so the UI\ncan render the diagnostic. A test blocked before dialing (``url_policy``,\n``disabled``, ``missing_credential``) records no observation.",
+        "description": "Connectivity probe. Returns ``{ok, tool_count, error, checked,\nblocked_reason, last_check}``; HTTP 200 even on connect failure so the UI\ncan render the diagnostic. A test blocked before dialing (``url_policy``,\n``disabled``, ``missing_credential``, ``credential_unreadable``) records no\nobservation.",
         "operationId": "test_mcp_source_api_admin_mcp_sources__source_id__test_post",
         "parameters": [
           {
@@ -115350,7 +115624,7 @@
     },
     "/api/memory/signals": {
       "get": {
-        "description": "Memory signals from the current version of session analysis: what users taught or corrected, where the documented data sources are wrong or silent, and what knowledge was missing. Admin only.",
+        "description": "Memory signals from the current version of session analysis: what users taught or corrected, where the documented data sources are wrong or silent, and what knowledge was missing, and facts users chose to suggest for everyone. Admin only.",
         "operationId": "list_memory_signals_api_memory_signals_get",
         "parameters": [
           {
@@ -129632,6 +129906,7 @@
     },
     "/api/v1/sessions/{session_id}/memories": {
       "post": {
+        "description": "Write a note into the calling session's memory notebook.\n\nReturns `{\"id\", \"status\"}`. With the default personal scope `status` is\n`pending` or `active`, following the notebook's write mode. With\n`scope: organization` the fact is recorded as an unconfirmed signal for a\nreviewer and `status` is `queued_for_review`; it answers `501\norganization_scope_unavailable` while corporate memory or session analysis\nis off, or the instance runs on the DuckDB backend.",
         "operationId": "remember_api_v1_sessions__session_id__memories_post",
         "parameters": [
           {

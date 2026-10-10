@@ -393,6 +393,26 @@ ways they can run:
 Live data is easiest to set up with an assistant: ask it to add live
 queries to your artifact, or use the `agnes artifact data-settings` command.
 
+**Verified numbers.** A query can name an approved metric instead of
+carrying SQL of its own. {{ brand }} then writes the SQL from the metric's
+approved definition, and each number is marked *verified* only while the
+approval still stands, the data behind it can be traced and it is fresh
+enough. A number from your own SQL is never verified; if the approval is
+revoked or the metric changes, its rows are withheld until you publish a new
+version. Readers open *Check numbers* in the document menu to see, on a page
+the document's author cannot change, who approved the metric, how old the data
+is and when it expires. An approved metric is needed to publish one; ask the
+metric's owner in the metric catalog.
+
+**Report components.** When an assistant builds a report for you, it can use
+ready-made elements for live numbers: a KPI card with a target, a table, a
+chart and a provenance block. A KPI shows two separate things. *On track*,
+*At risk* or *Off track* is the author's own assessment of the number against
+a target the author chose. *Verified number*, *Not verified* or *Lapsed* is
+{{ brand }}'s statement about where the number comes from. A number is shown
+as *Unknown* rather than green whenever the data cannot support a status.
+Open *Check numbers* in the document menu to see the proof.
+
 **For authors: binding charts to their data.** For **Pick** and **Region**
 to hand {{ brand }} the numbers behind an element, the element must say
 which live query fed it. Put `data-agnes-query="<query name>"` on a chart

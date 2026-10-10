@@ -218,6 +218,8 @@ apiAgentsApi -> apiAgentAuthority "Owner grants intersected with the declared sc
 apiAgentsApi -> apiConfig "Agent credentials and encrypted trigger secrets" "in-process"
 apiAgentsApi -> gwAgentRuns "Queues agent runs for schedules and triggers" "job queue"
 apiAgentsApi -> appState "Agents, scope, agent PATs, schedules, triggers, webhooks and memories" "SQL"
+apiAgentsApi -> wkMemoryCapture "Stores explicit-capture memory signals from remember and a suggested note" "in-process"
+apiAgentsApi -> wkMemoryCapture "Queues a direct-only corporate-memory-improve run" "job queue"
 
 apiBuilders -> wkLlmClient "Builder turn on the configured provider" "in-process"
 apiBuilders -> apiAgentsApi "Applies an agent patch through the agent validators" "in-process"
