@@ -1,0 +1,37 @@
+import { createFileRoute } from '@tanstack/react-router'
+import { useQuery } from '@tanstack/react-query'
+import { useMemo } from 'react'
+import { ProseView } from '../../patterns/ProseView'
+import { StateView } from '../../patterns/StateView'
+import { storeExamplesApi, type GuardrailThresholds } from '../../features/store-examples/api'
+import { EXAMPLES_INTRO, examplesMarkdown } from '../../features/store-examples/examples'
+
+export const Route = createFileRoute('/store/examples')({
+  component: StoreExamplesRoute,
+})
+
+function StoreExamplesRoute() {
+  const { api } = Route.useRouteContext()
+  const client = useMemo(() => storeExamplesApi(api), [api])
+  const thresholds = useQuery({
+    queryKey: ['store-guardrails'],
+    queryFn: () => client.guardrails(),
+  })
+
+  return (
+    <ProseView<GuardrailThresholds>
+      query={thresholds}
+      header={() => ({
+        title: 'Submission examples',
+        subtitle: EXAMPLES_INTRO,
+        back: { href: '/store/new', label: 'Back to upload' },
+      })}
+      source={examplesMarkdown}
+      toc={false}
+      footer={() => <a href="/store/new">← Back to upload</a>}
+      loading="Loading submission examples…"
+      failed={<StateView state="failed" message="Failed to load the submission limits." />}
+      notFound={<StateView state="not_found" message="Submission examples not found." />}
+    />
+  )
+}

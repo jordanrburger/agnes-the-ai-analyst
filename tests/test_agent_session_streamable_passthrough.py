@@ -158,17 +158,15 @@ def test_shared_agent_session_lists_and_calls_the_owners_granted_tools(seeded_ap
 
 
 def test_agent_session_tools_list_filter_uses_the_principal(seeded_app, monkeypatch):
-    from app.api.mcp.tools_generator import install_grant_filtered_list_tools, register_passthrough_tools
+    from app.api.mcp.tools_generator import install_passthrough
 
     seed = _seed(uuid.uuid4().hex[:8])
     _, token = _agent_session(seed)
     monkeypatch.setattr(ms, "get_access_token", lambda: _Access(token))
     mcp = MCPServer("t")
-    names = register_passthrough_tools(mcp, caller_id_fn=ms._current_passthrough_caller)
-    filtered = install_grant_filtered_list_tools(
+    filtered = install_passthrough(
         mcp,
         caller_id_fn=ms._current_caller_id,
-        passthrough_names=names,
         caller_agent_fn=ms._current_caller_agent_id,
         passthrough_caller_fn=ms._current_passthrough_caller,
     )
@@ -199,14 +197,6 @@ def test_agent_session_of_a_deactivated_owner_resolves_no_caller(seeded_app, mon
     assert ms._current_passthrough_caller() is None
 
 
-def test_plain_session_token_resolves_to_the_user_id(monkeypatch):
-    from app.auth.jwt import create_access_token
-
-    monkeypatch.setattr(ms, "get_access_token", lambda: _Access(create_access_token("analyst1", "a@test.com")))
-
-    assert ms._current_passthrough_caller() == "analyst1"
-
-
 def test_missing_token_resolves_no_caller(monkeypatch):
     monkeypatch.setattr(ms, "get_access_token", lambda: None)
 
@@ -235,13 +225,13 @@ def test_a_disabled_source_is_not_listed_for_an_agent_session(seeded_app, monkey
 
 
 def test_agent_session_tool_calls_are_audited_under_the_agent_owner(seeded_app, monkeypatch):
-    from app.api.mcp.tools_generator import install_tool_call_audit, register_passthrough_tools
+    from app.api.mcp.tools_generator import install_passthrough, install_tool_call_audit
 
     seed = _seed(uuid.uuid4().hex[:8])
     _, token = _agent_session(seed)
     monkeypatch.setattr(ms, "get_access_token", lambda: _Access(token))
     mcp = MCPServer("t")
-    register_passthrough_tools(mcp, caller_id_fn=ms._current_passthrough_caller)
+    install_passthrough(mcp, caller_id_fn=ms._current_passthrough_caller)
     audited = install_tool_call_audit(mcp, caller_id_fn=ms._current_passthrough_caller)
 
     with _upstream(), patch("src.audit_helpers.log_safe") as log_safe:

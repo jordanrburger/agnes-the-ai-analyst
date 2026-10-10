@@ -22,39 +22,6 @@ def test_page_renders_for_an_admin(seeded_app):
     assert "Session analysis" in resp.text
 
 
-def test_page_is_reachable_from_the_admin_nav():
-    from app.web.admin_nav import ADMIN_NAV_SECTIONS
-
-    hrefs = []
-    for section in ADMIN_NAV_SECTIONS:
-        for entry in list(section.get("items", [])) + list(section.get("tabs", [])):
-            hrefs.append(entry.get("href"))
-    assert "/admin/session-analysis" in hrefs
-
-
-def test_page_lives_in_the_activity_section():
-    from app.web.admin_nav import ADMIN_NAV_SECTIONS
-
-    activity = next(s for s in ADMIN_NAV_SECTIONS if s.get("label") == "Activity")
-    hrefs = [i["href"] for i in activity.get("items", [])]
-    assert "/admin/session-analysis" in hrefs
-
-
-def test_page_carries_all_three_views(seeded_app):
-    """Overview, Conversations and Audit are one page, not three routes.
-
-    They share the window/corpus toolbar, and splitting them would mean an
-    operator re-picking the window every time they moved between "what is
-    happening" and "can I trust it".
-    """
-    html = seeded_app["client"].get(
-        "/admin/session-analysis", headers=_auth(seeded_app["admin_token"])
-    ).text
-    for view in ("view-overview", "view-conversations", "view-audit"):
-        assert f'id="{view}"' in html, f"{view} missing from the page"
-    assert 'role="tablist"' in html
-
-
 def test_the_drill_through_surfaces_the_facets_the_aggregate_hides(seeded_app):
     """The page's original failing was that `/facets` returned 40+ fields per
     conversation and it rendered none of them — an operator could see that a

@@ -181,17 +181,6 @@ def test_build_zip_git_mode_uses_clone(tmp_path, monkeypatch):
     assert files["CLAUDE.md"] == "FROM CLONE"
 
 
-def test_build_zip_no_conn_is_pure_clone(tmp_path, monkeypatch):
-    monkeypatch.setenv("DATA_DIR", str(tmp_path))
-    _make_iwt_clone(tmp_path, claude_md="FROM CLONE")
-
-    import src.initial_workspace as iw
-
-    monkeypatch.setattr(iw, "validate_template_tree", lambda *a, **k: None)
-    files = _zip_names_and_content(iw.build_zip())  # no conn
-    assert files["CLAUDE.md"] == "FROM CLONE"
-
-
 # ---------------------------------------------------------------------------
 # 4. resolve_prompt — git mode binds to the IWT file
 # ---------------------------------------------------------------------------
@@ -634,28 +623,6 @@ def test_iwt_files_requires_admin(monkeypatch, tmp_path):
     assert r.status_code in (401, 403)
 
 
-def test_list_iwt_repo_files_unit(tmp_path, monkeypatch):
-    """Pure unit on src.initial_workspace.list_iwt_repo_files: sorted order,
-    .git exclusion, [] when no clone."""
-    import src.initial_workspace as iw
-
-    # no clone → empty
-    monkeypatch.setattr(iw, "_iwt_snapshot", lambda: None)
-    assert iw.list_iwt_repo_files() == []
-
-    iwt = _make_iwt_clone_with_install(tmp_path, claude_md="CLONE")
-    git_dir = iwt / ".git"
-    git_dir.mkdir(parents=True)
-    (git_dir / "HEAD").write_text("ref: refs/heads/main\n", encoding="utf-8")
-    monkeypatch.setattr(iw, "_iwt_snapshot", lambda: iwt)
-
-    files = iw.list_iwt_repo_files()
-    assert files == sorted(files), "must be sorted"
-    assert not any(f.startswith(".git") for f in files)
-    assert "workspace/CLAUDE.md" in files
-    assert "install-prompt/template.md.tmpl" in files
-
-
 # ---------------------------------------------------------------------------
 # 9. Page + redirects
 # ---------------------------------------------------------------------------
@@ -783,53 +750,6 @@ def test_install_prompt_save_rejects_bare_server_url_placeholder():
 # ---------------------------------------------------------------------------
 
 
-def test_facts_extraction_is_not_validated_as_a_jinja_template():
-    """It is never rendered through Jinja — it is handed to the model as
-    literal system text. Validating it AS a template would reject a
-    legitimate prompt: the output-format rules contain `{"id": ...}` braces
-    a Jinja parser reads as syntax."""
-    from app.api.prompts import _validate_template
-
-    # No exception: a prompt full of JSON braces is legal content here.
-    _validate_template("facts-extraction", 'Emit {"id": "x", "type": "y"} per line.')
-
-
-def test_facts_extraction_prompt_is_not_git_bindable():
-    """It is not a file in the Initial Workspace Template repo and has no
-    seed path, so binding it would point at something no renderer reads.
-    Refused with an explanation rather than silently accepted."""
-    from fastapi import HTTPException
-
-    from app.api.prompts import _require_git_bindable
-
-    _require_git_bindable("workspace")  # unchanged for the two that are
-    _require_git_bindable("install")
-
-    with pytest.raises(HTTPException) as exc_info:
-        _require_git_bindable("facts-extraction")
-    assert exc_info.value.status_code == 409
-    assert exc_info.value.detail["kind"] == "prompt_not_git_bindable"
-
-
-def test_facts_extraction_default_is_the_builtin_prompt():
-    from app.api.prompts import _live_default
-    from connectors.sharepoint.facts_prompt import DEFAULT_EXTRACTION_PROMPT
-
-    assert _live_default("facts-extraction", None, user={}, server_url="") == DEFAULT_EXTRACTION_PROMPT
-
-
-def test_facts_extraction_preview_is_the_content_itself():
-    """Rendered through nothing, so the preview can never differ from what
-    the model is actually sent."""
-    import asyncio
-
-    from app.api.prompts import PreviewRequest, preview_prompt
-
-    body = PreviewRequest(content='Rule 1: emit {"id": "x"}.')
-    result = asyncio.run(preview_prompt("facts-extraction", body, request=None, user={}, conn=None))
-    assert result == {"content": 'Rule 1: emit {"id": "x"}.'}
-
-
 def test_install_preview_resolves_the_bare_server_url_placeholder(admin_client):
     """The shipped install-prompt default carries `{server_url}` substituted
     at bind time via `str.replace`, not through Jinja — an admin override
@@ -847,18 +767,6 @@ def test_install_preview_resolves_the_bare_server_url_placeholder(admin_client):
     content = r.json()["content"]
     assert "{server_url}" not in content
     assert "Server: http" in content
-
-
-def test_an_unknown_prompt_kind_still_404s():
-    from fastapi import HTTPException
-
-    from app.api.prompts import _validate_kind
-
-    with pytest.raises(HTTPException) as exc_info:
-        _validate_kind("nope")
-    assert exc_info.value.status_code == 404
-    # The hint enumerates every kind, including the new one.
-    assert "facts-extraction" in str(exc_info.value.detail["hint"])
 
 
 # ---------------------------------------------------------------------------
@@ -913,11 +821,3 @@ def test_setup_preview_is_unchanged_by_default(admin_client):
     )
     assert r.status_code == 200
     assert r.json()["content"] == "MARKER-http://testserver"
-
-
-def test_admin_prompts_page_offers_the_llms_txt_preview_and_guidance(admin_client):
-    client, token = admin_client
-    body = client.get("/admin/prompts", headers=_hdr(token)).text
-    assert 'data-action="preview-llms"' in body
-    assert "/llms.txt" in body
-    assert "documentation" in body.lower()

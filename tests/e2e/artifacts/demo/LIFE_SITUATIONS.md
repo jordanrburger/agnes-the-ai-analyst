@@ -101,9 +101,11 @@ may comment; everyone who can open it sees the comments.
 
 Alice owns this travel policy; everyone may read it.
 
-1. In the artifacts list choose **Shared with me**: only the travel policy, owner Alice Finance.
-2. Open it and expand **Watch this artifact** (the same form sits behind **Watch** on its row
-   in the list). As an Admin you get Watch here, not Webhooks: webhooks belong to the owner.
+1. In the artifacts list (**All I can see**) open **Filter** → **Owner** → *Alice Finance*: only the
+   travel policy. It is not under **Sent to me**, because Alice shared it with everyone.
+2. Select it, choose **Open details page** and expand **Watch this artifact** (the same form
+   sits behind **Watch** on its card in the list). As an Admin you get Watch here, not
+   Webhooks: webhooks belong to the owner.
    **Create a watcher agent** creates the agent "Artifact watcher" with its instruction filled
    in, selects it and links to it in the agent builder. Then press **Watch this artifact**.
 3. The **Watching** filter now lists it.
@@ -118,7 +120,7 @@ Alice owns this travel policy; everyone may read it.
    the version they read.
 2. Open **Webhooks**, paste a public https address (for example from https://webhook.site),
    press **Send test**: the delivery arrives there. Then **Add webhook**. Back in the artifacts
-   list (**Mine**) the row now shows **1 webhook ✓**.
+   list it is under **My work**.
 3. A local `http://` address is refused: webhooks go only to public https addresses.
 
 ## 9. The over-sharing guard
@@ -213,10 +215,11 @@ Admin you find it under **All on instance**.
 
 ## Also try
 
-- **Trash:** the artifacts list, filter **Trash**: *Test 14 — In the trash*. Restore it; it
-  comes back as a Draft.
-- **Search and tags:** search "policy", filter by the tags `live-data` or `review`, switch
-  between **Mine**, **Shared with me** and **All**.
+- **Trash:** the artifacts list, view **Trash**: *Test 14 — In the trash*. Restore it from its
+  actions menu; it comes back as a Draft.
+- **Search and filters:** search "policy"; under **Filter**, pick the tag `live-data` or `review`,
+  or **Data** → *Live data*; switch between **My work**, **Sent to me** and **All I can see**, and
+  between grid and list under **Display**.
 
 ## Reporting a problem
 

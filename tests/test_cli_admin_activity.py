@@ -156,15 +156,14 @@ class TestTimeline:
         r = runner.invoke(app, ["--since", "1h", "--json"])
         assert r.exit_code == 0, _clean(r.output)
         data = json.loads(r.output)
-        # since=1h → since_minutes=60; server accepts and returns rows key
-        assert "rows" in data
+        assert data["filter"]["since_minutes"] == 60
 
     def test_timeline_action_prefix_filter(self, cli_admin):
         runner, app = cli_admin
         r = runner.invoke(app, ["--action", "sync.", "--json"])
         assert r.exit_code == 0, _clean(r.output)
         data = json.loads(r.output)
-        assert "rows" in data
+        assert data["filter"]["action_prefix"] == "sync."
 
     def test_timeline_result_class_and_source_filters(self, cli_admin):
         runner, app = cli_admin
@@ -191,7 +190,7 @@ class TestTimeline:
         r = runner.invoke(app, ["--since", "7d", "--json"])
         assert r.exit_code == 0, _clean(r.output)
         data = json.loads(r.output)
-        assert "rows" in data
+        assert data["filter"]["since_minutes"] == 10080
 
 
 # ---------------------------------------------------------------------------
@@ -397,12 +396,23 @@ class TestSync:
         data = json.loads(r.output)
         assert "rows" in data
 
-    def test_sync_since_filter(self, cli_admin):
+    def test_sync_since_filter(self, cli_admin, monkeypatch):
         runner, app = cli_admin
+        import cli.commands.admin_activity as mod
+
+        forward = mod.api_get
+        sent = []
+
+        def _spy(path, **kw):
+            sent.append((path, kw.get("params")))
+            return forward(path, **kw)
+
+        monkeypatch.setattr(mod, "api_get", _spy)
         r = runner.invoke(app, ["sync", "--since", "7d", "--json"])
         assert r.exit_code == 0, _clean(r.output)
-        data = json.loads(r.output)
-        assert "rows" in data
+        assert "rows" in json.loads(r.output)
+        assert sent[0][0] == "/api/admin/activity/sync"
+        assert sent[0][1]["since_minutes"] == 10080
 
     def test_sync_admin_only(self, cli_non_admin):
         runner, app = cli_non_admin

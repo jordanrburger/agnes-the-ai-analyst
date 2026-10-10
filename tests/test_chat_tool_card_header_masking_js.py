@@ -85,7 +85,7 @@ def _shipped() -> str:
 
 def _run(body: str) -> object:
     script = '"use strict";\n' + FAKE_DOM + _shipped() + "\n" + body
-    proc = subprocess.run(["node", "-e", script], capture_output=True, text=True, timeout=30, check=False)
+    proc = subprocess.run(["node", "-"], input=script, capture_output=True, text=True, timeout=30, check=False)
     assert proc.returncode == 0, proc.stderr
     return json.loads(proc.stdout)
 
@@ -194,10 +194,29 @@ def test_plain_string_result_without_headers_is_untouched() -> None:
     out = _run(
         """
 const raw = JSON.stringify({ token_count: 12, api_key: "not-a-header-value" });
-console.log(JSON.stringify({ same: _maskSecretHeaders(raw) === raw, prose: _maskSecretHeaders("Authorization: x") }));
+console.log(JSON.stringify({ same: _maskSecretHeaders(raw) === raw, prose: _maskSecretHeaders("Note: x"), line: _maskSecretHeaders("Authorization: x") }));
 """
     )
-    assert out == {"same": True, "prose": "Authorization: x"}
+    assert out == {
+        "same": True,
+        "prose": "Note: x",
+        "line": "Authorization: \u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022",
+    }
+
+
+SHARED_CASES = json.loads(
+    (Path(__file__).resolve().parent / "fixtures" / "secret_header_cases.json").read_text(encoding="utf-8")
+)
+
+
+def test_helper_matches_the_shared_server_cases() -> None:
+    out = _run(
+        f"""
+const cases = {json.dumps(SHARED_CASES)};
+console.log(JSON.stringify(cases.map((c) => _maskSecretHeaders(c.input))));
+"""
+    )
+    assert out == [c["expected"] for c in SHARED_CASES]
 
 
 def test_transcript_copy_masks_tool_call_header_values() -> None:

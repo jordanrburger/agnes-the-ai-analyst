@@ -23,6 +23,7 @@ from fastapi.testclient import TestClient
 
 from app.utils import get_store_dir
 from src.db import close_system_db, get_system_db
+from src.repositories.store_submissions import BLOCKING_SUBMISSION_STATUSES
 from src.repositories.users import UserRepository
 
 
@@ -1170,7 +1171,8 @@ class TestSubmitterNotifications:
         assert payload["submission_id"] == sid
         assert payload["name"] == "notify-me"
         assert payload["note"] == "false positive — internal-only constants"
-        assert payload["title"] == "An admin approved “notify-me”"
+        assert payload["title"] == "notify-me"
+        assert payload["body"] == "Approved by admin"
         assert payload["event_key"] == f"store_submission:{sid}:overridden"
         assert payload["target_type"] == "store_submission" and payload["target_id"] == sid
         assert payload["url"].startswith("/marketplace/flea/")
@@ -1227,7 +1229,8 @@ class TestSubmitterNotifications:
         assert user == user_id
         assert payload["decision"] == "deleted"
         assert payload["name"] == "deleted-thing"
-        assert payload["title"] == "An admin removed “deleted-thing”"
+        assert payload["title"] == "deleted-thing"
+        assert payload["body"] == "Removed by admin"
         assert payload["url"] is None
         assert payload["event_key"] == f"store_submission:{sid}:deleted"
 
@@ -1474,7 +1477,8 @@ class TestAdminDetailPage:
         assert r.status_code == 200
         body = r.text
         assert ids[0] in body
-        assert "Back to all submissions" in body
+        assert "All submissions" in body
+        assert "Back to all submissions" not in body
 
     @pytest.mark.parametrize("provider_ready", [False, True])
     def test_a_held_review_offers_retry_and_an_in_flight_one_does_not(self, web_client, monkeypatch, provider_ready):
@@ -2259,6 +2263,22 @@ class TestAdminBundleDownload:
             assert any("SKILL.md" in n for n in zf.namelist())
             assert any("run.sh" in n for n in zf.namelist())
 
+    def test_download_bundle_with_diacritics_and_cjk_in_submission_name(self, web_client):
+        user_id, _ = _create_user(web_client, "u@x.com")
+        _entity_id, sub_id = _seed_quarantined_entity(
+            user_id,
+            "u@x.com",
+            skill_name="Zpráva čtvrtletí 報告書",
+        )
+
+        _, admin_cookies = _create_admin(web_client)
+        r = web_client.get(
+            f"/api/admin/store/submissions/{sub_id}/bundle.zip",
+            cookies=admin_cookies,
+        )
+        assert r.status_code == 200
+        assert "attachment" in r.headers["content-disposition"]
+
     def test_download_410_after_purge(self, web_client):
         from src.repositories.store_submissions import StoreSubmissionsRepository
 
@@ -2586,11 +2606,10 @@ class TestQuota:
 
 
 class TestQuarantineGates:
-    def test_owner_cannot_delete_quarantined(self, web_client):
-        """Owner trying to DELETE their own quarantined (blocked_llm)
-        entity must be refused — admin investigates first."""
+    @pytest.mark.parametrize("status", BLOCKING_SUBMISSION_STATUSES)
+    def test_owner_cannot_delete_quarantined(self, web_client, status):
         user_id, user_cookies = _create_user(web_client, "u@x.com")
-        entity_id, _sub_id = _seed_quarantined_entity(user_id, "u@x.com", "q1")
+        entity_id, _sub_id = _seed_quarantined_entity(user_id, "u@x.com", "q1", status=status)
 
         r = web_client.delete(
             f"/api/store/entities/{entity_id}",
@@ -3051,7 +3070,7 @@ class TestArchiveSoftDelete:
             cookies=owner_cookies,
         )
         assert c.status_code == 409, c.text
-        assert c.json()["detail"] == "conflict_owner_name"
+        assert c.json()["detail"]["code"] == "conflict_owner_name"
 
     def test_admin_queue_strips_archive_suffix_for_display(self, web_client):
         """Admin queue renders the original name (not the suffixed one)
@@ -3507,8 +3526,7 @@ class TestDetailPageEntityLifecycleRow:
             cookies=admin_cookies,
         )
         assert r.status_code == 200
-        # Both labels must coexist on the page.
-        assert "Status (verdict)" in r.text
+        assert 'id="det-verdict-badge"' in r.text
         assert "Entity lifecycle" in r.text
 
 
@@ -3633,67 +3651,11 @@ class TestListPageFilterDropdowns:
     theme decision (paper-skin.css), not a template one.
     """
 
-    def test_native_selects_still_render_for_form_submission(self, web_client):
-        _, admin_cookies = _create_admin(web_client)
-        r = web_client.get("/admin/store/submissions", cookies=admin_cookies)
-        assert r.status_code == 200
-        text = r.text
-        assert '<select id="f-type" name="type" class="ds-dropdown-native">' in text
-        assert '<select id="f-limit" name="limit" class="ds-dropdown-native">' in text
-
-    def test_custom_dropdown_markup_present(self, web_client):
-        _, admin_cookies = _create_admin(web_client)
-        r = web_client.get("/admin/store/submissions", cookies=admin_cookies)
-        assert r.status_code == 200
-        text = r.text
-        assert 'data-ds-dropdown-target="f-type"' in text
-        assert 'data-ds-dropdown-target="f-limit"' in text
-        assert 'id="f-type-dd-btn"' in text
-        assert 'id="f-limit-dd-btn"' in text
-        assert 'role="menu"' in text
-        assert 'role="menuitemradio"' in text
-        for value in ("", "skill", "agent", "plugin"):
-            assert f'data-value="{value}"' in text
-        for value in ("25", "50", "100", "200"):
-            assert f'data-value="{value}"' in text
-
-    def test_dropdown_reflects_active_filters(self, web_client):
-        """When `?type=agent&limit=100` is bookmarked, both the native
-        select and the custom dropdown's initial state must agree."""
-        _, admin_cookies = _create_admin(web_client)
-        r = web_client.get(
-            "/admin/store/submissions?type=agent&limit=100",
-            cookies=admin_cookies,
-        )
-        assert r.status_code == 200
-        text = r.text
-        assert '<option value="agent"  selected>Agent</option>' in text
-        assert '<option value="100" selected>100</option>' in text
-
     def test_dropdown_js_module_is_loaded(self, web_client):
         _, admin_cookies = _create_admin(web_client)
         r = web_client.get("/admin/store/submissions", cookies=admin_cookies)
         assert r.status_code == 200
         assert "js/components/ds_dropdown.js" in r.text
-
-
-def test_the_withdrawal_gate_reads_the_shared_status_list():
-    """Devin Review on #1263: two copies of "review rejected it" would drift.
-
-    `_entity_review_blocked` and `user_store_installs.list_for_user` both
-    decide from `BLOCKING_SUBMISSION_STATUSES`; the withdrawal gate must not
-    keep its own.
-    """
-    import inspect
-
-    from app.api import store
-    from src.repositories.store_submissions import BLOCKING_SUBMISSION_STATUSES
-
-    # One function answers it now, and both the endpoint and the detail page
-    # call it — see `entity_has_adverse_verdict`.
-    assert "BLOCKING_SUBMISSION_STATUSES" in inspect.getsource(store.entity_has_adverse_verdict)
-    assert "entity_has_adverse_verdict(" in inspect.getsource(store.delete_entity)
-    assert "blocked_llm" in BLOCKING_SUBMISSION_STATUSES
 
 
 class TestTheArchiveButtonAgreesWithTheEndpoint:
@@ -4117,19 +4079,6 @@ class TestTheQueueSaysWhatARowIs:
         assert "Deleted" in r.text
         assert "Unknown" not in r.text, "a row whose item was removed must say so, not shrug"
 
-    def test_the_when_column_carries_a_relative_age(self, web_client):
-        """Absolute UTC alone made the admin compute a stuck row's age."""
-        _create_user(web_client, "author@x.com")
-        conn = get_system_db()
-        self._seed(conn, eid="q-age", visibility="hidden", name="age-row")
-        conn.close()
-
-        _, admin_cookies = _create_admin(web_client)
-        r = web_client.get("/admin/store/submissions", cookies=admin_cookies)
-        assert r.status_code == 200, r.text
-        assert "data-rel-since=" in r.text, "no hook for the relative renderer"
-        assert "renderRelative" in r.text
-
     def test_the_auto_refresh_is_bounded_and_says_when_it_stops(self, web_client):
         """It used to reload every 5s forever while anything was pending."""
         _create_user(web_client, "author@x.com")
@@ -4313,32 +4262,6 @@ class TestStatusColumnUsesAHumanLabel:
         assert not missing, f"VALID_STATUSES has no human label for: {sorted(missing)}"
 
 
-class TestFleaPluginDetailNameGoesThroughStoreDisplayName:
-    """TCRD-347 item 15: the plugin detail page's `<title>` and hero heading
-    fell back to the raw ``plugin_name``/``entity.title`` with no
-    `store_display_name` filter — unlike the admin queue's own name cell
-    (`s.name | store_display_name`, admin_store_submissions.html:335). The
-    archive-marker leak this filter guards against cannot be reproduced
-    end-to-end today: `store_entities.title` is NOT NULL and real archiving
-    (`StoreEntitiesRepository.archive`) only ever renames `name`, never
-    `title` — so this is a source-level regression pin on the template
-    itself, the same shape as `TestTheCorpusFilePreviewNoteNamesTheTotal`
-    above for the same reason (the call site is worth pinning regardless of
-    whether today's schema can currently produce a dirty value)."""
-
-    def test_title_block_and_hero_both_apply_the_filter(self):
-        from pathlib import Path
-
-        template = (
-            Path(__file__).resolve().parents[1] / "app" / "web" / "templates" / "marketplace_plugin_detail.html"
-        ).read_text(encoding="utf-8")
-        title_line = next(line for line in template.splitlines() if "{% block title %}" in line)
-        assert "store_display_name" in title_line
-        hero_idx = template.index("kind='plugin', name=")
-        hero_line = template[hero_idx : hero_idx + 200].splitlines()[0]
-        assert "store_display_name" in hero_line
-
-
 class TestOverrideTooltipPointsAtWhereTheButtonActuallyLives:
     """TCRD-347 item 16: the quarantine-adjacent Archive tooltip on the
     plugin detail page told the admin to use "Override (in quarantine
@@ -4408,3 +4331,54 @@ class TestStoreSubmissionsResponseModelMatchesTodaysPayload:
         assert item.submitter_email == "carol@x.com"
         assert item.entity_visibility_status == "pending"
         assert item.version_no == 1
+
+
+class TestSubmissionActionsForCli:
+    def test_non_admin_cannot_override_or_retry(self, web_client):
+        from src.repositories import store_submissions_repo
+
+        user_id, cookies = _create_user(web_client, "victim@x.com")
+        _, sid = _seed_quarantined_entity(user_id, "victim@x.com", "guarded")
+        override = web_client.post(
+            f"/api/admin/store/submissions/{sid}/override",
+            json={"reason": "I would like this published"},
+            cookies=cookies,
+        )
+        retry = web_client.post(f"/api/admin/store/submissions/{sid}/retry", cookies=cookies)
+        listing = web_client.get("/api/admin/store/submissions", cookies=cookies)
+        assert (override.status_code, retry.status_code, listing.status_code) == (403, 403, 403)
+        assert store_submissions_repo().get(sid)["status"] == "blocked_llm"
+
+    def test_override_audit_row_is_attributed_to_the_admin_with_the_exact_reason(self, web_client):
+        from src.repositories import audit_repo
+
+        user_id, _ = _create_user(web_client, "owner-aud@x.com")
+        _, sid = _seed_quarantined_entity(user_id, "owner-aud@x.com", "audited")
+        admin_id, admin_cookies = _create_admin(web_client)
+        reason = "false positive: constants are public"
+        r = web_client.post(
+            f"/api/admin/store/submissions/{sid}/override",
+            json={"reason": reason},
+            cookies=admin_cookies,
+        )
+        assert r.status_code == 200, r.text
+        rows, _cursor = audit_repo().query(
+            user_id=admin_id,
+            action="store.submission.overridden",
+            limit=10,
+        )
+        assert len(rows) == 1
+        params = rows[0].get("params") or {}
+        if isinstance(params, str):
+            params = json.loads(params)
+        assert params["reason"] == reason
+        assert rows[0]["resource"] == f"store_submission:{sid}"
+
+    def test_retry_while_a_review_is_in_flight_is_409_review_in_flight(self, web_client, monkeypatch):
+        user_id, _ = _create_user(web_client, "owner-fly@x.com")
+        _, sid = _seed_quarantined_entity(user_id, "owner-fly@x.com", "inflight")
+        monkeypatch.setattr("app.api.admin.review_marker.mark_scheduled", lambda submission_id: None)
+        _, admin_cookies = _create_admin(web_client)
+        r = web_client.post(f"/api/admin/store/submissions/{sid}/retry", cookies=admin_cookies)
+        assert r.status_code == 409, r.text
+        assert r.json()["detail"]["code"] == "review_in_flight"

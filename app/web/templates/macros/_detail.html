@@ -727,6 +727,7 @@
 {% macro share_assets() %}
 <link rel="stylesheet" href="{{ static_url('css/share_dialog.css') }}">
 <script src="{{ static_url('js/components/share_dialog.js') }}" defer></script>
+{{ spa_island_tags('src/islands/share-dialog/main.tsx') }}
 {% endmacro %}
 
 {# ── Owner / admin tools ───────────────────────────────────────────────
@@ -755,7 +756,7 @@
    contributes around the ladder (the plugin page's Cowork export, say), so
    a page never has to rebuild the ladder to add one entry beside it. #}
 {% macro store_menu(entity, is_owner=False, is_admin=False, edit_in_flight=False,
-                    own_private=False, before=None, after=None) %}
+                    own_private=False, owner_may_withdraw=False, before=None, after=None) %}
 {%- set items = (before or []) | list -%}
 {%- if items %}{% set _ = items.append({'sep': True}) %}{% endif -%}
 {%- if edit_in_flight -%}
@@ -787,7 +788,7 @@
    ladder the redesigned page draws; without it a paper-theme instance shows
    the author a permanently greyed-out "Delete (locked — quarantined)". The API
    gate uses the same predicate, so button and endpoint agree. #}
-{%- if entity.visibility_status == 'approved' or own_private -%}
+{%- if entity.visibility_status == 'approved' or own_private or owner_may_withdraw -%}
   {%- set _ = items.append({'label': 'Archive', 'icon': 'trash', 'danger': True,
       'attrs': 'id="owner-archive-btn"',
       'title': 'Soft delete: hides from browse + blocks new installs. Existing installs continue serving the bundle.'}) -%}
@@ -928,16 +929,16 @@
    drops it, because that header has no room for it. #}
 {% macro menu(items, label='More actions') %}
 <details class="detail-menu">
-  <summary title="{{ label }}" aria-label="{{ label }}" role="button">{{ ico('dots') }}</summary>
-  <div class="detail-menu__panel" role="menu">
+  <summary title="{{ label }}" aria-label="{{ label }}">{{ ico('dots') }}</summary>
+  <div class="detail-menu__panel">
     {% for i in items %}
       {% if i.sep %}
-      <div class="detail-menu__sep" role="separator"></div>
+      <div class="detail-menu__sep"></div>
       {% elif i.href and not i.disabled %}
       <a class="detail-menu__item{% if i.danger %} detail-menu__item--danger{% endif %}"
-         href="{{ i.href }}" role="menuitem">{% if i.icon %}{{ ico(i.icon) }}{% endif %}{{ i.label }}</a>
+         href="{{ i.href }}"{% if i.title %} title="{{ i.title }}"{% endif %}>{% if i.icon %}{{ ico(i.icon) }}{% endif %}{{ i.label }}</a>
       {% else %}
-      <button type="button" role="menuitem"
+      <button type="button"
               class="detail-menu__item{% if i.danger %} detail-menu__item--danger{% endif %}"
               {% if i.disabled %}disabled aria-disabled="true"{% endif %}
               {% if i.title %}title="{{ i.title }}"{% endif %}
@@ -946,6 +947,45 @@
     {% endfor %}
   </div>
 </details>
+<script>
+(function () {
+  if (window.__agDetailMenu) return;
+  window.__agDetailMenu = true;
+  function closeOthers(keep) {
+    document.querySelectorAll("details.detail-menu[open]").forEach(function (m) {
+      if (m !== keep) m.removeAttribute("open");
+    });
+  }
+  document.addEventListener("click", function (e) {
+    var menu = e.target.closest("details.detail-menu");
+    closeOthers(menu);
+    if (menu && e.target.closest(".detail-menu__item")) menu.removeAttribute("open");
+  });
+  document.addEventListener("focusin", function (e) {
+    closeOthers(e.target.closest("details.detail-menu"));
+  });
+  document.addEventListener("keydown", function (e) {
+    if (e.key !== "Escape") return;
+    var menu = document.querySelector("details.detail-menu[open]");
+    if (!menu) return;
+    menu.removeAttribute("open");
+    var trigger = menu.querySelector("summary");
+    if (trigger) trigger.focus();
+  });
+  document.addEventListener("toggle", function (e) {
+    var menu = e.target;
+    if (!menu.classList || !menu.classList.contains("detail-menu") || !menu.open) return;
+    var panel = menu.querySelector(".detail-menu__panel");
+    if (!panel) return;
+    panel.classList.remove("detail-menu__panel--start");
+    panel.style.left = "";
+    if (panel.getBoundingClientRect().left >= 8) return;
+    panel.classList.add("detail-menu__panel--start");
+    var left = panel.getBoundingClientRect().left;
+    if (left < 8) panel.style.left = 8 - left + "px";
+  }, true);
+})();
+</script>
 {% endmacro %}
 
 {# ── Suggested questions ───────────────────────────────────────────────

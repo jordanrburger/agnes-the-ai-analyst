@@ -1,11 +1,13 @@
 """Metrics API endpoints — CRUD for metric definitions stored in DuckDB."""
 
+import json
 from typing import Any, List, Literal, Optional
 
 import duckdb
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
 from pydantic import BaseModel, model_validator
 
+from app.api.metric_catalog_models import MetricCatalog, MetricDetail
 from app.auth.access import require_admin
 from app.markdown_render import render_plain, stores_html
 from app.auth.dependencies import get_current_user, _get_db
@@ -23,6 +25,7 @@ from src.repositories import (
     metric_repo,
     table_registry_repo,
 )
+from src.semantic.metric_approval import approval_block
 
 router = APIRouter(tags=["metrics"])
 
@@ -46,6 +49,23 @@ def with_description_text(metric: dict) -> dict:
     wants the stored source keeps getting it.
     """
     return {**metric, "description_text": plain_description(metric)}
+
+
+def decode_json_objects(metric: dict) -> dict:
+    out = dict(metric)
+    for key in ("sql_variants", "validation"):
+        if key not in out:
+            continue
+        value = out[key]
+        if isinstance(value, str):
+            try:
+                value = json.loads(value)
+            except ValueError:
+                value = None
+            if not isinstance(value, dict):
+                value = None
+        out[key] = value
+    return out
 
 
 def _metric_table_names(metric: dict) -> List[str]:
@@ -114,9 +134,20 @@ class MetricCreate(BaseModel):
     validation: Optional[dict] = None
 
 
-@router.get("/api/metrics")
+@router.get("/api/metrics", response_model=MetricCatalog, response_model_exclude_unset=True)
 async def list_metrics(
+    request: Request,
     category: Optional[str] = None,
+    view: Literal["full", "summary"] = "full",
+    include: Optional[str] = None,
+    q: Optional[str] = None,
+    domain: Optional[List[str]] = Query(None),
+    source: Optional[List[str]] = Query(None),
+    model: Optional[List[str]] = Query(None),
+    no_model: bool = False,
+    owner: Optional[Literal["mine", "unassigned", "all"]] = None,
+    state: Optional[Literal["approved", "lapsed", "none"]] = None,
+    preset: Optional[Literal["attention"]] = None,
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
@@ -126,7 +157,37 @@ async def list_metrics(
     table the caller can't access via their Data Package stack is silently
     omitted — same fail-closed filtering convention as the table catalog
     (see ``app/api/knowledge_search.py``). Admin sees everything.
+
+    Opt-in catalog mode: ``view=summary`` returns rows without SQL or contract plus
+    facet counts over the readable set; ``include=approval`` adds each row's
+    ``approval`` block and ``capabilities``; ``q``, ``domain``, ``source``,
+    ``model`` (a readable model's slug), ``no_model`` (only metrics no readable model declares), ``owner`` (mine, unassigned, all), ``state`` and ``preset=attention`` narrow
+    the rows; ``domain``, ``source`` and ``model`` may repeat, OR within one. Governance filters are ignored on the DuckDB backend, where rows
+    carry ``approval.state`` ``unavailable``.
     """
+    from app.instance_config import get_metric_governance_enabled
+
+    if not get_metric_governance_enabled():
+        include, owner, state, preset = None, None, None, None
+    if view != "full" or include or any((q, domain, source, model, no_model, owner, state, preset)):
+        from app.api.metric_catalog import build_catalog
+
+        return build_catalog(
+            request,
+            user,
+            conn,
+            category=category,
+            view=view,
+            include={part.strip() for part in (include or "").split(",") if part.strip()},
+            q=q,
+            domain=domain,
+            source=source,
+            model=model,
+            no_model=no_model,
+            owner=owner,
+            state=state,
+            preset=preset,
+        )
     repo = metric_repo()
     metrics = repo.list(category=category)
     accessible_ids = get_accessible_tables(user, conn)
@@ -135,9 +196,10 @@ async def list_metrics(
     return {"metrics": metrics, "count": len(metrics)}
 
 
-@router.get("/api/metrics/{metric_id:path}")
+@router.get("/api/metrics/{metric_id:path}", response_model=MetricDetail, response_model_exclude_unset=True)
 async def get_metric(
     metric_id: str,
+    request: Request,
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
@@ -157,7 +219,18 @@ async def get_metric(
     denial_id = _first_inaccessible_table(metric, allowed)
     if denial_id is not None:
         raise HTTPException(status_code=403, detail=table_not_in_stack_message(denial_id))
-    return with_description_text(metric)
+    from app.instance_config import get_metric_governance_enabled
+
+    if not get_metric_governance_enabled():
+        return with_description_text(decode_json_objects(metric))
+    from app.api.metric_catalog import detail_extras
+
+    block = approval_block(metric)
+    return {
+        **with_description_text(decode_json_objects(metric)),
+        "approval": block,
+        **detail_extras(metric, block, request, user, conn),
+    }
 
 
 @router.post("/api/admin/metrics", status_code=201)
@@ -204,6 +277,43 @@ async def delete_metric(
     deleted = repo.delete(metric_id)
     if not deleted:
         raise HTTPException(status_code=404, detail=f"Metric '{metric_id}' not found")
+    _drop_governance(metric_id, user)
+
+
+def _drop_governance(metric_id: str, user: dict) -> None:
+    from src.repositories import (
+        RequiresPostgresBackend,
+        metric_approvals_repo,
+        metric_execution_policies_repo,
+        metric_owners_repo,
+    )
+
+    try:
+        metric_execution_policies_repo().delete(metric_id)
+        revoked = metric_approvals_repo().revoke_active(metric_id, user["id"], "metric deleted")
+        owner = metric_owners_repo().get(metric_id)
+        if owner:
+            metric_owners_repo().delete(metric_id)
+    except RequiresPostgresBackend:
+        return
+    if revoked:
+        log_safe(
+            user_id=user.get("id"),
+            action="metric.revoke",
+            resource=f"metric:{metric_id}"[:256],
+            params={"approval_ids": revoked, "reason": "metric_deleted"},
+            result="success",
+            client_kind=client_kind_from_user(user),
+        )
+    if owner:
+        log_safe(
+            user_id=user.get("id"),
+            action="metric.owner_remove",
+            resource=f"metric:{metric_id}"[:256],
+            params={"previous_owner_user_id": owner["owner_user_id"], "reason": "metric_deleted"},
+            result="success",
+            client_kind=client_kind_from_user(user),
+        )
 
 
 @router.post("/api/admin/metrics/import", status_code=200)

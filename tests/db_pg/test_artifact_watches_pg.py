@@ -106,14 +106,6 @@ def _jobs(pg_engine, kind):
 # ---------------------------------------------------------------------------
 
 
-def test_watch_events_are_the_webhook_vocabulary_without_reads():
-    from src.artifacts.service import WEBHOOK_EVENTS
-    from src.artifacts.watches import WATCH_EVENTS
-
-    assert WATCH_EVENTS == ("version", "comment")
-    assert set(WATCH_EVENTS) < set(WEBHOOK_EVENTS) and "read" in WEBHOOK_EVENTS
-
-
 def test_url_channel_shows_its_secret_once(env):
     import src.artifacts.watches as w
 
@@ -862,8 +854,9 @@ def test_relay_to_agnes_keeps_an_inbox_item_without_the_answer(env, pg_engine):
 
     [item] = notifications_inbox_repo().list_for_user(READER)
     assert item["kind"] == "artifact_watch"
-    assert item["title"] == "Watch “policy”: your agent answered"
-    assert item["body"] is None and "business" not in item["title"].lower()
+    assert item["title"] == "policy"
+    assert item["body"] == "Watch agent answered"
+    assert "business" not in (item["title"] + item["body"]).lower()
     assert item["url"] == "/chat?session=chat_1"
     assert item["target_type"] == "artifact_watch_channel" and item["target_id"] == ch["id"]
 

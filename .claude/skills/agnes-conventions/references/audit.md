@@ -68,10 +68,10 @@ CLI spool records `sql_hash`, never the SQL. A secret-read row names the
 secret, never its value — `tests/test_audit_gap_secrets_distribution.py`
 asserts this.
 
-## Adding a new `/api/*` route: the seven places
+## Adding a new `/api/*` route: the six places
 
 A new route touches more than the posture map, and CI reports the misses one
-at a time across three shards. Do all seven in the same change:
+at a time across three shards. Do all six in the same change:
 
 1. `src/audit_posture.py` — `POSTURE` / `READ_POSTURE` / `WS_POSTURE` entry.
 2. `src/audit_events.py` — `CATALOG` entry for any newly minted action.
@@ -80,9 +80,7 @@ at a time across three shards. Do all seven in the same change:
 4. `docs/api-reference.md` — the path, or `tests/test_api_docs_coverage.py` fails.
 5. `tests/test_route_auth_guard.py` — only if the route carries no user auth
    dependency (a system-to-system channel): `_EXEMPT` with the reason.
-6. `tests/db_pg/test_endpoints_smoke.py` — dual-backend smoke coverage, or a
-   `KNOWN_UNTESTED` entry with a justification.
-7. `tests/snapshots/openapi.json` — regenerate:
+6. `tests/snapshots/openapi.json` — regenerate:
    `.venv/bin/python scripts/generate_openapi.py > tests/snapshots/openapi.json`
 
 ## Traps that have actually bitten

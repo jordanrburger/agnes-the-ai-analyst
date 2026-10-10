@@ -1,7 +1,7 @@
 {% extends "base_admin_page.html" %}
 {% block title %}Session analysis — Admin{% endblock %}
 
-{% set page_hero_eyebrow = "Activity Center" %}
+{% set page_hero_eyebrow = "Activity center" %}
 {% set page_hero_title = "Session analysis" %}
 {% set page_hero_plain = True %}
 {% set page_hero_subtitle = "What conversations are about, whether they succeeded, and why they didn't — aggregated across chat and analyst sessions. The cards reflect the selected window; trends below cover the same window, per day." %}
@@ -34,7 +34,7 @@
 
 .sa-charts{ display:grid; grid-template-columns:repeat(2,1fr); gap:10px; }
 @media(max-width:800px){ .sa-charts{ grid-template-columns:1fr; } }
-.sa-chart-card{ border:1px solid var(--ds-border); border-radius:8px; background:var(--ds-surface); padding:11px 14px; }
+.sa-chart-card{ border:1px solid var(--ds-border); border-radius:var(--ds-radius-card); background:var(--ds-surface); padding:11px 14px; }
 .sa-chart-card .ct{ font-size:11px; text-transform:uppercase; letter-spacing:.4px; color:var(--ds-text-secondary); }
 .sa-chart-card .cv{ font-size:18px; font-weight:600; font-variant-numeric:tabular-nums; margin-top:2px; }
 .sa-chart-card .cv small{ font-size:12px; font-weight:500; color:var(--ds-text-muted); }
@@ -48,7 +48,7 @@
 .sa-table{ width:100%; border-collapse:collapse; }
 .sa-table th, .sa-table td{ text-align:left; padding:7px 12px; font-size:13px; border-bottom:1px solid var(--ds-border-light); }
 .sa-table tbody tr:last-child td{ border-bottom:none; }
-.sa-table th{ font-size:11px; text-transform:uppercase; letter-spacing:.4px; color:var(--ds-text-secondary); font-weight:500;
+.sa-table th{ font-size:12px; color:var(--ds-text-muted); font-weight:500;
   border-bottom:1px solid var(--ds-border); }
 .sa-table td.num, .sa-table th.num{ text-align:right; font-variant-numeric:tabular-nums; }
 .sa-meter{ height:6px; border-radius:3px; background:var(--ds-primary); min-width:2px; }
@@ -149,7 +149,7 @@
 .sa-audit-grid{ display:grid; grid-template-columns:repeat(5,1fr); gap:10px; }
 @media(max-width:1200px){ .sa-audit-grid{ grid-template-columns:repeat(3,1fr); } }
 @media(max-width:900px){ .sa-audit-grid{ grid-template-columns:repeat(2,1fr); } }
-.sa-audit-card{ padding:11px 14px; border:1px solid var(--ds-border); border-radius:8px; background:var(--ds-surface); }
+.sa-audit-card{ padding:11px 14px; border:1px solid var(--ds-border); border-radius:var(--ds-radius-card); background:var(--ds-surface); }
 .sa-audit-card.is-flagged{ border-color:var(--ds-accent-warn-line); background:var(--ds-accent-warn-bg); }
 .sa-audit-v{ font-size:20px; font-weight:600; font-variant-numeric:tabular-nums; }
 .sa-audit-card.is-flagged .sa-audit-v{ color:var(--ds-accent-warn-ink); }

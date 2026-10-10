@@ -1,10 +1,10 @@
 {% extends "base_admin_page.html" %}
 {% block title %}Submissions — {{ config.INSTANCE_NAME }}{% endblock %}
 
-{% set page_hero_eyebrow = "Agent Experience" %}
+{% set page_hero_eyebrow = "Agent experience" %}
 {% set page_hero_title = "Submissions" %}
 {% set page_hero_plain = True %}
-{% set page_hero_subtitle = "Plugin / skill / agent submissions awaiting review." %}
+{% set page_hero_subtitle = "Plugins, skills and agent templates awaiting review. Requests to share an agent are under Agents → Requests." %}
 
 {% block head_extra %}
 <link rel="stylesheet" href="{{ static_url('css/ds_dropdown.css') }}">
@@ -282,7 +282,7 @@
   document.querySelectorAll('.subs-table tbody tr[data-href]').forEach((tr) => {
     tr.addEventListener('click', (ev) => {
       if (ev.target.closest('a[data-noprop]')) return;
-      window.location.href = tr.dataset.href;
+      if (window.AgnesNav) window.AgnesNav.go(tr.dataset.href); else window.location.href = tr.dataset.href;
     });
   });
 

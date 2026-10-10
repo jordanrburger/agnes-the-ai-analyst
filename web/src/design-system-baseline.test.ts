@@ -2,7 +2,9 @@ import { ESLint } from 'eslint'
 import { join, relative } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import baseline from '../design-system-baseline.json'
-import manifest from '../spa-routes.json'
+import { routeRecords } from '../gates/lib/pageRegistry'
+
+const manifest = { routes: routeRecords() }
 
 const WEB = join(__dirname, '..')
 const NATIVE_ELEMENT_CEILING: Record<string, number> = {
@@ -17,7 +19,7 @@ const NATIVE_ELEMENT_CEILING: Record<string, number> = {
   'src/features/studio-suggestions/columns.tsx': 2,
   'src/features/tokens/columns.tsx': 1,
 }
-const PAGE_STYLESHEETS = 14
+const PAGE_STYLESHEETS = 13
 const PATTERN_STYLESHEETS = new Set(['css/filter_toolbar.css'])
 
 const nativeElementCounts = baseline.native_elements as Record<string, number>

@@ -1,0 +1,93 @@
+import type { ApiClient } from '../../api/client'
+import { unwrap } from '../../api/errors'
+import type {
+  ApprovalBlock,
+  ApprovalPreview,
+  CatalogSearch,
+  Contract,
+  MetricCatalog,
+  MetricRow,
+} from './types'
+
+export type PolicyChange = {
+  refresh_on_open?: boolean
+  filterable_dimensions?: string[]
+  reader_time_range?: boolean
+}
+
+export function metricsApi(api: ApiClient) {
+  return {
+    list: (search: CatalogSearch): Promise<MetricCatalog> =>
+      unwrap(
+        api.GET('/api/metrics', {
+          params: {
+            query: {
+              view: 'summary',
+              include: 'approval',
+              q: search.q,
+              domain: search.domain,
+              source: search.source,
+              model: search.model,
+              no_model: search.no_model,
+              owner: search.owner,
+              state:
+                search.approval && search.approval !== 'attention' ? search.approval : undefined,
+              preset: search.approval === 'attention' ? 'attention' : undefined,
+            },
+          },
+        }),
+      ),
+    detail: (metricId: string): Promise<MetricRow> =>
+      unwrap(api.GET('/api/metrics/{metric_id}', { params: { path: { metric_id: metricId } } })),
+    preview: (metricId: string): Promise<ApprovalPreview> =>
+      unwrap(
+        api.GET('/api/metric-approvals/{metric_id}/preview', {
+          params: { path: { metric_id: metricId } },
+        }),
+      ),
+    approve: (
+      metricId: string,
+      contract: Contract,
+      maxAgeS: number,
+      expectedDefinitionHash: string,
+    ): Promise<ApprovalBlock> =>
+      unwrap(
+        api.PUT('/api/metric-approvals/{metric_id}', {
+          params: { path: { metric_id: metricId } },
+          body: {
+            contract,
+            max_age_s: maxAgeS,
+            expected_definition_hash: expectedDefinitionHash,
+          },
+        }),
+      ),
+    revoke: (metricId: string, reason: string): Promise<ApprovalBlock> =>
+      unwrap(
+        api.POST('/api/metric-approvals/{metric_id}/revoke', {
+          params: { path: { metric_id: metricId } },
+          body: { reason },
+        }),
+      ),
+    setPolicy: (metricId: string, change: PolicyChange): Promise<ApprovalBlock> =>
+      unwrap(
+        api.PUT('/api/metric-approvals/{metric_id}/policy', {
+          params: { path: { metric_id: metricId } },
+          body: change,
+        }),
+      ),
+    assignOwner: (metricId: string, owner: string) =>
+      unwrap(
+        api.PUT('/api/admin/metric-owners/{metric_id}', {
+          params: { path: { metric_id: metricId } },
+          body: { owner },
+        }),
+      ),
+    removeOwner: async (metricId: string): Promise<void> => {
+      await unwrap(
+        api.DELETE('/api/admin/metric-owners/{metric_id}', {
+          params: { path: { metric_id: metricId } },
+        }),
+      )
+    },
+  }
+}

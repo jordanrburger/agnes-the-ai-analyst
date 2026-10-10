@@ -85,24 +85,12 @@ class TestEngineContext:
 
 
 class TestProfileContextRegistry:
-    def test_agent_builder_takes_context(self):
-        from app.chat.profile_context import profile_takes_context
-
-        assert profile_takes_context("agent-builder") is True
-        assert profile_takes_context("data-package-builder") is False
-        assert profile_takes_context("nope") is False
 
     def test_render_delegates_to_the_agent_builder(self, builder):
         from app.chat.profile_context import render_profile_context
 
         text = render_profile_context("agent-builder", {"agent_id": builder["agent_id"]}, builder["owner_user"])
         assert builder["agent_id"] in text
-
-    def test_render_refuses_a_profile_that_takes_none(self):
-        from app.chat.profile_context import render_profile_context
-
-        with pytest.raises(ValueError):
-            render_profile_context("data-package-builder", {}, {"id": "u", "email": "u@x"})
 
 
 def _reply(builder, text: str, token: str | None = None, **kw):

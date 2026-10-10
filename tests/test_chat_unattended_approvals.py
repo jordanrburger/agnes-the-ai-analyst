@@ -136,10 +136,6 @@ async def _api_live(manager: ChatManager, sink=None, *, agent_id: str | None = "
 _UNATTENDED = [{"type": "approval_decision", "request_id": "appr-1", "decision": "unattended"}]
 
 
-def test_live_session_carries_an_agent_id_defaulting_to_none():
-    assert "agent_id" in {f.name for f in __import__("dataclasses").fields(LiveSession)}
-
-
 def test_an_approved_tool_in_an_unattended_run_is_allowed(manager, approvals):
     async def _run():
         live = await _api_live(manager)

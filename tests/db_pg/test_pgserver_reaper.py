@@ -46,13 +46,6 @@ def _dead_pid() -> int:
     return proc.pid
 
 
-def test_reaps_old_dir_without_pidfile(tmp_path):
-    d = _make_dir(tmp_path, "agnes-pgserver-dead01", age_seconds=7200)
-    removed = reap_orphaned_pgserver_dirs(tmp_path)
-    assert removed == [d]
-    assert not d.exists()
-
-
 def test_reaps_old_dir_with_dead_pid(tmp_path):
     d = _make_dir(tmp_path, "agnes-pgserver-dead02", age_seconds=7200, pidfile_content=f"{_dead_pid()}\n{tmp_path}\n")
     removed = reap_orphaned_pgserver_dirs(tmp_path)

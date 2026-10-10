@@ -155,14 +155,36 @@ class ArtifactHeadSummary(_Out):
     head_summary_source: str | None = None
 
 
+class ArtifactCover(_Out):
+    cover_source: Literal["author", "extracted", "generated"] = Field(
+        description="Where the cover comes from: uploaded by an Editor, extracted from the head version, or generated."
+    )
+    cover_url: str = Field(
+        description="Main-host path of the cover image; the h query parameter changes whenever the image does."
+    )
+
+
 class ArtifactDetail(ArtifactOut, ArtifactHeadSummary):
-    """``GET /api/artifacts/{id}`` — the artifact plus its head version's summary."""
+    """``GET /api/artifacts/{id}`` — the artifact plus its head version's summary and cover."""
+
+    cover_source: Literal["author", "extracted", "generated"] | None = Field(
+        default=None,
+        description="Where the cover comes from: uploaded by an Editor, extracted from the head version, or generated.",
+    )
+    cover_url: str | None = Field(
+        default=None,
+        description="Main-host path of the cover image (GET, read access); the h query parameter busts caches.",
+    )
 
 
 class ArtifactCapabilities(_Out):
     edit: bool = Field(description="The caller may change the artifact's settings (Editor or better).")
     share: bool = Field(description="The caller may change who can open it (owner or admin).")
     ask_agnes: bool = Field(description="The instance allows Ask Agnes in artifacts, so the per-artifact switch works.")
+    public_links: bool = Field(
+        default=True,
+        description="The instance allows public links; false when artifacts.external_access is deny.",
+    )
 
 
 class ArtifactListItem(ArtifactDetail):
@@ -478,6 +500,35 @@ class ArtifactDataQuery(_Out):
     sql: str | None = Field(default=None, description="Editors only.")
 
 
+class ArtifactVerification(_Out):
+    status: str = Field(description="verified, unverified or lapsed.")
+    reason: str | None = None
+    kind: str
+    metric_id: str | None = None
+    metric_name: str | None = None
+    approved_by_email: str | None = None
+    certified_query_slug: str | None = None
+    certified_query_title: str | None = None
+    certified_by_email: str | None = None
+    check_health: str | None = None
+    last_check_at: str | None = None
+    data_as_of: str | None = None
+    expires_at: str | None = None
+    checked_at: str
+    result_id: str | None = None
+
+
+class ArtifactVerificationDetail(_Out):
+    approval_id: str | None = None
+    certification_id: str | None = None
+    definition_hash: str | None = None
+    compiled_sql: str | None = None
+    params_echo: dict[str, Any] | None = None
+    resolved: dict[str, Any] | None = None
+    compiler_version: int | None = None
+    dependencies: list[dict[str, Any]] = Field(default_factory=list)
+
+
 class ArtifactDataSnapshot(_Out):
     columns: list[Any] | None = None
     rows: list[Any] | None = None
@@ -487,6 +538,11 @@ class ArtifactDataSnapshot(_Out):
     stale_seconds: int | None = None
     generation: int | None = None
     last_error: str | None = None
+    verification: ArtifactVerification | None = None
+    verification_detail: ArtifactVerificationDetail | None = Field(
+        default=None,
+        description="Compiled SQL and the tables read; only for a caller who may read every one of those tables.",
+    )
 
 
 class ArtifactDataResponse(_Out):
@@ -570,6 +626,48 @@ class ArtifactQueryResult(_Out):
     description: str | None = None
     error: str | None = None
     stale_seconds: int | None = None
+    verification: ArtifactVerification | None = None
+    verification_detail: ArtifactVerificationDetail | None = Field(
+        default=None,
+        description="Compiled SQL and the tables read; only for a caller who may read every one of those tables.",
+    )
+
+
+class ArtifactFilteredRunRequest(BaseModel):
+    filters: dict[str, Any] | None = Field(
+        default=None,
+        description=(
+            'Dimension -> value or list of values: strings, numbers, booleans or {"date": "YYYY-MM-DD"}. '
+            "One type per key, no nulls, no duplicates, at most 8 keys and 100 values per key. Reader filters "
+            "intersect the entry's own filters, never replace them."
+        ),
+    )
+    time_range: dict[str, Any] | None = Field(
+        default=None,
+        description="{from, to} ISO dates (UTC, half-open) or {last_days}; must lie within the entry's own range.",
+    )
+
+
+class ArtifactFilteredRun(_Out):
+    run_key: str
+    status: str = Field(description="running, ready or failed.")
+    name: str | None = None
+    result_url: str | None = None
+    mode: str | None = None
+    columns: list[Any] | None = None
+    rows: list[Any] | None = None
+    row_count: int | None = None
+    truncated: bool | None = None
+    computed_at: str | None = None
+    expires_at: str | None = None
+    result_id: str | None = None
+    filters: dict[str, Any] | None = Field(default=None, description="The effective filters and resolved time range.")
+    error: str | None = None
+    verification: ArtifactVerification | None = None
+    verification_detail: ArtifactVerificationDetail | None = None
+    title: str | None = Field(default=None, description="The artifact's title — author-written, untrusted text.")
+    share_id: str | None = None
+    url: str | None = None
 
 
 # ---------------------------------------------------------------------------

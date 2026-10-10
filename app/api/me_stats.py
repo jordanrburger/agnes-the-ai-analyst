@@ -40,11 +40,13 @@ from fastapi import APIRouter, Depends, Query
 
 from app.auth.dependencies import _get_db, get_current_user
 from app.services import usage_stats
+from app.switches import switch_value
 from src.repositories import (
     audit_repo,
     session_processor_state_repo,
     users_repo,
 )
+from src.session_telemetry.stored import owned_stored_keys
 
 logger = logging.getLogger(__name__)
 
@@ -192,20 +194,6 @@ def list_self_sessions(
             state_map = {}
     _enrich_pipeline_status(all_rows, user_id, state_map)
 
-    # --- Enrich with download URLs for uploaded JSONL ---
-    uploaded_dir = _uploaded_sessions_dir(user_id)
-    uploaded_names: set[str] = set()
-    if uploaded_dir.is_dir():
-        uploaded_names = {p.name for p in uploaded_dir.glob("*.jsonl")}
-    for row in all_rows:
-        # Basename — processed rows carry the pipeline's dir-prefixed
-        # session_file, which would never match the uploaded-file names.
-        fname = Path(row.get("session_file", "")).name
-        if fname in uploaded_names:
-            row["download_url"] = f"/profile/sessions/{fname}"
-        else:
-            row["download_url"] = None
-
     since = _since(days)
     if since is not None:
         all_rows = [r for r in all_rows if _on_or_after(r.get("started_at"), since)]
@@ -215,6 +203,28 @@ def list_self_sessions(
     )
     total = len(all_rows)
     page = all_rows[offset : offset + limit]
+    uploaded_dir = _uploaded_sessions_dir(user_id)
+    uploaded_names: set[str] = set()
+    if uploaded_dir.is_dir():
+        uploaded_names = {p.name for p in uploaded_dir.glob("*.jsonl") if ".." not in p.name}
+    stored_keys: set[str] = set()
+    if switch_value("telemetry_session_download"):
+        stored_keys = owned_stored_keys(
+            (
+                r.get("session_file", "")
+                for r in page
+                if Path(r.get("session_file", "")).name not in uploaded_names
+                and Path(r.get("session_file", "")).parent.name in ("telemetry", user_id)
+            ),
+            user_id,
+        )
+    for row in page:
+        fname = Path(row.get("session_file", "")).name
+        if fname in uploaded_names or row.get("session_file") in stored_keys:
+            row["download_url"] = f"/profile/sessions/{fname}"
+        else:
+            row["download_url"] = None
+
     return {
         "total": total,
         "offset": offset,

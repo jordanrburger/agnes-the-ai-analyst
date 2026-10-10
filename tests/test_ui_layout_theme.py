@@ -273,16 +273,6 @@ class TestRailBodyClearance:
 
 
 class TestRailOptIn:
-    def test_rail_layout_swaps_chrome(self, web_client, admin_cookie, monkeypatch):
-        # Probe a real rail landing surface (/library). /dashboard is no longer
-        # a rail render target — it 302s to /chat or /library (see
-        # TestDashboardLandingRedirect); /stack 302s to /library too (#1088).
-        resp = web_client.get("/library", cookies=admin_cookie)
-        assert resp.status_code == 200
-        assert 'class="rail"' in resp.text
-        assert 'class="app-header"' not in resp.text
-        assert 'data-ui-layout="rail"' in resp.text
-
     def test_rail_keeps_nav_contract(self, web_client, admin_cookie, monkeypatch):
         """Rail must carry the two-zone IA (Library + Agents as the bottom
         zone's flat destinations) and the same JS/id contract as the header:
@@ -620,37 +610,19 @@ class TestRailOptIn:
         assert "createAgent(null)" in text
 
     def test_agent_builder_has_delete_action(self, web_client, admin_cookie, monkeypatch):
-        """The builder can delete the agent it is configuring — previously the
-        only Delete lived on the list card, so the detail view was a dead end
-        for the one destructive action. It sits LEFT of the status button
-        (Mark ready / Back to draft), reuses the list's `data-ag-del` hook and
-        its DELETE /api/v1/agents/{id} handler, and — unlike the list card —
-        confirms first, because here it is one button away from a primary
-        action on the config the caller is looking at. The list card's Delete
-        has since moved behind its row menu and confirms too; both doors go
-        through one `deleteAgent`."""
         resp = web_client.get("/agents", cookies=admin_cookie)
         assert resp.status_code == 200
         text = resp.text
-        assert 'class="cc-btn ag-del-btn" data-ag-del=' in text
-        # Left of the status button, in the header branch that renders an
-        # EXISTING agent's actions. Scoped to that branch on purpose: the
-        # new-agent branch above it also mentions data-ag-status, so a
-        # whole-file index comparison measures source order, not screen order.
         fn = re.search(r"function headActionsHtml\(a\) \{(.*?)\n  \}", text, re.DOTALL)
         assert fn, "headActionsHtml not found"
         existing = fn.group(1).rsplit("return statusPill(a) +", 1)[-1]
-        assert existing.index('class="cc-btn ag-del-btn"') < existing.index("data-ag-status")
-        # Confirms, through the shared delete — the handler hands off rather
-        # than deleting by itself.
+        assert existing.index("data-ag-build-menu") < existing.index("data-ag-save")
+        menu = re.search(r"function builderMenuActions\(a\) \{(.*?)\n  \}", text, re.DOTALL)
+        assert menu, "builderMenuActions not found"
+        assert "deleteAgent(a.id, { confirm: true })" in menu.group(1)
+        assert "ownership.kind !== 'default'" in menu.group(1)
         assert "window.confirm(" in text
-        assert "deleteAgent(t.getAttribute('data-ag-del'), { confirm: true })" in text
-        # Delete is for an agent that EXISTS. A never-saved placeholder shows
-        # "Save as draft" instead and is discarded by leaving — offering both
-        # would be two buttons for one outcome.
         assert "if (isNewAgent) {" in text
-        # Deleting the open agent must clear the builder's editing state, or
-        # the next open compares against a dead row's baseline.
         assert "baseline = null; isNewAgent = false;" in text
 
     def test_agents_page_has_no_default_agent_card(self, web_client, admin_cookie, monkeypatch):
@@ -1178,9 +1150,16 @@ class TestRailTwoZones:
         ):
             assert "background: var(--rail-hover-bg)" in block_for(selector), selector
 
-        # Active owns the accent; hover is neutral. Exactly one owner.
-        active_token = css.split("--rail-active-bg:", 1)[1].split(";", 1)[0]
-        hover_token = css.split("--rail-hover-bg:", 1)[1].split(";", 1)[0]
+        tokens = web_client.get("/static/css/design-tokens.css").text
+
+        def resolve(value):
+            for name in ("--ds-state-selected-bg", "--ds-state-hover"):
+                if f"var({name})" in value:
+                    return tokens.split(f"{name}:", 1)[1].split(";", 1)[0]
+            return value
+
+        active_token = resolve(css.split("--rail-active-bg:", 1)[1].split(";", 1)[0])
+        hover_token = resolve(css.split("--rail-hover-bg:", 1)[1].split(";", 1)[0])
         assert "--ds-primary" in active_token, "the active row must own the accent"
         assert "--ds-primary" not in hover_token, "hover must not spend the accent a second time"
         # If both states ever go neutral again, the stronger must be an ink-mix:
@@ -2829,17 +2808,6 @@ class TestProfileNotifications:
 
 
 class TestStackWorkspace:
-    """My Stack the PAGE is retired (#1088) — folded into the Library, which
-    already renders every kind it did off the same StackResolver.browse()
-    call. This class used to pin the page's own DOM (a two-group `stk-*`
-    table: Required vs. Added by you); that markup no longer exists, so the
-    business semantics it guarded — a required-tier grant reads "In stack"
-    but LOCKED with no remove affordance, an optional self-subscription is
-    removable — are folded into the Library's own suite instead:
-    ``tests/test_web_library.py::test_library_required_grant_is_locked_in_stack``
-    and ``::test_library_available_grant_classic_is_not_claimed_in_stack``.
-    What remains here is the redirect contract itself."""
-
     @pytest.mark.parametrize("layout", ["topnav", "rail"])
     def test_stack_page_redirects_to_library_in_stack_view(self, web_client, admin_cookie, monkeypatch, layout):
         """Unconditional — unlike /corporate-memory and /apps (#1278), there
@@ -2925,10 +2893,6 @@ class TestCatalogRecommendations:
 class TestPaperThemeAssets:
     """The paper value must resolve to real CSS, not a silent no-op."""
 
-    def test_design_tokens_define_paper_block(self):
-        css = open("app/web/static/css/design-tokens.css").read()
-        assert ':root[data-theme="paper"]' in css
-
     def test_paper_block_covers_core_ds_tokens(self):
         css = open("app/web/static/css/design-tokens.css").read()
         block = re.search(r':root\[data-theme="paper"\]\s*\{(.*?)\n\}', css, re.DOTALL)
@@ -2976,40 +2940,18 @@ class TestPaperThemeAssets:
         raw = re.findall(r"(?:^|[{}])\s*([^{}]+?)\s*\{", css)
         return [s.strip() for s in raw if s.strip() and not s.strip().startswith("@")]
 
-    def test_rail_css_rules_are_scoped_to_activation(self):
-        """Every rule in rail.css must be scoped to the rail layout
-        attribute so the sheet is inert under topnav."""
-        for sel in self._selectors("app/web/static/css/rail.css"):
-            assert 'html[data-ui-layout="rail"]' in sel, f"rail.css selector not scoped to rail layout: {sel!r}"
-
-    def test_paper_skin_rules_are_scoped_to_theme(self):
-        for sel in self._selectors("app/web/static/css/paper-skin.css"):
-            assert '[data-theme="paper"]' in sel, f"paper-skin.css selector not scoped to paper theme: {sel!r}"
-
-    def test_detail_page_rules_are_scoped_to_theme(self):
-        """The shared resource-detail layout is opt-in like every other
-        redesign sheet: default blue/topnav instances load it inert."""
-        for sel in self._selectors("app/web/static/css/detail-page.css"):
-            assert '[data-theme="paper"]' in sel, f"detail-page.css selector not scoped to paper theme: {sel!r}"
-
-    def test_trustmark_css_rules_are_scoped_to_theme(self):
-        """The trust markers are opt-in like every other redesign sheet.
-
-        This started life as its mirror image — a test asserting the sheet was
-        deliberately GLOBAL, on the reading that the markers were a documented
-        default-look change. That was wrong: the CHANGELOG documents the two
-        FLAGS defaulting on (markers appearing where a flag had hidden them),
-        not the theme scoping, which was never a decision. A default blue
-        instance must render its own spelling — `.cc-trust` on catalog cards,
-        the amber `Curated` badge on package cards and detail heroes, nothing on
-        Library rows — so `.ds-trust` has to stay inert there.
-
-        Markup gating is the other half and cannot be seen from here: `mark()`
-        in macros/_trustmark.html takes `paper=False`, so an ungated callsite
-        emits nothing rather than an unstyled marker.
-        """
-        for sel in self._selectors("app/web/static/css/trustmark.css"):
-            assert '[data-theme="paper"]' in sel, f"trustmark.css selector not scoped to paper theme: {sel!r}"
+    @pytest.mark.parametrize(
+        ("path", "scope"),
+        [
+            pytest.param("app/web/static/css/rail.css", 'html[data-ui-layout="rail"]', id="rail_css"),
+            pytest.param("app/web/static/css/paper-skin.css", '[data-theme="paper"]', id="paper_skin"),
+            pytest.param("app/web/static/css/detail-page.css", '[data-theme="paper"]', id="detail_page"),
+            pytest.param("app/web/static/css/trustmark.css", '[data-theme="paper"]', id="trustmark_css"),
+        ],
+    )
+    def test_sheet_rules_are_scoped(self, path, scope):
+        for sel in self._selectors(path):
+            assert scope in sel, f"{path} selector not scoped to {scope}: {sel!r}"
 
     def test_keyframe_stops_are_not_mistaken_for_selectors(self):
         """Guard on the guard: without the @keyframes strip, a stop like
@@ -3337,11 +3279,6 @@ class TestRedesignedPageContracts:
         resp = web_client.get("/me/activity", cookies=admin_cookie)
         assert resp.status_code == 200
         assert "Sessions, token usage, data access, and sync activity" not in resp.text
-
-    def test_agents_is_the_builder(self, web_client, admin_cookie, monkeypatch):
-        resp = web_client.get("/agents", cookies=admin_cookie)
-        assert resp.status_code == 200
-        assert 'id="ag-builder-view"' in resp.text
 
     def test_ai_connector_stays_consolidated(self, web_client, admin_cookie, monkeypatch):
         resp = web_client.get("/me/ai-connector", cookies=admin_cookie, follow_redirects=False)

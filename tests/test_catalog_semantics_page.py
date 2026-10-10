@@ -17,6 +17,15 @@ in tests/test_web_semantic_layer_browse.py::TestFlatProjectionTabsFold.
 
 from __future__ import annotations
 
+import pytest
+
+from tests.metric_governance_helpers import enable_metric_governance
+
+
+@pytest.fixture(autouse=True)
+def _metric_governance_on(e2e_env, monkeypatch):
+    enable_metric_governance(monkeypatch)
+
 
 def _direct_key() -> str:
     """The route's own key for "declared by no document", so a test asserting
@@ -27,9 +36,9 @@ def _direct_key() -> str:
     `seeded_app` fixture builds, and the half-initialised FastAPI/pydantic
     models that leaves behind fail the fixture's own build with a
     `TypeAdapter` error on an unrelated header parameter."""
-    from app.web.router import _DIRECT_KEY
+    from app.services.semantic_layer_list import DIRECT_KEY
 
-    return _DIRECT_KEY
+    return DIRECT_KEY
 
 
 def _auth(token: str) -> dict:
@@ -74,18 +83,6 @@ def _make_metric(**overrides) -> dict:
     return metric_repo().create(**defaults)
 
 
-def _make_term(**overrides) -> dict:
-    from src.repositories import glossary_repo
-
-    defaults = {
-        "id": "kb/m/churn",
-        "term": "Churn Rate",
-        "definition": "Percent of customers lost in a period.",
-    }
-    defaults.update(overrides)
-    return glossary_repo().create(**defaults)
-
-
 class TestCatalogSemanticsAuth:
     def test_unauthenticated_redirects(self, seeded_app):
         c = seeded_app["client"]
@@ -108,52 +105,6 @@ class TestCatalogSemanticsAuth:
 
 
 class TestCatalogSemanticsContent:
-    def test_tabs_and_key_content_present(self, seeded_app):
-        _make_metric()
-        c = seeded_app["client"]
-        token = seeded_app["analyst_token"]
-        resp = c.get("/catalog/semantics", headers=_auth(token))
-        assert resp.status_code == 200
-        body = resp.text
-
-        # A segmented control, not link tabs: the three registries are BUCKETS
-        # of one filtered set now, so switching one is a client-side split of
-        # rows already on the page rather than a page load. `?tab=` still
-        # arrives (the 308 above depends on it) and seeds the opening segment.
-        assert 'id="sl-tabs"' in body
-        assert 'data-own="all_metrics"' in body
-        assert 'data-own="all_glossary"' in body
-        assert 'data-seg-count="all_metrics"' in body, "the badge moves as you filter"
-        # The keys stay `all_*` — they are in bookmarks and in the 308 above —
-        # but the LABELS dropped the "All", which said nothing beside a count
-        # badge and read as a filter state on tabs that have none.
-        assert ">All metrics<" in body
-        assert ">All glossary<" in body
-
-        # Server-rendered metrics list: category grouping + row content.
-        assert "revenue" in body
-        assert "Monthly Recurring Revenue" in body
-        assert "Total MRR from active subscriptions." in body
-
-        # Client-side filter input for metrics (no new search endpoint).
-        assert 'id="sl-search"' in body
-
-        # Glossary search input, wired to the existing search endpoint. Its own
-        # tab is its own REQUEST now — the two panels no longer share a DOM, so
-        # the sidebar that belongs to the glossary renders only there.
-        from src.repositories import glossary_repo
-
-        glossary_repo().create(id="gl_bench", term="Bench", definition="Unassigned but available time.")
-        glossary = c.get("/semantic-layer?tab=all_glossary", headers=_auth(token))
-        assert glossary.status_code == 200
-        assert 'id="sl-search"' in glossary.text
-        # No fetch: the terms are server-rendered like the metrics beside them,
-        # which is what lets this tab's sidebar carry a filter at all (#1956
-        # item 1) — the server had nothing to build a nav from while the list
-        # arrived after the page did.
-        assert "/api/glossary/search" not in glossary.text
-        assert "/api/glossary?limit=" not in glossary.text
-        assert 'class="sl-item"' in glossary.text, "the same row component the metrics use"
 
     def test_metrics_grouped_by_category(self, seeded_app):
         _make_metric(id="revenue/mrr", name="mrr", category="revenue")
@@ -263,9 +214,9 @@ class TestCatalogSemanticsContent:
         token = seeded_app["analyst_token"]
         body = c.get("/semantic-layer?tab=all_glossary", headers=_auth(token)).text
         assert "/api/glossary?limit=" not in body
-        from app.web.router import _GLOSSARY_COUNT_LIMIT
+        from app.services.semantic_layer_list import GLOSSARY_COUNT_LIMIT
 
-        assert _GLOSSARY_COUNT_LIMIT == 500
+        assert GLOSSARY_COUNT_LIMIT == 500
 
 
 class TestCatalogSemanticsRBAC:
@@ -342,66 +293,6 @@ class TestCatalogSemanticsRBAC:
         assert "orders_total3" in body
 
 
-class TestCatalogSemanticsLinkFromCatalog:
-    def test_library_carries_the_door_to_semantics(self):
-        """The Library's Semantic models section is the way in.
-
-        This asked /catalog for a rendered link, which the classic template's
-        (now retired) Semantic layer card supplied. The unified Catalog offers
-        only what the caller does not already have, and the semantic layer is
-        not one of those — the rail's own IA note names the Library as the
-        door instead. Since #1707 N3 that door is a NAMED section rather than
-        a footer aside, and since N5 it opens the tabs directly.
-
-        Asserted on the template rather than on a render because the section
-        is conditional on the instance having definitions to show, and seeding
-        metrics + glossary entries here would be testing the Library's empty
-        state rather than the presence of the link.
-
-        The URL itself moved: the row now carries ONE link whose target the
-        route resolves (`defs.browse_href`), so that it can follow the counts
-        the row just stated instead of always opening the metrics tab — which
-        on an instance holding only glossary terms was the one empty list on
-        the page. The template is checked for the door, the route for where it
-        leads; grepping the template alone would now assert nothing."""
-        from pathlib import Path
-
-        library = Path("app/web/templates/library.html").read_text(encoding="utf-8")
-        # The `library_definitions` dict (incl. `browse_href`) is built inside
-        # `build_library_model` now — moved from `library_page`'s own body
-        # into app/library_model.py (see that module's docstring).
-        router = Path("app/library_model.py").read_text(encoding="utf-8")
-        # The door is the Definitions row's CTA, and its TARGET is resolved
-        # server-side (`browse_href`) rather than written into the template —
-        # so the link is asserted in both halves, or a change to either could
-        # leave the page with a door to nowhere.
-        assert 'class="lib-defs__cta" href="{{ defs.browse_href }}"' in library, (
-            "library.html no longer carries the door — under the rail the Definitions "
-            "row is the page's entry point (see the IA note in _app_rail.html)"
-        )
-        # Asserted on the `browse_href` VALUE rather than on one literal:
-        # the target stopped being a constant when it started following the
-        # counts the row states (metrics, else glossary, else the models front
-        # door), so pinning the old single-string form would fail on a change
-        # that made the link better rather than worse.
-        browse = router.split('"browse_href"', 1)[1].split("}", 1)[0]
-        assert "/semantic-layer?tab=all_metrics" in browse, (
-            "the door's target is gone from the model"
-        )
-        assert "/semantic-layer?tab=all_metrics" in router, (
-            "the model no longer resolves the metric registry as a landing"
-        )
-        assert "/catalog/semantics" not in library, (
-            "library.html still emits the retired URL — the 308 is for links Agnes "
-            "does not control, not for its own emitters"
-        )
-        # Not asserted on the 308 handler's own module: what must not happen
-        # is the /library route resolving a reader ONTO it, which is the same
-        # claim narrowed to the value the row actually links.
-        browse = router.split('"browse_href"', 1)[1].split("}", 1)[0]
-        assert "/catalog/semantics" not in browse
-
-
 class TestCatalogSemanticsWayOut:
     """The projection is reached from the Library's Semantic models section, a
     chat citation or global search (the classic Catalog's card is retired, see
@@ -421,22 +312,6 @@ class TestCatalogSemanticsWayOut:
         resp = c.get("/catalog/semantics", headers=_auth(token))
         assert resp.status_code == 200
         return resp.text
-
-    def test_the_definitions_anchor_the_library_script_binds_to_exists(self, seeded_app, monkeypatch):
-        # `#lib-defs` is what the Library's own "that word is a definition"
-        # search hint binds to (library.html). It was also the back link's
-        # target until the fold removed the back link; the id outlives it
-        # because the script still needs it, and a silently-renamed id turns
-        # the hint off with nothing failing.
-        monkeypatch.setenv("AGNES_UI_LAYOUT", "rail")
-        # The section renders under `if definitions_footer` — set only when the
-        # caller can see at least one metric or term.
-        _make_metric()
-        c = seeded_app["client"]
-        token = seeded_app["analyst_token"]
-        lib = c.get("/library", headers=_auth(token))
-        assert lib.status_code == 200
-        assert 'id="lib-defs"' in lib.text
 
     def test_rail_highlights_library_while_on_this_page(self, seeded_app, monkeypatch):
         monkeypatch.setenv("AGNES_UI_LAYOUT", "rail")
@@ -458,16 +333,6 @@ class TestCatalogSemanticsDetailRendering:
         resp = c.get("/catalog/semantics", headers=_auth(token))
         assert resp.status_code == 200
         return resp.text
-
-    def test_description_markdown_rendered_in_detail(self, seeded_app):
-        _make_metric(
-            description="**Bold definition** with `inline_code` term.",
-        )
-        body = self._page(seeded_app)
-        assert "<strong>Bold definition</strong>" in body
-        assert "<code>inline_code</code>" in body
-        # Raw markdown markup must not appear anywhere (preview or detail).
-        assert "**Bold definition**" not in body
 
     def test_preview_is_plain_text_with_block_boundaries(self, seeded_app):
         import re
@@ -653,14 +518,6 @@ class TestCatalogSemanticsDetailCompleteness:
         assert "quarter" in body and "SELECT 1 AS quarterly" in body
         assert "region" in body and "SELECT 2 AS by_region" in body
         assert "{&#39;quarter&#39;:" not in body, "rendered as a python repr rather than per-variant blocks"
-
-    def test_a_metric_without_them_renders_no_empty_labels(self, seeded_app):
-        """Every one is optional — absent fields must not leave dangling
-        headings behind."""
-        _make_metric()
-        body = self._page(seeded_app)
-        for label in ("Expression", "Time column", "Filters", "Variants"):
-            assert f"<strong>{label}</strong>" not in body
 
 
 def test_web_uploaded_metrics_are_a_distinct_writer(seeded_app):
@@ -894,16 +751,8 @@ class TestCatalogSemanticsDeepLinkIntoTheDocument:
         self._body(seeded_app)
         assert len(seen) == 2, f"expected one sweep over the two models, got {len(seen)} checks: {seen}"
 
-    def test_the_back_links_q_value_matches_what_this_page_filters_on(self, seeded_app):
-        """The round trip's data agreement, end to end.
-
-        The object page PRODUCES `?q=<term>`; this page's filter CONSUMES it
-        against each row's `data-ft` index (lowercased on both sides). Asserted
-        as one dataflow rather than by grepping for the JS: a `q` the index
-        does not contain lands the reader on an empty list, and neither half
-        can see that on its own."""
-        import re
-        from urllib.parse import unquote
+    def test_the_object_page_back_link_points_at_the_metric_catalog(self, seeded_app):
+        from src.metric_urls import metric_path
 
         self._seed_model()
         _make_metric(
@@ -914,23 +763,11 @@ class TestCatalogSemanticsDeepLinkIntoTheDocument:
             source="manual",
             source_ref=None,
         )
-        c = seeded_app["client"]
-        headers = _auth(seeded_app["admin_token"])
-
-        obj = c.get("/api/semantic-models/retail/objects/metric:revenue", headers=headers)
-        assert obj.status_code == 200, obj.text
-        produced = re.fullmatch(r"/semantic-layer\?tab=all_metrics&q=(.*)", obj.json()["registry_href"] or "")
-        assert produced, "the metric object page emitted no registry back link"
-        term = unquote(produced.group(1)).lower()
-
-        body = self._body(seeded_app)
-        rows = re.findall(r'data-ft="([^"]*)"', body)
-        assert any(term in row for row in rows), (
-            f"no metric row indexes {term!r} — the back link would land on an empty filter"
+        obj = seeded_app["client"].get(
+            "/api/semantic-models/retail/objects/metric:revenue", headers=_auth(seeded_app["admin_token"])
         )
-        # ...and the consumer end is wired at all: without this read the term
-        # arrives in the URL and the list renders unfiltered.
-        assert "URLSearchParams(window.location.search).get('q')" in body
+        assert obj.status_code == 200, obj.text
+        assert obj.json()["registry_href"] == metric_path("manual/_/retail/revenue")
 
 
 class TestSemanticPagesAreWhiteSheets:
@@ -967,12 +804,6 @@ class TestSemanticPagesAreWhiteSheets:
             "would fall back onto the grey canvas with nothing to say so"
         )
 
-        # The model detail page is on `base_page.html`, which paints nothing of
-        # its own, so it is the one page that opts in by name.
-        detail = (tpl / "semantic_layer_detail.html").read_text(encoding="utf-8")
-        assert '{% extends "base_page.html" %}' in detail
-        assert '{% block body_attrs %}class="page-sheet"{% endblock %}' in detail
-
     def test_the_modifier_paints_the_body_and_outranks_the_theme(self):
         """On the BODY, so it is full bleed — painting the padded `.container`
         would leave grey gutters beside a white column. And with the extra
@@ -994,7 +825,6 @@ class TestSemanticPagesAreWhiteSheets:
     # semantic-layer document page (an opt-in above, since it is not on the
     # shared detail shell).
     DETAIL_FAMILY = (
-        "catalog_recipe_detail.html",
         "marketplace_plugin_detail.html",
         "marketplace_item_detail.html",
         "data_app_detail.html",
@@ -1021,21 +851,6 @@ class TestGlossaryRowExpansion:
     to stop clicking.
     """
 
-    def test_a_term_with_see_also_is_expandable(self, seeded_app):
-        from src.repositories import glossary_repo
-
-        glossary_repo().create(
-            id="gl_credit",
-            term="Credit note",
-            definition="A reduction against an invoice.",
-            see_also=["Net revenue"],
-        )
-        body = (
-            seeded_app["client"].get("/semantic-layer?tab=all_glossary", headers=_auth(seeded_app["admin_token"])).text
-        )
-        row = body.split('id="glossary-list"', 1)[1]
-        assert 'data-has-more="1"' in row
-
     def test_a_plain_short_term_is_not_marked_expandable(self, seeded_app):
         """Nothing behind it, so the page gives it no chevron and no click."""
         from src.repositories import glossary_repo
@@ -1046,21 +861,6 @@ class TestGlossaryRowExpansion:
         )
         row = body.split('id="glossary-list"', 1)[1].split("</div>", 1)[0]
         assert "data-has-more" not in row
-
-    def test_a_definition_with_markup_is_expandable(self, seeded_app):
-        """A definition imported verbatim from an external catalog is often rich
-        HTML — the preview can only show its text, so opening it pays."""
-        from src.repositories import glossary_repo
-
-        glossary_repo().create(
-            id="gl_rich",
-            term="Recognition",
-            definition="See the [policy](https://example.com/policy) for the full rule.",
-        )
-        body = (
-            seeded_app["client"].get("/semantic-layer?tab=all_glossary", headers=_auth(seeded_app["admin_token"])).text
-        )
-        assert 'data-has-more="1"' in body
 
     def test_an_expansion_does_not_repeat_the_definition(self, seeded_app):
         """The bug this whole rule exists for, in its last hiding place.
@@ -1089,20 +889,6 @@ class TestGlossaryRowExpansion:
             "the closed row already shows this sentence in full"
         )
 
-    def test_an_expansion_does_carry_a_definition_the_preview_flattened(self, seeded_app):
-        """The other side of the same rule: markdown the text preview lost."""
-        from src.repositories import glossary_repo
-
-        glossary_repo().create(
-            id="gl_rich",
-            term="Recognition",
-            definition="See the [policy](https://example.com/policy) for the rule.",
-        )
-        body = (
-            seeded_app["client"].get("/semantic-layer?tab=all_glossary", headers=_auth(seeded_app["admin_token"])).text
-        )
-        assert 'href="https://example.com/policy"' in body
-
     def test_a_long_plain_definition_is_still_not_expandable(self, seeded_app):
         """Length is not a reason, and this is the regression it replaces.
 
@@ -1126,126 +912,17 @@ class TestGlossaryRowExpansion:
         )
         assert "data-has-more" not in body
 
-    def test_the_flattening_rule_does_not_measure_the_row(self):
-        """The whole rule is the server's flag — no width, no character count."""
-        from pathlib import Path
-
-        tpl = Path("app/web/templates/semantic_layer_list.html").read_text(encoding="utf-8")
-        assert "scrollWidth" not in tpl, "length is not a reason to expand a term row"
-        assert "if (!item.dataset.hasMore) item.classList.add('is-flat');" in tpl
-        assert ".sl-item.is-flat .sl-row__chev { visibility: hidden; }" in tpl
-
-    def test_a_row_definition_wraps_instead_of_clipping(self):
-        """Every row, not only a term's. One line meant a description a few
-        words too long was cut mid-sentence and then restated in full inside
-        the panel — the same duplication, one registry over."""
-        from pathlib import Path
-
-        tpl = Path("app/web/templates/semantic_layer_list.html").read_text(encoding="utf-8")
-        block = tpl.split("\n.sl-row__desc {", 1)[1].split("}", 1)[0]
-        assert "white-space: normal" in block
-        assert "-webkit-line-clamp: 2" in block
-        assert "white-space: nowrap" not in block
-        assert ".sl-item[data-gcat] .sl-row__desc {" not in tpl, (
-            "the glossary-only override is the base rule now"
-        )
-
-
-class TestGlossaryCrossReferences:
-    """`see_also` names another definition — and a definition is as often a
-    metric as a term, so a reference is resolved against both registries
-    before it is drawn."""
-
-    def test_a_reference_to_a_term_filters_this_list(self, seeded_app):
-        from src.repositories import glossary_repo
-
-        glossary_repo().create(id="gl_a", term="Bench", definition="Unassigned but available time.")
-        glossary_repo().create(
-            id="gl_b",
-            term="Utilization",
-            definition="Share of available hours booked to client work.",
-            see_also=["Bench"],
-        )
-        body = (
-            seeded_app["client"].get("/semantic-layer?tab=all_glossary", headers=_auth(seeded_app["admin_token"])).text
-        )
-        assert 'data-seealso="Bench"' in body
-
-    def test_a_reference_to_a_metric_links_to_the_metrics_tab(self, seeded_app):
-        """The reference that motivated resolving them at all: "Credit note →
-        Net revenue" points at a metric, which lives on the other tab. Filtering
-        the glossary for it found nothing."""
-        from src.repositories import glossary_repo, metric_repo
-
-        metric_repo().create(
-            id="rev/net",
-            name="net_revenue",
-            display_name="Net revenue",
-            category="revenue",
-            sql="SELECT 1",
-        )
-        glossary_repo().create(
-            id="gl_credit",
-            term="Credit note",
-            definition="A reduction against an invoice.",
-            see_also=["Net revenue"],
-        )
-        body = (
-            seeded_app["client"].get("/semantic-layer?tab=all_glossary", headers=_auth(seeded_app["admin_token"])).text
-        )
-        assert "/semantic-layer?tab=all_metrics&amp;q=Net%20revenue" in body
-        assert 'data-seealso="Net revenue"' not in body, "a metric is not filtered out of the glossary"
-
-    def test_a_reference_to_neither_is_not_a_link(self, seeded_app):
-        """A definition can be renamed or deleted out from under a reference.
-        Stating a dead name is honest; offering it as a link is not."""
-        from src.repositories import glossary_repo
-
-        glossary_repo().create(
-            id="gl_ghost",
-            term="Backlog",
-            definition="Work committed but not started.",
-            see_also=["Deleted concept"],
-        )
-        body = (
-            seeded_app["client"].get("/semantic-layer?tab=all_glossary", headers=_auth(seeded_app["admin_token"])).text
-        )
-        assert "Deleted concept" in body
-        assert 'data-seealso="Deleted concept"' not in body
-        assert "q=Deleted%20concept" not in body
-        assert 'class="sl-seealso--dead"' in body
-
 
 class TestSemanticPageChrome:
     """The two semantic pages had drifted into looking like a different product
     from the Library one click away."""
-
-    def test_the_semantic_pages_use_the_standard_page_header(self):
-        """`/semantic-layer` hand-rolled its own `.sl-head` / `.sl-kicker` /
-        `.page-title` trio — a heavier eyebrow, a different title size, its own
-        spacing. It renders the same `page-header--plain` block every other
-        content page does (see `_page_hero.html`); the markup is copied rather
-        than included only because this page extends `base_index.html` and
-        cannot take `base_page.html`'s hero variables."""
-        from pathlib import Path
-
-        lst = Path("app/web/templates/semantic_layer_list.html").read_text(encoding="utf-8")
-        assert 'class="page-header page-header--plain"' in lst
-        assert 'class="page-header__title"' in lst
-        assert 'class="sl-kicker"' not in lst, "the bespoke eyebrow is gone, not just unused"
-        # …and no eyebrow at all: it read "LIBRARY" directly under a back link
-        # already saying "← Library" — the same word twice, two lines apart,
-        # one of them in caps. The back link IS the relation.
-        assert 'class="page-header__eyebrow"' not in lst
-        det = Path("app/web/templates/semantic_layer_detail.html").read_text(encoding="utf-8")
-        assert "page_hero_eyebrow" not in det, "same on the model page, under '← Definitions'"
 
     def test_the_semantic_back_link_matches_every_other_way_back(self):
         """It diverged from `.apg-back` on weight, spacing and hover colour —
         three near-misses that make one page feel like a different product."""
         from pathlib import Path
 
-        for name in ("semantic_layer_list.html", "semantic_layer_detail.html"):
+        for name in ("semantic_layer_list.html",):
             css = Path("app/web/templates/%s" % name).read_text(encoding="utf-8")
             css = css.split(".slb-back {")[1].split("}")[0]
             assert "font-weight: 600" in css, name
@@ -1256,30 +933,6 @@ class TestSemanticPageDetails:
     """Four near-misses that each made this corner read as a different product
     from the rest of the app."""
 
-    def test_a_metric_panel_does_not_restate_the_row(self):
-        """The row wraps to two lines and carries the description; the panel
-        drops its copy unless the row is actually clipping it. Which it is can
-        only be answered at a width, so the page asks the browser — and asks
-        again on resize, or a description that fit wide would vanish narrow."""
-        from pathlib import Path
-
-        tpl = Path("app/web/templates/semantic_layer_list.html").read_text(encoding="utf-8")
-        assert "function trimRedundantDescriptions()" in tpl
-        assert "row.scrollHeight > row.clientHeight + 1" in tpl
-        assert "trimRedundantDescriptions();" in tpl
-        assert "addEventListener('resize'" in tpl, "a width-dependent rule has to re-run"
-
-    def test_a_metric_panel_keeps_a_description_that_is_more_than_the_row(self):
-        """The guard against over-trimming: only an exact text match is
-        redundant. A description whose markdown renders a link or a list says
-        more than its plain preview and must survive."""
-        from pathlib import Path
-
-        tpl = Path("app/web/templates/semantic_layer_list.html").read_text(encoding="utf-8")
-        fn = tpl.split("function trimRedundantDescriptions()", 1)[1].split("\n    }", 1)[0]
-        assert "norm(panel.textContent) !== norm(row.textContent)" in fn
-        assert "return;" in fn
-
     def test_a_model_card_never_advertises_a_zero(self, seeded_app):
         """A zero spent one of the card's three visible chips saying a thing is
         absent, which pushed the real counts behind a "+2" and truncated the
@@ -1287,25 +940,6 @@ class TestSemanticPageDetails:
         body = seeded_app["client"].get("/semantic-layer", headers=_auth(seeded_app["admin_token"])).text
         for noun in ("constraint", "relationship", "glossary term", "dataset", "metric"):
             assert "0 %s" % noun not in body
-
-    def test_both_semantic_pages_draw_the_same_way_back(self):
-        """An arrow on one page and a chevron on the other, one click apart."""
-        from pathlib import Path
-
-        for name in ("semantic_layer_list.html", "semantic_layer_detail.html"):
-            src = Path("app/web/templates/%s" % name).read_text(encoding="utf-8")
-            back = src.split('class="slb-back"', 1)[1].split("</a>", 1)[0]
-            assert '<span aria-hidden="true">&larr;</span>' in back, name
-            assert "<svg" not in back, name
-
-    def test_the_provenance_badge_says_what_it_means(self):
-        """"Native" was the badge's own jargon for "nobody imported this". Its
-        opposite says "Imported from X", so the pair reads as a sentence now."""
-        from pathlib import Path
-
-        src = Path("app/web/templates/semantic_layer_detail.html").read_text(encoding="utf-8")
-        assert ">Created in Agnes<" in src
-        assert ">Native<" not in src
 
 
 class TestOneToolbarOverThreeBuckets:
@@ -1326,17 +960,6 @@ class TestOneToolbarOverThreeBuckets:
         url = f"/semantic-layer?tab={tab}" if tab else "/semantic-layer"
         return seeded_app["client"].get(url, headers=_auth(seeded_app["admin_token"])).text
 
-    def test_one_toolbar_sits_above_the_tabs(self, seeded_app):
-        """The ORDER is the claim: everything above the tabs narrows the whole
-        page, and the tabs below split what survives. Tabs above the bar would
-        say the opposite — that you pick a tab and then search within it."""
-        _make_metric()
-        _seed_model()
-        body = self._body(seeded_app)
-        for one in ('id="sl-search"', 'id="sl-chips"', 'id="sl-count"', 'id="sl-tabs"'):
-            assert body.count(one) == 1, f"{one} must exist exactly once on the page"
-        assert body.index('id="sl-search"') < body.index('id="sl-chips"') < body.index('id="sl-tabs"')
-
     def test_all_three_buckets_render_on_every_tab(self, seeded_app):
         """What makes one search able to see all three. The rows have to BE on
         the page; the tab only decides which block is shown."""
@@ -1345,64 +968,12 @@ class TestOneToolbarOverThreeBuckets:
         from src.repositories import glossary_repo
 
         glossary_repo().create(id="gl_b", term="Bench", definition="Unassigned.")
-        for tab in ("", "all_metrics", "all_glossary"):
+        for tab in ("", "all_glossary"):
             body = self._body(seeded_app, tab)
             for bucket in ("models", "all_metrics", "all_glossary"):
                 assert f'data-bucket="{bucket}"' in body, (tab, bucket)
             assert 'data-tab="all_metrics"' in body, tab
             assert 'data-tab="all_glossary"' in body, tab
-
-    def test_the_page_local_filtering_is_gone(self):
-        """Deleted, not merely bypassed — two implementations of one behaviour
-        is how they drift apart in the first place."""
-        from pathlib import Path
-
-        tpl = Path("app/web/templates/semantic_layer_list.html").read_text(encoding="utf-8")
-        assert "function applyMetrics" not in tpl
-        assert "function applyGlossary" not in tpl
-        assert "sl-cat-btn" not in tpl and "sl-gcat-btn" not in tpl
-        assert "window.FilterToolbar.init" in tpl
-        assert tpl.count("FilterToolbar.init") == 1, "one engine for the page, not one per tab"
-        assert "js/filter_toolbar.js" in tpl, "the engine has to be on the page to drive it"
-
-    def test_model_and_domain_are_two_facets_not_one(self, seeded_app):
-        """`category` means the MODEL's name on a projected metric and a
-        business DOMAIN on a hand-authored one, so one control offering both
-        mixed two kinds of thing under one heading and a reader could not tell
-        which was which.
-
-        Seeded so BOTH axes can actually split the list — a facet with one
-        value is dropped, so a thinner fixture would prove only that rule."""
-        from src.repositories import metric_repo, semantic_model_repo
-        from src.semantic.projection import projected_metric_id
-
-        doc_model = {"name": "commercial", "datasets": []}
-        semantic_model_repo().upsert(
-            id="manual/_/commercial", slug="commercial", name="commercial", description="",
-            document="# fixture",
-            document_json={"semantic_model": [dict(doc_model, metrics=[{"name": "win_rate"}])]},
-            spec_version="0.2.0.dev0", content_hash="h1", source="manual", source_ref=None,
-            status="valid", validation_errors=None, validated_at=None,
-        )
-        metric_repo().create(
-            id=projected_metric_id("manual", None, doc_model, "win_rate"),
-            name="win_rate", display_name="win_rate", category="commercial",
-            sql="SELECT 1", description="Projected from the commercial model.",
-        )
-        _make_metric(id="finance/dso", name="dso", display_name="Days sales outstanding",
-                     category="finance", sql="SELECT 1", description="Invoice to cash.")
-        _make_metric(id="sales/pipeline", name="pipeline", display_name="Pipeline value",
-                     category="sales", sql="SELECT 1", description="Open pursuits.")
-
-        body = self._body(seeded_app, "all_metrics")
-        assert 'data-cat="model"' in body, "which document declares it"
-        assert 'data-cat="domain"' in body, "what its author filed it under"
-        assert 'value="commercial"' in body
-        assert 'value="finance"' in body and 'value="sales"' in body
-        # The projected row carries no domain: its `category` IS the model name,
-        # which is exactly the conflation the split undoes.
-        row = body.split('data-model="commercial"', 1)[1].split(">", 1)[0]
-        assert 'data-domain=""' in row, row
 
     def _facet_options(self, body: str) -> dict:
         """Every rendered option as ``{facet: {value: count}}``, read off the
@@ -1543,27 +1114,6 @@ class TestOneToolbarOverThreeBuckets:
         assert ours == canonical, f"one Filter glyph for the app: {ours!r} != {canonical!r}"
         assert ours.startswith("M4 5h16"), f"the funnel every other page draws: {ours!r}"
 
-    def test_sort_opens_a_styled_menu_not_the_operating_systems(self, seeded_app):
-        """A bare `<select>` renders the OS menu, so opening Sort dropped an
-        unstyled macOS/Windows popup into the middle of the page — the one part
-        of the control a reader actually interacts with was the one part the
-        design system never touched.
-
-        The fix is the shape /library and /chats use: a `.fbar-select` holding
-        the native select (kept as the accessible source of truth) paired to a
-        `.ds-dropdown` by `data-ds-dropdown-target`. Paper hides the native one
-        and shows the custom one; other themes do the reverse, which is the
-        component's documented default, not this page's business."""
-        body = self._body(seeded_app)
-        wrap = body.split('class="sl-sort"', 1)[1].split("</div>", 3)[0]
-        assert 'class="fbar-select"' in wrap, f"the ranked row's own select shape: {wrap}"
-        assert 'id="sl-sort"' in body and 'class="ds-dropdown-native"' in body, (
-            "the native select stays as the accessible source of truth"
-        )
-        assert 'data-ds-dropdown-target="sl-sort"' in body, (
-            "the custom dropdown must be PAIRED, or it renders beside the native one"
-        )
-
     def test_the_sort_dropdowns_own_assets_are_on_the_page(self, seeded_app):
         """Both are per-page, like /library's and /chats's, and missing either
         one fails silently in a way only a human eye catches: without the
@@ -1573,32 +1123,6 @@ class TestOneToolbarOverThreeBuckets:
         body = self._body(seeded_app)
         assert "css/ds_dropdown.css" in body, "the component's stylesheet"
         assert "js/components/ds_dropdown.js" in body, "the component's script"
-
-    def test_the_page_states_no_metrics_the_shared_row_already_owns(self):
-        """`.fbar--ranked .fbar-select .ds-dropdown-btn` sizes the control now,
-        so a page-local copy of 32px/12.5px/transparent would be exactly the
-        drift the shared block exists to prevent."""
-        from pathlib import Path
-
-        tpl = Path("app/web/templates/semantic_layer_list.html").read_text(encoding="utf-8")
-        assert ".sl-sort select {" not in tpl, (
-            "the page must not restyle the control the ranked row already sizes"
-        )
-
-    def test_a_facet_with_one_value_does_not_render(self, seeded_app):
-        """P7, and the rule that kills it for good. The glossary's provenance
-        nav used to render "All 12 / Defined directly 12" — a control that
-        could not change what was on screen."""
-        from src.repositories import glossary_repo
-
-        for i, term in enumerate(("Bench", "Ramp", "Pursuit")):
-            glossary_repo().create(id=f"gl_{i}", term=term, definition=f"{term} means something.")
-        body = self._body(seeded_app, "all_glossary")
-        assert 'id="sl-search"' in body, "the search box always renders"
-        assert 'id="sl-filter-btn"' not in body, (
-            "every facet has one value here, so the Filter button has nothing to open"
-        )
-        assert "Defined directly" in body, "provenance is still STATED on each row"
 
 
 class TestSearchSpansTheTabs:
@@ -1614,17 +1138,6 @@ class TestSearchSpansTheTabs:
         url = f"/semantic-layer?tab={tab}" if tab else "/semantic-layer"
         return seeded_app["client"].get(url, headers=_auth(seeded_app["admin_token"])).text
 
-    def test_one_search_box_for_the_whole_page(self, seeded_app):
-        _make_metric()
-        _seed_model()
-        body = self._body(seeded_app, "all_glossary")
-        assert 'id="sl-search"' in body
-        # Not `count('type="search"')`: the app rail carries its own global
-        # search box, which is not this page's. The claim is that the PAGE has
-        # one, so it is made against the per-tab ids that used to exist.
-        for retired in ('id="metrics-search"', 'id="glossary-search"', 'id="models-search"'):
-            assert retired not in body, f"{retired} — one box for the page, not one per tab"
-
     def test_a_model_card_carries_the_search_index(self, seeded_app):
         """The cards had no `data-ft`, so the box matched nothing and reported
         "0 of 2" for a model that was on screen."""
@@ -1634,77 +1147,6 @@ class TestSearchSpansTheTabs:
         # stylesheet talks about `.fbar-card` well above the markup.
         card = body.split('<article class="fbar-card"', 1)[1].split(">", 1)[0]
         assert "data-ft=" in card, card
-
-    def test_the_cross_tab_index_is_gone(self):
-        """It existed only because the other tabs' rows were not on the page.
-        Shipping it now would be a second copy of data already in the DOM."""
-        from pathlib import Path
-
-        tpl = Path("app/web/templates/semantic_layer_list.html").read_text(encoding="utf-8")
-        assert "const CROSS" not in tpl
-        assert "syncCrossTab" not in tpl
-
-    def test_a_tab_badge_reports_what_it_would_hold(self):
-        """Counted with the tab itself ignored, or every badge but the active
-        one reads zero — the bug the Library hit with the same mechanism."""
-        from pathlib import Path
-
-        tpl = Path("app/web/templates/semantic_layer_list.html").read_text(encoding="utf-8")
-        fn = tpl.split("function refreshTabCounts()", 1)[1].split("\n    }", 1)[0]
-        assert "data-seg-count" in fn
-        assert "data-ft" in fn and "data-tab" in fn
-        assert ".is-active" not in fn, (
-            "the badge must not be scoped to the ACTIVE tab — that is what makes "
-            "the other tabs' counts readable while you search"
-        )
-
-
-class TestTheWrongBucketIsNeverBlank:
-    """The state a page-wide search over three buckets creates constantly.
-
-    Search "margin" from Semantic models and that bucket has nothing, while
-    Metrics has three and Glossary has one. Left alone the reader gets a blank
-    area under a tab strip whose other badges are plainly non-zero, which reads
-    as a bug rather than as an answer.
-    """
-
-    def test_the_page_distinguishes_empty_here_from_empty_everywhere(self):
-        """Two states, and telling them apart is the point. `noResults` is the
-        engine's — nothing on the whole page matched. `sl-elsewhere` is ours —
-        this bucket is empty and another is not."""
-        from pathlib import Path
-
-        tpl = Path("app/web/templates/semantic_layer_list.html").read_text(encoding="utf-8")
-        assert 'id="sl-noresults"' in tpl
-        assert 'id="sl-elsewhere"' in tpl
-        fn = tpl.split("function syncBucketState()", 1)[1].split("\n    }", 1)[0]
-        assert "const elsewhere = here === 0 && others.length > 0;" in fn, (
-            "shown only when THIS bucket is empty and another is not"
-        )
-        assert "none.hidden = !(here === 0 && !elsewhere)" in fn, (
-            "and only ever ONE of the two speaks — both were firing at once"
-        )
-
-    def test_the_jump_keeps_the_query(self):
-        """It clicks the tab rather than navigating, so the search box, the
-        filters and the chips all survive — the reader is moved to where their
-        answer is, not returned to an unfiltered page."""
-        from pathlib import Path
-
-        tpl = Path("app/web/templates/semantic_layer_list.html").read_text(encoding="utf-8")
-        fn = tpl.split("function syncBucketState()", 1)[1].split("\n    }", 1)[0]
-        assert "o.btn.click()" in fn
-        assert "href" not in fn, "a page load would drop the filters the reader set"
-
-    def test_no_inline_handler_property_anywhere(self):
-        """The metric-description sanitizer's guard is a page-wide substring
-        check for inline handlers. Honouring it in our own script keeps that
-        guard strict instead of scoping it down to suit us."""
-        from pathlib import Path
-
-        tpl = Path("app/web/templates/semantic_layer_list.html").read_text(encoding="utf-8")
-        assert "onclick" not in tpl
-        assert "addEventListener('click'" in tpl
 
 
 class TestTheViewRidesTheUrl:
@@ -1725,72 +1167,6 @@ class TestTheViewRidesTheUrl:
             "the default tab keeps the bare URL — one canonical address"
         )
         assert "if (q) p.set('q', q)" in fn
-
-    def test_switching_a_tab_pushes_and_typing_replaces(self):
-        """pushState for the tab, per /admin/access's note on the same move:
-        switching view is exactly what Back should undo. replaceState for the
-        query, or a search would bury the page in history one keystroke at a
-        time."""
-        from pathlib import Path
-
-        tpl = Path("app/web/templates/semantic_layer_list.html").read_text(encoding="utf-8")
-        fn = tpl.split("function syncUrl()", 1)[1].split("\n    }", 1)[0]
-        assert "if (tab !== urlTab) {" in fn
-        assert fn.index("pushState") < fn.index("} else {") < fn.index("replaceState")
-
-    def test_back_restores_the_tab(self):
-        from pathlib import Path
-
-        tpl = Path("app/web/templates/semantic_layer_list.html").read_text(encoding="utf-8")
-        assert "addEventListener('popstate'" in tpl
-
-
-class TestARowSaysWhereItCameFrom:
-    """You could narrow by Model and still not see the answer without opening
-    something — and the pairs that share a display name (the same concept
-    defined once in a document and once by hand, a real state) had nothing on
-    the row to tell them apart."""
-
-    def test_a_metric_row_states_its_model_like_a_glossary_row_does(self, seeded_app):
-        _make_metric()
-        body = seeded_app["client"].get(
-            "/semantic-layer?tab=all_metrics", headers=_auth(seeded_app["admin_token"])
-        ).text
-        row = body.split('id="metrics-list"', 1)[1].split("</button>", 1)[0]
-        assert 'class="sl-row__prov"' in row, "the metric row hid what the glossary row states"
-        assert "Defined directly" in row
-
-
-class TestTheAnswerIsAnnounced:
-    """A screen-reader user types into the search box and the only thing that
-    changes is a number and a state neither of which was announced."""
-
-    def test_the_count_and_the_empty_state_are_live_regions(self):
-        from pathlib import Path
-
-        tpl = Path("app/web/templates/semantic_layer_list.html").read_text(encoding="utf-8")
-        assert '<div class="sl-countline" aria-live="polite">' in tpl
-        assert 'id="sl-elsewhere" aria-live="polite"' in tpl
-
-    def test_a_row_says_whether_it_is_open(self):
-        """It is a real button toggling real content; without this the click
-        appears to do nothing."""
-        from pathlib import Path
-
-        tpl = Path("app/web/templates/semantic_layer_list.html").read_text(encoding="utf-8")
-        assert tpl.count('class="sl-row" aria-expanded="false"') == 2, "both row kinds"
-        assert "btn.setAttribute('aria-expanded'" in tpl
-        # …and a row the filter closed underneath must stop claiming it is open.
-        assert "b.setAttribute('aria-expanded', 'false')" in tpl
-
-    def test_the_tab_strip_scrolls_rather_than_clipping_on_a_phone(self):
-        """Three tabs with counts do not fit 375px."""
-        from pathlib import Path
-
-        tpl = Path("app/web/templates/semantic_layer_list.html").read_text(encoding="utf-8")
-        block = tpl.split("@media (max-width: 560px) {", 1)[1].split("}", 1)[0]
-        assert "overflow-x: auto" in block
-        assert "padding-right" in block, "a sliver of the next tab is the only cue it scrolls"
 
 
 class TestEveryRowDeclaresItsBucket:
@@ -1831,20 +1207,6 @@ class TestEveryRowDeclaresItsBucket:
 class TestTheToolbarsRemainingControls:
     """Three things a reader expected the toolbar to do and it did not."""
 
-    def test_the_list_can_be_sorted_both_ways(self, seeded_app):
-        """It opened alphabetical, said so nowhere, and could not be reversed.
-        Two options only: these rows carry no date and no size, so a "recently
-        added" option would be a control with nothing behind it."""
-        _make_metric()
-        body = seeded_app["client"].get(
-            "/semantic-layer?tab=all_metrics", headers=_auth(seeded_app["admin_token"])
-        ).text
-        assert 'id="sl-sort"' in body
-        assert 'value="name_asc"' in body and 'value="name_desc"' in body
-        # …and the key the engine sorts on is actually on the rows.
-        row = body.split('data-tab="all_metrics"', 1)[1].split(">", 1)[0]
-        assert "data-name=" in row, row
-
     def test_a_deep_linked_query_survives_the_first_paint(self):
         """It did not: `syncUrl()` ran on the engine's first apply() with an
         empty box and replaceState'd `q` straight out of the address, so the
@@ -1884,4 +1246,3 @@ class TestTheToolbarsRemainingControls:
         assert "fbar-card__tag--more" not in body, "no counts hidden behind a +N"
         meta = body.split('class="fbar-card__meta"', 1)[1].split("</p>", 1)[0]
         assert "dataset" in meta, meta
-

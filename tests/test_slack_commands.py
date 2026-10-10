@@ -489,11 +489,19 @@ def test_run_logged_swallows_and_posts_ephemeral(monkeypatch):
 def test_run_logged_no_response_url_still_swallows(monkeypatch):
     from services.slack_bot import commands as cmds
 
+    sent: list[tuple[str, str]] = []
+
+    async def fake_send(url, text, blocks=None):
+        sent.append((url, text))
+
+    monkeypatch.setattr(cmds, "send_ephemeral", fake_send)
+
     async def _boom():
         raise RuntimeError("kaboom")
 
     # No response_url → nothing posted, but still no raise.
     asyncio.run(cmds._run_logged(_boom(), response_url=None))
+    assert sent == []
 
 
 def test_ephemeral_command_sink_forwards_error(monkeypatch):

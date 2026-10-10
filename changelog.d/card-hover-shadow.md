@@ -1,0 +1,2 @@
+### Changed
+- **Clickable cards lift on hover instead of turning their border blue.** Cards in the app's card grids (the Artifacts grid, Documentation, Studio and the other index card views) now rise with a soft shadow and a faint blue glow, and their title turns blue, so hovering no longer looks like the selected card, which keeps its blue border. The space between cards grows from 12px to 20px. Card titles opt in with `data-card-title`; the shared `IndexCardLink` pattern and artifact cards already do.

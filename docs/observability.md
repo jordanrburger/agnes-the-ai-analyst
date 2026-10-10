@@ -30,7 +30,7 @@ The semantic-layer auto-draft sweep runs up to three headless
 `semantic-model-builder` sessions as the semantic drafter every 55 minutes;
 those are Agnes talking to itself, not an analyst's conversation, so they are
 neither listed at `/admin/sessions` nor counted in its KPIs, users dropdown
-or usage rollups, and never reach the corporate-memory verification detector.
+or usage rollups.
 The transcript route answers a typed `chat_transcript_system_identity` for
 such a session instead of "not exported yet". The outcome of an auto-draft is
 the `authoring_suggestions` row it filed, reviewable at its own surface
@@ -688,8 +688,7 @@ when a reader sends a suggestion chip (props: `session_id`, `turn_id`, `text`,
 memory (props: `session_id`, `turn_id`, `text`, `source: memory`, `item_id`).
 The reader's own words are never recorded — only whether the chip text was
 edited before sending. Read them with `GET /api/admin/telemetry/next-actions`
-(`agnes admin telemetry next-actions`); the daily `next-action-mining` job turns
-the accepts into pending knowledge items. Both are Postgres-only (the signal
+(`agnes admin telemetry next-actions`). Both are Postgres-only (the signal
 keys on `turn_id`) and pruned by `retention.usage_events_days` like every
 usage event.
 

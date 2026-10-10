@@ -105,6 +105,8 @@ function overview(overrides: Partial<PackageOverview> = {}): PackageOverview {
   return { ...BASE_OVERVIEW, ...overrides }
 }
 
+const factBand = () => document.querySelector('.fact-strip') as HTMLElement
+
 const ok =
   (o: PackageOverview): Handler =>
   () =>
@@ -175,9 +177,9 @@ describe('DataPackageDetail — header', () => {
     await waitFor(() => expect(document.title).toBe('Revenue Core — Data — Agnes'))
   })
 
-  it('defaults the back link to Packages with no arrival context', async () => {
+  it('names the destination on the default back link', async () => {
     mount(PATH, ok(overview()))
-    const back = await screen.findByRole('link', { name: 'Packages' })
+    const back = await screen.findByRole('link', { name: 'All data packages' })
     expect(back).toHaveAttribute('href', '/admin/data-packages')
   })
 
@@ -195,7 +197,7 @@ describe('DataPackageDetail — header', () => {
         }),
       ),
     )
-    const back = await screen.findByRole('link', { name: 'Back to preview: Bob' })
+    const back = await screen.findByRole('link', { name: "Bob's access preview" })
     expect(back).toHaveAttribute('href', '/admin/access?lens=simulate&user=u1')
   })
 
@@ -208,8 +210,70 @@ describe('DataPackageDetail — header', () => {
         }),
       ),
     )
-    const back = await screen.findByRole('link', { name: 'Back to Finance' })
+    const back = await screen.findByRole('link', { name: 'Finance access' })
     expect(back).toHaveAttribute('href', '/admin/access?group=g1')
+    expect(screen.queryByText(/Back to/)).not.toBeInTheDocument()
+  })
+})
+
+describe('DataPackageDetail — header contract', () => {
+  it('shows one Live status badge for a delivered package and no Status fact', async () => {
+    mount(PATH, ok(overview()))
+    await screen.findByRole('heading', { name: 'Revenue Core' })
+    expect(screen.getByText('Live')).toBeInTheDocument()
+    expect(screen.queryByText('Status')).not.toBeInTheDocument()
+    expect(screen.getByText('Data package')).toBeInTheDocument()
+  })
+
+  it('shows Draft for a hidden package and Coming soon for an undeliverable one', async () => {
+    const draft = mount(
+      PATH,
+      ok(overview({ delivery: { ...BASE_OVERVIEW.delivery, withheld: 'hidden' } })),
+    )
+    expect(await screen.findByText('Draft')).toBeInTheDocument()
+    draft.unmount()
+    mount(
+      PATH,
+      ok(overview({ delivery: { ...BASE_OVERVIEW.delivery, withheld: 'undeliverable' } })),
+    )
+    expect(await screen.findByText('Coming soon')).toBeInTheDocument()
+  })
+
+  it('renders the facts band with tables, sharing, reach and freshness', async () => {
+    mount(PATH, ok(overview()))
+    await screen.findByRole('heading', { name: 'Revenue Core' })
+    const band = factBand()
+    expect(band).toHaveTextContent('Tables2')
+    expect(band).toHaveTextContent('Shared with1 group')
+    expect(band).toHaveTextContent('Reaches4 automatically')
+    expect(band).toHaveTextContent('Freshness30 min ago')
+    expect(band).not.toHaveTextContent('Owner')
+  })
+
+  it('keeps Source and Category in the aside', async () => {
+    mount(PATH, ok(overview()))
+    await screen.findByRole('heading', { name: 'Revenue Core' })
+    expect(screen.getByText('Source')).toBeInTheDocument()
+    expect(screen.getByText('Revenue Ops')).toBeInTheDocument()
+  })
+
+  it('offers Edit package as the primary and Open analyst page as the secondary action', async () => {
+    mount(PATH, ok(overview()))
+    await screen.findByRole('heading', { name: 'Revenue Core' })
+    expect(screen.getByRole('link', { name: 'Edit package' })).toHaveAttribute(
+      'href',
+      '/admin/data-packages/pkg1/edit',
+    )
+    expect(screen.getByRole('link', { name: 'Open analyst page' })).toHaveAttribute(
+      'href',
+      '/catalog/p/revenue-core?from=admin',
+    )
+  })
+
+  it('omits the analyst-page link when the package has no slug', async () => {
+    mount(PATH, ok(overview({ package: { ...BASE_OVERVIEW.package, slug: null } })))
+    await screen.findByRole('heading', { name: 'Revenue Core' })
+    expect(screen.queryByRole('link', { name: 'Open analyst page' })).not.toBeInTheDocument()
   })
 })
 
@@ -226,9 +290,7 @@ describe('DataPackageDetail — arrival notes', () => {
     const note = (await screen.findByText(/Fixing access for Bob/)).closest('#apd-preview-note')
     expect(note).not.toBeNull()
     expect(note).toHaveTextContent('their groups: Finance, Ops')
-    expect(
-      within(note as HTMLElement).getByRole('link', { name: 'Re-check Bob →' }),
-    ).toHaveAttribute('href', '/x')
+    expect(within(note as HTMLElement).queryByRole('link')).not.toBeInTheDocument()
   })
 
   it('renders the group note instead of the preview note when both would apply', async () => {
@@ -245,20 +307,55 @@ describe('DataPackageDetail — arrival notes', () => {
     expect(screen.queryByText(/Opened from/)).not.toBeInTheDocument()
   })
 
-  it('renders the no-tables warning with an Add tables link to the builder', async () => {
+  it('renders the no-tables warning without repeating the section action', async () => {
     mount(PATH, ok(overview({ tables: [] })))
     const note = (await screen.findByText('This package carries no tables')).closest('.note')
-    const link = within(note as HTMLElement).getByRole('link', { name: '+ Add tables' })
-    expect(link).toHaveAttribute('href', '/admin/data-packages/pkg1/edit')
+    expect(within(note as HTMLElement).queryByRole('link')).not.toBeInTheDocument()
+    expect(screen.getAllByRole('link', { name: '+ Add tables' })).toHaveLength(1)
   })
 
   it('renders the unshared warning only when nobody is granted the package', async () => {
     mount(PATH, ok(overview({ sharing: [] })))
-    expect(await screen.findByText('Shared with nobody')).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: '+ Share with a group' })).toHaveAttribute(
-      'href',
-      '/admin/data-packages/pkg1/edit',
+    const note = (await screen.findByText('Shared with nobody')).closest('.note')
+    expect(within(note as HTMLElement).queryByRole('link')).not.toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Edit access' })).toBeInTheDocument()
+  })
+
+  it('shows at most two notes', async () => {
+    mount(
+      PATH,
+      ok(
+        overview({
+          tables: [],
+          sharing: [],
+          preview: { user_id: 'u1', name: 'Bob', groups: [], back_href: '/x' },
+        }),
+      ),
     )
+    await screen.findByText('This package carries no tables')
+    expect(document.querySelectorAll('.note')).toHaveLength(2)
+    expect(screen.getByText('Shared with nobody')).toBeInTheDocument()
+    expect(screen.queryByText(/Fixing access for Bob/)).not.toBeInTheDocument()
+  })
+
+  it('renders the group note without an action link when the package is shared', async () => {
+    mount(PATH, ok(overview({ group: { group_id: 'g1', name: 'Finance', back_href: '/y' } })))
+    const note = (await screen.findByText(/Sharing below shows every group/)).closest('.note')
+    expect(note).toHaveTextContent('Finance is marked.')
+    expect(within(note as HTMLElement).queryByRole('link')).not.toBeInTheDocument()
+  })
+
+  it('renders the group note saying the group lacks the package when it is shared with nobody', async () => {
+    mount(
+      PATH,
+      ok(overview({ sharing: [], group: { group_id: 'g1', name: 'Finance', back_href: '/y' } })),
+    )
+    expect(await screen.findByText(/Finance doesn't have this package yet\./)).toBeInTheDocument()
+  })
+
+  it('shows a Proof of concept badge for a poc package', async () => {
+    mount(PATH, ok(overview({ package: { ...BASE_OVERVIEW.package, status: 'poc' } })))
+    expect(await screen.findByText('Proof of concept')).toBeInTheDocument()
   })
 
   it('omits the unshared warning once the package is shared', async () => {
@@ -285,12 +382,34 @@ describe('DataPackageDetail — Tables section', () => {
     expect(within(row).getByText('never')).toBeInTheDocument()
   })
 
+  it('stacks each table as a card on a phone, keeping its mode and freshness', async () => {
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: query === '(max-width: 640px)',
+      media: query,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }))
+    mount(PATH, ok(overview()))
+    const card = (await screen.findByText('orders')).closest('.index-card') as HTMLElement
+    expect(screen.queryByRole('table')).not.toBeInTheDocument()
+    expect(within(card).getByText('in.c-sales')).toBeInTheDocument()
+    expect(within(card).getByText('local')).toBeInTheDocument()
+    expect(within(card).getByText(/synced 30 min ago/)).toBeInTheDocument()
+    const stale = screen.getByText('legacy_leads').closest('.index-card') as HTMLElement
+    expect(within(stale).getByText('no longer in the table registry')).toBeInTheDocument()
+    expect(within(stale).getByText('never synced')).toBeInTheDocument()
+  })
+
   it('renders the empty-tables state instead of a table when there are none', async () => {
     mount(PATH, ok(overview({ tables: [] })))
-    expect(await screen.findByText('No tables yet')).toBeInTheDocument()
+    expect(
+      await screen.findByText('No tables yet. Add tables so members of granted groups get them.'),
+    ).toBeInTheDocument()
     expect(screen.queryByRole('table')).not.toBeInTheDocument()
-    // Copied text keeps the heading and the sentence apart, as the Jinja page's line break does.
-    expect(document.getElementById('apd-empty')?.textContent).toContain('No tables yet A table')
+    expect(screen.getByRole('link', { name: '+ Add tables' })).toHaveAttribute(
+      'href',
+      '/admin/data-packages/pkg1/edit',
+    )
   })
 })
 
@@ -354,17 +473,12 @@ describe('DataPackageDetail — Sharing section', () => {
   })
 })
 
-describe('DataPackageDetail — At a glance', () => {
-  it('renders the automatic reach as a plain count', async () => {
-    mount(PATH, ok(overview()))
-    await screen.findByRole('heading', { name: 'Revenue Core' })
-    expect(document.getElementById('apd-fact-reach')).toHaveTextContent('4 automatically')
-  })
-
+describe('DataPackageDetail — reach and owner facts', () => {
   it('renders a draft package as reaching nobody', async () => {
     mount(PATH, ok(overview({ delivery: { ...BASE_OVERVIEW.delivery, withheld: 'hidden' } })))
     await screen.findByRole('heading', { name: 'Revenue Core' })
-    expect(document.getElementById('apd-fact-reach')).toHaveTextContent('Nobody — draft')
+    expect(factBand()).toHaveTextContent('ReachesNobody')
+    expect(screen.queryByText(/— draft/)).not.toBeInTheDocument()
   })
 
   it('renders a coming-soon package as reaching nobody yet', async () => {
@@ -373,7 +487,7 @@ describe('DataPackageDetail — At a glance', () => {
       ok(overview({ delivery: { ...BASE_OVERVIEW.delivery, withheld: 'undeliverable' } })),
     )
     await screen.findByRole('heading', { name: 'Revenue Core' })
-    expect(document.getElementById('apd-fact-reach')).toHaveTextContent('Nobody yet — coming soon')
+    expect(factBand()).toHaveTextContent('ReachesNobody yet')
   })
 
   it('renders the owner fact only when the package has one', async () => {
@@ -390,27 +504,6 @@ describe('DataPackageDetail — At a glance', () => {
   })
 })
 
-describe('DataPackageDetail — Appears as', () => {
-  it('links Edit details and Open analyst page when the package has a slug', async () => {
-    mount(PATH, ok(overview()))
-    await screen.findByRole('heading', { name: 'Revenue Core' })
-    expect(screen.getByRole('link', { name: 'Edit details…' })).toHaveAttribute(
-      'href',
-      '/admin/data-packages/pkg1/edit',
-    )
-    expect(screen.getByRole('link', { name: 'Open analyst page →' })).toHaveAttribute(
-      'href',
-      '/catalog/p/revenue-core?from=admin',
-    )
-  })
-
-  it('omits the analyst-page link when the package has no slug', async () => {
-    mount(PATH, ok(overview({ package: { ...BASE_OVERVIEW.package, slug: null } })))
-    await screen.findByRole('heading', { name: 'Revenue Core' })
-    expect(screen.queryByRole('link', { name: 'Open analyst page →' })).not.toBeInTheDocument()
-  })
-})
-
 describe('DataPackageDetail — request shape', () => {
   it('sends the access-lens group param only when arriving from the Access group lens', async () => {
     mount('/admin/data-packages/pkg1?from=access&group=g1', ok(overview()))
@@ -421,7 +514,7 @@ describe('DataPackageDetail — request shape', () => {
 
   it('treats an unfamiliar arrival value as no arrival context, like the Jinja page', async () => {
     mount('/admin/data-packages/pkg1?from=admin&group=g1', ok(overview()))
-    const back = await screen.findByRole('link', { name: 'Packages' })
+    const back = await screen.findByRole('link', { name: 'All data packages' })
     expect(back).toHaveAttribute('href', '/admin/data-packages')
     const call = calls.find((c) => c.path === '/api/admin/data-packages/pkg1/overview')
     expect(call?.search).toBe('')

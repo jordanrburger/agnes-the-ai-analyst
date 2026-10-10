@@ -294,15 +294,6 @@ def test_v48_to_v49_drops_knowledge_items_domain_column():
     assert row[0] == 1
 
 
-def test_schema_version_is_at_least_49():
-    """After v50 cover_image_url bump, SCHEMA_VERSION should be >= 49 — the
-    v49 unified-stack tables shipped at v49 and remain present through the
-    cover-image bump. The exact-current-version guard lives in
-    test_db_schema_version.py."""
-    from src.db import SCHEMA_VERSION
-    assert SCHEMA_VERSION >= 49
-
-
 def test_v48_to_v49_bumps_schema_version_row():
     """The migration body stamps the schema_version row to the version
     it claims to land at. Originally v49 (called ``_v48_to_v49``), the

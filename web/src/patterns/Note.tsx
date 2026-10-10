@@ -1,23 +1,43 @@
+import { ButtonInline } from '@keboola/design'
+import { InfoIcon, TriangleAlertIcon } from '@keboola/design/icons'
 import type { ReactNode } from 'react'
 
 export interface NoteProps {
   tone: 'warn' | 'neutral'
   id?: string
+  heading?: string
   children: ReactNode
-  // `primary` for the fix a warning asks for, `secondary` for a way back — the two button
-  // weights the Jinja strips use.
-  action?: { label: string; href: string; variant: 'primary' | 'secondary' }
+  action?:
+    | { label: string; href: string; onClick?: never }
+    | { label: string; onClick: () => void; href?: never }
 }
 
-export function Note({ tone, id, children, action }: NoteProps) {
+export function Note({ tone, id, heading, children, action }: NoteProps) {
+  const Icon = tone === 'warn' ? TriangleAlertIcon : InfoIcon
   return (
-    <div className={`note note--${tone}`} id={id}>
-      <div className="note__body">{children}</div>
+    <div className={`note note--${tone}${heading ? ' note--headed' : ''}`} id={id}>
+      {heading ? (
+        <div className="note__body">
+          <p className="note__heading">
+            <Icon className="note__icon" aria-hidden="true" />
+            {heading}
+          </p>
+          <div className="note__content">{children}</div>
+        </div>
+      ) : (
+        <div className="note__body">{children}</div>
+      )}
       {action && (
         <span className="note__end">
-          <a className={`btn btn-${action.variant} btn-sm`} href={action.href}>
-            {action.label}
-          </a>
+          {action.onClick ? (
+            <ButtonInline color="link" onClick={action.onClick}>
+              {action.label}
+            </ButtonInline>
+          ) : (
+            <ButtonInline asChild color="link">
+              <a href={action.href}>{action.label}</a>
+            </ButtonInline>
+          )}
         </span>
       )}
     </div>

@@ -16,6 +16,9 @@ WIRE = 3_500_000
 BASE = "https://agnes.example.com"
 
 
+PG_ONLY = pytest.mark.parametrize("state_backend", ["pg"], indirect=True)
+
+
 def _pg_only(state_backend):
     if state_backend != "pg":
         pytest.skip("PG-only feature")
@@ -127,6 +130,7 @@ def _until() -> str:
     return (datetime.now(UTC) + timedelta(days=30)).date().isoformat()
 
 
+@PG_ONLY
 class TestWhichFilesBecomeLinks:
     def test_at_the_wire_cap_it_attaches_and_one_byte_over_it_links(self, state_backend, seeded_app_both, wired):
         _pg_only(state_backend)
@@ -199,6 +203,7 @@ class TestWhichFilesBecomeLinks:
         assert body.rfind("](") < body.index("line")
 
 
+@PG_ONLY
 class TestTheLinkedFileStaysAccountedFor:
     def test_the_upload_queue_never_sends_a_file_over_the_wire_cap(self, state_backend, seeded_app_both, wired):
         _pg_only(state_backend)
@@ -376,6 +381,7 @@ class TestTheLinkedFileStaysAccountedFor:
         )
 
 
+@PG_ONLY
 class TestTheDownloadRoute:
     def _linked(self, client, token, *, name="trace.zip", media="application/zip"):
         row = _filed(client, token)

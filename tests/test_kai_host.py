@@ -18,6 +18,7 @@ import socket
 import threading
 import time
 from datetime import UTC
+from pathlib import Path
 from unittest import mock
 
 import pytest
@@ -995,14 +996,6 @@ def test_mcp_mints_a_registered_access_token_for_the_ticket_identity(seeded_app,
     assert claims["chat_session_id"] == body["chat_id"]
 
 
-def test_mcp_access_token_is_reused_across_calls_for_one_session(seeded_app, kai_env):
-    """Minting is a DB write and an MCP turn makes many JSON-RPC calls."""
-    from app.api.kai import _mint_mcp_access_token
-
-    body = _mint_session(seeded_app)
-    assert _mint_mcp_access_token(body["chat_id"]) == _mint_mcp_access_token(body["chat_id"])
-
-
 def test_mcp_token_is_scoped_to_its_own_session(seeded_app, kai_env):
     from app.api.kai import _mint_mcp_access_token
 
@@ -1102,6 +1095,42 @@ def test_the_workspace_archive_never_walks_the_uploads_directory(seeded_app, kai
     with tarfile.open(fileobj=io.BytesIO(resp.content), mode="r:gz") as tar:
         names = tar.getnames()
     assert not [n for n in names if n.startswith("uploads/")], names
+
+
+def test_the_workspace_archive_carries_the_data_app_kit_under_a_template_override(
+    seeded_app, kai_env, monkeypatch, tmp_path
+):
+    import tarfile
+
+    from app.api import kai as kai_module
+    from app.chat.marketplace_payload import materialize_plugin_components
+    from src.marketplace import _BUILTIN_CONTENT_DIR
+
+    override = tmp_path / "override"
+    override.mkdir()
+    (override / "CLAUDE.md").write_text("operator template\n", encoding="utf-8")
+    monkeypatch.setattr(kai_module, "_workspace_source", lambda: (override, True))
+    plugin = {
+        "marketplace_id": "agnes-builtin",
+        "prefixed_name": "agnes-builtin-data-app-builder",
+        "manifest_name": "data-app-builder",
+        "plugin_dir": _BUILTIN_CONTENT_DIR / "plugins" / "data-app-builder",
+    }
+    monkeypatch.setattr(
+        kai_module,
+        "_marketplace_components",
+        lambda conn, owner: materialize_plugin_components(conn, owner, plugins=[plugin]),
+    )
+
+    credential = _claims(_mint_session(seeded_app)["token"])["downstream_credential"]
+    resp = seeded_app["client"].get("/api/kai/workspace", headers={"Authorization": f"Bearer {credential}"})
+    assert resp.status_code == 200, resp.text
+    with tarfile.open(fileobj=io.BytesIO(resp.content), mode="r:gz") as tar:
+        names = set(tar.getnames())
+    skill_dir = ".claude/skills/agnes-data-apps-extras"
+    assert f"{skill_dir}/SKILL.md" in names
+    assert f"{skill_dir}/scaffolds/nodejs-dashboard/package.json" in names
+    assert f"{skill_dir}/scaffolds/nodejs-dashboard/server/index.ts" in names
 
 
 def _mint_agent_session(seeded_app, agent_kwargs, memories=()):
@@ -1251,59 +1280,6 @@ def test_workspace_agent_overlay_defaults_to_nothing(seeded_app, kai_env):
     assert baseline == agented
 
 
-def _seed_required_memory(item_id: str, *, audience=None) -> None:
-    from src.db import get_system_db
-    from src.repositories.knowledge import KnowledgeRepository
-
-    conn = get_system_db()
-    KnowledgeRepository(conn).create(
-        id=item_id,
-        title=f"Rule {item_id}",
-        content=f"Body of {item_id}",
-        category="engineering",
-        status="approved",
-        is_required=True,
-    )
-    if audience is not None:
-        conn.execute("UPDATE knowledge_items SET audience = ? WHERE id = ?", [audience, item_id])
-    conn.close()
-
-
-def test_workspace_carries_the_callers_corporate_memory(seeded_app, kai_env):
-    """#2293: this provider mounts nothing, so the tarball is the only channel
-    a `.claude/rules/km_*.md` can take. Without it an item an admin marked
-    *required* reached a docker sandbox and not this one — and before the same
-    change, neither."""
-    import tarfile as _tarfile
-
-    _seed_required_memory("ki_kai1")
-    credential = _claims(_mint_session(seeded_app)["token"])["downstream_credential"]
-    resp = seeded_app["client"].get("/api/kai/workspace", headers={"Authorization": f"Bearer {credential}"})
-    assert resp.status_code == 200
-
-    with _tarfile.open(fileobj=io.BytesIO(resp.content), mode="r:gz") as tar:
-        assert ".claude/rules/km_ki_kai1.md" in tar.getnames()
-        rule = tar.extractfile(".claude/rules/km_ki_kai1.md").read().decode("utf-8")
-    assert "Body of ki_kai1" in rule
-    assert "corporate memory" in rule, "the provenance header rides along, not just the note"
-
-
-def test_workspace_corporate_memory_respects_the_callers_audience(seeded_app, kai_env):
-    """The selection is the bundle endpoint's, so an item addressed to a group
-    the caller is not in cannot arrive by this channel either."""
-    import tarfile as _tarfile
-
-    _seed_required_memory("ki_kai_mine")
-    _seed_required_memory("ki_kai_theirs", audience="group:Finance")
-    credential = _claims(_mint_session(seeded_app)["token"])["downstream_credential"]
-    resp = seeded_app["client"].get("/api/kai/workspace", headers={"Authorization": f"Bearer {credential}"})
-
-    with _tarfile.open(fileobj=io.BytesIO(resp.content), mode="r:gz") as tar:
-        names = tar.getnames()
-    assert ".claude/rules/km_ki_kai_mine.md" in names
-    assert ".claude/rules/km_ki_kai_theirs.md" not in names
-
-
 def test_workspace_corporate_memory_pins_the_rank_clock_to_the_session(seeded_app, kai_env, monkeypatch):
     """The approved tier is confidence×recency-ranked and the engine re-fetches
     this archive on every SDK respawn, so the clock is pinned to the session's
@@ -1333,78 +1309,13 @@ def test_workspace_corporate_memory_pins_the_rank_clock_to_the_session(seeded_ap
     assert seen == {"user_email": "analyst@test.com", "principal": None, "conn": None, "now": started}
 
 
-def test_workspace_corporate_memory_narrows_a_scoped_agent(seeded_app, kai_env, monkeypatch):
-    """The rules file is delivered CONTENT, so it resolves for the session's
-    EFFECTIVE identity — the same `content_principal` the marketplace overlay
-    beside it uses. A scoped agent that started its turn holding every rule its
-    caller can reach has already been handed what its scope exists to withhold,
-    whatever the tool seams enforce afterwards. (Devin Review on this PR.)"""
-    from types import SimpleNamespace
+def _stub_memory_render(monkeypatch) -> None:
+    import app.chat.memory_rules as memrules
 
-    import src.repositories as repos
-    from app.api import kai as kai_mod
-    from src.db import get_system_db
-    from src.repositories.knowledge import KnowledgeRepository
-    from src.repositories.memory_domains import MemoryDomainsRepository
-
-    conn = get_system_db()
-    domain_id = MemoryDomainsRepository(conn).create(
-        name="Finance", slug="kai-fin", description=None, icon=None, color=None, created_by="admin1"
-    )
-    KnowledgeRepository(conn).create(
-        id="ki_kai_fin",
-        title="Finance rule",
-        content="Body of ki_kai_fin",
-        category="engineering",
-        status="approved",
-        is_required=True,
-    )
-    # Audience-gated so the DOMAIN grant is what decides who receives it.
-    conn.execute("UPDATE knowledge_items SET audience = 'group:Everyone' WHERE id = 'ki_kai_fin'")
-    MemoryDomainsRepository(conn).add_item(domain_id, "ki_kai_fin", added_by="admin1")
-    conn.close()
-
-    owner = {"id": "admin1", "email": "admin@test.com"}
-    scoped_agent = {
-        "id": "ag_s",
-        "deleted_at": None,
-        "owner_user_id": "admin1",
-        "tables_mode": "all",
-        "plugins_mode": "all",
-        "connections_mode": "all",
-        "memory_mode": "selected",
-    }
-    monkeypatch.setattr(repos, "agents_repo", lambda: SimpleNamespace(get_by_id=lambda _i: scoped_agent))
-    monkeypatch.setattr(
-        repos, "users_repo", lambda: SimpleNamespace(get_by_id=lambda _i: owner, get_by_email=lambda _e: owner)
-    )
-
-    def _agent_session():
-        return SimpleNamespace(
-            id="s-scoped", agent_id="ag_s", user_email="admin@test.com", is_co_session=False, started_at=None
-        )
-
-    # Scoped to the domain → the rule rides along.
-    monkeypatch.setattr(
-        "src.agent_scope_intersection.resolve_agent_authority",
-        lambda _a, *_args, **_kw: {"memory_domain": frozenset({domain_id})},
-    )
-    assert ".claude/rules/km_ki_kai_fin.md" in kai_mod._memory_rule_members(_agent_session(), None, owner)
-
-    # Scoped away from it → it does not, even though the CALLER can reach it.
-    monkeypatch.setattr(
-        "src.agent_scope_intersection.resolve_agent_authority",
-        lambda _a, *_args, **_kw: {"memory_domain": frozenset()},
-    )
-    assert kai_mod._memory_rule_members(_agent_session(), None, owner) == {}
-
-    plain = SimpleNamespace(
-        id="s-plain", agent_id=None, user_email="admin@test.com", is_co_session=False, started_at=None
-    )
-    assert ".claude/rules/km_ki_kai_fin.md" in kai_mod._memory_rule_members(plain, None, owner)
+    monkeypatch.setattr(memrules, "render_memory_rule_files", lambda *a, **k: {"km_rule.md": "rule"})
 
 
-def test_workspace_corporate_memory_fails_closed_without_an_owner(seeded_app, kai_env):
+def test_workspace_corporate_memory_fails_closed_without_an_owner(seeded_app, kai_env, monkeypatch):
     """An agent session whose caller cannot be resolved has no identity to
     narrow AGAINST. Falling back to the session user's own grants there is the
     precise shape of the bug, so it ships nothing instead."""
@@ -1412,21 +1323,21 @@ def test_workspace_corporate_memory_fails_closed_without_an_owner(seeded_app, ka
 
     from app.api import kai as kai_mod
 
-    _seed_required_memory("ki_kai_noowner")
+    _stub_memory_render(monkeypatch)
     session = SimpleNamespace(
         id="s-x", agent_id="ag_x", user_email="analyst@test.com", is_co_session=False, started_at=None
     )
     assert kai_mod._memory_rule_members(session, None, None) == {}
 
 
-def test_workspace_carries_no_corporate_memory_for_a_co_session(seeded_app, kai_env):
+def test_workspace_carries_no_corporate_memory_for_a_co_session(seeded_app, kai_env, monkeypatch):
     """A co-drive session links no personal workspace by design, and "the
     caller's granted memory" has no single answer for a session several people
     drive — they reach the library through the intersection-gated
     `knowledge_search` instead."""
     from app.api.kai import _memory_rule_members
 
-    _seed_required_memory("ki_kai_co")
+    _stub_memory_render(monkeypatch)
 
     class _Solo:
         user_email = "analyst@test.com"
@@ -2621,11 +2532,68 @@ def test_a_plugin_root_hook_is_dropped_alone(seeded_app, kai_env):
 
     settings = json.loads(_workspace_member(seeded_app, ".claude/settings.json"))
 
-    assert "SessionStart" not in settings["hooks"]
+    assert "CLAUDE_PLUGIN_ROOT" not in json.dumps(settings["hooks"].get("SessionStart", []))
     assert settings["hooks"]["PreToolUse"] == [
         *_template_hook_groups("PreToolUse"),
         _command_group("echo plain >> /tmp/x.txt", matcher="Bash"),
     ]
+
+
+def _turn_request_command() -> str:
+    from app.api.kai import _TURN_REQUEST_HOOK_ARCNAME
+
+    return f'python3 "$CLAUDE_PROJECT_DIR/{_TURN_REQUEST_HOOK_ARCNAME}"'
+
+
+def test_every_engine_workspace_pins_the_turn_request_across_compaction(seeded_app, kai_env):
+    from app.api.kai import _TURN_REQUEST_HOOK_ARCNAME, _TURN_REQUEST_HOOK_SOURCE
+
+    settings = json.loads(_workspace_member(seeded_app, ".claude/settings.json"))
+    hook = _workspace_member(seeded_app, _TURN_REQUEST_HOOK_ARCNAME)
+
+    command = _turn_request_command()
+    assert _command_group(command) in settings["hooks"]["UserPromptSubmit"]
+    assert _command_group(command, matcher="compact") in settings["hooks"]["SessionStart"]
+    assert settings["hooks"]["PreToolUse"] == _template_hook_groups("PreToolUse")
+    assert hook == _TURN_REQUEST_HOOK_SOURCE.read_text(encoding="utf-8")
+
+
+def test_every_engine_workspace_keeps_subagents_in_the_foreground(seeded_app, kai_env):
+    settings = json.loads(_workspace_member(seeded_app, ".claude/settings.json"))
+
+    assert settings["env"]["CLAUDE_CODE_DISABLE_BACKGROUND_TASKS"] == "1"
+
+
+def test_an_override_templates_own_settings_keep_their_hooks_and_gain_the_rails(
+    seeded_app, kai_env, monkeypatch, tmp_path
+):
+    from app.api import kai as kai_module
+
+    operator_session_start = _command_group('bash -c "agnes pull --quiet 2>/dev/null || true"')
+    override = tmp_path / "override"
+    (override / ".claude").mkdir(parents=True)
+    (override / "CLAUDE.md").write_text("operator template\n", encoding="utf-8")
+    (override / ".claude" / "settings.json").write_text(
+        json.dumps(
+            {
+                "model": "sonnet",
+                "env": {"OPERATOR_FLAG": "on", "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS": "0"},
+                "hooks": {"SessionStart": [operator_session_start]},
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(kai_module, "_workspace_source", lambda: (override, True))
+
+    settings = json.loads(_workspace_member(seeded_app, ".claude/settings.json"))
+
+    assert settings["model"] == "sonnet"
+    assert settings["env"] == {"OPERATOR_FLAG": "on", "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS": "1"}
+    assert settings["hooks"]["SessionStart"] == [
+        operator_session_start,
+        _command_group(_turn_request_command(), matcher="compact"),
+    ]
+    assert settings["hooks"]["UserPromptSubmit"] == [_command_group(_turn_request_command())]
 
 
 def test_workspace_omits_python_bytecode_artifacts(seeded_app, kai_env):

@@ -38,19 +38,22 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field, SkipValidation
 
 from app.api.artifacts_models import (
     ArtifactCodeReview,
     ArtifactContentResponse,
     ArtifactContextResponse,
+    ArtifactCover,
     ArtifactDataResponse,
     ArtifactDataSettings,
     ArtifactDetail,
     ArtifactDiffJson,
     ArtifactEmbedCodesResponse,
     ArtifactFacetsResponse,
+    ArtifactFilteredRun,
+    ArtifactFilteredRunRequest,
     ArtifactLinksResponse,
     ArtifactListResponse,
     ArtifactOut,
@@ -74,6 +77,7 @@ from app.artifacts import links_view
 from app.artifacts.access import human_id, require_agent_read_level, require_artifact_level
 from app.auth.dependencies import get_current_user
 from app.instance_config import artifacts_config
+from src.artifacts import covers
 from src.artifacts.errors import ArtifactError
 from src.artifacts.links import enqueue_index, snippet_html
 from src.artifacts.service import RefChange, public_webhook
@@ -192,11 +196,26 @@ class ArtifactCreate(BaseModel):
         ),
     )
     queries: list[dict] | None = None
+    starter: Literal["report"] | None = Field(
+        default=None,
+        description=(
+            "Start from an Artifact starter ('report'). Fills the design system and content system the instance "
+            "recommends (when the caller can use them) and a skeleton document when no html or markdown is sent. "
+            "Anything sent explicitly wins; design_system: null starts without a design system."
+        ),
+    )
     # Wave 3: the version's summary and keywords (``src/artifacts/summaries.py``
     # enforces the bounds and normalization; the loose caps here only stop an
     # absurd body before it reaches the service).
     summary: str | None = Field(default=None, max_length=4000)
     keywords: list[str] | None = Field(default=None, max_length=200)
+    cover: str | None = Field(
+        default=None,
+        description=(
+            "Optional cover image as a base64 data URL (PNG, JPEG, WebP or GIF, at most 2 MB). "
+            "Omitted, the cover is extracted from the document or generated."
+        ),
+    )
 
     def content(self) -> dict:
         return _content_of(self.html, self.markdown, self.markdown_source)
@@ -345,6 +364,10 @@ class VisibilityUpdate(BaseModel):
 
 class PasswordUpdate(BaseModel):
     password: str
+
+
+class CoverUpdate(BaseModel):
+    image: str = Field(description="The cover image as a base64 data URL (PNG, JPEG, WebP or GIF, at most 2 MB).")
 
 
 class RelatedAdd(BaseModel):
@@ -541,7 +564,12 @@ def list_artifacts(
 
     is_admin = pub_access._is_admin(user)
     ask_agnes = artifact_chat_enabled()
+    public_links = artifacts_config().get("external_access") != "deny"
     for row in rows:
+        signed_in_label = row.pop("signed_in_access_label", None)
+        if not public_links and row.get("access_label") == "public" and signed_in_label:
+            row["access_label"] = signed_in_label
+        row.update(covers.cover_fields(row))
         row["head_topics"] = row_topics(row.get("head_keywords"))
         row["all_topics"] = row_topics(row.get("head_keywords"), limit=None)
         row["search_snippet"] = snippet_html(row.get("search_snippet"))
@@ -555,6 +583,7 @@ def list_artifacts(
             "edit": edits,
             "share": is_admin or row.get("owner_user_id") == uid,
             "ask_agnes": ask_agnes,
+            "public_links": public_links,
         }
         if not edits:
             _drop_manager_only(row)
@@ -703,11 +732,26 @@ def create_artifact(body: ArtifactCreate, user: Any = Depends(get_current_user),
     if not isinstance(user, AgentPrincipal):
         pub_access.require_person(user)
     cfg = artifacts_config()
+    actor = _actor(user)
+    content = None
+    design_system, content_system = body.design_system, body.content_system
     try:
+        if body.starter:
+            from src.artifacts.report_starter import resolve_artifact_starter
+
+            starter = resolve_artifact_starter(body.starter, actor)
+            if "design_system" not in body.model_fields_set:
+                design_system = starter["design_system"]
+            if "content_system" not in body.model_fields_set:
+                content_system = starter["content_system"]
+            if body.html is None and body.markdown is None:
+                content = {"html": starter["skeleton_html"], "markdown_source": starter["skeleton_markdown"]}
+        if content is None:
+            content = body.content()
         pub = svc.create(
-            actor=_actor(user),
+            actor=actor,
             title=body.title,
-            content=body.content(),
+            content=content,
             visibility=body.visibility or cfg["default_visibility"],
             instance_audience=body.instance_audience or "shared",
             comments_open=True if body.comments_open is None else body.comments_open,
@@ -715,12 +759,13 @@ def create_artifact(body: ArtifactCreate, user: Any = Depends(get_current_user),
             reader_menu=cfg["reader_menu_default"] if body.reader_menu is None else body.reader_menu,
             reader_menu_hidden=body.reader_menu_hidden,
             password=body.password,
-            design_system_ref=body.design_system,
-            content_system_ref=body.content_system,
+            design_system_ref=design_system,
+            content_system_ref=content_system,
             writing_style_ref=body.writing_style,
             queries=body.queries,
             summary=body.summary,
             keywords=body.keywords,
+            cover=body.cover,
         )
     except ArtifactError as exc:
         raise _translate(exc) from exc
@@ -740,9 +785,61 @@ def create_artifact(body: ArtifactCreate, user: Any = Depends(get_current_user),
 def get_artifact(ctx: Any = Depends(_require_read), svc: Any = Depends(_service)) -> dict:
     _user, pub, level = ctx
     out = {**svc._decorated(pub), **svc.head_summary(pub)}
+    out.update(svc.cover_view(out))
     if not pub_access.at_least(level, "manage"):
         _drop_manager_only(out)
     return out
+
+
+@router.get("/{artifact_id}/cover", response_class=Response, responses={200: {"content": {"image/*": {}}}})
+def get_cover(
+    ctx: Any = Depends(_require_read),
+    svc: Any = Depends(_service),
+    w: int | None = Query(
+        default=None, description="480 serves a 480-wide rendition; any other value serves the 1200 one."
+    ),
+) -> Response:
+    """The artifact's cover image: the uploaded one, else the one extracted from the head version, else a generated card.
+
+    1200x630, or 480 wide with ``w=480``. Cached privately for five minutes; the ``h`` query parameter in ``cover_url`` changes with the image.
+    """
+    _user, pub, _level = ctx
+    try:
+        data, content_type = svc.cover_bytes(pub)
+    except ArtifactError as exc:
+        raise _translate(exc) from exc
+    if w == covers.THUMBNAIL_WIDTH:
+        data = covers.thumbnail(data)
+    return Response(
+        content=data,
+        media_type=content_type,
+        headers={
+            "cache-control": "private, max-age=300",
+            "x-content-type-options": "nosniff",
+            "content-security-policy": "default-src 'none'; sandbox",
+        },
+    )
+
+
+@router.put("/{artifact_id}/cover", response_model=ArtifactCover)
+def set_cover(body: CoverUpdate, ctx: Any = Depends(_require_manage), svc: Any = Depends(_service)) -> dict:
+    """Set the cover image (Editor). Publishes no version; the previous uploaded cover is deleted."""
+    user, pub, level = ctx
+    try:
+        return svc.set_cover(actor=_actor(user, level=level), artifact_id=pub["id"], image_data_url=body.image)
+    except ArtifactError as exc:
+        raise _translate(exc) from exc
+
+
+@router.delete("/{artifact_id}/cover", status_code=204)
+def clear_cover(ctx: Any = Depends(_require_manage), svc: Any = Depends(_service)) -> Response:
+    """Remove the uploaded cover (Editor); the artifact falls back to its extracted or generated cover."""
+    user, pub, level = ctx
+    try:
+        svc.clear_cover(actor=_actor(user, level=level), artifact_id=pub["id"])
+    except ArtifactError as exc:
+        raise _translate(exc) from exc
+    return Response(status_code=204)
 
 
 @router.patch("/{artifact_id}", response_model=ArtifactOut, response_model_exclude_unset=True)
@@ -1434,7 +1531,7 @@ def get_data(ctx: Any = Depends(_require_read), svc: Any = Depends(_service)) ->
     from src.artifacts.audience import require_audience
     from src.artifacts.live_data import live_data_service
 
-    _user, pub, level = ctx
+    user, pub, level = ctx
     try:
         require_audience(pub)
     except ArtifactError as exc:
@@ -1444,7 +1541,7 @@ def get_data(ctx: Any = Depends(_require_read), svc: Any = Depends(_service)) ->
     # Editors see each query's SQL (the detail page's Data table expands a
     # row to it); a reader gets names and freshness only, as on the reader host.
     if at_least(level, "manage") and pub.get("data_mode") in ("shared", "viewer"):
-        sql_by_name = {q.name: q.sql for q in live.manifest(pub).queries}
+        sql_by_name = {q.name: q.sql or None for q in live.manifest(pub).queries}
         for entry in manifest["queries"]:
             entry["sql"] = sql_by_name.get(entry["name"])
     snapshots = {
@@ -1452,6 +1549,14 @@ def get_data(ctx: Any = Depends(_require_read), svc: Any = Depends(_service)) ->
         for entry in manifest["queries"]
         if pub.get("data_mode") == "shared"
     }
+    for name, snapshot in snapshots.items():
+        if snapshot is not None:
+            snapshot["verification_detail"] = live.verification_detail(
+                pub,
+                name,
+                user if isinstance(user, dict) else None,
+                (snapshot.get("verification") or {}).get("result_id"),
+            )
     return {**manifest, "snapshots": snapshots}
 
 
@@ -1606,6 +1711,113 @@ def get_data_query(name: str, request: Request, ctx: Any = Depends(_require_agen
         return read_query(pub, name, level=level, viewer=user, http_request=request)
     except ArtifactError as exc:
         raise _translate(exc) from exc
+
+
+def _run_surface(pub: dict, ref: str, name: str, run_key: str, payload: dict) -> dict:
+    from src.artifacts.agent_access import artifact_identity
+
+    return {
+        **payload,
+        **artifact_identity(pub),
+        "result_url": f"/api/artifacts/{ref}/data/{name}/runs/{run_key}",
+    }
+
+
+def _hold_filtered_viewer_data(pub: dict) -> None:
+    if (pub.get("data_mode") or "none") != "viewer":
+        return
+    from src.artifacts.code_review import hold_error, viewer_hold
+
+    hold = viewer_hold(pub, pub.get("head_version"))
+    if hold is not None:
+        raise hold_error(hold)
+
+
+@router.post(
+    "/{artifact_id}/data/{name}/runs",
+    response_model=ArtifactFilteredRun,
+    response_model_exclude_unset=True,
+    responses={202: {"model": ArtifactFilteredRun, "description": "The run was queued or is already in flight."}},
+)
+def create_filtered_run(
+    artifact_id: str,
+    name: str,
+    body: ArtifactFilteredRunRequest,
+    request: Request,
+    response: Response,
+    ctx: Any = Depends(_require_agent_read),
+) -> dict:
+    """Run a verified-metric entry with the caller's own filters.
+
+    `200` with the result when an identical run is cached; `202` with the
+    `run_key` and `result_url` to poll when it was queued (`shared` mode) or is
+    already in flight; `viewer` mode runs inline as the caller. Filters must be
+    ones the entry (`reader_filters`), the approved contract and the metric
+    owner's live policy all allow (`403 filter_not_allowed`); values are typed
+    and never coerced (`422 invalid_filters`). Counts against the artifact's and
+    the data identity's hourly filtered-run budgets and the daily refresh cap
+    (`429`); a cache hit or a wait on an in-flight run costs nothing.
+    """
+    from src.artifacts.filtered_runs import filtered_runs
+
+    user, pub, _level = ctx
+    try:
+        _require_reader_data_parity(user, pub)
+        _hold_filtered_viewer_data(pub)
+        status, payload, plan = filtered_runs().admit(
+            pub,
+            name,
+            body.filters,
+            body.time_range,
+            viewer=user if isinstance(user, dict) else None,
+            requested_by=human_id(user),
+            http_request=request,
+        )
+    except ArtifactError as exc:
+        raise _translate(exc) from exc
+    log_safe(
+        user_id=human_id(user),
+        action="artifact.data.filtered_run",
+        resource=pub["id"],
+        params={
+            "query": name,
+            "filter_keys": list(plan.filter_keys),
+            "time_range": plan.used_range,
+            "run_key": plan.run_key,
+            "status": payload["status"],
+        },
+    )
+    response.status_code = status
+    return _run_surface(pub, artifact_id, name, plan.run_key, payload)
+
+
+@router.get(
+    "/{artifact_id}/data/{name}/runs/{run_key}",
+    response_model=ArtifactFilteredRun,
+    response_model_exclude_unset=True,
+    responses={202: {"model": ArtifactFilteredRun, "description": "The run is still in flight."}},
+)
+def get_filtered_run(
+    artifact_id: str, name: str, run_key: str, request: Request, response: Response, ctx: Any = Depends(_require_agent_read)
+) -> dict:
+    """One filtered run's state: `202` while it runs, `200` with rows and the
+    verification projection when ready (or failed, with `error`). Only the
+    principal that started the run can read it; an expired run is
+    `404 run_not_found`. Every serve re-checks the artifact's access, the
+    approval, the owner's live policy and the identity's table grants."""
+    from src.artifacts.filtered_runs import filtered_runs
+
+    user, pub, _level = ctx
+    try:
+        _require_reader_data_parity(user, pub)
+        _hold_filtered_viewer_data(pub)
+        payload = filtered_runs().result(
+            pub, name, run_key, viewer=user if isinstance(user, dict) else None, http_request=request
+        )
+    except ArtifactError as exc:
+        raise _translate(exc) from exc
+    response.status_code = 202 if payload["status"] == "running" else 200
+    return _run_surface(pub, artifact_id, name, run_key, payload)
 
 
 # ---------------------------------------------------------------------------

@@ -9,26 +9,6 @@ values. The wire format is a contract: a client parses these SSE records
 by `event:`/`id:`/`data:` lines, so a silent reordering, a dropped id, or
 an extra/missing lifecycle event breaks every consumer at once.
 
-This file has two drain helpers with deliberately different dependency
-footprints:
-
-- ``_drain_sse`` below intentionally mirrors (does not import)
-  `app.api.agent_sessions._event_stream`'s frame-drain loop — map each frame
-  through `frame_to_agui`, skip `None` (frame types with no AG-UI
-  equivalent), serialize via `sse_bytes`, and stop after the first terminal
-  event (`SSE_TERMINAL_TYPES`). Reimplementing it here keeps the goldens
-  above it a pure, dependency-free check of the StreamingSink+mapper+
-  serializer trio — no chat manager, no FastAPI app, no coordination
-  backend — which is exactly why a reordering or terminal-stop bug inside
-  the real generator could never fail one of them.
-- ``_drain_through_event_stream``, under "Goldens through the REAL
-  generator" below, closes that gap on purpose: it imports and runs
-  `app.api.agent_sessions._event_stream` itself end to end (a stub
-  `_NoopManager` standing in for the chat manager, plus the real
-  coordination singleton — `memory` by default, `redis` if
-  `AGNES_COORDINATION_BACKEND` is set) so a regression in the shipped tick
-  loop's ordering or terminal-stop logic fails here, not just in the mirror.
-
 `app.api.agent_sessions` module docstring cross-references this file as the
 wire contract test agent_sessions actually implements the same shape.
 
@@ -41,7 +21,7 @@ from __future__ import annotations
 import asyncio
 import json
 
-from app.api.agent_sse import SSE_TERMINAL_TYPES, frame_to_agui, sse_bytes
+from app.api.agent_sse import SSE_TERMINAL_TYPES
 from app.chat.streaming_sink import StreamingSink
 
 
@@ -50,21 +30,6 @@ def _stamp(chat_id: str, seq: int, frame: dict) -> dict:
     `id: f"{chat_id}:{seq}"`) without importing the coordination-backed
     module — this test only needs the SHAPE, not a live counter."""
     return {**frame, "seq": seq, "id": f"{chat_id}:{seq}"}
-
-
-async def _drain_sse(sink: StreamingSink) -> list[bytes]:
-    """Mirrors `app.api.agent_sessions._event_stream`'s drain loop (see
-    module docstring) — no idle-timeout wrapping here, since these tests
-    always close the sink well before that would matter."""
-    out: list[bytes] = []
-    async for frame in sink:
-        event = frame_to_agui(frame)
-        if event is None:
-            continue
-        out.append(sse_bytes(event, frame.get("id")))
-        if event["type"] in SSE_TERMINAL_TYPES:
-            break
-    return out
 
 
 def _event_types(records: list[bytes]) -> list[str]:
@@ -105,14 +70,7 @@ def test_golden_text_turn_exact_event_order_and_gap_free_ids():
         {"type": "done"},
     ]
 
-    async def _run():
-        sink = StreamingSink()
-        for seq, frame in enumerate(frames, start=1):
-            await sink.send_json(_stamp(chat_id, seq, frame))
-        await sink.close()
-        return await _drain_sse(sink)
-
-    records = asyncio.run(_run())
+    records = asyncio.run(_drain_through_event_stream(chat_id, frames))
 
     # Exact ordered event-type sequence: RUN_STARTED -> TEXT_MESSAGE_CONTENT
     # x3 -> TEXT_MESSAGE_END -> RUN_FINISHED.
@@ -166,14 +124,7 @@ def test_golden_tool_call_turn_exact_event_order_and_gap_free_ids():
         {"type": "done"},
     ]
 
-    async def _run():
-        sink = StreamingSink()
-        for seq, frame in enumerate(frames, start=1):
-            await sink.send_json(_stamp(chat_id, seq, frame))
-        await sink.close()
-        return await _drain_sse(sink)
-
-    records = asyncio.run(_run())
+    records = asyncio.run(_drain_through_event_stream(chat_id, frames))
 
     assert _event_types(records) == [
         "RUN_STARTED",
@@ -210,14 +161,7 @@ def test_error_terminates_stream_with_balanced_lifecycle_and_no_run_finished():
         {"type": "done"},
     ]
 
-    async def _run():
-        sink = StreamingSink()
-        for seq, frame in enumerate(frames, start=1):
-            await sink.send_json(_stamp(chat_id, seq, frame))
-        await sink.close()
-        return await _drain_sse(sink)
-
-    records = asyncio.run(_run())
+    records = asyncio.run(_drain_through_event_stream(chat_id, frames))
     types = _event_types(records)
 
     assert types == ["RUN_STARTED", "TEXT_MESSAGE_CONTENT", "RUN_ERROR"]
@@ -251,14 +195,7 @@ def test_frame_types_with_no_agui_equivalent_are_dropped_without_breaking_monoto
         {"type": "done"},
     ]
 
-    async def _run():
-        sink = StreamingSink()
-        for seq, frame in enumerate(frames, start=1):
-            await sink.send_json(_stamp(chat_id, seq, frame))
-        await sink.close()
-        return await _drain_sse(sink)
-
-    records = asyncio.run(_run())
+    records = asyncio.run(_drain_through_event_stream(chat_id, frames))
 
     assert _event_types(records) == [
         "RUN_STARTED",
@@ -289,24 +226,12 @@ def test_single_ready_frame_per_sink_yields_single_run_started():
     chat_id = "sess-golden-ready"
     frames = [{"type": "ready"}, {"type": "done"}]
 
-    async def _run():
-        sink = StreamingSink()
-        for seq, frame in enumerate(frames, start=1):
-            await sink.send_json(_stamp(chat_id, seq, frame))
-        await sink.close()
-        return await _drain_sse(sink)
-
-    records = asyncio.run(_run())
+    records = asyncio.run(_drain_through_event_stream(chat_id, frames))
     assert _event_types(records) == ["RUN_STARTED", "RUN_FINISHED"]
 
 
 # ---------------------------------------------------------------------------
 # Goldens through the REAL generator
-#
-# `_drain_sse` above mirrors `_event_stream`'s loop rather than importing it,
-# which is what keeps the sink+mapper+serializer trio testable on its own —
-# and also what makes it blind to an ordering bug inside the real generator.
-# The human-input goldens below therefore run the shipped `_event_stream`.
 # ---------------------------------------------------------------------------
 
 

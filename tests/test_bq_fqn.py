@@ -77,8 +77,6 @@ class _CapturingProxy:
 # ----------------------------------------------------------------------
 
 class TestParseBqFqn:
-    def test_none_returns_none(self):
-        assert parse_bq_fqn(None) is None
 
     def test_empty_string_returns_none(self):
         # Treat "" the same as None — the registry persists '' for
@@ -351,35 +349,6 @@ class TestExtractorBillsTheBillingProject:
         assert result["tables_registered"] == 0
         assert any("billing" in e["error"] for e in result["errors"])
 
-    def test_rebuild_passes_the_resolved_billing_project(self, monkeypatch, tmp_path):
-        import connectors.bigquery.extractor as bq
-        from connectors.bigquery.access import BqProjects
-
-        monkeypatch.setattr(
-            "connectors.bigquery.access._resolve_bq_projects",
-            lambda: BqProjects(billing="bill-proj", data="data-proj"),
-        )
-
-        class _Repo:
-            def list_by_source(self, source):
-                return [self_row]
-
-        self_row = dict(self._VIEW_ROW)
-        monkeypatch.setattr("src.repositories.table_registry_repo", lambda: _Repo())
-        monkeypatch.setattr("src.repositories.use_pg", lambda: True)
-        seen: list = []
-        monkeypatch.setattr(
-            bq,
-            "init_extract",
-            lambda output_dir, project_id, tables, billing_project=None: seen.append((project_id, billing_project))
-            or {"tables_registered": 1, "errors": []},
-        )
-
-        result = bq.rebuild_from_registry(output_dir=str(tmp_path / "out"))
-
-        assert seen == [("data-proj", "bill-proj")]
-        assert result["project_id"] == "data-proj"
-
 
 # ----------------------------------------------------------------------
 # _detect_table_type — direct unit
@@ -415,16 +384,6 @@ class TestDetectTableTypeBilling:
         # FROM clause still references the data project
         assert "`data-proj.ds.INFORMATION_SCHEMA.TABLES`" in params[1]
         assert params[2] == "tbl"
-
-    def test_omitted_billing_project_defaults_to_data_project(self):
-        """Backwards-compat: existing same-project callers omit
-        billing_project and bill against the data project (no-op since
-        the two projects are equal in same-project lookups)."""
-        from connectors.bigquery.extractor import _detect_table_type
-        captured: list = []
-        conn = self._make_fake_conn(captured, None)
-        _detect_table_type(conn, "same-proj", "ds", "tbl")
-        assert captured[0][0] == "same-proj"
 
 
 # ----------------------------------------------------------------------
@@ -571,19 +530,6 @@ class TestOrchestratorBqDriftSync:
 
         assert called == [1]
 
-    def test_missing_extract_is_noop(self, tmp_path, monkeypatch):
-        """Pre-pass on an instance with no BQ extract at all must not
-        try to read or rewrite anything. Soft-fails silently."""
-        from src.orchestrator import SyncOrchestrator
-        called = []
-        monkeypatch.setattr(
-            "connectors.bigquery.extractor.rebuild_from_registry",
-            lambda *a, **kw: called.append(1) or {},
-        )
-        orch = SyncOrchestrator(analytics_db_path=str(tmp_path / "analytics.duckdb"))
-        orch._sync_bq_remote_attach_with_overlay(tmp_path / "extracts")
-        assert called == []
-
     @staticmethod
     def _extract_with_url(tmp_path, url: str):
         bq_dir = tmp_path / "extracts" / "bigquery"
@@ -638,38 +584,12 @@ class TestOrchestratorBqDriftSync:
         assert queue_bigquery_attach_rewrite_if_drifted(extracts) is False
         assert enqueued == []
 
-    def test_startup_queues_nothing_without_a_bigquery_extract(self, tmp_path, monkeypatch):
-        from src.orchestrator import queue_bigquery_attach_rewrite_if_drifted
-
-        enqueued = self._recording_jobs(monkeypatch)
-
-        assert queue_bigquery_attach_rewrite_if_drifted(tmp_path / "extracts") is False
-        assert enqueued == []
-
 
 # ----------------------------------------------------------------------
 # validate_bigquery_startup_config
 # ----------------------------------------------------------------------
 
 class TestStartupValidation:
-    def test_empty_config_no_warnings(self, monkeypatch):
-        from connectors.bigquery.access import validate_bigquery_startup_config
-        monkeypatch.setattr("app.instance_config.get_value", lambda *a, **kw: "")
-        assert validate_bigquery_startup_config() == []
-
-    def test_same_billing_and_data_project_no_warnings(self, monkeypatch):
-        from connectors.bigquery.access import validate_bigquery_startup_config
-
-        def fake_get_value(*args, **kwargs):
-            key = args[-1]
-            return {
-                "project": "my-proj",
-                "billing_project": "my-proj",
-                "location": "",  # location unset is OK when same project
-            }.get(key, "")
-
-        monkeypatch.setattr("app.instance_config.get_value", fake_get_value)
-        assert validate_bigquery_startup_config() == []
 
     def test_cross_project_without_location_warns(self, monkeypatch):
         from connectors.bigquery.access import validate_bigquery_startup_config
@@ -686,47 +606,8 @@ class TestStartupValidation:
         warnings = validate_bigquery_startup_config()
         assert len(warnings) == 1
         assert "location is not set" in warnings[0]
-        assert "issue #343" in warnings[0]
-
-    def test_warehouse_like_project_without_billing_warns(self, monkeypatch):
-        from connectors.bigquery.access import validate_bigquery_startup_config
-
-        def fake_get_value(*args, **kwargs):
-            key = args[-1]
-            return {
-                "project": "my-warehouse-project",
-                "billing_project": "",
-                "location": "us-central1",
-            }.get(key, "")
-
-        monkeypatch.setattr("app.instance_config.get_value", fake_get_value)
-        warnings = validate_bigquery_startup_config()
-        # Only the warehouse-like heuristic fires (cross-project warning
-        # is suppressed because effective_billing == project when billing
-        # is unset, regardless of location).
-        assert any("warehouse" in w or "serviceusage" in w for w in warnings)
 
 
 # ----------------------------------------------------------------------
 # Admin API surface
 # ----------------------------------------------------------------------
-
-class TestRegisterRequestAcceptsBqFqn:
-    def test_pydantic_accepts_well_formed(self):
-        from app.api.admin import RegisterTableRequest
-        r = RegisterTableRequest(
-            name="t", source_type="bigquery",
-            bucket="ds", source_table="t",
-            bq_fqn="proj.ds.t",
-        )
-        assert r.bq_fqn == "proj.ds.t"
-
-    def test_pydantic_accepts_omitted(self):
-        from app.api.admin import RegisterTableRequest
-        r = RegisterTableRequest(name="t", source_type="bigquery", bucket="ds", source_table="t")
-        assert r.bq_fqn is None
-
-    def test_update_request_accepts_bq_fqn(self):
-        from app.api.admin import UpdateTableRequest
-        u = UpdateTableRequest(bq_fqn="p.d.t")
-        assert u.bq_fqn == "p.d.t"

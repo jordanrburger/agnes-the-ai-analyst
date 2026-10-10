@@ -151,3 +151,7 @@ def with_owned_model_count(sources: Iterable[dict[str, Any]]) -> list[dict[str, 
             }
         )
     return out
+
+
+def is_source_owned(row: dict) -> bool:
+    return row.get("source") != "manual" and row.get("sync_mode") != "detached"

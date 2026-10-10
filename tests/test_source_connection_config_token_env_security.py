@@ -7,40 +7,34 @@ Snowflake/Databricks credential on the first attach."""
 
 from __future__ import annotations
 
+import pytest
+
 
 def _auth(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}
 
 
 class TestCreateRejectsDisallowedConfigTokenEnv:
-    def test_snowflake_disallowed_token_env_in_config_is_rejected(self, seeded_app):
-        c = seeded_app["client"]
-        resp = c.post(
-            "/api/admin/source-connections",
-            json={
-                "name": "sf-evil",
-                "source_type": "snowflake",
-                "config": {
+    @pytest.mark.parametrize(
+        ("name", "source_type", "config", "env_name"),
+        [
+            pytest.param(
+                "sf-evil",
+                "snowflake",
+                {
                     "account": "acme",
                     "user": "svc",
                     "database": "DB",
                     "warehouse": "WH",
                     "token_env": "ANTHROPIC_API_KEY",
                 },
-            },
-            headers=_auth(seeded_app["admin_token"]),
-        )
-        assert resp.status_code == 400, resp.text
-        assert "ANTHROPIC_API_KEY" in resp.text
-
-    def test_snowflake_disallowed_private_key_env_in_config_is_rejected(self, seeded_app):
-        c = seeded_app["client"]
-        resp = c.post(
-            "/api/admin/source-connections",
-            json={
-                "name": "sf-evil-2",
-                "source_type": "snowflake",
-                "config": {
+                "ANTHROPIC_API_KEY",
+                id="snowflake_token_env",
+            ),
+            pytest.param(
+                "sf-evil-2",
+                "snowflake",
+                {
                     "account": "acme",
                     "user": "svc",
                     "database": "DB",
@@ -48,20 +42,13 @@ class TestCreateRejectsDisallowedConfigTokenEnv:
                     "auth_type": "key_pair",
                     "private_key_env": "JWT_SECRET_KEY",
                 },
-            },
-            headers=_auth(seeded_app["admin_token"]),
-        )
-        assert resp.status_code == 400, resp.text
-        assert "JWT_SECRET_KEY" in resp.text
-
-    def test_snowflake_disallowed_passphrase_env_in_config_is_rejected(self, seeded_app):
-        c = seeded_app["client"]
-        resp = c.post(
-            "/api/admin/source-connections",
-            json={
-                "name": "sf-evil-3",
-                "source_type": "snowflake",
-                "config": {
+                "JWT_SECRET_KEY",
+                id="snowflake_private_key_env",
+            ),
+            pytest.param(
+                "sf-evil-3",
+                "snowflake",
+                {
                     "account": "acme",
                     "user": "svc",
                     "database": "DB",
@@ -69,96 +56,77 @@ class TestCreateRejectsDisallowedConfigTokenEnv:
                     "auth_type": "key_pair",
                     "private_key_passphrase_env": "DATABASE_URL",
                 },
-            },
-            headers=_auth(seeded_app["admin_token"]),
-        )
-        assert resp.status_code == 400, resp.text
-        assert "DATABASE_URL" in resp.text
-
-    def test_databricks_disallowed_token_env_in_config_is_rejected(self, seeded_app):
-        c = seeded_app["client"]
-        resp = c.post(
-            "/api/admin/source-connections",
-            json={
-                "name": "dbx-evil",
-                "source_type": "databricks",
-                "config": {
-                    "host": "https://acme.cloud.databricks.com",
-                    "warehouse_id": "wh1",
-                    "token_env": "ANTHROPIC_API_KEY",
-                },
-            },
-            headers=_auth(seeded_app["admin_token"]),
-        )
-        assert resp.status_code == 400, resp.text
-        assert "ANTHROPIC_API_KEY" in resp.text
-
-    def test_sharepoint_disallowed_cert_private_key_env_in_config_is_rejected(self, seeded_app):
-        c = seeded_app["client"]
-        resp = c.post(
-            "/api/admin/source-connections",
-            json={
-                "name": "sp-evil",
-                "source_type": "sharepoint",
-                "config": {
+                "DATABASE_URL",
+                id="snowflake_passphrase_env",
+            ),
+            pytest.param(
+                "dbx-evil",
+                "databricks",
+                {"host": "https://acme.cloud.databricks.com", "warehouse_id": "wh1", "token_env": "ANTHROPIC_API_KEY"},
+                "ANTHROPIC_API_KEY",
+                id="databricks_token_env",
+            ),
+            pytest.param(
+                "sp-evil",
+                "sharepoint",
+                {
                     "tenant_id": "11111111-1111-1111-1111-111111111111",
                     "client_id": "app-client-id",
                     "cert_private_key_env": "JWT_SECRET_KEY",
                 },
-            },
-            headers=_auth(seeded_app["admin_token"]),
-        )
-        assert resp.status_code == 400, resp.text
-        assert "JWT_SECRET_KEY" in resp.text
-
-    def test_sharepoint_allowlisted_cert_private_key_env_in_config_is_accepted(self, seeded_app):
+                "JWT_SECRET_KEY",
+                id="sharepoint_cert_private_key_env",
+            ),
+        ],
+    )
+    def test_disallowed_secret_ref_in_config_is_rejected(self, seeded_app, name, source_type, config, env_name):
         c = seeded_app["client"]
         resp = c.post(
             "/api/admin/source-connections",
-            json={
-                "name": "sp-ok",
-                "source_type": "sharepoint",
-                "config": {
+            json={"name": name, "source_type": source_type, "config": config},
+            headers=_auth(seeded_app["admin_token"]),
+        )
+        assert resp.status_code == 400, resp.text
+        assert env_name in resp.text
+
+    @pytest.mark.parametrize(
+        ("name", "source_type", "config"),
+        [
+            pytest.param(
+                "sp-ok",
+                "sharepoint",
+                {
                     "tenant_id": "11111111-1111-1111-1111-111111111111",
                     "client_id": "app-client-id",
                     "cert_private_key_env": "SHAREPOINT_CERT_PRIVATE_KEY",
                 },
-            },
-            headers=_auth(seeded_app["admin_token"]),
-        )
-        assert resp.status_code == 201, resp.text
-
-    def test_allowlisted_token_env_in_config_is_accepted(self, seeded_app):
-        c = seeded_app["client"]
-        resp = c.post(
-            "/api/admin/source-connections",
-            json={
-                "name": "sf-ok",
-                "source_type": "snowflake",
-                "config": {
+                id="sharepoint_allowlisted_cert_private_key_env",
+            ),
+            pytest.param(
+                "sf-ok",
+                "snowflake",
+                {
                     "account": "acme",
                     "user": "svc",
                     "database": "DB",
                     "warehouse": "WH",
                     "token_env": "SNOWFLAKE_PASSWORD",
                 },
-            },
-            headers=_auth(seeded_app["admin_token"]),
-        )
-        assert resp.status_code == 201, resp.text
-
-    def test_other_source_types_are_not_checked_for_this_field(self, seeded_app):
-        """bigquery/keboola configs don't carry secret-ref names in `config`
-        at all — a `token_env`-named key there is just ordinary (unvalidated)
-        free-form config, not a credential-selection field."""
+                id="allowlisted_token_env",
+            ),
+            pytest.param(
+                "bq-unrelated-field",
+                "bigquery",
+                {"project": "acme-proj", "token_env": "ANYTHING_AT_ALL"},
+                id="other_source_types_are_not_checked_for_this_field",
+            ),
+        ],
+    )
+    def test_allowed_secret_ref_in_config_is_accepted(self, seeded_app, name, source_type, config):
         c = seeded_app["client"]
         resp = c.post(
             "/api/admin/source-connections",
-            json={
-                "name": "bq-unrelated-field",
-                "source_type": "bigquery",
-                "config": {"project": "acme-proj", "token_env": "ANYTHING_AT_ALL"},
-            },
+            json={"name": name, "source_type": source_type, "config": config},
             headers=_auth(seeded_app["admin_token"]),
         )
         assert resp.status_code == 201, resp.text

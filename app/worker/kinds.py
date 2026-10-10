@@ -14,8 +14,6 @@ distribution mirror, and the api-role write conversions) map onto:
   the body behind ``POST /api/marketplaces/sync-all``.
 - ``session-collector``  (LIGHT) — wraps ``services.session_collector.collector.run``,
   the body behind ``POST /api/admin/run-session-collector``.
-- ``corporate-memory``   (LIGHT) — wraps ``services.corporate_memory.collector.collect_all``,
-  the body behind ``POST /api/admin/run-corporate-memory``.
 - ``jira-refresh``       (HEAVY) — wraps ``SyncOrchestrator().rebuild_source("jira")``,
   previously called inline from the Jira webhook's incremental-transform
   path (``connectors/jira/service.py:trigger_incremental_transform``).
@@ -289,6 +287,7 @@ from app.worker.registry import (
     AGENT_LANE,
     EXTRACTION_LANE,
     HEAVY_LANE,
+    INTERACTIVE_LANE,
     JOB_KINDS,
     LIGHT_LANE,
     ClaimContext,
@@ -573,46 +572,6 @@ def _run_session_collector(payload: dict) -> None:
     from services.session_collector import collector
 
     collector.run(dry_run=False, verbose=False)
-
-
-def _run_corporate_memory(payload: dict) -> None:
-    """Wrap ``services.corporate_memory.collector.collect_all`` — the
-    body behind ``POST /api/admin/run-corporate-memory``. Called with
-    the same ``dry_run=False`` default as that endpoint.
-
-    issue #1971 Part 3: ``collect_all``'s return value used to be discarded
-    entirely here — the scheduled collector ran every night with no durable
-    trace of what it did. Now its stats feed one ``memory_detection_runs``
-    row via the best-effort writer (never raises; degrades to a warning log
-    line on a DuckDB-backed instance, where the table doesn't exist). The
-    collector consults no editable policy (issue #1971 Part 2 left its
-    structurally different prompt on the built-in default), so
-    ``policy_text`` is omitted — the row's ``policy_fingerprint`` is
-    ``NULL``, distinct from an empty-but-real policy.
-    """
-    from datetime import datetime
-
-    from services.corporate_memory.collector import collect_all
-    from src.memory_detection_logging import record_detection_run
-
-    started_at = datetime.now(UTC)
-    stats = collect_all(dry_run=False) or {}
-    errors = stats.get("errors") or []
-    record_detection_run(
-        source="claude_local_md",
-        started_at=started_at,
-        finished_at=datetime.now(UTC),
-        sessions_scanned=stats.get("users_scanned", 0),
-        items_proposed=stats.get("items_extracted", 0),
-        items_filtered=stats.get("items_filtered", 0),
-        items_inserted=stats.get("items_db_inserted", 0),
-        # The collector's LLM path proposes no scope label — Part 2 left it
-        # on its built-in prompt (structurally incompatible output schema),
-        # so nothing here is ever routed to the engagement-scoped domain.
-        items_routed_side_domain=0,
-        dry_run=False,
-        error="; ".join(str(e) for e in errors) if errors else None,
-    )
 
 
 def _run_jira_refresh(payload: dict) -> None:
@@ -1214,7 +1173,7 @@ def _legacy_run_bind(payload: dict) -> dict:
     def bind(chat_id: str, turn_id: str) -> str:
         return runs.bind_dispatch(run_id, chat_id, turn_id, job_id=job_id)
 
-    return {"bind_run": bind}
+    return {"bind_run": bind, "run_id": run_id}
 
 
 def _dispatch_refused_error(exc: Any) -> str:
@@ -1276,6 +1235,7 @@ def _run_agent_response(payload: dict) -> dict:
             timeout_s=timeout_s,
             agent_id=payload.get("agent_id"),
             owner_user_id=payload.get("owner_user_id"),
+            expected_turn_id=payload.get("expected_turn_id"),
         )
     else:
         from app.chat.agent_start_deadline import start_deadline_guard
@@ -1347,26 +1307,26 @@ def _run_agent_response(payload: dict) -> dict:
         else None
     )
     status, result, error = agent_outcome.job_terms(agent_outcome.classify(run_result, usage, response_format, check))
+    completion = run_result.get("completion")
     if status == "failed":
-        raise RuntimeError(error)
-    unavailable = _tools_unavailable_for_run(payload)
-    if unavailable:
-        result["tools_unavailable"] = unavailable
-    return result
+        raise agent_outcome.AgentRunFailed(str(error), answer=run_result.get("answer"), completion=completion)
+    toolset = _toolset_for_run(payload, run_result["chat_id"])
+    return agent_outcome.AgentRunResult({**(result or {}), **toolset}, completion=completion)
 
 
-def _tools_unavailable_for_run(payload: dict) -> list[dict]:
-    from src.agent_tool_preflight import tools_unavailable_to_caller
+def _toolset_for_run(payload: dict, chat_id: str) -> dict:
+    from app.chat.toolset_snapshot import snapshot_for_chat
+    from src.agent_tool_preflight import failed_snapshot
     from src.repositories import agents_repo
 
     try:
         agent = agents_repo().get_by_id(payload.get("agent_id")) if payload.get("agent_id") else None
-        return tools_unavailable_to_caller(agent, payload.get("owner_user_id")) if agent else []
+        return snapshot_for_chat(chat_id, agent, payload.get("owner_user_id"), "api") or {}
     except Exception:
         logger.warning(
-            "could not resolve the tools withheld from the caller of agent %s", payload.get("agent_id"), exc_info=True
+            "could not read the tool snapshot of the run of agent %s", payload.get("agent_id"), exc_info=True
         )
-        return []
+        return failed_snapshot("api")
 
 
 def _flush_usage_accumulator() -> None:
@@ -1710,6 +1670,8 @@ def _run_artifacts_refresh(payload: dict) -> dict:
             artifact,
             actor_user_id=payload.get("requested_by"),
             by_principal=bool(payload.get("requested_by_principal")),
+            only=payload.get("only"),
+            auto=bool(payload.get("auto")),
         )
         log_safe(
             user_id=payload.get("requested_by"),
@@ -1726,6 +1688,12 @@ def _run_artifacts_refresh(payload: dict) -> dict:
                 coordination().lease_release(lease_name, held_by_us)
             except CoordinationUnavailable:
                 pass
+
+
+def _run_artifacts_filtered_run(payload: dict) -> dict:
+    from src.artifacts.filtered_runs import filtered_runs
+
+    return filtered_runs().run_job(payload)
 
 
 #: Wall-clock budget for one ``knowledge-packaging`` run (TCRD-296 synthesis
@@ -1936,6 +1904,26 @@ def _run_corpus_extraction_shard(payload: dict) -> dict:
     return run_shard_crawl(payload)
 
 
+def _run_sharepoint_folder_reindex(payload: dict) -> dict:
+    from app.instance_config import feature_enabled
+
+    if not feature_enabled("sharepoint", "enabled", env_var="AGNES_SHAREPOINT_ENABLED", default=False):
+        raise RuntimeError("sharepoint-folder-reindex: sharepoint.enabled is false — refusing to run")
+
+    from app.auth.access import can_access_collection
+    from connectors.sharepoint.folder_reindex import run_folder_reindex
+    from src.agent_scope_intersection import resolve_agent_authority
+
+    agent_id = payload.get("requested_by_agent")
+    if agent_id:
+        allowed = resolve_agent_authority(str(agent_id)).get("collection", frozenset())
+        return run_folder_reindex(payload, can_access=lambda collection_id: collection_id in allowed)
+    requested_by = str(payload["requested_by"])
+    return run_folder_reindex(
+        payload, can_access=lambda collection_id: can_access_collection(requested_by, collection_id)
+    )
+
+
 def _run_sharepoint_acl_sync(payload: dict) -> dict:
     """Thin delegate to ``connectors.sharepoint.acl_sync.run_acl_sync`` — the
     sync body (read → classify → resolve → diff → write, per-connection
@@ -2070,12 +2058,16 @@ def _run_session_facets(payload: dict) -> dict:
     return run_session_facets(payload)
 
 
-def _run_next_action_mining(payload: dict) -> dict:
-    """``next-action-mining`` (spec 2026-09-16 §3) — lazy import, same
-    posture as ``_run_session_facets``."""
-    from app.worker.kinds_next_action_mining import run_next_action_mining
+def _run_chat_upload_pdf_convert(payload: dict) -> dict:
+    from app.worker.kinds_chat_pdf_convert import run_chat_upload_pdf_convert
 
-    return run_next_action_mining(payload)
+    return run_chat_upload_pdf_convert(payload)
+
+
+def _run_corporate_memory_improve(payload: dict) -> dict:
+    from app.worker.kinds_corporate_memory import run_corporate_memory_improve
+
+    return run_corporate_memory_improve(payload)
 
 
 def _run_session_topics_assign(payload: dict) -> dict:
@@ -2212,6 +2204,12 @@ def _run_artifacts_expiry_reminders(payload: dict) -> dict:
     return run_expiry_reminders(payload)
 
 
+def _run_certified_queries_check(payload: dict) -> dict:
+    from app.worker.kinds_certified_query_checks import run_certified_queries_check
+
+    return run_certified_queries_check(payload)
+
+
 def _run_wallet_reconcile(payload: dict) -> dict:
     from app.worker.kinds_wallet_reconcile import run_wallet_reconcile
 
@@ -2240,6 +2238,18 @@ def _run_agent_job_sweep(payload: dict) -> dict:
     from app.worker.kinds_agent_run import run_agent_job_sweep
 
     return run_agent_job_sweep(payload)
+
+
+def _run_voice_call_post(payload: dict) -> dict:
+    from app.worker.kinds_voice import run_voice_call_post
+
+    return run_voice_call_post(payload)
+
+
+def _run_voice_call_sweep(payload: dict) -> dict:
+    from app.worker.kinds_voice import run_voice_call_sweep
+
+    return run_voice_call_sweep(payload)
 
 
 def _run_wallet_catalog_sync(payload: dict) -> dict:
@@ -2346,15 +2356,6 @@ def register_all_kinds() -> None:
         JobKind(
             name="session-collector",
             handler=_run_session_collector,
-            lane=LIGHT_LANE,
-            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
-            retry_in_seconds=300,
-        )
-    )
-    register_kind(
-        JobKind(
-            name="corporate-memory",
-            handler=_run_corporate_memory,
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=300,
@@ -2562,6 +2563,15 @@ def register_all_kinds() -> None:
     )
     register_kind(
         JobKind(
+            name="artifacts-filtered-run",
+            handler=_run_artifacts_filtered_run,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=60,
+        )
+    )
+    register_kind(
+        JobKind(
             name="artifact-mention-deliver",
             handler=_run_artifact_mention_deliver,
             lane=LIGHT_LANE,
@@ -2579,6 +2589,15 @@ def register_all_kinds() -> None:
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             # No retry: the next 15-minute tick picks up whatever is still
             # pending, and a notice is claimed once whatever happens here.
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="certified-queries-check",
+            handler=_run_certified_queries_check,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=None,
         )
     )
@@ -2613,6 +2632,24 @@ def register_all_kinds() -> None:
         JobKind(
             name="agent-job-sweep",
             handler=_run_agent_job_sweep,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="voice-call-post",
+            handler=_run_voice_call_post,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=60,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="voice-call-sweep",
+            handler=_run_voice_call_sweep,
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=None,
@@ -2700,6 +2737,16 @@ def register_all_kinds() -> None:
             retry_in_seconds=None,
             # ...UNLESS the raised exception is a TRANSIENT infrastructure
             # fault (TCRD-296 C.11) — see `_TRANSIENT_INGEST_RETRY_S`.
+            transient_retry_in_seconds=_TRANSIENT_INGEST_RETRY_S,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="sharepoint-folder-reindex",
+            handler=_run_sharepoint_folder_reindex,
+            lane=INTERACTIVE_LANE,
+            lease_seconds=_DEFAULT_EXTRACTION_LEASE_S,
+            retry_in_seconds=None,
             transient_retry_in_seconds=_TRANSIENT_INGEST_RETRY_S,
         )
     )
@@ -2807,6 +2854,15 @@ def register_all_kinds() -> None:
     )
     register_kind(
         JobKind(
+            name="chat-upload-pdf-convert",
+            handler=_run_chat_upload_pdf_convert,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=60,
+        )
+    )
+    register_kind(
+        JobKind(
             name="client-session-projection",
             handler=_run_client_session_projection,
             lane=LIGHT_LANE,
@@ -2816,10 +2872,8 @@ def register_all_kinds() -> None:
     )
     register_kind(
         JobKind(
-            # spec 2026-09-16 §3: deterministic, no LLM; the handler no-ops on
-            # a DuckDB-backed instance, so registering unconditionally is safe.
-            name="next-action-mining",
-            handler=_run_next_action_mining,
+            name="corporate-memory-improve",
+            handler=_run_corporate_memory_improve,
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=300,

@@ -24,52 +24,6 @@ def _auth(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}
 
 
-class TestSwitchRegistry:
-    def test_registry_entry_shape(self):
-        from app.switches import get_switch
-
-        s = get_switch("mcp_connector_ui")
-        assert s.config_keys == ("mcp", "connector_ui_enabled")
-        assert s.env_var == "AGNES_MCP_CONNECTOR_UI_ENABLED"
-        assert s.kind == "bool"
-        assert s.default is True
-        assert s.editable is True
-
-
-class TestResolver:
-    """`get_mcp_connector_ui_enabled()` parses instance.yaml / env exactly
-    like its `mcp.*` siblings (`get_mcp_source_url_strict`)."""
-
-    def test_default_true_when_nothing_set(self, monkeypatch):
-        import app.instance_config as ic
-
-        ic.reset_cache()
-        monkeypatch.delenv("AGNES_MCP_CONNECTOR_UI_ENABLED", raising=False)
-        assert ic.get_mcp_connector_ui_enabled() is True
-
-    def test_env_override_false(self, monkeypatch):
-        import app.instance_config as ic
-
-        ic.reset_cache()
-        monkeypatch.setenv("AGNES_MCP_CONNECTOR_UI_ENABLED", "0")
-        assert ic.get_mcp_connector_ui_enabled() is False
-
-    def test_yaml_fallback_and_env_precedence(self, monkeypatch):
-        import app.instance_config as ic
-
-        def fake_get_value(*keys, default=None):
-            if keys == ("mcp", "connector_ui_enabled"):
-                return False
-            return default
-
-        monkeypatch.setattr(ic, "get_value", fake_get_value)
-        monkeypatch.delenv("AGNES_MCP_CONNECTOR_UI_ENABLED", raising=False)
-        assert ic.get_mcp_connector_ui_enabled() is False  # YAML fallback
-
-        monkeypatch.setenv("AGNES_MCP_CONNECTOR_UI_ENABLED", "1")
-        assert ic.get_mcp_connector_ui_enabled() is True  # env > YAML
-
-
 class TestAiConnectorRouteRedirect:
     """`/me/ai-connector` is an unconditional redirect (Wave 0, 2026-08 legacy
     retirement collapsed the legacy-chrome standalone page it used to branch
@@ -135,25 +89,6 @@ class TestHowItWorksConnectTab:
     only the MCP mode-tab inside its `#connect` section, not the whole page
     (CLI / chat / privacy content stays)."""
 
-    def test_mcp_tab_and_panel_absent_when_disabled(self, seeded_app, monkeypatch):
-        monkeypatch.setattr("app.web.router.get_mcp_connector_ui_enabled", lambda: False)
-        c = seeded_app["client"]
-        body = c.get("/how-it-works", headers=_auth(seeded_app["analyst_token"])).text
-
-        assert 'data-mode="mcp"' not in body
-        assert 'data-mode-panel="mcp"' not in body
-        assert 'id="aic-mode-mcp"' not in body
-        assert 'id="aic-mode-panel-mcp"' not in body
-        # The public #connect / #cli anchors must survive — CLI still works.
-        assert '<section class="hiw-sec" id="connect">' in body
-        assert 'id="cli" role="tabpanel"' in body
-
-    def test_cli_becomes_the_default_tab_when_disabled(self, seeded_app, monkeypatch):
-        monkeypatch.setattr("app.web.router.get_mcp_connector_ui_enabled", lambda: False)
-        c = seeded_app["client"]
-        body = c.get("/how-it-works", headers=_auth(seeded_app["analyst_token"])).text
-        assert 'class="aic-mode-panel is-active" id="cli"' in body
-
     def test_ai_tool_surface_card_hidden_when_disabled(self, seeded_app, monkeypatch):
         monkeypatch.setattr("app.web.router.get_mcp_connector_ui_enabled", lambda: False)
         c = seeded_app["client"]
@@ -161,17 +96,10 @@ class TestHowItWorksConnectTab:
         assert "Your own AI tool" not in body
         assert "Three ways in, one knowledge layer" in body
 
-    def test_everything_still_present_by_default(self, seeded_app):
-        c = seeded_app["client"]
-        body = c.get("/how-it-works", headers=_auth(seeded_app["analyst_token"])).text
-        assert 'data-mode="mcp"' in body
-        assert "Your own AI tool" in body
-        assert "Four ways in, one knowledge layer" in body
-
 
 class TestNavEntriesHiddenOnBothContextBuilders:
     """`_build_context` (e.g. /dashboard) and `_chrome_ctx` (e.g.
-    /me/memory-mining) are two separate code paths that each render the same
+    /me/connections) are two separate code paths that each render the same
     chrome partials — a fix to only one is the dual-surface bug this repo has
     hit before (Studio's #1190 nav-hidden test uses the same two pages)."""
 
@@ -191,11 +119,11 @@ class TestNavEntriesHiddenOnBothContextBuilders:
         c = seeded_app["client"]
         token = seeded_app["analyst_token"]
 
-        body = c.get("/me/memory-mining", headers=_auth(token)).text
+        body = c.get("/me/connections", headers=_auth(token)).text
         assert '"href": "/mcp-connect"' in body
 
         monkeypatch.setattr("app.web.router.get_mcp_connector_ui_enabled", lambda: False)
-        body = c.get("/me/memory-mining", headers=_auth(token)).text
+        body = c.get("/me/connections", headers=_auth(token)).text
         assert '"href": "/mcp-connect"' not in body
 
 

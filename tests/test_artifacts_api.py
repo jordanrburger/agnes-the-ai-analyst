@@ -25,6 +25,7 @@ from fastapi.testclient import TestClient
 
 from app.api import artifact_comments, artifacts
 from app.artifacts.access import get_current_user, human_id
+from app.instance_config import artifacts_config as _real_artifacts_config
 from tests.artifacts.fakes import FakeObjectStore
 
 _LEVEL_ORDER = ("read", "contribute", "manage", "owner", "admin")
@@ -304,7 +305,19 @@ class FakeArtifactsRepo:
             "finalized_at": None,
         }
 
-    def finalize_version(self, conn, artifact_id, number, *, state, html_bytes, source_bytes, html_sha256) -> None:
+    def finalize_version(
+        self,
+        conn,
+        artifact_id,
+        number,
+        *,
+        state,
+        html_bytes,
+        source_bytes,
+        html_sha256,
+        cover_key=None,
+        cover_sha256=None,
+    ) -> None:
         v = self._versions[(artifact_id, number)]
         v.update(
             state=state, html_bytes=html_bytes, source_bytes=source_bytes, html_sha256=html_sha256, finalized_at=_now()
@@ -718,6 +731,47 @@ def test_visibility_public_refused_when_external_access_denied(
     assert r.status_code == 403 and r.json()["detail"]["error"] == "external_access_denied"
 
 
+def test_create_without_visibility_succeeds_under_deny_with_a_public_default(
+    client: TestClient, auth_headers, fake_service, monkeypatch
+):
+    from app import instance_config as ic
+
+    real = _real_artifacts_config
+    monkeypatch.setattr(
+        ic,
+        "get_value",
+        lambda *k, default=None: (
+            {"enabled": True, "external_access": "deny", "default_visibility": "public"}
+            if k == ("artifacts",)
+            else default
+        ),
+    )
+    resolved = real()
+    assert resolved["default_visibility"] == "instance"
+    monkeypatch.setattr(artifacts, "artifacts_config", lambda: resolved)
+    fake_service.config = resolved
+    r = client.post("/api/artifacts", json={"markdown": "# Hi"}, headers=auth_headers)
+    assert r.status_code == 201, r.text
+    assert r.json()["visibility"] == "instance"
+
+
+def test_explicit_public_is_still_refused_under_deny(client: TestClient, auth_headers, fake_config):
+    fake_config["external_access"] = "deny"
+    r = client.post("/api/artifacts", json={"markdown": "# Hi", "visibility": "public"}, headers=auth_headers)
+    assert r.status_code == 403 and r.json()["detail"]["error"] == "external_access_denied"
+
+
+@pytest.mark.parametrize("external_access, expected", [("allow", True), ("deny", False)])
+def test_list_rows_say_whether_public_links_exist(
+    client: TestClient, auth_headers, created_pub, fake_config, monkeypatch, external_access, expected
+):
+    fake_config["external_access"] = external_access
+    monkeypatch.setattr(artifacts, "artifacts_config", lambda: fake_config)
+    rows = client.get("/api/artifacts", headers=auth_headers).json()["data"]
+    row = next(r for r in rows if r["id"] == created_pub["id"])
+    assert row["capabilities"]["public_links"] is expected
+
+
 def test_password_on_a_signed_in_only_artifact_is_409(client: TestClient, auth_headers, created_pub):
     """Passwords protect public links only; `created_pub` is `instance`."""
     assert created_pub["visibility"] == "instance"
@@ -739,7 +793,6 @@ def test_password_on_a_public_artifact_sets_and_reports_active(
     assert body["has_password"] is True and body["password_active"] is True
 
 
-
 def test_create_with_a_writing_style_and_the_kind_is_enforced_both_ways(client: TestClient, auth_headers, monkeypatch):
     from tests.content_systems.style_fixtures import install_fake_styles
 
@@ -758,7 +811,28 @@ def test_create_with_a_writing_style_and_the_kind_is_enforced_both_ways(client: 
     assert "content_system" in wrong_kind.json()["detail"]["hint"]
 
 
-def test_a_version_omitting_the_writing_style_keeps_it_and_null_clears_it(client: TestClient, auth_headers, monkeypatch):
+def test_create_from_the_report_starter_pins_the_content_system_and_explicit_choices_win(
+    client: TestClient, auth_headers, monkeypatch
+):
+    monkeypatch.setattr(
+        "app.instance_config.get_value",
+        lambda *keys, default=None: "agnes/data-report@1" if keys[-1] == "recommended_content_system" else default,
+    )
+    started = client.post("/api/artifacts", json={"starter": "report"}, headers=auth_headers)
+    assert started.status_code == 201, started.text
+    assert started.json()["content_system_ref"] == "agnes/data-report@1"
+    explicit = client.post(
+        "/api/artifacts",
+        json={"starter": "report", "content_system": "agnes/data-report@2", "markdown": "# Mine"},
+        headers=auth_headers,
+    )
+    assert explicit.status_code == 201, explicit.text
+    assert explicit.json()["content_system_ref"] == "agnes/data-report@2"
+
+
+def test_a_version_omitting_the_writing_style_keeps_it_and_null_clears_it(
+    client: TestClient, auth_headers, monkeypatch
+):
     from tests.content_systems.style_fixtures import install_fake_styles
 
     plain, _ = install_fake_styles(monkeypatch)

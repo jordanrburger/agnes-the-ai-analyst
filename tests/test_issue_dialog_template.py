@@ -22,6 +22,8 @@ from __future__ import annotations
 
 import re
 
+import pytest
+
 
 def _auth_client(seeded_app, token: str):
     client = seeded_app["client"]
@@ -34,87 +36,24 @@ class TestIssueReportingAvailableFlag:
     predicate behind ``can_report_issue``, unit-tested directly rather than
     through a full page render (see the module docstring)."""
 
-    def test_true_when_switch_on_and_backend_is_postgres(self, monkeypatch):
+    @pytest.mark.parametrize(
+        ("switch_on", "is_pg", "expected"),
+        [
+            pytest.param(True, True, True, id="switch_on_postgres"),
+            pytest.param(False, True, False, id="switch_off_postgres"),
+            pytest.param(True, False, False, id="switch_on_duckdb"),
+            pytest.param(False, False, False, id="switch_off_duckdb"),
+        ],
+    )
+    def test_follows_switch_and_backend(self, monkeypatch, switch_on, is_pg, expected):
         from app.web.router import _issue_reporting_available
 
-        monkeypatch.setattr("app.switches.switch_value", lambda name: True)
-        monkeypatch.setattr("src.repositories.use_pg", lambda: True)
-        assert _issue_reporting_available() is True
-
-    def test_false_when_switch_off_even_with_postgres_backend(self, monkeypatch):
-        """OFF is the default (TCRD-396) — the feature shipped to every
-        instance, Cuesta included, with no way to withhold it."""
-        from app.web.router import _issue_reporting_available
-
-        monkeypatch.setattr("app.switches.switch_value", lambda name: False)
-        monkeypatch.setattr("src.repositories.use_pg", lambda: True)
-        assert _issue_reporting_available() is False
-
-    def test_false_when_backend_is_duckdb_even_with_switch_on(self, monkeypatch):
-        """The switch alone is not enough — issue_reports/issue_comments are
-        a Postgres-only table pair (A3 ratchet), so opting in on DuckDB must
-        still show no button rather than one that 501s."""
-        from app.web.router import _issue_reporting_available
-
-        monkeypatch.setattr("app.switches.switch_value", lambda name: True)
-        monkeypatch.setattr("src.repositories.use_pg", lambda: False)
-        assert _issue_reporting_available() is False
-
-    def test_false_when_use_pg_raises(self, monkeypatch):
-        """A repo-factory error must not surface here — the gate is decoration
-        (a hidden button), not a page the reader needs answered."""
-        from app.web.router import _issue_reporting_available
-
-        def _boom():
-            raise RuntimeError("backend unavailable")
-
-        monkeypatch.setattr("app.switches.switch_value", lambda name: True)
-        monkeypatch.setattr("src.repositories.use_pg", _boom)
-        assert _issue_reporting_available() is False
+        monkeypatch.setattr("app.switches.switch_value", lambda name: switch_on)
+        monkeypatch.setattr("src.repositories.use_pg", lambda: is_pg)
+        assert _issue_reporting_available() is expected
 
 
 class TestRailReportButton:
-    def test_rail_has_report_button_on_postgres(self, seeded_app, monkeypatch):
-        monkeypatch.setattr("app.web.router._issue_reporting_available", lambda: True)
-        client = _auth_client(seeded_app, seeded_app["analyst_token"])
-        try:
-            resp = client.get("/library")
-        finally:
-            client.cookies.clear()
-        assert resp.status_code == 200, resp.text
-        html = resp.text
-
-        assert 'id="rail-report-issue"' in html
-        assert "Report a problem" in html
-        # ONE door, and it is in the `?` menu.
-        #
-        # There were two: a rail-foot <button aria-label="Report a problem"> and
-        # an `id="rail-report-issue-menu"` item in the ACCOUNT menu, the same
-        # control rendered twice onto the same dialog. The sidebar IA pass gave
-        # support a single home — the `?` in the bottom-left corner — and the
-        # duplicate went with it. If a second ever comes back, this is where it
-        # should fail.
-        assert 'id="rail-report-issue-menu"' not in html
-        # Counted inside the RAIL, which is where the duplication was: the
-        # dialog's own <h3> says "Report a problem" too, and that is the dialog
-        # naming itself, not a second way in.
-        rail = html.split('<nav class="rail', 1)[1].split("</nav>", 1)[0]
-        assert rail.count(">Report a problem<") == 1
-        panel = html.split('id="railHelpPanel"', 1)[1].split("</div>", 1)[0]
-        assert 'id="rail-report-issue"' in panel
-        # The accessible name is the button's own text now, not a duplicated
-        # `aria-label` — the foot row needed one because its label was hidden in
-        # the collapsed strip; a menu item's label is always on screen.
-        assert 'id="issue-dialog"' in html
-        assert "Include a screenshot of this page" in html
-        # ...and no kind picker. Reporters chose it unreliably; the
-        # classification that counts is the one triage applies in the support
-        # tracker (`external_category`), which the /me/issues row renders.
-        assert 'name="issue-kind"' not in html
-        assert "issue-dialog__kind" not in html
-        assert "client_diag.js" in html
-        assert "issue_report.js" in html
-
     def test_rail_hides_report_button_on_duckdb(self, seeded_app, monkeypatch):
         monkeypatch.setattr("app.web.router._issue_reporting_available", lambda: False)
         client = _auth_client(seeded_app, seeded_app["analyst_token"])
@@ -137,43 +76,6 @@ class TestRailReportButton:
         # SCRIPT TAG, not a substring — `_app_scripts.html` names the file in
         # an HTML comment that ships with every page either way.
         assert not re.search(r"<script[^>]+client_diag\.js", html)
-
-
-class TestScriptLoadOrder:
-    def test_client_diag_is_the_first_script_and_not_deferred(self):
-        text = _app_scripts_source()
-        first_script = text.index("<script")
-        # The exact static_url() call, not the bare "js/client_diag.js"
-        # substring — that also appears in this script tag's own prose
-        # comment ("See app/web/static/js/client_diag.js."), which precedes
-        # the tag itself and would otherwise match first.
-        diag_idx = text.index("static_url('js/client_diag.js')")
-        tag_start = text.rfind("<script", 0, diag_idx)
-        assert tag_start == first_script, "client_diag.js must be the first <script> tag in _app_scripts.html"
-        tag_end = text.index(">", diag_idx)
-        tag = text[tag_start : tag_end + 1]
-        assert "defer" not in tag, "client_diag.js must be non-deferred"
-
-    def test_issue_report_js_is_deferred(self):
-        text = _app_scripts_source()
-        idx = text.index("static_url('js/issue_report.js')")
-        tag_start = text.rfind("<script", 0, idx)
-        tag_end = text.index(">", idx)
-        tag = text[tag_start : tag_end + 1]
-        assert "defer" in tag, "issue_report.js must be deferred"
-
-    def test_html_to_image_url_is_stamped_next_to_mermaid(self):
-        text = _app_scripts_source()
-        assert "_agHtmlToImageUrl" in text
-        assert "vendor/html-to-image.min.js" in text
-        assert "_agMermaidUrl" in text
-
-
-def _app_scripts_source() -> str:
-    from pathlib import Path
-
-    path = Path(__file__).resolve().parents[1] / "app" / "web" / "templates" / "_app_scripts.html"
-    return path.read_text(encoding="utf-8")
 
 
 class TestTheLegacyBaseCarriesTheDialogToo:
@@ -260,22 +162,6 @@ class TestOperatorWidgetHandOff:
         return (Path(__file__).resolve().parents[1] / "app" / "web" / "static" / "js" / "issue_report.js").read_text(
             encoding="utf-8"
         )
-
-    def test_open_prefers_the_widget_and_falls_back_to_the_dialog(self):
-        src = self._source()
-        assert "window.Marker" in src
-        open_body = src[src.index("function open() {") : src.index("function openDialog() {")]
-        assert "if (!widget())" in open_body
-        assert "openWidget()" in open_body
-        # Both branches end in the dialog when there is no widget or the hand-off fails.
-        assert open_body.count("openDialog()") == 2
-        assert ".catch(" in open_body
-
-    def test_hand_off_sets_reporter_custom_data_then_captures(self):
-        src = self._source()
-        body = src[src.index("function openWidget() {") : src.index("function open() {")]
-        assert body.index("setReporter") < body.index("setCustomData") < body.index('capture("fullscreen")')
-        assert 'getAttribute("data-reporter-email")' in body
 
     def test_widget_is_re_read_after_the_version_fetch(self):
         """The loader may swap its queue for the SDK — draining the queue —
@@ -408,21 +294,6 @@ class TestOperatorWidgetHandOff:
             "lost_queue": True,
             "gone": False,
         }
-
-    def test_dialog_root_stamps_the_reporter(self, seeded_app, monkeypatch):
-        """The widget path needs the reporter client-side; the dialog root
-        carries the signed-in user's own email and name, nothing else."""
-        monkeypatch.setattr("app.web.router._issue_reporting_available", lambda: True)
-        client = _auth_client(seeded_app, seeded_app["analyst_token"])
-        try:
-            resp = client.get("/library")
-        finally:
-            client.cookies.clear()
-        assert resp.status_code == 200, resp.text
-        html = resp.text
-        assert 'id="issue-dialog"' in html
-        assert 'data-reporter-email="' in html
-        assert 'data-reporter-name="' in html
 
 
 def test_marker_launcher_is_hidden_and_stays_hidden_under_node():

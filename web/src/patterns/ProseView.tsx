@@ -10,6 +10,7 @@ import {
 import { ApiError } from '../api/errors'
 import { Note } from './Note'
 import { PageHeader, type PageHeaderProps } from './PageHeader'
+import { PageSkeleton } from './PageSkeleton'
 import type { QueryLike } from './IndexPage'
 import { outlineOf, proseRemarkPlugin, sectionsRemarkPlugin, type ProseHeading } from './prose'
 import './patterns.css'
@@ -202,7 +203,13 @@ function ScrollToHash({ source }: { source: string }) {
 
 const MIN_TOC_ENTRIES = 2
 
-function Prose({ source, toc, layout }: { source: string; toc: boolean; layout: ProseLayout }) {
+export interface ProseBlockProps {
+  source: string
+  toc?: boolean
+  layout?: ProseLayout
+}
+
+export function ProseBlock({ source, toc = false, layout = 'article' }: ProseBlockProps) {
   const outline = useMemo(() => outlineOf(source), [source])
   const plugins = useMemo(
     () =>
@@ -243,7 +250,7 @@ export function ProseView<T>({
   failed,
   notFound,
 }: ProseViewProps<T>) {
-  if (query.isPending) return <>{loading}</>
+  if (query.isPending) return <PageSkeleton kind="prose" label={loading} />
   if (query.isError) {
     if (isNotFound(query.error)) return <>{notFound}</>
     return failed !== undefined ? <>{failed}</> : null
@@ -256,7 +263,7 @@ export function ProseView<T>({
       <article className="prose-view__article">
         <PageHeader {...header(entity)} />
         {notes && <div className="prose-view__notes">{notes(entity)}</div>}
-        <Prose source={source(entity)} toc={toc} layout={layout} />
+        <ProseBlock source={source(entity)} toc={toc} layout={layout} />
         {footer && <footer className="prose-view__footer">{footer(entity)}</footer>}
       </article>
     </div>

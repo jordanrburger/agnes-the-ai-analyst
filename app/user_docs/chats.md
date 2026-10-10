@@ -98,6 +98,22 @@ landed: in a conversation opened from the artifact, {{ brand }} answers
 with it; in any other chat you find it in the tool's result in the
 conversation.
 
+Every other artifact action reads the same way: sharing or unsharing,
+moving to the trash or deleting permanently, changing settings or the link
+password, choosing which version readers see, sending updates to another
+service, decisions, access requests, watches and design systems. The card
+names the action and the document in one sentence — "{{ brand }} wants to
+**share** *Q3 review* with dana@example.com as Editor" — and lists each
+setting the action changes in plain words, naming people, decisions and
+addresses where you are allowed to see them. It warns you first when the
+action cannot be undone, opens the document to more people (anyone with the
+link, or everyone signed in), or sends information to an address outside
+{{ brand }}, and it tells you when the action will fail even if you allow
+it, so you can deny it and ask again. A link password is never shown; the
+card says one is set. The raw call stays behind **Technical details**.
+The same card appears in the preview conversation when you build an
+[agent](/documentation/agents).
+
 If your connection drops while you send, the message is marked **Not sent**
 with a **Resend** button, so nothing you typed is lost. A message
 {{ brand }} refuses before it is sent — an attached artifact you cannot
@@ -118,6 +134,45 @@ are typing is also kept if you reload the page in the same browser tab, until
 the message has actually gone out; opening a link that starts the chat with a
 question puts that question in the box instead.
 
+### If you reload while an answer is being written
+
+An answer is saved only when it is finished, so a page you reload mid-answer
+shows your question with nothing after it. {{ brand }} checks whether the
+answer is still running and says so: the working indicator while it is, or
+"This answer may still be running" when it can only infer that from your last
+question. If it cannot tell, the page says it cannot confirm. This check is a
+best effort, not a guarantee: a stalled or lost answer is never reported as
+finished, so the message can stay up until you send something new or the answer
+appears. When the answer lands, the page loads it by itself, and the check
+pauses while the tab is in the background.
+
+### If the server restarts while an answer is being written
+
+When your administrator has turned on durable answers, an answer that is being
+written when {{ brand }} restarts, or when the server running it is lost, ends
+as interrupted. You keep the part that had been written, and the conversation
+shows it marked as interrupted. Your question is not sent again by itself, so
+ask it again if you still need the answer. Work the answer had already done in
+files is kept; what was only in the assistant's memory, or a step still in
+progress, is lost. For a short moment after the restart the page says
+"Finishing the interrupted answer…" while {{ brand }} makes sure the old
+answer has really stopped, and then lets you continue. Only one server runs a
+conversation at a time, so a page that reaches the wrong server waits and
+retries for up to two minutes before it asks you to reload.
+
+### Stopping an answer
+
+Press **Stop** while an answer is being written. When your administrator has
+turned on durable answers, Stop also works after you reload the page or lose the
+connection. {{ brand }} first says "Stop requested" and keeps checking; it says
+"Stopped" only once it has proof the answer is no longer running. If the answer
+had already finished by then, the page says "Stopped — the answer had already
+finished" and keeps the answer. Questions you had sent that were waiting behind
+the stopped answer are marked "Not answered — send again". If {{ brand }} cannot
+get that proof after several tries, the page says "Stop not confirmed" and the
+answer may still be running; it never claims the answer stopped. Proof that
+arrives later still turns it into "Stopped". In a terminal, `agnes chat stop <conversation id>` does the same.
+
 ### If you send messages very quickly
 
 Sending several messages within a few seconds trips a short burst limit.
@@ -125,6 +180,16 @@ Sending several messages within a few seconds trips a short burst limit.
 conversation as it was; the message you sent was not lost, send it again after
 the wait. A script reading the conversation through the API gets the same
 wait as `retry_after_seconds` on the `RUN_ERROR` event (code `rate_limited`).
+
+### If an answer is paused to prevent runaway spend
+
+An answer that uses an unusually large amount of AI in one go — many tool
+calls, several background tasks running at once — is paused partway through
+as a safety measure. It is not a limit anyone set and has nothing to do with
+your budget. {{ brand }} says the answer was paused, and anything it had
+started in the background is stopped too. Press **Continue**, or send
+"continue" from Slack, to pick up where it left off; the background tasks do
+not restart on their own, so ask again for any you still need.
 
 ### If you hit your conversation limit
 
@@ -236,7 +301,26 @@ Good to know:
   already running reaches the assistant as its extracted text rather than the
   original file. Images, charts and layout in the document are not included,
   and the assistant says so. Start a new conversation if you need it to see
-  the original.
+  the original. A document with no readable text (a scan, a password-protected
+  or damaged file) cannot be delivered this way, and the assistant is told
+  why. When several large documents arrive in one message, the extra ones
+  reach the assistant with a later message.
+- A Word, PowerPoint, OpenDocument or RTF file of more than about 640 KiB that
+  you send in the middle of a conversation, and that cannot be read directly or
+  has a format with no text reader (`.doc`, `.ppt`, `.odt`, `.odp`, `.rtf`,
+  `.potx`), is converted to PDF by {{ brand }} in the background; smaller
+  files are sent to the assistant as they are. Your original is never changed.
+  The assistant receives the text of the PDF with your next message once the
+  conversion has finished, so send another message when the file in your sent
+  message says Converted to PDF. That label, and the one in the attachment
+  picker, shows the state of each file: Converting to PDF, Converted to PDF, or a
+  note that the conversion failed, was refused or is unavailable. A document whose contents expand to an unusually large size, or
+  that links to pictures or files stored elsewhere, is refused, and Excel files
+  are not converted. On a server that cannot run the conversion without network
+  access, `.doc`, `.ppt`, `.odt`, `.odp` and `.rtf` files show as unavailable and
+  are tried again later; ask your administrator. When conversion does not
+  happen, the assistant is told the file could not be read. An administrator can
+  turn the conversion off or change its limits in server configuration.
 - Two conversations can each have their own file with the same name, for
   example `data.csv`. Each conversation reads its own, and adding a file in
   one never changes the other's. Adding a file with the same name to the
@@ -265,7 +349,9 @@ Ask for the form you need and {{ brand }} delivers it in one of these ways:
   **Download** and **Save to Library** (so you keep it after the
   conversation). When you come back to a conversation, the chips return on
   the answer that made each file. Helper scripts an agent leaves next to a
-  document do not get a chip. Every file of the conversation, scripts
+  document do not get a chip, and {{ brand }} asks the assistant to save
+  deliverables directly in `outputs/`: a file in a subfolder of it is not listed
+  and cannot be restored once the session has ended. Every file of the conversation, scripts
   included, is in the **Files** panel, opened with the **Files** button at the top
   of the conversation. On a phone, tap the "N files" link under the
   conversation title, or **Session files** in the ⋮ menu. Click a file's name
@@ -354,9 +440,13 @@ you found:
   steps {{ brand }} took — as text you can paste into an email, a document
   or a ticket. This is also the most useful thing to send someone who is
   helping you with a wrong or confusing answer. On a phone it's in the
-  conversation's ⋮ menu. Token, cookie and API-key values in the request
-  and response headers of a step are masked in the copied text, as they are
-  on screen; what is stored for the conversation is unchanged.
+  conversation's ⋮ menu. Each step appears where it happened in the answer,
+  with what it was given and what came back (or the error it hit); a very
+  long result is shortened and says how long it was. `agnes chat transcript
+  <id>` prints the same. Token, cookie, API-key and payment values in the
+  request and response headers of a step — including header lines in
+  `curl -v` output and `-H` arguments in a command — are masked in the
+  copied text, as they are on screen; what is stored for the conversation is unchanged.
 - **Share the result, not the chat.** Save a file to your
   [Library](/library) and share it from there (see
   [Finding and adding data](/documentation/finding-data)), or publish it as

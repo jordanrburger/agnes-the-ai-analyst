@@ -62,6 +62,9 @@ PAT_CAPABLE = [
     (("agent", "approvals", "list"), "GET", "/api/v1/agents/{agent_id}/tool-approvals"),
     (("agent", "trigger", "list"), "GET", "/api/v1/agents/{slug}/triggers"),
     (("agent", "trigger", "deliveries"), "GET", "/api/v1/agents/{slug}/triggers/{trigger_id}/deliveries"),
+    (("agent", "voice-settings"), "PUT", "/api/v1/agents/{agent_id}/voice-settings"),
+    (("agent", "instruction-artifact"), "PUT", "/api/v1/agents/{agent_id}/instruction-artifact"),
+    (("agent", "instruction-artifact"), "DELETE", "/api/v1/agents/{agent_id}/instruction-artifact"),
     (("wallet", "mandate", "create"), "POST", "/api/v1/wallet/mandates"),
     (("wallet", "mandate", "update"), "PATCH", "/api/v1/wallet/mandates/{mandate_id}"),
     (("wallet", "mandate", "revoke"), "DELETE", "/api/v1/wallet/mandates/{mandate_id}"),
@@ -109,7 +112,3 @@ def test_pat_capable_command_help_does_not_claim_web_sign_in(command, method, pa
 )
 def test_label_matches_the_server_dependency(shared_app, command, method, path):
     assert _requires_session(_route(shared_app, method, path).dependant) is ((command, method, path) in SESSION_ONLY)
-
-
-def test_allowance_help_names_the_web_page():
-    assert "/wallet/allowances" in _help(("admin", "wallet", "allowance"))

@@ -1,5 +1,5 @@
 {% extends "base_admin.html" %}
-{% block title %}MCP source detail — {{ config.INSTANCE_NAME }}{% endblock %}
+{% block title %}{% if source_missing %}MCP source not found{% else %}MCP source detail{% endif %} — {{ config.INSTANCE_NAME }}{% endblock %}
 
 {% block head_extra %}
 {# The edit form's three `<select>`s (transport/scope/auth-method) each get
@@ -93,7 +93,7 @@
   .src-card {
     background: var(--ds-surface);
     border: 1px solid var(--ds-border);
-    border-radius: 12px;
+    border-radius: var(--ds-radius-card);
     margin-bottom: 18px;
     overflow: hidden;
   }
@@ -213,6 +213,13 @@
   }
   .test-result.ok  { background: var(--ds-accent-success-bg); border: 1px solid var(--ds-accent-success-line); color: var(--ds-accent-success-ink); display: block; }
   .test-result.err { background: var(--ds-accent-danger-bg);  border: 1px solid var(--ds-accent-danger-line);  color: var(--ds-accent-danger-ink);  display: block; }
+  .last-check { margin-top: 14px; font-size: 13px; color: var(--ds-text-primary); }
+  .last-check h4 { margin: 0 0 6px; font-size: 13px; font-weight: 600; }
+  .last-check p { margin: 2px 0; }
+  .last-check .lc-muted { color: var(--ds-text-secondary); }
+  .last-check .lc-ok { color: var(--ds-accent-success-ink); }
+  .last-check .lc-failed { color: var(--ds-accent-danger-ink); }
+  .last-check .lc-message { font-family: var(--font-mono, ui-monospace, monospace); font-size: 12px; word-break: break-word; }
 
   /* Toast */
   .toast-stack {
@@ -232,10 +239,16 @@
 {% endblock %}
 
 {% block admin_content %}
+{% if source_missing %}
+{% import "macros/_state.html" as state %}
+<a class="src-back" href="/admin/mcp-sources">&larr; All MCP sources</a>
+{{ state.panel('nothing_found', "This MCP source doesn't exist",
+               body='It may have been removed, or the link has a typo.') }}
+{% else %}
 <div class="mcp-detail-page">
   <a class="src-back" href="/admin/mcp-sources">&larr; All MCP sources</a>
 
-  {% set page_hero_eyebrow = "Agent Experience" %}
+  {% set page_hero_eyebrow = "Agent experience" %}
   {% set page_hero_title %}<span class="src-hero-title"><span id="hero-icon-slot" class="mcp-icon-slot mcp-icon-slot--lg"></span><span>MCP source &middot; <span id="hero-source-name">…</span></span></span>{% endset %}
   {% set page_hero_plain = True %}
   {% set page_hero_subtitle = "Configure the connection, introspect to discover tools, and curate which ones become materialized tables or passthrough lookups." %}
@@ -267,6 +280,8 @@
           <tr><th>Auth method</th><td id="cfg-auth-method">…</td></tr>
           <tr><th>Auth secret env</th><td id="cfg-auth-secret-env" class="mono">…</td></tr>
           <tr><th>Enabled</th><td id="cfg-enabled">…</td></tr>
+          <tr><th>Created by</th><td id="cfg-created-by">{% if created_by %}{% if created_by.kind == 'agent' %}agent {{ created_by.display }}{% if created_by.funded_by %} (funded by {{ created_by.funded_by.display or created_by.funded_by.id }}){% endif %}{% else %}{{ created_by.label or created_by.display or created_by.id }}{% endif %}{% else %}unknown{% endif %}</td></tr>
+          <tr><th>Created at</th><td id="cfg-created-at">{{ created_at or "—" }}</td></tr>
         </table>
       </div>
 
@@ -371,6 +386,21 @@
       </div>
 
       <div id="test-result" class="test-result"></div>
+      <div id="last-check" class="last-check">
+        <h4>Last check</h4>
+        {% if not last_check or not last_check.available %}
+        <p class="lc-muted">Unavailable — keeping a last check needs Postgres.</p>
+        {% elif not last_check.checked_at %}
+        <p class="lc-muted">Not checked yet.</p>
+        {% else %}
+        <p class="{{ 'lc-ok' if last_check.outcome == 'reachable' else 'lc-failed' }}">{{ 'OK' if last_check.outcome == 'reachable' else last_check.outcome }} at <time datetime="{{ last_check.checked_at }}">{{ last_check.checked_at }}</time></p>
+        <p class="lc-muted">Last OK: {{ last_check.ok_at or "never" }}</p>
+        {% endif %}
+        {% if last_check and last_check.error %}
+        <p class="lc-muted">{{ "Last error (before the latest successful check)" if last_check.outcome == "reachable" else "Last error" }}: {{ last_check.error.at }} · phase {{ last_check.error.phase }} · {{ last_check.error["class"] }}{% if last_check.error.http_status %} · HTTP {{ last_check.error.http_status }}{% endif %}</p>
+        {% if last_check.error.message %}<p class="lc-message">{{ last_check.error.message }}</p>{% endif %}
+        {% endif %}
+      </div>
     </div>
   </div>
 
@@ -643,12 +673,12 @@
   function sourceStatus(s) {
     if (!s.enabled) return { label: 'Disabled', cls: 'status-disabled' };
     if (s.url_policy_verdict && s.url_policy_verdict.verdict === 'would_refuse') {
-      return { label: 'Error', cls: 'status-error' };
+      return { label: 'URL refused', cls: 'status-error' };
     }
     if (s.scope === 'per_user' && (s.enabled_tool_count || 0) > 0) return { label: 'Per user', cls: 'status-per-user' };
     const auth = (s.auth_method || '').toLowerCase();
     if (auth === 'bearer' && !s.has_credential) return { label: 'Needs auth', cls: 'status-needs-auth' };
-    if ((s.enabled_tool_count || 0) > 0) return { label: 'Connected', cls: 'status-connected' };
+    if ((s.enabled_tool_count || 0) > 0) return { label: 'Ready', cls: 'status-connected' };
     if (auth === 'oauth') return { label: 'Needs auth', cls: 'status-needs-auth' };
     return { label: 'Needs setup', cls: 'status-needs-setup' };
   }
@@ -997,7 +1027,11 @@ document.getElementById("test-btn").addEventListener("click", async () => {
   try {
     const r = await fetch(`${SOURCE_API}/test`, { method: "POST", credentials: "include" });
     const data = await r.json().catch(() => ({}));
-    if (r.ok && data.ok) {
+    if (data.last_check) renderLastCheck(data.last_check);
+    if (r.ok && data.checked === false) {
+      out.className = "test-result err";
+      out.textContent = "Not checked — blocked by " + (data.blocked_reason || "policy") + ".";
+    } else if (r.ok && data.ok) {
       out.className = "test-result ok";
       out.textContent = `OK — discovered ${data.tool_count} tool(s).`;
     } else {
@@ -1011,6 +1045,29 @@ document.getElementById("test-btn").addEventListener("click", async () => {
     btn.disabled = false;
   }
 });
+
+function renderLastCheck(lc) {
+  const el = document.getElementById("last-check");
+  if (!el) return;
+  const rows = ["<h4>Last check</h4>"];
+  if (!lc || !lc.available) {
+    rows.push('<p class="lc-muted">Unavailable — keeping a last check needs Postgres.</p>');
+  } else if (!lc.checked_at) {
+    rows.push('<p class="lc-muted">Not checked yet.</p>');
+  } else {
+    const ok = lc.outcome === "reachable";
+    rows.push(`<p class="${ok ? "lc-ok" : "lc-failed"}">${esc(ok ? "OK" : lc.outcome)} at <time datetime="${esc(lc.checked_at)}">${esc(lc.checked_at)}</time></p>`);
+    rows.push(`<p class="lc-muted">Last OK: ${esc(lc.ok_at || "never")}</p>`);
+  }
+  const err = lc && lc.error;
+  if (err) {
+    const label = lc.outcome === "reachable" ? "Last error (before the latest successful check)" : "Last error";
+    const status = err.http_status ? ` · HTTP ${esc(err.http_status)}` : "";
+    rows.push(`<p class="lc-muted">${label}: ${esc(err.at)} · phase ${esc(err.phase)} · ${esc(err.class)}${status}</p>`);
+    if (err.message) rows.push(`<p class="lc-message">${esc(err.message)}</p>`);
+  }
+  el.innerHTML = rows.join("");
+}
 
 // ── Vault secret set / rotate / clear ──────────────────────────────────
 const SECRET_API = `${SOURCE_API}/secret`;
@@ -1840,4 +1897,5 @@ if (CONNECT_ERROR || JUST_CONNECTED) {
   await loadRegistered();
 })();
 </script>
+{% endif %}
 {% endblock %}

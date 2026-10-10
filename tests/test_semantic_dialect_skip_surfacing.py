@@ -90,9 +90,9 @@ class TestWarehouseOnlyMetricPill:
     def test_model_detail_page_shows_the_warehouse_only_count(self, seeded_app):
         _seed_model()
         c = seeded_app["client"]
-        r = c.get(f"/semantic-layer/{_SLUG}", headers=_auth(seeded_app["admin_token"]))
+        r = c.get(f"/api/semantic-models/{_SLUG}/overview", headers=_auth(seeded_app["admin_token"]))
         assert r.status_code == 200, r.text
-        assert "1 metric run server-side only (warehouse dialect)" in r.text
+        assert r.json()["warehouse_only_metric_count"] == 1
 
     def test_no_pill_when_every_metric_is_locally_runnable(self, seeded_app):
         from src.repositories import semantic_model_repo
@@ -126,6 +126,6 @@ class TestWarehouseOnlyMetricPill:
             validated_at=None,
         )
         c = seeded_app["client"]
-        r = c.get("/semantic-layer/clean_model", headers=_auth(seeded_app["admin_token"]))
+        r = c.get("/api/semantic-models/clean_model/overview", headers=_auth(seeded_app["admin_token"]))
         assert r.status_code == 200, r.text
-        assert "run server-side only (warehouse dialect)" not in r.text
+        assert r.json()["warehouse_only_metric_count"] == 0

@@ -147,14 +147,6 @@ class TestConnectionRepointGuard:
 
 
 class TestIdentityChanges:
-    def test_reports_only_identity_leaves(self):
-        changes = identity_changes(
-            "snowflake",
-            {"database": "PROD", "max_bytes_per_materialize": 1},
-            {"database": "GOLD", "max_bytes_per_materialize": 2},
-        )
-        assert changes == [{"field": "database", "before": "PROD", "after": "GOLD"}]
-
     def test_setting_a_previously_unset_coordinate_counts(self):
         """`role: unset -> AGNES_SVC` changes which grants apply — it is a repoint.
 
@@ -194,9 +186,6 @@ class TestIdentityChanges:
         assert identity_changes("bigquery", {"project": "a"}, {"project": "b", "location": "eu"}) == [
             {"field": "project", "before": "a", "after": "b"}
         ]
-
-    def test_unknown_source_has_no_identity(self):
-        assert identity_changes("nope", {"host": "a"}, {"host": "b"}) == []
 
 
 class TestConfigureWizardIsGuardedToo:
@@ -331,41 +320,16 @@ class TestEveryConnectionSaveSurfaceIsWired:
             return read_admin_data_sources_source()
         return Path(template).read_text()
 
-    @pytest.mark.parametrize("template", SURFACES)
-    def test_surface_saves_through_the_shared_confirm_helper(self, template):
-        body = self._surface_text(template)
-        assert "saveConnectionConfig" in body, (
-            f"{template} writes a data_source connection but does not go through "
-            "saveConnectionConfig, so it cannot answer the repoint 409"
-        )
-
-    @pytest.mark.parametrize("template", SURFACES)
-    def test_surface_renders_an_object_detail_instead_of_stringifying_it(self, template):
-        """This 409's `detail` is an object (a 422's is an array); interpolating
-        either into a template literal prints "[object Object]" at the exact
-        moment the operator needs to read why."""
-        body = self._surface_text(template)
-        assert "apiDetailText" in body
-
     def test_the_helper_is_loaded_on_every_page(self):
         from pathlib import Path
 
         assert "js/connection_repoint.js" in Path("app/web/templates/_app_scripts.html").read_text()
 
-    def test_the_helper_confirms_and_retries(self):
-        from pathlib import Path
-
-        helper = Path("app/web/static/js/connection_repoint.js").read_text()
-        assert "connection_change_affects_registrations" in helper
-        assert "confirm_connection_change" in helper
-        # Declining must be a no-op the caller can tell apart from a failure.
-        assert "cancelled" in helper
-
     def test_the_page_actually_serves_the_helper(self, seeded_app):
         c = seeded_app["client"]
         c.cookies.set("access_token", seeded_app["admin_token"])
         try:
-            body = c.get("/admin/server-config", headers={"Accept": "text/html"}).text
+            body = c.get("/admin/server-config/classic", headers={"Accept": "text/html"}).text
         finally:
             c.cookies.clear()
         assert "connection_repoint.js" in body

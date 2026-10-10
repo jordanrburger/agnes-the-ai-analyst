@@ -68,6 +68,7 @@ from __future__ import annotations
 import json
 import uuid
 from datetime import datetime, timedelta, timezone
+from collections.abc import Callable
 from typing import Any, Dict, List, Optional, Sequence
 
 import sqlalchemy as sa
@@ -373,6 +374,21 @@ class JobsPgRepository:
         with self._engine.connect() as conn:
             rows = conn.execute(sa.text(sql), params).mappings().all()
         return [self._decode(dict(r)) for r in rows]
+
+    def latest_clean_folder_job_start(self, kind: str, collection_id: str, folder: str) -> Optional[datetime]:
+        with self._engine.connect() as conn:
+            return conn.execute(
+                sa.text(
+                    "SELECT started_at FROM jobs "
+                    "WHERE kind = :kind AND status = 'done' "
+                    "AND CAST(payload_json AS jsonb)->>'collection_id' = :collection_id "
+                    "AND (LOWER(:folder) = LOWER(CAST(payload_json AS jsonb)->>'rel_path') "
+                    "  OR starts_with(LOWER(:folder), LOWER(CAST(payload_json AS jsonb)->>'rel_path') || '/')) "
+                    "AND COALESCE((CAST(payload_json AS jsonb)->'result'->>'files_failed')::int, 0) = 0 "
+                    "ORDER BY started_at DESC LIMIT 1"
+                ),
+                {"kind": kind, "collection_id": collection_id, "folder": folder},
+            ).scalar_one_or_none()
 
     def counts_by_kind(self, kinds: List[str]) -> Dict[str, Dict[str, int]]:
         """``{kind: {"queued": n, "running": n}}`` for each of ``kinds``, in
@@ -684,7 +700,11 @@ class JobsPgRepository:
             ).first()
         return mutated is not None
 
-    def reap_exhausted(self, now: Optional[datetime] = None) -> List[Dict[str, Any]]:
+    def reap_exhausted(
+        self,
+        now: Optional[datetime] = None,
+        on_reaped: Optional[Callable[[Any, List[Dict[str, Any]]], None]] = None,
+    ) -> List[Dict[str, Any]]:
         """Finalize stuck ``'running'`` jobs whose lease has expired AND
         which have already exhausted their attempts. Mirrors
         ``JobsRepository.reap_exhausted`` — see that module's docstring for
@@ -723,4 +743,7 @@ class JobsPgRepository:
                 .mappings()
                 .all()
             )
-        return [self._decode(dict(r)) for r in rows]
+            reaped = [self._decode(dict(r)) for r in rows]
+            if on_reaped is not None and reaped:
+                on_reaped(conn, reaped)
+        return reaped

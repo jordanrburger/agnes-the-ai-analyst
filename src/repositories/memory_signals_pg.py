@@ -1,8 +1,9 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import secrets
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from datetime import datetime
 from typing import Any
 
@@ -16,8 +17,22 @@ CAPTURE_COMPLETE = "complete"
 CAPTURE_PENDING = "pending"
 CAPTURE_ABANDONED = "abandoned"
 _CHUNK = 500
+ORIGIN_SESSION_ANALYSIS = "session_analysis"
+ORIGIN_EXPLICIT_CAPTURE = "explicit_capture"
+ORIGIN_EXTERNAL_KB = "external_kb"
+KAI_MEMORY_SOURCE = "keboola_kai_memory"
+DIRECT_PROMPT_VERSION = 0
+EXPLICIT_SIGNAL_KIND = "user_taught"
+_CONFLICT_KEYS = {
+    ORIGIN_EXPLICIT_CAPTURE: (("source", "thread_id", "turn_id", "capture_id"), "origin = 'explicit_capture'"),
+    ORIGIN_EXTERNAL_KB: (("source", "source_ref", "external_id"), "origin = 'external_kb'"),
+}
 
 _JSON_FIELDS = ("evidence_turn_ids", "entities", "pii_findings")
+
+
+def external_thread_id(source_ref: str, external_id: str) -> str:
+    return f"{source_ref}/{external_id}"
 
 
 def _decode(row: dict[str, Any]) -> dict[str, Any]:
@@ -73,6 +88,7 @@ class MemorySignalsPgRepository:
         status: str,
         attempts: int,
         knowledge_signals: list[dict[str, Any]] | None,
+        reset_consumed: bool = False,
     ) -> None:
         values = {
             "conversation_end": conversation_end,
@@ -81,6 +97,8 @@ class MemorySignalsPgRepository:
             "knowledge_signals": knowledge_signals,
             "updated_at": sa.func.now(),
         }
+        if reset_consumed:
+            values["consumed_end"] = None
         stmt = pg_insert(self._captures).values(
             source=source, thread_id=thread_id, prompt_version=prompt_version, **values
         )
@@ -98,10 +116,20 @@ class MemorySignalsPgRepository:
         rows: list[dict[str, Any]],
     ) -> bool:
         table = self._table
+        superseded = table.c.prompt_version == prompt_version
+        if conversation_end is not None:
+            superseded = sa.or_(
+                superseded,
+                sa.and_(
+                    table.c.prompt_version < prompt_version,
+                    sa.or_(table.c.conversation_end.is_(None), table.c.conversation_end <= conversation_end),
+                ),
+            )
         same_conversation = sa.and_(
             table.c.source == source,
             table.c.thread_id == thread_id,
-            table.c.prompt_version == prompt_version,
+            table.c.origin == ORIGIN_SESSION_ANALYSIS,
+            superseded,
         )
         with self._engine.begin() as conn:
             self._lock(conn, source, thread_id)
@@ -128,8 +156,308 @@ class MemorySignalsPgRepository:
                 status=CAPTURE_COMPLETE,
                 attempts=0,
                 knowledge_signals=None,
+                reset_consumed=True,
             )
         return True
+
+    def _direct_values(self, **values: Any) -> dict[str, Any]:
+        return {
+            "id": "msig_" + secrets.token_hex(8),
+            "signal_ordinal": 0,
+            "prompt_version": DIRECT_PROMPT_VERSION,
+            "signal_kind": EXPLICIT_SIGNAL_KIND,
+            "evidence_quote": "",
+            "evidence_turn_ids": [],
+            "audience_hint": "org-wide",
+            "entities": [],
+            **values,
+        }
+
+    def _insert_direct(self, conn: Connection, values: dict[str, Any]) -> dict[str, Any] | None:
+        columns, where = _CONFLICT_KEYS[values["origin"]]
+        stmt = (
+            pg_insert(self._table)
+            .values(**values)
+            .on_conflict_do_nothing(index_elements=list(columns), index_where=sa.text(where))
+            .returning(*self._table.c)
+        )
+        row = conn.execute(stmt).first()
+        return _decode(dict(row._mapping)) if row is not None else None
+
+    def record_direct(
+        self,
+        *,
+        origin: str,
+        source: str,
+        thread_id: str,
+        user_id: str | None,
+        subject: str,
+        statement: str,
+        pii_findings: list[str],
+        confirmed_by_user: bool | None,
+        turn_id: str | None = None,
+        capture_id: str | None = None,
+        conversation_end: datetime | None = None,
+    ) -> dict[str, Any] | None:
+        values = self._direct_values(
+            origin=origin,
+            source=source,
+            thread_id=thread_id,
+            user_id=user_id,
+            subject=subject,
+            statement=statement,
+            pii_findings=pii_findings,
+            confirmed_by_user=confirmed_by_user,
+            turn_id=turn_id,
+            capture_id=capture_id,
+            conversation_end=conversation_end,
+        )
+        with self._engine.begin() as conn:
+            return self._insert_direct(conn, values)
+
+    def suggest_note(
+        self,
+        *,
+        note_id: str,
+        owner_user_id: str,
+        content: str | None,
+        subject: str,
+        statement: str,
+        pii_findings: list[str],
+    ) -> dict[str, Any] | None:
+        with self._engine.begin() as conn:
+            note = conn.execute(
+                sa.text(
+                    "SELECT id, owner_user_id, source_session_id, source_turn_id FROM agent_memories "
+                    "WHERE id = :id AND owner_user_id = :owner AND status = 'pending' FOR UPDATE"
+                ),
+                {"id": note_id, "owner": owner_user_id},
+            ).first()
+            if note is None:
+                return None
+            signal = self._insert_direct(
+                conn,
+                self._direct_values(
+                    origin=ORIGIN_EXPLICIT_CAPTURE,
+                    source="chat",
+                    thread_id=note.source_session_id or f"note:{note.id}",
+                    user_id=note.owner_user_id,
+                    subject=subject,
+                    statement=statement,
+                    pii_findings=pii_findings,
+                    confirmed_by_user=True,
+                    turn_id=note.source_turn_id,
+                    capture_id=note.id,
+                ),
+            )
+            if signal is None:
+                return None
+            conn.execute(
+                sa.text(
+                    "UPDATE agent_memories SET status = 'suggested', archived_at = now(), "
+                    "content = COALESCE(:content, content) WHERE id = :id"
+                ),
+                {"id": note_id, "content": content},
+            )
+            return signal
+
+    def claim_direct(self, *, limit: int, lease_seconds: int, max_attempts: int) -> list[dict[str, Any]]:
+        table = self._table
+        now = sa.func.now()
+        candidates = (
+            sa.select(table.c.id)
+            .where(
+                table.c.origin != ORIGIN_SESSION_ANALYSIS,
+                table.c.consumed_at.is_(None),
+                table.c.withdrawn_at.is_(None),
+                table.c.attempts < max_attempts,
+                sa.or_(table.c.claimed_until.is_(None), table.c.claimed_until <= now),
+            )
+            .order_by(table.c.created_at, table.c.id)
+            .limit(limit)
+            .with_for_update(skip_locked=True)
+            .scalar_subquery()
+        )
+        stmt = (
+            sa.update(table)
+            .where(table.c.id.in_(candidates))
+            .values(
+                claimed_until=now + sa.func.make_interval(0, 0, 0, 0, 0, 0, lease_seconds),
+                attempts=table.c.attempts + 1,
+            )
+            .returning(*table.c)
+        )
+        with self._engine.begin() as conn:
+            rows = [_decode(dict(r._mapping)) for r in conn.execute(stmt)]
+        return sorted(rows, key=lambda r: (r["created_at"], r["id"]))
+
+    def mark_direct_consumed(self, signal_id: str, *, claimed_until: datetime, proposal_id: str | None) -> bool:
+        table = self._table
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                sa.update(table)
+                .where(table.c.id == signal_id, table.c.claimed_until == claimed_until)
+                .values(consumed_at=sa.func.now(), consumed_by_proposal_id=proposal_id, claimed_until=None)
+            )
+        return result.rowcount > 0
+
+    def release_direct(self, signal_id: str, *, claimed_until: datetime, refund: bool = False) -> int | None:
+        table = self._table
+        values: dict[str, Any] = {"claimed_until": None}
+        if refund:
+            values["attempts"] = sa.func.greatest(table.c.attempts - 1, 0)
+        with self._engine.begin() as conn:
+            return conn.execute(
+                sa.update(table)
+                .where(table.c.id == signal_id, table.c.claimed_until == claimed_until)
+                .values(**values)
+                .returning(table.c.attempts)
+            ).scalar()
+
+    def upsert_external(
+        self,
+        *,
+        source: str,
+        source_ref: str,
+        external_id: str,
+        statement: str,
+        subject: str,
+        pii_findings: list[str],
+        conversation_end: datetime | None,
+        approved_upstream: bool,
+    ) -> str:
+        table = self._table
+        content_hash = hashlib.sha256(statement.encode("utf-8")).hexdigest()
+        with self._engine.begin() as conn:
+            self._lock(conn, source, external_thread_id(source_ref, external_id))
+            current = conn.execute(
+                sa.select(table.c.id, table.c.content_hash, table.c.approved_upstream, table.c.withdrawn_at)
+                .where(
+                    table.c.origin == ORIGIN_EXTERNAL_KB,
+                    table.c.source == source,
+                    table.c.source_ref == source_ref,
+                    table.c.external_id == external_id,
+                )
+                .with_for_update()
+            ).first()
+            if current is None:
+                self._insert_direct(
+                    conn,
+                    self._direct_values(
+                        origin=ORIGIN_EXTERNAL_KB,
+                        source=source,
+                        thread_id=external_thread_id(source_ref, external_id),
+                        source_ref=source_ref,
+                        external_id=external_id,
+                        user_id=None,
+                        subject=subject,
+                        statement=statement,
+                        pii_findings=pii_findings,
+                        confirmed_by_user=None,
+                        approved_upstream=approved_upstream,
+                        content_hash=content_hash,
+                        conversation_end=conversation_end,
+                    ),
+                )
+                return "created"
+            if current.content_hash == content_hash:
+                values: dict[str, Any] = {}
+                if current.approved_upstream != approved_upstream:
+                    values["approved_upstream"] = approved_upstream
+                if current.withdrawn_at is not None:
+                    values["withdrawn_at"] = None
+                if values:
+                    conn.execute(sa.update(table).where(table.c.id == current.id).values(**values))
+                return "unchanged" if current.withdrawn_at is None else "restored"
+            conn.execute(
+                sa.update(table)
+                .where(table.c.id == current.id)
+                .values(
+                    statement=statement,
+                    subject=subject,
+                    pii_findings=pii_findings,
+                    conversation_end=conversation_end,
+                    approved_upstream=approved_upstream,
+                    content_hash=content_hash,
+                    consumed_at=None,
+                    consumed_by_proposal_id=None,
+                    claimed_until=None,
+                    attempts=0,
+                    withdrawn_at=None,
+                )
+            )
+            return "changed"
+
+    def get_external(self, *, source: str, source_ref: str, external_id: str) -> dict[str, Any] | None:
+        table = self._table
+        stmt = sa.select(*table.c).where(
+            table.c.origin == ORIGIN_EXTERNAL_KB,
+            table.c.source == source,
+            table.c.source_ref == source_ref,
+            table.c.external_id == external_id,
+        )
+        with self._engine.connect() as conn:
+            row = conn.execute(stmt).first()
+        return None if row is None else _decode(dict(row._mapping))
+
+    def external_ids(self, *, source: str, source_ref: str) -> set[str]:
+        table = self._table
+        stmt = sa.select(table.c.external_id).where(
+            table.c.origin == ORIGIN_EXTERNAL_KB,
+            table.c.source == source,
+            table.c.source_ref == source_ref,
+            table.c.withdrawn_at.is_(None),
+        )
+        with self._engine.connect() as conn:
+            return {row[0] for row in conn.execute(stmt)}
+
+    def withdrawn_external(self, *, source: str, source_ref: str) -> list[dict[str, Any]]:
+        table = self._table
+        stmt = (
+            sa.select(*table.c)
+            .where(
+                table.c.origin == ORIGIN_EXTERNAL_KB,
+                table.c.source == source,
+                table.c.source_ref == source_ref,
+                table.c.withdrawn_at.is_not(None),
+            )
+            .order_by(table.c.external_id)
+        )
+        with self._engine.connect() as conn:
+            return [_decode(dict(r._mapping)) for r in conn.execute(stmt)]
+
+    def withdraw_external(
+        self, *, source: str, source_ref: str, external_ids: Collection[str]
+    ) -> list[dict[str, Any]]:
+        wanted = list(dict.fromkeys(external_ids))
+        if not wanted:
+            return []
+        table = self._table
+        withdrawn: list[dict[str, Any]] = []
+        with self._engine.begin() as conn:
+            for start in range(0, len(wanted), _CHUNK):
+                stmt = (
+                    sa.update(table)
+                    .where(
+                        table.c.origin == ORIGIN_EXTERNAL_KB,
+                        table.c.source == source,
+                        table.c.source_ref == source_ref,
+                        table.c.external_id.in_(wanted[start : start + _CHUNK]),
+                        table.c.withdrawn_at.is_(None),
+                    )
+                    .values(withdrawn_at=sa.func.now(), claimed_until=None)
+                    .returning(*table.c)
+                )
+                withdrawn.extend(_decode(dict(r._mapping)) for r in conn.execute(stmt))
+        return sorted(withdrawn, key=lambda r: r["external_id"])
+
+    def count_direct_since(self, *, origin: str, user_id: str, since: datetime) -> int:
+        table = self._table
+        stmt = sa.select(sa.func.count()).where(
+            table.c.origin == origin, table.c.user_id == user_id, table.c.created_at >= since
+        )
+        with self._engine.connect() as conn:
+            return int(conn.execute(stmt).scalar() or 0)
 
     def record_incomplete(
         self,
@@ -192,6 +520,68 @@ class MemorySignalsPgRepository:
                     found[row.thread_id] = (row.conversation_end, refs if isinstance(refs, list) else [])
         return found
 
+    def unconsumed_conversations(self, *, prompt_version: int, limit: int) -> list[dict[str, Any]]:
+        captures = self._captures
+        stmt = (
+            sa.select(captures.c.source, captures.c.thread_id, captures.c.conversation_end, captures.c.updated_at)
+            .where(
+                captures.c.prompt_version == prompt_version,
+                captures.c.status == CAPTURE_COMPLETE,
+                sa.or_(
+                    captures.c.consumed_end.is_(None),
+                    captures.c.consumed_end < captures.c.conversation_end,
+                ),
+            )
+            .order_by(captures.c.updated_at, captures.c.source, captures.c.thread_id)
+            .limit(limit)
+        )
+        with self._engine.connect() as conn:
+            return [dict(r._mapping) for r in conn.execute(stmt)]
+
+    def signals_for_conversation(self, *, source: str, thread_id: str, prompt_version: int) -> list[dict[str, Any]]:
+        table = self._table
+        stmt = (
+            sa.select(table)
+            .where(
+                table.c.source == source,
+                table.c.thread_id == thread_id,
+                table.c.prompt_version == prompt_version,
+                table.c.origin == ORIGIN_SESSION_ANALYSIS,
+            )
+            .order_by(table.c.signal_ordinal)
+        )
+        with self._engine.connect() as conn:
+            return [_decode(dict(r._mapping)) for r in conn.execute(stmt)]
+
+    def mark_consumed(self, *, source: str, thread_id: str, prompt_version: int, updated_at: datetime) -> bool:
+        captures = self._captures
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                sa.update(captures)
+                .where(
+                    captures.c.source == source,
+                    captures.c.thread_id == thread_id,
+                    captures.c.prompt_version == prompt_version,
+                    captures.c.status == CAPTURE_COMPLETE,
+                    captures.c.updated_at == updated_at,
+                )
+                .values(consumed_end=sa.func.coalesce(captures.c.conversation_end, sa.func.now()))
+            )
+            return bool(result.rowcount)
+
+    def defer(self, *, source: str, thread_id: str, prompt_version: int) -> None:
+        captures = self._captures
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.update(captures)
+                .where(
+                    captures.c.source == source,
+                    captures.c.thread_id == thread_id,
+                    captures.c.prompt_version == prompt_version,
+                )
+                .values(updated_at=sa.func.now())
+            )
+
     def delete_threads(self, keys: Sequence[tuple[str, str]]) -> int:
         wanted = [(source, thread_id) for source, thread_id in dict.fromkeys(keys) if source and thread_id]
         table = self._table
@@ -205,16 +595,33 @@ class MemorySignalsPgRepository:
                 deleted += result.rowcount or 0
         return deleted
 
-    def list_signals(self, *, limit: int = 50, kind: str | None = None) -> list[dict[str, Any]]:
+    def _version_filter(self, prompt_version: int, include_direct: bool) -> Any:
+        table = self._table
+        if include_direct:
+            return sa.or_(table.c.prompt_version == prompt_version, table.c.origin != ORIGIN_SESSION_ANALYSIS)
+        return table.c.prompt_version == prompt_version
+
+    def list_signals(
+        self,
+        *,
+        limit: int = 50,
+        kind: str | None = None,
+        prompt_version: int | None = None,
+        include_direct: bool = False,
+    ) -> list[dict[str, Any]]:
         table = self._table
         stmt = sa.select(table).order_by(table.c.created_at.desc(), table.c.id).limit(limit)
         if kind is not None:
             stmt = stmt.where(table.c.signal_kind == kind)
+        if prompt_version is not None:
+            stmt = stmt.where(self._version_filter(prompt_version, include_direct))
         with self._engine.connect() as conn:
             return [_decode(dict(r._mapping)) for r in conn.execute(stmt)]
 
-    def counts_by_kind(self) -> dict[str, int]:
+    def counts_by_kind(self, *, prompt_version: int | None = None, include_direct: bool = False) -> dict[str, int]:
         table = self._table
         stmt = sa.select(table.c.signal_kind, sa.func.count()).group_by(table.c.signal_kind)
+        if prompt_version is not None:
+            stmt = stmt.where(self._version_filter(prompt_version, include_direct))
         with self._engine.connect() as conn:
             return {kind: int(count) for kind, count in conn.execute(stmt)}

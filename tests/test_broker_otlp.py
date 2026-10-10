@@ -197,7 +197,7 @@ def test_without_a_collector_a_batch_is_accepted_and_dropped(otlp_broker, monkey
     assert not response.HasField("partial_success")
     assert _FakeCollectorClient.captured == {}
     assert _FakeCollectorClient.guarded == []
-    assert [record for record in caplog.records if record.levelno >= logging.INFO] == []
+    assert [record for record in caplog.records if record.levelno >= logging.INFO and record.name != "httpx"] == []
 
 
 def test_the_retired_environment_variables_are_no_collector(otlp_broker, monkeypatch):

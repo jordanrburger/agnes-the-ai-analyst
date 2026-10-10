@@ -79,6 +79,9 @@ class _FakeLive:
         self.calls: list[dict] = []
         self.session_checks: list[str | None] = []
 
+    def verification_detail(self, artifact, name, user, result_id):
+        return None
+
     def snapshot(self, artifact: dict, name: str, *, viewer: dict | None = None) -> dict | None:
         self.calls.append({"name": name, "viewer_id": (viewer or {}).get("id")})
         return self._snapshot

@@ -449,6 +449,10 @@ _NON_SQL_QUOTED_FAMILIES: list[tuple[str, str]] = [
         r"profile\.name sw",
         "Okta management API filter value, not a SQL identifier; okta_config.prefix_error refuses quote, backslash and control characters",
     ),
+    (
+        r'src/voice/prompt\.py:\d+:.*"\{disclosure\}"',
+        "voice-call system prompt: quotes delimit the AI disclosure sentence the model speaks, not a SQL identifier",
+    ),
     (r"require_resource_access\(", 'FastAPI path-template argument, e.g. "{collection_id}"'),
     (
         r"require_collection_access\(",
@@ -476,7 +480,6 @@ _NON_SQL_QUOTED_FAMILIES: list[tuple[str, str]] = [
     (r'agnes search "\{', "CLI help text showing a quoted search term"),
     (r'label = f\'"\{query\}"\'', "CLI display label for a quoted search term"),
     (r"return f'\"\{escaped\}\"'", "dotenv value quoting (see the escaping above it)"),
-    (r"vocab_list", "LLM prompt: a quoted vocabulary list, never executed"),
     (
         r'^scripts/bench_extraction/stages/jev\.py:\d+:\s*"has_finding": ',
         "extraction-bench Jev stage: an English claim sent to a judge model, where the quotes set off a "
@@ -505,6 +508,22 @@ _NON_SQL_QUOTED_FAMILIES: list[tuple[str, str]] = [
     (
         r"current_location = f\'in section \"\{current_heading\}\"\'",
         "ingest image-loss disclosure text (src/ingest/convert.py's _disclose_image_placeholders) — a markdown section heading quoted for a human-readable message, never a SQL identifier",
+    ),
+    (
+        r'^scripts/c4\.py:\d+:.*[\[(]"\{(?:label|mermaid_text\([^)]*\))\}"[\])]',
+        "C4 model tool: a Mermaid node or subgraph label, already escaped by mermaid_text, not a SQL identifier",
+    ),
+    (
+        r'^scripts/c4\.py:\d+:.*-->\|"\{label\}"\|',
+        "C4 model tool: a Mermaid edge label, already escaped by mermaid_text, not a SQL identifier",
+    ),
+    (
+        r'^scripts/c4\.py:\d+:.*"\{markdown_text\([^)]*\)\}"',
+        "C4 model tool: a model value quoted in the Markdown architecture delta, not a SQL identifier",
+    ),
+    (
+        r'^scripts/c4\.py:\d+:.*"\{relationship\.label\}" \(first at ',
+        "C4 model tool: a relationship label quoted in its duplicate-relationship lint message, not a SQL identifier",
     ),
 ]
 

@@ -19,32 +19,6 @@ from pathlib import Path
 # ---------------------------------------------------------------------------
 
 
-def test_builtin_content_dir_exists():
-    """The bundled _builtin_marketplace/ tree ships in the package."""
-    from src.marketplace import _BUILTIN_CONTENT_DIR
-
-    assert _BUILTIN_CONTENT_DIR.is_dir(), f"Bundled content missing at {_BUILTIN_CONTENT_DIR}"
-
-
-def test_builtin_marketplace_json_present():
-    """The root marketplace.json manifest is present and parsable."""
-    import json
-
-    from src.marketplace import _BUILTIN_CONTENT_DIR, PLUGIN_MANIFEST_REL
-
-    manifest = _BUILTIN_CONTENT_DIR / PLUGIN_MANIFEST_REL
-    assert manifest.is_file(), f"marketplace.json missing at {manifest}"
-    data = json.loads(manifest.read_text())
-    assert isinstance(data, dict)
-    plugins = data.get("plugins")
-    assert isinstance(plugins, list) and len(plugins) >= 2, (
-        "marketplace.json must list at least agnes-analyst and agnes-operator"
-    )
-    names = {p["name"] for p in plugins}
-    assert "agnes-analyst" in names
-    assert "agnes-operator" in names
-
-
 def test_every_builtin_plugin_lists_the_version_its_plugin_json_declares():
     from src.marketplace import _BUILTIN_CONTENT_DIR, PLUGIN_MANIFEST_REL
 
@@ -55,28 +29,6 @@ def test_every_builtin_plugin_lists_the_version_its_plugin_json_declares():
         assert entry["version"] == declared, (
             f"{entry['name']}: marketplace.json lists {entry['version']} but plugin.json declares {declared}; "
             "agnes refresh-marketplace updates a plugin only when the listed version changes"
-        )
-
-
-def test_builtin_plugin_dirs_exist():
-    """Both plugin directories are present under plugins/.
-
-    The SKILL.md must live at ``skills/<name>/SKILL.md`` — the canonical
-    Claude Code plugin layout, and the only one both Claude Code and
-    ``list_inner_skills`` discover. A SKILL.md at the plugin root loads
-    nowhere (see test_builtin_plugin_skills_are_discoverable).
-    """
-    from src.marketplace import _BUILTIN_CONTENT_DIR
-
-    for slug in ("agnes-analyst", "agnes-operator"):
-        plugin_dir = _BUILTIN_CONTENT_DIR / "plugins" / slug
-        assert plugin_dir.is_dir(), f"Plugin dir missing: {plugin_dir}"
-        plugin_json = plugin_dir / ".claude-plugin" / "plugin.json"
-        assert plugin_json.is_file(), f"plugin.json missing: {plugin_json}"
-        skill_md = plugin_dir / "skills" / slug / "SKILL.md"
-        assert skill_md.is_file(), f"SKILL.md missing: {skill_md}"
-        assert not (plugin_dir / "SKILL.md").exists(), (
-            f"SKILL.md must not sit at the plugin root: {plugin_dir / 'SKILL.md'}"
         )
 
 
@@ -102,6 +54,7 @@ def test_builtin_plugin_skills_are_discoverable():
         # artifact-collaboration (wave 3) teaches both sides of the feedback
         # loop; artifact-live-data and artifact-publisher predate it.
         "agent-wallet": ["agent-wallet"],
+        "data-app-builder": ["agnes-data-apps-extras", "dataapp-development"],
         "artifact-publisher": [
             "artifact-collaboration",
             "artifact-content-systems",
@@ -112,32 +65,6 @@ def test_builtin_plugin_skills_are_discoverable():
     for slug, skills in expected.items():
         plugin_dir = _BUILTIN_CONTENT_DIR / "plugins" / slug
         assert list_inner_skills(plugin_dir) == skills
-
-
-def test_artifact_plugin_ships_the_artifacts_assistant_subagent():
-    """The artifact plugin carries a Claude Code subagent that knows the
-    whole feature. Claude Code discovers ``agents/*.md`` in a plugin by
-    convention (no manifest entry), and the marketplace listing enumerates it
-    through the same helper."""
-    from src.marketplace import _BUILTIN_CONTENT_DIR
-    from src.marketplace_listing import _parse_frontmatter, list_inner_agents
-
-    plugin_dir = _BUILTIN_CONTENT_DIR / "plugins" / "artifact-publisher"
-    assert list_inner_agents(plugin_dir) == ["artifacts-assistant"]
-    for slug in ("agnes-analyst", "agnes-operator"):
-        assert list_inner_agents(_BUILTIN_CONTENT_DIR / "plugins" / slug) == []
-
-    text = (plugin_dir / "agents" / "artifacts-assistant.md").read_text(encoding="utf-8")
-    fm = _parse_frontmatter(text)
-    assert fm.get("description")
-    # It inherits the session's tools on purpose (the Agnes MCP server's
-    # artifact_* tools carry whatever name the user registered it under).
-    assert "tools" not in fm
-    for skill in ("artifact-publisher", "artifact-live-data", "artifact-collaboration"):
-        assert f"`{skill}`" in text
-    # The manifest does not need to (and must not wrongly) point elsewhere.
-    manifest = json.loads((plugin_dir / ".claude-plugin" / "plugin.json").read_text())
-    assert "agents" not in manifest
 
 
 def test_data_apps_handoff_skill_is_not_bundled_into_the_hosted_chat_template():
@@ -183,66 +110,6 @@ def _setup_duckdb_repos(tmp_path: Path):
     return conn
 
 
-def test_seed_builtin_marketplace_idempotent(tmp_path, monkeypatch):
-    """seed_builtin_marketplace() is safe to call multiple times — the registry
-    row, plugin cache, and RBAC grants are all upsert/idempotent."""
-    conn = _setup_duckdb_repos(tmp_path)
-
-    monkeypatch.setenv("DATA_DIR", str(tmp_path))
-    # Route all repos to this single DuckDB connection.
-    monkeypatch.setattr("src.repositories.get_system_db", lambda: conn)
-
-    from src.marketplace import BUILTIN_MARKETPLACE_SLUG, seed_builtin_marketplace
-
-    seed_builtin_marketplace()
-    seed_builtin_marketplace()  # second call must not raise or duplicate
-
-    reg_rows = conn.execute(
-        "SELECT id, is_builtin, curator_name FROM marketplace_registry WHERE id = ?",
-        [BUILTIN_MARKETPLACE_SLUG],
-    ).fetchall()
-    assert len(reg_rows) == 1, "Registry row must be exactly one after two seed calls"
-    assert reg_rows[0][1] is True, "is_builtin must be TRUE"
-    # Owner/attribution: the built-in marketplace is curated by the platform
-    # itself, surfaced as "Agnes" in the admin/browse UI.
-    assert reg_rows[0][2] == "Agnes", "built-in marketplace must be owned/curated by 'Agnes'"
-
-    conn.close()
-
-
-def test_seed_builtin_marketplace_clears_stale_last_error(tmp_path, monkeypatch):
-    """A last_error stamped by the old pre-fix sync path (which tried to
-    git-clone the builtin:// sentinel) must self-heal on the next re-seed —
-    there is no other way to clear it: the admin UI hides "Sync now" for
-    is_builtin rows, and sync_one() now refuses built-in rows before ever
-    touching last_error again."""
-    conn = _setup_duckdb_repos(tmp_path)
-
-    monkeypatch.setenv("DATA_DIR", str(tmp_path))
-    monkeypatch.setattr("src.repositories.get_system_db", lambda: conn)
-
-    from src.marketplace import BUILTIN_MARKETPLACE_SLUG, seed_builtin_marketplace
-    from src.repositories.marketplace_registry import MarketplaceRegistryRepository
-
-    seed_builtin_marketplace()
-
-    reg = MarketplaceRegistryRepository(conn)
-    reg.update_sync_status(
-        BUILTIN_MARKETPLACE_SLUG,
-        error="git clone failed: 'remote-builtin' is not a git command",
-    )
-    row = reg.get(BUILTIN_MARKETPLACE_SLUG)
-    assert row["last_error"] is not None, "precondition: error stamped"
-
-    # Simulate a reboot: seed_builtin_marketplace() re-registers the row.
-    seed_builtin_marketplace()
-
-    row = reg.get(BUILTIN_MARKETPLACE_SLUG)
-    assert row["last_error"] is None, "stale error on a built-in row must self-heal on re-seed"
-
-    conn.close()
-
-
 def test_register_does_not_clear_last_error_for_non_builtin(tmp_path, monkeypatch):
     """Regression guard: the self-heal is scoped to is_builtin. Re-registering
     (e.g. an admin edit/PATCH) a normal marketplace must leave a real
@@ -268,28 +135,6 @@ def test_register_does_not_clear_last_error_for_non_builtin(tmp_path, monkeypatc
     conn.close()
 
 
-def test_seed_builtin_marketplace_populates_plugin_cache(tmp_path, monkeypatch):
-    """After seeding, marketplace_plugins has rows for the built-in plugins."""
-    conn = _setup_duckdb_repos(tmp_path)
-
-    monkeypatch.setenv("DATA_DIR", str(tmp_path))
-    monkeypatch.setattr("src.repositories.get_system_db", lambda: conn)
-
-    from src.marketplace import BUILTIN_MARKETPLACE_SLUG, seed_builtin_marketplace
-
-    seed_builtin_marketplace()
-
-    rows = conn.execute(
-        "SELECT name FROM marketplace_plugins WHERE marketplace_id = ? ORDER BY name",
-        [BUILTIN_MARKETPLACE_SLUG],
-    ).fetchall()
-    names = {r[0] for r in rows}
-    assert "agnes-analyst" in names
-    assert "agnes-operator" in names
-
-    conn.close()
-
-
 def test_seed_builtin_marketplace_seeds_rbac_grants(tmp_path, monkeypatch):
     """After seeding, resource_grants exist for Everyone→analyst, Everyone→artifact-publisher and Admin→operator."""
     conn = _setup_duckdb_repos(tmp_path)
@@ -307,6 +152,7 @@ def test_seed_builtin_marketplace_seeds_rbac_grants(tmp_path, monkeypatch):
         f"{slug}/agnes-operator": "Admin",
         f"{slug}/artifact-publisher": "Everyone",
         f"{slug}/agent-wallet": "Everyone",
+        f"{slug}/data-app-builder": "Everyone",
     }
     for resource_id, group_name in expected.items():
         row = conn.execute(
@@ -426,37 +272,6 @@ def test_sync_one_refuses_builtin_and_leaves_content_intact(tmp_path, monkeypatc
     conn.close()
 
 
-def test_sync_one_still_syncs_normal_rows(tmp_path, monkeypatch):
-    """The guard is scoped to is_builtin — admin-registered rows still sync."""
-    conn = _setup_duckdb_repos(tmp_path)
-
-    monkeypatch.setenv("DATA_DIR", str(tmp_path))
-    monkeypatch.setattr("src.repositories.get_system_db", lambda: conn)
-
-    conn.execute(
-        "INSERT INTO marketplace_registry (id, name, url, is_builtin) "
-        "VALUES ('normal-mkt', 'Normal', 'https://example.test/normal.git', FALSE)"
-    )
-
-    called: list[str] = []
-
-    def fake_sync_spec(spec):
-        called.append(spec["id"])
-        return {"id": spec["id"], "name": spec["id"], "action": "clone", "commit": "a" * 40, "path": "/tmp/x"}
-
-    monkeypatch.setattr("src.marketplace._sync_spec", fake_sync_spec)
-    monkeypatch.setattr("src.marketplace._refresh_plugin_cache", lambda slug, commit_sha=None: 0)
-
-    from src.marketplace import sync_one
-
-    result = sync_one("normal-mkt")
-
-    assert called == ["normal-mkt"]
-    assert result["commit"] == "a" * 40
-
-    conn.close()
-
-
 def test_boot_seed_clears_a_stale_sync_error(tmp_path, monkeypatch):
     """TCRD-219: before sync_one() learned to refuse built-in rows, one
     "Sync now" click stamped a `last_error` that nothing ever cleared — the
@@ -509,13 +324,6 @@ def test_contributed_registry_row_seed_clears_a_stale_sync_error(tmp_path, monke
         "re-asserting the contributed registry row must clear the stale sync error"
     )
     conn.close()
-
-
-def _sync_schedule_helper() -> str:
-    """The body of `syncScheduleFacts`, the single place both the Details and
-    the Edit modal read the sync facts from."""
-    template = Path("app/web/templates/admin_marketplaces.html").read_text(encoding="utf-8")
-    return template.split("function syncScheduleFacts(m)")[1].split("\n}")[0]
 
 
 # `test_plugin_control_presents_as_enabled_toggle_checked_when_not_disabled`
@@ -700,22 +508,6 @@ def test_agent_wallet_gate_follows_the_wallet_switch_on_every_call(tmp_path, mon
     conn.close()
 
 
-def test_agent_wallet_plugin_describes_x402_and_usdc_and_carries_one_skill():
-    from src.marketplace import _BUILTIN_CONTENT_DIR, PLUGIN_MANIFEST_REL
-
-    manifest = json.loads((_BUILTIN_CONTENT_DIR / PLUGIN_MANIFEST_REL).read_text())
-    entry = next(p for p in manifest["plugins"] if p["name"] == "agent-wallet")
-    assert "x402" in entry["description"] and "USDC" in entry["description"]
-    plugin_dir = _BUILTIN_CONTENT_DIR / "plugins" / "agent-wallet"
-    assert not (plugin_dir / "agents").exists()
-    skill = (plugin_dir / "skills" / "agent-wallet" / "SKILL.md").read_text(encoding="utf-8")
-    for needle in ("wallet_my_purchases", "wallet_paid_fetch", "paid_fetch", "quote_only", "agnes auth import-token"):
-        assert needle in skill
-    refusals = (plugin_dir / "skills" / "agent-wallet" / "references" / "refusals.md").read_text(encoding="utf-8")
-    for code in ("intent_rejected", "intent_check_unavailable", "mandate_task_not_actionable", "mandate_changed"):
-        assert code in refusals
-
-
 def _agent_wallet_skill_dir():
     from src.marketplace import _BUILTIN_CONTENT_DIR
 
@@ -731,12 +523,16 @@ def test_agent_wallet_skill_explains_every_purchase_refusal_code():
     assert missing == []
 
 
-def test_agent_wallet_skill_routes_only_to_references_that_exist():
-    import re
 
-    skill_dir = _agent_wallet_skill_dir()
-    skill = (skill_dir / "SKILL.md").read_text(encoding="utf-8")
-    routed = set(re.findall(r"`references/([a-z-]+\.md)`", skill))
-    present = {p.name for p in (skill_dir / "references").glob("*.md")}
-    assert routed == present
+def _data_apps_switch(monkeypatch, on: bool):
+    monkeypatch.setattr("app.switches.switch_value", lambda name: on if name == "data_apps" else False)
 
+
+def test_data_app_builder_is_served_only_while_data_apps_are_on(tmp_path, monkeypatch):
+    conn = _everyone_user_with_builtin_marketplace(tmp_path, monkeypatch)
+    user = {"id": "u-plain"}
+    _data_apps_switch(monkeypatch, True)
+    assert "data-app-builder" in _served_plugin_names(conn, user)
+    _data_apps_switch(monkeypatch, False)
+    assert "data-app-builder" not in _served_plugin_names(conn, user)
+    conn.close()

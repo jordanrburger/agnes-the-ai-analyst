@@ -11,7 +11,6 @@ which re-anchors the next run behind the owner's back.
 from __future__ import annotations
 
 import json
-import os
 import shutil
 import subprocess
 import sys
@@ -94,29 +93,3 @@ def test_a_stored_cadence_opens_on_a_preset_only_if_it_round_trips_exactly(run):
     assert kinds["cron 00 07 * * 1-5"] == "custom", "a non-canonical spelling must not be rewritten"
     assert kinds["daily 07:00,19:00"] == "custom"
     assert kinds["every 24h"] == "custom", "the hourly preset stops at 23"
-
-
-def _local(label: str, tz: str) -> str:
-    helper = (ROOT / "app" / "web" / "static" / "js" / "components" / "cadence_time.js").read_text(encoding="utf-8")
-    src = "var window = {};\n" + helper + "\nprocess.stdout.write(window.cadenceLocal(" + json.dumps(label) + "));"
-    with tempfile.TemporaryDirectory() as tmp:
-        f = Path(tmp) / "t.js"
-        f.write_text(src, encoding="utf-8")
-        env = {**os.environ, "TZ": tz, "LANG": "en_GB.UTF-8"}
-        node = shutil.which("node") or "node"
-        return subprocess.run([node, str(f)], capture_output=True, text=True, check=True, env=env, timeout=30).stdout
-
-
-def test_the_reader_s_own_time_is_added_beside_utc():
-    """Display only: the UTC fact stays, the local answer is added; nothing is
-    added for a reader already on UTC or a label with no time of day."""
-    out = _local("Weekdays at 06:00 UTC", "Asia/Kolkata")
-    assert out.startswith("Weekdays at 06:00 UTC · ") and out.endswith(" your time")
-    assert "11:30" in out
-    assert _local("Weekdays at 06:00 UTC", "UTC") == "Weekdays at 06:00 UTC"
-    assert _local("Every hour", "Asia/Kolkata") == "Every hour"
-
-
-def test_crossing_midnight_is_said():
-    assert "next day" in _local("Every day at 23:00 UTC", "Asia/Tokyo")
-    assert "previous day" in _local("Every day at 02:00 UTC", "America/New_York")

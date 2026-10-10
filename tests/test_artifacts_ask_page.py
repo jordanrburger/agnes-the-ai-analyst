@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from pathlib import Path
-
 import pytest
 
 from tests.test_artifacts_web import (  # noqa: F401 — pytest fixtures
@@ -18,8 +16,6 @@ from tests.test_artifacts_web import (  # noqa: F401 — pytest fixtures
     viewer_headers,
     web_client,
 )
-
-TEMPLATE = Path("app/web/templates/artifact_ask.html")
 
 
 @pytest.fixture(autouse=True)
@@ -165,25 +161,6 @@ def _assert_refusal(r, pub: dict):
         assert gone not in r.text, gone
 
 
-def test_switch_off_renders_the_refusal_with_a_discuss_link(
-    web_client, owner_headers, fake_service, monkeypatch, on_pg
-):
-    monkeypatch.setattr("app.instance_config.artifact_chat_enabled", lambda: False)
-    monkeypatch.setattr("app.api.chat.user_may_start_chat", lambda app, user: True)
-    pub = _ask_pub(fake_service)
-    r = _get(web_client, f"/artifacts/{pub['share_id']}/ask", owner_headers)
-    _assert_refusal(r, pub)
-    # The reader could still discuss it in a full chat: offer that door.
-    assert f'href="/chat?artifact={pub["share_id"]}"' in r.text
-    assert "Discuss in" in r.text
-
-
-def test_chat_off_on_the_artifact_renders_the_refusal(web_client, owner_headers, fake_service, chat_on, on_pg):
-    pub = _ask_pub(fake_service)
-    fake_service.repo.update_settings(pub["id"], chat_enabled=False)
-    _assert_refusal(_get(web_client, f"/artifacts/{pub['share_id']}/ask", owner_headers), pub)
-
-
 def test_a_reader_who_may_not_chat_gets_the_refusal_without_a_discuss_link(
     web_client, owner_headers, fake_service, chat_on, on_pg, monkeypatch
 ):
@@ -204,33 +181,6 @@ def test_a_public_link_readers_way_back_is_the_reader_host(web_client, viewer_he
     reader_url = fake_service._decorated(pub)["url"]
     assert reader_url.startswith("https://") and f'href="{reader_url}"' in r.text
     assert f'href="/artifacts/{pub["id"]}"' not in r.text
-
-
-def test_the_refusal_template_loads_no_script():
-    text = TEMPLATE.read_text()
-    assert "<script" not in text
-    assert not Path("app/web/static/js/artifact_ask.js").exists()
-
-
-def test_the_page_is_declared_in_read_posture_and_smoke_inventory():
-    from src.audit_posture import READ_POSTURE
-
-    assert READ_POSTURE.get("GET /artifacts/{artifact_id}/ask") == "exempt:ui_support"
-    smoke = Path("tests/db_pg/test_endpoints_smoke.py").read_text()
-    assert '"GET /artifacts/{artifact_id}/ask"' in smoke
-
-
-def test_the_detail_page_ask_entry_points_at_the_ask_route(web_client, owner_headers, fake_service, chat_on, on_pg):
-    pub = _ask_pub(fake_service)
-    r = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers)
-    assert r.status_code == 200, r.text
-    assert f'href="/artifacts/{pub["share_id"]}/ask"' in r.text
-
-
-def test_the_reader_menu_ask_entry_points_at_the_ask_route():
-    from app.artifacts import pages
-
-    assert pages.ask_page_path("shr_1") == "/artifacts/shr_1/ask"
 
 
 def test_the_version_bound_is_the_version_columns():

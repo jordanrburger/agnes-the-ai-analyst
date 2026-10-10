@@ -4,7 +4,7 @@ Structural and pixel parity (``structure.spec.ts``, ``parity.spec.ts``) both
 render as an authenticated admin. Neither exercises what a role actually gets
 back — an anonymous 401, a non-admin 403, an admin's real 302 when a switch
 is off — for the SPA shell handler versus the Jinja handler it mirrors. This
-suite forces EVERY route in ``web/spa-routes.json`` to ``spa: True`` (most are
+suite forces EVERY registered SPA route to ``spa: True`` (most are
 ``spa: False`` on ``main`` today; forcing means the check runs ahead of the
 next flip, not only on the one route already live) and asserts the status
 code — and, for a redirect, the ``Location`` — comes back identical for both
@@ -32,13 +32,14 @@ from tests.test_admin_mcp_tool_grants_page import mk_mcp_tool
 from tests.test_web_admin_package_detail import _mk_pkg
 from tests.test_web_semantic_layer_browse import _seed_model
 
-# The single-param path template contract `web/spa-routes.json` documents
-# (FastAPI's own `{name}` spelling) — mirrors `app/web/spa.py::_PARAM_RE`
-# without reaching into that module's private symbol.
 _PARAM_RE = re.compile(r"\{([a-z_][a-z0-9_]*)\}")
 
 _ROUTES = load_spa_routes()
 _ROLES = ("admin", "km_admin", "analyst", "viewer", "anonymous")
+_KNOWN_DIVERGENCES = {
+    ("/admin/store/submissions/{submission_id}", role): "no /_legacy twin is registered for this route"
+    for role in _ROLES
+}
 
 
 @pytest.fixture(scope="module")
@@ -57,9 +58,6 @@ def _forced_spa_app(tmp_path_factory):
     mp.setenv("DATA_DIR", str(data_dir))
     mp.setenv("JWT_SECRET_KEY", "test-secret-key-minimum-32-characters!!")
 
-    # `create_app()` resolves the module-level `spa_router` name at CALL
-    # time, so patching it here — before calling `create_app()` — is enough
-    # to force every route without touching `web/spa-routes.json` itself.
     forced_routes = [dataclasses.replace(route, spa=True) for route in _ROUTES]
     mp.setattr(main_module, "spa_router", build_spa_router(forced_routes))
 
@@ -88,12 +86,56 @@ def _concrete_path(route) -> str:
         return route.path.replace(match.group(0), _mk_pkg())
     if route.entity == "mcp_tool":
         return route.path.replace(match.group(0), mk_mcp_tool())
-    if route.entity == "mcp_source":
+    if route.entity in ("mcp_source", "admin_mcp_source"):
         return route.path.replace(match.group(0), _mk_mcp_source())
     if route.entity == "semantic_model":
         slug = _seed_model()["slug"]
         return route.path.replace(match.group(0), slug).removesuffix("$") + "dataset:orders"
-    pytest.skip(f"no seed factory registered for entity {route.entity!r}")
+    if route.entity == "store_submission":
+        return route.path.replace(match.group(0), _mk_store_submission())
+    if route.entity == "recipe_by_slug":
+        return route.path.replace(match.group(0), _mk_recipe())
+    if route.entity == "data_app":
+        return route.path.replace(match.group(0), _mk_data_app())
+    pytest.fail(f"no seed factory for {route.entity!r} — add one")
+
+
+def _mk_store_submission() -> str:
+    from src.repositories import store_submissions_repo
+
+    return store_submissions_repo().create(
+        submitter_id="analyst1",
+        submitter_email="analyst@test.com",
+        type="skill",
+        name=f"parity-{uuid.uuid4().hex[:8]}",
+        version="v1",
+        status="pending_inline",
+    )
+
+
+def _mk_recipe() -> str:
+    from src.repositories import recipes_repo
+
+    slug = f"parity-{uuid.uuid4().hex[:8]}"
+    recipes_repo().create(
+        slug=slug,
+        title="Parity recipe",
+        description="probe",
+        icon=None,
+        color=None,
+        sql_template=None,
+        related_table_ids=None,
+        created_by="admin1",
+    )
+    return slug
+
+
+def _mk_data_app() -> str:
+    from src.repositories import data_apps_repo
+
+    slug = f"parity-{uuid.uuid4().hex[:8]}"
+    data_apps_repo().create(slug=slug, name="Parity app", owner_user_id="admin1")
+    return slug
 
 
 def _mk_mcp_source() -> str:
@@ -119,7 +161,9 @@ def _mk_mcp_source() -> str:
 
 @pytest.mark.parametrize("role", _ROLES)
 @pytest.mark.parametrize("route", [r for r in _ROUTES if r.legacy], ids=lambda r: r.path)
-def test_status_and_redirect_parity(_forced_spa_app, route, role):
+def test_status_and_redirect_parity(_forced_spa_app, route, role, request):
+    if (route.path, role) in _KNOWN_DIVERGENCES:
+        request.applymarker(pytest.mark.xfail(strict=True, reason=_KNOWN_DIVERGENCES[(route.path, role)]))
     seeded = _forced_spa_app
     client = seeded["client"]
     headers = _headers(seeded, role)
@@ -148,3 +192,22 @@ def _normalize_location(location: str) -> str:
     first, then drop every occurrence of the prefix substring — safe because nothing
     else this suite's routes redirect to legitimately contains ``/_legacy``."""
     return unquote(location).replace(LEGACY_MIRROR_PREFIX, "")
+
+
+_STORE_EXAMPLES = next(r for r in _ROUTES if r.path == "/store/examples")
+
+
+@pytest.mark.parametrize("role", _ROLES)
+def test_store_examples_serves_the_shell_to_every_signed_in_role(_forced_spa_app, role):
+    client = _forced_spa_app["client"]
+    resp = client.get(_STORE_EXAMPLES.path, headers=_headers(_forced_spa_app, role), follow_redirects=False)
+    if role == "anonymous":
+        assert resp.status_code == 302, resp.status_code
+        assert _normalize_location(resp.headers["location"]).startswith("/login"), resp.headers["location"]
+        return
+    assert resp.status_code == 200, resp.text
+    assert 'id="agnes-spa"' in resp.text
+    assert (
+        client.get(f"{LEGACY_MIRROR_PREFIX}{_STORE_EXAMPLES.path}", headers=_headers(_forced_spa_app, role)).status_code
+        == 404
+    )

@@ -68,7 +68,7 @@ SUCCESS_SIGNAL_SOURCES = (
 #: Bump ONLY for a deliberate prompt change — it invalidates every cached
 #: facet row and reprocesses the whole backlog at real LLM cost.
 PROMPT_VERSION = 1
-SIGNALS_PROMPT_VERSION = 2
+SIGNALS_PROMPT_VERSION = 3
 
 
 def facets_prompt_version(*, knowledge_signals: bool) -> int:

@@ -69,7 +69,7 @@
 
 .prose-view__nav a:hover {
   color: var(--ds-text-primary);
-  background: var(--ds-surface-dim);
+  background: var(--ds-state-hover);
 }
 
 .prose-view__nav a[aria-current='page'] {
@@ -233,4 +233,12 @@
     padding-top: 16px;
     border-top: 1px solid var(--ds-border);
   }
+}
+
+.pattern-section__body > .prose-view__body > div > :first-child {
+  margin-top: 0;
+}
+
+.pattern-section__body > .prose-view__body > div > :last-child {
+  margin-bottom: 0;
 }

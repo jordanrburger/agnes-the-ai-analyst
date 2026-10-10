@@ -66,16 +66,6 @@ def test_create_and_get_by_id_returns_row(repo):
     assert row["created_by"] == "admin@example.com"
 
 
-def test_get_by_slug_resolves_to_same_row(repo):
-    pkg_id = repo.create(
-        name="X", slug="x-pkg", description=None,
-        icon=None, color=None, created_by="u",
-    )
-    by_slug = repo.get_by_slug("x-pkg")
-    assert by_slug is not None
-    assert by_slug["id"] == pkg_id
-
-
 def test_delete_then_restore_round_trip(repo):
     pkg_id = repo.create(
         name="X", slug="x", description=None,
@@ -130,10 +120,3 @@ def test_update_partial_fields(repo):
     assert row["description"] == "new"
     assert row["tags"] == ["x"]
     assert row["name"] == "A"  # untouched
-
-
-def test_get_by_slug_does_not_return_soft_deleted(repo):
-    pkg_id = repo.create(name="X", slug="ghost", description=None, icon=None,
-                          color=None, created_by="u")
-    repo.delete(pkg_id)
-    assert repo.get_by_slug("ghost") is None

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+import time
 from collections.abc import Awaitable, Callable, Coroutine
 from typing import Any
 
@@ -94,7 +95,45 @@ _SENDER_LIMIT_MESSAGES = {
 _AT_CAPACITY_MESSAGE = "The agent is at capacity right now — please try again in a few minutes."
 
 
-async def _send_or_explain_limit(mgr_send, channel: str, slack_user_id: str) -> None:
+def _slack_client_msg_id(event: dict[str, Any]) -> str:
+    return f"slack:{event['channel']}:{event['ts']}"
+
+
+_CLAIM_BUSY_ATTEMPTS = 3
+_CLAIM_BUSY_WAIT_SECONDS = 10.0
+_CLAIM_BUSY_DELAY_SECONDS = 0.5
+
+
+async def _claim_holder_let_go(app, busy) -> bool:
+    from app.chat.manager import is_user_message_claimed
+
+    deadline = time.monotonic() + _CLAIM_BUSY_WAIT_SECONDS
+    while True:
+        if app.state.chat_repo.get_message_by_client_msg_id(busy.chat_id, busy.client_msg_id) is not None:
+            return False
+        if not await is_user_message_claimed(busy.chat_id, busy.client_msg_id):
+            return True
+        if time.monotonic() >= deadline:
+            raise busy
+        await asyncio.sleep(_CLAIM_BUSY_DELAY_SECONDS)
+
+
+async def _send_retrying_claim_busy(app, make_send) -> None:
+    from app.chat.manager import UserMessageClaimBusy
+
+    last_busy = None
+    for _ in range(_CLAIM_BUSY_ATTEMPTS):
+        try:
+            await make_send()
+            return
+        except UserMessageClaimBusy as busy:
+            last_busy = busy
+            if not await _claim_holder_let_go(app, busy):
+                return
+    raise last_busy
+
+
+async def _send_or_explain_limit(app, make_send, channel: str, slack_user_id: str) -> None:
     """Run one send coroutine; answer a known sender-limit refusal with an
     ephemeral instead of letting it vanish into the background-task log.
 
@@ -110,7 +149,7 @@ async def _send_or_explain_limit(mgr_send, channel: str, slack_user_id: str) -> 
     from app.chat.manager import ConcurrencyCapHit
 
     try:
-        await mgr_send
+        await _send_retrying_claim_busy(app, make_send)
     except ConcurrencyCapHit:
         await send_ephemeral_to_user(channel, slack_user_id, _AT_CAPACITY_MESSAGE)
     except RuntimeError as exc:
@@ -120,12 +159,37 @@ async def _send_or_explain_limit(mgr_send, channel: str, slack_user_id: str) -> 
         await send_ephemeral_to_user(channel, slack_user_id, msg)
 
 
+_inflight_message_ids: dict[str, asyncio.Event] = {}
+_bind_prompted_message_ids: dict[str, float] = {}
+_BIND_PROMPT_TTL_SECONDS = 300.0
+
+
+def _bind_prompt_already_sent(message_id: str) -> bool:
+    now = time.monotonic()
+    for stale in [k for k, t in _bind_prompted_message_ids.items() if now - t > _BIND_PROMPT_TTL_SECONDS]:
+        del _bind_prompted_message_ids[stale]
+    return message_id in _bind_prompted_message_ids
+
+
 async def dispatch_event(app, event: dict[str, Any]) -> None:
     etype = event.get("type")
-    if etype == "message":
-        await _handle_dm(app, event)
-    elif etype == "app_mention":
-        await _handle_mention(app, event)
+    if etype not in ("message", "app_mention"):
+        return
+    message_id = _slack_client_msg_id(event) if event.get("channel") and event.get("ts") else None
+    done = None
+    if message_id is not None:
+        while message_id in _inflight_message_ids:
+            await _inflight_message_ids[message_id].wait()
+        done = _inflight_message_ids[message_id] = asyncio.Event()
+    try:
+        if etype == "message":
+            await _handle_dm(app, event)
+        else:
+            await _handle_mention(app, event)
+    finally:
+        if message_id is not None:
+            del _inflight_message_ids[message_id]
+            done.set()
 
 
 def _strip_bot_mention(text: str, bot_user_id: str | None) -> str:
@@ -237,7 +301,15 @@ def _has_slack_sink(mgr, chat_id: str, channel: str) -> bool:
 
 
 async def _produce_slack_message(
-    app, *, user_email: str, surface, channel: str, thread_ts: str, text: str, agent_id: str | None = None
+    app,
+    *,
+    user_email: str,
+    surface,
+    channel: str,
+    thread_ts: str,
+    text: str,
+    agent_id: str | None = None,
+    client_msg_id: str | None = None,
 ) -> None:
     """Thin-producer forward for a Slack message handled on a process with
     NO ChatManager — i.e. an api-role replica, where ``app.state.
@@ -281,6 +353,7 @@ async def _produce_slack_message(
         session.id,
         text,
         slack_origin={"channel": channel, "thread_ts": thread_ts},
+        client_msg_id=client_msg_id,
     )
 
 
@@ -340,9 +413,13 @@ async def _handle_dm(app, event: dict) -> None:
         # First DM from an unbound user: mint a 6-digit code and reply with
         # a one-click /slack/bind?code= magic link (bind_prompt). Opening it
         # while signed in to Agnes redeems the code — no copy-paste.
+        message_id = _slack_client_msg_id(event)
+        if _bind_prompt_already_sent(message_id):
+            return
         code = issue_verification_code(repo._conn, slack_user_id=slack_user_id)
         public_url = getattr(app.state, "public_url", "")
         await send_thread_reply(channel, thread_ts, bind_prompt(public_url, code))
+        _bind_prompted_message_ids[message_id] = time.monotonic()
         return
     # Cloud chat is an RBAC resource (default-deny). A bound Slack user still
     # needs the grant on their group, same as the web surface — check before
@@ -379,13 +456,17 @@ async def _handle_dm(app, event: dict) -> None:
         # api-role replica (no ChatManager in this process): thin-producer
         # forward — never attach/spawn here, an api replica is never an
         # owner. See _produce_slack_message.
-        await _produce_slack_message(
+        await _send_retrying_claim_busy(
             app,
-            user_email=user_email,
-            surface=Surface.SLACK_DM,
-            channel=channel,
-            thread_ts=thread_ts,
-            text=text,
+            lambda: _produce_slack_message(
+                app,
+                user_email=user_email,
+                surface=Surface.SLACK_DM,
+                channel=channel,
+                thread_ts=thread_ts,
+                text=text,
+                client_msg_id=_slack_client_msg_id(event),
+            ),
         )
         return
     session = await mgr.create_session(
@@ -402,10 +483,14 @@ async def _handle_dm(app, event: dict) -> None:
     # _owned_by_other_gateway's docstring. slack_origin rides the forwarded
     # envelope so the OWNER's consumer can (re-)establish the Slack sink.
     if await _owned_by_other_gateway(session.id):
-        await mgr.send_user_message(
-            session.id,
-            text,
-            slack_origin={"channel": channel, "thread_ts": thread_ts},
+        await _send_retrying_claim_busy(
+            app,
+            lambda: mgr.send_user_message(
+                session.id,
+                text,
+                slack_origin={"channel": channel, "thread_ts": thread_ts},
+                client_msg_id=_slack_client_msg_id(event),
+            ),
         )
         return
     # Attach a SlackSinkBridge if no pump is running for this session yet.
@@ -447,7 +532,9 @@ async def _handle_dm(app, event: dict) -> None:
             is_dm=True,
         )
         _schedule(mgr.attach(session.id, sink))
-    await mgr.send_user_message(session.id, text)
+    await _send_retrying_claim_busy(
+        app, lambda: mgr.send_user_message(session.id, text, client_msg_id=_slack_client_msg_id(event))
+    )
 
 
 async def _handle_mention(app, event: dict) -> None:
@@ -704,7 +791,8 @@ async def _handle_mention(app, event: dict) -> None:
         # api-role replica (no ChatManager in this process): thin-producer
         # forward — see _handle_dm's twin branch and _produce_slack_message.
         await _send_or_explain_limit(
-            _produce_slack_message(
+            app,
+            lambda: _produce_slack_message(
                 app,
                 user_email=session_user,
                 surface=Surface.SLACK_THREAD,
@@ -712,6 +800,7 @@ async def _handle_mention(app, event: dict) -> None:
                 thread_ts=thread_ts,
                 text=clean,
                 agent_id=bound_agent["id"] if bound_agent else None,
+                client_msg_id=_slack_client_msg_id(event),
             ),
             channel,
             slack_user_id,
@@ -742,10 +831,12 @@ async def _handle_mention(app, event: dict) -> None:
     # rides the forwarded envelope so the OWNER re-establishes the sink.
     if await _owned_by_other_gateway(session.id):
         await _send_or_explain_limit(
-            mgr.send_user_message(
+            app,
+            lambda: mgr.send_user_message(
                 session.id,
                 clean,
                 slack_origin={"channel": channel, "thread_ts": thread_ts},
+                client_msg_id=_slack_client_msg_id(event),
             ),
             channel,
             slack_user_id,
@@ -788,4 +879,9 @@ async def _handle_mention(app, event: dict) -> None:
     #    A sender-limit refusal (keyed on the session owner — the AGENT owner
     #    for routed threads) is answered with an ephemeral; the attached sink
     #    also posts the in-band error frame to the thread.
-    await _send_or_explain_limit(mgr.send_user_message(session.id, clean), channel, slack_user_id)
+    await _send_or_explain_limit(
+        app,
+        lambda: mgr.send_user_message(session.id, clean, client_msg_id=_slack_client_msg_id(event)),
+        channel,
+        slack_user_id,
+    )

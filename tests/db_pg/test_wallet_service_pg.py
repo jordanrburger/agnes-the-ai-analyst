@@ -101,7 +101,7 @@ def _service(repo, merchant, account, *, chain=None, intent=None, signer=None, e
 def _spender():
     from src.wallet.service import Spender
 
-    return Spender(agent_id="a1", session_id="s1", funding_user_id="u1")
+    return Spender(agent_id="a1", session_id="s1", spender_user_id="u1")
 
 
 def _request(url=None, *, key=None, max_usd="1", headers=None, body=None, method="GET"):
@@ -1115,7 +1115,7 @@ class HaltOnFirstPaidTransport(httpx.AsyncBaseTransport):
         return await self._inner.handle_async_request(request)
 
 
-@pytest.mark.parametrize("halt", ["frozen", "user_frozen", "switch_off"])
+@pytest.mark.parametrize("halt", ["frozen", "user_frozen", "switch_off", "revoked", "merchant_blocked"])
 def test_halt_during_the_first_send_stops_the_remaining_attempts(repo, world, account, halt):
     from src.wallet.service import WalletService
 
@@ -1127,6 +1127,11 @@ def test_halt_during_the_first_send_stops_the_remaining_attempts(repo, world, ac
             repo.set_wallet_status(world["wallet"]["id"], "frozen")
         elif halt == "user_frozen":
             repo.upsert_allowance("u1", 10 * USD, 100 * USD, True, "admin")
+        elif halt == "revoked":
+            repo.revoke_mandate(world["mandate"]["id"], "u1")
+        elif halt == "merchant_blocked":
+            for row in repo.list_merchants():
+                repo.update_merchant(row["id"], "blocked", "scam", None, None)
         else:
             switch["on"] = False
 
@@ -1154,6 +1159,8 @@ def test_halt_during_the_first_send_stops_the_remaining_attempts(repo, world, ac
             "frozen": Refusal.wallet_frozen,
             "user_frozen": Refusal.user_frozen,
             "switch_off": Refusal.wallet_disabled,
+            "revoked": Refusal.no_active_mandate,
+            "merchant_blocked": Refusal.merchant_blocked,
         }[halt]
     )
     assert _row(repo, outcome.purchase_id)["send_attempts"] == 1
@@ -1461,3 +1468,218 @@ def test_purchase_after_a_refused_refetch_stays_refused(repo, world, account, fr
     assert merchant.manifest_fetches == 2
     assert _count(repo, "wallet_purchases") == 0
     assert merchant.paid == []
+
+
+def _teammate_spender():
+    from src.wallet.service import Spender
+
+    return Spender(agent_id="a1", session_id=None, spender_user_id="u2")
+
+
+def _teammate_mandate(repo, world):
+    repo.upsert_allowance("u2", 10 * USD, 100 * USD, False, "admin")
+    return repo.create_mandate(
+        wallet_id=world["wallet"]["id"],
+        funding_user_id="u2",
+        agent_id="a1",
+        session_id=None,
+        task="research for the team",
+        amount_atomic=5 * USD,
+        period="none",
+        per_purchase_cap_atomic=None,
+        expires_at=datetime.now(UTC) + timedelta(days=1),
+    )
+
+
+def test_teammate_with_own_mandate_buys_on_a_shared_agent_against_their_own_budget(repo, world, account):
+    teammate_mandate = _teammate_mandate(repo, world)
+    service = _service(repo, FakeMerchant(), account)
+
+    outcome = asyncio.run(service.purchase(_teammate_spender(), _request()))
+
+    assert outcome.paid is True
+    row = _row(repo, outcome.purchase_id)
+    assert row["funding_user_id"] == "u2"
+    assert row["mandate_id"] == teammate_mandate["id"]
+    assert row["mandate_id"] != world["mandate"]["id"]
+    with repo._engine.connect() as conn:
+        owner_rows = conn.execute(
+            sa.text("SELECT count(*) FROM wallet_purchases WHERE funding_user_id = 'u1' OR mandate_id = :m"),
+            {"m": world["mandate"]["id"]},
+        ).scalar_one()
+        teammate_total = conn.execute(
+            sa.text("SELECT COALESCE(sum(amount_atomic), 0) FROM wallet_purchases WHERE funding_user_id = 'u2'")
+        ).scalar_one()
+    assert owner_rows == 0
+    assert teammate_total == 250_000
+
+
+def test_teammate_without_a_mandate_is_refused_with_the_generic_detail(repo, world, account):
+    service = _service(repo, FakeMerchant(), account)
+
+    with pytest.raises(WalletRefused) as exc:
+        asyncio.run(service.purchase(_teammate_spender(), _request()))
+
+    assert exc.value.code == Refusal.no_active_mandate
+    assert exc.value.detail == "No budget for your runs. Create your own in Spending or ask the agent owner to share."
+    assert _count(repo, "wallet_purchases") == 0
+
+
+class AfterSign:
+    def __init__(self, inner, action):
+        self._inner = inner
+        self._action = action
+
+    def __getattr__(self, name):
+        return getattr(self._inner, name)
+
+    def mark_signed(self, *args, **kwargs):
+        signed = self._inner.mark_signed(*args, **kwargs)
+        if signed:
+            self._action()
+        return signed
+
+
+def _cancellable_run(repo):
+    from app.chat.types import Surface
+    from src.repositories.agent_runs_pg import AgentRunsPgRepository
+    from src.repositories.chat_sessions_pg import ChatSessionPgRepository
+
+    ChatSessionPgRepository(repo._engine).create_session(
+        user_email="u1@example.com", surface=Surface.API, session_id="s1"
+    )
+    AgentRunsPgRepository(repo._engine).open_run(
+        id="run_s1",
+        agent_id="a1",
+        owner_user_id="u1",
+        trigger_kind="api",
+        prompt="p",
+        status="running",
+        session_id="s1",
+    )
+
+    def cancel():
+        with repo._engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    "UPDATE agent_runs SET cancel_requested_at = now(), cancel_requested_by = 'u1' WHERE id = 'run_s1'"
+                )
+            )
+
+    return cancel
+
+
+def _ceiling(monkeypatch, *values):
+    from src.wallet import settings as wallet_settings
+
+    queue = list(values)
+
+    def fake(*keys, default=None):
+        if keys == ("wallet", "authorization_validity_seconds"):
+            return queue.pop(0) if len(queue) > 1 else queue[0]
+        return default
+
+    monkeypatch.setattr(wallet_settings, "get_value", fake)
+
+
+def _window_seconds(row):
+    return round((row["valid_before"] - row["signed_at"]).total_seconds())
+
+
+def test_window_follows_the_merchant_up_to_the_900_second_default(repo, world, account):
+    long = _purchase(_service(repo, FakeMerchant(max_timeout_s=2000), account), _request())
+    short = _purchase(_service(repo, FakeMerchant(max_timeout_s=300), account), _request())
+    assert abs(_window_seconds(_row(repo, long.purchase_id)) - 900) <= 1
+    assert abs(_window_seconds(_row(repo, short.purchase_id)) - 300) <= 1
+
+
+def test_ceiling_is_read_for_every_signature(repo, world, account, monkeypatch):
+    _ceiling(monkeypatch, 300, 120)
+    merchant = FakeMerchant(max_timeout_s=2000)
+    first = _purchase(_service(repo, merchant, account), _request())
+    second = _purchase(_service(repo, merchant, account), _request())
+    assert abs(_window_seconds(_row(repo, first.purchase_id)) - 300) <= 1
+    assert abs(_window_seconds(_row(repo, second.purchase_id)) - 120) <= 1
+
+
+@pytest.mark.parametrize("value", [0, -1, "abc", True])
+def test_invalid_ceiling_refuses_and_releases_without_signing(repo, world, account, monkeypatch, value):
+    _ceiling(monkeypatch, value)
+    merchant = FakeMerchant()
+    signer = CountingSigner(account)
+    req = _request()
+    service = _service(repo, merchant, account, signer=signer)
+
+    assert _refusal(lambda: _purchase(service, req)) is Refusal.authorization_ceiling_invalid
+
+    assert signer.calls == 0
+    assert merchant.paid == []
+    with repo._engine.connect() as conn:
+        row = conn.execute(sa.text("SELECT state, refusal FROM wallet_purchases")).one()
+    assert tuple(row) == ("released", Refusal.authorization_ceiling_invalid.value)
+    assert _refusal(lambda: _purchase(service, req)) is Refusal.purchase_released
+
+
+@pytest.mark.parametrize("stop", ["run_cancelled", "revoked"])
+def test_authority_lost_between_signing_and_the_first_send_sends_nothing(repo, world, account, stop):
+    if stop == "run_cancelled":
+        action = _cancellable_run(repo)
+        expected = Refusal.run_cancelled
+    else:
+
+        def action():
+            repo.revoke_mandate(world["mandate"]["id"], "u1")
+
+        expected = Refusal.no_active_mandate
+    merchant = FakeMerchant()
+
+    outcome = _purchase(_service(AfterSign(repo, action), merchant, account), _request())
+
+    assert merchant.paid == []
+    assert outcome.paid is True
+    assert outcome.state == "signed"
+    assert outcome.status is None
+    assert outcome.refusal is expected
+    row = _row(repo, outcome.purchase_id)
+    assert (row["state"], row["refusal"], row["send_attempts"]) == ("signed", None, 0)
+    assert repo.usage_for(mandate_id=world["mandate"]["id"]).outstanding == 250_000
+
+
+@pytest.mark.parametrize("stop", ["revoked", "expired", "merchant_blocked", "origin_sibling_blocked", "run_cancelled"])
+def test_replay_after_authority_is_lost_sends_nothing_and_stays_signed(repo, world, account, stop):
+    cancel = _cancellable_run(repo) if stop == "run_cancelled" else None
+    merchant = FakeMerchant(paid_script=["timeout", "timeout", "timeout", "ok"])
+    req, first, signer = _unsent_signed(repo, account, merchant)
+    seen = len(merchant.requests)
+    if stop == "revoked":
+        repo.revoke_mandate(world["mandate"]["id"], "u1")
+    elif stop == "expired":
+        with repo._engine.begin() as conn:
+            conn.execute(sa.text("UPDATE spending_mandates SET expires_at = now() - interval '1 second'"))
+    elif stop == "merchant_blocked":
+        repo.update_merchant(_row(repo, first.purchase_id)["merchant_id"], "blocked", "scam", None, None)
+    elif stop == "origin_sibling_blocked":
+        sibling, _ = repo.upsert_merchant(MERCHANT_ORIGIN, "0x" + "77" * 20, "base-sepolia", "a1")
+        repo.update_merchant(sibling["id"], "blocked", "scam", None, None)
+    else:
+        assert cancel is not None
+        cancel()
+
+    again = _purchase(_service(repo, merchant, account, signer=signer), req)
+
+    assert len(merchant.requests) == seen
+    assert again.purchase_id == first.purchase_id
+    assert again.state == "signed"
+    assert (
+        again.refusal
+        is {
+            "revoked": Refusal.no_active_mandate,
+            "expired": Refusal.no_active_mandate,
+            "merchant_blocked": Refusal.merchant_blocked,
+            "origin_sibling_blocked": Refusal.merchant_blocked,
+            "run_cancelled": Refusal.run_cancelled,
+        }[stop]
+    )
+    assert signer.calls == 1
+    row = _row(repo, first.purchase_id)
+    assert (row["state"], row["refusal"], row["send_attempts"]) == ("signed", None, 3)
