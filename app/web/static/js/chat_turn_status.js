@@ -18,7 +18,8 @@ export const STOP_COPY = Object.freeze({
 });
 
 export const STOP_POLL_MS = 3000;
-export const STOP_POLL_DEADLINE_MS = 120000;
+export const STOP_POLL_MAX_MS = 30000;
+export const STOP_POLL_DEADLINE_MS = 1800000;
 export const STOP_MAX_TURNS = 8;
 
 export function stopCopy(turn) {
@@ -65,8 +66,18 @@ export function stopResolved(turns, ids) {
   return true;
 }
 
-export function stopPollDelay(startedAt, now) {
-  return now - startedAt >= STOP_POLL_DEADLINE_MS ? null : STOP_POLL_MS;
+export function stopPollDelay(startedAt, now, attempt = 0) {
+  if (now - startedAt >= STOP_POLL_DEADLINE_MS) return null;
+  return Math.min(STOP_POLL_MAX_MS, Math.round(STOP_POLL_MS * 1.5 ** attempt));
+}
+
+export function stopResultCopy(turns) {
+  const states = new Set((Array.isArray(turns) ? turns : []).map((t) => t && t.state));
+  if (states.has("requested")) return STOP_COPY.requested;
+  if (states.has("unconfirmed")) return STOP_COPY.unconfirmed;
+  if (states.has("stopped")) return STOP_COPY.confirmed;
+  if (states.has("finished")) return STOP_COPY.confirmedAfterAnswer;
+  return null;
 }
 
 export const QUIESCE_COPY = Object.freeze({

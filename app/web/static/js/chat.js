@@ -21,6 +21,7 @@ import {
   reconcileStillValid,
   stopCopy,
   stopPollDelay,
+  stopResultCopy,
   stopResolved,
   stopTargetIds,
   stopTargetsFromStatus,
@@ -14347,8 +14348,8 @@ async function _stopTargets(chatId) {
   return stopTargetsFromStatus(known, status.turns);
 }
 
-async function _pollStopConfirmation(chatId, ids, generation, startedAt) {
-  const delay = stopPollDelay(startedAt, Date.now());
+async function _pollStopConfirmation(chatId, ids, generation, startedAt, attempt = 0) {
+  const delay = stopPollDelay(startedAt, Date.now(), attempt);
   if (delay === null) return;
   await new Promise((resolve) => setTimeout(resolve, delay));
   if (generation !== _stopGeneration || chatId !== currentChatId) return;
@@ -14357,7 +14358,7 @@ async function _pollStopConfirmation(chatId, ids, generation, startedAt) {
     status = await api(`/api/chat/sessions/${chatId}/status?turn_ids=${encodeURIComponent(ids.join(","))}`);
   } catch (err) {
     if (err && [401, 403, 404].includes(err.status)) return;
-    return _pollStopConfirmation(chatId, ids, generation, startedAt);
+    return _pollStopConfirmation(chatId, ids, generation, startedAt, attempt + 1);
   }
   if (generation !== _stopGeneration || chatId !== currentChatId) return;
   const turns = Array.isArray(status.turns) ? status.turns : [];
@@ -14371,7 +14372,7 @@ async function _pollStopConfirmation(chatId, ids, generation, startedAt) {
     }
     return;
   }
-  return _pollStopConfirmation(chatId, ids, generation, startedAt);
+  return _pollStopConfirmation(chatId, ids, generation, startedAt, attempt + 1);
 }
 
 async function requestStop() {
@@ -14396,13 +14397,9 @@ async function requestStop() {
     });
     if (generation !== _stopGeneration || chatId !== currentChatId) return;
     const requested = (result.turns || []).filter((t) => t.state === "requested").map((t) => t.turn_id);
-    if ((result.turns || []).some((t) => t.state === "unconfirmed")) setStatus(STOP_COPY.unconfirmed, "info");
-    if (requested.length) {
-      setStatus(STOP_COPY.requested, "info");
-      _pollStopConfirmation(chatId, requested, generation, Date.now());
-    } else {
-      setStatus(STOP_COPY.confirmed, "info");
-    }
+    const copy = stopResultCopy(result.turns);
+    if (copy) setStatus(copy, "info");
+    if (requested.length) _pollStopConfirmation(chatId, requested, generation, Date.now());
   } catch (err) {
     if (generation !== _stopGeneration) return;
     if (err && [401, 403, 404].includes(err.status)) {

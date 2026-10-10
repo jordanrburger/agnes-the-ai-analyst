@@ -697,3 +697,53 @@ def test_a_stop_that_ran_out_of_retries_is_reported_unconfirmed_and_late_proof_s
     claimed, state, repeated, derived = asyncio.run(run())
     assert claimed == MAX_STOP_ATTEMPTS
     assert (state, repeated, derived) == ("unconfirmed", "unconfirmed", ["unconfirmed"])
+
+
+@pytest.mark.parametrize("failures", [2, 99])
+def test_an_identified_late_done_is_never_treated_as_the_executing_turns_completion(
+    tmp_path, durable, monkeypatch, failures
+):
+    monkeypatch.setattr(durable_turns, "LATE_EVIDENCE_RETRY_SECONDS", 0.0)
+    provider = UnprovenDoneProvider()
+    mgr = _manager(tmp_path, provider)
+    fake = durable(mgr._repo)
+    original = fake.record_done
+    attempts = {"late": 0}
+
+    def flaky(chat_id, turn_id, owner, generation, **kwargs):
+        if turn_id == "t1" and kwargs["failure_reason"] is None:
+            attempts["late"] += 1
+            if attempts["late"] <= failures:
+                raise TimeoutError("database timed out")
+        return original(chat_id, turn_id, owner, generation, **kwargs)
+
+    monkeypatch.setattr(fake, "record_done", flaky)
+
+    async def run():
+        session, _ws, live = await _open(mgr)
+        await mgr.send_user_message(session.id, "q1", sender_email="u@x", turn_id="t1")
+        live.handle.emit({"type": "assistant_message", "content": "the answer"})
+        live.handle.emit({"type": "done"})
+        await _wait_until(lambda: fake.turn(session.id, "t1")["exec_state"] == "ended")
+        fake.request_stop(session.id, "t1", "u")
+        await mgr.send_user_message(session.id, "q2", sender_email="u@x", turn_id="t2")
+        live.handle.emit({"type": "done", "turn_id": "t1", "completion": "executor_end"})
+        await _wait_until(lambda: attempts["late"] >= min(failures + 1, durable_turns.LATE_EVIDENCE_ATTEMPTS))
+        await asyncio.sleep(0.05)
+        snapshot = (
+            list(live.turns_undone),
+            dict(fake.turn(session.id, "t2")),
+            dict(fake.turn(session.id, "t1")),
+            session.id in mgr._live,
+        )
+        await _stop(mgr, provider)
+        return snapshot
+
+    queue, second, first, hosted = asyncio.run(run())
+    assert queue == ["t2"] and hosted
+    assert (second["exec_state"], second["evidence"], second["outcome"]) == ("delivered", "unknown", None)
+    if failures == 2:
+        assert first["stop_confirmed_at"] is True and first["evidence"] == "verified"
+    else:
+        assert first["stop_confirmed_at"] is None and first["evidence"] == "unverified"
+        assert attempts["late"] == durable_turns.LATE_EVIDENCE_ATTEMPTS

@@ -12,7 +12,7 @@ MODULE = Path(__file__).resolve().parent.parent / "app" / "web" / "static" / "js
 pytestmark = pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
 
 HARNESS = r"""
-import { createTurnStatusWatcher, assistantIdFromFingerprint, TURN_COPY, QUIESCE_COPY, QUIESCE_DEADLINE_MS, TURN_OUTCOME_COPY, STOP_COPY, quiesceRetryDelay, turnStateReconcileAction, reconcileStillValid, stopCopy, stopTargetIds, stopTargetsFromStatus, stopResolved, stopPollDelay } from "./chat_turn_status.js";
+import { createTurnStatusWatcher, assistantIdFromFingerprint, TURN_COPY, QUIESCE_COPY, QUIESCE_DEADLINE_MS, TURN_OUTCOME_COPY, STOP_COPY, quiesceRetryDelay, turnStateReconcileAction, reconcileStillValid, stopCopy, stopTargetIds, stopTargetsFromStatus, stopResolved, stopPollDelay, stopResultCopy } from "./chat_turn_status.js";
 
 const flush = async () => { for (let i = 0; i < 10; i++) await Promise.resolve(); };
 
@@ -717,7 +717,9 @@ console.log(JSON.stringify({
   unrelated: stopResolved([turn("z", "requested")], ["a"]),
   missing: stopResolved([], ["a"]),
   early: stopPollDelay(0, 1000),
-  late: stopPollDelay(0, 120000),
+  backedOff: stopPollDelay(0, 1000, 20),
+  pastTwoMinutes: stopPollDelay(0, 120000),
+  late: stopPollDelay(0, 1800000),
 }));
 """
     )
@@ -725,6 +727,8 @@ console.log(JSON.stringify({
     assert out["exhausted"] is True
     assert out["closed"] is True and out["unrelated"] is True and out["missing"] is True
     assert out["early"] == 3000
+    assert out["backedOff"] == 30000
+    assert out["pastTwoMinutes"] == 3000
     assert out["late"] is None
 
 
@@ -761,3 +765,28 @@ console.log(JSON.stringify({ afterObserve, asked, stillPolling, end: snapshot(h)
     assert out["outcomes"] == [["t1", "completed", "c1"]]
     assert out["stops"] == [["t1", "c1"], ["t1", "c1"]]
     assert out["end"]["timers"] == [] and out["end"]["active"] is False
+
+
+def test_each_stop_response_state_is_shown_explicitly_and_stopped_only_when_proven() -> None:
+    out = _run(
+        """
+const t = (state) => ({ turn_id: "t", state });
+console.log(JSON.stringify({
+  onlyUnconfirmed: stopResultCopy([t("unconfirmed")]),
+  requested: stopResultCopy([t("requested"), t("stopped")]),
+  stopped: stopResultCopy([t("stopped")]),
+  finished: stopResultCopy([t("finished")]),
+  unconfirmedBeatsStopped: stopResultCopy([t("stopped"), t("unconfirmed")]),
+  notFound: stopResultCopy([t("not_found")]),
+  empty: stopResultCopy([]),
+  copy: STOP_COPY,
+}));
+"""
+    )
+    copy = out["copy"]
+    assert out["onlyUnconfirmed"] == copy["unconfirmed"]
+    assert out["requested"] == copy["requested"]
+    assert out["stopped"] == copy["confirmed"]
+    assert out["finished"] == copy["confirmedAfterAnswer"]
+    assert out["unconfirmedBeatsStopped"] == copy["unconfirmed"]
+    assert out["notFound"] is None and out["empty"] is None

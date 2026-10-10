@@ -46,6 +46,8 @@ RELEASE_TIMEOUT_SECONDS = 5.0
 OPERATION_TIMEOUT_SECONDS = 10.0
 PREPARED_TTL_SECONDS = 30.0
 MAX_TRACKED_IDS = 20
+LATE_EVIDENCE_ATTEMPTS = 3
+LATE_EVIDENCE_RETRY_SECONDS = 1.0
 
 TEARDOWN_VERIFIED = "verified"
 TEARDOWN_NOT_VERIFIED = "not_verified"
@@ -473,32 +475,47 @@ class DurableTurns:
             return False
         if turn_id in live.turns_undone or turn_id in live.durable_turns:
             return False
-        verified = completion_verified(completion)
-        try:
-            recorded = await asyncio.wait_for(
-                asyncio.to_thread(
-                    self._repo().record_done,
-                    live.chat_id,
-                    turn_id,
-                    _gateway(),
-                    live.owner_generation,
-                    evidence=EVIDENCE_VERIFIED if verified else EVIDENCE_UNVERIFIED,
-                    evidence_source=completion if verified else "done_unverified",
-                    failure_reason=None,
-                ),
-                timeout=OPERATION_TIMEOUT_SECONDS,
-            )
-        except Exception:
-            logger.warning("recording late evidence for turn %s in %s failed", turn_id, live.chat_id, exc_info=True)
-            return False
-        if not recorded:
-            return False
-        fields: dict[str, Any] = {"evidence": "verified" if verified else "unverified"}
-        stop = await self._stop_state_after_done(live, turn_id, verified)
-        if stop is not None:
-            fields["stop"] = stop
-        self._announce_turn(live, turn_id, **fields)
+        task = asyncio.get_running_loop().create_task(self._record_late_evidence(live, turn_id, completion))
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
         return True
+
+    async def _record_late_evidence(self, live: LiveSession, turn_id: str, completion: str) -> None:
+        verified = completion_verified(completion)
+        for attempt in range(LATE_EVIDENCE_ATTEMPTS):
+            try:
+                recorded = await asyncio.wait_for(
+                    asyncio.to_thread(
+                        self._repo().record_done,
+                        live.chat_id,
+                        turn_id,
+                        _gateway(),
+                        live.owner_generation,
+                        evidence=EVIDENCE_VERIFIED if verified else EVIDENCE_UNVERIFIED,
+                        evidence_source=completion if verified else "done_unverified",
+                        failure_reason=None,
+                    ),
+                    timeout=OPERATION_TIMEOUT_SECONDS,
+                )
+            except Exception:
+                logger.warning(
+                    "recording late evidence for turn %s in %s failed (attempt %d)",
+                    turn_id,
+                    live.chat_id,
+                    attempt + 1,
+                    exc_info=True,
+                )
+                await asyncio.sleep(LATE_EVIDENCE_RETRY_SECONDS * 2**attempt)
+                continue
+            if not recorded:
+                return
+            fields: dict[str, Any] = {"evidence": "verified" if verified else "unverified"}
+            stop = await self._stop_state_after_done(live, turn_id, verified)
+            if stop is not None:
+                fields["stop"] = stop
+            self._announce_turn(live, turn_id, **fields)
+            return
+        logger.warning("late evidence for turn %s in %s could not be recorded; giving up", turn_id, live.chat_id)
 
     async def _stop_state_after_done(self, live: LiveSession, turn_id: str, verified: bool) -> str | None:
         if not verified:
