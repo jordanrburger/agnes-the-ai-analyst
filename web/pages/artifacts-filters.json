@@ -1,9 +1,0 @@
-{
-  "path": "/artifacts-filters",
-  "gate": {
-    "maxDiffRatio": 0.001,
-    "masks": [],
-    "skip": "Permanent (308) alias for /artifacts; no page of its own. /artifacts is gated directly.",
-    "redirectOnly": true
-  }
-}
