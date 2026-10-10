@@ -17,9 +17,6 @@ Renumbered from 0077 to 0078 on 2026-08-28 when ``0077_ontology_drafts`` was
 inserted ahead of it — this is exactly the incident issue #2086 fixed: a
 database that had already applied the old ``0077_facts_ingest_runs`` id was
 stranded, since no image's migration scripts contain that string any more.
-See ``RENUMBERED_REVISION_REPAIRS`` in ``src/db_pg.py`` for the automatic
-repair and ``migrations/shipped/`` for the ratchet that
-prevents a repeat.
 
 Revision ID: 0078_facts_ingest_runs
 Revises: 0077_ontology_drafts

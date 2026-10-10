@@ -442,13 +442,6 @@ class _RenumberedRevisionRepair(TypedDict):
 #: the CURRENT chain — what ``alembic_version`` is re-stamped to once that
 #: DDL has landed, since a database that has both is schema-equivalent to
 #: one that walked the current chain in the current order.
-#:
-#: ``ensure_pg_at_head()`` applies a matching entry automatically at
-#: startup; ``assert_pg_at_head()`` never does — it only names the repair
-#: (see its STRANDED message). This map is append-only, like
-#: ``migrations/shipped/``: a past renumbering incident
-#: stays listed forever, because an operator's database may still be
-#: sitting on the stranded id years later.
 RENUMBERED_REVISION_REPAIRS: dict[str, _RenumberedRevisionRepair] = {
     "0077_facts_ingest_runs": _RenumberedRevisionRepair(
         apply=("0077_ontology_drafts",),
