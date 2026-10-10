@@ -6,13 +6,20 @@ export function templateToRouterPath(template: string): string {
   return template.replace(PARAM, (_m, name: string) => `$${name}`)
 }
 
-export function matchesTemplate(template: string, pathname: string): boolean {
-  const parts = template.split(PARAM)
+const TRAILING_SPLAT = /\/\$$/
+const TRAILING_PATH_PARAM = /\/\{[a-z_][a-z0-9_]*:path\}$/
+
+export function matchesTemplate(serverOrRouterTemplate: string, pathname: string): boolean {
+  const template = serverOrRouterTemplate.replace(TRAILING_PATH_PARAM, '/$')
+  const hasSplat = TRAILING_SPLAT.test(template)
+  const prefix = hasSplat ? template.slice(0, -2) : template
+  const parts = prefix.split(PARAM)
   // split() with one capture group alternates literal, name, literal, …
   const source = parts
     .map((part, i) => (i % 2 === 1 ? '[^/]+' : part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')))
     .join('')
-  return new RegExp(`^${source}$`).test(pathname)
+  const pattern = hasSplat ? `^${source}/.+$` : `^${source}$`
+  return new RegExp(pattern).test(pathname)
 }
 
 export type ServerRoute = { path: string; spa: boolean; literal_siblings?: string[] }

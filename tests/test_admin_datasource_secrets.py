@@ -242,3 +242,16 @@ def test_validate_gws_rejects_invalid_format(seeded_app):
     )
     assert r.status_code == 200
     assert r.json() == {"valid": False}
+
+
+def test_status_reports_can_store_secrets(seeded_app):
+    r = seeded_app["client"].get("/api/admin/datasource-secrets", headers=_admin(seeded_app))
+    assert r.status_code == 200
+    assert r.json()["can_store_secrets"] is True
+
+
+def test_status_reports_vault_key_missing(seeded_app, monkeypatch):
+    monkeypatch.setattr("app.api.admin_datasource_secrets.can_store_secrets", lambda: False)
+    r = seeded_app["client"].get("/api/admin/datasource-secrets", headers=_admin(seeded_app))
+    assert r.status_code == 200
+    assert r.json()["can_store_secrets"] is False

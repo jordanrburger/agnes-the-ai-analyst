@@ -29,34 +29,58 @@ _INIT_MARKER = "AI Data Analyst"
 status_app = typer.Typer(help="Show workspace status (initialized? data fresh? hooks active?)")
 
 
-def _identity_for_status() -> dict:
-    """The three fields the desktop keys its cache on (spec §5.5):
-    ``api_url``, ``account_id``, ``instance_id``.
+def _brokered_identity() -> dict:
+    from cli.auth_errors import AuthError, CredentialRejected
+    from cli.commands.auth import BEST_EFFORT_TIMEOUT
+    from cli.v2_client import api_get_json
 
-    Best-effort — a failed or offline ``GET /api/me`` returns empty strings
-    rather than a guess, because a WRONG value here would mix one
-    workspace's cache with another's. ``api_url`` alone comes from local
-    config (no network needed); the other two require a live server call.
-    """
+    try:
+        body = api_get_json("/api/me", timeout=BEST_EFFORT_TIMEOUT)
+    except CredentialRejected as exc:
+        detail = exc.body.get("detail") if isinstance(exc.body, dict) else None
+        refusal = detail if isinstance(detail, str) and " " in detail else None
+        return {"signed_in": False, "brokered": True, "refusal": refusal}
+    except AuthError:
+        return {"signed_in": False, "brokered": True}
+    except Exception:  # noqa: BLE001
+        body = {}
+    return {
+        "signed_in": True,
+        "brokered": True,
+        "account_id": body.get("account_id"),
+        "instance_id": (body.get("instance") or {}).get("id"),
+        "conversations": body.get("conversations"),
+    }
+
+
+def _identity_for_status() -> dict:
+    import os
+
+    from cli.commands.auth import _auth_status_payload
     from cli.config import get_server_url
 
-    api_url = get_server_url()
-    account_id = ""
-    instance_id = ""
     try:
-        from cli.commands.auth import BEST_EFFORT_TIMEOUT
-        from cli.v2_client import api_get_json
+        auth = _brokered_identity() if os.environ.get("AGNES_SESSION_ID") else _auth_status_payload()
+    except Exception:  # noqa: BLE001
+        auth = {"signed_in": True}
+    return {
+        "api_url": get_server_url(),
+        "account_id": str(auth.get("account_id") or ""),
+        "instance_id": str(auth.get("instance_id") or ""),
+        "signed_in": bool(auth.get("signed_in")),
+        "brokered": bool(auth.get("brokered")),
+        "refusal": auth.get("refusal"),
+        "conversations": _conversation_slots(auth.get("conversations")),
+    }
 
-        body = api_get_json("/api/me", timeout=BEST_EFFORT_TIMEOUT)
-        account_id = str(body.get("account_id") or "")
-        instance_id = str((body.get("instance") or {}).get("id") or "")
-    except Exception:  # noqa: BLE001 - best-effort by design (spec §5.5): any
-        # failure (offline, 401, 5xx, an older server with no /api/me) must
-        # degrade to the documented empty strings, never propagate — a wrong
-        # value here would mix one workspace's cache with another's, so
-        # there is no narrower exception type worth reporting differently.
-        pass
-    return {"api_url": api_url, "account_id": account_id, "instance_id": instance_id}
+
+def _conversation_slots(raw: object) -> dict | None:
+    if not isinstance(raw, dict):
+        return None
+    running, limit = raw.get("running"), raw.get("limit")
+    if not isinstance(running, int) or not isinstance(limit, int):
+        return None
+    return {"running": running, "limit": limit}
 
 
 @status_app.callback(invoke_without_command=True)
@@ -119,15 +143,24 @@ def status(
         "session_anchor_differs_from_workspace": anchor_differs,
     }
 
+    identity = _identity_for_status()
+    signed_in = identity.get("signed_in", True)
+
     if as_json:
-        # Desktop cache-key fields (spec §5.5) — only computed for --json:
-        # `_identity_for_status` makes a live server call, and the
-        # human-readable branch below never needed it.
-        info.update(_identity_for_status())
+        info.update(identity)
         typer.echo(json.dumps(info, indent=2))
         return
 
     typer.echo(f"Workspace : {workspace}")
+    if not signed_in and identity.get("refusal"):
+        typer.echo(f"Signed in : no   ({identity['refusal']})")
+    elif not signed_in and identity.get("brokered"):
+        typer.echo("Signed in : no   (this chat session's credential expired; start a new session)")
+    elif not signed_in:
+        typer.echo("Signed in : no   (run: agnes auth login)")
+    slots = identity.get("conversations")
+    if slots is not None:
+        typer.echo(f"Conversations: {slots['running']}/{slots['limit']} running (your limit on this instance)")
     typer.echo(f"Initialized: {'yes' if initialized else 'no'}")
     if unregistered_count:
         # Two numbers, deliberately not summed: `queryable` is what

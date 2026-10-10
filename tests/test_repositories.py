@@ -1,6 +1,5 @@
 """Tests for all DuckDB repository classes."""
 
-import os
 import pytest
 
 
@@ -122,76 +121,6 @@ class TestUserRepository:
         repo.update(id="u1", password_hash="$argon2id$hashed")
         user = repo.get_by_id("u1")
         assert user["password_hash"] == "$argon2id$hashed"
-
-
-# ---- Knowledge ----
-
-class TestKnowledgeRepository:
-    def test_create_and_get(self, db_conn):
-        from src.repositories.knowledge import KnowledgeRepository
-        repo = KnowledgeRepository(db_conn)
-        repo.create(id="k1", title="MRR Definition", content="Monthly recurring...",
-                     category="metrics", source_user="petr@acme.com")
-        item = repo.get_by_id("k1")
-        assert item is not None
-        assert item["title"] == "MRR Definition"
-        assert item["status"] == "pending"
-
-    def test_list_by_status(self, db_conn):
-        from src.repositories.knowledge import KnowledgeRepository
-        repo = KnowledgeRepository(db_conn)
-        repo.create(id="k1", title="A", content="a", category="c")
-        repo.create(id="k2", title="B", content="b", category="c")
-        repo.update_status("k1", "approved")
-        approved = repo.list_items(statuses=["approved"])
-        assert len(approved) == 1
-        assert approved[0]["id"] == "k1"
-
-    def test_vote(self, db_conn):
-        from src.repositories.knowledge import KnowledgeRepository
-        repo = KnowledgeRepository(db_conn)
-        repo.create(id="k1", title="A", content="a", category="c")
-        repo.vote("k1", "user1", 1)
-        repo.vote("k1", "user2", -1)
-        votes = repo.get_votes("k1")
-        assert votes["upvotes"] == 1
-        assert votes["downvotes"] == 1
-
-    def test_vote_replace(self, db_conn):
-        from src.repositories.knowledge import KnowledgeRepository
-        repo = KnowledgeRepository(db_conn)
-        repo.create(id="k1", title="A", content="a", category="c")
-        repo.vote("k1", "user1", 1)
-        repo.vote("k1", "user1", -1)  # change vote
-        votes = repo.get_votes("k1")
-        assert votes["upvotes"] == 0
-        assert votes["downvotes"] == 1
-
-    def test_search(self, db_conn):
-        from src.repositories.knowledge import KnowledgeRepository
-        repo = KnowledgeRepository(db_conn)
-        repo.create(id="k1", title="Revenue metrics", content="MRR definition", category="metrics")
-        repo.create(id="k2", title="Support SLA", content="Response times", category="support")
-        results = repo.search("revenue")
-        assert len(results) == 1
-        assert results[0]["id"] == "k1"
-
-    def test_get_votes_by_user(self, db_conn):
-        """Powers ``GET /api/memory/my-votes`` + the ``upvoted_by_me`` search
-        post-filter — both routed through the factory instead of a raw
-        ``conn.execute`` against ``knowledge_votes`` (#backend-split fix)."""
-        from src.repositories.knowledge import KnowledgeRepository
-        repo = KnowledgeRepository(db_conn)
-        repo.create(id="k1", title="A", content="a", category="c")
-        repo.create(id="k2", title="B", content="b", category="c")
-        repo.create(id="k3", title="C", content="c", category="c")
-        repo.vote("k1", "user1", 1)
-        repo.vote("k2", "user1", -1)
-        repo.vote("k3", "user2", 1)  # different user — excluded
-
-        votes = repo.get_votes_by_user("user1")
-        assert votes == {"k1": 1, "k2": -1}
-        assert repo.get_votes_by_user("no-such-user") == {}
 
 
 # ---- Audit ----

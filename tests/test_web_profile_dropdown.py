@@ -26,13 +26,6 @@ def _auth(token: str) -> dict:
 
 
 class TestProfileTokenTtlDropdown:
-    def test_native_select_still_renders_for_existing_js_wiring(self, seeded_app):
-        resp = seeded_app["client"].get("/me/profile", headers=_auth(seeded_app["admin_token"]))
-        assert resp.status_code == 200
-        text = resp.text
-        assert '<select id="create-ttl" name="expires_in_days"' in text
-        assert '<option value="90" selected>90 days</option>' in text
-
     def test_custom_dropdown_markup_present(self, seeded_app):
         resp = seeded_app["client"].get("/me/profile", headers=_auth(seeded_app["admin_token"]))
         assert resp.status_code == 200

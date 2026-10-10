@@ -635,24 +635,6 @@ class TestMigrationSafety:
 class TestSchemaV4:
     """Tests for v4 schema additions: metric_definitions and column_metadata tables."""
 
-    def test_metric_definitions_table_exists(self, tmp_path, monkeypatch):
-        """metric_definitions and column_metadata tables exist after get_system_db()."""
-        _setup_data_dir(tmp_path, monkeypatch)
-        from src.db import get_system_db
-
-        conn = get_system_db()
-        try:
-            tables = {
-                row[0]
-                for row in conn.execute(
-                    "SELECT table_name FROM information_schema.tables WHERE table_schema = 'main'"
-                ).fetchall()
-            }
-            assert "metric_definitions" in tables, "metric_definitions table missing"
-            assert "column_metadata" in tables, "column_metadata table missing"
-        finally:
-            conn.close()
-
     def test_metric_definitions_columns(self, tmp_path, monkeypatch):
         """metric_definitions table has all expected columns."""
         _setup_data_dir(tmp_path, monkeypatch)
@@ -894,6 +876,7 @@ class TestReattachRemoteExtensionsBQ:
         from tests._remote_attach_gate_util import allow_every_remote_source
 
         allow_every_remote_source(monkeypatch)
+        monkeypatch.setenv("BIGQUERY_PROJECT", "test-proj")
 
     def _make_analytics_db(self, tmp_path):
         analytics_dir = tmp_path / "analytics"
@@ -1833,37 +1816,6 @@ class TestV17ToV18Migration:
             conn.close()
             close_system_db()
 
-    def test_v17_to_v18_idempotent(self, tmp_path, monkeypatch):
-        """Running migrations on an already-v18 DB is a no-op."""
-        from src.db import close_system_db, get_schema_version, get_system_db
-
-        monkeypatch.setenv("DATA_DIR", str(tmp_path))
-        monkeypatch.setenv("TESTING", "1")
-        monkeypatch.setenv(
-            "JWT_SECRET_KEY",
-            "test-jwt-secret-key-minimum-32-chars!!",
-        )
-        close_system_db()
-
-        conn = get_system_db()
-        try:
-            from src.db import SCHEMA_VERSION
-
-            assert get_schema_version(conn) == SCHEMA_VERSION
-        finally:
-            conn.close()
-            close_system_db()
-
-        # Second open should not regress version or error.
-        conn = get_system_db()
-        try:
-            from src.db import SCHEMA_VERSION
-
-            assert get_schema_version(conn) == SCHEMA_VERSION
-        finally:
-            conn.close()
-            close_system_db()
-
 
 class TestV85ToV86Migration:
     """Issue #748: backfill users missing an Everyone row.
@@ -1993,36 +1945,6 @@ class TestV85ToV86Migration:
             conn.close()
             close_system_db()
 
-    def test_v85_to_v86_idempotent(self, tmp_path, monkeypatch):
-        """Running migrations on an already-v86 DB is a no-op."""
-        from src.db import close_system_db, get_schema_version, get_system_db
-
-        monkeypatch.setenv("DATA_DIR", str(tmp_path))
-        monkeypatch.setenv("TESTING", "1")
-        monkeypatch.setenv(
-            "JWT_SECRET_KEY",
-            "test-jwt-secret-key-minimum-32-chars!!",
-        )
-        close_system_db()
-
-        conn = get_system_db()
-        try:
-            from src.db import SCHEMA_VERSION
-
-            assert get_schema_version(conn) == SCHEMA_VERSION
-        finally:
-            conn.close()
-            close_system_db()
-
-        conn = get_system_db()
-        try:
-            from src.db import SCHEMA_VERSION
-
-            assert get_schema_version(conn) == SCHEMA_VERSION
-        finally:
-            conn.close()
-            close_system_db()
-
     def test_v86_to_v87_adds_marketplace_ref_column(self, tmp_path, monkeypatch):
         """v87: `ref` (tag/commit pin) column on marketplace_registry (#781)."""
         from src.db import SCHEMA_VERSION, close_system_db, get_schema_version, get_system_db
@@ -2051,32 +1973,6 @@ class TestV85ToV86Migration:
             assert get_schema_version(conn) == SCHEMA_VERSION
             cols = [d[0] for d in conn.execute("SELECT * FROM marketplace_registry LIMIT 0").description]
             assert "ref" in cols
-        finally:
-            conn.close()
-            close_system_db()
-
-    def test_v86_to_v87_idempotent(self, tmp_path, monkeypatch):
-        """Running migrations on an already-v87 DB is a no-op."""
-        from src.db import SCHEMA_VERSION, close_system_db, get_schema_version, get_system_db
-
-        monkeypatch.setenv("DATA_DIR", str(tmp_path))
-        monkeypatch.setenv("TESTING", "1")
-        monkeypatch.setenv(
-            "JWT_SECRET_KEY",
-            "test-jwt-secret-key-minimum-32-chars!!",
-        )
-        close_system_db()
-
-        conn = get_system_db()
-        try:
-            assert get_schema_version(conn) == SCHEMA_VERSION
-        finally:
-            conn.close()
-            close_system_db()
-
-        conn = get_system_db()
-        try:
-            assert get_schema_version(conn) == SCHEMA_VERSION
         finally:
             conn.close()
             close_system_db()

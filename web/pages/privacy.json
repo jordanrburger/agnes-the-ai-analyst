@@ -1,0 +1,31 @@
+{
+  "path": "/privacy",
+  "status": {
+    "state": "staged"
+  },
+  "route": {
+    "spa": false,
+    "title": "Privacy",
+    "chrome": "bare",
+    "admin": false,
+    "public": true,
+    "redirect": "privacy_policy"
+  },
+  "staged": {
+    "heads": {
+      "jinja": [
+        "app/web/templates/privacy.html",
+        "app/web/templates/_privacy_content.html"
+      ],
+      "react": [
+        "web/src/routes/privacy.tsx",
+        "web/src/features/privacy/"
+      ]
+    },
+    "shared": []
+  },
+  "gate": {
+    "maxDiffRatio": 0.001,
+    "masks": []
+  }
+}

@@ -46,26 +46,27 @@ class TestRefreshFields:
     def test_empty_when_unset(self, clear_refresh_env: None) -> None:
         assert refresh_fields() == []
 
-    def test_id_only_defaults_column_to_id(self, clear_refresh_env: None, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setenv(REFRESH_ENV, "customfield_1")
-        assert refresh_fields() == [("customfield_1", "customfield_1")]
-
-    def test_id_with_alias(self, clear_refresh_env: None, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setenv(REFRESH_ENV, "customfield_1:first_response")
-        assert refresh_fields() == [("customfield_1", "first_response")]
-
-    def test_multiple_mixed_and_whitespace(self, clear_refresh_env: None, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setenv(REFRESH_ENV, " a:x , b , c:z ")
-        assert refresh_fields() == [("a", "x"), ("b", "b"), ("c", "z")]
-
-    def test_invalid_alias_falls_back_to_id(self, clear_refresh_env: None, monkeypatch: pytest.MonkeyPatch) -> None:
-        # Alias starting with a digit is not a valid column name -> use the id.
-        monkeypatch.setenv(REFRESH_ENV, "customfield_1:1bad")
-        assert refresh_fields() == [("customfield_1", "customfield_1")]
-
-    def test_empty_entries_skipped(self, clear_refresh_env: None, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setenv(REFRESH_ENV, "a,,b,")
-        assert refresh_fields() == [("a", "a"), ("b", "b")]
+    @pytest.mark.parametrize(
+        ("raw", "expected"),
+        [
+            pytest.param("customfield_1", [("customfield_1", "customfield_1")], id="id_only_defaults_column_to_id"),
+            pytest.param("customfield_1:first_response", [("customfield_1", "first_response")], id="id_with_alias"),
+            pytest.param(" a:x , b , c:z ", [("a", "x"), ("b", "b"), ("c", "z")], id="multiple_mixed_and_whitespace"),
+            pytest.param(
+                "customfield_1:1bad", [("customfield_1", "customfield_1")], id="invalid_alias_falls_back_to_id"
+            ),
+            pytest.param("a,,b,", [("a", "a"), ("b", "b")], id="empty_entries_skipped"),
+        ],
+    )
+    def test_parses_env(
+        self,
+        clear_refresh_env: None,
+        monkeypatch: pytest.MonkeyPatch,
+        raw: str,
+        expected: list[tuple[str, str]],
+    ) -> None:
+        monkeypatch.setenv(REFRESH_ENV, raw)
+        assert refresh_fields() == expected
 
 
 # ---------------------------------------------------------------------------

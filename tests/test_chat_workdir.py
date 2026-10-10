@@ -231,6 +231,17 @@ def test_prepare_session_dir_without_profile_symlinks_claude_md(workdir_mgr: Wor
     assert (sdir / "CLAUDE.md").is_symlink()
 
 
+def test_prepare_session_dir_removes_an_agent_memory_left_in_the_shared_workspace(workdir_mgr: WorkdirManager):
+    workdir_mgr.ensure_user_workdir("u@x")
+    ws = workdir_mgr.user_workspace("u@x")
+    (ws / ".claude" / "agent-memory.md").write_text("another agent's notebook")
+
+    sdir = workdir_mgr.prepare_session_dir("u@x", "chat_other_agent")
+
+    assert not (ws / ".claude" / "agent-memory.md").exists()
+    assert not (sdir / ".claude" / "agent-memory.md").exists()
+
+
 def test_prepare_session_dir_replaces_dangling_symlinks(workdir_mgr: WorkdirManager):
     """Regression: re-preparing a session dir that holds a DANGLING symlink
     (e.g. created under a relative DATA_DIR, whose target resolves against the
@@ -579,36 +590,28 @@ class TestTheFeaturePruneRunsOnEveryConvergence:
     vendor the same bundled skill.
     """
 
-    def test_the_prune_runs_on_the_already_current_path(self):
-        import inspect
+    @pytest.mark.parametrize("override", [pytest.param(False, id="default"), pytest.param(True, id="override")])
+    def test_flipping_the_flag_reconciles_an_already_current_workspace(self, tmp_path, monkeypatch, override):
+        mgr = _override_mgr(tmp_path, "# FROM GIT REPO\n") if override else _mgr_with_render(tmp_path, None)
+        bundled_skill = tmp_path / "bundled" / ".claude" / "skills" / "agnes-data-apps-extras"
+        bundled_skill.mkdir(parents=True)
+        (bundled_skill / "SKILL.md").write_text("y", encoding="utf-8")
 
-        from app.chat.workdir import WorkdirManager
+        monkeypatch.setenv("AGNES_DATA_APPS_ENABLED", "0")
+        ws = mgr.ensure_user_workdir("u@x")
+        target = ws / ".claude" / "skills" / "agnes-data-apps-extras"
+        assert not target.exists()
+        assert mgr.needs_reinit("u@x") is False
 
-        src = inspect.getsource(WorkdirManager.ensure_user_workdir)
-        before_reinit = src[: src.index("self.run_init")]
-        assert "_reconcile_feature_gated_skills(" in before_reinit, (
-            "a workspace that needs no reinit never prunes, so flipping the flag off does nothing"
-        )
+        monkeypatch.setenv("AGNES_DATA_APPS_ENABLED", "1")
+        mgr.ensure_user_workdir("u@x")
+        assert target.is_dir() is not override
 
-    def test_the_prune_runs_after_run_init_too(self):
-        import inspect
-
-        from app.chat.workdir import WorkdirManager
-
-        src = inspect.getsource(WorkdirManager.ensure_user_workdir)
-        after_reinit = src[src.index("self.run_init") :]
-        assert "_reconcile_feature_gated_skills(" in after_reinit
-
-    def test_it_is_not_confined_to_the_default_branch_of_run_init(self):
-        """OVERRIDE mode gets it too — being called from the caller, not from
-        one arm of the branch."""
-        import inspect
-
-        from app.chat.workdir import WorkdirManager
-
-        assert "_prune_disabled_feature_skills" not in inspect.getsource(WorkdirManager.run_init), (
-            "pruning inside run_init reaches only the branch it sits in"
-        )
+        target.mkdir(parents=True, exist_ok=True)
+        (target / "SKILL.md").write_text("x", encoding="utf-8")
+        monkeypatch.setenv("AGNES_DATA_APPS_ENABLED", "0")
+        mgr.ensure_user_workdir("u@x")
+        assert not target.exists()
 
 
 class TestTurningTheFeatureBackOnRestoresTheSkill:

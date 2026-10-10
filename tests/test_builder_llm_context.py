@@ -116,55 +116,32 @@ def test_the_agent_builder_labels_its_turn_with_the_agent_as_subject(e2e_env, sh
     assert ctx.subject_id == agent_id
 
 
-def test_the_mcp_builder_labels_its_turn(seeded_app, recording_extractor):
+@pytest.mark.parametrize(
+    ("url", "message", "purpose"),
+    [
+        pytest.param(
+            "/api/admin/mcp-sources/builder/turn", "connect our ticketing server", "mcp_builder_turn", id="mcp"
+        ),
+        pytest.param(
+            "/api/admin/data-packages/builder/turn", "our sales pipeline tables", "package_builder_turn", id="package"
+        ),
+        pytest.param(
+            "/api/semantic-models/builder/turn",
+            "a model over our orders table",
+            "semantic_model_builder_turn",
+            id="semantic_model",
+        ),
+    ],
+)
+def test_an_admin_builder_labels_its_turn(seeded_app, recording_extractor, url, message, purpose):
     client, admin = seeded_app["client"], seeded_app["admin_token"]
 
-    r = client.post(
-        "/api/admin/mcp-sources/builder/turn",
-        json={"message": "connect our ticketing server"},
-        headers=_auth(admin),
-    )
+    r = client.post(url, json={"message": message}, headers=_auth(admin))
     assert r.status_code == 200, r.text
 
     ctx = _only(recording_extractor)
-    assert (ctx.workload, ctx.purpose) == ("builder", "mcp_builder_turn")
+    assert (ctx.workload, ctx.purpose) == ("builder", purpose)
     assert ctx.user_id == "admin1"
-    # An MCP source has no row until it is registered — nothing to
-    # attribute to yet.
-    assert ctx.subject_id is None
-
-
-def test_the_package_builder_labels_its_turn(seeded_app, recording_extractor):
-    client, admin = seeded_app["client"], seeded_app["admin_token"]
-
-    r = client.post(
-        "/api/admin/data-packages/builder/turn",
-        json={"message": "our sales pipeline tables"},
-        headers=_auth(admin),
-    )
-    assert r.status_code == 200, r.text
-
-    ctx = _only(recording_extractor)
-    assert (ctx.workload, ctx.purpose) == ("builder", "package_builder_turn")
-    assert ctx.user_id == "admin1"
-    # A data package has no row until Create — nothing to attribute to yet.
-    assert ctx.subject_id is None
-
-
-def test_the_semantic_model_builder_labels_its_turn(seeded_app, recording_extractor):
-    client, admin = seeded_app["client"], seeded_app["admin_token"]
-
-    r = client.post(
-        "/api/semantic-models/builder/turn",
-        json={"message": "a model over our orders table"},
-        headers=_auth(admin),
-    )
-    assert r.status_code == 200, r.text
-
-    ctx = _only(recording_extractor)
-    assert (ctx.workload, ctx.purpose) == ("builder", "semantic_model_builder_turn")
-    assert ctx.user_id == "admin1"
-    # A semantic model has no row until Save — nothing to attribute to yet.
     assert ctx.subject_id is None
 
 

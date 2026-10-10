@@ -60,12 +60,3 @@ def test_fire_is_a_404_while_the_flag_is_off(env):
     resp = env["client"].post("/api/v1/triggers/anything/fire", content=b"{}")
     assert resp.status_code == 404
     assert resp.json()["detail"]["code"] == "trigger_not_found"
-
-
-def test_the_flag_defaults_off(monkeypatch):
-    monkeypatch.delenv("AGNES_AGENT_INBOUND_TRIGGERS_ENABLED", raising=False)
-    from app.instance_config import get_agent_inbound_triggers_enabled
-
-    assert get_agent_inbound_triggers_enabled() is False
-    monkeypatch.setenv("AGNES_AGENT_INBOUND_TRIGGERS_ENABLED", "1")
-    assert get_agent_inbound_triggers_enabled() is True

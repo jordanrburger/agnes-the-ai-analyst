@@ -52,6 +52,7 @@ from app.chat.config import sandbox_can_reach_directly
 from app.chat.provider import SANDBOX_WORKDIR, SandboxCapacityError, _StreamReaderAdapter
 from app.chat.sandbox_runner_client import SandboxRunnerClient
 from app.chat.workdir import UPLOADS_DIRNAME, WORKSPACE_LINK_ENTRIES
+from src.agent_runs import COMPLETION_EXECUTOR_END
 
 logger = logging.getLogger(__name__)
 
@@ -462,6 +463,9 @@ class DockerSandboxProvider:
         workspace = self._workspace_dir(workdir)
         if workspace is None:
             return mounts
+        session_uploads = workdir / UPLOADS_DIRNAME
+        session_uploads.mkdir(parents=True, exist_ok=True)
+        mounts.append({"source": str(session_uploads), "target": f"{SANDBOX_WORKDIR}/{UPLOADS_DIRNAME}", "mode": "ro"})
         if not (workdir / ".claude").is_symlink() and (workdir / ".claude").is_dir():
             # Profile session: WorkdirManager COPIED `.claude`/`CLAUDE.md`
             # into the session dir precisely so the profiled agent works on
@@ -706,6 +710,25 @@ class DockerSandboxProvider:
             await self._client.rm(sandbox_id)
         except Exception:
             logger.info("destroy: sandbox removal failed for %s", sandbox_id, exc_info=True)
+
+    verifies_termination = True
+
+    done_provenance = True
+
+    done_completion_default = COMPLETION_EXECUTOR_END
+
+    async def verify_terminated(self, *, sandbox_id: str) -> bool | None:
+        try:
+            status = await self._client.status(sandbox_id)
+        except Exception:
+            logger.info("verify_terminated: status lookup failed for %s", sandbox_id, exc_info=True)
+            return None
+        state = status.get("container")
+        if state in ("absent", "stopped"):
+            return True
+        if state in ("running", "paused"):
+            return False
+        return None
 
     # --- duck-typed extras ChatManager uses -----------------------------
 

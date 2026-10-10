@@ -1,0 +1,122 @@
+import { Badge, Button } from '@keboola/design'
+import { useState } from 'react'
+import { ConfirmAction } from '../../patterns'
+import { SectionCard } from '../../patterns/SectionCard'
+import type { MyConnectionsApi, SourceCredential } from './api'
+
+type Status = { text: string; error?: boolean }
+
+export function sourceConnectHref(connection: string): string {
+  return `/api/source-credentials/${encodeURIComponent(connection)}/connect`
+}
+
+function Pill({ credential }: { credential: SourceCredential }) {
+  if (credential.connected)
+    return (
+      <Badge variant="pill" color="green-inverse">
+        Connected
+      </Badge>
+    )
+  return (
+    <Badge variant="pill" color="amber-inverse">
+      {credential.stored ? 'Expired' : 'Not connected'}
+    </Badge>
+  )
+}
+
+export function SourceCredentialCard({
+  credential,
+  brand,
+  client,
+  onChanged,
+}: {
+  credential: SourceCredential
+  brand: string
+  client: MyConnectionsApi
+  onChanged: () => Promise<unknown>
+}) {
+  const [status, setStatus] = useState<Status>({ text: '' })
+  const [confirming, setConfirming] = useState(false)
+  const [busy, setBusy] = useState(false)
+
+  const disconnect = async () => {
+    setBusy(true)
+    setStatus({ text: 'Disconnecting…' })
+    try {
+      const code = await client.disconnectSourceCredential(credential.connection)
+      setConfirming(false)
+      if (code !== 204) {
+        setStatus({ text: `Disconnect failed (${code}).`, error: true })
+        return
+      }
+      setStatus({ text: '' })
+      await onChanged()
+    } catch {
+      setConfirming(false)
+      setStatus({ text: 'Network error.', error: true })
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <SectionCard
+      id={`source-cred-${credential.connection}`}
+      title={credential.label}
+      badges={<Pill credential={credential} />}
+      meta={`Sign in with your own Google account — ${brand} reads BigQuery as you, with your own permissions`}
+    >
+      <div className="tw:flex tw:flex-col tw:gap-2">
+        {credential.required && !credential.connected && (
+          <p className="tw:text-sm tw:text-muted-foreground">
+            BigQuery queries are refused until you connect: each person reads only the data their
+            own Google account may see.
+          </p>
+        )}
+        {credential.display_key && (
+          <p className="tw:text-sm tw:text-muted-foreground">Account: {credential.display_key}</p>
+        )}
+        <div className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
+          <Button asChild variant="primary">
+            <a href={sourceConnectHref(credential.connection)}>
+              {credential.stored ? 'Reconnect' : 'Connect Google account'}
+            </a>
+          </Button>
+          {credential.stored && (
+            <Button
+              type="button"
+              variant="danger"
+              disabled={busy}
+              onClick={() => setConfirming(true)}
+            >
+              Disconnect
+            </Button>
+          )}
+        </div>
+        {credential.updated_at && (
+          <p className="tw:text-xs tw:text-muted-foreground">Updated {credential.updated_at}</p>
+        )}
+        <p
+          role="status"
+          style={{ minHeight: 18 }}
+          className={`tw:text-sm ${status.error ? 'tw:text-destructive' : 'tw:text-muted-foreground'}`}
+        >
+          {status.text}
+        </p>
+      </div>
+      {confirming && (
+        <ConfirmAction
+          open
+          title="Disconnect your account?"
+          body="Queries that need it will be refused until you connect again."
+          confirmLabel="Disconnect"
+          busyLabel="Disconnecting…"
+          busy={busy}
+          tone="danger"
+          onCancel={() => setConfirming(false)}
+          onConfirm={() => void disconnect()}
+        />
+      )}
+    </SectionCard>
+  )
+}

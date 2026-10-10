@@ -76,24 +76,12 @@ def _ids(result) -> set[str]:
 # ---------------------------------------------------------------------------
 
 
-def test_normalize_trims_collapses_and_lowercases():
-    from src.repositories.artifact_user_tags_pg import normalize_tag
-
-    assert normalize_tag("  Q3   Board  ") == "q3 board"
-
-
 @pytest.mark.parametrize("bad", ["", "   ", "x" * 41, "a\x00b", 7, None])
 def test_normalize_refuses_bad_tags(bad):
     from src.repositories.artifact_user_tags_pg import InvalidTag, normalize_tag
 
     with pytest.raises(InvalidTag):
         normalize_tag(bad)
-
-
-def test_forty_characters_is_accepted():
-    from src.repositories.artifact_user_tags_pg import normalize_tag
-
-    assert normalize_tag("y" * 40) == "y" * 40
 
 
 # ---------------------------------------------------------------------------

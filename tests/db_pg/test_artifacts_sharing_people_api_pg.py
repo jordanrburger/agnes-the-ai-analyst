@@ -724,6 +724,24 @@ def test_role_only_group_visibility_is_shared(env):
     assert got.status_code == 200, got.text
     assert got.json()["visibility"] == "shared"
 
-    text = c.get("/artifacts?view=mine", headers=tok).text
-    row = text.split(f'data-artifact-id="{pid}"', 1)[1].split("</tr>", 1)[0]
-    assert "detail-vis--private" not in row
+    listed = c.get("/api/artifacts", params={"view": "mine"}, headers=tok).json()["data"]
+    (row,) = [r for r in listed if r["id"] == pid]
+    assert row["access_label"] != "only_owner"
+
+
+def test_a_regrant_after_revoke_on_the_same_day_is_a_new_unread_inbox_item(env):
+    from src.repositories import notifications_inbox_repo
+
+    c, tok = env["c"], env["tok"]
+
+    def shares():
+        return [i for i in notifications_inbox_repo().list_for_user("bob1") if i["kind"] == "artifact_share"]
+
+    assert c.put(_url(env), json={"users": [{"email": "bob@test.com", "level": "read"}]}, headers=tok).status_code == 200
+    [first] = shares()
+    assert notifications_inbox_repo().mark_read("bob1", first["id"]) is True
+    assert c.put(_url(env), json={"users": []}, headers=tok).status_code == 200
+    assert c.put(_url(env), json={"users": [{"email": "bob@test.com", "level": "read"}]}, headers=tok).status_code == 200
+    items = shares()
+    assert len(items) == 2
+    assert [i["read_at"] is None for i in items] == [True, False]

@@ -18,9 +18,6 @@ export function StatusPill({ status, reason }: { status: string; reason?: string
 
 const MUTED = { color: 'var(--ds-text-muted)' } as const
 
-// The spans and the .row-actions wrapper are not decoration: the shared
-// stylesheet (app/web/static/css/knowledge_digests.css) styles the cells
-// through them, so a row without them renders unlike its Jinja twin.
 export const DIGEST_COLUMNS: Column<DigestPreview>[] = [
   { id: 'title', header: 'Title', cell: (d) => <span className="kd-title">{d.title}</span> },
   { id: 'slug', header: 'Slug', cell: (d) => <span className="kd-slug">{d.slug}</span> },

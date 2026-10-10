@@ -39,7 +39,13 @@ user sees there, and when to send them.
   *Edit details* renames it and rewrites its description, *Delete* removes it,
   and each file row has its own delete. A collection fed by a source
   connection shows "managed by …" instead — its name and content come from
-  that source. Renaming never changes the `/library/{slug}` URL.
+  that source. Renaming never changes the `/library/{slug}` URL. On a
+  collection fed by SharePoint, searching for a folder path the collection
+  shows (for example `Projects/Aurora`) adds a **Reindex folder** button and
+  a **Files up to date as of** time: any reader can bring that one folder up
+  to date there, without an admin, while the background sync lags or is stuck.
+  Pasting the folder's SharePoint link into that search box does the same for
+  a brand-new folder the collection does not show yet.
 - `/marketplace` — (only when `named_browse_destinations` is on; otherwise
   it forwards to the Library) skills, plugins and agent templates in one
   place, under two tabs: **Verified** — published or verified by the
@@ -52,12 +58,23 @@ user sees there, and when to send them.
   and `/catalog/r/{slug}`.
 - `/memory` — (switch on; otherwise forwards to the Library's Memory band)
   the corporate-memory domains the user can draw on. Rows open
-  `/memory/d/{slug}`.
+  `/memory/d/{slug}`, which lists the active memory items in that domain
+  that reach the user (title, text, revision) — read-only, no vote or
+  dismiss. With corporate memory off (`corporate_memory_v2`, the default)
+  every domain is empty and no memory reaches the agent.
+  The old address `/corporate-memory` forwards to `/memory` (switch on) or
+  to the Library's Memory band, and shows the Memory listing's empty state
+  when no domain has anything for the user.
 - `/agents` — the agent builder: create a named, scoped agent over the
   user's own stack — identity, knowledge, capabilities, surfaces,
   schedules, boundaries. The model and other boundaries are admin-set
   (shown read-only); issuing a PAT for calling the agent as an API happens
-  via the `agnes agent` CLI or the API, not on this page.
+  via the `agnes agent` CLI or the API, not on this page. When voice calls
+  are on, an agent that takes calls shows a *Call* button on its card, and
+  the owner's configuration pane has *Voice calls* (on/off, voice, language,
+  the phone number that reaches it, this month's usage) and *Instructions
+  from artifact* (follow an artifact's latest version instead of the typed
+  prompt; lists the artifact's Editors).
 - `/agents/schedules` — the second tab on `/agents`: every schedule the user
   owns, across all of their agents, with when each next runs and how its
   last run went. Opening a row shows that schedule's recent runs — what
@@ -70,15 +87,32 @@ user sees there, and when to send them.
 - `/home` — the landing hub. For a user whose workspace is not set up yet
   it walks through the install; once onboarded it is a shortcut hub.
 - `/artifacts` — every Artifact (self-contained HTML/Markdown
-  document published at a stable link) the user owns or a group of theirs
-  can read: visibility, status, head version, open comments/proposals. The
-  toolbar's *New artifact* uploads a file or pastes Markdown; its
-  *Design systems* tab opens `/artifacts/design-systems`, the versioned
-  token/component-bundle gallery every signed-in user can browse, and its
-  *Content systems* tab opens `/artifacts/content-systems`, the gallery of
-  ways to compose and write a document (built-in and Store ones) with a
-  guide for each (a worked example only for built-in ones, not Store ones) and an *Add content system* dialog. Rows open
-  `/artifacts/{id}` — link (copy/rotate/password), People & access (the
+  document published at a stable link) the user can open, in tabs: *All I
+  can see*, *My work*, *Sent to me*, *Watching*, *All on instance* (admins)
+  and *Trash*, plus views the user saves from the current filters. A search
+  box, a *Filter* menu (status, data, owner, agent, topic, tags, access,
+  edited, comments) and *Display* (Grid, the default, or List; ordering,
+  grouping and which fields show). Selecting a row opens its details beside
+  the list (versions, sharing, tags, settings); ticking several offers bulk
+  actions. *New artifact* uploads a file or pastes Markdown; the ⓘ beside the
+  title opens *What can artifacts do?*, six situations with a prompt to copy;
+  *My watches* opens `/me/artifact-watches`. Its *Design systems* tab
+  (`/artifacts?view=design-systems`) lists the versioned token/component
+  bundles every signed-in user can browse; selecting one opens its details
+  beside the list (a prompt for the agent, *Use in new artifact*, the style
+  guide). It has *New design system* (a prompt
+  for building one with an agent, or an empty one) and, for admins, the
+  starter systems to add. Its *Content systems* tab
+  (`/artifacts?view=content-systems`) lists the ways to compose and write a
+  document, in two groups: *Document types* (how it is composed) and *Writing
+  styles* (how its sentences are written), built-in and Store ones. Selecting
+  one opens its details beside the list (good fit / not a fit, outline or
+  limits, *Copy chat prompt*, *Use in new artifact*), with a full guide at
+  `/artifacts/content-systems/{slug}` (a worked example only for built-in
+  document types, not Store ones). The tab also has *Add content system* (a
+  prompt to give an agent) and, for admins, *Add worked examples*. An
+  artifact's full page is `/artifacts/{id}`, opened from its details or its
+  row menu — link (copy/rotate/password), People & access (the
   Reader / Commenter / Editor roles, who may comment and who sees the
   comments), versions with pin/delete, the Comments panel (passage and
   document comments, marked addressed in a version), Lifecycle (Draft /
@@ -137,7 +171,10 @@ user sees there, and when to send them.
 ## Account & help (user menu)
 
 - `/me/profile` — profile (including the editable display name), API tokens,
-  group memberships, and (for admins) the admin-mode toggle.
+  group memberships, and (for admins) the admin-mode toggle. When voice
+  calls are on, *Phone numbers* registers a number by a verification call
+  (a phone call to an agent is accepted only from one of them) and lists
+  *Recent phone calls* with *I did not make this call*.
 - `/auth/password/change` — self-serve password change (user menu →
   *Change password*); only present when password sign-in is enabled.
 - `/me/connections` — the user's own data-source and MCP connections.
@@ -149,7 +186,8 @@ user sees there, and when to send them.
   `activity_leaderboard`, a "friendly competition" section ranks people by
   active days with per-team participation; it never shows anyone's prompt
   text.
-- `/me/memory-mining` — opt in/out of memory mining over their sessions.
+- `/me/memories` — see, add, edit, remove and restore the notes Agnes remembers about them, and turn memory on or off.
+- `/inbox` — their Inbox: access requests on their artifacts, mentions, shares, watch answers, schedules that need them and similar, each with why they got it; selecting one opens the page where they act beside the list (newer pages render right there, others show a summary with Open page); filter by type; mark updates as read. Only on instances whose app state runs on Postgres.
 - `/me/issues` — the reports they've filed with "Report a problem" (rail foot
   button or account menu): status, replies and age at a glance, and a detail
   view with the auto-captured context, the screenshot when there is one, and

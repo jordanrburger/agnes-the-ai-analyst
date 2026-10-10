@@ -68,10 +68,83 @@ from __future__ import annotations
 import json
 import uuid
 from datetime import datetime, timedelta, timezone
+from collections.abc import Callable
 from typing import Any, Dict, List, Optional, Sequence
 
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
+
+
+def insert_job_row(
+    conn: sa.engine.Connection,
+    *,
+    kind: str,
+    payload: Optional[dict],
+    priority: int,
+    run_after: Optional[datetime],
+    max_attempts: int,
+    idempotency_key: Optional[str],
+    created_at: datetime,
+    guard_where: str = "",
+    guard_params: Optional[dict] = None,
+) -> Optional[Any]:
+    params = {
+        "id": uuid.uuid4().hex,
+        "kind": kind,
+        "payload_json": json.dumps(payload or {}),
+        "priority": priority,
+        "run_after": run_after,
+        "max_attempts": max_attempts,
+        "idempotency_key": idempotency_key,
+        "created_at": created_at,
+        **(guard_params or {}),
+    }
+    return (
+        conn.execute(
+            sa.text(
+                f"""INSERT INTO jobs
+                   (id, kind, payload_json, status, priority, run_after,
+                    attempts, max_attempts, idempotency_key, created_at)
+                   SELECT :id, :kind, :payload_json, 'queued', :priority, :run_after,
+                          0, :max_attempts, :idempotency_key, :created_at
+                   {guard_where}
+                   ON CONFLICT (idempotency_key)
+                       WHERE idempotency_key IS NOT NULL AND status IN ('queued', 'running')
+                   DO NOTHING
+                   RETURNING *"""
+            ),
+            params,
+        )
+        .mappings()
+        .first()
+    )
+
+
+def select_live_job_by_key(conn: sa.engine.Connection, idempotency_key: str) -> Optional[Any]:
+    return (
+        conn.execute(
+            sa.text(
+                """SELECT * FROM jobs
+                   WHERE idempotency_key = :key AND status IN ('queued', 'running')
+                   ORDER BY created_at LIMIT 1"""
+            ),
+            {"key": idempotency_key},
+        )
+        .mappings()
+        .first()
+    )
+
+
+def notify_job_waiters(engine: Engine) -> None:
+    try:
+        with engine.begin() as conn:
+            conn.execute(sa.text("NOTIFY agnes_jobs"))
+    except Exception:
+        pass
+
+
+def decode_job_row(d: Dict[str, Any]) -> Dict[str, Any]:
+    return JobsPgRepository._decode(d)
 
 
 class JobsPgRepository:
@@ -81,6 +154,8 @@ class JobsPgRepository:
     HEAVY_LANE = "heavy"
     LIGHT_LANE = "light"
     EXTRACTION_LANE = "extraction"
+    AGENT_LANE = "agent"
+    DURABLE_AGENT_JOB_KIND = "agent_run"
 
     def __init__(self, engine: Engine) -> None:
         self._engine = engine
@@ -162,35 +237,17 @@ class JobsPgRepository:
         guard_where = f"WHERE ({require_sql})" if require_sql else ""
 
         def _try_insert(conn: sa.engine.Connection) -> Optional[Any]:
-            params = {
-                "id": uuid.uuid4().hex,
-                "kind": kind,
-                "payload_json": json.dumps(payload or {}),
-                "priority": priority,
-                "run_after": run_after,
-                "max_attempts": max_attempts,
-                "idempotency_key": idempotency_key,
-                "created_at": now,
-                **(require_params or {}),
-            }
-            return (
-                conn.execute(
-                    sa.text(
-                        f"""INSERT INTO jobs
-                           (id, kind, payload_json, status, priority, run_after,
-                            attempts, max_attempts, idempotency_key, created_at)
-                           SELECT :id, :kind, :payload_json, 'queued', :priority, :run_after,
-                                  0, :max_attempts, :idempotency_key, :created_at
-                           {guard_where}
-                           ON CONFLICT (idempotency_key)
-                               WHERE idempotency_key IS NOT NULL AND status IN ('queued', 'running')
-                           DO NOTHING
-                           RETURNING *"""
-                    ),
-                    params,
-                )
-                .mappings()
-                .first()
+            return insert_job_row(
+                conn,
+                kind=kind,
+                payload=payload,
+                priority=priority,
+                run_after=run_after,
+                max_attempts=max_attempts,
+                idempotency_key=idempotency_key,
+                created_at=now,
+                guard_where=guard_where,
+                guard_params=require_params,
             )
 
         def _guard_holds(conn: sa.engine.Connection) -> bool:
@@ -224,18 +281,7 @@ class JobsPgRepository:
                 # only happens when idempotency_key is not None). Look up
                 # the winner's row to return it unchanged.
                 assert idempotency_key is not None
-                row = (
-                    conn.execute(
-                        sa.text(
-                            """SELECT * FROM jobs
-                               WHERE idempotency_key = :key AND status IN ('queued', 'running')
-                               ORDER BY created_at LIMIT 1"""
-                        ),
-                        {"key": idempotency_key},
-                    )
-                    .mappings()
-                    .first()
-                )
+                row = select_live_job_by_key(conn, idempotency_key)
                 if row is not None:
                     deduped = True
                     break
@@ -328,6 +374,34 @@ class JobsPgRepository:
         with self._engine.connect() as conn:
             rows = conn.execute(sa.text(sql), params).mappings().all()
         return [self._decode(dict(r)) for r in rows]
+
+    def latest_clean_folder_job_start(self, kind: str, collection_id: str, folder: str) -> Optional[datetime]:
+        with self._engine.connect() as conn:
+            return conn.execute(
+                sa.text(
+                    "SELECT started_at FROM jobs "
+                    "WHERE kind = :kind AND status = 'done' "
+                    "AND CAST(payload_json AS jsonb)->>'collection_id' = :collection_id "
+                    "AND (LOWER(:folder) = LOWER(CAST(payload_json AS jsonb)->>'rel_path') "
+                    "  OR starts_with(LOWER(:folder), LOWER(CAST(payload_json AS jsonb)->>'rel_path') || '/')) "
+                    "AND COALESCE((CAST(payload_json AS jsonb)->'result'->>'files_failed')::int, 0) = 0 "
+                    "ORDER BY started_at DESC LIMIT 1"
+                ),
+                {"kind": kind, "collection_id": collection_id, "folder": folder},
+            ).scalar_one_or_none()
+
+    def active_folder_job_id(self, kind: str, collection_id: str, folder: str) -> Optional[str]:
+        with self._engine.connect() as conn:
+            return conn.execute(
+                sa.text(
+                    "SELECT id FROM jobs "
+                    "WHERE kind = :kind AND status IN ('queued', 'running') "
+                    "AND CAST(payload_json AS jsonb)->>'collection_id' = :collection_id "
+                    "AND LOWER(:folder) = LOWER(CAST(payload_json AS jsonb)->>'rel_path') "
+                    "ORDER BY created_at DESC LIMIT 1"
+                ),
+                {"kind": kind, "collection_id": collection_id, "folder": folder},
+            ).scalar_one_or_none()
 
     def counts_by_kind(self, kinds: List[str]) -> Dict[str, Dict[str, int]]:
         """``{kind: {"queued": n, "running": n}}`` for each of ``kinds``, in
@@ -597,6 +671,20 @@ class JobsPgRepository:
             ).first()
         return mutated is not None
 
+    def defer(self, job_id: str, lease_token: str, run_after: datetime) -> bool:
+        with self._engine.begin() as conn:
+            mutated = conn.execute(
+                sa.text(
+                    """UPDATE jobs
+                       SET status = 'queued', run_after = :run_after, attempts = GREATEST(attempts - 1, 0),
+                           lease_expires_at = NULL, leased_by = NULL, lease_token = NULL
+                       WHERE id = :id AND lease_token = :lease_token AND status = 'running'
+                       RETURNING id"""
+                ),
+                {"run_after": run_after, "id": job_id, "lease_token": lease_token},
+            ).first()
+        return mutated is not None
+
     def cancel(self, job_id: str, *, error: str = "cancelled_by_admin") -> bool:
         """Force-finalize a ``queued``/``running`` job to ``'failed'``.
         Mirrors ``JobsRepository.cancel`` — see that module's docstring for
@@ -625,7 +713,11 @@ class JobsPgRepository:
             ).first()
         return mutated is not None
 
-    def reap_exhausted(self, now: Optional[datetime] = None) -> List[Dict[str, Any]]:
+    def reap_exhausted(
+        self,
+        now: Optional[datetime] = None,
+        on_reaped: Optional[Callable[[Any, List[Dict[str, Any]]], None]] = None,
+    ) -> List[Dict[str, Any]]:
         """Finalize stuck ``'running'`` jobs whose lease has expired AND
         which have already exhausted their attempts. Mirrors
         ``JobsRepository.reap_exhausted`` — see that module's docstring for
@@ -656,11 +748,15 @@ class JobsPgRepository:
                            WHERE status = 'running'
                              AND lease_expires_at < :now
                              AND attempts >= max_attempts
+                             AND kind <> :durable_kind
                            RETURNING *"""
                     ),
-                    {"now": now},
+                    {"now": now, "durable_kind": self.DURABLE_AGENT_JOB_KIND},
                 )
                 .mappings()
                 .all()
             )
-        return [self._decode(dict(r)) for r in rows]
+            reaped = [self._decode(dict(r)) for r in rows]
+            if on_reaped is not None and reaped:
+                on_reaped(conn, reaped)
+        return reaped

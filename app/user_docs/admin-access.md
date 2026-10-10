@@ -44,8 +44,10 @@ labels each member with its source:
 - **Synced from Google, Microsoft or Okta**: if your instance syncs
   directory groups at sign-in, a person's groups are refreshed every time
   they sign in. Okta groups are read from Okta in the background instead,
-  about every 15 minutes while the person is active; an admin connects Okta
-  on [Server configuration](/admin/server-config). Synced groups are
+  about every 15 minutes while the person is active, either per person or,
+  when Okta only allows reading groups, per group whose name starts with a
+  chosen prefix (new matching groups appear on their own); an admin connects
+  Okta on [Server configuration](/admin/server-config). Synced groups are
   read-only in {{ brand }}. To remove someone from one, change the group in
   your directory; the change applies at their next sign-in or refresh. A
   group that comes from Okta is shown by its key with the Okta name as its
@@ -164,6 +166,11 @@ agnes admin table-policy preview <table> --as alice@example.com
 ```
 
 `--requirement required` is **Automatic**. Leave it out for **Optional**.
+
+Run these from your own terminal. Your chat agent works without admin
+rights: it can read admin lists such as `agnes admin group list` or
+`agnes admin grant list`, but it cannot make admin changes, and it sees data
+only through the grants of your other groups.
 
 ## Best practices
 

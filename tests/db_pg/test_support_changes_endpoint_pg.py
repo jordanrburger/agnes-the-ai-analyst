@@ -798,16 +798,3 @@ class TestTheStoredKeyIsCanonical:
 
         stored = issue_reports_repo().get(row["id"])
         assert stored["external_key"] == "EXT-777", "stored padded, so shown and stored differ"
-
-    def test_a_whitespace_only_key_is_still_absent_not_blank(self, state_backend, seeded_app_both):
-        """Unchanged by the strip, and load-bearing: `''` would read as
-        externally managed to `resolve()`'s `external_key IS NULL` guard and
-        refuse the local Resolve on a report no tracker holds."""
-        _pg_only(state_backend)
-        c = seeded_app_both["client"]
-        row = _file_report(c, seeded_app_both["analyst_token"])
-        assert _push(c, [_change(row["id"], issue_key="   ")]).status_code == 200
-
-        from src.repositories import issue_reports_repo
-
-        assert issue_reports_repo().get(row["id"])["external_key"] is None

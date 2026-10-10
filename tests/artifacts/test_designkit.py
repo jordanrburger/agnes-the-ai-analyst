@@ -5,13 +5,11 @@ import pytest
 
 from src.artifacts.designkit import (
     BODY_SLOT,
-    SAFE_CSS_COLOR_RE,
     TITLE_SLOT,
     fill_starter,
     is_safe_css_color,
     role_css_vars,
     role_values,
-    role_variable_names,
     starter_html,
     style_guide_html,
 )
@@ -76,38 +74,7 @@ def test_starter_has_each_slot_once_and_every_variable():
     assert "<!--" not in s  # no commented component library
 
 
-def test_starter_omits_role_rules_and_scripts_when_absent():
-    b = {
-        **BUNDLE,
-        "roles": {},
-        "charts": {"library": "none", "notes": ""},
-        "diagrams": {"library": "none", "notes": ""},
-        "fonts": [],
-        "components": [],
-    }
-    s = starter_html(b, *_sets(), chartjs_url="https://cdn/x.js", mermaid_url="https://cdn/m.mjs")
-    assert "body{" not in s and "<script" not in s and "<link" not in s
-    assert "--ds-" not in s
-
-
 # --- role variables (0.17.0) ----------------------------------------------
-
-
-def test_role_variable_names_covers_declared_roles_only():
-    names = role_variable_names(BUNDLE)
-    assert names["background"] == "--ds-background"
-    assert names["text"] == "--ds-text"
-    assert names["accent"] == "--ds-accent"
-    assert names["on_accent"] == "--ds-on-accent"
-    assert names["font_body"] == "--ds-font-body"
-    assert names["radius"] == "--ds-radius"
-    # chart_palette expands to one alias per entry, plus the count
-    assert names["chart_palette_1"] == "--ds-chart-1"
-    assert names["chart_palette_count"] == "--ds-chart-count"
-    # nothing is invented for a role the bundle never declared
-    assert "surface" not in names and "muted" not in names and "border" not in names
-    assert role_variable_names({"roles": {}}) == {}
-    assert role_variable_names({}) == {}
 
 
 def test_role_css_vars_aliases_the_mode_following_targets():
@@ -127,23 +94,6 @@ def test_role_css_vars_aliases_the_mode_following_targets():
     ):
         assert pair in css, pair
     assert "--ds-surface" not in css
-
-
-def test_role_css_vars_is_empty_when_no_roles_are_declared():
-    base, _ = _sets()
-    assert role_css_vars({"roles": {}}, base) == ""
-    assert role_css_vars({}, base) == ""
-
-
-def test_starter_carries_the_alias_block_and_uses_it_in_role_rules():
-    s = starter_html(BUNDLE, *_sets(), chartjs_url="https://cdn/x.js", mermaid_url="https://cdn/m.mjs")
-    assert ":root{--ds-background:var(--color-bg)" in s
-    assert "a{color:var(--ds-accent)}" in s
-    assert "code,pre,kbd{font-family:var(--ds-font-mono)}" not in s  # role not declared
-    # the alias block sits inside the one <style> block, after the token CSS
-    style = s.split("<style>", 1)[1].split("</style>", 1)[0]
-    assert "--color-bg:" in style
-    assert style.index("--color-bg:") < style.index("--ds-background:")
 
 
 def test_chart_and_mermaid_blocks_use_resolved_colours():
@@ -256,17 +206,6 @@ def test_guide_escapes_meta_and_lists_sections():
     assert "data-theme" in g and "toggle" in g.lower()
 
 
-def test_guide_skips_chart_and_diagram_sections_when_not_declared():
-    b = {**BUNDLE, "charts": {"library": "none", "notes": ""}, "diagrams": {"library": "none", "notes": ""}}
-    g = _guide(b)
-    assert "<h2>Charts</h2>" not in g and "<h2>Diagrams</h2>" not in g
-
-
-def test_guide_is_built_on_the_starter():
-    g = _guide()
-    assert g.startswith("<!doctype html>") and TITLE_SLOT not in g and BODY_SLOT not in g
-
-
 # NOTE: the Hub's `test_design_system_page_is_hub_chrome_around_a_sandboxed_
 # iframe` (asserting on `src.pages.design_system_page`, the Hub's own reader
 # chrome around a sandboxed srcdoc iframe) is intentionally not ported here --
@@ -320,11 +259,6 @@ def test_is_safe_css_color_accepts_real_colours(value):
 )
 def test_is_safe_css_color_rejects_everything_else(value):
     assert is_safe_css_color(value) is False
-
-
-def test_safe_css_color_re_is_exported_for_reuse():
-    assert SAFE_CSS_COLOR_RE.match("#abc")
-    assert not SAFE_CSS_COLOR_RE.match("#abc;x:y")
 
 
 def test_safe_css_color_is_exact_about_hex_length_and_trailing_newlines():

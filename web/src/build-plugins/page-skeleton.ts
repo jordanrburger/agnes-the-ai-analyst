@@ -1,0 +1,111 @@
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { createElement, type ComponentType } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { createServer, type Plugin, type ViteDevServer } from 'vite'
+import { routeArchetype } from './route-archetype'
+
+const PAGE_SKELETON_FILE = 'page-skeleton.json'
+
+type Kind = 'page' | 'index' | 'detail' | 'form' | 'prose' | 'settings' | 'inbox'
+
+const KIND_SOURCES: Record<Kind, { module: string; component: string; props?: object }> = {
+  page: { module: '/src/patterns/PageSkeleton.tsx', component: 'PageSkeleton' },
+  index: {
+    module: '/src/patterns/PageSkeleton.tsx',
+    component: 'PageSkeleton',
+    props: { kind: 'index' },
+  },
+  detail: {
+    module: '/src/patterns/PageSkeleton.tsx',
+    component: 'PageSkeleton',
+    props: { kind: 'detail' },
+  },
+  form: {
+    module: '/src/patterns/PageSkeleton.tsx',
+    component: 'PageSkeleton',
+    props: { kind: 'form' },
+  },
+  prose: {
+    module: '/src/patterns/PageSkeleton.tsx',
+    component: 'PageSkeleton',
+    props: { kind: 'prose' },
+  },
+  settings: { module: '/src/patterns/settingsParts.tsx', component: 'SettingsPending' },
+  inbox: { module: '/src/features/notifications/skeletons.tsx', component: 'InboxSkeleton' },
+}
+
+const ARCHETYPE_KINDS: Record<string, Kind> = {
+  IndexPage: 'index',
+  DetailPage: 'detail',
+  FormPage: 'form',
+  ProseView: 'prose',
+  SettingsOverview: 'settings',
+  SettingsArea: 'settings',
+}
+
+const BESPOKE_KINDS: Record<string, Kind> = { 'routes/inbox': 'inbox' }
+
+function routeFiles(routeTree: string): Map<string, string> {
+  const files = new Map<string, string>()
+  for (const [, name, file] of routeTree.matchAll(
+    /^import \{ Route as (\w+)RouteImport \} from '\.\/([^']+)'$/gm,
+  ))
+    if (name && file) files.set(`${name}Route`, file)
+  const byPath = new Map<string, string>()
+  const block = routeTree.match(/export interface FileRoutesByFullPath \{([^}]*)\}/)?.[1] ?? ''
+  for (const [, path, route] of block.matchAll(/'([^']+)': typeof (\w+)/g)) {
+    const file = route && files.get(route)
+    if (path && file) byPath.set(path.length > 1 ? path.replace(/\/$/, '') : path, file)
+  }
+  return byPath
+}
+
+function kindOf(root: string, file: string): Kind {
+  const bespoke = BESPOKE_KINDS[file]
+  if (bespoke) return bespoke
+  const archetype = routeArchetype(readFileSync(join(root, 'src', `${file}.tsx`), 'utf8'))
+  return (archetype && ARCHETYPE_KINDS[archetype]) || 'page'
+}
+
+async function render(server: ViteDevServer, kind: Kind): Promise<string> {
+  const source = KIND_SOURCES[kind]
+  const module = await server.ssrLoadModule(source.module)
+  const component = module[source.component] as ComponentType
+  return renderToStaticMarkup(createElement(component, source.props))
+}
+
+export function pageSkeletonHtml(): Plugin {
+  let root = process.cwd()
+  return {
+    name: 'agnes-page-skeleton',
+    apply: 'build',
+    configResolved(config) {
+      root = config.root
+    },
+    async generateBundle() {
+      const routeTree = readFileSync(join(root, 'src', 'routeTree.gen.ts'), 'utf8')
+      const routes: Record<string, Kind> = {}
+      for (const [path, file] of routeFiles(routeTree)) routes[path] = kindOf(root, file)
+      const server = await createServer({
+        configFile: false,
+        root,
+        logLevel: 'error',
+        appType: 'custom',
+        server: { middlewareMode: true, hmr: false, ws: false },
+      })
+      try {
+        const kinds: Partial<Record<Kind, string>> = {}
+        for (const kind of new Set<Kind>(['page', ...Object.values(routes)]))
+          kinds[kind] = await render(server, kind)
+        this.emitFile({
+          type: 'asset',
+          fileName: PAGE_SKELETON_FILE,
+          source: JSON.stringify({ kinds, routes }),
+        })
+      } finally {
+        await server.close()
+      }
+    },
+  }
+}

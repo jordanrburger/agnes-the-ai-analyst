@@ -1936,6 +1936,55 @@ def _facts_throughput_and_eta(connection: Dict[str, Any], *, pending: int) -> Di
     return {"facts_docs_per_hour": round(docs_per_hour, 1), "facts_eta_seconds": eta_seconds}
 
 
+def _indexed_documents(connection: Dict[str, Any]) -> Optional[int]:
+    try:
+        raw_scopes = (connection.get("config") or {}).get("scopes") or []
+        if not isinstance(raw_scopes, list):
+            raise TypeError(f"config.scopes is a {type(raw_scopes).__name__}, not a list")
+        scope_ids = sorted({s["collection_id"] for s in raw_scopes if isinstance(s, dict) and s.get("collection_id")})
+        if not scope_ids:
+            return 0
+        from src.repositories import corpus_files_repo
+
+        counts = corpus_files_repo().status_counts_for_corpora(scope_ids)
+    except Exception as e:  # noqa: BLE001
+        logger.debug("extraction status: indexed count unavailable for %s: %s", connection.get("id"), e)
+        return None
+    return sum(by_status.get("indexed", 0) for by_status in counts.values())
+
+
+def _run_trigger(job: Optional[Dict[str, Any]]) -> Optional[str]:
+    if not job:
+        return None
+    payload = job.get("payload_json")
+    if not isinstance(payload, dict):
+        return None
+    if payload.get("resync"):
+        return "resync"
+    if payload.get("force_reprocess"):
+        return "force_reprocess"
+    if payload.get("retry_failed") and payload.get("retry_empty"):
+        return "retry"
+    if payload.get("retry_failed"):
+        return "retry_failed"
+    if payload.get("retry_empty"):
+        return "retry_empty"
+    return "crawl"
+
+
+def _run_triggers_by_job_id(job_ids: List[str]) -> Dict[str, Optional[str]]:
+    out: Dict[str, Optional[str]] = {}
+    try:
+        from src.repositories import jobs_repo
+
+        repo = jobs_repo()
+        for job_id in job_ids:
+            out[job_id] = _run_trigger(repo.get(job_id))
+    except Exception as e:  # noqa: BLE001
+        logger.debug("extraction status: run trigger lookup unavailable: %s", e)
+    return out
+
+
 @router.get("/connections/{connection_id}/extraction/status")
 def extraction_status(
     connection_id: str,
@@ -2005,6 +2054,12 @@ def extraction_status(
     opening the first ``extraction_runs`` row, where ``running`` is still
     ``null`` but the connection is not truly idle — the state chip's
     ``Queued`` rung.
+
+    ``indexed_documents`` (:func:`_indexed_documents`) is the connection-wide
+    ``indexed`` file count, and each run carries ``trigger``
+    (:func:`_run_trigger`) — the source card labels the Run row as the
+    LATEST run and its kind, so a one-file retry never reads as the whole
+    connection's state.
     """
     connection = _sharepoint_connection_or_404(connection_id)
     from src.repositories import extraction_runs_repo
@@ -2038,6 +2093,10 @@ def extraction_status(
     running_out = _out(running)
     last_completed_out = _out(last_completed)
     last_failed_out = _out(last_failed)
+    shown_runs = [r for r in (running_out, last_completed_out, last_failed_out) if r is not None]
+    triggers = _run_triggers_by_job_id(sorted({str(r["job_id"]) for r in shown_runs if r.get("job_id")}))
+    for run_out in shown_runs:
+        run_out["trigger"] = triggers.get(str(run_out["job_id"])) if run_out.get("job_id") else None
     skipped_unsupported_count = None
     for candidate in (running_out, last_failed_out, last_completed_out):
         if candidate is not None and candidate.get("skipped_unsupported") is not None:
@@ -2093,6 +2152,7 @@ def extraction_status(
         "failed_items_count": backlog["failed_items_count"],
         "empty_items_count": backlog["empty_items_count"],
         "skipped_unsupported_count": skipped_unsupported_count,
+        "indexed_documents": _indexed_documents(connection),
         # D.16 — best-effort "when will this connection next be swept",
         # same computation the crawl-config PATCH response and the fleet
         # view use (`_crawl_schedule_next_run_at`). `None` when this
@@ -2820,25 +2880,13 @@ def _config_row(
 
 
 def _ner_model_row() -> Dict[str, Any]:
-    """The NER model row, labelled with WHICH of the two config paths won.
-
-    ``src/anonymization_ner.py`` resolves ``corporate_memory.extraction.model``
-    first, then ``extraction.model``, then a built-in fallback. A drawer that
-    read only ``extraction.model`` would mislabel every instance that set the
-    corporate-memory path — so the order is walked here, once, and the row
-    names the winner.
-    """
     from app.instance_config import get_value
 
-    for keys in (("corporate_memory", "extraction", "model"), ("extraction", "model")):
-        raw = get_value(*keys, default=None)
-        if raw:
-            return _config_row("NER model", keys, default=None, value=raw)
+    raw = get_value("extraction", "model", default=None)
+    if raw:
+        return _config_row("NER model", ("extraction", "model"), default=None, value=raw)
     row = _config_row("NER model", (), default="claude-haiku-4-5")
-    row["note"] = (
-        "nothing configured — the built-in fallback. Set corporate_memory.extraction.model "
-        "or extraction.model to pin one."
-    )
+    row["note"] = "nothing configured — the built-in fallback. Set extraction.model to pin one."
     return row
 
 

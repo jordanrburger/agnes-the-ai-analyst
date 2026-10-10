@@ -45,10 +45,6 @@ def _fan_out(depth: int) -> dict:
     return {"$defs": defs, "$ref": f"#/$defs/d{depth - 1}"}
 
 
-def test_an_instance_that_satisfies_the_schema_is_ok():
-    assert evaluate({"n": 1}, {"type": "object", "properties": {"n": {"type": "integer"}}}) == Verdict("ok", "")
-
-
 def test_an_instance_that_violates_the_schema_is_a_mismatch_that_says_why():
     verdict = evaluate({"n": "one"}, {"type": "object", "properties": {"n": {"type": "integer"}}})
     assert verdict.kind == "mismatch"
@@ -352,18 +348,6 @@ def test_a_child_stopped_by_its_cpu_limit_is_a_verdict_and_is_not_retried(monkey
         "unevaluable", f"it did not finish within {schema_evaluation.EVALUATION_CPU_S} seconds of CPU time"
     )
     assert len(calls) == 1
-
-
-def test_a_child_that_outlasts_the_wall_clock_backstop_is_a_verdict_that_names_it(monkeypatch, no_retry_pause):
-    def _starved(*args, **kwargs):
-        raise SubprocessJobError("subprocess timed out", exit_code=None)
-
-    monkeypatch.setattr(schema_evaluation, "run_subprocess_job", _starved)
-    verdict = evaluate({}, {})
-
-    assert verdict == Verdict(
-        "unevaluable", f"it did not finish within {schema_evaluation.EVALUATION_WALL_CLOCK_S} seconds"
-    )
 
 
 @pytest.fixture

@@ -32,7 +32,7 @@ def test_load_and_render_history_seeds_prompt_history_from_persisted_messages():
     end = js.index("async function openSession")
     body = js[start:end]
     assert "_promptHistory = [];" in body
-    assert "_promptHistory.push(lastUserText);" in body
+    assert "_promptHistory.push(recalled);" in body
     assert "_historyPos = _promptHistory.length;" in body
     assert "_historyDraft = " in body
     assert "_historyBrowsing = false;" in body
@@ -63,7 +63,7 @@ def test_history_seeding_skips_co_drive_peers_own_messages_only():
     end = js.index("async function openSession")
     body = js[start:end]
     guard = body.index("!m.sender_email || m.sender_email === currentUserEmail")
-    push = body.index("_promptHistory.push(lastUserText);")
+    push = body.index("_promptHistory.push(recalled);")
     assert guard < push
 
 
@@ -77,7 +77,7 @@ def test_history_seeding_dedupes_consecutive_identical_prompts():
     start = js.index("async function loadAndRenderHistory")
     end = js.index("async function openSession")
     body = js[start:end]
-    assert "_promptHistory[_promptHistory.length - 1] !== lastUserText" in body
+    assert "_promptHistory[_promptHistory.length - 1] !== recalled" in body
 
 
 def test_submit_user_message_appends_sent_prompt_to_history():
@@ -105,7 +105,7 @@ def test_composer_keydown_recall_sits_between_slash_menu_and_enter_submit():
     start = js.index('$("chat-input").addEventListener("keydown"')
     end = js.index('$("chat-input").addEventListener("input"')
     handler = js[start:end]
-    slash_end = handler.index("_slashMenu_selectCurrent();")
+    slash_end = handler.index("_slashMenu_selectCurrent()")
     recall_up = handler.index('e.key === "ArrowUp" && (_historyBrowsing || atStart)')
     recall_down = handler.index('e.key === "ArrowDown" && _historyBrowsing')
     enter_submit = handler.index('e.key === "Enter" && !e.shiftKey && !e.isComposing')

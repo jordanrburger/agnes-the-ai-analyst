@@ -153,6 +153,35 @@ def test_listing_skips_the_workspace_template(data_dir: Path, monkeypatch: pytes
     assert "scaffolds" not in requested and "snapshots" not in requested
 
 
+def test_listing_skips_the_synthesized_semantic_tree(
+    data_dir: Path, monkeypatch: pytest.MonkeyPatch, minted: dict
+) -> None:
+    requested: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requested.append(request.url.params.get("path") or "")
+        if request.url.params.get("path") == "outputs":
+            return _entries({"name": "report.docx", "path": "outputs/report.docx", "type": "file", "size": 10})
+        if request.url.params.get("path") == "semantic":
+            raise AssertionError("walked into the synthesized semantic tree")
+        return _entries(
+            {"name": "outputs", "path": "outputs", "type": "dir"},
+            {"name": "semantic", "path": "semantic", "type": "dir"},
+        )
+
+    client = _make_client(data_dir, monkeypatch, handler)
+    body = client.get(f"/api/chat/sessions/{CHAT_ID}/files").json()
+    assert [f["path"] for f in body["files"]] == ["outputs/report.docx"]
+    assert "semantic" not in requested
+
+
+def test_semantic_toplevel_matches_the_archive_prefix() -> None:
+    from app.api import kai
+    from app.chat.kai_engine_files import SEMANTIC_TOPLEVEL
+
+    assert kai._SEMANTIC_ARC_PREFIX == f"{SEMANTIC_TOPLEVEL}/"
+
+
 def test_listing_skips_an_operators_own_template_tree(
     data_dir: Path, monkeypatch: pytest.MonkeyPatch, minted: dict, tmp_path: Path
 ) -> None:
@@ -700,3 +729,41 @@ async def test_a_child_directory_400_is_not_swallowed() -> None:
             max_files=100,
             transport=httpx.MockTransport(handler),
         )
+
+
+@pytest.mark.anyio
+async def test_an_outputs_subfolder_is_never_walked_or_counted_as_truncation() -> None:
+    from app.chat.kai_engine_files import fetch_engine_listing
+
+    requested: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.params.get("path") or ""
+        requested.append(path)
+        if path == "":
+            return httpx.Response(200, json={"entries": [{"name": "outputs", "type": "dir", "path": "outputs"}]})
+        if path == "outputs":
+            return httpx.Response(
+                200,
+                json={
+                    "entries": [
+                        {"name": "summary.docx", "type": "file", "path": "outputs/summary.docx", "size": 4},
+                        {"name": "site", "type": "dir", "path": "outputs/site"},
+                    ]
+                },
+            )
+        return httpx.Response(500)
+
+    listing = await fetch_engine_listing(
+        base_url="http://engine",
+        chat_id="11111111-1111-1111-1111-111111111111",
+        token="jwt",
+        max_files=100,
+        transport=httpx.MockTransport(handler),
+    )
+
+    assert listing is not None
+    files, truncated = listing
+    assert [f["path"] for f in files] == ["outputs/summary.docx"]
+    assert truncated is False
+    assert "outputs/site" not in requested

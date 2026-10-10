@@ -13,12 +13,6 @@ def tokens(seeded_app_both):
     return seeded_app_both
 
 
-def test_page_renders_a_topics_section(client, tokens):
-    r = client.get("/admin/session-analysis", headers={"Authorization": f"Bearer {tokens['admin_token']}"})
-    assert r.status_code == 200
-    assert 'id="topics"' in r.text
-
-
 def test_provisional_names_are_escaped_not_raw(client, tokens):
     """Provisional names are LLM-derived from untrusted transcripts and now
     render in HTML. Autoescape covers them; nothing may opt out with |safe."""

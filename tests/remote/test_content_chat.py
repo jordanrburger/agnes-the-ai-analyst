@@ -18,6 +18,7 @@ from tests.remote._chat import (
     user_rows,
 )
 from tests.remote._client import brief, json_or_none
+from tests.remote._config import VOLUME_HEAVY, VOLUME_STANDARD
 from tests.remote._content_chat import (
     CHAT_CASES,
     CHAT_ONLY_CASES,
@@ -257,11 +258,12 @@ def test_files_drawer_lists_only_this_chats_uploads(seeder, uploaded, analyst_a,
 
 
 @pytest.mark.parametrize("fmt", SIZED_FORMATS)
-def test_sized_upload_near_volume_target(seeder, analyst_a, chats, remote_config, tmp_path, fmt):
-    nbytes = SIZED_BYTES[remote_config.volume]
+@pytest.mark.parametrize("volume", [VOLUME_STANDARD, pytest.param(VOLUME_HEAVY, marks=pytest.mark.heavy)])
+def test_sized_upload_near_volume_target(seeder, analyst_a, chats, remote_config, tmp_path, volume, fmt):
+    nbytes = SIZED_BYTES[volume]
     path = sized_file(tmp_path, fmt, nbytes, seed=SIZED_SEED)
     data = path.read_bytes()
-    name = f"{remote_config.prefix}sized-{remote_config.volume}.{fmt}"
+    name = f"{remote_config.prefix}sized-{volume}.{fmt}"
     kind = "data" if fmt == "csv" else "document"
     response = upload(
         analyst_a,
@@ -403,7 +405,7 @@ def llm_chat(seeder, analyst_a, remote_config):
     )
     restore_chat(analyst_a, chat_id)
     with WsChat(analyst_a, remote_config, chat_id) as ws:
-        ready = ws.wait_for(lambda f: f.get("type") == "runner_ready", remote_config.stream_timeout_s)
+        ready = ws.wait_for(lambda f: f.get("type") == "ready", remote_config.stream_timeout_s)
         assert ready, "setup: the chat runner never became ready"
         _ws_turn(ws, first, 1, remote_config.stream_timeout_s)
         pace()

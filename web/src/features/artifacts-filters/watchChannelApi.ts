@@ -1,0 +1,216 @@
+import type { ApiClient } from '../../api/client'
+import { ApiError, unwrap } from '../../api/errors'
+import type { components } from '../../api/schema'
+
+export type WatchChannel = components['schemas']['WatchChannel']
+export type WatchChannelsResponse = components['schemas']['WatchChannelsResponse']
+export type WatchChannelCreate = components['schemas']['WatchChannelCreate']
+export type WatchEvent = 'version' | 'comment'
+export type ChannelKind = 'agent' | 'url'
+export type Surface = 'agnes' | 'telegram' | 'slack'
+export type SurfaceState = 'ready' | 'not_linked' | 'not_configured'
+
+export interface WatcherAgent {
+  id: string
+  name: string
+}
+
+interface AgentRow {
+  id: string
+  name?: string | null
+  slug?: string | null
+  status?: string | null
+}
+
+export const WATCH_CHANNEL_KEYS = {
+  channels: ['artifacts-filters', 'watch-channels'] as const,
+  agents: ['artifacts-filters', 'watch-agents'] as const,
+}
+
+export const NEW_CHANNEL = '__new'
+
+export const DEFAULT_INSTRUCTION =
+  'When an artifact I watch changes, read the change, tell me in two sentences what changed and whether it affects me.'
+
+export const WATCHER_ROLE = 'Watches the artifacts I follow and tells me what changed.'
+
+export const SURFACE_LABELS: Record<Surface, string> = {
+  agnes: 'Agnes',
+  telegram: 'Telegram',
+  slack: 'Slack',
+}
+
+export const SURFACE_READY: Record<'telegram' | 'slack', string> = {
+  telegram: 'A message from the Agnes bot.',
+  slack: 'A direct message from the Agnes app.',
+}
+
+export const SURFACE_NOT_LINKED: Record<
+  'telegram' | 'slack',
+  { text: string; href: string | null }
+> = {
+  telegram: { text: 'Connect Telegram in your profile', href: '/me/profile#notifications' },
+  slack: { text: 'Connect Slack: run /agnes link in Slack', href: null },
+}
+
+export const SURFACE_NOT_CONFIGURED: Record<'telegram' | 'slack', string> = {
+  telegram: "Telegram isn't set up on this instance.",
+  slack: "Slack isn't set up on this instance.",
+}
+
+export const DIGEST_ITEMS = [
+  { value: '0', label: 'Immediately' },
+  { value: '15', label: 'A summary every 15 minutes' },
+  { value: '60', label: 'Hourly' },
+  { value: '1440', label: 'Daily' },
+]
+
+const DIGEST_LABELS: Record<number, string> = {
+  0: 'immediately',
+  15: 'a summary every 15 minutes',
+  60: 'hourly',
+  1440: 'daily',
+}
+
+export const WATCH_EVENTS: { value: WatchEvent; title: string; description: string }[] = [
+  { value: 'version', title: 'New version', description: 'The owner published a new version.' },
+  { value: 'comment', title: 'New comment', description: 'Someone left a note on a passage.' },
+]
+
+export function digestLabel(minutes: number | null | undefined): string {
+  return DIGEST_LABELS[minutes ?? 0] ?? `every ${minutes} min`
+}
+
+export function describeChannel(c: WatchChannel): string {
+  const target =
+    c.target_kind === 'agent'
+      ? `your agent ${c.agent_slug ?? ''} → ${SURFACE_LABELS[c.deliver_to as Surface] ?? c.deliver_to}`
+      : `a signed POST to ${c.url || 'your URL'}`
+  return `${target}, ${digestLabel(c.digest_minutes)}`
+}
+
+export function channelItems(
+  channels: WatchChannel[],
+  defaultId: string | null | undefined,
+): { value: string; label: string }[] {
+  return [
+    ...channels.map((c) => ({
+      value: c.id,
+      label: `${c.name ?? ''}${c.id === defaultId ? ' (default)' : ''} — ${describeChannel(c)}`,
+    })),
+    { value: NEW_CHANNEL, label: 'Set up a new one…' },
+  ]
+}
+
+export function initialChannel(
+  channels: WatchChannel[],
+  defaultId: string | null | undefined,
+): string {
+  if (defaultId && channels.some((c) => c.id === defaultId)) return defaultId
+  return channels[0]?.id ?? NEW_CHANNEL
+}
+
+export function suggestName(kind: ChannelKind, channels: WatchChannel[]): string {
+  const base = kind === 'agent' ? 'Artifact watcher' : 'My URL'
+  const names = new Set(channels.map((c) => c.name))
+  let name = base
+  for (let i = 2; names.has(name); i++) name = `${base} ${i}`
+  return name
+}
+
+export function surfaceState(
+  status: WatchChannelsResponse['surface_status'] | undefined,
+  surface: Surface,
+): SurfaceState {
+  const state = status?.[surface]
+  if (state === 'ready' || state === 'not_linked') return state
+  return surface === 'agnes' ? 'ready' : 'not_configured'
+}
+
+export function watchErrorText(error: unknown, fallback: string): string {
+  if (error instanceof ApiError) {
+    const d = error.detail
+    if (d && typeof d === 'object' && !Array.isArray(d)) {
+      const o = d as { message?: unknown; error?: unknown; hint?: unknown }
+      const head =
+        (typeof o.message === 'string' && o.message) ||
+        (typeof o.error === 'string' && o.error) ||
+        fallback
+      return typeof o.hint === 'string' && o.hint ? `${head} (${o.hint})` : head
+    }
+    if (typeof d === 'string' && d) return d
+    if (Array.isArray(d)) return fallback
+    return `${fallback} (HTTP ${error.status})`
+  }
+  return error instanceof Error ? error.message : String(error)
+}
+
+function isSlugTaken(error: unknown): boolean {
+  if (!(error instanceof ApiError) || error.status !== 409) return false
+  const d = error.detail as { error?: unknown; code?: unknown } | undefined
+  return d?.error === 'slug_taken' || d?.code === 'slug_taken'
+}
+
+const channelPath = (id: string) => ({ params: { path: { channel_id: id } } })
+const artifactPath = (id: string) => ({ params: { path: { artifact_id: id } } as never })
+
+export function watchChannelApi(api: ApiClient) {
+  return {
+    channels: (): Promise<WatchChannelsResponse> =>
+      unwrap(api.GET('/api/me/artifact-watch-channels')),
+    agents: async (): Promise<WatcherAgent[]> => {
+      const body = (await unwrap(
+        api.GET('/api/v1/agents', { params: { query: { runnable: true } } }),
+      )) as { data?: AgentRow[] }
+      return (body.data ?? [])
+        .filter((a) => a.status !== 'scratch')
+        .map((a) => ({ id: a.id, name: a.name || a.slug || a.id }))
+    },
+    createAgent: async (instructions: string): Promise<WatcherAgent> => {
+      for (let i = 1; i <= 5; i++) {
+        const name = i === 1 ? 'Artifact watcher' : `Artifact watcher ${i}`
+        try {
+          const created = (await unwrap(
+            api.POST('/api/v1/agents', {
+              body: { name, role: WATCHER_ROLE, instructions, tone: 'concise', status: 'ready' },
+            }),
+          )) as AgentRow
+          return { id: created.id, name: created.name || 'Artifact watcher' }
+        } catch (error) {
+          if (!isSlugTaken(error))
+            throw new Error(watchErrorText(error, 'Could not create the agent'), { cause: error })
+        }
+      }
+      throw new Error('Could not find a free name for the agent.')
+    },
+    createChannel: async (body: WatchChannelCreate): Promise<WatchChannel> => {
+      try {
+        return await unwrap(api.POST('/api/me/artifact-watch-channels', { body }))
+      } catch (error) {
+        throw new Error(watchErrorText(error, 'Could not set it up'), { cause: error })
+      }
+    },
+    watch: async (artifactId: string, channel: string, events: WatchEvent[]) => {
+      try {
+        return await unwrap(
+          api.POST('/api/artifacts/{artifact_id}/watches', {
+            ...artifactPath(artifactId),
+            body: { channel, events },
+          }),
+        )
+      } catch (error) {
+        throw new Error(watchErrorText(error, 'Could not watch this artifact'), {
+          cause: error,
+        })
+      }
+    },
+    makeDefault: async (channelId: string): Promise<void> => {
+      await unwrap(
+        api.PATCH('/api/me/artifact-watch-channels/{channel_id}', {
+          ...channelPath(channelId),
+          body: { is_default: true },
+        }),
+      )
+    },
+  }
+}

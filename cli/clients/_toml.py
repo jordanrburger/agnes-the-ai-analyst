@@ -123,7 +123,7 @@ def replace_table(path: Path, header: str, body: str) -> None:
     _atomic_write(path, new)
 
 
-def remove_table(path: Path, header: str) -> bool:
+def remove_table(path: Path, header: str, *, exact: bool = False) -> bool:
     original = _read_text(path)
     _parse(original, path)
     lines = original.splitlines(keepends=True)
@@ -132,7 +132,7 @@ def remove_table(path: Path, header: str) -> bool:
     spans = [
         (idx, hdrs[n + 1][0] if n + 1 < len(hdrs) else len(lines))
         for n, (idx, name, _is_array) in enumerate(hdrs)
-        if name == header or name.startswith(prefix)
+        if name == header or (not exact and name.startswith(prefix))
     ]
     if not spans:
         return False
@@ -144,7 +144,12 @@ def remove_table(path: Path, header: str) -> bool:
         else:
             lines = lines[:start] + lines[_tail(lines, start, end) :]
     new = "".join(lines)
-    if _dig(_parse(new, path), header) is not None:
+    parsed = _parse(new, path)
+    remaining = _dig(parsed, header)
+    if exact:
+        if isinstance(remaining, dict) and any(not isinstance(v, dict) for v in remaining.values()):
+            raise TomlEditError(f"{path}: [{header}] is still defined after removal")
+    elif remaining is not None:
         raise TomlEditError(f"{path}: [{header}] is still defined after removal")
     _atomic_write(path, new)
     return True
@@ -329,3 +334,24 @@ def ensure_top_level_list_values(path: Path, key: str, values: list[str], *, def
     if _parse(new, path).get(key) != merged:
         raise TomlEditError(f"{path}: {key} did not round-trip")
     _atomic_write(path, new)
+
+
+def remove_top_level_list_values(path: Path, key: str, values: list[str], *, drop_if: list[str] | None = None) -> bool:
+    original = _read_text(path)
+    existing = _parse(original, path).get(key)
+    if not isinstance(existing, list) or not any(v in existing for v in values):
+        return False
+    if not all(isinstance(v, str) for v in existing):
+        raise TomlEditError(f"{path}: {key} is not a list of strings")
+    remaining = [v for v in existing if v not in values]
+    if drop_if is not None and remaining == drop_if:
+        return remove_top_level_key(path, key)
+    lines = original.splitlines(keepends=True)
+    span = _top_level_span(lines, key)
+    if span is None:
+        raise TomlEditError(f"{path}: cannot locate top-level {key}")
+    new = "".join(lines[: span[0]] + [f"{key} = {_render_value(remaining)}\n"] + lines[span[1] :])
+    if _parse(new, path).get(key) != remaining:
+        raise TomlEditError(f"{path}: {key} did not round-trip")
+    _atomic_write(path, new)
+    return True

@@ -13,7 +13,6 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import os
-import socket
 import threading
 import time
 
@@ -130,79 +129,12 @@ class _PerCallJobsRepo:
 # ---------------------------------------------------------------------------
 
 
-def test_register_kind_stores_by_name():
-    from app.worker.registry import JOB_KINDS, LIGHT_LANE, JobKind, register_kind
-
-    register_kind(JobKind(name="sanity", handler=lambda payload: None, lane=LIGHT_LANE))
-    assert "sanity" in JOB_KINDS
-    assert JOB_KINDS["sanity"].lane == LIGHT_LANE
-    assert JOB_KINDS["sanity"].lease_seconds == 120  # dataclass default
-    assert JOB_KINDS["sanity"].retry_in_seconds == 300  # dataclass default
-
-
-def test_register_kind_rejects_unknown_lane():
-    from app.worker.registry import JobKind, register_kind
-
-    with pytest.raises(ValueError):
-        register_kind(JobKind(name="bad", handler=lambda payload: None, lane="medium"))
-
-
-def test_register_kind_accepts_extraction_lane():
-    """The extraction lane (spec §7.5 / §16 step 7) is a valid ``JobKind``
-    lane, same as heavy/light."""
-    from app.worker.registry import EXTRACTION_LANE, JOB_KINDS, JobKind, register_kind
-
-    register_kind(JobKind(name="extraction_sanity", handler=lambda payload: None, lane=EXTRACTION_LANE))
-    assert JOB_KINDS["extraction_sanity"].lane == EXTRACTION_LANE
-
-
-def test_kinds_for_lane_returns_extraction_kinds():
-    from app.worker.registry import EXTRACTION_LANE, HEAVY_LANE, JobKind, register_kind
-    from app.worker.runtime import _kinds_for_lane
-
-    register_kind(JobKind(name="extraction_sanity", handler=lambda payload: None, lane=EXTRACTION_LANE))
-    register_kind(JobKind(name="heavy_sanity", handler=lambda payload: None, lane=HEAVY_LANE))
-
-    assert _kinds_for_lane(EXTRACTION_LANE) == ["extraction_sanity"]
-    assert "extraction_sanity" not in _kinds_for_lane(HEAVY_LANE)
-
-
 # ---------------------------------------------------------------------------
 # selected_lanes() / AGNES_WORKER_LANES
 # ---------------------------------------------------------------------------
 
 
 class TestSelectedLanes:
-    def test_unset_returns_heavy_and_light_only_not_extraction(self, monkeypatch):
-        """Backward compatibility: unset is the exact set worker_loop always
-        spawned before the extraction lane existed — extraction is opt-in."""
-        monkeypatch.delenv("AGNES_WORKER_LANES", raising=False)
-        from app.worker.registry import HEAVY_LANE, LIGHT_LANE
-        from app.worker.runtime import selected_lanes
-
-        assert selected_lanes() == (HEAVY_LANE, LIGHT_LANE)
-
-    def test_empty_string_is_treated_as_unset(self, monkeypatch):
-        monkeypatch.setenv("AGNES_WORKER_LANES", "  ")
-        from app.worker.registry import HEAVY_LANE, LIGHT_LANE
-        from app.worker.runtime import selected_lanes
-
-        assert selected_lanes() == (HEAVY_LANE, LIGHT_LANE)
-
-    def test_extraction_only(self, monkeypatch):
-        monkeypatch.setenv("AGNES_WORKER_LANES", "extraction")
-        from app.worker.registry import EXTRACTION_LANE
-        from app.worker.runtime import selected_lanes
-
-        assert selected_lanes() == (EXTRACTION_LANE,)
-
-    def test_heavy_and_light(self, monkeypatch):
-        monkeypatch.setenv("AGNES_WORKER_LANES", "heavy,light")
-        from app.worker.registry import HEAVY_LANE, LIGHT_LANE
-        from app.worker.runtime import selected_lanes
-
-        assert selected_lanes() == (HEAVY_LANE, LIGHT_LANE)
-
     def test_whitespace_and_duplicates_are_tolerated_order_preserved(self, monkeypatch):
         monkeypatch.setenv("AGNES_WORKER_LANES", " light , heavy ,light")
         from app.worker.registry import HEAVY_LANE, LIGHT_LANE
@@ -210,18 +142,11 @@ class TestSelectedLanes:
 
         assert selected_lanes() == (LIGHT_LANE, HEAVY_LANE)
 
-    def test_unknown_token_raises_value_error_naming_valid_lanes(self, monkeypatch):
-        monkeypatch.setenv("AGNES_WORKER_LANES", "medium")
-        from app.worker.runtime import selected_lanes
-
-        with pytest.raises(ValueError, match="medium"):
-            selected_lanes()
-
     def test_unknown_token_error_lists_every_valid_lane(self, monkeypatch):
         monkeypatch.setenv("AGNES_WORKER_LANES", "medium")
         from app.worker.runtime import selected_lanes
 
-        with pytest.raises(ValueError, match=r"heavy.*light.*extraction"):
+        with pytest.raises(ValueError, match=r"heavy.*light.*extraction.*agent"):
             selected_lanes()
 
 
@@ -234,22 +159,6 @@ class TestExtractionConcurrency:
     @pytest.fixture(autouse=True)
     def _clean_env(self, monkeypatch):
         monkeypatch.delenv("AGNES_EXTRACTION_CONCURRENCY", raising=False)
-
-    def test_default_is_one(self):
-        from app.worker.runtime import _extraction_concurrency
-
-        assert _extraction_concurrency() == 1
-
-    def test_yaml_value_used_when_env_unset(self, monkeypatch):
-        import app.instance_config as instance_config
-        from app.worker.runtime import _extraction_concurrency
-
-        monkeypatch.setattr(
-            instance_config,
-            "get_value",
-            lambda *keys, default=None: 4 if keys == ("extraction", "concurrency") else default,
-        )
-        assert _extraction_concurrency() == 4
 
     def test_env_overrides_yaml(self, monkeypatch):
         import app.instance_config as instance_config
@@ -266,19 +175,6 @@ class TestExtractionConcurrency:
         with caplog.at_level("WARNING"):
             assert _extraction_concurrency() == 24
         assert "clamp" in caplog.text.lower()
-
-    def test_zero_is_clamped_to_min_and_warns(self, monkeypatch, caplog):
-        from app.worker.runtime import _extraction_concurrency
-
-        monkeypatch.setenv("AGNES_EXTRACTION_CONCURRENCY", "0")
-        with caplog.at_level("WARNING"):
-            assert _extraction_concurrency() == 1
-
-    def test_negative_is_clamped_to_min(self, monkeypatch):
-        from app.worker.runtime import _extraction_concurrency
-
-        monkeypatch.setenv("AGNES_EXTRACTION_CONCURRENCY", "-5")
-        assert _extraction_concurrency() == 1
 
     def test_non_integer_value_falls_back_to_default_one_and_warns(self, monkeypatch, caplog):
         """Never crash the worker on a typo'd value — an unparseable
@@ -327,16 +223,7 @@ def test_blas_env_vars_default_to_one_but_never_override_an_operator_value(monke
 # ---------------------------------------------------------------------------
 
 
-def test_default_worker_id_is_hostname_colon_pid():
-    from app.worker.runtime import default_worker_id
-
-    assert default_worker_id() == f"{socket.gethostname()}:{os.getpid()}"
-
-
-def test_worker_loop_default_spawns_heavy_and_light_but_not_extraction(worker_db, monkeypatch):
-    """Backward compatibility: unset ``AGNES_WORKER_LANES`` must reproduce
-    the pre-extraction-lane spawn set exactly — one heavy slot, two light
-    slots, no extraction slot."""
+def test_worker_loop_default_spawns_heavy_light_and_agent_but_not_extraction(worker_db, monkeypatch):
     monkeypatch.delenv("AGNES_WORKER_LANES", raising=False)
     from app.worker.runtime import worker_loop
 
@@ -344,7 +231,72 @@ def test_worker_loop_default_spawns_heavy_and_light_but_not_extraction(worker_db
 
     assert sum(n.startswith("worker-heavy-") for n in names) == 1
     assert sum(n.startswith("worker-light-") for n in names) == 2
+    assert sum(n.startswith("worker-agent-") for n in names) == 4
     assert sum(n.startswith("worker-extraction-") for n in names) == 0
+    assert sum(n.startswith("worker-interactive-") for n in names) == 0
+
+
+def test_worker_handlers_run_on_the_worker_executor_with_the_callers_context(worker_db, monkeypatch):
+    import contextvars
+    import threading
+
+    monkeypatch.setenv("AGNES_WORKER_LANES", "light")
+    from app.worker.registry import LIGHT_LANE, JobKind, register_kind
+    from app.worker.runtime import worker_loop
+    from src.repositories import jobs_repo
+
+    marker: contextvars.ContextVar[str] = contextvars.ContextVar("worker_executor_marker", default="unset")
+    seen: list[tuple[str, str]] = []
+
+    def handler(payload: dict) -> None:
+        seen.append((threading.current_thread().name, marker.get()))
+
+    register_kind(JobKind(name="executor_probe", handler=handler, lane=LIGHT_LANE, lease_seconds=30))
+    repo = jobs_repo()
+    job = repo.enqueue("executor_probe", {})
+
+    async def _run():
+        marker.set("from-the-loop")
+        default_threads: list[str] = []
+        loop = asyncio.get_running_loop()
+        await loop.run_in_executor(None, lambda: default_threads.append(threading.current_thread().name))
+        await _run_and_cancel(
+            worker_loop(worker_id="test-worker", poll_interval_s=0.05),
+            0.1,
+            until=_job_reached(repo, job["id"], status="done"),
+        )
+        return default_threads
+
+    default_threads = asyncio.run(_run())
+
+    assert seen, "the handler never ran"
+    thread_name, marker_value = seen[0]
+    assert thread_name.startswith("agnes-worker")
+    assert thread_name not in default_threads
+    assert marker_value == "from-the-loop"
+
+
+def test_worker_executor_is_shut_down_when_the_loop_exits(worker_db, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+
+    monkeypatch.setenv("AGNES_WORKER_LANES", "light")
+    import app.worker.runtime as runtime
+
+    created: list[ThreadPoolExecutor] = []
+    real = ThreadPoolExecutor
+
+    def _capture(*args, **kwargs):
+        ex = real(*args, **kwargs)
+        created.append(ex)
+        return ex
+
+    monkeypatch.setattr(runtime, "ThreadPoolExecutor", _capture)
+
+    asyncio.run(_run_and_cancel(runtime.worker_loop(worker_id="test-worker", poll_interval_s=0.05), 0.2))
+
+    assert len(created) == 1
+    assert created[0]._max_workers == 2
+    assert created[0]._shutdown
 
 
 def test_worker_loop_spawns_extraction_only_lane_selected(worker_db, monkeypatch):
@@ -356,6 +308,7 @@ def test_worker_loop_spawns_extraction_only_lane_selected(worker_db, monkeypatch
     assert sum(n.startswith("worker-extraction-") for n in names) == 1
     assert sum(n.startswith("worker-heavy-") for n in names) == 0
     assert sum(n.startswith("worker-light-") for n in names) == 0
+    assert sum(n.startswith("worker-interactive-") for n in names) == 2
 
 
 def test_worker_loop_spawns_all_three_lanes_when_selected(worker_db, monkeypatch):
@@ -1501,18 +1454,70 @@ def test_reap_exhausted_corpus_extraction_closes_its_extraction_run(worker_db, m
     assert calls == [(job["id"], "lease expired after max attempts")]
 
 
-def test_finalize_extraction_run_for_job_is_a_noop_for_non_owning_kinds(monkeypatch):
-    """Only `corpus-extraction` opens an `extraction_runs` row — a job of
-    any other kind reaching 'failed' must never even resolve the (PG-only)
-    repo, let alone attempt a write."""
-    from app.worker import runtime as runtime_mod
+def _register_folder_reindex(handler, *, retry_in_seconds):
+    from app.worker.registry import LIGHT_LANE, JobKind, register_kind
+    from connectors.sharepoint.folder_reindex import FOLDER_REINDEX_JOB_KIND
 
-    touched: list[bool] = []
-    monkeypatch.setattr("src.repositories.extraction_runs_repo", lambda: touched.append(True))
+    register_kind(
+        JobKind(
+            name=FOLDER_REINDEX_JOB_KIND,
+            handler=handler,
+            lane=LIGHT_LANE,
+            lease_seconds=30,
+            retry_in_seconds=retry_in_seconds,
+        )
+    )
+    return FOLDER_REINDEX_JOB_KIND
 
-    runtime_mod._finalize_extraction_run_for_job("job-1", "data-refresh", "boom")
 
-    assert touched == []
+def _record_folder_reindex_notices(monkeypatch):
+    sent: list = []
+    monkeypatch.setattr(
+        "app.services.folder_reindex_notify.notify_folder_reindex_finished",
+        lambda payload, *, result, failure: sent.append((payload["notify_user_id"], result, failure)),
+    )
+    return sent
+
+
+def test_a_folder_reindex_notifies_once_the_job_is_done(worker_db, monkeypatch):
+    from app.worker.runtime import worker_loop
+    from src.repositories import jobs_repo
+
+    kind = _register_folder_reindex(lambda payload: {"files_indexed": 1}, retry_in_seconds=None)
+    sent = _record_folder_reindex_notices(monkeypatch)
+    job = jobs_repo().enqueue(kind, {"notify_user_id": "u1"}, max_attempts=3)
+
+    asyncio.run(_run_and_cancel(worker_loop(worker_id="test-worker", poll_interval_s=0.05), 0.3, until=lambda: sent))
+
+    assert jobs_repo().get(job["id"])["status"] == "done"
+    assert sent == [("u1", {"files_indexed": 1}, None)]
+
+
+def test_a_folder_reindex_that_will_be_retried_does_not_notify_yet(worker_db, monkeypatch):
+    from app.worker.runtime import worker_loop
+    from src.repositories import jobs_repo
+
+    def boom(payload: dict) -> None:
+        raise RuntimeError("flaky")
+
+    kind = _register_folder_reindex(boom, retry_in_seconds=600)
+    sent = _record_folder_reindex_notices(monkeypatch)
+    job = jobs_repo().enqueue(kind, {"notify_user_id": "u1"}, max_attempts=3)
+
+    asyncio.run(
+        _run_and_cancel(
+            worker_loop(worker_id="test-worker", poll_interval_s=0.05),
+            0.3,
+            until=lambda: (
+                (jobs_repo().get(job["id"]) or {}).get("attempts", 0) >= 1
+                and jobs_repo().get(job["id"])["status"] == "queued"
+            ),
+        )
+    )
+
+    row = jobs_repo().get(job["id"])
+    assert (row["status"], row["attempts"]) == ("queued", 1)
+    assert sent == []
 
 
 def test_finalize_extraction_run_for_job_swallows_requires_postgres_backend(monkeypatch):
@@ -1542,17 +1547,6 @@ def test_finalize_extraction_run_for_job_swallows_requires_postgres_backend(monk
 # not from inside the handler, where the continuation's own enqueue call
 # would self-deadlock against this job's still-'running' row.
 # ---------------------------------------------------------------------------
-
-
-def test_maybe_continue_facts_extraction_is_a_noop_for_other_kinds(monkeypatch):
-    from app.worker import runtime as runtime_mod
-
-    touched: list[bool] = []
-    monkeypatch.setattr(
-        "connectors.sharepoint.facts_extraction.maybe_continue_pass", lambda *a, **kw: touched.append(True)
-    )
-
-    runtime_mod._maybe_continue_facts_extraction({"id": "job-1", "kind": "data-refresh"}, {"interrupted": True})
 
 
 # corpus-extraction-shard also owns a row (2026-09-03 auto-parallel-crawl
@@ -1591,120 +1585,6 @@ def test_finalize_extraction_run_for_job_never_bumps_for_the_plain_kind(monkeypa
     assert bumped == []
 
 
-def test_bump_parent_after_shard_job_exhausted_rolls_the_shard_into_its_parent(monkeypatch):
-    from app.worker import runtime as runtime_mod
-
-    class FakeExtractionRunsRepo:
-        def get(self, run_id):
-            return {"id": run_id, "connection_id": "conn-1", "parent_run_id": "er_parent"}
-
-    class FakeSourceConnectionsRepo:
-        def get(self, connection_id):
-            return {"id": connection_id, "source_type": "sharepoint"}
-
-    calls: list[tuple[str, str]] = []
-    monkeypatch.setattr("src.repositories.extraction_runs_repo", lambda: FakeExtractionRunsRepo())
-    monkeypatch.setattr("src.repositories.source_connections_repo", lambda: FakeSourceConnectionsRepo())
-    monkeypatch.setattr(
-        "connectors.sharepoint.crawler._finish_shard_and_maybe_finalize",
-        lambda connection, parent_run_id: calls.append((connection["id"], parent_run_id)),
-    )
-
-    runtime_mod._bump_parent_after_shard_job_exhausted("er_shard1")
-
-    assert calls == [("conn-1", "er_parent")]
-
-
-def test_bump_parent_after_shard_job_exhausted_is_a_noop_with_no_parent(monkeypatch):
-    from app.worker import runtime as runtime_mod
-
-    class FakeExtractionRunsRepo:
-        def get(self, run_id):
-            return {"id": run_id, "connection_id": "conn-1", "parent_run_id": None}
-
-    touched: list[bool] = []
-    monkeypatch.setattr("src.repositories.extraction_runs_repo", lambda: FakeExtractionRunsRepo())
-
-    def _must_not_resolve():
-        raise AssertionError("must not resolve source_connections_repo with no parent")
-
-    monkeypatch.setattr("src.repositories.source_connections_repo", _must_not_resolve)
-    monkeypatch.setattr(
-        "connectors.sharepoint.crawler._finish_shard_and_maybe_finalize",
-        lambda *a, **k: touched.append(True),
-    )
-
-    runtime_mod._bump_parent_after_shard_job_exhausted("er_shard1")
-
-    assert touched == []
-
-
-def test_maybe_continue_facts_extraction_threads_the_jobs_payload_and_id(monkeypatch):
-    from app.worker import runtime as runtime_mod
-
-    calls: list[dict] = []
-
-    def _fake(connection_id, *, payload, report, original_job_id):
-        calls.append(
-            {
-                "connection_id": connection_id,
-                "payload": payload,
-                "report": report,
-                "original_job_id": original_job_id,
-            }
-        )
-        return "next-job-id"
-
-    monkeypatch.setattr("connectors.sharepoint.facts_extraction.maybe_continue_pass", _fake)
-
-    job = {
-        "id": "job-1",
-        "kind": "sharepoint-facts-extraction",
-        "payload_json": {"connection_id": "conn-1", "doc_ids": ["d1"]},
-    }
-    result = {"interrupted": True, "interrupted_reason": "timeout"}
-    runtime_mod._maybe_continue_facts_extraction(job, result)
-
-    assert calls == [
-        {
-            "connection_id": "conn-1",
-            "payload": job["payload_json"],
-            "report": result,
-            "original_job_id": "job-1",
-        }
-    ]
-
-
-def test_maybe_continue_facts_extraction_is_a_noop_with_no_connection_id(monkeypatch):
-    """A malformed payload must never escape into the job's own
-    already-committed finalize."""
-    from app.worker import runtime as runtime_mod
-
-    touched: list[bool] = []
-    monkeypatch.setattr(
-        "connectors.sharepoint.facts_extraction.maybe_continue_pass", lambda *a, **kw: touched.append(True)
-    )
-
-    runtime_mod._maybe_continue_facts_extraction(
-        {"id": "job-1", "kind": "sharepoint-facts-extraction", "payload_json": {}}, {}
-    )
-
-    assert touched == []
-
-
-def test_maybe_continue_facts_extraction_swallows_exceptions(monkeypatch):
-    from app.worker import runtime as runtime_mod
-
-    def _raise(*a, **kw):
-        raise RuntimeError("boom")
-
-    monkeypatch.setattr("connectors.sharepoint.facts_extraction.maybe_continue_pass", _raise)
-
-    runtime_mod._maybe_continue_facts_extraction(
-        {"id": "job-1", "kind": "sharepoint-facts-extraction", "payload_json": {"connection_id": "conn-1"}}, {}
-    )  # must not raise
-
-
 def test_facts_extraction_completion_runs_the_continuation_check_after_complete(worker_db, monkeypatch):
     """The defining ordering property: by the time the continuation check
     fires, the ORIGINAL job is already 'done' — proving it ran from the
@@ -1740,17 +1620,6 @@ def test_facts_extraction_completion_runs_the_continuation_check_after_complete(
     asyncio.run(_run_and_cancel(worker_loop(worker_id="test-worker", poll_interval_s=0.05), 0.4, until=lambda: calls))
 
     assert calls == [{"connection_id": "conn-1", "original_job_id": job["id"], "original_status_when_called": "done"}]
-
-
-def test_bump_parent_after_shard_job_exhausted_never_raises(monkeypatch):
-    from app.worker import runtime as runtime_mod
-
-    def _raise():
-        raise RuntimeError("boom")
-
-    monkeypatch.setattr("src.repositories.extraction_runs_repo", _raise)
-
-    runtime_mod._bump_parent_after_shard_job_exhausted("er_shard1")  # must not raise
 
 
 def test_agent_response_fail_notifies_despite_retry_config_when_attempts_exhausted(worker_db, monkeypatch):

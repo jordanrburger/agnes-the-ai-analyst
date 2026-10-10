@@ -1,6 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 
-export type ToastKind = 'success' | 'error' | ''
+export type ToastKind = 'success' | 'warning' | 'error' | ''
+export interface ToastAction {
+  label: string
+  onClick: () => void
+}
+export interface ToastOptions {
+  action?: ToastAction
+  timeout?: number
+}
 interface Toast {
   id: number
   kind: ToastKind
@@ -80,7 +88,12 @@ declare global {
   interface Window {
     /** app/web/static/app.js — the instance-wide floating toast (icon,
         message, dismiss control) every Jinja page without its own stack uses. */
-    appToast?: (opts: { msg: string; kind?: string }) => unknown
+    appToast?: (opts: {
+      msg: string
+      kind?: string
+      timeout?: number
+      action?: ToastAction
+    }) => unknown
   }
 }
 
@@ -89,7 +102,16 @@ declare global {
     app.js is loaded by base_ds.html under the SPA shell too; outside it the
     call is a no-op. */
 export function useAppToast() {
-  return useCallback((text: string, kind: ToastKind = '') => {
-    window.appToast?.({ msg: text, kind: kind || 'info' })
+  return useCallback((text: string, kind: ToastKind = '', options: ToastOptions = {}) => {
+    const shown = window.appToast?.({
+      msg: text,
+      kind: kind || 'info',
+      ...(options.action ? { action: options.action } : {}),
+      ...(options.timeout !== undefined ? { timeout: options.timeout } : {}),
+    })
+    return () => {
+      if (shown && typeof (shown as { remove?: unknown }).remove === 'function')
+        (shown as { remove: () => void }).remove()
+    }
   }, [])
 }

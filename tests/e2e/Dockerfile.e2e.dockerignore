@@ -47,7 +47,9 @@ infra/
 server/
 .dockerignore
 web/node_modules/
+web/storybook-static/
 web/gates/output/
+web/src/routeTree.gen.ts
 # The bundle is BUILT by the `web` stage in Dockerfile.e2e and copied in
 # from there. Never take a developer's local build out of the context —
 # that is how an image ends up serving whatever happened to be on disk.

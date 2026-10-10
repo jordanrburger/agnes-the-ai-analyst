@@ -1,5 +1,6 @@
 import { EmptyState } from '@keboola/design'
 import type { ReactNode } from 'react'
+import { SkeletonBlock } from './PageSkeleton'
 
 // The UI vocabulary (tests/test_ui_vocabulary_contract.py) plus loading/not_found,
 // the two states the Jinja vocabulary has no need for but a query-backed page does.
@@ -23,6 +24,15 @@ function tone(state: ViewState): 'neutral' | 'warn' | 'danger' {
 }
 
 export function StateView({ state, message, action, asRow }: StateViewProps) {
+  if (state === 'loading') {
+    const block = <SkeletonBlock label={message} />
+    if (!asRow) return block
+    return (
+      <tr>
+        <td colSpan={asRow.colSpan}>{block}</td>
+      </tr>
+    )
+  }
   const panel = (
     <div className={`state-panel state-panel--${tone(state)}`} data-state-kind={state}>
       <EmptyState variant="compact" className="state-panel__body tw:flex-1">
@@ -30,7 +40,7 @@ export function StateView({ state, message, action, asRow }: StateViewProps) {
             message can land anywhere (a table row, a page body) and must
             never inject a heading into a page's heading order. */}
         <EmptyState.Description className="state-panel__text">{message}</EmptyState.Description>
-        {action && <EmptyState.Actions className="state-panel__cta">{action}</EmptyState.Actions>}
+        {action && <EmptyState.Actions className="tw:shrink-0">{action}</EmptyState.Actions>}
       </EmptyState>
     </div>
   )

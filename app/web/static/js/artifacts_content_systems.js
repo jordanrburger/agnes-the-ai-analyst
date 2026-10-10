@@ -2,8 +2,6 @@
   "use strict";
 
   function $(id) { return document.getElementById(id); }
-  function openModal(el) { if (el) el.classList.add("is-open"); }
-  function closeModal(el) { if (el) el.classList.remove("is-open"); }
 
   function toast(kind, msg) {
     if (window.appToast) window.appToast({ kind: kind, msg: msg });
@@ -22,16 +20,6 @@
       }
     });
   });
-
-  (function addDialog() {
-    const modal = $("cs-add-modal");
-    if (!modal) return;
-    const openBtn = $("cs-add-btn");
-    const closeBtn = $("cs-add-close");
-    if (openBtn) openBtn.addEventListener("click", function () { openModal(modal); });
-    if (closeBtn) closeBtn.addEventListener("click", function () { closeModal(modal); });
-    modal.addEventListener("click", function (e) { if (e.target === modal) closeModal(modal); });
-  })();
 
   (function renderExample() {
     const src = $("cs-example-src");
@@ -63,6 +51,13 @@
     if (toggle) {
       toggle.addEventListener("change", function () { doc.classList.toggle("is-plain", !toggle.checked); });
     }
+  })();
+
+  (function renderShowcase() {
+    const src = $("cs-showcase-src");
+    const doc = $("cs-showcase-doc");
+    if (!src || !doc || !window.AgnesMarkdown) return;
+    doc.innerHTML = window.AgnesMarkdown.render(src.textContent);
   })();
 
   (function tabs() {

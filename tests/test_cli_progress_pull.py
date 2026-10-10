@@ -3,6 +3,8 @@
 
 from io import StringIO
 
+import pytest
+
 
 def test_progress_pct_capped_at_100_when_total_underestimates():
     """When bytes received exceed advertised total, the emitted
@@ -28,11 +30,10 @@ def test_progress_pct_capped_at_100_when_total_underestimates():
     output = stream.getvalue()
     # Find every printed percentage and assert <= 100.
     import re
+
     pcts = [int(m.group(1)) for m in re.finditer(r"orders: (\d+)%", output)]
     assert pcts, f"no percentage lines emitted: {output!r}"
-    assert all(p <= 100 for p in pcts), (
-        f"percentages exceeded 100%: {pcts}\nfull output: {output}"
-    )
+    assert all(p <= 100 for p in pcts), f"percentages exceeded 100%: {pcts}\nfull output: {output}"
 
 
 def test_progress_pct_normal_when_total_accurate():
@@ -52,6 +53,7 @@ def test_progress_pct_normal_when_total_accurate():
     emitter.finish()
 
     import re
+
     pcts = [int(m.group(1)) for m in re.finditer(r"t: (\d+)%", stream.getvalue())]
     assert max(pcts) == 100
 
@@ -179,18 +181,6 @@ def test_a_corrupted_download_is_not_announced_as_complete():
     assert "integrity check failed" in output, output
 
 
-def test_the_caller_verdict_beats_a_complete_byte_count():
-    """Ordering: the explicit failure must be checked before the count."""
-    import inspect
-
-    from cli.lib.pull import _TextualProgress
-
-    src = inspect.getsource(_TextualProgress.finish)
-    assert src.index("self._failed") < src.index("if not bytes_"), (
-        "a fully-counted transfer would take the done branch before the failure is seen"
-    )
-
-
 def test_every_download_failure_path_tells_the_progress_printer():
     """A failure return that skips `fail_progress` prints a green line.
 
@@ -260,24 +250,34 @@ def test_a_clean_sync_folds_nothing():
     assert result.errors == []
 
 
-def test_the_fold_runs_before_every_exit_path():
-    """Placed after the `--json` branch it would miss the machine path; after
-    the `--quiet` branch it would miss the hook path."""
-    import inspect
+def _pull_with_one_stack_sync_error(monkeypatch, tmp_path, args):
+    import cli.commands.pull as pull_mod
+    from cli.commands.pull import pull_app
+    from cli.lib.pull import PullResult
+    from cli.lib.pull_sync import SyncReport, TypeReport
+    from tests._cli import CliRunner
 
-    from cli.commands import pull as mod
+    report = SyncReport(data_packages=TypeReport(errors=[{"package": "finance", "error": "403"}]))
+    result = PullResult(
+        tables_updated=0, parquets_total=0, rules_count=0, duration_s=0.01, errors=[], stack_sync=report
+    )
+    monkeypatch.setattr(pull_mod, "run_pull", lambda *args, **kwargs: result)
+    monkeypatch.setenv("AGNES_SERVER", "http://localhost:0")
+    monkeypatch.setenv("AGNES_TOKEN", "dummy")
+    monkeypatch.setenv("AGNES_LOCAL_DIR", str(tmp_path))
+    return CliRunner().invoke(pull_app, args)
 
-    src = inspect.getsource(mod)
-    fold = src.index("_fold_stack_sync_errors(result)\n")
-    assert fold < src.index("if as_json:")
-    assert fold < src.index("if quiet:")
+
+def test_a_stack_sync_error_reaches_the_json_payload_and_the_exit_code(monkeypatch, tmp_path):
+    import json
+
+    result = _pull_with_one_stack_sync_error(monkeypatch, tmp_path, ["--json"])
+    assert result.exit_code == 1, result.output
+    assert {"stack": "data_packages", "package": "finance", "error": "403"} in json.loads(result.stdout)["errors"]
 
 
-def test_the_block_does_not_also_print_them():
-    """Otherwise every stack-sync failure appears twice."""
-    import inspect
-
-    from cli.commands.pull import _emit_stack_sync_block
-
-    src = inspect.getsource(_emit_stack_sync_block)
-    assert "format_pull_error" not in src
+@pytest.mark.parametrize("args", [pytest.param(["--quiet"], id="quiet"), pytest.param([], id="interactive")])
+def test_a_stack_sync_error_is_printed_exactly_once_and_fails_the_pull(monkeypatch, tmp_path, args):
+    result = _pull_with_one_stack_sync_error(monkeypatch, tmp_path, args)
+    assert result.exit_code == 1, result.output
+    assert result.output.count("403") == 1, result.output

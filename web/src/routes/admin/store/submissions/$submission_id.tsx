@@ -2,7 +2,7 @@ import { createFileRoute } from '@tanstack/react-router'
 import { useEffect, useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ToastStack, useToasts } from '../../../../components/Toaster'
-import { ConfirmAction, DetailPage, RowActions, type RowAction } from '../../../../patterns'
+import { ConfirmAction, DetailPage } from '../../../../patterns'
 import { StateView } from '../../../../patterns/StateView'
 import { submissionDetailApi } from '../../../../features/store-submission-detail/api'
 import {
@@ -10,89 +10,20 @@ import {
   isValidOverrideReason,
 } from '../../../../features/store-submission-detail/OverrideReason'
 import { PendingBanner } from '../../../../features/store-submission-detail/notes'
-import { mainSections } from '../../../../features/store-submission-detail/sections'
+import {
+  submissionHeader,
+  type ConfirmTarget,
+} from '../../../../features/store-submission-detail/header'
+import {
+  asideSections,
+  helpNotes,
+  mainSections,
+} from '../../../../features/store-submission-detail/sections'
 import { storeDisplayName } from '../../../../features/store-submissions/columns'
-import type {
-  StoreSubmissionAdminItem,
-  StoreSubmissionDetailResponse,
-} from '../../../../features/store-submission-detail/types'
 
 export const Route = createFileRoute('/admin/store/submissions/$submission_id')({
   component: StoreSubmissionDetailRoute,
 })
-
-function isHeld(d: StoreSubmissionDetailResponse): boolean {
-  return d.sub.status === 'pending_llm' && d.review_state === 'held'
-}
-function canOverride(d: StoreSubmissionDetailResponse): boolean {
-  return (
-    (['blocked_inline', 'blocked_llm', 'review_error'].includes(d.sub.status) || isHeld(d)) &&
-    Boolean(d.sub.entity_id)
-  )
-}
-function canRescan(sub: StoreSubmissionAdminItem): boolean {
-  return Boolean(sub.entity_id)
-}
-function canRetry(d: StoreSubmissionDetailResponse): boolean {
-  return (
-    (['review_error', 'blocked_llm', 'unpublished'].includes(d.sub.status) || isHeld(d)) &&
-    Boolean(d.sub.entity_id)
-  )
-}
-function canDownloadBundle(sub: StoreSubmissionAdminItem): boolean {
-  return Boolean(sub.entity_id) && !sub.bundle_purged_at
-}
-
-type ConfirmTarget = 'rescan' | 'retry' | 'delete'
-
-function headerActions(
-  d: StoreSubmissionDetailResponse,
-  openOverride: (open: boolean) => void,
-  confirm: (target: ConfirmTarget) => void,
-): RowAction[] {
-  const actions: RowAction[] = []
-  if (canOverride(d)) {
-    actions.push({
-      label: 'Override & approve',
-      tone: 'primary',
-      title: 'Approve this submission despite its blocked verdict',
-      onClick: () => openOverride(true),
-    })
-  }
-  if (canRetry(d)) {
-    actions.push({
-      label: 'Retry review',
-      title: 'Retry the automated LLM review',
-      onClick: () => confirm('retry'),
-    })
-  }
-  if (canRescan(d.sub)) {
-    actions.push({
-      label: 'Rescan',
-      title: 'Re-run review checks against current rules',
-      onClick: () => confirm('rescan'),
-    })
-  }
-  if (canDownloadBundle(d.sub)) {
-    actions.push({
-      label: 'Download bundle',
-      href: `/api/admin/store/submissions/${encodeURIComponent(d.sub.id)}/bundle.zip`,
-      title: 'Download the on-disk bundle as a ZIP for forensic inspection. Audit-logged.',
-    })
-  }
-  if (d.submission_delete_scope === 'item' || d.submission_delete_scope === 'record') {
-    const item = d.submission_delete_scope === 'item'
-    actions.push({
-      label: item ? 'Delete this upload and its item' : 'Delete submission record',
-      tone: 'danger',
-      title: item
-        ? 'This upload is the whole item, and nobody has it installed — deleting it removes the item and its bundle on disk.'
-        : 'Remove this queue row. The bundle is already gone, so there is nothing else to delete.',
-      onClick: () => confirm('delete'),
-    })
-  }
-  return actions
-}
 
 function itemDeleteBody(kind: string): string {
   return `This upload is the whole ${kind}, so deleting it removes the ${kind} itself: its one submitted version, the bundle on disk, its votes and lint findings. It was never published and nobody has it installed, so no user loses anything. The submission record stays, under the Deleted filter. Nothing else can be undone.`
@@ -172,16 +103,21 @@ function StoreSubmissionDetailRoute() {
   return (
     <DetailPage
       query={query}
-      header={(d) => ({
-        eyebrow: 'Store',
-        title: `${storeDisplayName(d.sub.name)}${d.submission_version_no ? ` v${d.submission_version_no}` : ''}`,
-        subtitle: <code>{d.sub.id}</code>,
-        back: { href: '/admin/store/submissions', label: 'Submissions' },
-        actions: <RowActions actions={headerActions(d, setOverrideOpen, setConfirmTarget)} />,
-      })}
-      notes={(d) => <PendingBanner sub={d.sub} reviewState={d.review_state} />}
+      header={(d) =>
+        submissionHeader(d, {
+          openOverride: () => setOverrideOpen(true),
+          confirm: setConfirmTarget,
+        })
+      }
+      notes={(d) => (
+        <>
+          <PendingBanner sub={d.sub} reviewState={d.review_state} />
+          {helpNotes(d)}
+        </>
+      )}
       sections={mainSections}
-      loading={<StateView state="loading" message="Loading submission…" />}
+      aside={asideSections}
+      loading="Loading submission…"
       failed={<StateView state="failed" message="Failed to load this submission." />}
       notFound={<StateView state="not_found" message="This submission no longer exists." />}
     >

@@ -7,6 +7,7 @@ Each subcommand maps 1:1 to one HTTP endpoint:
   - ``add``     → ``POST /api/admin/source-connections`` + ``PUT /{id}/secret``
   - ``specs``   → local: what each source type's ``config`` needs
   - ``rename``  → ``PUT /api/admin/source-connections/{id}`` (``{name}`` only)
+  - ``mode``    → ``PUT /api/admin/source-connections/{id}`` (BigQuery ``config.enforcement_mode``)
   - ``remove``  → ``DELETE /api/admin/source-connections/{id}``
   - ``test``    → ``POST /api/admin/source-connections/{id}/test``
   - ``secret``  → ``PUT /{id}/secret`` (or ``DELETE /{id}/secret?kind=``
@@ -55,6 +56,11 @@ def _fail(resp) -> None:
     except Exception:
         body = {}
     detail = body.get("detail") if isinstance(body, dict) else None
+    if isinstance(detail, dict) and detail.get("reason"):
+        from cli.error_render import render_error
+
+        typer.echo(render_error(resp.status_code, body), err=True)
+        raise typer.Exit(1)
     if isinstance(detail, str):
         msg = detail
     elif isinstance(detail, dict):
@@ -352,6 +358,11 @@ def add_connection(
         help="Removed — a secret on argv is readable by every process on the host",
     ),
     default: bool = typer.Option(False, "--default/--no-default", help="Set as default connection"),
+    confirm_widen: bool = typer.Option(
+        False,
+        "--confirm-widen",
+        help="Apply even when BigQuery tables would stop reading as each person and read as the service identity",
+    ),
 ):
     """Add a named source connection, for any source type that has a spec.
 
@@ -424,6 +435,8 @@ def add_connection(
         "config": resolved,
         "is_default": default,
     }
+    if confirm_widen:
+        payload["confirm_widen"] = True
     resp = api_post("/api/admin/source-connections", json=payload)
     if resp.status_code != 201:
         _fail(resp)
@@ -490,17 +503,59 @@ def rename_connection(
     typer.echo(f"Renamed connection {connection_id} to {name!r}")
 
 
+@admin_connection_app.command("mode")
+def set_connection_mode(
+    connection_id: str = typer.Argument(..., help="Connection id"),
+    mode: str = typer.Argument(..., help="service | passthrough"),
+    confirm_widen: bool = typer.Option(
+        False,
+        "--confirm-widen",
+        help="Apply even when BigQuery tables would stop reading as each person and read as the service identity",
+    ),
+):
+    """Set how reads through a BigQuery connection are authorized.
+
+    ``service`` reads as the connection's service identity; ``passthrough``
+    reads as each user's own Google credential and keeps no server-side copy.
+    Tables follow their connection unless they carry their own override
+    (``agnes admin update-table <id> --enforcement-mode``). Refused with 409
+    while an affected table is materialized or the DuckLake catalog is a
+    DuckDB file, and when tables would move from passthrough to service
+    unless ``--confirm-widen`` is given. Only the mode is sent; the rest of
+    the connection's configuration is left as stored.
+    """
+    normalized = mode.strip().lower()
+    if normalized not in ("service", "passthrough"):
+        typer.echo("Error: mode must be 'service' or 'passthrough'", err=True)
+        raise typer.Exit(2)
+    payload: dict = {"enforcement_mode": normalized}
+    if confirm_widen:
+        payload["confirm_widen"] = True
+    resp = api_put(f"/api/admin/source-connections/{connection_id}", json=payload)
+    if resp.status_code != 200:
+        _fail(resp)
+    typer.echo(f"Connection {connection_id} now reads BigQuery as: {resp.json().get('enforcement_mode', normalized)}")
+
+
 @admin_connection_app.command("remove")
 def remove_connection(
     connection_id: str = typer.Argument(..., help="Connection id"),
     yes: bool = typer.Option(False, "--yes", "-y", help="Skip confirmation"),
+    confirm_widen: bool = typer.Option(
+        False,
+        "--confirm-widen",
+        help="Apply even when BigQuery tables would stop reading as each person and read as the service identity",
+    ),
 ):
     """Remove a named source connection."""
     if not yes:
         confirm = typer.confirm(f"Delete connection {connection_id}?")
         if not confirm:
             raise typer.Abort()
-    resp = api_delete(f"/api/admin/source-connections/{connection_id}")
+    if confirm_widen:
+        resp = api_delete(f"/api/admin/source-connections/{connection_id}", params={"confirm_widen": "true"})
+    else:
+        resp = api_delete(f"/api/admin/source-connections/{connection_id}")
     if resp.status_code not in (200, 204):
         _fail(resp)
     typer.echo(f"Deleted connection {connection_id}")

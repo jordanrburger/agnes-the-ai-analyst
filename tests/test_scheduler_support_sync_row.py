@@ -21,8 +21,7 @@ so an instance that lost its cutover still has deliverable reporter
 follow-ups on reports that already filed, and dropping this row would leave
 a transiently-failed one unretried for ever.
 
-Same registration discipline as ``test_scheduler_next_action_mining_row.py``:
-absent config means no scheduler row at all rather than a guessed cadence.
+Absent config means no scheduler row at all rather than a guessed cadence.
 """
 
 from __future__ import annotations

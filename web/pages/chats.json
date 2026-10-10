@@ -1,0 +1,42 @@
+{
+  "path": "/chats",
+  "status": {
+    "state": "staged"
+  },
+  "route": {
+    "spa": false,
+    "title": "Chats",
+    "chrome": "app",
+    "admin": false,
+    "guard": "chat"
+  },
+  "gate": {
+    "maxDiffRatio": 0.001,
+    "masks": []
+  },
+  "staged": {
+    "heads": {
+      "jinja": [
+        "app/web/templates/chats.html",
+        "app/web/templates/_conversation_list_styles.html",
+        "app/web/static/js/chats_page.js",
+        "app/web/static/js/components/chat_row_menu.js",
+        "app/web/static/js/filter_toolbar.js",
+        "app/web/static/css/catalog_card.css",
+        "app/web/static/css/chats.css",
+        "app/web/static/css/ds_dropdown.css",
+        "app/web/static/css/filter_toolbar.css"
+      ],
+      "react": [
+        "web/src/routes/chats/index.tsx",
+        "web/src/features/chats/"
+      ]
+    },
+    "shared": [
+      {
+        "path": "app/services/chats_list.py",
+        "note": "builds both the Jinja context and the GET /api/chat/overview payload"
+      }
+    ]
+  }
+}

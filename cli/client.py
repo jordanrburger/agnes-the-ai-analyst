@@ -92,6 +92,7 @@ def _reap_dead_pid_leftovers(target_path: str) -> None:
 # env for tests; defaults sit in the "one flaky network blip" window.
 _RETRY_ATTEMPTS = int(os.environ.get("AGNES_STREAM_RETRIES", "3"))
 _RETRY_BACKOFFS_S = (0.3, 1.0, 3.0)  # seconds before attempt 2, 3, 4
+_IDENTITY_ENCODING = {"Accept-Encoding": "identity"}
 
 # Long-running query timeout. /api/query forwards to BigQuery for remote
 # tables, where SELECTs routinely run for minutes. The default 30s HTTP
@@ -232,11 +233,69 @@ def _log_traceback(exc: BaseException, *, context: str) -> Path:
     return log_file
 
 
+def _failed_request(exc: httpx.TransportError) -> httpx.Request | None:
+    try:
+        return exc.request
+    except RuntimeError:
+        return None
+
+
+def _used_implicit_server(exc: Exception) -> bool:
+    from cli.config import DEFAULT_SERVER_URL, resolve_server_url
+
+    if not isinstance(exc, httpx.TransportError):
+        return False
+    request = _failed_request(exc)
+    if request is None:
+        return False
+    try:
+        if resolve_server_url() is not None:
+            return False
+    except Exception:
+        return False
+    return _same_origin(request.url, httpx.URL(DEFAULT_SERVER_URL))
+
+
+def _same_origin(url: httpx.URL, other: httpx.URL) -> bool:
+    return (url.scheme, url.host, url.port) == (other.scheme, other.host, other.port)
+
+
+def _targets_agnes_server(request: httpx.Request) -> bool:
+    try:
+        configured = httpx.URL(get_server_url())
+    except Exception:
+        return False
+    return _same_origin(request.url, configured)
+
+
+def translate_unhandled_transport_error(exc: httpx.TransportError) -> AgnesTransportError:
+    request = _failed_request(exc)
+    if request is None:
+        return _translate_transport_error(exc, context="request", default_timeout_s=None)
+    if not _targets_agnes_server(request):
+        context = f"{request.method} {request.url.path}"
+        log = _log_traceback(exc, context=context)
+        host = request.url.host or "the remote host"
+        if isinstance(exc, httpx.ConnectError):
+            message = f"Can't reach {host} for {context}."
+        else:
+            message = f"Network error ({type(exc).__name__}) talking to {host} for {context}."
+        return AgnesTransportError(message, hint=f"Full traceback: {log}", logfile_path=log)
+    read = (request.extensions.get("timeout") or {}).get("read")
+    return _translate_transport_error(
+        exc,
+        context=f"{request.method} {request.url.path}",
+        timeout_s=float(read) if isinstance(read, (int, float)) else None,
+        default_timeout_s=None,
+    )
+
+
 def _translate_transport_error(
     exc: Exception,
     *,
     context: str,
     timeout_s: float | None = None,
+    default_timeout_s: float | None = QUERY_TIMEOUT_S,
 ) -> AgnesTransportError:
     """Map httpx transport exceptions to user-facing CLI messages. The
     mapping is intentionally pragmatic — analysts care about "what do I
@@ -249,7 +308,15 @@ def _translate_transport_error(
     which only matches `agnes query --remote`)."""
     log = _log_traceback(exc, context=context)
     if isinstance(exc, httpx.ReadTimeout):
-        wait_s = timeout_s if timeout_s is not None else QUERY_TIMEOUT_S
+        wait_s = timeout_s if timeout_s is not None else default_timeout_s
+        if wait_s is None:
+            return AgnesTransportError(
+                f"Server didn't respond within the read timeout for {context}.",
+                hint=(
+                    f"Server is slow or unreachable. Check `agnes status`; re-run if transient.\nFull traceback: {log}"
+                ),
+                logfile_path=log,
+            )
         # The "long-running BQ" advisory only makes sense when the call
         # actually hit the query path (timeout ≥ ~60s). For short calls
         # (the 30s default on `agnes catalog` etc.) it's just confusing.
@@ -267,6 +334,15 @@ def _translate_transport_error(
         return AgnesTransportError(
             f"Server didn't respond within the read timeout ({wait_s:.0f}s) for {context}.",
             hint=hint,
+            logfile_path=log,
+        )
+    if isinstance(exc, httpx.ConnectError) and _used_implicit_server(exc):
+        return AgnesTransportError(
+            "No agnes server is configured for this profile.",
+            hint=(
+                "Run `agnes auth login --server <URL>` or "
+                f"`agnes init --server-url <URL> --token-file <path>`.\nFull traceback: {log}"
+            ),
             logfile_path=log,
         )
     if isinstance(exc, httpx.ConnectError):
@@ -563,6 +639,12 @@ def error_detail(resp: httpx.Response) -> str:
         body = None
     if isinstance(body, dict) and body.get("detail") is not None:
         detail = body["detail"]
+        if isinstance(detail, dict):
+            from cli.error_render import credential_refusal_text
+
+            refusal = credential_refusal_text(detail)
+            if refusal is not None:
+                return refusal
         return detail if isinstance(detail, str) else _json.dumps(detail)
     text = " ".join((resp.text or "").split())
     if len(text) > _ERROR_DETAIL_TEXT_CAP:
@@ -825,7 +907,7 @@ def _probe_range_support(client: httpx.Client, path: str) -> tuple[int, bool]:
     except Exception:
         pass
     try:
-        with client.stream("GET", path, headers={"Range": "bytes=0-0"}) as resp:
+        with client.stream("GET", path, headers={"Range": "bytes=0-0", **_IDENTITY_ENCODING}) as resp:
             status = getattr(resp, "status_code", 0)
             if status not in (200, 206):
                 return (0, False)
@@ -912,7 +994,7 @@ def _download_chunk(
     if have and have >= range_len:
         return
     resume = have > 0
-    headers = {"Range": f"bytes={start + have}-{end}"}
+    headers = {"Range": f"bytes={start + have}-{end}", **_IDENTITY_ENCODING}
     with client.stream("GET", path, headers=headers) as response:
         if response.status_code == 416:
             # Our offset doesn't line up with what the server has. Don't
@@ -1103,7 +1185,7 @@ def _download_single_stream(
             except OSError:
                 have = 0
         resume = have > 0
-        headers = {"Range": f"bytes={have}-"} if resume else None
+        headers = {"Range": f"bytes={have}-", **_IDENTITY_ENCODING} if resume else dict(_IDENTITY_ENCODING)
         try:
             with client.stream("GET", path, headers=headers) as response:
                 if resume and response.status_code == 416:

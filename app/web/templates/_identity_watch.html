@@ -1,0 +1,12 @@
+{% if user and user.id %}
+<div class="identity-watch" data-account-id="{{ user.id }}" role="status" aria-live="polite" hidden>
+  <div class="identity-watch__inner">
+    <span class="identity-watch__dot" aria-hidden="true"></span>
+    <span class="identity-watch__text">
+      <strong>This page was opened as a different account.</strong>
+      <span class="identity-watch__note">You are now acting as <span data-identity-watch-who></span>, after view-as started or ended in another tab. Reload before you use this page.</span>
+    </span>
+    <button type="button" class="identity-watch__button identity-watch__reload" data-identity-watch-reload>Reload</button>
+  </div>
+</div>
+{% endif %}

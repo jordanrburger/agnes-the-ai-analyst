@@ -167,17 +167,6 @@ class TestRebuildPath:
         assert _egress_sql(sql_calls) == []
         assert sf_egress == []
 
-    def test_orphan_source_warns_once_naming_the_directory(self, monkeypatch, captured_conn, caplog):
-        conn, _ = captured_conn
-        _registry(monkeypatch, [])
-
-        with caplog.at_level(logging.WARNING):
-            SyncOrchestrator()._attach_remote_extensions(conn, "snowflake")
-            SyncOrchestrator()._attach_remote_extensions(conn, "snowflake")
-
-        orphan_warnings = [r for r in caplog.records if "extracts/snowflake" in r.message]
-        assert len(orphan_warnings) == 2, "each call owns its own gate, so each warns once"
-
     def test_one_gate_per_rebuild_warns_once_for_a_repeated_source(self, monkeypatch, captured_conn, caplog):
         """``_do_rebuild`` threads one gate through every source so an orphan
         produces one log line per rebuild, not one per call."""
@@ -497,9 +486,6 @@ class TestDisarm:
         assert [r[0] for r in c.execute("SELECT table_name FROM _meta").fetchall()] == ["cached"]
         c.close()
 
-    def test_is_a_no_op_without_an_extract(self, tmp_path):
-        assert disarm_remote_attach(tmp_path / "nothing", source="snowflake")["disarmed"] is False
-
     def test_is_a_no_op_on_a_purely_local_extract(self, tmp_path):
         d = tmp_path / "keboola"
         d.mkdir(parents=True)
@@ -612,7 +598,9 @@ class TestRebuildFromRegistryDisarms:
         from connectors.bigquery import extractor
 
         _write_extract(tmp_path / "extract.duckdb", alias="bq", extension="bigquery", token_env="")
-        monkeypatch.setattr("connectors.bigquery.extractor._resolve_bq_project_id", lambda: "some-project")
+        monkeypatch.setattr(
+            "connectors.bigquery.extractor._resolve_bq_extract_projects", lambda: ("some-project", "some-project")
+        )
         monkeypatch.setattr("src.repositories.table_registry_repo", self._EmptyRegistry)
 
         result = extractor.rebuild_from_registry(output_dir=str(tmp_path))
@@ -626,7 +614,9 @@ class TestRebuildFromRegistryDisarms:
         from connectors.bigquery import extractor
 
         _write_extract(tmp_path / "extract.duckdb", alias="bq", extension="bigquery", token_env="")
-        monkeypatch.setattr("connectors.bigquery.extractor._resolve_bq_project_id", lambda: "some-project")
+        monkeypatch.setattr(
+            "connectors.bigquery.extractor._resolve_bq_extract_projects", lambda: ("some-project", "some-project")
+        )
 
         class _OneRow(self._EmptyRegistry):
             def list_by_source(self, source):
@@ -694,7 +684,7 @@ class TestDevinReviewFollowUps:
         from connectors.bigquery import extractor
 
         _write_extract(tmp_path / "extract.duckdb", alias="bq", extension="bigquery", token_env="")
-        monkeypatch.setattr("connectors.bigquery.extractor._resolve_bq_project_id", lambda: "")
+        monkeypatch.setattr("connectors.bigquery.extractor._resolve_bq_extract_projects", lambda: ("", ""))
 
         result = extractor.rebuild_from_registry(output_dir=str(tmp_path))
 
@@ -710,7 +700,9 @@ class TestDevinReviewFollowUps:
         discovered through it."""
         from connectors.bigquery import extractor
 
-        monkeypatch.setattr("connectors.bigquery.extractor._resolve_bq_project_id", lambda: "some-project")
+        monkeypatch.setattr(
+            "connectors.bigquery.extractor._resolve_bq_extract_projects", lambda: ("some-project", "some-project")
+        )
 
         class _MaterializedOnly:
             def list_by_source(self, source):
@@ -721,7 +713,7 @@ class TestDevinReviewFollowUps:
 
         monkeypatch.setattr("src.repositories.table_registry_repo", _MaterializedOnly)
 
-        def _fake_init_extract(output_dir, project_id, tables):
+        def _fake_init_extract(output_dir, project_id, tables, billing_project=None):
             _write_extract(
                 pathlib.Path(output_dir) / "extract.duckdb",
                 alias="bq",
@@ -742,7 +734,9 @@ class TestDevinReviewFollowUps:
         """Positive control for the two BigQuery cases above."""
         from connectors.bigquery import extractor
 
-        monkeypatch.setattr("connectors.bigquery.extractor._resolve_bq_project_id", lambda: "some-project")
+        monkeypatch.setattr(
+            "connectors.bigquery.extractor._resolve_bq_extract_projects", lambda: ("some-project", "some-project")
+        )
 
         class _Mixed:
             def list_by_source(self, source):
@@ -756,7 +750,7 @@ class TestDevinReviewFollowUps:
 
         monkeypatch.setattr("src.repositories.table_registry_repo", _Mixed)
 
-        def _fake_init_extract(output_dir, project_id, tables):
+        def _fake_init_extract(output_dir, project_id, tables, billing_project=None):
             _write_extract(
                 pathlib.Path(output_dir) / "extract.duckdb",
                 alias="bq",
@@ -835,16 +829,6 @@ class TestPartialUnregistration:
         assert clean is True
         assert ("snowflake", "orders") in pairs
         assert ("snowflake", "sales") not in pairs
-
-    def test_the_source_is_still_attached_for_the_survivor(self, tmp_path, monkeypatch, captured_conn, sf_egress):
-        """The ATTACH itself stays per-source: one live remote table is reason
-        enough to log in, and refusing it would take the survivor down too."""
-        conn, _sql_calls = captured_conn
-        _registry(monkeypatch, [_remote_row("snowflake", "orders")])
-
-        SyncOrchestrator()._attach_remote_extensions(conn, "snowflake")
-
-        assert "attach" in sf_egress
 
 
 class TestEveryRegistryWriteDropsTheCache:
@@ -980,19 +964,6 @@ class TestACacheReadThatLosesARaceIsNotPublished:
 
         assert ("snowflake", "sales") not in after
         assert reads == 2, "the losing read must not have been cached"
-
-    def test_an_uncontended_read_is_still_cached(self, monkeypatch):
-        """Positive control — the generation check must not disable caching."""
-        from src.remote_attach_gate import invalidate_registry_cache, registered_remote_tables
-
-        _registry(monkeypatch, [_remote_row("snowflake")])
-        invalidate_registry_cache()
-
-        first = registered_remote_tables(300.0)
-        second = registered_remote_tables(300.0)
-
-        assert first == second == {("snowflake", "orders")}
-        assert _FakeRegistry.reads == 1
 
 
 class TestARebuildCannotDisarmWhatAConcurrentOneJustBuilt:

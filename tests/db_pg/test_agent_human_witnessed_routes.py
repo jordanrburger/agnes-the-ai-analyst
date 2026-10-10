@@ -31,13 +31,14 @@ def _slug(client, token, agent_id) -> str:
 
 
 def _assert_refused(resp) -> None:
-    # 403 either way: some read dependencies already refuse a chat-scoped
-    # token before the handler runs (a plain-string detail); the handler's
-    # own guard answers with the typed code.
     assert resp.status_code == 403, resp.text
     detail = resp.json()["detail"]
-    if isinstance(detail, dict):
-        assert detail["code"] == "not_available_to_agent_session"
+    assert isinstance(detail, dict), detail
+    assert detail["code"] in {
+        "not_available_to_agent_session",
+        "interactive_session_required",
+        "sandbox_credential_not_allowed",
+    }
 
 
 def test_tool_approvals_refuse_a_sandbox_token(pg):  # noqa: F811

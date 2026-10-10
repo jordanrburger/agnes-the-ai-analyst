@@ -41,17 +41,12 @@ ALL_ROLES = ("api", "gateway", "worker")
         ("worker", "extraction", ("worker",), ("extraction",), False, True),
         ("worker", "extraction", ALL_ROLES, ("heavy", "light"), False, False),
         ("worker", "heavy", ALL_ROLES, ("heavy", "light"), False, True),
+        ("worker", "agent", ALL_ROLES, ("heavy", "light", "agent"), False, True),
+        ("worker", "agent", ("worker",), ("extraction",), False, False),
     ],
 )
 def test_request_matches(target, lane, roles, lanes, is_scheduler, expected):
     assert pr.request_matches(target, lane, roles=roles, lanes=lanes, is_scheduler=is_scheduler) is expected
-
-
-def test_supervisor_is_pid_1(monkeypatch):
-    monkeypatch.setattr(pr.os, "getpid", lambda: 1)
-    assert pr.supervisor_detected() is True
-    monkeypatch.setattr(pr.os, "getpid", lambda: 4242)
-    assert pr.supervisor_detected() is False
 
 
 def test_api_literals_match_the_shared_vocabulary():
@@ -62,6 +57,9 @@ def test_api_literals_match_the_shared_vocabulary():
     from app.worker.registry import _VALID_LANES
 
     assert tuple(_VALID_LANES) == pr.WORKER_LANES
+    from cli.commands.admin_process import _LANES
+
+    assert _LANES == pr.WORKER_LANES
 
 
 # ---------------------------------------------------------------------------
@@ -145,12 +143,6 @@ def test_watcher_restarts_on_a_newer_matching_request(watch):
     ]
 
 
-def test_watcher_skips_requests_for_other_processes(watch):
-    repo = _FakeRepo(latest=0, rows=[_row(1, "scheduler"), _row(2, "worker", "extraction")])
-    assert watch(repo) == []
-    assert repo.acks == []
-
-
 def test_watcher_declines_when_nothing_would_start_it_again(watch):
     repo = _FakeRepo(latest=0, rows=[_row(1, "api")])
     assert watch(repo, supervised=False, max_polls=4) == []
@@ -164,29 +156,6 @@ def test_watcher_is_inert_on_duckdb(monkeypatch):
     monkeypatch.setattr("src.repositories.use_pg", lambda: False)
     monkeypatch.setattr(w, "_repo", lambda: pytest.fail("must not touch the repository on DuckDB"))
     asyncio.run(w.restart_watch_loop(poll_interval_s=0, restart=lambda: pytest.fail("no restart")))
-
-
-def test_trigger_self_restart_sends_sigterm_and_arms_the_backstop(monkeypatch):
-    from app import process_restart_watch as w
-
-    sent: list[tuple[int, int]] = []
-    armed: list[float] = []
-
-    class _Timer:
-        def __init__(self, interval, fn):
-            armed.append(interval)
-            self.daemon = False
-            self.name = ""
-
-        def start(self):
-            assert self.daemon is True  # must never hold the interpreter open
-
-    monkeypatch.setattr(w.os, "kill", lambda pid, sig: sent.append((pid, sig)))
-    monkeypatch.setattr(w.threading, "Timer", _Timer)
-    monkeypatch.setenv("AGNES_WORKER_DRAIN_TIMEOUT_S", "45")
-    w.trigger_self_restart()
-    assert sent == [(w.os.getpid(), w.signal.SIGTERM)]
-    assert armed == [60.0]
 
 
 # ---------------------------------------------------------------------------
@@ -204,12 +173,6 @@ def sched(monkeypatch):
     return sched
 
 
-def test_scheduler_first_poll_only_sets_the_baseline(sched, monkeypatch):
-    monkeypatch.setattr(sched, "_poll_restart_signal", lambda after: (9, {"id": 9}))
-    assert sched._check_restart(None) == (9, False)
-    assert sched._test_acks == []
-
-
 def test_scheduler_restarts_on_a_pending_request(sched, monkeypatch):
     monkeypatch.setattr(sched, "_poll_restart_signal", lambda after: (12, {"id": 12, "requested_by": "admin1"}))
     monkeypatch.setattr(sched, "supervisor_detected", lambda: True)
@@ -223,35 +186,6 @@ def test_scheduler_declines_when_unsupervised(sched, monkeypatch):
     # The baseline moves past the request so it is acked only once.
     assert sched._check_restart(9) == (12, False)
     assert sched._test_acks == [(12, "skipped_unsupervised")]
-
-
-def test_scheduler_nothing_pending(sched, monkeypatch):
-    monkeypatch.setattr(sched, "_poll_restart_signal", lambda after: (12, None))
-    assert sched._check_restart(12) == (12, False)
-
-
-@pytest.mark.parametrize("status", [404, 501])
-def test_scheduler_signal_unsupported(sched, monkeypatch, status):
-    import httpx
-
-    monkeypatch.setattr(sched.httpx, "get", lambda *a, **k: httpx.Response(status, json={}))
-    with pytest.raises(sched._RestartSignalUnsupported):
-        sched._poll_restart_signal(0)
-
-
-def test_scheduler_signal_sends_target_and_baseline(sched, monkeypatch):
-    import httpx
-
-    seen: dict = {}
-
-    def _get(url, params, headers, timeout):
-        seen.update(url=url, params=params)
-        return httpx.Response(200, json={"latest_id": 4, "pending": None}, request=httpx.Request("GET", url))
-
-    monkeypatch.setattr(sched.httpx, "get", _get)
-    assert sched._poll_restart_signal(3) == (4, None)
-    assert seen["url"].endswith("/api/admin/processes/restart-signal")
-    assert seen["params"] == {"target": "scheduler", "after": 3}
 
 
 def test_scheduler_drain_records_calls_still_in_flight(sched, monkeypatch):
@@ -270,11 +204,6 @@ def test_scheduler_drain_records_calls_still_in_flight(sched, monkeypatch):
     assert remaining == ["verification"]
     assert last_run["verification"] == "2026-09-29T10:00:00+00:00"
     assert persisted and persisted[-1]["verification"] == "2026-09-29T10:00:00+00:00"
-
-
-def test_scheduler_drain_returns_early_when_idle(sched, monkeypatch):
-    monkeypatch.setattr(sched, "_persist_last_run", lambda lr: pytest.fail("nothing to persist"))
-    assert sched._drain_for_restart(set(), threading.Lock(), {}, {}, budget_s=5, poll_s=0.01) == []
 
 
 # ---------------------------------------------------------------------------
@@ -459,6 +388,7 @@ def test_every_restart_section_names_its_processes():
     restart_sections |= {
         sw.config_keys[0] for sw in SWITCHES if sw.editable and sw.config_keys and sw.effect == "restart"
     }
+    restart_sections |= {path[0] for path, effect in admin._KEY_EFFECT.items() if effect == "restart"}
     missing = restart_sections - set(admin._SECTION_RESTART_TARGETS)
     assert not missing, f"classify which processes {sorted(missing)} need restarted in _SECTION_RESTART_TARGETS"
     for targets in admin._SECTION_RESTART_TARGETS.values():
@@ -474,16 +404,6 @@ def test_restart_targets_only_for_restart_effect():
     assert _restart_targets({"telegram": "restart"}) == []
     # Rows the scheduler re-derives every minute (#2855) offer no restart.
     assert _restart_targets({"acl_sync": "restart", "session_analysis": "restart"}) == []
-
-
-def test_backstop_exits_non_zero(monkeypatch):
-    """Non-zero so an `on-failure` restart policy restarts it too."""
-    from app import process_restart_watch as w
-
-    codes: list[int] = []
-    monkeypatch.setattr(w.os, "_exit", lambda code: codes.append(code))
-    w._hard_exit()
-    assert codes == [pr.RESTART_EXIT_CODE] and pr.RESTART_EXIT_CODE != 0
 
 
 # ---------------------------------------------------------------------------

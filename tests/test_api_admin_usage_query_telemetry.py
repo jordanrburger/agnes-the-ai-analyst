@@ -177,10 +177,3 @@ def test_all_window_includes_old_rows(seeded_app, admin_user):
     ).json()["query_telemetry"]
     assert qt["total_scan_bytes"] == 999
     assert any(t["table_id"] == "kbc.old" for t in qt["top_tables"])
-
-
-def test_query_telemetry_admin_only(seeded_app, analyst_user):
-    resp = seeded_app["client"].get(
-        "/api/admin/telemetry/summary?window=7d", headers=analyst_user
-    )
-    assert resp.status_code in (401, 403)

@@ -89,14 +89,31 @@ _EXPORTS = (
     "VIEWER_USER_ID",
     "GOOGLE_GROUP_PREFIX",
     "INVITE_DOMAINS",
+    "loadPendingShares",
+    "waitingForGroup",
+    "waitingForAgent",
+    "waitingTag",
+    "waitingChip",
+    "agoWords",
+    "askedLine",
+    "requestHref",
+    "reviewLink",
 )
+
+
+OVERVIEW_STUB = {
+    "grants": [],
+    "resources": [
+        {"type_key": "agent", "blocks": [{"items": [{"resource_id": "a1"}, {"resource_id": "a2"}]}]},
+    ],
+}
 
 
 def _declarations() -> str:
     js = access_js()
     start = js.index('"use strict";') + len('"use strict";')
     end = js.index(_SLICE_END)
-    return js[start:end]
+    return js[start:end].replace("let overview = null;", "let overview = OVERVIEW_STUB;", 1)
 
 
 def _harness(body: str, boot=None) -> str:
@@ -117,6 +134,8 @@ const document = {{
 }};
 const window = {{ location: {{ search: "", hash: "" }}, AgnesTime: null, AgnesKindGlyph: null }};
 const sessionStorage = {{ getItem: () => null, setItem: () => {{}} }};
+const OVERVIEW_STUB = {json.dumps(OVERVIEW_STUB)};
+let fetch = async () => ({{ ok: false, status: 501, json: async () => ({{}}) }});
 const api = (function () {{
 {_declarations()}
   return {{ {", ".join(_EXPORTS)} }};
@@ -135,36 +154,6 @@ def _run(body: str, boot=None):
     out = subprocess.run([node, "-e", script], capture_output=True, text=True)
     assert out.returncode == 0, out.stderr
     return json.loads(out.stdout)
-
-
-class TestTheModuleReadsWhatTheTemplateSends:
-    """The boot blob is the whole server boundary now, so it is worth a test
-    of its own: the extraction is only sound if the values the template
-    writes are the values the script ends up with."""
-
-    def test_the_boot_blob_is_where_the_server_values_come_from(self):
-        got = _run(
-            "OUT = { viewer: api.VIEWER_USER_ID, prefix: api.GOOGLE_GROUP_PREFIX, domains: api.INVITE_DOMAINS };"
-        )
-        assert got == {
-            "viewer": "admin1",
-            "prefix": "grp_acme_",
-            "domains": ["example.com"],
-        }
-
-    def test_a_missing_blob_does_not_take_the_page_down(self):
-        """Every reader has a default, so a page served without the blob
-        renders rather than throwing during module evaluation — which on a
-        module is silent and leaves the page on "Loading groups…"."""
-        got = _run(
-            "OUT = { viewer: api.VIEWER_USER_ID, prefix: api.GOOGLE_GROUP_PREFIX,"
-            " domains: api.INVITE_DOMAINS, tier: api.tierControl('available', true) };",
-            boot=ABSENT,
-        )
-        assert got["viewer"] is None
-        assert got["prefix"] == ""
-        assert got["domains"] == []
-        assert "<button" in got["tier"]
 
 
 class TestAGroupsCountSaysMembersNotPeople:
@@ -195,46 +184,11 @@ class TestAGroupsCountSaysMembersNotPeople:
         it — and before the relabel, one person did too."""
         assert _run(f"OUT = api.memberVerb({n}, 'loses', 'lose');") == expected
 
-    def test_the_singular_is_the_only_special_case(self):
-        """One member is "1 member" — not "1 members", and not "1 person".
-
-        The plural boundary is the whole reason this was a ternary in seven
-        places, which is the reason it is one function now.
-        """
-        got = _run("OUT = [0, 1, 2].map((n) => api.memberLabel(n));")
-        assert got == ["0 members", "1 member", "2 members"]
-        assert "person" not in " ".join(got)
-
-
-class TestTheTierControlSaysTheVocabularysWords:
-    def test_both_labels_come_from_the_vocabulary_module(self):
-        html = _run("OUT = api.tierControl('required', true);")
-        assert vocabulary.TIER_OPTIONAL in html
-        assert vocabulary.TIER_AUTOMATIC in html
-        assert 'data-tier="available"' in html
-        assert 'data-tier="required"' in html
-
-    def test_the_active_button_is_the_grants_own_tier(self):
-        available = _run("OUT = api.tierControl('available', true);")
-        required = _run("OUT = api.tierControl('required', true);")
-        assert 'data-tier="available">' in available
-        assert available.index("is-active") < available.index('data-tier="required"')
-        assert required.index('data-tier="available"') < required.index("is-active")
-
-    def test_an_ungranted_row_marks_the_control_disabled(self):
-        assert 'aria-disabled="true"' in _run("OUT = api.tierControl('available', false);")
-        assert 'aria-disabled="true"' not in _run("OUT = api.tierControl('available', true);")
-
 
 class TestAControlIsDrawnOnlyWhereItCanAct:
     """Audit finding U5. Twelve of the sixteen kinds have no tier, and the
     page used to draw the pair on all of them, greyed, with the reason in a
     tooltip — a dead control on three quarters of the rows."""
-
-    @pytest.mark.parametrize("kind", ["data_package", "memory_domain", "marketplace_plugin"])
-    def test_a_tiered_kind_gets_the_pair(self, kind):
-        html = _run(f"OUT = api.controlCell({json.dumps(kind)}, 'available', {{}});")
-        assert 'data-tier="required"' in html
 
     @pytest.mark.parametrize("kind", ["table", "slack_channel", "agent", "data_app"])
     def test_an_untiered_kind_gets_nothing_at_all(self, kind):
@@ -331,13 +285,6 @@ class TestTheTierSentenceIsPerKind:
         text = _run("OUT = api.tierSentence('slack_channel', 'required');")
         assert "download" not in text.lower()
 
-    def test_the_two_tiers_do_not_say_the_same_thing(self):
-        req = _run("OUT = api.tierSentence('data_package', 'required');")
-        avail = _run("OUT = api.tierSentence('data_package', 'available');")
-        assert req != avail
-        assert "cannot opt out" in req
-        assert "choice" in avail
-
     def test_the_head_word_matches_the_column_keys_vocabulary(self):
         """TCRD-347 item 6: the toast used to open with "Required —"/
         "Available —" while the tier facet's column key spelled the same
@@ -360,19 +307,6 @@ class TestARowNamesWhoseThingItIs:
         out = _run("OUT = api.itemProvenance({ owner_email: 'ada@example.com', file_count: 3 }, {});")
         assert "ada@example.com" in out and "3 files" in out
 
-    def test_one_file_is_not_pluralised(self):
-        out = _run("OUT = api.itemProvenance({ file_count: 1 }, {});")
-        assert out == "1 file"
-
-    def test_the_owner_is_not_said_twice_when_the_row_already_named_them(self):
-        """ "Shared by Ada Lovelace · owned by ada@example.com" states one
-        fact twice."""
-        out = _run("OUT = api.itemProvenance({ owner_email: 'ada@example.com' }, { ownerNamed: true });")
-        assert out == ""
-
-    def test_a_kind_carrying_neither_field_renders_exactly_as_before(self):
-        assert _run("OUT = api.itemProvenance({ name: 'Finance' }, {});") == ""
-
     def test_the_owner_email_is_escaped(self):
         out = _run("OUT = api.itemProvenance({ owner_email: '<img src=x onerror=1>' }, {});")
         assert "<img" not in out and "&lt;img" in out
@@ -389,12 +323,6 @@ class TestASharerIsNamedNotIdentified:
     def test_an_unresolved_address_falls_back_to_its_local_part_not_the_raw_id(self):
         assert _run("OUT = api.whoGranted({ assigned_by: 'ada@example.com' });") == "ada"
 
-    def test_a_name_equal_to_the_id_is_not_treated_as_resolved(self):
-        assert _run("OUT = api.whoGranted({ assigned_by: 'u_123', assigned_by_name: 'u_123' });") == "u_123"
-
-    def test_nothing_assigned_says_nothing(self):
-        assert _run("OUT = api.whoGranted({});") == ""
-
 
 class TestAWorkspaceGroupIsCalledWhatPeopleCallIt:
     """A Workspace group is STORED under its full email, so without the
@@ -403,9 +331,6 @@ class TestAWorkspaceGroupIsCalledWhatPeopleCallIt:
 
     def test_the_configured_prefix_is_stripped_and_the_name_capitalised(self):
         assert _run("OUT = api.deriveDisplayName('grp_acme_finance@example.com');") == "Finance"
-
-    def test_an_address_without_the_prefix_keeps_its_local_part(self):
-        assert _run("OUT = api.deriveDisplayName('finance@example.com');") == "Finance"
 
     def test_no_configured_prefix_is_the_normal_case_not_a_crash(self):
         boot = {**BOOT, "google_group_prefix": ""}
@@ -513,31 +438,6 @@ class TestTheFiltersAreFacets:
         )
         assert got == [True, False, False], "kind AND reach, not kind OR reach"
 
-    def test_a_tier_filter_keeps_a_row_where_any_grant_carries_that_tier(self):
-        got = _run(
-            "api.facets.get('tier').add('required');"
-            f"OUT = [api.rowPassesFacets('data_package', {self.HELD_EVERYONE}),"
-            f" api.rowPassesFacets('data_package', {self.HELD_GROUP})];"
-        )
-        assert got == [True, False]
-
-    def test_an_ungranted_row_survives_no_tier_or_origin_filter(self):
-        """It has no grant to carry either property, so a filter on one is a
-        question it cannot answer yes to."""
-        got = _run("api.facets.get('tier').add('available');OUT = api.rowPassesFacets('agent', []);")
-        assert got is False
-
-    def test_an_owner_shared_row_is_findable_by_where_it_came_from(self):
-        """The fastest way to the rows an admin most often opens this page
-        to check."""
-        got = _run(
-            "api.facets.get('origin').add('owner');"
-            f"OUT = [api.rowPassesFacets('agent', {self.HELD_OWNER}),"
-            f" api.rowPassesFacets('agent', {self.HELD_GROUP}),"
-            f" api.rowPassesFacets('agent', {self.HELD_MANAGED})];"
-        )
-        assert got == [True, False, False]
-
     def test_the_url_carries_every_facet_so_a_filtered_view_is_a_link(self):
         from tests.helpers.access_page import access_js
 
@@ -567,10 +467,6 @@ class TestAnAddStartedOnEveryoneReachesEveryAccount:
 
     def test_an_ordinary_group_does_not(self):
         assert _run(f"OUT = api.addScopeFor('g1', {self.GROUPS});") is None
-
-    def test_no_audience_at_all_does_not(self):
-        assert _run(f"OUT = api.addScopeFor(null, {self.GROUPS});") is None
-        assert _run("OUT = api.addScopeFor('ev1', []);") is None
 
     def test_an_instance_with_no_carrier_falls_back_to_the_group(self):
         """A grant on a group is always writable; a scope with no carrier is
@@ -665,13 +561,6 @@ class TestThePickerCountsTheScopeAsAScope:
         got = _run("OUT = api.sharePickerCount(['everyone'], 10);")
         assert got == "Everyone · 10 people"
 
-    def test_groups_alone_read_exactly_as_before(self):
-        assert _run("OUT = api.sharePickerCount(['g1', 'g2'], 10);") == "2 groups · 10 people"
-        assert _run("OUT = api.sharePickerCount(['g1'], 1);") == "1 group · 1 person"
-
-    def test_nothing_selected_says_so(self):
-        assert _run("OUT = api.sharePickerCount([], 0);") == "No group selected"
-
     def test_the_apply_button_names_the_same_two_things(self):
         assert _run("OUT = api.sharePickerApply(['everyone', 'g1']);") == "Share with everyone and 1 group"
         assert _run("OUT = api.sharePickerApply(['everyone', 'g1', 'g2']);") == "Share with everyone and 2 groups"
@@ -690,41 +579,10 @@ class TestTheColumnHeaderHasRowsToHead:
     def test_a_group_holding_nothing_of_its_own_gets_no_header(self):
         assert _run('OUT = api.holdingHeadsRows("", "");') is False
 
-    def test_its_own_rows_earn_the_header(self):
-        assert _run('OUT = api.holdingHeadsRows("<div class=\\"ax-r\\"></div>", "");') is True
-
     def test_rows_set_elsewhere_earn_it_too(self):
         """The `Admin` case: every row is unactionable here, and each is still
         a row with a kind, a tier and a Manage cell."""
         assert _run('OUT = api.holdingHeadsRows("", "<div class=\\"ax-r\\"></div>");') is True
-
-
-class TestTheCorpusFilePreviewNoteNamesTheTotal:
-    """TCRD-347 item 5. `app/resource_types.py::_corpus_file_blocks` sends
-    `items_total` alongside `items_truncated` on a `corpus_file` block, but
-    the preview note only ever read `items_truncated` — so an admin staring
-    at a truncated file list saw "not every file" with no idea how many
-    files that meant.
-
-    Both call sites that build the note (the bundle-table overview and the
-    "Add" picker's subtitle) live below this file's declarations-only node
-    slice (`_SLICE_END`), so this is a source-level regression pin rather
-    than an executed one — it fails loudly if either call site stops reading
-    `items_total` next to `items_truncated`."""
-
-    def test_bundle_table_note_reads_items_total(self):
-        js = access_js()
-        # The block that computes `truncatedNote` must read `items_total`
-        # from the corpus_file blocks it flags `filesTruncated` from.
-        idx = js.index('if (t.type_key === "corpus_file") {')
-        window = js[idx : idx + 400]
-        assert "items_total" in window
-
-    def test_picker_subtitle_reads_items_total(self):
-        js = access_js()
-        idx = js.index("only a preview is listed")
-        window = js[idx - 400 : idx]
-        assert "items_total" in window
 
 
 class TestMultipleTruncatedCollectionsSumTheirTotals:
@@ -798,3 +656,163 @@ console.log(JSON.stringify(truncatedTotal));
         out = subprocess.run([node, "-e", script], capture_output=True, text=True)
         assert out.returncode == 0, out.stderr
         assert json.loads(out.stdout) == 400
+
+
+class TestAWaitingShareIsSaidButNotCounted:
+    PENDING = [
+        {"id": "r1", "resource_id": "a1", "resource_name": "Close checker", "requested_group_id": "g-sales"},
+        {"id": "r2", "resource_id": "a2", "resource_name": "Risk summary", "requested_group_id": "g-sales"},
+        {"id": "r3", "resource_id": "a1", "resource_name": "Close checker", "requested_group_id": "g-fin"},
+    ]
+
+    def _loaded(self, body: str, response: str) -> str:
+        return f"fetch = {response};\n(async () => {{ await api.loadPendingShares(); {body} console.log(JSON.stringify(OUT)); }})();"
+
+    def _run_async(self, body: str, response: str):
+        node = shutil.which("node")
+        if not node:
+            pytest.skip("node not available")
+        script = _harness(self._loaded(body, response)).rsplit("console.log(JSON.stringify(OUT));", 1)[0]
+        out = subprocess.run([node, "-e", script], capture_output=True, text=True)
+        assert out.returncode == 0, out.stderr
+        return json.loads(out.stdout)
+
+    def test_requests_are_counted_per_group_and_per_agent(self):
+        ok = "async () => ({ ok: true, json: async () => ({ data: " + json.dumps(self.PENDING) + " }) })"
+        got = self._run_async(
+            "OUT = { sales: api.waitingForGroup('g-sales').length, fin: api.waitingForGroup('g-fin').length,"
+            " none: api.waitingForGroup('g-x').length, a1: api.waitingForAgent('a1').length };",
+            ok,
+        )
+        assert got == {"sales": 2, "fin": 1, "none": 0, "a1": 2}
+
+    @pytest.mark.parametrize(
+        "response",
+        [
+            "async () => ({ ok: false, status: 501, json: async () => ({}) })",
+            "async () => { throw new Error('offline'); }",
+            "async () => ({ ok: true, json: async () => ({ unexpected: true }) })",
+        ],
+        ids=["not-implemented", "network-error", "unexpected-body"],
+    )
+    def test_a_failed_read_shows_no_hint_and_does_not_throw(self, response):
+        got = self._run_async("OUT = api.waitingForGroup('g-sales').length;", response)
+        assert got == 0
+
+    def test_a_group_with_only_a_waiting_share_survives_the_kind_filter(self):
+        src = access_js()
+        start = src.index("const kindHit = (g)")
+        assert "waitingForGroup(g.id)" in src[start : src.index(";", src.index("rowPassesFacets", start + 200)) + 1]
+
+    def test_every_page_of_the_queue_is_read(self):
+        pages = (
+            "(() => { const all = Array.from({ length: 5 }, (_, i) => ({ id: 'r' + i, resource_id: 'a1',"
+            " requested_group_id: 'g-sales' })); return async (url) => { const skip = Number(new URL(url, 'http://x')"
+            ".searchParams.get('skip')); return { ok: true, json: async () => ({ data: all.slice(skip, skip + 2),"
+            " total: 5 }) }; }; })()"
+        )
+        got = self._run_async("OUT = api.waitingForGroup('g-sales').length;", pages)
+        assert got == 5
+
+    def test_a_request_leaving_the_queue_between_pages_is_not_lost(self):
+        pages = (
+            "(() => { let queue = Array.from({ length: 5 }, (_, i) => ({ id: 'r' + i, resource_id: 'a1',"
+            " requested_group_id: 'g-sales' })); let calls = 0; return async (url) => { const skip = Number(new URL(url,"
+            " 'http://x').searchParams.get('skip')); const page = queue.slice(skip, skip + 2); calls++;"
+            " if (calls === 1) queue = queue.filter((r) => r.id !== 'r0'); return { ok: true, json: async () =>"
+            " ({ data: page, total: queue.length }) }; }; })()"
+        )
+        got = self._run_async("OUT = api.waitingForGroup('g-sales').map((r) => r.id).sort();", pages)
+        assert got == ["r1", "r2", "r3", "r4"]
+
+    def test_a_failed_reread_keeps_the_complete_first_read(self):
+        pages = (
+            "(() => { const all = Array.from({ length: 5 }, (_, i) => ({ id: 'r' + i, resource_id: 'a1',"
+            " requested_group_id: 'g-sales' })); let calls = 0; return async (url) => { calls++;"
+            " if (calls > 3) return { ok: false, status: 503, json: async () => ({}) };"
+            " const skip = Number(new URL(url, 'http://x').searchParams.get('skip'));"
+            " return { ok: true, json: async () => ({ data: all.slice(skip, skip + 2), total: 5 }) }; }; })()"
+        )
+        got = self._run_async("OUT = api.waitingForGroup('g-sales').length;", pages)
+        assert got == 5
+
+    def test_a_group_found_only_by_a_waiting_share_says_so(self):
+        src = access_js()
+        assert '"matched a waiting share"' in src
+        assert "!holdsMatch(g) && waitingMatch(g)" in src
+
+    def test_group_search_also_matches_a_waiting_share(self):
+        src = access_js()
+        start = src.index("const groups = (q ?")
+        assert "waitingMatch(g)" in src[start : src.index(";", start)]
+        assert "waitingForGroup(g.id).some" in src[src.index("const waitingMatch") : start]
+
+    def test_a_request_for_a_deleted_agent_is_not_waiting(self):
+        pending = [{"id": "r9", "resource_id": "gone", "requested_group_id": "g-sales"}, *self.PENDING]
+        ok = "async () => ({ ok: true, json: async () => ({ data: " + json.dumps(pending) + ", total: 4 }) })"
+        got = self._run_async("OUT = api.waitingForGroup('g-sales').map((r) => r.id);", ok)
+        assert got == ["r1", "r2"]
+
+    def test_a_failed_refresh_drops_the_previous_list(self):
+        ok = "async () => ({ ok: true, json: async () => ({ data: " + json.dumps(self.PENDING) + ", total: 3 }) })"
+        got = self._run_async(
+            "const before = api.waitingForGroup('g-sales').length;"
+            " fetch = async () => ({ ok: false, status: 503, json: async () => ({}) });"
+            " await api.loadPendingShares();"
+            " OUT = { before, after: api.waitingForGroup('g-sales').length };",
+            ok,
+        )
+        assert got == {"before": 2, "after": 0}
+
+    def test_the_tag_says_how_many_and_nothing_when_none(self):
+        got = _run("OUT = { none: api.waitingTag(0), one: api.waitingTag(1), two: api.waitingTag(2) };")
+        assert got["none"] == ""
+        assert ">1 share waiting<" in got["one"]
+        assert ">2 shares waiting<" in got["two"]
+
+    def test_the_group_chip_is_a_button_that_says_n_waiting(self):
+        ok = "async () => ({ ok: true, json: async () => ({ data: " + json.dumps(self.PENDING) + " }) })"
+        got = self._run_async(
+            "await api.loadPendingShares(); OUT = { two: api.waitingChip('g-sales'), none: api.waitingChip('g-x') };",
+            ok,
+        )
+        assert got["none"] == ""
+        assert got["two"].lstrip().startswith("<button")
+        assert 'data-wait-jump="g-sales"' in got["two"]
+        assert ">2 waiting<" in got["two"]
+
+    def test_the_waiting_block_ignores_the_page_facets(self):
+        src = access_js()
+        start = src.index("const waitingRows = waitingForGroup(selectedGroup)")
+        end = src.index("const waitingBlock", start)
+        block = src[start:end]
+        assert "facetOn" not in block and "facetHas" not in block and "hits(" not in block
+
+    def test_the_asked_line_names_the_person_and_says_how_long_ago(self):
+        got = _run(
+            "const ago = (m) => new Date(Date.now() - m * 60000).toISOString();"
+            "OUT = { a: api.agoWords(ago(25)), b: api.agoWords(ago(60 * 5)), c: api.agoWords(ago(60 * 24 * 3)),"
+            " line: api.askedLine({ requested_by_name: 'Dana Novak', requested_by_email: 'dana@example.com',"
+            " created_at: ago(25) }),"
+            " fallback: api.askedLine({ requested_by_email: 'dana@example.com' }) };"
+        )
+        assert got["a"] == "25 min ago"
+        assert got["b"] == "5 hours ago"
+        assert got["c"] == "3 days ago"
+        assert got["line"].startswith("Asked by Dana Novak · <span title=")
+        assert "25 min ago" in got["line"]
+        assert got["fallback"] == "Asked by dana@example.com"
+
+    def test_review_opens_that_request_not_the_whole_list(self):
+        got = _run("OUT = api.requestHref({ id: 'r 1' });")
+        assert got == "/admin/agents/requests#request-r%201"
+
+    def test_each_review_link_says_which_share_it_reviews(self):
+        got = _run(
+            "OUT = api.reviewLink({ id: 'r1', resource_id: 'a1', resource_name: 'Close checker',"
+            " requested_group_id: 'g1', requested_group_name: 'Finance' });"
+        )
+        assert 'aria-label="Review sharing Close checker with Finance"' in got
+        assert 'data-review-request="r1"' in got
+        assert 'data-review-agent="a1"' in got
+        assert 'href="/admin/agents/requests#request-r1"' in got

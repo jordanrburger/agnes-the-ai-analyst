@@ -18,7 +18,7 @@ alembic.ini                              ; Alembic config, no DB URL
 migrations/                              ; revision chain
   env.py                                 ; reads DATABASE_URL / AGNES_DB_URL (legacy alias)
   script.py.mako
-  shipped_revision_ids.txt               ; append-only ratchet — every id ever shipped (issue #2086)
+  shipped/                               ; append-only ratchet — one empty marker file per id ever shipped (issue #2086)
   versions/
     0001_baseline.py                     ; empty anchor
     0002_audit_log.py
@@ -206,7 +206,7 @@ DATABASE_URL=... alembic revision --autogenerate -m "your message"
 ## A database stranded by a renumbered revision
 
 Revision ids are immutable once shipped — see
-`migrations/shipped_revision_ids.txt`, the append-only manifest
+`migrations/shipped/`, the append-only directory of marker files
 `tests/test_alembic_revision_ratchet.py` checks on every PR. This section is
 what to do when that discipline was violated before the ratchet existed
 (issue #2086: `facts_ingest_runs` shipped as `0077_facts_ingest_runs`, then
@@ -298,6 +298,27 @@ only moves the strand to whichever id gets reused. Register the repair in
 next operator) that hits the same stranded id self-heals on its next boot
 instead of needing this recipe again.
 
+**Branch builds that shipped other ids: the source-access revisions.** Images
+built from the BigQuery source-permissions branch carried its two revisions
+under several ids while `main` moved underneath it. The ids that ship are
+`0184_source_user_credentials` (on `0183_artifact_search_reindex`) and
+`0185_chat_session_origin`, the ones the last branch images used, so a
+database those images migrated needs no repair. Because that line never ran
+`main`'s `0184_chat_upload_storage`, the two lines are joined by an empty
+merge revision, `0186_merge_source_access` (down revisions
+`0184_chat_upload_storage` and `0185_chat_session_origin`), and
+`0187_table_enforcement_mode` (the per-table BigQuery enforcement override)
+follows the merge. A database at either `0184_chat_upload_storage` or
+`0185_chat_session_origin` upgrades to head the ordinary way.
+`RENUMBERED_REVISION_REPAIRS` carries one entry for each older id an earlier
+branch image stamped (`0179_source_user_credentials`,
+`0180_source_user_credentials`, `0181_source_user_credentials`,
+`0181_chat_session_origin`, `0182_source_user_credentials`,
+`0182_chat_session_origin`, `0183_chat_session_origin`): each applies the
+`main` revisions that branch never ran, up to `0183_artifact_search_reindex`,
+then re-stamps to `0184_source_user_credentials` or
+`0185_chat_session_origin`, and the merge brings in the rest.
+
 ## Adding a PG-only feature (post-A3)
 
 **This is the default path for any new app-state table or repository.** The
@@ -311,11 +332,14 @@ repo module.
    "<table_name>"`. Read the generated file; verify `downgrade()` is the
    true inverse of `upgrade()`. Nothing lands in `src/db.py` —
    `SCHEMA_VERSION` does not move.
-   Then append the new revision id on its own line to
-   `migrations/shipped_revision_ids.txt` — the append-only manifest of every
-   id that ever shipped (issue #2086, see "A database stranded by a
-   renumbered revision" below); `tests/test_alembic_revision_ratchet.py`
-   fails until it is there.
+   Then create an empty marker file named exactly like the new revision id,
+   `migrations/shipped/<revision_id>` (`touch migrations/shipped/<revision_id>`) —
+   the append-only directory of every id that ever shipped (issue #2086, see
+   "A database stranded by a renumbered revision" below);
+   `tests/test_alembic_revision_ratchet.py` fails until it is there. One file per
+   id, never a shared list: two PRs adding different markers never conflict, which
+   a single shared file did in the merge queue. A marker is never deleted or
+   renamed (`scripts/verify_syncmap.py` rejects it).
 3. **Run round-trip + drift + pairwise tests**:
    ```bash
    pytest tests/db_pg/test_alembic_skeleton.py tests/db_pg/test_alembic_roundtrip.py

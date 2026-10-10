@@ -1,0 +1,44 @@
+import type { NotificationItem } from '../api'
+import { bodyParts } from './panelFor'
+
+export interface SummaryAction {
+  label: string
+  href: string
+}
+
+export interface SummaryView {
+  headline: string
+  detail: string | null
+  action: SummaryAction | null
+}
+
+type SummaryItem = Pick<NotificationItem, 'kind' | 'title' | 'body' | 'url'>
+
+const ACTION_LABELS: Record<string, string> = {
+  agent_share_decision: 'Open agent',
+  agent_share_declined: 'Change sharing',
+  agent_share_changed: 'Open agent',
+  artifact_watch: 'Open the chat',
+  store_submission: 'Open the store',
+  store_verification: 'Open the store',
+  artifact_mention: 'Open the document',
+  artifact_share: 'Open',
+}
+
+const STORE_HOME = '/marketplace'
+
+function actionFor(item: SummaryItem): SummaryAction | null {
+  const label = ACTION_LABELS[item.kind]
+  if (item.url) return { label: label ?? 'Open page', href: item.url }
+  if (item.kind === 'store_submission') return { label: 'Open the store', href: STORE_HOME }
+  return null
+}
+
+export function summaryFor(item: SummaryItem): SummaryView {
+  const { event, details } = bodyParts(item.body)
+  return {
+    headline: event || item.title,
+    detail: details.length > 0 ? details.join(' · ') : null,
+    action: actionFor(item),
+  }
+}

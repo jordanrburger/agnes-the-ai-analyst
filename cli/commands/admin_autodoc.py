@@ -10,8 +10,6 @@ just wires the repositories + extractor to it.
 
 from __future__ import annotations
 
-from typing import Optional
-
 import typer
 
 
@@ -24,9 +22,7 @@ def _build_extractor():
     ``ANTHROPIC_API_KEY`` / ``LLM_API_KEY`` from the environment. Raises
     ``ValueError`` with an actionable message when no LLM is configured.
 
-    Mirrors the resolution in ``services/corporate_memory/collector.py`` and
-    ``services/session_processors/verification.py``. Isolated as a module-level
-    seam so tests can substitute a fake extractor.
+    Isolated as a module-level seam so tests can substitute a fake extractor.
     """
     from connectors.llm import create_extractor_from_env_or_config
 
@@ -46,15 +42,9 @@ def _build_extractor():
 
 
 def autodoc_tables(
-    table: Optional[str] = typer.Option(
-        None, "--table", help="Only document this one table id."
-    ),
-    dry_run: bool = typer.Option(
-        False, "--dry-run", help="Print the generated descriptions; save nothing."
-    ),
-    limit: int = typer.Option(
-        0, "--limit", min=0, help="Max tables to process (0 = no limit)."
-    ),
+    table: str | None = typer.Option(None, "--table", help="Only document this one table id."),
+    dry_run: bool = typer.Option(False, "--dry-run", help="Print the generated descriptions; save nothing."),
+    limit: int = typer.Option(0, "--limit", min=0, help="Max tables to process (0 = no limit)."),
 ):
     """Generate descriptions for undescribed tables from their sample data.
 
@@ -94,8 +84,28 @@ def autodoc_tables(
 
     described = 0
     skipped = 0
+    from src.source_access import modes
+    from src.source_access.refusals import EnforcementUnresolvable, is_materialized_bigquery
+
+    resolver: modes.ModeResolver | None = None
     for r in targets:
         tid = r["id"]
+        if is_materialized_bigquery(r):
+            try:
+                resolver = resolver or modes.ModeResolver()
+                passthrough = resolver.is_passthrough(r)
+            except EnforcementUnresolvable as exc:
+                typer.echo(f"  skip {tid}: BigQuery read mode is unresolvable ({exc.cause})", err=True)
+                skipped += 1
+                continue
+            if passthrough:
+                typer.echo(
+                    f"  skip {tid}: BigQuery reads as each person (passthrough); "
+                    "its stored profile was read under the service account",
+                    err=True,
+                )
+                skipped += 1
+                continue
         profile = profiles.get(tid)
         if not profile or not (profile.get("sample_rows") or profile.get("columns")):
             typer.echo(

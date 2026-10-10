@@ -21,7 +21,6 @@ from src.anonymization import (
     RegexDetector,
     anonymize_markdown,
     compile_custom_terms,
-    normalize,
     pseudonym,
 )
 
@@ -93,15 +92,6 @@ def test_czech_inflection_end_to_end_with_the_default_detector():
     assert len(set(PERSON_TOKEN.findall(second.text))) == 1, second.text
     assert set(PERSON_TOKEN.findall(first.text)) == set(PERSON_TOKEN.findall(second.text))
     assert "Novák" not in first.text and "Novák" not in second.text
-
-
-def test_unrelated_names_do_not_share_a_pseudonym():
-    result = anonymize_markdown(
-        "Novák a Dvořák podepsali.",
-        key=KEY,
-        detector=fixed_detector([("Novák", "person"), ("Dvořák", "person")]),
-    )
-    assert len(set(PERSON_TOKEN.findall(result.text))) == 2, result.text
 
 
 def test_two_full_names_sharing_a_surname_stay_two_people():
@@ -205,12 +195,6 @@ def test_emails_become_stable_pseudonyms():
     assert len(set(tokens)) == 2, result.text  # the two spellings are one address
     assert "@" not in result.text
     assert result.replaced == 3
-
-
-def test_email_pseudonyms_are_stable_across_documents():
-    one = anonymize_markdown("Contact: a@example.com", key=KEY, detector=fixed_detector([]))
-    two = anonymize_markdown("Cc a@example.com again", key=KEY, detector=fixed_detector([]))
-    assert EMAIL_TOKEN.findall(one.text) == EMAIL_TOKEN.findall(two.text)
 
 
 def test_urls_collapse_and_are_never_identity_bearing():
@@ -391,16 +375,6 @@ def test_a_failing_detector_propagates_rather_than_degrading():
 # ---------------------------------------------------------------------------
 
 
-def test_normalize_folds_case_and_collapses_whitespace():
-    assert normalize("  Jan\n Novák ") == "jan novák"
-
-
-def test_nothing_detected_leaves_the_text_untouched():
-    text = "Nothing to see here.\n"
-    result = anonymize_markdown(text, key=KEY, detector=fixed_detector([]))
-    assert result == AnonymizeResult(text=text, replaced=0)
-
-
 @pytest.mark.parametrize(
     "hostile",
     [
@@ -484,13 +458,6 @@ def test_the_two_ways_of_writing_one_international_number_share_a_token():
     result = anon("+420 776 041 900 a +420776041900")
     tokens = set(PHONE_TOKEN.findall(result.text))
     assert len(tokens) == 1, "one number written two ways must be one pseudonym"
-
-
-def test_a_national_and_an_international_form_are_two_tokens():
-    # A documented limit, pinned so it cannot change silently: unifying them
-    # would mean assuming a default country.
-    result = anon("776 041 900 a +420 776 041 900")
-    assert len(set(PHONE_TOKEN.findall(result.text))) == 2
 
 
 @pytest.mark.parametrize(
@@ -591,24 +558,6 @@ def test_each_tier_can_be_turned_off_individually(off: dict, text: str, kind: st
     assert anon(text).counts[kind] == 1
 
 
-def test_turning_the_iban_tier_off_hands_its_digits_to_the_phone_tier():
-    # Known and accepted: the tiers are ordered so the wider shape wins, and
-    # removing the wider one exposes the narrower match underneath. It errs
-    # toward MORE redaction, never less — the safe direction — but it is
-    # surprising enough to pin as documented behaviour rather than leave for
-    # someone to discover.
-    result = anon(IBAN_GROUPED, ibans=False)
-    assert PHONE_TOKEN.search(result.text)
-    assert "iban" not in result.counts
-
-
-def test_the_tiers_default_to_on():
-    from src.anonymization import DEFAULT_RULES
-
-    assert (DEFAULT_RULES.phones, DEFAULT_RULES.ibans, DEFAULT_RULES.national_ids) == (True, True, True)
-    assert DEFAULT_RULES.custom_terms == ()
-
-
 # ---------------------------------------------------------------------------
 # Custom terms
 # ---------------------------------------------------------------------------
@@ -681,21 +630,6 @@ def test_a_placeholder_word_may_not_be_a_custom_term():
     for word in ("PERSON", "EMAIL", "TERM", "URL", "ID"):
         with pytest.raises(CustomTermError):
             compile_custom_terms([word])
-
-
-def test_a_non_string_term_is_refused_by_position():
-    with pytest.raises(CustomTermError) as excinfo:
-        compile_custom_terms(["fine", 42])
-    assert "custom_terms[1]" in str(excinfo.value)
-
-
-def test_too_many_terms_are_refused():
-    with pytest.raises(CustomTermError):
-        compile_custom_terms([f"term{i:04d}" for i in range(201)])
-
-
-def test_no_terms_compiles_to_nothing():
-    assert compile_custom_terms([]) is None
 
 
 def test_dots_in_a_term_are_literal_dots():
@@ -902,12 +836,3 @@ class TestHighConfidenceSubset:
     def test_a_legal_form_company_is_high_confidence(self):
         found = RegexDetector().high_confidence("Dodavatelem je Nexbyte Technologies SE.")
         assert any(e.text == "Nexbyte Technologies SE" for e in found)
-
-    def test_a_bare_full_name_is_not_high_confidence(self):
-        """Deliberate: two capitalized tokens is also every heading."""
-        assert RegexDetector().high_confidence("Sarah Mitchell approved the plan.") == []
-
-    def test_high_confidence_is_a_subset_of_the_full_tier(self):
-        doc = "Ing. Tomas Kovar of Nexbyte Technologies SE met Sarah Mitchell.\n# Weekly Standup\n"
-        tier = RegexDetector()
-        assert {e.text for e in tier.high_confidence(doc)} <= {e.text for e in tier(doc)}

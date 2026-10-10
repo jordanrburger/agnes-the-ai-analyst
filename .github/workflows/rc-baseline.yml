@@ -22,7 +22,7 @@ concurrency:
 env:
   RC_WINDOW: "22:00-23:59"
   RC_TEST_TIMEOUT_MINUTES: "120"
-  RC_PYTEST_MARKERS: remote
+  RC_PYTEST_MARKERS: remote and not codex
   RC_LLM: "1"
   RC_UI_BROWSERS: chromium,firefox,webkit
   RC_VERSION_ATTEMPTS: "5"

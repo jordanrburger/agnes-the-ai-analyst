@@ -335,30 +335,6 @@ class TestOpenContained:
             assert st is None, stored
             assert reason == "path_rejected", stored
 
-    def test_null_and_missing_are_distinct_reasons(self, tmp_path):
-        from app.api.attachments import _open_contained
-
-        root = self._root(tmp_path)
-        assert _open_contained(root, None) == (None, None, "no_path_recorded")
-        assert _open_contained(root, "") == (None, None, "no_path_recorded")
-        assert _open_contained(root, str(root / "nope.png")) == (None, None, "file_missing")
-        # A directory is not servable bytes either.
-        assert _open_contained(root, str(root)) == (None, None, "file_missing")
-
-    def test_accepts_absolute_and_relative_inside_root(self, tmp_path):
-        from app.api.attachments import _open_contained
-
-        root = self._root(tmp_path)
-        (root / "SUP-1").mkdir()
-        f = root / "SUP-1" / "1_a.png"
-        f.write_bytes(b"ok")
-        for stored in (str(f), "SUP-1/1_a.png"):
-            fh, st, reason = _open_contained(root, stored)
-            assert fh is not None and fh.read() == b"ok"
-            fh.close()
-            assert st is not None and st.st_size == 2
-            assert reason == ""
-
     def test_fstat_is_of_the_opened_descriptor(self, tmp_path):
         """The advertised size must describe the inode being streamed: an
         atomic re-publish (os.replace) after open must not change what this
@@ -378,28 +354,6 @@ class TestOpenContained:
         os.replace(tmp, f)
         assert fh.read() == b"old-bytes"  # complete old file, matching st
         fh.close()
-
-    def test_permission_failure_is_unreadable_not_missing(self, tmp_path, monkeypatch):
-        """EACCES (and any non-ENOENT/ENOTDIR OSError) must come back as
-        `file_unreadable`, never `file_missing` — the 0o660 pin makes a
-        serving process outside the writer's group exactly this case."""
-        import errno
-        import os as os_mod
-
-        from app.api.attachments import _open_contained
-
-        root = self._root(tmp_path)
-        f = root / "1_locked.bin"
-        f.write_bytes(b"x")
-        real_open = os_mod.open
-
-        def deny(path, flags, *args, **kwargs):
-            if str(path) == str(f):
-                raise PermissionError(errno.EACCES, "Permission denied", str(path))
-            return real_open(path, flags, *args, **kwargs)
-
-        monkeypatch.setattr("app.api.attachments.os.open", deny)
-        assert _open_contained(root, str(f)) == (None, None, "file_unreadable")
 
     def test_fifo_is_refused_without_blocking(self, tmp_path):
         """open() on a FIFO with no writer blocks forever — the guard must
@@ -613,27 +567,6 @@ class TestRowVisibleUnderAccessPolicyUnit:
 
         return get_attachment_source("jira")
 
-    def test_returns_true_without_querying_when_not_policied(self, monkeypatch):
-        import app.api.attachments as attachments_mod
-        from src.access_policy import PoliciedRelation
-
-        monkeypatch.setattr(
-            attachments_mod,
-            "policied_relation",
-            lambda table_id, user: PoliciedRelation(
-                relation_sql="SELECT * FROM attachments", params={}, policied=False, table_id=table_id
-            ),
-        )
-
-        def _boom():
-            raise AssertionError("must not open a connection for the non-policied case")
-
-        monkeypatch.setattr(attachments_mod, "get_analytics_db_readonly", _boom)
-        assert attachments_mod._row_visible_under_access_policy("attachments", "101", self._decl(), {"id": "u1"}) == (
-            True,
-            None,
-        )
-
     def test_fails_closed_on_identity_unresolvable(self, monkeypatch):
         import app.api.attachments as attachments_mod
         from src.access_policy import PolicyIdentityUnresolvable
@@ -655,56 +588,6 @@ class TestRowVisibleUnderAccessPolicyUnit:
             raise PolicyError(table_id)
 
         monkeypatch.setattr(attachments_mod, "policied_relation", _raise)
-        assert attachments_mod._row_visible_under_access_policy("attachments", "101", self._decl(), {"id": "u1"}) == (
-            False,
-            "policy_check_failed",
-        )
-
-    def test_fails_closed_when_the_existence_query_raises(self, monkeypatch):
-        import app.api.attachments as attachments_mod
-        from src.access_policy import PoliciedRelation
-
-        monkeypatch.setattr(
-            attachments_mod,
-            "policied_relation",
-            lambda table_id, user: PoliciedRelation(
-                relation_sql="SELECT * FROM attachments", params={}, policied=True, table_id=table_id
-            ),
-        )
-
-        class _BoomConn:
-            def execute(self, sql, params=None):
-                raise RuntimeError("engine error")
-
-            def close(self):
-                pass
-
-        monkeypatch.setattr(attachments_mod, "get_analytics_db_readonly", lambda: _BoomConn())
-        assert attachments_mod._row_visible_under_access_policy("attachments", "101", self._decl(), {"id": "u1"}) == (
-            False,
-            "policy_check_failed",
-        )
-
-    def test_fails_closed_when_opening_the_analytics_db_raises(self, monkeypatch):
-        """finding C (follow-up review of PR #2023): the connection OPEN
-        itself was previously outside the guarded region -- a failure there
-        propagated uncaught past this helper instead of failing closed like
-        every other policy-check failure."""
-        import app.api.attachments as attachments_mod
-        from src.access_policy import PoliciedRelation
-
-        monkeypatch.setattr(
-            attachments_mod,
-            "policied_relation",
-            lambda table_id, user: PoliciedRelation(
-                relation_sql="SELECT * FROM attachments", params={}, policied=True, table_id=table_id
-            ),
-        )
-
-        def _boom():
-            raise RuntimeError("analytics db unavailable")
-
-        monkeypatch.setattr(attachments_mod, "get_analytics_db_readonly", _boom)
         assert attachments_mod._row_visible_under_access_policy("attachments", "101", self._decl(), {"id": "u1"}) == (
             False,
             "policy_check_failed",

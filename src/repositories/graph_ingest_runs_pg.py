@@ -28,6 +28,8 @@ from sqlalchemy.engine import Engine
 
 _LIST_JSON_FIELDS = ("corpus_ids", "claims_rejected", "source_urls_rejected", "deferred", "review_items")
 
+_LATEST_RUN_WINDOW = 500
+
 # Approximate per-million-token USD rates (input, output) for a handful of
 # common LLM families — cost-VISIBILITY only, never billing-grade: real
 # pricing varies by tier/region/contract and drifts over time. Prompt-cache
@@ -246,6 +248,55 @@ class GraphIngestRunsPgRepository:
                 .all()
             )
         return [_decode_row(dict(r)) for r in rows]
+
+    def latest_for_corpus_ids_by_key(
+        self, corpus_ids_by_key: Dict[str, Sequence[str]]
+    ) -> Dict[str, Optional[Dict[str, Any]]]:
+        out: Dict[str, Optional[Dict[str, Any]]] = {key: None for key in corpus_ids_by_key}
+        id_sets = {key: {str(c) for c in (ids or [])} for key, ids in corpus_ids_by_key.items()}
+        pending = {key for key, ids in id_sets.items() if ids}
+        if not pending:
+            return out
+        chosen: Dict[str, str] = {}
+        with self._engine.connect() as conn:
+            window = conn.execute(
+                sa.text("SELECT id, corpus_ids FROM graph_ingest_runs ORDER BY created_at DESC, id DESC LIMIT :n"),
+                {"n": _LATEST_RUN_WINDOW},
+            ).all()
+            for run_id, raw in window:
+                run_ids = raw if isinstance(raw, list) else (json.loads(raw) if isinstance(raw, str) else [])
+                run_set = {str(c) for c in run_ids}
+                for key in [k for k in pending if id_sets[k] & run_set]:
+                    chosen[key] = run_id
+                    pending.discard(key)
+                if not pending:
+                    break
+            if pending and len(window) == _LATEST_RUN_WINDOW:
+                pairs = [(key, cid) for key in sorted(pending) for cid in sorted(id_sets[key])]
+                older = conn.execute(
+                    sa.text(
+                        "SELECT DISTINCT ON (p.key) p.key, g.id "
+                        "FROM unnest(CAST(:keys AS text[]), CAST(:cids AS text[])) AS p(key, cid) "
+                        "JOIN graph_ingest_runs g ON g.corpus_ids @> jsonb_build_array(p.cid) "
+                        "ORDER BY p.key, g.created_at DESC, g.id DESC"
+                    ),
+                    {"keys": [k for k, _ in pairs], "cids": [c for _, c in pairs]},
+                ).all()
+                chosen.update({key: run_id for key, run_id in older})
+            if not chosen:
+                return out
+            rows = (
+                conn.execute(
+                    sa.text("SELECT * FROM graph_ingest_runs WHERE id = ANY(:ids)"),
+                    {"ids": sorted(set(chosen.values()))},
+                )
+                .mappings()
+                .all()
+            )
+        by_id = {r["id"]: _decode_row(dict(r)) for r in rows}
+        for key, run_id in chosen.items():
+            out[key] = by_id.get(run_id)
+        return out
 
     def llm_usage_rollup(self) -> Dict[str, Any]:
         """Cumulative producer-reported LLM usage across EVERY persisted

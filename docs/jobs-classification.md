@@ -35,9 +35,7 @@ doesn't appear in `build_jobs()` either.
 | `marketplaces` | `POST /api/jobs` (`kind=marketplaces-sync`) | queued | Git clone + RBAC-filtered re-aggregation across all registered marketplaces — bulk I/O, LIGHT lane. |
 | `initial-workspace` (optional, admin-configurable) | `POST /api/admin/initial-workspace/sync-if-configured` | stays-HTTP | Self-gating no-op on instances without an IWT repo; not yet migrated. |
 | `session-collector` | `POST /api/jobs` (`kind=session-collector`) | queued | Filesystem walk + parquet write over all analyst sessions — LIGHT lane, cadence-sensitive so queueing avoids blocking the health-check thread. |
-| `session-processor:verification` | `POST /api/admin/run-session-processor?processor=verification` | stays-HTTP | LLM-heavy, but deferred to a later workstream — the session-processor family isn't part of this wave's migrated set. |
-| `session-processor:usage` | `POST /api/admin/run-session-processor?processor=usage` | stays-HTTP | Same session-processor family as verification; deferred to a later workstream. |
-| `corporate-memory` | `POST /api/jobs` (`kind=corporate-memory`) | queued | LLM-driven corporate-memory collection pass — LIGHT lane, cadence-sensitive. |
+| `session-processor:usage` | `POST /api/admin/run-session-processor?processor=usage` | stays-HTTP | Session-processor family; deferred to a later workstream. |
 | `jira-org-refresh` | `POST /api/jobs` (`kind=jira-org-refresh`) | queued | One organization-API request per organization (minutes on a large site) — LIGHT lane, `daily 05:00`. No caller needs the result synchronously, so it never warranted a REST endpoint of its own. |
 | `store-blocked-purge` | `POST /api/admin/run-blocked-purge` | stays-HTTP | Cheap `rmtree` + one UPDATE; sub-second, not worth queueing overhead. |
 | `store-reap-stuck-reviews` | `POST /api/admin/run-reap-stuck-reviews` | stays-HTTP | One indexed SELECT + a handful of small UPDATEs; sub-second reaper. |
@@ -65,8 +63,12 @@ doesn't appear in `build_jobs()` either.
 | `retention-prune` | `POST /api/admin/run-retention-prune` | stays-HTTP | Daily 05:45 sweep over `sync_history`, `llm_usage`, `agent_scope_snapshots`, `llm_calls` and `chat_message_feedback` (`retention.chat_feedback_days`); every window comes from `retention.<trail>_days` and defaults to 0 (keep forever), so it is a no-op until an admin sets one. |
 | `semantic-auto-draft-sweep` | `POST /api/admin/semantic-auto-draft-sweep` | stays-HTTP | Every 55 min; for tables with zero semantic-layer coverage it runs a one-shot drafting agent as the `semantic-drafter` system identity (`app.auth.system_users`); with nothing uncovered there is nothing to spawn. |
 | `data-app-idle-reaper` | `POST /api/data-apps/reap-idle` | stays-HTTP | Every 5 min by default (`SCHEDULER_DATA_APP_REAP_INTERVAL`); stops each idle app's container through the runner sidecar (op-leased, so an in-flight deploy is never interrupted) and sets the row to `sleeping`; a failed stop lands the row in `error` with the reason. |
-| `next-action-mining` | `POST /api/jobs` (`kind=next-action-mining`) | queued | Daily, Postgres-only (the row is not registered on the DuckDB app-state backend); an LLM pass over recent conversations, so it belongs on the worker. |
 | `data-app-tables-compact` | `POST /api/data-apps/compact-tables` | stays-HTTP | Data-apps write-back path, Task G — merges each declared app-owned table's parquet parts older than `tables_compact_after_hours` into one new `compact-*` part (`src/data_apps/tables_store.py::compact_parts`), skipping an oversized table (`tables_compact_max_bytes`) or one whose lock a concurrent append already holds, rather than blocking. Not yet migrated to the job queue — same `require_admin`/scheduler-bearer shape as `data-app-idle-reaper`. Fixed `daily 06:15`, not an interval env var. |
+
+`chat-upload-pdf-convert` is a queued LIGHT kind with no scheduler row; the chat delivery path enqueues it, idempotency-keyed per upload file version (`chat-pdf:{upload_id}:{size}:{mtime_ns}`), when an upload too large for a running session cannot be read as text or has a convertible Office format with no text reader. It renders the document to PDF with LibreOffice beside the original under `chat.pdf_conversion` limits and records the result in `chat_upload_conversions` (Postgres-only).
+
+`client-session-projection` (session telemetry) is a queued LIGHT kind with no scheduler row; it is queued by `POST /api/otlp/v1/{signal}` after a request changes a session, by the identity assign/unassign routes, and by the usage reprocess. At most one queued job exists per session and a new one is never deduped against a running one, so telemetry arriving during a run gets a fresh job 30 s later.
+
 
 ## Explicitly deferred (not in scope for this wave)
 

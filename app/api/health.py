@@ -24,7 +24,6 @@ import logging
 import os
 import time
 from datetime import UTC, datetime
-from pathlib import Path
 
 import duckdb
 from fastapi import APIRouter, Depends, Query
@@ -33,7 +32,6 @@ from app.auth.dependencies import _get_db, get_current_user
 from app.secrets_vault import vault_key_configured
 from src.db import SCHEMA_VERSION, get_system_db
 from src.repositories import (
-    session_processor_state_repo,
     sync_state_repo,
     users_repo,
 )
@@ -119,189 +117,6 @@ def _check_bq_billing_project() -> dict | None:
         "billing_project": billing,
         "data_project": data,
     }
-
-
-def _stuck_file_grace_seconds() -> int:
-    """How long (seconds) an unprocessed jsonl must sit before triggering
-    the FIFO check warning. Defaults to 4× the verification-detector grace
-    (= 2h with default 30min grace = 8 × 15min cadence). Configurable via
-    SESSION_PIPELINE_STUCK_FILE_GRACE_SECONDS env var.
-
-    Started conservatively at 4× to avoid false positives on routine LLM
-    API hiccups. Operators can tighten with the env var once they have
-    prod data on extraction throughput.
-    """
-    explicit = os.environ.get("SESSION_PIPELINE_STUCK_FILE_GRACE_SECONDS")
-    if explicit:
-        try:
-            v = int(explicit)
-            if v > 0:
-                return v
-        except ValueError:
-            pass
-    return 4 * _verification_detector_grace_seconds()
-
-
-def _check_session_pipeline() -> dict:
-    """Detect a stuck session pipeline: jsonls land but never get processed.
-
-    Heuristic (#176):
-      max(mtime of /data/user_sessions/**/*.jsonl) <=
-      max(processed_at in session_processor_state where processor='verification') + grace_seconds
-
-    grace_seconds = 2 × the verification-detector cadence (default 15m → 30m).
-    Operators with a custom SCHEDULER_VERIFICATION_DETECTOR_INTERVAL can
-    extend the grace by setting that env var.
-
-    The check is scoped to the verification processor specifically — that's
-    the LLM-gated pipeline an operator most needs to know is stuck. Other
-    processors in the framework (e.g. usage) might lag for benign reasons
-    (no LLM, lighter scan cadence) and shouldn't trip a warning.
-
-    Returns ``warning`` (never ``error``) — the LLM may be down for
-    maintenance, not a hard failure. Returns ``ok`` when no session
-    files exist (cold-start case).
-    """
-    # Resolve user_sessions dir from the same DATA_DIR conftest sets up.
-    data_dir = Path(os.environ.get("DATA_DIR", "/data"))
-    user_sessions = data_dir / "user_sessions"
-
-    try:
-        session_files = list(user_sessions.glob("**/*.jsonl"))
-    except OSError:
-        # Permission / FS error — surface as 'unknown' rather than ok/warning.
-        return {"status": "unknown", "detail": "could not scan user_sessions"}
-
-    if not session_files:
-        return {"status": "ok", "detail": "no session files yet"}
-
-    try:
-        latest_session_mtime = max(f.stat().st_mtime for f in session_files)
-    except OSError:
-        return {"status": "unknown", "detail": "could not stat session files"}
-
-    # Look up the most recent processed_at for the verification processor.
-    try:
-        last_processed = session_processor_state_repo().max_processed_at("verification")
-    except Exception as e:
-        return {"status": "unknown", "detail": f"could not query session_processor_state: {e}"}
-
-    grace_seconds = _verification_detector_grace_seconds()
-
-    if last_processed is None:
-        # Files exist but verification has no state rows — pipeline never ran here.
-        if (datetime.now(UTC).timestamp() - latest_session_mtime) > grace_seconds:
-            return {
-                "status": "warning",
-                "detail": (
-                    "session_processor_state has no verification rows but jsonl files exist. "
-                    "Check the verification-detector scheduler job."
-                ),
-                "session_files": len(session_files),
-            }
-        return {"status": "ok", "session_files": len(session_files)}
-
-    # Both available — compare. `session_processor_state.processed_at` is
-    # stored as DuckDB TIMESTAMP (naive). The DuckDB connection helper
-    # (`src.db._open_duckdb`) pins the session timezone to UTC, so the
-    # naive read is UTC-clock. Compare against UTC-naive `now` to keep
-    # both sides on the same axis.
-    now_utc_naive = datetime.now(UTC).replace(tzinfo=None)
-    if hasattr(last_processed, "tzinfo") and last_processed.tzinfo is not None:
-        last_processed = last_processed.replace(tzinfo=None)
-    proc_age_seconds = (now_utc_naive - last_processed).total_seconds()
-    file_age_seconds = time_now() - latest_session_mtime
-
-    # File is newer than the last processed_at by more than grace_seconds.
-    if proc_age_seconds - file_age_seconds > grace_seconds:
-        lag_seconds = int(proc_age_seconds - file_age_seconds)
-        return {
-            "status": "warning",
-            "detail": (
-                f"session jsonls newer than verification's session_processor_state rows by ~{lag_seconds}s "
-                f"(grace={grace_seconds}s). Check the verification-detector scheduler "
-                f"job — uploads are not being processed."
-            ),
-            "lag_seconds": lag_seconds,
-            "session_files": len(session_files),
-        }
-
-    # FIFO check (#0.47.4): the MAX-only comparison above can pass silently
-    # when the verification-detector skips a particular file but keeps
-    # processing newer ones. Detect that case by finding the oldest FS
-    # jsonl whose path is NOT in session_processor_state.session_file
-    # (for processor_name='verification') and surfacing it once it's older
-    # than _stuck_file_grace_seconds.
-    try:
-        processed = session_processor_state_repo().processed_session_files("verification")
-    except Exception as e:
-        # Don't fail the health check on this enrichment.
-        logger.debug("FIFO check: could not read session_processor_state: %s", e)
-        return {"status": "ok", "session_files": len(session_files)}
-
-    # session_processor_state.session_file is stored as the path the
-    # processor saw. Older rows store an absolute path (e.g.
-    # "/data/user_sessions/x/y.jsonl"); newer code stores a relative path
-    # ("x/y.jsonl"). Match on either form so the FIFO check is robust to
-    # both — a row stored under either spelling counts as processed.
-    user_sessions_root = data_dir / "user_sessions"
-    oldest_unprocessed: tuple[float, str] | None = None
-    for f in session_files:
-        try:
-            rel = str(f.relative_to(user_sessions_root))
-        except ValueError:
-            continue  # not under user_sessions_root, skip
-        absolute = str(f)
-        if rel in processed or absolute in processed:
-            continue
-        try:
-            mtime = f.stat().st_mtime
-        except OSError:
-            continue
-        if oldest_unprocessed is None or mtime < oldest_unprocessed[0]:
-            oldest_unprocessed = (mtime, rel)
-
-    if oldest_unprocessed is not None:
-        stuck_grace = _stuck_file_grace_seconds()
-        age_s = time_now() - oldest_unprocessed[0]
-        if age_s > stuck_grace:
-            return {
-                "status": "info",
-                "detail": (
-                    f"verification-detector skipped a file: oldest unprocessed "
-                    f"jsonl is ~{int(age_s)}s old "
-                    f"(stuck_grace={stuck_grace}s, file={oldest_unprocessed[1]}). "
-                    f"Newer files ARE being processed (this is FIFO-stuck, not "
-                    f"a backlog). Check the verification-detector logs for "
-                    f"this file's processing attempts."
-                ),
-                "stuck_file_age_seconds": int(age_s),
-                "stuck_file": oldest_unprocessed[1],
-                "session_files": len(session_files),
-            }
-
-    return {"status": "ok", "session_files": len(session_files)}
-
-
-def time_now() -> float:
-    """Wall-clock seconds since epoch — separated out for test seam parity."""
-    import time as _t
-
-    return _t.time()
-
-
-def _verification_detector_grace_seconds() -> int:
-    """Compute the staleness grace window for the session pipeline check."""
-    cadence_seconds_default = 15 * 60
-    raw = os.environ.get("SCHEDULER_VERIFICATION_DETECTOR_INTERVAL")
-    if raw:
-        try:
-            cadence_seconds = int(raw)
-            if cadence_seconds > 0:
-                return 2 * cadence_seconds
-        except ValueError:
-            pass
-    return 2 * cadence_seconds_default
 
 
 def _check_db_schema() -> dict:
@@ -502,13 +317,6 @@ async def health_check_detailed(
     if bq_cfg is not None:
         checks["bq_config"] = bq_cfg
 
-    # Session pipeline (#176): warn when uploaded jsonls aren't getting
-    # processed by the verification-detector cadence.
-    try:
-        checks["session_pipeline"] = _check_session_pipeline()
-    except Exception as e:
-        checks["session_pipeline"] = {"status": "unknown", "detail": str(e)}
-
     artifacts_check = await asyncio.to_thread(_check_artifacts_store)
     if artifacts_check is not None:
         checks["artifacts_store"] = artifacts_check
@@ -525,7 +333,6 @@ async def health_check_detailed(
         "data": "operator",  # stale tables — admin scheduler
         "users": "operator",  # admin-side ops only
         "bq_config": "operator",  # cluster-level config
-        "session_pipeline": "operator",  # admin-driven cadence
     }
     for name, check in checks.items():
         check.setdefault("audience", _AUDIENCE.get(name, "operator"))

@@ -9,7 +9,7 @@ import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
-import httpx
+import httpx2
 import pytest
 import sqlalchemy as sa
 from starlette.requests import Request
@@ -57,13 +57,13 @@ class BalanceApify(FakeApify):
         return Response(self.balance_body, status_code=self.balance_status, headers=self._headers("application/json"))
 
 
-class BrokenTransport(httpx.AsyncBaseTransport):
-    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
-        raise httpx.ConnectError(f"refused {TOKEN}")
+class BrokenTransport(httpx2.AsyncBaseTransport):
+    async def handle_async_request(self, request: httpx2.Request) -> httpx2.Response:
+        raise httpx2.ConnectError(f"refused {TOKEN}")
 
 
 def _inner(fake=None):
-    return httpx.ASGITransport(app=fake or FakeApify(token=TOKEN))
+    return httpx2.ASGITransport(app=fake or FakeApify(token=TOKEN))
 
 
 def _reconcile(inner=None, now=None):
@@ -113,7 +113,7 @@ def _open(access_repo):
     cred, created = access_repo.open_operation(
         adapter="apify",
         buying_agent_id="a1",
-        funding_user_id="u1",
+        manager_user_id="u1",
         idempotency_key=uuid.uuid4().hex,
         fingerprint=access_fingerprint(
             adapter="apify", amount_atomic=USD, renew_access_id=None, share_everyone=False, group_ids=()
@@ -369,6 +369,63 @@ def test_low_balance_notice_once_per_day(repo, access_repo, world, account):
     assert notices[0]["dedupe_key"].endswith(f"{cred['id']}:{datetime.now(UTC):%Y-%m-%d}")
 
 
+def _split_identities(access_repo, access, payer="payer7", manager="manager9"):
+    _sql(
+        access_repo._engine,
+        "UPDATE purchased_access SET manager_user_id = :m WHERE id = :id",
+        m=manager,
+        id=access["id"],
+    )
+    _sql(
+        access_repo._engine,
+        "UPDATE access_credentials SET payer_user_id = :p WHERE access_id = :id",
+        p=payer,
+        id=access["id"],
+    )
+
+
+def _access_notices(repo):
+    return [n for n in repo.list_notices(limit=200) if n["kind"].startswith("access.")]
+
+
+def test_low_balance_notice_goes_to_the_manager_and_still_to_wallet_grant_holders(
+    repo, access_repo, world, account
+):
+    access, cred = _bought(repo, access_repo, account)
+    _split_identities(access_repo, access)
+    _age_balance(access_repo, cred["id"])
+    _reconcile(inner=_inner(BalanceApify(token=TOKEN)))
+    [notice] = _notices(repo, "access.low_balance")
+    assert notice["recipients"] == {"grant": "wallet", "user_id": "manager9"}
+    assert all("payer7" not in str(n["recipients"]) for n in _access_notices(repo))
+
+
+def test_expiring_notice_goes_to_the_manager_not_the_payer(repo, access_repo, world, account):
+    access, _ = _bought(repo, access_repo, account)
+    _split_identities(access_repo, access)
+    soon = datetime.now(UTC) + timedelta(hours=24)
+    _sql(access_repo._engine, "UPDATE purchased_access SET expires_at = :t WHERE id = :id", t=soon, id=access["id"])
+    _reconcile()
+    [notice] = _notices(repo, "access.expiring")
+    assert notice["recipients"] == {"user_id": "manager9"}
+    assert all("payer7" not in str(n["recipients"]) for n in _access_notices(repo))
+
+
+def test_expired_notice_goes_to_the_manager_not_the_payer(repo, access_repo, world, account):
+    access, _ = _bought(repo, access_repo, account)
+    _split_identities(access_repo, access)
+    _sql(
+        access_repo._engine,
+        "UPDATE purchased_access SET expires_at = :t WHERE id = :id",
+        t=datetime.now(UTC) - timedelta(minutes=1),
+        id=access["id"],
+    )
+    _reconcile()
+    [notice] = _notices(repo, "access.expired")
+    assert notice["recipients"] == {"user_id": "manager9"}
+    assert all("payer7" not in str(n["recipients"]) for n in _access_notices(repo))
+
+
 def test_balance_above_threshold_sends_no_notice(repo, access_repo, world, account):
     _, cred = _bought(repo, access_repo, account)
     _age_balance(access_repo, cred["id"])
@@ -398,9 +455,14 @@ def test_low_balance_notice_resolves_when_the_access_is_revoked(repo, access_rep
     access, cred = _bought(repo, access_repo, account)
     _age_balance(access_repo, cred["id"])
     _reconcile(inner=_inner(BalanceApify(token=TOKEN)))
+    [before] = _notices(repo, "access.low_balance")
+    assert before["resolved_at"] is None
     access_repo.revoke(access["id"], "finance", "done")
     _reconcile(inner=_inner(BalanceApify(token=TOKEN)))
-    assert all(n["resolved_at"] is not None for n in _notices(repo, "access.low_balance"))
+    [after] = _notices(repo, "access.low_balance")
+    assert after["id"] == before["id"]
+    assert after["resolved_at"] is not None and after["resolved_by"] is None
+    assert after["resolution_note"].startswith("Resolved automatically")
 
 
 def test_revoked_access_is_not_polled(repo, access_repo, world, account):
@@ -582,14 +644,14 @@ def _settings(monkeypatch, **overrides):
     monkeypatch.setattr("src.wallet.access_adapters.get_value", patched)
 
 
-class SlowTransport(httpx.AsyncBaseTransport):
+class SlowTransport(httpx2.AsyncBaseTransport):
     def __init__(self):
         self.calls = 0
 
-    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+    async def handle_async_request(self, request: httpx2.Request) -> httpx2.Response:
         self.calls += 1
         await asyncio.sleep(30)
-        return httpx.Response(200, content=b"{}")
+        return httpx2.Response(200, content=b"{}")
 
 
 def _activate_access(access_repo, cred, *, expires_in=timedelta(days=10), observed=None):
@@ -646,13 +708,13 @@ def test_access_budget_stops_slow_apify(repos, access_repo, monkeypatch):
     assert all(s in (None, "unknown") for s in statuses)
 
 
-class ThreadBlockingTransport(httpx.AsyncBaseTransport):
+class ThreadBlockingTransport(httpx2.AsyncBaseTransport):
     def __init__(self):
         self.release = threading.Event()
 
-    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+    async def handle_async_request(self, request: httpx2.Request) -> httpx2.Response:
         await asyncio.to_thread(self.release.wait, 20)
-        return httpx.Response(200, content=b"{}")
+        return httpx2.Response(200, content=b"{}")
 
 
 def test_access_budget_holds_when_a_thread_is_stuck(repos, access_repo, monkeypatch):

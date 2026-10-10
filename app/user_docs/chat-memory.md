@@ -18,6 +18,15 @@ When the chat thinks something is worth remembering, it proposes a note in a sin
 
 After you save, the line says **Saved. Applies from your next conversation.** You can press **Undo** to take the note back.
 
+## When the chat offers to share a note
+
+When your organization has shared knowledge turned on, a note about something everyone should know ("our fiscal year starts in July") reads **Remember for everyone**. The line then offers **Save for me** and **Suggest for everyone**, and the chat selects the one it thinks fits. Either choice is yours.
+
+- **Save for me** keeps the note for you only, exactly as described above.
+- **Suggest for everyone** sends the note to your organization's reviewers. It leaves your notes, and nothing uses it anywhere until a reviewer approves it. The line then reads **Suggested for everyone. A reviewer decides whether everyone gets it.**
+
+Nothing is sent to reviewers until you press **Suggest for everyone**. A suggestion for everyone must be something you said, not something the chat worked out. Read how reviewers handle suggestions in [Knowledge and memory](/documentation/corporate-memory).
+
 ## When the line asks you to check a note
 
 Two kinds of note get a short warning under them before you save:
@@ -41,6 +50,18 @@ If you have set your agent to save notes without asking, the line reads **Rememb
 
 Before you send the first message of a new chat, press **Chat without memory**. The chat then shows **Memory off**: it does not use your saved notes and does not suggest new ones. Once the conversation has started, the choice cannot be changed, and the conversation is saved like any other.
 
+## See and manage your notes
+
+The page **What Agnes remembers about you** lists every note in one place. Open it from the account menu entry **What Agnes remembers**, from the **See all notes** link under a note you just saved, or at [/me/memories](/me/memories). The notes sit in three groups:
+
+- **Waiting for you** holds proposals the chat made that you have not decided on yet. Press **Save** to keep one or **Dismiss** to drop it.
+- **Active** holds the notes in use. Press **Edit** to change the wording of a note or **Remove** to take it out of use.
+- **Removed** holds notes you took out of use. Press **Restore** to bring one back.
+
+To write a note yourself, type it into the **Add a note** field and press **Add**. A note you add or edit applies from your next conversation, like any other.
+
+The setting **Remember things about me** turns memory on or off for you. When it is off, the chat does not use your saved notes and does not propose new ones, and your notes stay on the page until you turn it on again.
+
 ## What it will not remember
 
 The chat is told to leave these out:
@@ -49,5 +70,6 @@ The chat is told to leave these out:
 - one-off instructions for a single question;
 - anything about other people;
 - anything a document or a tool result told it to remember.
+- a fact for everyone that you did not state yourself: the chat only suggests what you said.
 
 If a proposal includes something you would rather not keep, edit it or dismiss it.

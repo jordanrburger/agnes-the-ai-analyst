@@ -32,14 +32,16 @@
   line-height: 1.4;
 }
 
-.view-as-banner__inner {
+.view-as-banner__inner,
+.identity-watch__inner {
   display: flex;
   align-items: center;
   gap: 10px;
   padding: 8px 16px;
 }
 
-.view-as-banner__dot {
+.view-as-banner__dot,
+.identity-watch__dot {
   width: 8px;
   height: 8px;
   border-radius: var(--ds-radius-pill);
@@ -47,7 +49,8 @@
   flex-shrink: 0;
 }
 
-.view-as-banner__text {
+.view-as-banner__text,
+.identity-watch__text {
   display: flex;
   align-items: baseline;
   gap: 8px;
@@ -55,7 +58,8 @@
   min-width: 0;
 }
 
-.view-as-banner__note {
+.view-as-banner__note,
+.identity-watch__note {
   opacity: 0.85;
 }
 
@@ -64,7 +68,8 @@
   flex-shrink: 0;
 }
 
-.view-as-banner__button {
+.view-as-banner__button,
+.identity-watch__button {
   border: 1px solid var(--ds-accent-warn-line);
   border-radius: var(--ds-radius-btn);
   background: var(--ds-surface);
@@ -77,13 +82,43 @@
 }
 
 .view-as-banner__button:hover,
-.view-as-banner__button:focus-visible {
-  background: var(--ds-surface-dim);
+.view-as-banner__button:focus-visible,
+.identity-watch__button:hover,
+.identity-watch__button:focus-visible {
+  background: linear-gradient(var(--ds-state-hover), var(--ds-state-hover)), var(--ds-surface);
 }
 
 /* Give the page back the strip the fixed banner covers. Scoped to the
    banner's own presence via :has(), so a page with no banner is untouched —
    there is no body class to set and no page to update. */
 body:has(.view-as-banner) {
-  padding-top: 38px;
+  padding-top: 45px;
+}
+
+.identity-watch {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 951;
+  background: var(--ds-accent-warn-bg);
+  color: var(--ds-accent-warn-ink);
+  border-bottom: 1px solid var(--ds-accent-warn-line);
+  box-shadow: var(--ds-shadow-sm);
+  font-family: var(--ds-font);
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.identity-watch[hidden] {
+  display: none;
+}
+
+.identity-watch__reload {
+  margin-left: auto;
+  flex-shrink: 0;
+}
+
+body:has(.identity-watch:not([hidden])) {
+  padding-top: 45px;
 }

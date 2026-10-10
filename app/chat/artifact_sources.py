@@ -354,6 +354,7 @@ _CLI_VALUE_OPTIONS = frozenset(
         "--version",
         "--offset",
         "--limit",
+        "--max-chars",
         "--body",
         "--thread",
         "--quote",

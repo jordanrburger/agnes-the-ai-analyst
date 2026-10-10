@@ -133,32 +133,89 @@ def persist_overlay_token(env_name: str, value: Optional[str]) -> None:
     _persist_overlay_token_file(env_name, value)
 
 
+_SERVER_ENV: dict[str, str] = {}
+
+
+def remember_server_env() -> None:
+    if not _SERVER_ENV:
+        _SERVER_ENV.update(os.environ)
+
+
+def server_env_value(env_name: str) -> Optional[str]:
+    value = _SERVER_ENV.get(env_name, "")
+    return value if value.strip() else None
+
+
+def _unset_overlay_env(env_name: str) -> None:
+    fallback = server_env_value(env_name)
+    if fallback is not None:
+        os.environ[env_name] = fallback
+    else:
+        os.environ.pop(env_name, None)
+
+
+def overlay_token_present(env_name: str) -> bool:
+    from app.secrets_vault import VaultKeyState, vault_key_state
+
+    if vault_key_state() is VaultKeyState.VALID:
+        from src.repositories import system_secrets_repo
+
+        try:
+            if system_secrets_repo().has(_overlay_vault_key(env_name)):
+                return True
+        except Exception:
+            logger.debug("vault presence check for %s failed; checking the legacy file", env_name, exc_info=True)
+    overlay_path = _state_dir() / ".env_overlay"
+    if not overlay_path.exists():
+        return False
+    for line in overlay_path.read_text().splitlines():
+        if "=" in line and not line.startswith("#") and line.split("=", 1)[0].strip() == env_name:
+            return bool(line.split("=", 1)[1].strip())
+    return False
+
+
+def _read_overlay_file(overlay_path: Path) -> dict[str, str]:
+    existing: dict[str, str] = {}
+    if overlay_path.exists():
+        for line in overlay_path.read_text().splitlines():
+            if "=" in line and not line.startswith("#"):
+                k, v = line.split("=", 1)
+                existing[k.strip()] = v.strip()
+    return existing
+
+
+def _write_overlay_file(overlay_path: Path, entries: dict[str, str]) -> None:
+    overlay_path.write_text("\n".join(f"{k}={v}" for k, v in entries.items()) + ("\n" if entries else ""))
+    try:
+        overlay_path.chmod(0o600)
+    except OSError:
+        pass
+
+
 def _persist_overlay_token_file(env_name: str, value: Optional[str]) -> None:
     """Legacy file-backed path — see ``persist_overlay_token``."""
     overlay_path = _state_dir() / ".env_overlay"
 
     with _overlay_lock:
         overlay_path.parent.mkdir(parents=True, exist_ok=True)
-
-        existing: dict[str, str] = {}
-        if overlay_path.exists():
-            for line in overlay_path.read_text().splitlines():
-                if "=" in line and not line.startswith("#"):
-                    k, v = line.split("=", 1)
-                    existing[k.strip()] = v.strip()
+        existing = _read_overlay_file(overlay_path)
 
         if value:
             existing[env_name] = value
             os.environ[env_name] = value
         else:
             existing.pop(env_name, None)
-            os.environ.pop(env_name, None)
+            _unset_overlay_env(env_name)
 
-        overlay_path.write_text("\n".join(f"{k}={v}" for k, v in existing.items()) + ("\n" if existing else ""))
-        try:
-            overlay_path.chmod(0o600)
-        except OSError:
-            pass
+        _write_overlay_file(overlay_path, existing)
+
+
+def _drop_from_overlay_file(env_name: str) -> None:
+    overlay_path = _state_dir() / ".env_overlay"
+    existing = _read_overlay_file(overlay_path)
+    if env_name in existing:
+        del existing[env_name]
+        _write_overlay_file(overlay_path, existing)
 
 
 def _persist_overlay_token_vault(env_name: str, value: Optional[str]) -> None:
@@ -174,7 +231,8 @@ def _persist_overlay_token_vault(env_name: str, value: Optional[str]) -> None:
             os.environ[env_name] = value
         else:
             repo.delete(key)
-            os.environ.pop(env_name, None)
+            _drop_from_overlay_file(env_name)
+            _unset_overlay_env(env_name)
 
     try:
         from app.coordination.factory import coordination
@@ -205,7 +263,7 @@ def reapply_overlay_token_from_vault(env_name: str) -> None:
     if value:
         os.environ[env_name] = value
     else:
-        os.environ.pop(env_name, None)
+        _unset_overlay_env(env_name)
 
 
 def reapply_all_overlay_tokens_from_vault() -> None:
@@ -349,7 +407,7 @@ def decrypt_client_secret(stored: Optional[str]) -> Optional[str]:
     the SDK treats as "no secret required" and would let the client in)."""
     if not stored or not stored.startswith(_CLIENT_SECRET_ENC_PREFIX):
         return stored
-    token = stored[len(_CLIENT_SECRET_ENC_PREFIX):]
+    token = stored[len(_CLIENT_SECRET_ENC_PREFIX) :]
     try:
         return _client_secret_fernet().decrypt(token.encode()).decode()
     except Exception:

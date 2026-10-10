@@ -13,6 +13,15 @@ conflicts. Read-only: you analyze and emit JSON; you never edit code.
 A writing-plans plan (path passed by the parent) or a task description, plus the
 `CONTRIBUTING.md` sync-map. Read both first.
 
+## Tests in a task
+
+A task carries a test only where `CLAUDE.md` → *Tests are the exception, not
+the default* allows one: basic coverage of the new feature it builds (a
+handful of tests in the owning file) or a named exception. Name that case in
+the task; never a separate "write the failing test" step per task. A task that
+removes or changes behaviour names the tests it deletes or updates
+(`agnes-test-pruning`).
+
 ## Coupling rules (NEVER split these across tasks)
 
 Derived from the sync-map — surfaces that must change together go in ONE task:
@@ -21,7 +30,7 @@ Derived from the sync-map — surfaces that must change together go in ONE task:
    their `src/repositories/__init__.py` `_REGISTRY` registration + the
    `tests/db_pg/test_<cluster>_contract.py` case. One task.
 2. **A migration step** — the `migrations/versions/*` Alembic revision + its
-   line in `migrations/shipped_revision_ids.txt` + `src/db_pg.py`
+   marker file in `migrations/shipped/` + `src/db_pg.py`
    `Base.metadata` (never a new `src/db.py` `_vN_to_v(N+1)` step — the DuckDB
    ladder is frozen, A3). One task. And **at most ONE migration task per build
    run** — the Alembic `down_revision` chain is serial; two parallel migrations

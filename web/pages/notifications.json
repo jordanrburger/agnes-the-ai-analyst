@@ -1,0 +1,9 @@
+{
+  "path": "/notifications",
+  "gate": {
+    "maxDiffRatio": 0.001,
+    "masks": [],
+    "skip": "Never renders a page: `/notifications` is a 308 to `/inbox` (app/web/router.py::notifications_redirect) for links made before the rename, and its target is gated here under its own path.",
+    "redirectOnly": true
+  }
+}

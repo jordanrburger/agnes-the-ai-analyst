@@ -443,6 +443,9 @@ async def password_login_web(
     from app.auth._common import safe_next_path
 
     target = safe_next_path(next, user_id=user["id"])
+    from app.api.source_credentials import sign_in_landing
+
+    target = await sign_in_landing(request, user["id"], target, provider="password")
     response = RedirectResponse(url=target, status_code=302)
     _set_login_cookie(response, user["id"], user["email"], request)
     audit_login_success(user["id"], provider="password", request=request)
@@ -496,17 +499,16 @@ async def password_setup(
     ph = PasswordHasher()
     hashed = ph.hash(request_body.password)
 
-    # The user is choosing their OWN password here, so clear any forced-rotation
-    # flag (consistent with the web setup_confirm sibling). Without this, a user
-    # who was admin-set (must_change_password=True) while still holding a valid
-    # setup token would stay flagged after self-serving a new password.
-    repo.update(
-        id=user["id"],
+    won = repo.consume_setup_token(
+        email=email,
+        token=hash_token(request_body.token),
+        cutoff=datetime.now(UTC) - SETUP_TOKEN_TTL,
         password_hash=hashed,
-        setup_token=None,
-        setup_token_created=None,
-        must_change_password=False,
     )
+    if not won:
+        raise HTTPException(status_code=400, detail="Invalid setup token")
+    user = repo.get_by_id(won) or user
+
     token = create_access_token(user["id"], user["email"])
     # Same two events its web sibling `setup_confirm` writes — the invite was
     # consumed and a session began — but `client_kind="cli"`, because this
@@ -936,20 +938,24 @@ async def setup_confirm(
         return _render_setup_form(request, email=email, token=token, name=name, error="This account is deactivated.")
 
     ph = PasswordHasher()
-    updates: dict = dict(
-        password_hash=ph.hash(password),
-        setup_token=None,
-        setup_token_created=None,
-        # Clear the forced-rotation flag: the user has now set their own password.
-        must_change_password=False,
+    password_hash = ph.hash(password)
+    won = repo.consume_setup_token(
+        email=email,
+        token=hash_token(token),
+        cutoff=datetime.now(UTC) - SETUP_TOKEN_TTL,
+        password_hash=password_hash,
+        name=name.strip() or None,
     )
-    if name.strip():
-        updates["name"] = name.strip()
-    repo.update(id=user["id"], **updates)
+    if not won:
+        return _render_setup_form(request, email=email, token=token, name=name, error="Invalid or expired setup link.")
+    user = repo.get_by_id(won) or user
 
+    from app.api.source_credentials import sign_in_landing
     from app.auth._common import resolve_post_login_redirect
 
-    response = RedirectResponse(url=resolve_post_login_redirect(user["id"]), status_code=302)
+    home = resolve_post_login_redirect(user["id"])
+    target = await sign_in_landing(request, user["id"], home, provider="password")
+    response = RedirectResponse(url=target, status_code=302)
     _set_login_cookie(response, user["id"], user["email"], request)
     # Two events, not one: the invite was consumed, and the person is now
     # signed in. Collapsing them would lose the fact that this particular

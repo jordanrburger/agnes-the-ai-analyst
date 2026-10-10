@@ -99,6 +99,8 @@ from cli.commands.artifact import artifact_app
 from cli.commands.attachment import attachment_app
 from cli.commands.auth import auth_app
 from cli.commands.catalog import catalog_app
+from cli.commands.certification_request import certification_request_app
+from cli.commands.certified_query import certified_query_app
 from cli.commands.changelog import changelog_app
 from cli.commands.chat import chat_app
 from cli.commands.collections import collections_app
@@ -116,6 +118,7 @@ from cli.commands.explore import explore_app
 from cli.commands.graph import graph_app
 from cli.commands.hook import hook_app
 from cli.commands.global_scope import global_app
+from cli.commands.telemetry import telemetry_app
 from cli.commands.glossary import glossary_app
 from cli.commands.init import init_app
 from cli.commands.issue import issue_app
@@ -139,12 +142,14 @@ from cli.commands.semantic_model import semantic_model_app
 from cli.commands.setup import setup_app
 from cli.commands.skills import skills_app
 from cli.commands.snapshot import snapshot_app
+from cli.commands.sources import sources_app
 from cli.commands.stack import stack_app
 from cli.commands.status import status_app
 from cli.commands.statusline import statusline_app
 from cli.commands.store import store_app
 from cli.commands.update import update_app
 from cli.commands.update_workspace import update_workspace_app
+from cli.commands.notifications import notifications_app
 from cli.commands.wallet import wallet_app
 from cli.commands.watch import watch_command
 
@@ -530,6 +535,7 @@ from cli.commands.auth import whoami as _whoami
 
 app.command("whoami", rich_help_panel=_PANEL_GETTING_STARTED)(_whoami)
 app.add_typer(status_app, name="status", rich_help_panel=_PANEL_GETTING_STARTED)
+app.add_typer(notifications_app, name="notifications", rich_help_panel=_PANEL_GETTING_STARTED)
 app.add_typer(update_app, name="update", rich_help_panel=_PANEL_GETTING_STARTED)
 app.add_typer(changelog_app, name="changelog", rich_help_panel=_PANEL_GETTING_STARTED)
 app.add_typer(self_upgrade_app, name="self-upgrade", rich_help_panel=_PANEL_GETTING_STARTED)
@@ -545,6 +551,8 @@ app.add_typer(setup_app, name="setup", rich_help_panel=_PANEL_GETTING_STARTED)
 
 # --- Data & Queries ---
 app.add_typer(catalog_app, name="catalog", rich_help_panel=_PANEL_DATA_QUERIES)
+app.add_typer(certified_query_app, name="certified-query", rich_help_panel=_PANEL_DATA_QUERIES)
+app.add_typer(certification_request_app, name="certification-request", rich_help_panel=_PANEL_DATA_QUERIES)
 app.add_typer(schema_app, name="schema", rich_help_panel=_PANEL_DATA_QUERIES)
 app.command("describe", rich_help_panel=_PANEL_DATA_QUERIES)(describe)
 # `agnes sample <table>` — shorthand for `agnes describe <table> -n 5`.
@@ -560,6 +568,7 @@ app.add_typer(disk_info_app, name="disk-info", rich_help_panel=_PANEL_DATA_QUERI
 # of #412). Bare top-level command, same shape as `query`/`describe`/`sample`.
 app.command("watch", rich_help_panel=_PANEL_DATA_QUERIES)(watch_command)
 app.add_typer(pull_app, name="pull", rich_help_panel=_PANEL_DATA_QUERIES)
+app.add_typer(sources_app, name="sources", rich_help_panel=_PANEL_DATA_QUERIES)
 
 # --- Semantics & Knowledge ---
 app.add_typer(semantic_model_app, name="semantic-model", rich_help_panel=_PANEL_SEMANTICS_KNOWLEDGE)
@@ -601,6 +610,7 @@ app.add_typer(my_stack_app, name="my-stack", rich_help_panel=_PANEL_LIBRARY_STAC
 app.add_typer(store_app, name="store", rich_help_panel=_PANEL_LIBRARY_STACK)
 app.add_typer(refresh_marketplace_app, name="refresh-marketplace", rich_help_panel=_PANEL_LIBRARY_STACK)
 app.add_typer(global_app, name="global", rich_help_panel=_PANEL_LIBRARY_STACK)
+app.add_typer(telemetry_app, name="telemetry", rich_help_panel=_PANEL_LIBRARY_STACK)
 
 # --- Publishing & Apps ---
 app.add_typer(artifact_app, name="artifact", rich_help_panel=_PANEL_PUBLISHING_APPS)
@@ -638,8 +648,15 @@ def main() -> None:
     traceback to the analyst's terminal. Now: one clean line + a hint,
     return code 1.
     """
+    import httpx
+
     from cli.auth_errors import AuthError, emit
-    from cli.client import AgnesTransportError, RedirectHardStop, _log_traceback
+    from cli.client import (
+        AgnesTransportError,
+        RedirectHardStop,
+        _log_traceback,
+        translate_unhandled_transport_error,
+    )
     from cli.profile import ProfileNotFound, WorkspaceProfileMismatch
 
     try:
@@ -697,6 +714,12 @@ def main() -> None:
         if exc.hint:
             typer.echo(exc.hint, err=True)
         sys.exit(exc.exit_code)
+    except httpx.TransportError as exc:
+        translated = translate_unhandled_transport_error(exc)
+        typer.echo(f"Error: {translated.user_message}", err=True)
+        if translated.hint:
+            typer.echo(translated.hint, err=True)
+        sys.exit(translated.exit_code)
     except (WorkspaceProfileMismatch, ProfileNotFound, InvalidProfileName) as exc:
         typer.echo(f"error: {exc.user_message}", err=True)
         if exc.hint:

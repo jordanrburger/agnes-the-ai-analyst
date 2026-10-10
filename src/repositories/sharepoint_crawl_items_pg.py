@@ -30,7 +30,7 @@ import json
 import random
 import time
 from datetime import datetime, timezone
-from typing import Any, Dict, Iterable, List
+from typing import Any, Dict, Iterable, List, Sequence
 
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
@@ -139,6 +139,17 @@ class SharepointCrawlItemsPgRepository:
                 if empty is not None:
                     out["empty_items"][stable_id] = empty
         return out
+
+    def has_ctag(self, connection_id: str, kinds: Sequence[str], stable_id: str, ctag: str) -> bool:
+        if not kinds:
+            return False
+        stmt = sa.text(
+            "SELECT 1 FROM sharepoint_crawl_items "
+            "WHERE connection_id = :cid AND kind IN :kinds AND stable_id = :sid AND ctag = :ctag LIMIT 1"
+        ).bindparams(sa.bindparam("kinds", expanding=True))
+        with self._engine.connect() as conn:
+            row = conn.execute(stmt, {"cid": connection_id, "kinds": list(kinds), "sid": stable_id, "ctag": ctag})
+            return row.first() is not None
 
     def counts(self, connection_id: str, kind: str) -> Dict[str, int]:
         """``{"failed_items_count", "empty_items_count"}`` — the SIZE of

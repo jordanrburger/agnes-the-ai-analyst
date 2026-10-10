@@ -1,0 +1,15 @@
+{
+  "path": "/wallet/mandates/{mandate_id}",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Wallet mandate",
+    "chrome": "app",
+    "access": "wallet",
+    "admin": false,
+    "entity": "wallet_mandate",
+    "legacy": false
+  }
+}

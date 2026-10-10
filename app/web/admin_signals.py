@@ -148,7 +148,7 @@ def _resolve_store_verification() -> Optional[Signal]:
     return Signal(
         count=total,
         href="/admin/store",
-        blurb=f"{_plural(total, 'author has', 'authors have')} requested verification.",
+        blurb=f"{_plural(total, 'author has', 'authors have')} requested store verification.",
     )
 
 
@@ -177,37 +177,19 @@ def _resolve_agent_share_requests() -> Optional[Signal]:
     letting `RequiresPostgresBackend` degrade the row to "could not be
     checked" forever — same posture as `_resolve_studio_suggestions`'s
     feature-flag early-return."""
-    from app.instance_config import get_store_moderation_enabled
     from src.repositories import share_requests_repo, use_pg
 
     if not use_pg():
         return None
-    # `/admin/store` is the ONLY page that renders this queue, and it is hidden
-    # by default — so with the hub off there is nowhere for this card to send
-    # anyone. Checked before the count, like the flag guards above.
-    if not get_store_moderation_enabled():
-        return None
-    _, total = share_requests_repo().list_for_admin(status=["pending"], limit=1)
+    repo = share_requests_repo()
+    total = repo.count_pending_for_live_resources("agent")
     if not total:
         return None
-    return Signal(
-        count=total,
-        href="/admin/store",
-        blurb=f"agent {_plural(total, 'share needs', 'shares need')} approval.",
-    )
-
-
-def _resolve_memory_items() -> Optional[Signal]:
-    from src.repositories import knowledge_repo
-
-    total = knowledge_repo().count_items(statuses=["pending"])
-    if not total:
-        return None
-    return Signal(
-        count=total,
-        href="/admin/corporate-memory",
-        blurb=f"corporate-memory {_plural(total, 'item is', 'items are')} awaiting review.",
-    )
+    oldest = repo.oldest_pending_at("agent")
+    # The card title already says "Agent shares to approve"; the blurb adds the
+    # one fact the title can't — how long the oldest request has been waiting.
+    blurb = f"Oldest waiting since {oldest.day} {oldest.strftime('%b')}." if oldest is not None else ""
+    return Signal(count=total, href="/admin/agents/requests", blurb=blurb)
 
 
 def _resolve_studio_suggestions() -> Optional[Signal]:
@@ -227,7 +209,24 @@ def _resolve_studio_suggestions() -> Optional[Signal]:
     return Signal(
         count=total,
         href="/admin/studio/suggestions",
-        blurb=f"authoring {_plural(total, 'suggestion is', 'suggestions are')} waiting to be replayed.",
+        blurb=f"Studio {_plural(total, 'suggestion needs', 'suggestions need')} approval.",
+    )
+
+
+def _resolve_issue_reports() -> Optional[Signal]:
+    from app.switches import switch_value
+    from src.models.issue_reports import ISSUE_STATUS_ACTIVE
+    from src.repositories import issue_reports_repo, use_pg
+
+    if not use_pg() or not switch_value("issue_reports"):
+        return None
+    total = issue_reports_repo().count_all(status=ISSUE_STATUS_ACTIVE)
+    if not total:
+        return None
+    return Signal(
+        count=total,
+        href="/admin/issues",
+        blurb=f"issue {_plural(total, 'report is', 'reports are')} open.",
     )
 
 
@@ -511,18 +510,18 @@ ADMIN_SIGNALS: list[SignalSpec] = [
         resolve=_resolve_agent_share_requests,
     ),
     SignalSpec(
-        key="memory_items",
-        title="Memory items pending",
-        zone=ZONE_NEEDS_YOU,
-        severity="action",
-        resolve=_resolve_memory_items,
-    ),
-    SignalSpec(
         key="studio_suggestions",
         title="Studio suggestions",
         zone=ZONE_NEEDS_YOU,
         severity="action",
         resolve=_resolve_studio_suggestions,
+    ),
+    SignalSpec(
+        key="issue_reports",
+        title="Issue reports",
+        zone=ZONE_NEEDS_YOU,
+        severity="action",
+        resolve=_resolve_issue_reports,
     ),
     SignalSpec(
         key="ungranted_plugins",

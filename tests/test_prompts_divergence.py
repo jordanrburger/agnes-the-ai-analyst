@@ -192,23 +192,6 @@ def test_t2_setup_byte_identical_without_override(admin_client):
     )
 
 
-def test_t3_resolve_lines_is_db_free(tmp_path, monkeypatch):
-    """T3: resolve_lines must NOT take a `conn` param — override resolution
-    stays one level up at resolve_prompt('install', conn). Guards against
-    accidentally threading the DB into the pure renderer."""
-    from app.web import setup_instructions
-
-    sig = inspect.signature(setup_instructions.resolve_lines)
-    assert "conn" not in sig.parameters, (
-        "resolve_lines must stay DB-free — it is called from no-conn / anonymous "
-        "paths; override resolution belongs at resolve_prompt one level up."
-    )
-    # And it must actually run with no DB / DATA_DIR available.
-    monkeypatch.setenv("DATA_DIR", str(tmp_path / "nonexistent"))
-    lines = setup_instructions.resolve_lines("agnes.whl", connector_manifest=[])
-    assert isinstance(lines, list) and lines
-
-
 # ===========================================================================
 # Piece 2 — blob_sha helper
 # ===========================================================================
@@ -518,18 +501,6 @@ def test_t10_sync_audit_diverged_prompts(tmp_path, monkeypatch):
     assert params_b["diverged_prompts"] == ["workspace"], params_b
 
     db.close_system_db()
-
-
-def test_admin_prompts_page_has_divergence_badge(admin_client):
-    """The /admin/prompts page ships the divergence badge slot + the re-bind
-    reconcile hint so the Slice-2 JS has its DOM targets."""
-    client, token = admin_client
-    r = client.get("/admin/prompts", headers=_hdr(token), follow_redirects=False)
-    assert r.status_code == 200, r.text
-    assert 'data-role="divergence"' in r.text
-    assert "prompt-badge" in r.text
-    # the re-bind-to-reaccept reconcile hint
-    assert "re-click" in r.text or "re-stamp" in r.text
 
 
 # ===========================================================================

@@ -277,8 +277,11 @@ class GapReplayGate:
                 return
             await self._real.send_json(frame)
 
-    async def close(self) -> None:
-        await self._real.close()
+    async def close(self, code: int | None = None, reason: str | None = None) -> None:
+        if code is None:
+            await self._real.close()
+            return
+        await self._real.close(code=code, reason=reason)
 
     async def release(self, extra_frames: list[dict] | None = None) -> None:
         """Stop buffering and flush everything captured, in seq order.

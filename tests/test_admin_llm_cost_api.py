@@ -16,6 +16,7 @@ repo instead of a second live-Postgres suite).
 
 from __future__ import annotations
 
+import pytest
 from fastapi.testclient import TestClient
 
 
@@ -23,16 +24,26 @@ def _auth(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}
 
 
+@pytest.mark.parametrize(
+    ("path", "token_key", "expected"),
+    [
+        pytest.param("/api/admin/telemetry/llm-cost", "analyst_token", 403, id="llm-cost-non_admin"),
+        pytest.param("/api/admin/telemetry/llm-cost", None, 401, id="llm-cost-anonymous"),
+        pytest.param("/api/admin/telemetry/llm-calls", "analyst_token", 403, id="llm-calls-non_admin"),
+        pytest.param("/api/admin/telemetry/llm-calls", None, 401, id="llm-calls-anonymous"),
+        pytest.param("/api/admin/telemetry/feedback", "analyst_token", 403, id="feedback-non_admin"),
+        pytest.param("/api/admin/telemetry/feedback", None, 401, id="feedback-anonymous"),
+        pytest.param("/api/admin/telemetry/web-journeys", "analyst_token", 403, id="web-journeys-non_admin"),
+        pytest.param("/api/admin/telemetry/web-journeys", None, 401, id="web-journeys-anonymous"),
+    ],
+)
+def test_telemetry_route_gate(seeded_app, path, token_key, expected):
+    c: TestClient = seeded_app["client"]
+    headers = _auth(seeded_app[token_key]) if token_key else {}
+    assert c.get(path, headers=headers).status_code == expected
+
+
 class TestLlmCostGating:
-    def test_non_admin_is_refused(self, seeded_app):
-        c: TestClient = seeded_app["client"]
-        r = c.get("/api/admin/telemetry/llm-cost", headers=_auth(seeded_app["analyst_token"]))
-        assert r.status_code in (401, 403)
-
-    def test_anonymous_is_refused(self, seeded_app):
-        c: TestClient = seeded_app["client"]
-        assert c.get("/api/admin/telemetry/llm-cost").status_code in (401, 403)
-
     def test_answers_a_typed_501_on_duckdb(self, seeded_app):
         c: TestClient = seeded_app["client"]
         r = c.get("/api/admin/telemetry/llm-cost", headers=_auth(seeded_app["admin_token"]))
@@ -51,11 +62,6 @@ class TestLlmCostGating:
 
 
 class TestLlmCallsGating:
-    def test_non_admin_is_refused(self, seeded_app):
-        c: TestClient = seeded_app["client"]
-        r = c.get("/api/admin/telemetry/llm-calls", headers=_auth(seeded_app["analyst_token"]))
-        assert r.status_code in (401, 403)
-
     def test_answers_a_typed_501_on_duckdb_even_with_no_id(self, seeded_app):
         """No session/turn/job/user id given — on Postgres this would be a
         400 (the ``one of ... is required`` check), but the repo dependency
@@ -67,11 +73,6 @@ class TestLlmCallsGating:
 
 
 class TestFeedbackGating:
-    def test_non_admin_is_refused(self, seeded_app):
-        c: TestClient = seeded_app["client"]
-        r = c.get("/api/admin/telemetry/feedback", headers=_auth(seeded_app["analyst_token"]))
-        assert r.status_code in (401, 403)
-
     def test_answers_a_typed_501_on_duckdb(self, seeded_app):
         c: TestClient = seeded_app["client"]
         r = c.get("/api/admin/telemetry/feedback", headers=_auth(seeded_app["admin_token"]))
@@ -98,15 +99,6 @@ class TestChatCostNotesPointAtLlmCost:
 
 
 class TestWebJourneysGating:
-    def test_non_admin_is_refused(self, seeded_app):
-        c: TestClient = seeded_app["client"]
-        r = c.get("/api/admin/telemetry/web-journeys", headers=_auth(seeded_app["analyst_token"]))
-        assert r.status_code in (401, 403)
-
-    def test_anonymous_is_refused(self, seeded_app):
-        c: TestClient = seeded_app["client"]
-        assert c.get("/api/admin/telemetry/web-journeys").status_code in (401, 403)
-
     def test_answers_a_typed_501_on_duckdb(self, seeded_app):
         c: TestClient = seeded_app["client"]
         r = c.get("/api/admin/telemetry/web-journeys", headers=_auth(seeded_app["admin_token"]))

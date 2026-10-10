@@ -260,7 +260,7 @@ def test_a_passage_comment_accepts_text_a_script_renders(svc):
     assert exc.value.code == "anchor_not_found"
 
 
-def test_final_freezes_versions_and_comments(svc):
+def test_final_freezes_versions(svc):
     pub = _create(svc)
     svc.update_settings(actor=U1, artifact_id=pub["id"], status="final")
     with pytest.raises(ArtifactError) as exc:
@@ -274,10 +274,27 @@ def test_final_freezes_versions_and_comments(svc):
             design_system_ref=None,
         )
     assert exc.value.code == "finalized"
-    for extra in ({"selector": {"exact": "a"}, "version_number": 1}, {}):
-        with pytest.raises(ArtifactError) as exc:
-            svc.create_comment(actor={"user_id": "u1"}, artifact_id=pub["id"], body="hm", **extra)
-        assert exc.value.code == "finalized"
+
+
+def test_a_final_artifact_still_takes_comments_and_replies(svc):
+    pub = _create(svc)
+    svc.update_settings(actor=U1, artifact_id=pub["id"], status="final")
+    passage = svc.create_comment(
+        actor=COMMENTER, artifact_id=pub["id"], version_number=1, selector={"exact": "a"}, body="passage"
+    )
+    assert passage["kind"] == "passage"
+    assert _doc(svc, pub, actor=COMMENTER)["kind"] == "document"
+    reply = svc.reply(actor=COMMENTER, artifact_id=pub["id"], thread_id=passage["id"], body="more")
+    assert reply is not None
+    listed = svc.list_comments(actor=COMMENTER, artifact_id=pub["id"])
+    assert listed["may_comment"] is True
+
+
+def test_a_trashed_artifact_takes_no_comments(svc):
+    pub = _create(svc)
+    svc.trash(actor=U1, artifact_id=pub["id"])
+    with pytest.raises(ArtifactError):
+        _doc(svc, pub, actor=COMMENTER)
 
 
 # -- versions: only an Editor publishes -----------------------------------
@@ -1255,9 +1272,7 @@ def test_deciding_stays_open_on_a_final_artifact(svc):
     pub = _create(svc, content={"html": "<p>Revenue grew 12%</p>"})
     thread = _thread(svc, pub)
     svc.update_settings(actor=U1, artifact_id=pub["id"], status="final")
-    with pytest.raises(ArtifactError) as exc:
-        svc.reply(actor=U1, artifact_id=pub["id"], thread_id=thread["id"], body="more")
-    assert exc.value.code == "finalized"
+    svc.reply(actor=U1, artifact_id=pub["id"], thread_id=thread["id"], body="more")
     assert (
         svc.set_comment_status(actor=U1, artifact_id=pub["id"], thread_id=thread["id"], status="dismissed")["status"]
         == "dismissed"
@@ -1363,17 +1378,6 @@ def test_export_markdown_returns_the_original_when_we_kept_one(svc):
 
     paired = _create(svc, content={"html": "<h1>Paired</h1>", "markdown_source": "# Paired\n"})
     assert svc.export_markdown(paired["id"])[3] == "original"
-
-
-def test_export_markdown_converts_html_that_kept_no_source(svc):
-    pub = _create(svc, content={"html": "<h1>Converted</h1><p>body</p>"})
-    filename, content_type, body, kind = svc.export_markdown(pub["id"])
-    assert kind in ("converted", "none")
-    if kind == "converted":
-        assert filename.endswith(".md") and "Converted" in body
-    else:
-        assert filename.endswith(".html")
-    assert content_type
 
 
 def test_the_export_counter_is_charged_only_for_a_named_client(make_svc):
@@ -2577,13 +2581,6 @@ def test_chat_questions_normalise_trim_blank_and_duplicates():
     assert out == ["What changed?", "Why?"]
 
 
-@pytest.mark.parametrize("value", [None, [], ["", "  "]])
-def test_chat_questions_empty_clears(value):
-    from src.artifacts.service import normalize_chat_questions
-
-    assert normalize_chat_questions(value) is None
-
-
 @pytest.mark.parametrize(
     "value",
     [
@@ -2634,17 +2631,6 @@ def test_chat_questions_blank_only_items_are_still_dropped_whatever_the_separato
     from src.artifacts.service import normalize_chat_questions
 
     assert normalize_chat_questions([sep, f" {sep} ", "Why?"]) == ["Why?"]
-
-
-def test_chat_questions_limits_are_inclusive():
-    from src.artifacts.service import CHAT_QUESTION_MAX_CHARS, CHAT_QUESTIONS_MAX, normalize_chat_questions
-
-    five = [f"q{i}" for i in range(CHAT_QUESTIONS_MAX)]
-    assert normalize_chat_questions(five) == five
-    longest = "x" * CHAT_QUESTION_MAX_CHARS
-    assert normalize_chat_questions([longest]) == [longest]
-    # Six after dedupe is refused, six before dedupe that collapse to five is not.
-    assert normalize_chat_questions([*five, "Q0"]) == five
 
 
 def test_chat_questions_are_refused_while_the_instance_switch_is_off(svc, monkeypatch):
@@ -2730,7 +2716,9 @@ def test_chat_questions_invalid_write_leaves_the_row_alone(svc, chat_switch_on):
 def _starter_refs():
     from src.content_systems import starters
 
-    latest = starters.latest_versions()
+    from src.content_systems.schema import content_kind
+
+    latest = [s for s in starters.latest_versions() if content_kind(s.payload) == "structure"]
     return latest[0], latest[1]
 
 
@@ -2811,17 +2799,87 @@ def test_a_restricted_agent_resolves_content_systems_as_its_owner():
     assert ArtifactsService.content_system_viewer({"id": "person"}) == "person"
 
 
-def test_the_dry_run_refuses_an_unknown_content_system():
-    from src.artifacts.service import ArtifactsService
+@pytest.fixture
+def style_ref(monkeypatch):
+    from tests.content_systems.style_fixtures import install_fake_styles
 
+    return install_fake_styles(monkeypatch)
+
+
+def test_a_writing_style_is_pinned_by_ref_and_digest(svc, style_ref):
+    pub = _create(svc, writing_style_ref=style_ref[0])
+    version = svc.repo.get_version(pub["id"], 1)
+    assert version["writing_style_ref"] == style_ref[0]
+    assert version["writing_style_digest"]
+    assert svc.repo.get(pub["id"])["writing_style_ref"] == style_ref[0]
+    assert version["content_system_ref"] is None
+
+
+def test_a_style_sent_as_content_system_is_refused_naming_writing_style(svc, style_ref):
     with pytest.raises(ArtifactError) as exc:
-        ArtifactsService.validate_version_input(
-            title=None,
-            note=None,
-            summary=None,
-            keywords=None,
-            content={"html": "<p>x</p>"},
-            content_system_ref="agnes/no-such-thing@1",
-            content_system_viewer="u1",
+        _create(svc, content_system_ref=style_ref[0])
+    assert exc.value.code == "content_system_invalid" and exc.value.status == 422
+    assert "writing_style" in (exc.value.hint or "")
+
+
+def test_a_document_type_sent_as_writing_style_is_refused_naming_content_system(svc):
+    first, _ = _starter_refs()
+    with pytest.raises(ArtifactError) as exc:
+        _create(svc, writing_style_ref=first.ref)
+    assert exc.value.code == "writing_style_invalid" and exc.value.status == 422
+    assert "content_system" in (exc.value.hint or "")
+
+
+def test_an_unknown_writing_style_is_refused(svc, style_ref):
+    with pytest.raises(ArtifactError) as exc:
+        _create(svc, writing_style_ref="agnes/no-such-style@1")
+    assert exc.value.code == "writing_style_invalid"
+
+
+def test_an_omitted_writing_style_is_inherited_replaced_and_cleared(svc, style_ref):
+    from src.artifacts.service import RefChange
+
+    pub = _create(svc, writing_style_ref=style_ref[0])
+    assert _submit(svc, pub)["writing_style_ref"] == style_ref[0]
+    replaced = _submit(svc, pub, base_version=2, writing_style_ref=style_ref[1])
+    assert replaced["writing_style_ref"] == style_ref[1]
+    cleared = _submit(svc, pub, base_version=3, writing_style_ref=RefChange("clear"))
+    assert cleared["writing_style_ref"] is None and cleared["writing_style_digest"] is None
+    assert svc.repo.get(pub["id"])["writing_style_ref"] is None
+
+
+def test_a_style_and_a_type_are_independent_slots(svc, style_ref):
+    from src.artifacts.service import RefChange
+
+    first, _ = _starter_refs()
+    pub = _create(svc, content_system_ref=first.ref, writing_style_ref=style_ref[0])
+    version = _submit(svc, pub, writing_style_ref=RefChange("clear"))
+    assert version["content_system_ref"] == first.ref
+    assert version["writing_style_ref"] is None
+
+
+def test_an_inherited_writing_style_whose_digest_changed_refuses_the_publish(svc, store, pg_engine, style_ref):
+    import sqlalchemy as sa
+
+    from src.artifacts.service import RefChange
+
+    pub = _create(svc, writing_style_ref=style_ref[0])
+    with pg_engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE artifact_versions SET writing_style_digest = :d WHERE artifact_id = :id"),
+            {"d": "0" * 64, "id": pub["id"]},
         )
-    assert exc.value.code == "content_system_invalid"
+    with pytest.raises(ArtifactError) as exc:
+        _submit(svc, pub)
+    assert exc.value.code == "writing_style_unavailable" and exc.value.status == 409
+    assert _submit(svc, pub, writing_style_ref=RefChange("clear"))["writing_style_ref"] is None
+
+
+def test_the_artifacts_refs_follow_the_served_head(svc, style_ref):
+    first, _ = _starter_refs()
+    pub = _create(svc, content_system_ref=first.ref, writing_style_ref=style_ref[0])
+    _submit(svc, pub, writing_style_ref=style_ref[1])
+    assert svc.repo.get(pub["id"])["writing_style_ref"] == style_ref[1]
+    svc.set_head(actor=U1, artifact_id=pub["id"], mode="pinned", number=1)
+    row = svc.repo.get(pub["id"])
+    assert row["writing_style_ref"] == style_ref[0] and row["content_system_ref"] == first.ref

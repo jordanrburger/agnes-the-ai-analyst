@@ -38,14 +38,14 @@
     color: var(--ds-text-primary);
     background: var(--ds-surface);
     border: 1px solid var(--ds-border);
-    border-radius: 9px;
+    border-radius: var(--ds-radius-btn);
     cursor: pointer;
     transition:
         border-color var(--ds-motion-fast, 120ms) var(--ds-ease-standard, ease),
         background var(--ds-motion-fast, 120ms) var(--ds-ease-standard, ease);
 }
 .ds-dropdown-btn:hover {
-    background: var(--ds-surface-dim);
+    background: linear-gradient(var(--ds-state-hover), var(--ds-state-hover)), var(--ds-surface);
 }
 .ds-dropdown-btn.is-open {
     border-color: var(--ds-primary);
@@ -99,7 +99,7 @@
     max-width: min(320px, 90vw);
     background: var(--ds-surface);
     border: 1px solid var(--ds-border);
-    border-radius: var(--ds-radius-lg, 12px);
+    border-radius: var(--ds-radius-xl);
     box-shadow: var(--ds-shadow-md);
     padding: 6px;
     /* A menu is never taller than the room it has. Unbounded, the Skill
@@ -125,11 +125,13 @@
     cursor: pointer;
     border: 1px solid transparent;
 }
-.ds-dropdown-menu-item:hover,
+.ds-dropdown-menu-item:hover {
+    background: var(--ds-state-hover);
+}
 .ds-dropdown-menu-item:focus-visible {
-    background: var(--ds-accent-info-bg);
-    border-color: var(--ds-accent-info-line);
-    outline: none;
+    background: var(--ds-state-hover);
+    outline: var(--ds-focus-outline);
+    outline-offset: -2px;
 }
 .ds-dropdown-menu-item.is-selected {
     font-weight: 600;

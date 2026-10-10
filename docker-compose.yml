@@ -346,6 +346,8 @@ services:
       # not anyone chats, so it is sized per deployment.
       - KAI_SANDBOX_WARM_POOL=${KAI_SANDBOX_WARM_POOL:-}
       - KAI_SANDBOX_SPARE_MAX_AGE_S=${KAI_SANDBOX_SPARE_MAX_AGE_S:-}
+      - DATA_DIR=/data
+      - STATE_DIR=${STATE_DIR:-}
       # This sidecar configures logging itself (services/apps_runner/__main__.py)
       # and reads the same two vars the app does. Without them here every line
       # it writes would land at the default level in the default format, on the
@@ -558,16 +560,6 @@ services:
     profiles:
       - full
     restart: unless-stopped
-
-  # NOTE: corporate-memory + session-collector previously ran here as
-  # tight `restart: unless-stopped` boot loops behind `profiles: [full]`.
-  # As of #176 the scheduler container drives both through admin HTTP
-  # endpoints (/api/admin/run-corporate-memory,
-  # /api/admin/run-session-collector). The verification-detector job
-  # was never in compose; it now ships the same way. The app remains
-  # the sole writer to system.duckdb. Operators previously running
-  # COMPOSE_PROFILES=full need to drop those service stanzas from any
-  # custom Compose overrides.
 
   # TLS reverse proxy. Corporate-CA certs mounted from /data/state/certs
   # (managed by scripts/ops/agnes-tls-rotate.sh on the VM). For local

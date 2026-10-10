@@ -19,9 +19,7 @@ instantiate a repo class directly.
    - add a `_REGISTRY` entry with **only** the `PG` backend:
      `"<name>": {PG: ("src.repositories.<name>_pg", "<Name>PgRepository")}`;
    - add the factory fn `def <name>_repo() -> Any: return _build("<name>")`.
-3. `tests/db_pg/test_<name>_pg.py` — exercise the PG repo directly (CRUD,
-   constraints, cluster-specific invariants). There is no DuckDB half to
-   parametrize against.
+3. No test of its own by default; add `tests/db_pg/test_<name>_pg.py` only for non-obvious logic (constraints, concurrency) per `CLAUDE.md` → *Tests are the exception, not the default*.
 4. A route that can reach this repo while the active backend is DuckDB
    raises `src.repositories.RequiresPostgresBackend` automatically (the
    factory does this for any PG-only entry) — the app-wide handler in
@@ -61,14 +59,14 @@ whether the table predates the ratchet.
 | Direct `XRepository(conn)` instead of factory | `tests/test_backend_split_guard.py` |
 | `get_system_db()` in a handler | `tests/test_backend_split_guard.py` |
 | PG-only route not failing clean (raw 500) on a DuckDB-backed instance | `tests/db_pg/_parity_sweep_util.py::assert_pg_only_exemptions_fail_clean` |
-| Semantic drift (e.g. JSON dict vs str) | your `tests/db_pg/test_<name>_contract.py` / `test_<name>_pg.py` |
+| Semantic drift (e.g. JSON dict vs str) | the existing pair's `tests/db_pg/test_<name>_contract.py` |
 
 ## Steps
 
-1. TDD: write the PG-only contract test first (it fails — no repo).
-2. Write the PG repo. (Existing-pair method addition: write both sides.)
-3. Make the `__init__.py` edits — PG-only `_REGISTRY` shape for a new repo.
-4. Green the contract test + registry/parity guards.
+1. Write the PG repo. (Existing-pair method addition: write both sides and
+   extend the pair's contract test.)
+2. Make the `__init__.py` edits — PG-only `_REGISTRY` shape for a new repo.
+3. Green the registry/parity guards (and the contract test for a pair).
 
 ## Anchors
 

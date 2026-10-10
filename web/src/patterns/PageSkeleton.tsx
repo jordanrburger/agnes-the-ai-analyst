@@ -1,0 +1,177 @@
+import { Skeleton } from '@keboola/design'
+import type { ReactNode } from 'react'
+import { usePaneHost } from './PaneHost'
+import './patterns.css'
+
+export type PageSkeletonKind = 'page' | 'index' | 'detail' | 'form' | 'prose'
+
+export interface PageSkeletonProps {
+  kind?: PageSkeletonKind
+  label?: ReactNode
+}
+
+const ROWS = 6
+
+function Bar({ slot, height = 'xxs' }: { slot: string; height?: 'xxs' | 'md' | 'lg' }) {
+  return (
+    <div className={`page-skeleton__${slot}`}>
+      <Skeleton height={height} />
+    </div>
+  )
+}
+
+function Header() {
+  return (
+    <div className="page-skeleton__header">
+      <Bar slot="title" height="md" />
+      <Bar slot="subtitle" />
+    </div>
+  )
+}
+
+function Rows({ count = ROWS }: { count?: number }) {
+  return (
+    <div className="page-skeleton__rows">
+      {Array.from({ length: count }, (_, row) => (
+        <div className="page-skeleton__row" key={row}>
+          <Bar slot="cell" />
+          <Bar slot="cell" />
+          <Bar slot="cell" />
+        </div>
+      ))}
+    </div>
+  )
+}
+
+function Block({ lines = 3 }: { lines?: number }) {
+  return (
+    <div className="page-skeleton__block">
+      <Bar slot="heading" height="md" />
+      {Array.from({ length: lines }, (_, line) => (
+        <Bar slot="line" key={line} />
+      ))}
+    </div>
+  )
+}
+
+function Field() {
+  return (
+    <div className="page-skeleton__field">
+      <Bar slot="label" />
+      <Bar slot="input" height="lg" />
+    </div>
+  )
+}
+
+function Body({ kind }: { kind: PageSkeletonKind }) {
+  if (kind === 'detail')
+    return (
+      <div className="page-skeleton__cols">
+        <div className="page-skeleton__main">
+          <Block lines={4} />
+          <Block />
+        </div>
+        <div className="page-skeleton__aside">
+          <Block lines={4} />
+        </div>
+      </div>
+    )
+  if (kind === 'form')
+    return (
+      <div className="page-skeleton__block">
+        <Bar slot="heading" height="md" />
+        <Field />
+        <Field />
+        <Field />
+      </div>
+    )
+  if (kind === 'prose')
+    return (
+      <div className="page-skeleton__prose">
+        {Array.from({ length: 9 }, (_, line) => (
+          <Bar slot="line" key={line} />
+        ))}
+      </div>
+    )
+  return (
+    <>
+      {kind === 'index' && (
+        <div className="page-skeleton__toolbar">
+          <Bar slot="search" height="lg" />
+          <Bar slot="action" height="lg" />
+        </div>
+      )}
+      <Rows />
+    </>
+  )
+}
+
+export function PageSkeleton({ kind = 'page', label = 'Loading…' }: PageSkeletonProps) {
+  const host = usePaneHost()
+  return (
+    <div
+      className="page-skeleton"
+      data-kind={kind}
+      data-in-pane={host ? '' : undefined}
+      data-page-skeleton
+      role="status"
+    >
+      <span className="tw:sr-only">{label}</span>
+      <div aria-hidden="true">
+        {!host && <Header />}
+        <Body kind={kind} />
+      </div>
+    </div>
+  )
+}
+
+export function SkeletonRows({ columns, label }: { columns: number; label: ReactNode }) {
+  return Array.from({ length: ROWS }, (_, row) => (
+    <tr className="index-row-skeleton" key={row} aria-hidden={row > 0 ? 'true' : undefined}>
+      {Array.from({ length: columns }, (_, column) => (
+        <td key={column}>
+          {row === 0 && column === 0 && (
+            <span className="tw:sr-only" role="status">
+              {label}
+            </span>
+          )}
+          <div className="page-skeleton__cell" aria-hidden="true">
+            <Skeleton height="xxs" />
+          </div>
+        </td>
+      ))}
+    </tr>
+  ))
+}
+
+export function SkeletonCards({ label }: { label: ReactNode }) {
+  return (
+    <div className="index-cards" data-page-skeleton>
+      <span className="tw:sr-only" role="status">
+        {label}
+      </span>
+      {Array.from({ length: ROWS }, (_, card) => (
+        <article className="index-card index-card--skeleton" key={card} aria-hidden="true">
+          <div className="index-card__body">
+            <Bar slot="title" height="md" />
+            <Bar slot="line" />
+            <Bar slot="line" />
+          </div>
+        </article>
+      ))}
+    </div>
+  )
+}
+
+export function SkeletonBlock({ label, lines = 3 }: { label: ReactNode; lines?: number }) {
+  return (
+    <div className="state-skeleton" data-state-kind="loading" role="status">
+      <span className="tw:sr-only">{label}</span>
+      <div className="state-skeleton__lines" aria-hidden="true">
+        {Array.from({ length: lines }, (_, line) => (
+          <Bar slot="line" key={line} />
+        ))}
+      </div>
+    </div>
+  )
+}

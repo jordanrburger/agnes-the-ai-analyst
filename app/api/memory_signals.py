@@ -7,6 +7,7 @@ from pydantic import BaseModel
 
 from app.auth.access import require_admin
 from src.repositories import memory_signals_repo
+from src.session_analysis.record import SIGNALS_PROMPT_VERSION
 from src.session_analysis.signals import SIGNAL_KINDS
 
 router = APIRouter(prefix="/api/memory/signals", tags=["memory"])
@@ -30,6 +31,10 @@ class MemorySignalOut(BaseModel):
     pii_findings: list[str]
     model: str | None
     created_at: str | None
+    origin: str
+    turn_id: str | None = None
+    confirmed_by_user: bool | None = None
+    consumed_by_proposal_id: str | None = None
 
 
 class MemorySignalsResponse(BaseModel):
@@ -51,7 +56,7 @@ def list_memory_signals(
     kind: str | None = Query(None),
     _user: dict = Depends(require_admin),
 ) -> MemorySignalsResponse:
-    """Memory signals recorded by session analysis: what users taught, corrected or found missing. Admin only."""
+    """Memory signals from the current version of session analysis: what users taught or corrected, where the documented data sources are wrong or silent, and what knowledge was missing, and facts users chose to suggest for everyone. Admin only."""
     if kind is not None and kind not in SIGNAL_KINDS:
         raise HTTPException(
             status_code=422,
@@ -59,6 +64,11 @@ def list_memory_signals(
         )
     repo = memory_signals_repo()
     return MemorySignalsResponse(
-        signals=[MemorySignalOut(**_serialise(row)) for row in repo.list_signals(limit=limit, kind=kind)],
-        counts=repo.counts_by_kind(),
+        signals=[
+            MemorySignalOut(**_serialise(row))
+            for row in repo.list_signals(
+                limit=limit, kind=kind, prompt_version=SIGNALS_PROMPT_VERSION, include_direct=True
+            )
+        ],
+        counts=repo.counts_by_kind(prompt_version=SIGNALS_PROMPT_VERSION, include_direct=True),
     )

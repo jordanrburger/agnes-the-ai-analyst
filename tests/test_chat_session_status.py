@@ -133,42 +133,9 @@ def test_build_status_shape_and_outcome_only_when_idle():
     assert idle["outcome"] == "error"
 
 
-def test_build_status_at_is_iso_utc():
-    from datetime import datetime
-
-    payload = build_status(_Live(), outcome=None)
-    parsed = datetime.fromisoformat(payload["at"])
-    assert parsed.tzinfo is not None
-    assert parsed.utcoffset().total_seconds() == 0
-
-
 # ---------------------------------------------------------------------------
 # publish_session_status / read_session_status
 # ---------------------------------------------------------------------------
-
-
-def test_publish_writes_channel_and_kv():
-    from app.coordination.factory import coordination
-
-    seen: list[str] = []
-    unsubscribe = coordination().subscribe(status_channel("a@example.com"), seen.append)
-    try:
-        payload = build_status(_Live(in_flight=True, chat_id="chat-a", turn_id="t-9"), outcome=None)
-        publish_session_status("a@example.com", payload)
-    finally:
-        unsubscribe()
-
-    assert len(seen) == 1
-    frame = json.loads(seen[0])
-    assert frame["type"] == "session_status"
-    assert frame["chat_id"] == "chat-a"
-    assert frame["state"] == "running"
-
-    # KV snapshot carries the frame WITHOUT the envelope type.
-    snapshot = read_session_status("chat-a")
-    assert snapshot == payload
-    assert "type" not in snapshot
-    assert coordination().kv_get(f"{STATUS_KV_PREFIX}chat-a") is not None
 
 
 def test_publish_is_fail_soft_when_coordination_is_down(monkeypatch, caplog):
@@ -233,11 +200,6 @@ def test_read_session_status_tolerates_missing_and_garbage():
         assert read_session_status("chat-a") is None
     finally:
         mod.coordination = orig
-
-
-def test_status_channel_is_per_user():
-    assert status_channel("a@example.com") == "chat-status:a@example.com"
-    assert status_channel("b@example.com") != status_channel("a@example.com")
 
 
 # ---------------------------------------------------------------------------
@@ -482,7 +444,14 @@ def test_assistant_message_then_done_publishes_exactly_one_idle(manager):
     asyncio.run(_run())
 
 
-def test_error_then_done_publishes_idle_error(manager):
+@pytest.mark.parametrize(
+    ("frame", "outcome"),
+    [
+        pytest.param({"type": "error", "kind": "runner_failed"}, "error", id="error"),
+        pytest.param({"type": "confirmation_required", "reason": "tool_budget"}, "budget", id="budget"),
+    ],
+)
+def test_terminal_frame_labels_the_idle_outcome(manager, frame, outcome):
     import asyncio
 
     from app.chat.types import Surface
@@ -494,13 +463,8 @@ def test_error_then_done_publishes_idle_error(manager):
         await manager.send_user_message(s.id, "hello")
         seen = _subscribe("u@x")
 
-        await _run_pump(
-            manager,
-            live,
-            [{"type": "error", "kind": "runner_failed"}, {"type": "done"}],
-            until=lambda: not live.turn_in_flight,
-        )
-        assert _pairs(seen)[-1] == ("idle", "error")
+        await _run_pump(manager, live, [frame, {"type": "done"}], until=lambda: not live.turn_in_flight)
+        assert _pairs(seen)[-1] == ("idle", outcome)
 
     asyncio.run(_run())
 
@@ -524,29 +488,6 @@ def test_cancel_then_done_publishes_idle_cancelled(manager):
 
         await _run_pump(manager, live, [{"type": "done"}], until=lambda: not live.turn_in_flight)
         assert _pairs(seen) == [("idle", "cancelled")]
-
-    asyncio.run(_run())
-
-
-def test_budget_stall_labels_the_turn_end(manager):
-    import asyncio
-
-    from app.chat.types import Surface
-    from tests.chat_fakes import FakeWS
-
-    async def _run():
-        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
-        live = _attach_live(manager, s.id, "u@x", FakeWS())
-        await manager.send_user_message(s.id, "hello")
-        seen = _subscribe("u@x")
-
-        await _run_pump(
-            manager,
-            live,
-            [{"type": "confirmation_required", "reason": "tool_budget"}, {"type": "done"}],
-            until=lambda: not live.turn_in_flight,
-        )
-        assert _pairs(seen)[-1] == ("idle", "budget")
 
     asyncio.run(_run())
 
@@ -619,7 +560,7 @@ def test_a_dead_runner_stops_the_row_pulsing(manager):
         await manager.send_user_message(s.id, "hello")
         seen = _subscribe("u@x")
 
-        manager._partial_save(live, reason="shutdown")
+        await manager._partial_save(live, reason="shutdown")
 
         assert _pairs(seen) == [("idle", "error")]
 

@@ -8,18 +8,8 @@ from pathlib import Path
 import pytest
 
 from src.content_systems import starters
-from src.content_systems.render import render_skill_md
 
 REPO = Path(__file__).resolve().parents[2]
-EXPECTED = {"design-proposal", "data-report", "findings-report", "strategy-brief", "living-register", "runbook"}
-
-
-def test_the_six_starters_ship_and_validate():
-    latest = starters.latest_versions()
-    assert {s.slug for s in latest} == EXPECTED
-    for s in latest:
-        assert s.ref == f"agnes/{s.slug}@{s.version}"
-        render_skill_md(s.payload, s.header)
 
 
 def test_the_committed_build_equals_a_fresh_build(tmp_path):

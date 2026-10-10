@@ -55,6 +55,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import socket
 import threading
 from collections.abc import Mapping
@@ -100,6 +101,9 @@ MAX_CONTENT_CHARS = 256 * 1024
 
 _lock = threading.Lock()
 _provider: Any = None
+_shared_provider: Any = None
+_shared_pid: int | None = None
+_retired_providers: list[Any] = []
 _injected = False
 _warned: set[str] = set()
 
@@ -323,13 +327,20 @@ def configure_otel(*, role: str | None = None, exporter: Any = None) -> bool:
     synchronous processor with no endpoint gate and NOT registered as the
     global API provider, so a test never leaks a provider into the process.
     """
-    global _provider, _injected
+    global _provider, _injected, _shared_provider, _shared_pid
     with _lock:
         if _provider is not None:
             return True
         if not _OTEL_API:
             return False
         injected = exporter is not None
+        if not injected and _shared_provider is not None:
+            if _shared_pid == os.getpid():
+                _provider = _shared_provider
+                _injected = False
+                return True
+            _retired_providers.append(_shared_provider)
+            _shared_provider = None
         try:
             from opentelemetry.sdk.trace import TracerProvider
             from opentelemetry.sdk.trace.export import BatchSpanProcessor, SimpleSpanProcessor
@@ -353,6 +364,8 @@ def configure_otel(*, role: str | None = None, exporter: Any = None) -> bool:
         _provider = provider
         _injected = injected
         if not injected:
+            _shared_provider = provider
+            _shared_pid = os.getpid()
             try:
                 trace.set_tracer_provider(provider)
             except Exception:
@@ -412,12 +425,14 @@ def shutdown_otel(timeout_ms: int = 5000) -> None:
     global _provider, _injected
     with _lock:
         provider, _provider = _provider, None
+        was_injected = _injected
         _injected = False
     if provider is None:
         return
     try:
         provider.force_flush(timeout_ms)
-        provider.shutdown()
+        if was_injected:
+            provider.shutdown()
     except Exception:
         logger.debug("otel: provider shutdown failed", exc_info=True)
 
@@ -658,6 +673,7 @@ class CompletionSummary:
     completion_json: str | None = None
     stream_complete: bool | None = None
     response_bytes: int | None = None
+    stream_error_type: str | None = None
 
 
 def describe_completion(
@@ -689,6 +705,7 @@ def describe_completion(
             out.stop_reason = summary.get("stop_reason")
             if "text/event-stream" in (content_type or "").lower():
                 out.stream_complete = bool(summary.get("stop_reason"))
+                out.stream_error_type = summary.get("error_type")
             if summary.get("blocks") is not None:
                 out.completion_json = json.dumps(
                     [{"role": "assistant", "parts": _parts_from_content(summary["blocks"])}], ensure_ascii=False
@@ -791,6 +808,9 @@ def end_completion_span(
         elif status_code is not None and status_code >= 400:
             span.set_attribute("error.type", upstream_error_type or str(status_code))
             span.set_status(StatusCode.ERROR, f"upstream {status_code}")
+        elif described.stream_error_type is not None:
+            span.set_attribute("error.type", described.stream_error_type)
+            span.set_status(StatusCode.ERROR, "upstream stream error")
         else:
             span.set_status(StatusCode.OK)
     except Exception:
@@ -944,6 +964,22 @@ def summarize_completion(body: bytes, content_type: str) -> dict[str, Any]:
         return {}
 
 
+_SSE_ERROR_TYPE_TOKEN = re.compile(r"[a-z_]{1,64}")
+UNKNOWN_STREAM_ERROR_TYPE = "unknown"
+
+
+def _bounded_stream_error_type(data: dict[str, Any]) -> str:
+    error = data.get("error")
+    name = error.get("type") if isinstance(error, dict) else None
+    if isinstance(name, str) and _SSE_ERROR_TYPE_TOKEN.fullmatch(name):
+        return name
+    return UNKNOWN_STREAM_ERROR_TYPE
+
+
+def sse_error_type(body: bytes) -> str | None:
+    return _summarize_sse(body).get("error_type")
+
+
 def _summarize_sse(body: bytes) -> dict[str, Any]:
     text = body.decode("utf-8", errors="replace")
     model: str | None = None
@@ -951,6 +987,7 @@ def _summarize_sse(body: bytes) -> dict[str, Any]:
     blocks: dict[int, dict[str, Any]] = {}
     partial_json: dict[int, list[str]] = {}
     event_type: str | None = None
+    error_type: str | None = None
     for raw_line in text.splitlines():
         line = raw_line.strip()
         if not line:
@@ -968,32 +1005,37 @@ def _summarize_sse(body: bytes) -> dict[str, Any]:
         if not isinstance(data, dict):
             continue
         kind = event_type or data.get("type")
-        if kind == "message_start":
-            message = data.get("message") or {}
-            model = message.get("model") or model
-        elif kind == "content_block_start":
-            index = int(data.get("index", len(blocks)))
-            block = dict(data.get("content_block") or {})
-            if block.get("type") == "text":
-                block.setdefault("text", "")
-            elif block.get("type") == "tool_use":
-                partial_json[index] = []
-            elif block.get("type") == "thinking":
-                block.setdefault("thinking", "")
-            blocks[index] = block
-        elif kind == "content_block_delta":
-            index = int(data.get("index", 0))
-            delta = data.get("delta") or {}
-            block = blocks.setdefault(index, {"type": "text", "text": ""})
-            if delta.get("type") == "text_delta":
-                block["text"] = str(block.get("text", "")) + str(delta.get("text", ""))
-            elif delta.get("type") == "input_json_delta":
-                partial_json.setdefault(index, []).append(str(delta.get("partial_json", "")))
-            elif delta.get("type") == "thinking_delta":
-                block["thinking"] = str(block.get("thinking", "")) + str(delta.get("thinking", ""))
-        elif kind == "message_delta":
-            delta = data.get("delta") or {}
-            stop_reason = delta.get("stop_reason") or stop_reason
+        try:
+            if kind == "message_start":
+                message = data.get("message") or {}
+                model = message.get("model") or model
+            elif kind == "content_block_start":
+                index = int(data.get("index", len(blocks)))
+                block = dict(data.get("content_block") or {})
+                if block.get("type") == "text":
+                    block.setdefault("text", "")
+                elif block.get("type") == "tool_use":
+                    partial_json[index] = []
+                elif block.get("type") == "thinking":
+                    block.setdefault("thinking", "")
+                blocks[index] = block
+            elif kind == "content_block_delta":
+                index = int(data.get("index", 0))
+                delta = data.get("delta") or {}
+                block = blocks.setdefault(index, {"type": "text", "text": ""})
+                if delta.get("type") == "text_delta":
+                    block["text"] = str(block.get("text", "")) + str(delta.get("text", ""))
+                elif delta.get("type") == "input_json_delta":
+                    partial_json.setdefault(index, []).append(str(delta.get("partial_json", "")))
+                elif delta.get("type") == "thinking_delta":
+                    block["thinking"] = str(block.get("thinking", "")) + str(delta.get("thinking", ""))
+            elif kind == "message_delta":
+                delta = data.get("delta") or {}
+                stop_reason = delta.get("stop_reason") or stop_reason
+            elif kind == "error":
+                error_type = _bounded_stream_error_type(data)
+        except (ValueError, TypeError, AttributeError):
+            continue
     for index, chunks in partial_json.items():
         joined = "".join(chunks)
         block = blocks.get(index)
@@ -1007,6 +1049,7 @@ def _summarize_sse(body: bytes) -> dict[str, Any]:
         "model": model,
         "stop_reason": stop_reason,
         "blocks": [blocks[i] for i in sorted(blocks)],
+        "error_type": error_type,
     }
 
 
@@ -1199,6 +1242,7 @@ __all__ = [
     "set_usage_attributes",
     "shutdown_otel",
     "span_ids",
+    "sse_error_type",
     "start_completion_span",
     "start_generation_span",
     "start_tool_span",

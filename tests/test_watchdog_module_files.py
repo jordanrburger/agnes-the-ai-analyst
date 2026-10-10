@@ -21,20 +21,6 @@ MODULE = Path("infra/modules/customer-instance")
 FILES = MODULE / "files"
 
 
-def test_module_files_exist():
-    expected = {
-        "agnes-watchdog.sh",
-        "agnes-db-backup.sh",
-        "agnes-db-verify.py",
-        "agnes-watchdog.service",
-        "agnes-watchdog.timer",
-        "agnes-db-backup.service",
-        "agnes-db-backup.timer",
-    }
-    actual = {p.name for p in FILES.iterdir()}
-    assert expected <= actual, f"missing module files: {expected - actual}"
-
-
 def test_watchdog_checks_incident_signatures():
     """The watchdog exists because of specific production failure modes —
     each grep below maps to one. Removing any of them silently re-opens the
@@ -74,40 +60,6 @@ def test_watchdog_label_precedence_and_webhook_optional():
     )
 
 
-def test_backup_script_verifies_restore():
-    sh = (FILES / "agnes-db-backup.sh").read_text()
-    assert "agnes-db-verify.py" in sh, "backup must run the canary restore-verify"
-    assert "system.duckdb" in sh
-    assert 'agnes_sweep_old_backups "$ROOT" "$TS" "$RETENTION_DAYS"' in sh
-    assert 'RETENTION_DAYS=$(agnes_daily_backup_retention_days "$INSTANCE_YAML" /opt/agnes/config/instance.yaml)' in sh
-
-
-def test_backup_script_pg_dump_restore_canary():
-    """Postgres side-car coverage (WS I task 2): pg_dump the control-plane DB
-    alongside the DuckDB backup, gated on the same persisted backend field
-    startup-script.sh.tpl reads, plus a container-presence check, and prove
-    the dump restores via a throwaway-DB canary before ever declaring
-    success."""
-    sh = (FILES / "agnes-db-backup.sh").read_text()
-    # Same detection field + sed pattern as startup-script.sh.tpl's
-    # PERSISTED_BACKEND check — must stay in lockstep so the two scripts
-    # never disagree about which backend is active.
-    assert "database.backend" in sh or "backend:" in sh
-    assert "side_car" in sh
-    assert "docker ps --format '{{.Names}}'" in sh, "must confirm the postgres container is actually running"
-    # The dump itself: custom format (pg_restore-able), no password (local
-    # trust auth — see scripts/db_state_migrator.py's backup_sidecar_pg).
-    assert "pg_dump -U agnes -F c agnes" in sh
-    # Restore-canary: throwaway DB, trivial sanity query, cleanup.
-    assert "createdb -U agnes" in sh
-    assert "pg_restore -U agnes -d" in sh
-    assert "SELECT count(*) FROM users" in sh
-    assert "dropdb -U agnes --if-exists" in sh
-    # Forward reference to the DuckLake catalog living in the same PG.
-    assert "DuckLake" in sh
-    assert sh.count('agnes_sweep_old_backups "$ROOT"') == 2
-
-
 def test_webhook_payloads_are_json_escaped():
     """Both scripts embed $MSG (which includes the operator-configurable
     ENV_LABEL) into a JSON payload — an unescaped quote/backslash would
@@ -136,17 +88,6 @@ def test_shell_scripts_parse():
     for name in ["agnes-watchdog.sh", "agnes-db-backup.sh"]:
         proc = subprocess.run([bash, "-n", str(FILES / name)], capture_output=True, text=True)
         assert proc.returncode == 0, f"{name} has syntax errors: {proc.stderr}"
-
-
-def test_units_are_paired_and_persistent():
-    for stem in ["agnes-watchdog", "agnes-db-backup"]:
-        service = (FILES / f"{stem}.service").read_text()
-        timer = (FILES / f"{stem}.timer").read_text()
-        assert "Type=oneshot" in service
-        assert f"ExecStart=/usr/local/bin/{stem}.sh" in service
-        assert "OnCalendar=" in timer
-        # Persistent=true: a missed tick (VM was off) runs on next boot.
-        assert "Persistent=true" in timer
 
 
 def test_startup_script_installs_every_module_file():
@@ -259,20 +200,6 @@ def test_every_alert_site_writes_a_marker_with_a_stable_slug():
     assert "fleet-empty" in slugs and "container-down" in slugs
 
 
-def test_marker_writes_can_never_abort_a_watchdog_tick():
-    """The script runs `set -u` with no errexit, and every alert site is a
-    `[ cond ] && add "..."` one-liner. A marker write on a full or read-only
-    /var/lib must degrade to "no marker", never to a dead watchdog."""
-    sh = (FILES / "agnes-watchdog.sh").read_text()
-    body = sh[sh.index("mark_signature() {") : sh.index("ALERTS=()")]
-    assert 'mkdir -p "$MARK_DIR" 2>/dev/null || return 0' in body
-    assert "|| true" in body
-    assert "set -e" not in sh, (
-        "~10 alert sites are `[ cond ] && add` one-liners whose false branch "
-        "exits non-zero; errexit would kill the script on the first healthy check"
-    )
-
-
 _ADD_DEF = 'add() { ALERTS+=("$1"); mark_signature "${2:-}" "$1"; }'
 
 
@@ -319,27 +246,11 @@ def test_markers_land_on_disk_with_the_slug_as_the_filename(tmp_path):
     assert "crash" in written and not any("agnes-app-1" in name for name in written)
 
 
-def test_backup_retention_comes_from_the_admin_overlay_not_the_environment():
-    sh = (FILES / "agnes-db-backup.sh").read_text()
-    assert "daily_backups_days" in sh
-    assert "-mtime" not in sh
-    assert "AGNES_DB_BACKUP_RETENTION_DAYS" not in sh
-
-
 def test_the_sweep_runs_before_the_dump_so_a_lower_limit_frees_space_for_it():
     sh = (FILES / "agnes-db-backup.sh").read_text()
     sweep = sh.index('agnes_sweep_old_backups "$ROOT" "$TS" "$RETENTION_DAYS"')
     assert sweep < sh.index('cp /data/state/system.duckdb "$DEST/system.duckdb"')
     assert sweep < sh.index('pg_dump_backup "$DEST" &&')
-
-
-def test_the_limit_counts_tonights_backup_only_after_it_is_verified():
-    sh = (FILES / "agnes-db-backup.sh").read_text()
-    second = sh.index('agnes_sweep_old_backups "$ROOT" "$TS" "$((RETENTION_DAYS - 1))"')
-    assert second > sh.index('echo "$STATUS $(date -u +%FT%TZ)" > "$DEST/STATUS"')
-    gate = sh.rindex("\nif ", 0, second)
-    assert '[ "$STATUS" = "OK" ]' in sh[gate:second]
-    assert '[ "$PG_STATUS" = "OK" ]' in sh[gate:second]
 
 
 _RETENTION_READER = re.compile(

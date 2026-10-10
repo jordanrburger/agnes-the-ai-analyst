@@ -48,11 +48,12 @@ def _message_id(message: Any) -> str | None:
     return value if isinstance(value, str) and value else None
 
 
-def events_from_transcript(lines: list[Any]) -> tuple[str, str, list[SessionEvent]]:
-    client = "claude_code"
-    first = next((line for line in lines if isinstance(line, dict)), None)
-    if is_codex_rollout(first):
-        lines, client = convert(lines), "codex"
+def events_from_transcript(lines: list[Any], *, client: str | None = None) -> tuple[str, str, list[SessionEvent]]:
+    if client is None:
+        client = "claude_code"
+        first = next((line for line in lines if isinstance(line, dict)), None)
+        if is_codex_rollout(first):
+            lines, client = convert(lines), "codex"
     records = [(seq, line) for seq, line in enumerate(lines) if isinstance(line, dict)]
     sid = next((value for _, line in records if (value := as_id(line.get("sessionId")))), "")
     if not sid:

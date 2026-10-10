@@ -34,6 +34,17 @@ def _print_test(body: dict) -> None:
     if not body["ok"]:
         typer.echo(f"FAILED ({body['error_code']}): {body['hint']}", err=True)
         raise typer.Exit(1)
+    if body.get("group_reports"):
+        typer.echo(f"OK: groups found by {body['discovery_path']}")
+        if body["listing_error_code"]:
+            typer.echo(f"  group listing refused ({body['listing_error_code']}): {body['listing_hint']}")
+        for report in body["group_reports"]:
+            outcome = (
+                f"{report['member_count']} members" if not report["error_code"] else f"ERROR {report['error_code']}"
+            )
+            typer.echo(f"  {report['name']}  [{report['id']}]  {outcome}")
+        typer.echo(f"{body['login']} is in {len(body['groups'])} of them")
+        return
     typer.echo(f"OK: {body['login']} is Okta user {body['okta_user_id']}")
     for group in body["groups"]:
         marker = "mirrored" if group["mirrored"] else "skipped"
@@ -51,6 +62,9 @@ def status(as_json: bool = typer.Option(False, "--json", help="Machine-readable 
     typer.echo(f"Okta domain:    {body['domain'] or '(not set)'}")
     typer.echo(f"Client ID:      {body['client_id'] or '(not set)'}")
     typer.echo(f"Group prefix:   {body['group_prefix'] or '(all groups)'}")
+    typer.echo(f"Membership:     {body['membership_mode']}")
+    if body["groups"]:
+        typer.echo(f"Group IDs:      {', '.join(body['groups'])}")
     typer.echo(f"Signing key:    {'present' if body['key_present'] else 'missing'}")
     typer.echo(f"Bound accounts: {body['bound_users']}  (conflicts: {body['conflicts']})")
     typer.echo(f"Memberships:    {body['okta_memberships']}")
@@ -79,14 +93,24 @@ def set_config(
     domain: str | None = typer.Option(None, "--domain", help="Okta host name, e.g. acme.okta.com"),
     client_id: str | None = typer.Option(None, "--client-id", help="Client ID of the Okta API Services app"),
     group_prefix: str | None = typer.Option(None, "--group-prefix", help="Mirror only groups starting with this"),
+    membership_mode: str | None = typer.Option(
+        None, "--membership-mode", help="user: read each user's groups; group: discover groups by prefix, read members"
+    ),
+    groups: str | None = typer.Option(
+        None, "--groups", help="Comma-separated Okta group IDs, used only when listing groups is refused; '' clears"
+    ),
 ) -> None:
-    """Save the Okta domain, client ID and group prefix. Values not passed stay as they are."""
+    """Save the Okta domain, client ID, group prefix, membership mode and fallback group IDs. Values not passed stay as they are."""
     current = _status()
     body = {
         "domain": current["domain"] if domain is None else domain,
         "client_id": current["client_id"] if client_id is None else client_id,
         "group_prefix": current["group_prefix"] if group_prefix is None else group_prefix,
     }
+    if membership_mode is not None:
+        body["membership_mode"] = membership_mode
+    if groups is not None:
+        body["groups"] = [g.strip() for g in groups.split(",") if g.strip()]
     resp = api_put(f"{BASE}/config", json=body)
     if resp.status_code != 200:
         _fail(resp)

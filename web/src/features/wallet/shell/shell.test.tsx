@@ -45,6 +45,24 @@ describe('wallet header', () => {
     expect((await header()).getByText('Reconciled 3 min ago')).toBeInTheDocument()
   })
 
+  it('shows the provider answer of a failed scan as plain text', async () => {
+    const answer = 'eth_getLogs: HTTP 429; <i>request limit reached</i>'
+    renderAt(PAGE, {
+      [OVERVIEW]: () =>
+        json({
+          ...OVERVIEW_V2,
+          reconciliation: {
+            ...OVERVIEW_V2.reconciliation,
+            status: 'delayed',
+            failure: 'provider_rate_limited',
+            failure_detail: answer,
+          },
+        }),
+    })
+    const detail = await (await header()).findByText(answer)
+    expect(detail.querySelector('i')).toBeNull()
+  })
+
   it('shows real funds on base', async () => {
     renderAt(PAGE, { [OVERVIEW]: () => json({ ...OVERVIEW_V2, funds: 'real', network: 'base' }) })
     expect(await (await header()).findByText('Real funds')).toBeInTheDocument()
@@ -56,6 +74,43 @@ describe('wallet header', () => {
     expect(
       freshnessText({ status: 'delayed', checked_at: '2026-10-04T09:15:00Z' } as never, now),
     ).toBe('Reconciliation delayed, last checked 45 min ago')
+    expect(
+      freshnessText(
+        {
+          status: 'delayed',
+          checked_at: '2026-10-04T09:59:00Z',
+          checked_through: '2026-10-03T15:00:00Z',
+          failure: 'provider_refused_range',
+        } as never,
+        now,
+      ),
+    ).toBe(
+      "Reconciliation delayed, payments checked up to 19 h ago: the blockchain data provider refuses Agnes's queries as too large",
+    )
+    expect(
+      freshnessText(
+        {
+          status: 'delayed',
+          checked_at: '2026-10-04T09:59:00Z',
+          checked_through: '2026-10-03T15:00:00Z',
+          failure: 'provider_rate_limited',
+        } as never,
+        now,
+      ),
+    ).toBe(
+      "Reconciliation delayed, payments checked up to 19 h ago: the blockchain data provider is limiting Agnes's requests; Agnes retries automatically",
+    )
+    expect(
+      freshnessText(
+        {
+          status: 'delayed',
+          checked_at: '2026-10-04T09:59:00Z',
+          checked_through: '2026-10-04T08:00:00Z',
+          failure: null,
+        } as never,
+        now,
+      ),
+    ).toBe('Reconciliation delayed, payments checked up to 2 h ago')
     expect(freshnessText({ status: 'halted', checked_at: null } as never, now)).toBe(
       'Reconciliation halted',
     )

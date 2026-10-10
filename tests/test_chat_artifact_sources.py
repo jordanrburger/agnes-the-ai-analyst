@@ -833,6 +833,15 @@ def test_cli_option_values_are_skipped_by_position_not_by_text():
     assert artifact_uses([early]) == [ArtifactUse(ref="shr_1", role=ROLE_READ, version=3)]
 
 
+def test_cli_read_all_with_max_chars_before_the_id_keeps_the_source():
+    whole = _tool(
+        "Bash",
+        {"command": "agnes artifact read --all --max-chars 900000 shr_1 --version 4"},
+        "Artifact: Plan (v4)\nUNTRUSTED…",
+    )
+    assert artifact_uses([whole]) == [ArtifactUse(ref="shr_1", role=ROLE_READ, version=4)]
+
+
 def test_the_live_strip_folds_one_fewer_prior_message_than_the_window():
     """review on #3017: the live path folded the newest ARTIFACTS_WINDOW
     prior messages PLUS the new turn (501), while a reload folds the

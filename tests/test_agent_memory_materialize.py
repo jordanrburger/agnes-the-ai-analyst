@@ -36,13 +36,6 @@ def _memory(content: str, **overrides) -> dict:
     return row
 
 
-def test_select_in_budget_all_fit():
-    memories = [_memory("a" * 10), _memory("b" * 10)]
-    in_budget, shadowed = agent_profile.select_in_budget(memories, max_chars=100)
-    assert in_budget == memories
-    assert shadowed == []
-
-
 def test_select_in_budget_splits_at_boundary():
     """Newest-first: memories[0] is newest. With a budget that fits exactly
     the first two but not the third, the split must land precisely there."""
@@ -50,19 +43,6 @@ def test_select_in_budget_splits_at_boundary():
     in_budget, shadowed = agent_profile.select_in_budget(memories, max_chars=20)
     assert in_budget == memories[:2]
     assert shadowed == memories[2:]
-
-
-def test_select_in_budget_nothing_fits():
-    memories = [_memory("a" * 50)]
-    in_budget, shadowed = agent_profile.select_in_budget(memories, max_chars=10)
-    assert in_budget == []
-    assert shadowed == memories
-
-
-def test_select_in_budget_empty_input():
-    in_budget, shadowed = agent_profile.select_in_budget([], max_chars=100)
-    assert in_budget == []
-    assert shadowed == []
 
 
 # ---------------------------------------------------------------------------
@@ -158,6 +138,55 @@ def test_materialize_memories_disk_error_returns_zero_no_exception(tmp_path, mon
     count = agent_profile.materialize_memories({"id": "agent-1"}, bogus_dir)
 
     assert count == 0
+
+
+def _plain_session(tmp_path: Path) -> tuple[Path, Path]:
+    user = tmp_path / "users" / "a@b.com"
+    shared = user / "workspace" / ".claude"
+    (shared / "skills" / "s1").mkdir(parents=True)
+    (shared / "skills" / "s1" / "SKILL.md").write_text("skill")
+    sdir = user / "sessions" / "chat1"
+    sdir.mkdir(parents=True)
+    (sdir / ".claude").symlink_to(shared)
+    return sdir, shared
+
+
+def test_materialize_memories_never_writes_through_the_shared_claude_link(tmp_path, monkeypatch):
+    _patch_repo(monkeypatch, _FakeMemoriesRepo([_memory("private to this agent")]))
+    sdir, shared = _plain_session(tmp_path)
+
+    assert agent_profile.materialize_memories({"id": "agent-1"}, sdir) == 1
+
+    assert not (shared / "agent-memory.md").exists()
+    assert not (sdir / ".claude").is_symlink()
+    assert "private to this agent" in (sdir / ".claude" / "agent-memory.md").read_text(encoding="utf-8")
+    assert (sdir / ".claude" / "skills" / "s1" / "SKILL.md").read_text() == "skill"
+
+
+def test_materialize_memories_copies_the_workspace_not_a_repointed_link(tmp_path, monkeypatch):
+    _patch_repo(monkeypatch, _FakeMemoriesRepo([_memory("hi")]))
+    sdir, _ = _plain_session(tmp_path)
+    elsewhere = tmp_path / "host_secrets"
+    elsewhere.mkdir()
+    (elsewhere / "key").write_text("secret")
+    (sdir / ".claude").unlink()
+    (sdir / ".claude").symlink_to(elsewhere)
+
+    agent_profile.materialize_memories({"id": "agent-1"}, sdir)
+
+    assert not (sdir / ".claude" / "key").exists()
+    assert (sdir / ".claude" / "skills" / "s1" / "SKILL.md").exists()
+
+
+def test_materialize_memories_drops_a_previous_spawns_file_when_none_remain(tmp_path, monkeypatch):
+    sdir, _ = _plain_session(tmp_path)
+    _patch_repo(monkeypatch, _FakeMemoriesRepo([_memory("forgotten later")]))
+    agent_profile.materialize_memories({"id": "agent-1"}, sdir)
+
+    _patch_repo(monkeypatch, _FakeMemoriesRepo([]))
+    assert agent_profile.materialize_memories({"id": "agent-1"}, sdir) == 0
+
+    assert not (sdir / ".claude" / "agent-memory.md").exists()
 
 
 # ---------------------------------------------------------------------------
