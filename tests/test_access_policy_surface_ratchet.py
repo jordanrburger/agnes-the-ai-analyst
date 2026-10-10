@@ -593,7 +593,7 @@ EXEMPT: frozenset[str] = frozenset(
         # into /semantic-layer; that route is a 308 and reads nothing).
         # The gate resolves table IDS and filters metric DEFINITIONS by them;
         # it never reads a table's rows.
-        "app/web/router.py::semantic_layer_list",
+        "app/services/semantic_layer_list.py::build_semantic_layer_context",
         # #1707's metric deep link -- returns a URL STRING and nothing else
         # (`/semantic-layer?tab=all_metrics&q=<metric name>`), never a row, a
         # column list or even the metric's SQL. Its `get_accessible_tables`
