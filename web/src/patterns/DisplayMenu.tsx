@@ -1,0 +1,205 @@
+import type { ReactNode } from 'react'
+import {
+  Button,
+  ButtonInline,
+  Checkbox,
+  Popover,
+  Select,
+  Separator,
+  ToggleGroup,
+  Tooltip,
+  type SelectItem,
+} from '@keboola/design'
+import { LayoutGrid, Rows3, SlidersHorizontal } from '@keboola/design/icons'
+
+export type DisplayLayout = 'list' | 'grid'
+
+export interface DisplayChoice {
+  value: string
+  label: string
+}
+
+export interface DisplayField {
+  key: string
+  label: string
+  hint?: string
+}
+
+export interface DisplayMenuProps {
+  layout?: { value: DisplayLayout; onChange: (next: DisplayLayout) => void }
+  ordering?: { items: readonly DisplayChoice[]; value: string; onChange: (next: string) => void }
+  grouping?: { items: readonly DisplayChoice[]; value: string; onChange: (next: string) => void }
+  /** The "Show on each <thing>" checkboxes. `label` is the group's heading. */
+  fields?: {
+    label: string
+    items: readonly DisplayField[]
+    shown: readonly string[]
+    onChange: (shown: string[]) => void
+  }
+  /** Something differs from the default: the button gets a dot. */
+  changed?: boolean
+  onReset?: () => void
+  /** Icon-only button, for a page with a side pane open or a phone. */
+  compact?: boolean
+}
+
+function toItems(choices: readonly DisplayChoice[]): SelectItem[] {
+  return choices.map((c) => ({ value: c.value, label: c.label }))
+}
+
+function Row({ id, label, children }: { id: string; label: string; children: ReactNode }) {
+  return (
+    <div className="tw:flex tw:items-center tw:justify-between tw:gap-3">
+      <span id={id} className="tw:text-sm" style={{ color: 'var(--ds-text-secondary)' }}>
+        {label}
+      </span>
+      {children}
+    </div>
+  )
+}
+
+/** "How the results look", never which records: layout, ordering, grouping and
+    the fields shown on each record, in one popover. Every section is optional;
+    pass only what the list can do. */
+export function DisplayMenu({
+  layout,
+  ordering,
+  grouping,
+  fields,
+  changed = false,
+  onReset,
+  compact = false,
+}: DisplayMenuProps) {
+  const trigger = (
+    <Popover.Trigger asChild>
+      <Button
+        type="button"
+        variant="invisible"
+        size="small"
+        aria-label={compact ? `Display${changed ? ' (changed)' : ''}` : undefined}
+      >
+        <SlidersHorizontal aria-hidden size={16} />
+        {compact ? null : 'Display'}
+        {changed && !compact && <span className="tw:sr-only">(changed)</span>}
+        {changed && (
+          <span
+            aria-hidden
+            className="tw:inline-block tw:size-1.5 tw:rounded-full"
+            style={{ background: 'var(--ds-primary)' }}
+          />
+        )}
+      </Button>
+    </Popover.Trigger>
+  )
+  const toggle = (key: string, on: boolean) => {
+    if (!fields) return
+    const rest = fields.shown.filter((k) => k !== key)
+    fields.onChange(on ? [...rest, key] : rest)
+  }
+  return (
+    <Popover>
+      {compact ? (
+        <Tooltip tooltip={changed ? 'Display (changed)' : 'Display'} triggerAsChild>
+          {trigger}
+        </Tooltip>
+      ) : (
+        trigger
+      )}
+      <Popover.Content align="end" collisionPadding={16} className="tw:w-80 tw:p-4">
+        <div className="tw:flex tw:flex-col tw:gap-4">
+          {layout && (
+            <Row id="display-layout" label="Layout">
+              <ToggleGroup
+                type="single"
+                size="small"
+                aria-labelledby="display-layout"
+                value={layout.value}
+                onValueChange={(next) => {
+                  if (next === 'grid' || next === 'list') layout.onChange(next)
+                }}
+              >
+                <ToggleGroup.Item value="list" aria-label="List">
+                  <Rows3 aria-hidden size={14} />
+                  List
+                </ToggleGroup.Item>
+                <ToggleGroup.Item value="grid" aria-label="Grid">
+                  <LayoutGrid aria-hidden size={14} />
+                  Grid
+                </ToggleGroup.Item>
+              </ToggleGroup>
+            </Row>
+          )}
+          {ordering && (
+            <Row id="display-ordering" label="Ordering">
+              <span className="tw:w-40">
+                <Select
+                  aria-labelledby="display-ordering"
+                  sizing="small"
+                  items={toItems(ordering.items)}
+                  value={ordering.value}
+                  onValueChange={(next) => {
+                    const picked = ordering.items.find((c) => c.value === next)
+                    if (picked) ordering.onChange(picked.value)
+                  }}
+                />
+              </span>
+            </Row>
+          )}
+          {grouping && (
+            <Row id="display-grouping" label="Grouping">
+              <span className="tw:w-40">
+                <Select
+                  aria-labelledby="display-grouping"
+                  sizing="small"
+                  items={toItems(grouping.items)}
+                  value={grouping.value}
+                  onValueChange={(next) => {
+                    const picked = grouping.items.find((c) => c.value === next)
+                    if (picked) grouping.onChange(picked.value)
+                  }}
+                />
+              </span>
+            </Row>
+          )}
+          {fields && (
+            <>
+              {(layout || ordering || grouping) && <Separator orientation="horizontal" />}
+              <div className="tw:flex tw:flex-col tw:gap-2">
+                <span
+                  id="display-fields"
+                  className="tw:text-sm"
+                  style={{ color: 'var(--ds-text-secondary)' }}
+                >
+                  {fields.label}
+                </span>
+                <div
+                  role="group"
+                  aria-labelledby="display-fields"
+                  className="tw:grid tw:grid-cols-2 tw:gap-x-3 tw:gap-y-2"
+                >
+                  {fields.items.map((field) => (
+                    <Checkbox
+                      key={field.key}
+                      checked={fields.shown.includes(field.key)}
+                      tooltip={field.hint}
+                      onCheckedChange={(on) => toggle(field.key, on === true)}
+                    >
+                      {field.label}
+                    </Checkbox>
+                  ))}
+                </div>
+              </div>
+            </>
+          )}
+          {onReset && (
+            <span>
+              <ButtonInline disabled={!changed} onClick={onReset}>
+                Reset to default
+              </ButtonInline>
+            </span>
+          )}
+        </div>
+      </Popover.Content>
+    </Popover>
+  )
+}
