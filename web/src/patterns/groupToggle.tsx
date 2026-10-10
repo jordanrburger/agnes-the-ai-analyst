@@ -23,7 +23,8 @@ export function GroupToggle({
       : typeof countLabel === 'string'
         ? countLabel
         : null
-  const name = key !== null && countText !== null ? (countText ? `${key}, ${countText}` : key) : undefined
+  const name =
+    key !== null && countText !== null ? (countText ? `${key}, ${countText}` : key) : undefined
   useEffect(() => {
     if (key !== null && pendingFocus === key) {
       pendingFocus = null
