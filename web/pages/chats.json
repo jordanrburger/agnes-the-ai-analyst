@@ -27,7 +27,10 @@
       ]
     },
     "shared": [
-      "app/services/chats_list.py"
+      {
+        "path": "app/services/chats_list.py",
+        "note": "builds both the Jinja context and the GET /api/chat/overview payload"
+      }
     ]
   }
 }
