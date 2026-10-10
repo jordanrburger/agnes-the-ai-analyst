@@ -211,3 +211,20 @@ def test_oauth_source_never_proposes_or_accepts_materialize(seeded_app, monkeypa
     )
     assert r.status_code == 400
     assert r.json()["detail"].startswith("materialize_needs_shared_credential")
+
+    _seed_source("src_flip", scope="per_user")
+    r = seeded_app["client"].post(
+        "/api/admin/mcp-tools",
+        headers=headers,
+        json={
+            "source_id": "src_flip",
+            "original_name": "list_pages",
+            "exposed_name": "flip_list_pages",
+            "mode": "materialize",
+            "schedule": "0 */6 * * *",
+        },
+    )
+    assert r.status_code == 201, r.text
+    r = seeded_app["client"].put("/api/admin/mcp-sources/src_flip", headers=headers, json={"auth_method": "oauth"})
+    assert r.status_code == 409, r.text
+    assert "flip_list_pages" in r.json()["detail"]

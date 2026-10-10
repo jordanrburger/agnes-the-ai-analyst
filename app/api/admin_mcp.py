@@ -1520,6 +1520,21 @@ async def update_mcp_source(
 
     was_oauth = (existing.get("auth_method") or "").strip().lower() == "oauth"
     still_oauth = (merged.get("auth_method") or "").strip().lower() == "oauth"
+    if still_oauth and not was_oauth:
+        scheduled = sorted(
+            t["exposed_name"]
+            for t in tool_registry_repo().list_for_source(source_id)
+            if t.get("mode") == "materialize" and t.get("enabled", True)
+        )
+        if scheduled:
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    "materialize_needs_shared_credential: each person signs in to an OAuth source with their own "
+                    "account, so a scheduled run has no token to call it with. Switch these tools to passthrough "
+                    f"or disable them first: {', '.join(scheduled)}."
+                ),
+            )
     # Repointing `url` sends every stored credential for this source to a
     # host that did not issue it. That is true of ALL credential kinds, not
     # just OAuth: a `bearer` source's per-user token and a `shared` source's
