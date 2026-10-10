@@ -407,15 +407,17 @@ decided fresh. If the withdrawal fails, the signal still holds the old text and
 the next sync retries. A change that only touches whitespace or letter case
 withdraws nothing.
 
-**A restored note.** When a withdrawn note is approved again with the same
-text, the signal's `withdrawn_at` is cleared, the evidence rows for its current
-text are restored (`restore_evidence` with a statement filter), and the
-machine-opened retire or update proposals that this note alone triggered for
-that text and that are still open are rejected with a note that the Kai note
-was read again. A proposal that also carries a withdrawal from another note,
-and a proposal a person opened, is never touched. A withdrawn note that comes
-back with new text restores nothing and closes nothing: its old claim is still
-not approved, and the new text is decided fresh.
+**A restored note.** When a withdrawn note is approved again, or a note's
+text changes, the signal's `withdrawn_at` is cleared and only the evidence
+rows that match its current text are restored (`restore_evidence` with a
+statement filter); the machine-opened retire or update proposals that this
+note alone triggered for that text and that are still open are rejected with
+a note that the Kai note was read again. So a note edited away and back again
+gets its first text's evidence back and closes the retire the first edit
+opened. Evidence for any other text stays withdrawn: a note that returns with
+text no earlier evidence carries restores nothing, and that text is decided
+fresh. A proposal that also carries a withdrawal from another note, and a
+proposal a person opened, is never touched.
 
 **`trust_upstream_approval`.** `corporate_memory_v2.trust_upstream_approval`
 (the `memory_trust_upstream_approval` switch, default `false`, editable in

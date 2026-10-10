@@ -390,6 +390,22 @@ def test_an_edited_note_withdraws_its_old_text_and_opens_a_changed_upstream_reti
     assert env["enqueues"] == 2
 
 
+def test_a_note_edited_away_and_back_restores_its_evidence_and_closes_the_retire(env):
+    from src.repositories import improvement_proposals_repo
+
+    proposals = improvement_proposals_repo()
+    _sync(FakeClient(FIXTURE["data"]))
+    item = _approve_with_kai_evidence(SECOND)
+    _sync(FakeClient(_edited(SECOND, "An active customer ordered in the last 60 days.")))
+    (retire,) = [p for p in proposals.list(limit=None) if p["action"] == "retire"]
+    back = _sync(FakeClient(FIXTURE["data"]))
+    assert back["changed"] == 1
+    assert back["restored"] == 1
+    assert back["superseded"] == 1
+    assert proposals.get(item["proposal_id"])["evidence"][0]["withdrawn_at"] is None
+    assert proposals.get(retire["id"])["status"] == "rejected"
+
+
 def test_a_changed_note_that_was_never_withdrawn_restores_nothing(env):
     _sync(FakeClient(FIXTURE["data"]))
     edited = [

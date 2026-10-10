@@ -171,13 +171,13 @@ def sync_kai_memory(connection_id: str, *, client_factory: Callable[[str, str], 
             conversation_end=note.last_updated,
             approved_upstream=True,
         )
-        if outcome == "changed" and note.uuid in previously_withdrawn:
+        if outcome == "restored" or (outcome == "changed" and note.uuid in previously_withdrawn):
             result["returned"] += 1
         if outcome != "restored":
             result[outcome] += 1
+        if outcome not in ("restored", "changed"):
             continue
         thread_id = external_thread_id(connection_id, note.uuid)
-        result["returned"] += 1
         if proposals.restore_evidence(source=KAI_MEMORY_SOURCE, thread_id=thread_id, statement=prepared.statement):
             result["restored"] += 1
         result["superseded"] += _supersede(KAI_MEMORY_SOURCE, thread_id, prepared.statement)
