@@ -404,7 +404,7 @@ metric's owner in the metric catalog.
 ready-made elements for live numbers: a KPI card with a target, a table, a
 chart and a provenance block. A KPI shows two separate things. *On track*,
 *At risk* or *Off track* is the author's own assessment of the number against
-a target the author chose. *Verified metric*, *Not verified* or *Lapsed* is
+a target the author chose. *Verified number*, *Not verified* or *Lapsed* is
 {{ brand }}'s statement about where the number comes from. A number is shown
 as *Unknown* rather than green whenever the data cannot support a status.
 Open *Check numbers* in the document menu to see the proof.

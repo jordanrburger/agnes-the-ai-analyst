@@ -258,7 +258,7 @@ A live number in an Artifact that comes from an Approved Metric, was computed by
 _Avoid_: Certified number, trusted number, validated number
 
 **Report component**:
-A ready-made element an Artifact author places in a document to show a live query result: a KPI, a table, a chart or a provenance block. It draws what the query returns and never decides what is verified; a KPI's *On track* status is the author's assessment against a target, kept apart from the *Verified metric* chip.
+A ready-made element an Artifact author places in a document to show a live query result: a KPI, a table, a chart or a provenance block. It draws what the query returns and never decides what is verified; a KPI's *On track* status is the author's assessment against a target, kept apart from the *Verified number* chip.
 _Avoid_: Widget, block, card (as the name)
 
 **Design system**:

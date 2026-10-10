@@ -946,7 +946,7 @@ allowlist with no author callbacks.
 - **Verification chip.** The KPI and `<agnes-provenance>` read the
   `verification` projection of the same `Agnes.data` answer that supplied
   the number, so value and chip share one `result_id`, and render it as
-  *Verified metric*, *Not verified* or *Lapsed*. The chip is worded and
+  *Verified number*, *Not verified* or *Lapsed*. The chip is worded and
   styled apart from the author-assigned status: *On track* is the author's
   assessment against a target, not a verification. The elements re-render
   on every `Agnes.onData` refresh and when a verified `expires_at` passes.

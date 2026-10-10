@@ -1,5 +1,7 @@
 # Worked report: a decision report with components
 
+The report follows the content system `agnes/decision-report@1`: publish it with `content_system="agnes/decision-report@1"` (the CLI and MCP accept the reference as given), so its section markers and order are checked.
+
 One complete report: a decision first, the numbers it rests on, the cause
 and the action as the author's own text, and the provenance of the data.
 Names (`revenue/mrr`, the columns) are placeholders; look the real metric
@@ -38,33 +40,40 @@ entries are verified while their approval holds.
 </head>
 <body>
 <h1>Recurring revenue: keep the Q4 plan?</h1>
+<p>Recurring revenue is close to plan and the gap sits in one market. Keep the Q4 plan and contact the two affected customers.</p>
 
-<h2>Decision</h2>
-<p>Keep the Q4 plan. Recurring revenue is close to plan and the gap is
-explained by one market.</p>
+<!-- cs:actions -->
+<h2>Action list</h2>
+<ul>
+  <li><strong>Contact customers:</strong> offer the higher tier to named accounts.</li>
+  <li><strong>Update the forecast:</strong> change the forecast and rerun planning.</li>
+  <li><strong>Monitor:</strong> take no action; review at the next report.</li>
+</ul>
 
-<h2>Where we stand</h2>
+<!-- cs:status -->
+<h2>Status against target</h2>
 <div class="kpis">
   <agnes-kpi query="mrr_now" value="mrr" label="Monthly recurring revenue"
              format="currency" unit="USD" target-query="mrr_plan" target-value="plan"
              at-risk="0.03" off-track="0.08"></agnes-kpi>
 </div>
 <agnes-chart query="mrr_trend" type="line" x="month" y="mrr"></agnes-chart>
-
-<h2>Where the gap is</h2>
 <agnes-table query="mrr_by_country" columns="country,mrr" labels="Country,MRR"></agnes-table>
 
-<h2>Cause</h2>
-<p>Most of the shortfall is one market where two large contracts renewed
-at a lower tier. The other markets are on or above plan.</p>
+<!-- cs:problems -->
+<h2>Problems and likely causes</h2>
+<p>Hypothesis: most of the shortfall is one market where two large contracts
+renewed at a lower tier. The other markets are on or above plan.</p>
 
-<h2>Action</h2>
+<!-- cs:recommendations -->
+<h2>Recommended actions</h2>
 <ul>
-  <li>Account management contacts both customers about the higher tier by the end of the month.</li>
-  <li>Review the forecast again after the November close.</li>
+  <li>Contact customers: account management offers both accounts the higher tier by the end of the month.</li>
+  <li>Monitor the other markets until the November close.</li>
 </ul>
 
-<h2>How these numbers were checked</h2>
+<!-- cs:provenance -->
+<h2>Data and verification</h2>
 <agnes-provenance query="mrr_now"></agnes-provenance>
 </body>
 </html>
@@ -79,34 +88,40 @@ source names the queries instead of repeating figures:
 ```markdown
 # Recurring revenue: keep the Q4 plan?
 
-## Decision
+Recurring revenue is close to plan and the gap sits in one market. Keep the
+Q4 plan and contact the two affected customers.
 
-Keep the Q4 plan. Recurring revenue is close to plan and the gap is
-explained by one market.
+<!-- cs:actions -->
+## Action list
 
-## Where we stand
+- **Contact customers:** offer the higher tier to named accounts.
+- **Update the forecast:** change the forecast and rerun planning.
+- **Monitor:** take no action; review at the next report.
 
-Monthly recurring revenue against the Q4 plan (query `mrr_now`, target
-from `mrr_plan`), with the six-month trend (`mrr_trend`).
+<!-- cs:status -->
+## Status against target
 
-## Where the gap is
+Monthly recurring revenue against the Q4 plan (query `mrr_now`, target from
+`mrr_plan`), the six-month trend (`mrr_trend`) and revenue by country
+(`mrr_by_country`).
 
-Recurring revenue by country (query `mrr_by_country`).
+<!-- cs:problems -->
+## Problems and likely causes
 
-## Cause
+Hypothesis: most of the shortfall is one market where two large contracts
+renewed at a lower tier. The other markets are on or above plan.
 
-Most of the shortfall is one market where two large contracts renewed at a
-lower tier. The other markets are on or above plan.
+<!-- cs:recommendations -->
+## Recommended actions
 
-## Action
+- Contact customers: account management offers both accounts the higher tier by the end of the month.
+- Monitor the other markets until the November close.
 
-- Account management contacts both customers about the higher tier by the end of the month.
-- Review the forecast again after the November close.
+<!-- cs:provenance -->
+## Data and verification
 
-## How these numbers were checked
-
-Data as of, metric and approver: see the provenance block and the
-"Check numbers" page of this artifact.
+Data as of, metric and approver: see the provenance block and the "Check
+numbers" page of this artifact.
 ```
 
 Do not copy figures from the live queries into the Markdown source or into

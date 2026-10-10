@@ -171,7 +171,7 @@
 
   function chipFor(verification) {
     var status = verification && verification.status;
-    if (status === "verified") { return { key: "verified", text: "Verified metric" }; }
+    if (status === "verified") { return { key: "verified", text: "Verified number" }; }
     if (status === "lapsed") { return { key: "lapsed", text: "Lapsed" }; }
     return { key: "unverified", text: "Not verified" };
   }
