@@ -651,6 +651,10 @@ _Avoid_: Spend limit, budget exhausted, cancelled turn
 A chat answer that stopped because the server running it restarted or was lost, kept with the part that had been written and marked as interrupted. It is not a failure of the question and it is never sent again by itself; the person asks again. Only an instance that turned on durable chat turns records it this way.
 _Avoid_: Lost answer, crashed turn, failed turn
 
+**Stop Request**:
+A person's ask that a chat answer end, recorded on the turn. It is requested until the server has proof the answer is no longer running, and only then confirmed; an answer that had already finished keeps its text and is not rewritten. The page never says "Stopped" before the proof exists.
+_Avoid_: Cancel, kill, abort (those name the engine action, not the person's ask)
+
 **Run Transcript**:
 The record of what one agent run said and did: its messages in order, each tool call with the result it got, and the purchases it made. Only the person the run ran as, the agent's owner when the run ran as the owner, and admins may read it; credential-like header values in it are hidden.
 _Avoid_: Run log, run history (that is the list of runs), conversation export (that is a whole chat)

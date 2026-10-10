@@ -15067,6 +15067,32 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/chat/sessions/{chat_id}/turns/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Cancel Turns
+         * @description Ask the server to stop the given turns of one conversation. Works without
+         *     a live socket: the request is recorded, the executing turn is signalled and,
+         *     if it does not stop, its sandbox is torn down. A turn reports `requested`
+         *     until its execution is proven over, and only then `stopped`; `finished`
+         *     means it had already ended with proof. Owner or live co-drive participant
+         *     only, anyone else (and any restricted principal) a uniform 404; a turn id
+         *     that does not belong to this conversation is `not_found`.
+         */
+        post: operations["cancel_turns_api_chat_sessions__chat_id__turns_cancel_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/chat/skills": {
         parameters: {
             query?: never;
@@ -46984,6 +47010,32 @@ export interface components {
             /** Verifier */
             verifier: string;
         };
+        /** TurnCancelBody */
+        TurnCancelBody: {
+            /** Turn Ids */
+            turn_ids: string[];
+        };
+        /** TurnCancelItem */
+        TurnCancelItem: {
+            /** Signal */
+            signal?: string | null;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "requested" | "stopped" | "finished" | "unconfirmed" | "not_found";
+            /** Turn Id */
+            turn_id: string;
+        };
+        /** TurnCancelResponse */
+        TurnCancelResponse: {
+            /** Durable */
+            durable: boolean;
+            /** Poll Url */
+            poll_url: string;
+            /** Turns */
+            turns: components["schemas"]["TurnCancelItem"][];
+        };
         /**
          * TurnRecordResponse
          * @description One tracked turn of a conversation when durable chat turns are on.
@@ -46991,7 +47043,10 @@ export interface components {
          *     `quiescing` (its sandbox is being stopped before input is accepted) or the
          *     turn's outcome (`completed`, `failed`, `interrupted`, `not_answered`);
          *     `exec_state` and `evidence` are the execution lifecycle and completion
-         *     proof that the outcome is separate from.
+         *     proof that the outcome is separate from. `stop` is `requested` once a Stop
+         *     was asked for, `confirmed` only when the turn's execution is proven over and
+         *     `unconfirmed` once the bounded retries ran out without proof (later proof can
+         *     still confirm it).
          */
         TurnRecordResponse: {
             /** Evidence */
@@ -47002,6 +47057,8 @@ export interface components {
             seq: number;
             /** State */
             state: string;
+            /** Stop */
+            stop?: ("requested" | "confirmed" | "unconfirmed") | null;
             /** Turn Id */
             turn_id: string;
         };
@@ -47017,6 +47074,8 @@ export interface components {
          *     unless durable chat turns are on.
          */
         TurnStatusResponse: {
+            /** Durable */
+            durable?: boolean | null;
             /** Last Assistant Message Id */
             last_assistant_message_id?: string | null;
             /**
@@ -77611,6 +77670,57 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SessionRenamedResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    cancel_turns_api_chat_sessions__chat_id__turns_cancel_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                chat_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TurnCancelBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TurnCancelResponse"];
                 };
             };
             /** @description Not authenticated */
