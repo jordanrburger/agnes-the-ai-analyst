@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 import time
 from datetime import UTC, datetime, timedelta
 
@@ -88,10 +89,15 @@ def catalog(repos, monkeypatch):
 
 
 @pytest.fixture
-def sync_states(monkeypatch):
+def sync_states(monkeypatch, tmp_path):
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    parquet = tmp_path / "extracts" / "local" / "data" / "subs.parquet"
+    parquet.parent.mkdir(parents=True)
+    parquet.write_bytes(b"PAR1")
+    hour_ago = time.time() - 3600
+    os.utime(parquet, (hour_ago, hour_ago))
     states = SyncStates()
     monkeypatch.setattr("src.repositories.sync_state_repo", lambda: states, raising=False)
-    monkeypatch.setattr("src.artifacts.provenance.table_files", lambda row: [["subs.parquet", 1, 10, 0]])
     return states
 
 
