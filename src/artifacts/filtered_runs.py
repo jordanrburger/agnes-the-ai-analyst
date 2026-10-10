@@ -50,6 +50,13 @@ def _lease_name(run_key: str) -> str:
     return f"artfr-lock:{run_key}"
 
 
+def require_governance() -> None:
+    from app.instance_config import get_metric_governance_enabled
+
+    if not get_metric_governance_enabled():
+        raise ArtifactError("feature_disabled", 404, "verified numbers are turned off on this instance")
+
+
 def _now() -> datetime:
     return datetime.now(UTC)
 
@@ -283,6 +290,7 @@ class FilteredRuns:
         requested_by: str | None,
         http_request: Any = None,
     ) -> tuple[int, dict, Plan]:
+        require_governance()
         live = self.live
         self._gate(artifact, viewer, http_request)
         plan = self.plan(artifact, name, raw_filters, raw_range, viewer)
@@ -346,6 +354,7 @@ class FilteredRuns:
         return body if body["status"] == "ready" else None
 
     def result(self, artifact: dict, name: str, run_key: str, *, viewer: dict | None, http_request: Any = None) -> dict:
+        require_governance()
         self._gate(artifact, viewer, http_request)
         entry = self._load(run_key)
         principal, _budget = self._principal(artifact, viewer)

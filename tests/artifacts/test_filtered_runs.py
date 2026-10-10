@@ -29,6 +29,7 @@ from tests.artifacts.test_live_data import (  # noqa: F401
 from tests.artifacts.test_verified_numbers import (  # noqa: F401
     ENTRY,
     METRIC_ID,
+    _metric_governance_on,
     catalog,
     metrics,
     sync_states,
@@ -269,3 +270,16 @@ def test_a_viewer_mode_filtered_result_runs_as_the_reader_and_stays_unverified(s
     assert (status, body["status"]) == (200, "ready")
     assert (body["verification"]["status"], body["verification"]["reason"]) == ("unverified", "viewer_mode")
     assert runner.calls[-1]["user"]["id"] == "u2" and runner.calls[-1]["shared_identity"] is False
+
+
+def test_filtered_runs_and_manifest_capability_are_off_with_the_switch(runs, metrics, monkeypatch):
+    from app import instance_config
+
+    monkeypatch.setattr(instance_config, "get_metric_governance_enabled", lambda: False)
+    with pytest.raises(ArtifactError) as raised:
+        runs.admit({"id": "a", "data_mode": "shared"}, NAME, {"country": "CZ"}, None, viewer=VIEWER, requested_by="u1")
+    assert (raised.value.code, raised.value.status) == ("feature_disabled", 404)
+    with pytest.raises(ArtifactError) as raised:
+        runs.result({"id": "a", "data_mode": "shared"}, NAME, "k", viewer=VIEWER)
+    assert raised.value.code == "feature_disabled"
+    assert runs.live._reader_capability(Query(name=NAME, sql="", description=None, max_rows=1, metric={"id": METRIC_ID})) == {}

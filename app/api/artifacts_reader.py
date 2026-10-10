@@ -3280,6 +3280,9 @@ def data_auto_refresh(ctx: DataContext = _DATA, live=_LIVE) -> Response:
     job was queued (one per artifact, deduplicated), ``200 {enqueued: false}``
     when nothing is due or the artifact is not in ``shared`` mode.
     """
+    from src.artifacts.filtered_runs import require_governance
+
+    require_governance()
     if (ctx.artifact.get("data_mode") or "none") != "shared":
         return _data_json({"enqueued": False})
     names = live.auto_refresh_candidates(ctx.artifact)

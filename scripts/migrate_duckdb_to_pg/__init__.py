@@ -97,6 +97,7 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "agent_tool_approvals": ["agent_id", "grant_key"],
     "mcp_source_member_access": ["source_id"],
     "chat_upload_conversions": ["upload_id"],
+    "metric_execution_policies": ["metric_id"],
     "metric_owners": ["metric_id"],
     "certified_query_checks": ["certification_id"],
     "mcp_source_status": ["source_id"],

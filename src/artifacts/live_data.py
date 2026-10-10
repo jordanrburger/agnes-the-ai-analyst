@@ -203,6 +203,10 @@ class LiveDataService:
         )
 
     def _reader_capability(self, query: Any) -> dict[str, Any]:
+        from app.instance_config import get_metric_governance_enabled
+
+        if not get_metric_governance_enabled():
+            return {}
         capability: dict[str, Any] = {"reader_filters": [], "reader_time_range": False}
         if query.metric is None or not (query.reader_filters or query.reader_time_range):
             return capability
@@ -216,6 +220,8 @@ class LiveDataService:
 
     def manifest_for(self, artifact: dict, *, viewer: dict | None = None) -> dict:
         """What ``GET /p/{s}/data`` answers: queries, mode and freshness."""
+        from app.instance_config import get_metric_governance_enabled
+
         mode = artifact.get("data_mode") or "none"
         manifest = self.manifest(artifact) if mode != "none" else parse_manifest(None)
         rows = self._current_rows(artifact, manifest) if mode == "shared" else {}
@@ -226,6 +232,8 @@ class LiveDataService:
             cached = {**cached, "results": self._entitled(manifest, viewer, cached.get("results") or {})}
         now = datetime.now(UTC)
         due = self._auto_refresh_due(artifact, manifest, rows, now) if mode == "shared" and not withheld else set()
+        if not get_metric_governance_enabled():
+            due = set()
         queries = []
         for query in manifest.queries:
             entry: dict[str, Any] = {

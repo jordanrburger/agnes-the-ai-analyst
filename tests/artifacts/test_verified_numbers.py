@@ -144,6 +144,7 @@ def metrics(pg_engine, repos, catalog, sync_states, monkeypatch):
     monkeypatch.setattr("src.repositories.metric_repo", lambda: metric_repo, raising=False)
     monkeypatch.setattr("src.repositories.metric_approvals_repo", lambda: approvals, raising=False)
     monkeypatch.setattr("src.semantic.metric_approval.metric_approvals_repo", lambda: approvals)
+    monkeypatch.setattr("src.semantic.metric_approval.metric_execution_policies_repo", lambda: policies)
     monkeypatch.setattr("src.semantic.metric_approval.metric_owners_repo", lambda: Owners())
     monkeypatch.setattr("src.semantic.metric_approval.users_repo", lambda: Emails())
 
