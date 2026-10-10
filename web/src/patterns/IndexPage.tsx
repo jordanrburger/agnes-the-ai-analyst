@@ -61,7 +61,6 @@ export interface IndexCards<T> {
 export interface IndexPageSingle<T> {
   query: QueryLike<T[]>
   search?: IndexSearch<T>
-  /** Legacy toolbar control after the search. New lists use `views` and `facets`. */
   filter?: ReactNode
   facets?: ListFacets<T> & { noun?: string }
   display?: ReactNode
