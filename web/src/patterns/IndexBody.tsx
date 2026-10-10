@@ -238,6 +238,13 @@ export function IndexBody<T>({
   const selectableKeys = selection
     ? visibleRows.filter((row) => selection.selectable?.(row) ?? true).map(rowKey)
     : []
+  const selectableSignature = selectableKeys.join('\u0000')
+  useEffect(() => {
+    if (!selection || state !== 'ready') return
+    const keep = new Set(selectableSignature === '' ? [] : selectableSignature.split('\u0000'))
+    const pruned = [...selection.selected].filter((key) => keep.has(key))
+    if (pruned.length !== selection.selected.size) selection.onChange(new Set(pruned))
+  }, [selectableSignature, selection, state])
   const checkedCount = selection
     ? selectableKeys.filter((key) => selection.selected.has(key)).length
     : 0
@@ -269,6 +276,7 @@ export function IndexBody<T>({
         'index-card',
         onRowActivate && 'index-card--activatable',
         selectedKey === rowKey(row) && 'is-selected',
+        selection?.selected.has(rowKey(row)) && 'is-checked',
         rowClassName?.(row),
       ]
         .filter(Boolean)
@@ -276,6 +284,15 @@ export function IndexBody<T>({
       key={keyPrefix + rowKey(row)}
       {...rowActivation(row)}
     >
+      {selection && (selection.selectable?.(row) ?? true) && (
+        <span className="index-select__box index-card__select" data-row-actions>
+          <Checkbox
+            checked={selection.selected.has(rowKey(row))}
+            aria-label={selection.label(row)}
+            onCheckedChange={() => toggleRow(rowKey(row))}
+          />
+        </span>
+      )}
       <div className="index-card__body">{card?.(row)}</div>
       {rowActions && (
         <div className="index-card__actions" data-row-actions>

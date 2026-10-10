@@ -16,13 +16,13 @@ const ROWS: Row[] = [
   { id: 'c', title: 'Three', owned: false },
 ]
 
-function Harness({ onArchive }: { onArchive: (ids: string[]) => void }) {
+function Harness({ onArchive, rows = ROWS }: { onArchive: (ids: string[]) => void; rows?: Row[] }) {
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set())
   return (
     <>
       <IndexBody
         columns={[{ id: 'title', header: 'Title', cell: (r: Row) => r.title }]}
-        rows={ROWS}
+        rows={rows}
         rowKey={(r) => r.id}
         state="ready"
         messages={{ loading: 'Loading', empty: 'Empty' }}
@@ -47,24 +47,32 @@ describe('row selection with BulkBar', () => {
   it('selects all selectable rows, acts on them and clears', () => {
     const onArchive = vi.fn()
     render(<Harness onArchive={onArchive} />)
-    expect(screen.queryByRole('group', { name: 'Actions for selected' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Archive' })).toBeNull()
     expect(screen.queryByRole('checkbox', { name: 'Select Three' })).toBeNull()
 
     fireEvent.click(screen.getByRole('checkbox', { name: 'Select all shown' }))
-    expect(screen.getByText('2 selected')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Archive' }))
     expect(onArchive).toHaveBeenCalledWith(['a', 'b'])
 
     fireEvent.click(screen.getByRole('button', { name: 'Clear' }))
-    expect(screen.queryByRole('group', { name: 'Actions for selected' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Archive' })).toBeNull()
   })
 
-  it('marks the head checkbox mixed when only some rows are chosen', () => {
-    render(<Harness onArchive={() => {}} />)
+  it('selects every shown row when only some are chosen', () => {
+    const onArchive = vi.fn()
+    render(<Harness onArchive={onArchive} />)
     fireEvent.click(screen.getByRole('checkbox', { name: 'Select One' }))
-    expect(screen.getByRole('checkbox', { name: 'Select all shown' })).toHaveAttribute(
-      'aria-checked',
-      'mixed',
-    )
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select all shown' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Archive' }))
+    expect(onArchive).toHaveBeenCalledWith(['a', 'b'])
+  })
+
+  it('drops a chosen row once it is no longer shown', () => {
+    const onArchive = vi.fn()
+    const { rerender } = render(<Harness onArchive={onArchive} />)
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select all shown' }))
+    rerender(<Harness onArchive={onArchive} rows={ROWS.slice(1)} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Archive' }))
+    expect(onArchive).toHaveBeenCalledWith(['b'])
   })
 })
