@@ -684,6 +684,44 @@ FIELDS: dict[str, _Field] = {
         "unit": "KiB",
         "help": "The largest answer a reader can send through an artifact form, 1 KiB to 200 KiB.",
     },
+    "artifacts.limits.max_filtered_runs_per_hour": {
+        "label": "Filtered runs per report per hour",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "help": "How many filtered runs one report may start per hour. Cache hits are not counted. 0 means no cap.",
+    },
+    "artifacts.limits.max_filtered_runs_per_identity_per_hour": {
+        "label": "Filtered runs per account per hour",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "help": "How many filtered runs one backing account or viewer may start per hour across all reports. 0 means no cap.",
+    },
+    "artifacts.limits.max_filtered_cache_bytes_per_artifact": {
+        "label": "Filtered result cache per report",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "unit": "bytes",
+        "help": "How much filtered-result data one report may keep cached at a time. 0 means no cap.",
+    },
+    "artifacts.reports.recommended_design_system": {
+        "label": "Recommended report design system",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "help": "The design system a new report starts with, as name@version. Leave empty to start "
+        "without one. Existing reports keep the version they were created with.",
+    },
+    "artifacts.reports.recommended_content_system": {
+        "label": "Recommended report document type",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "help": "The document type a new report follows, as agnes/name@version or an item from the Store. "
+        "Leave empty to use the built-in decision report. A writing style is refused.",
+    },
     "session_analysis.enabled": {
         "label": "Learn from conversations",
         "area": "knowledge",
@@ -1276,6 +1314,15 @@ FIELDS: dict[str, _Field] = {
         "help": "A page with news about Agnes for everyone.",
         "control": "toggle",
     },
+    "features.metric_governance_enabled": {
+        "label": "Metric governance",
+        "area": "knowledge",
+        "group": "Optional pages",
+        "tier": "advanced",
+        "help": "Metric approvals, the Metrics catalog and verified numbers in "
+        "Artifacts. Off by default.",
+        "control": "toggle",
+    },
     "features.knowledge_digests_enabled": {
         "label": "Show knowledge digests page",
         "area": "knowledge",
@@ -1346,16 +1393,6 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Lets the MCP server start faster on Windows by skipping some "
         "console setup. Off by default until verified on Windows.",
-    },
-    "features.artifacts_list_preview": {
-        "label": "Offer new artifacts list preview",
-        "area": "integrations",
-        "group": "Artifacts",
-        "tier": "basic",
-        "help": "Invites every user to try the new artifacts list, with a "
-        "banner, a preview page and a thumbs vote with optional "
-        "comment. Off hides all of it.",
-        "hidden": "internal",
     },
     "features.issue_reports_enabled": {
         "label": "Show Report a problem",
@@ -1910,230 +1947,6 @@ FIELDS: dict[str, _Field] = {
         "help": "How strictly AI answers must follow a required format. Strict only "
         "accepts native support, json adds a fallback, auto tries everything and "
         "is most compatible.",
-    },
-    "corporate_memory.distribution_mode": {
-        "label": "How optional items reach users",
-        "area": "knowledge",
-        "group": "Corporate memory",
-        "tier": "advanced",
-        "help": "How optional memory items reach people. Required items "
-        "always reach their audience. Other modes narrow or widen "
-        "the optional channel only.",
-    },
-    "corporate_memory.approval_mode": {
-        "label": "How new knowledge gets approved",
-        "area": "knowledge",
-        "group": "Corporate memory",
-        "tier": "basic",
-        "help": "Knowledge Agnes finds can wait for an admin, go live right "
-        "away, or go live only when Agnes is confident.",
-        "control": "radio",
-        "option_labels": {
-            "review_queue": ["An admin approves each item", "Safest. Recommended"],
-            "threshold": ["Only confident items go live", "The rest wait for review"],
-            "auto_publish": ["Everything goes live", "Fastest, least control"],
-        },
-        "essential": 27,
-    },
-    "corporate_memory.auto_publish_min_confidence": {
-        "label": "Auto-publish above confidence",
-        "area": "knowledge",
-        "group": "Corporate memory",
-        "tier": "advanced",
-        "help": "With threshold approval, items scoring at or "
-        "above this publish automatically and the rest go "
-        "to review. A number from 0 to 1.",
-    },
-    "corporate_memory.review_period_months": {
-        "label": "Re-review approved items every",
-        "area": "knowledge",
-        "group": "Corporate memory",
-        "tier": "basic",
-        "unit": "months",
-        "help": "Meant to flag approved items for re-review. Nothing reads this yet, so changing it has no effect.",
-        "hidden": "unused",
-    },
-    "corporate_memory.notify_on_new_items": {
-        "label": "Notify admins of new items",
-        "area": "knowledge",
-        "group": "Corporate memory",
-        "tier": "advanced",
-        "help": "Sends every admin a desktop notification when a "
-        "collection run leaves new items waiting for review. On by "
-        "default.",
-    },
-    "corporate_memory.sources.claude_local_md.enabled": {
-        "label": "Collect from CLAUDE.local.md files",
-        "area": "knowledge",
-        "group": "Corporate memory",
-        "tier": "advanced",
-        "help": "Collects memory from analysts' local notes "
-        "files in a nightly run. Turn off to stop that "
-        "collection. On by default.",
-    },
-    "corporate_memory.sources.session_transcripts.enabled": {
-        "label": "Collect from session transcripts",
-        "area": "knowledge",
-        "group": "Corporate memory",
-        "tier": "advanced",
-        "help": "Learns from analyst session transcripts, "
-        "checked every 15 minutes. Turn off to "
-        "skip transcripts. On by default.",
-    },
-    "corporate_memory.sources.session_transcripts.max_turns_per_session": {
-        "label": "Turns read per session",
-        "area": "server",
-        "group": "Knowledge & memory",
-        "tier": "advanced",
-        "unit": "turns",
-        "help": "How many turns of each session transcript are read. Longer sessions are cut to this many.",
-    },
-    "corporate_memory.sources.session_transcripts.detection_types": {
-        "label": "Signals to extract",
-        "area": "knowledge",
-        "group": "Corporate memory",
-        "tier": "advanced",
-        "help": "Which signals to pick up from "
-        "sessions: corrections, "
-        "confirmations and unprompted "
-        "definitions. Others are dropped.",
-    },
-    "corporate_memory.extraction.model": {
-        "label": "Memory extraction model",
-        "area": "knowledge",
-        "group": "Corporate memory",
-        "tier": "advanced",
-        "help": "The AI model that extracts memory items. Empty uses the main AI model from the AI settings.",
-    },
-    "corporate_memory.extraction.sensitivity_check": {
-        "label": "AI safety check per item",
-        "area": "knowledge",
-        "group": "Corporate memory",
-        "tier": "advanced",
-        "help": "Runs an AI safety check on each collected item. "
-        "Turn off to save cost, and items are still added "
-        "without that check. On by default.",
-    },
-    "corporate_memory.extraction.contradiction_check": {
-        "label": "Contradiction check",
-        "area": "knowledge",
-        "group": "Corporate memory",
-        "tier": "advanced",
-        "help": "Shows whether contradiction checking is on. It "
-        "currently has no effect, since nothing reads "
-        "this switch yet.",
-        "hidden": "unused",
-    },
-    "corporate_memory.confidence.base": {
-        "label": "Base confidence per source",
-        "area": "knowledge",
-        "group": "Corporate memory",
-        "tier": "advanced",
-        "help": "Starting confidence score for each source type, as a number "
-        "from 0 to 1. Keys are the source, optionally with a signal "
-        "type.",
-        "hidden": "internal",
-    },
-    "corporate_memory.confidence.modifiers": {
-        "label": "Confidence modifiers",
-        "area": "knowledge",
-        "group": "Corporate memory",
-        "tier": "advanced",
-        "help": "Bonus amounts added to a source's base score when "
-        "optional signals are present. Outer keys match the base "
-        "score keys.",
-        "hidden": "internal",
-    },
-    "corporate_memory.confidence.decay.mode": {
-        "label": "Confidence decay curve",
-        "area": "knowledge",
-        "group": "Corporate memory",
-        "tier": "advanced",
-        "help": "How an item's confidence fades over time: steadily "
-        "(linear) or by halving over a fixed period "
-        "(exponential).",
-        "hidden": "internal",
-    },
-    "corporate_memory.confidence.decay.half_life_months": {
-        "label": "Decay half-life",
-        "area": "knowledge",
-        "group": "Corporate memory",
-        "tier": "advanced",
-        "unit": "months",
-        "help": "With exponential decay, the months it takes confidence to halve.",
-        "hidden": "internal",
-    },
-    "corporate_memory.confidence.decay.decay_rate_monthly": {
-        "label": "Monthly decay rate",
-        "area": "knowledge",
-        "group": "Corporate memory",
-        "tier": "advanced",
-        "help": "With linear decay, how much confidence is lost each month.",
-        "hidden": "internal",
-    },
-    "corporate_memory.confidence.decay.floor": {
-        "label": "Minimum confidence per source",
-        "area": "knowledge",
-        "group": "Corporate memory",
-        "tier": "advanced",
-        "help": "The lowest confidence each source can fade to. Items never decay below it.",
-        "hidden": "internal",
-    },
-    "corporate_memory.contradiction_detection.enabled": {
-        "label": "Contradiction detection",
-        "area": "knowledge",
-        "group": "Corporate memory",
-        "tier": "advanced",
-        "help": "Meant to find items that contradict each "
-        "other. Nothing reads this yet, so it "
-        "currently has no effect.",
-        "hidden": "unused",
-    },
-    "corporate_memory.contradiction_detection.max_candidates": {
-        "label": "Contradiction candidates per item",
-        "area": "knowledge",
-        "group": "Corporate memory",
-        "tier": "advanced",
-        "help": "Meant to cap how many contradiction candidates are checked per new item. Nothing reads this yet.",
-        "hidden": "unused",
-    },
-    "corporate_memory.entity_resolution.enabled": {
-        "label": "Entity resolution",
-        "area": "knowledge",
-        "group": "Corporate memory",
-        "tier": "advanced",
-        "help": "Meant to match different names for the same thing. "
-        "Nothing reads this yet, so it currently has no "
-        "effect.",
-        "hidden": "unused",
-    },
-    "corporate_memory.entity_resolution.entities": {
-        "label": "Entity vocabulary",
-        "area": "knowledge",
-        "group": "Corporate memory",
-        "tier": "advanced",
-        "help": "A list of known business terms by category, such "
-        "as metrics and products. Nothing reads this yet, "
-        "so it currently has no effect.",
-        "hidden": "unused",
-    },
-    "corporate_memory.domain_owners": {
-        "label": "Domain owners",
-        "area": "knowledge",
-        "group": "Corporate memory",
-        "tier": "basic",
-        "help": "The admin emails responsible for each knowledge domain. Each "
-        "key is a domain name and each value a list of emails.",
-        "hidden": "unused",
-    },
-    "corporate_memory.domains": {
-        "label": "Knowledge domains",
-        "area": "knowledge",
-        "group": "Corporate memory",
-        "tier": "basic",
-        "help": "The knowledge domains analysts can target, for example finance or "
-        "product. Each one needs an owner listed under domain owners.",
-        "hidden": "unused",
     },
     "corporate_memory_v2.enabled": {
         "label": "Turn on rebuilt corporate memory",
@@ -2842,6 +2655,15 @@ FIELDS: dict[str, _Field] = {
         "help": "How many different people's conversations must support a proposal before "
         "it is applied automatically. Between 1 and 50.",
     },
+    "corporate_memory_v2.trust_upstream_approval": {
+        "label": "Trust notes Kai already approved",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "Apply a note a Keboola Kai admin already approved without a second person, "
+        "when its check passes. Applies nothing yet, because memory checks aren't built.",
+        "control": "toggle",
+    },
     "voice.switchboard_number": {
         "label": "Switchboard number",
         "area": "ai",
@@ -2877,14 +2699,6 @@ _ONLY_WHEN_RULES: list[tuple[tuple[str, ...], _OnlyWhen]] = [
     (
         ("data_source.snowflake.private_key_env", "data_source.snowflake.private_key_passphrase_env"),
         {"key": "data_source.snowflake.auth_type", "values": ["key_pair"]},
-    ),
-    (
-        ("corporate_memory.confidence.decay.half_life_months",),
-        {"key": "corporate_memory.confidence.decay.mode", "values": ["exponential"]},
-    ),
-    (
-        ("corporate_memory.confidence.decay.decay_rate_monthly",),
-        {"key": "corporate_memory.confidence.decay.mode", "values": ["linear"]},
     ),
 ]
 

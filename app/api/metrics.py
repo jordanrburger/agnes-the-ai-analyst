@@ -165,6 +165,10 @@ async def list_metrics(
     the rows; ``domain``, ``source`` and ``model`` may repeat, OR within one. Governance filters are ignored on the DuckDB backend, where rows
     carry ``approval.state`` ``unavailable``.
     """
+    from app.instance_config import get_metric_governance_enabled
+
+    if not get_metric_governance_enabled():
+        include, owner, state, preset = None, None, None, None
     if view != "full" or include or any((q, domain, source, model, no_model, owner, state, preset)):
         from app.api.metric_catalog import build_catalog
 
@@ -215,9 +219,15 @@ async def get_metric(
     denial_id = _first_inaccessible_table(metric, allowed)
     if denial_id is not None:
         raise HTTPException(status_code=403, detail=table_not_in_stack_message(denial_id))
+    from app.instance_config import get_metric_governance_enabled
+
+    if not get_metric_governance_enabled():
+        return with_description_text(decode_json_objects(metric))
     from app.api.metric_catalog import detail_extras
 
-    block = approval_block(metric)
+    from app.api.certified_queries import can_see_reference
+
+    block = approval_block(metric, lambda cert: cert is not None and can_see_reference(user, cert))
     return {
         **with_description_text(decode_json_objects(metric)),
         "approval": block,
@@ -273,10 +283,18 @@ async def delete_metric(
 
 
 def _drop_governance(metric_id: str, user: dict) -> None:
-    from src.repositories import RequiresPostgresBackend, metric_approvals_repo, metric_owners_repo
+    from src.repositories import (
+        RequiresPostgresBackend,
+        metric_approvals_repo,
+        metric_execution_policies_repo,
+        metric_owners_repo,
+        metric_reference_links_repo,
+    )
 
     try:
+        metric_execution_policies_repo().delete(metric_id)
         revoked = metric_approvals_repo().revoke_active(metric_id, user["id"], "metric deleted")
+        metric_reference_links_repo().delete(metric_id)
         owner = metric_owners_repo().get(metric_id)
         if owner:
             metric_owners_repo().delete(metric_id)

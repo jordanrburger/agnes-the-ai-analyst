@@ -71,7 +71,7 @@ function CatalogTableDetailRoute() {
       notes={(t) => <KeyGotchas table={t} />}
       sections={(t) => mainSections(t, canChat, { term: columnSearch, setTerm: setColumnSearch })}
       aside={asideSections}
-      loading={<StateView state="loading" message="Loading table…" />}
+      loading="Loading table…"
       failed={<StateView state="failed" message="Failed to load this table." />}
       notFound={<StateView state="not_found" message="This table no longer exists." />}
     >

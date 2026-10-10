@@ -113,7 +113,7 @@ function CatalogPackageDetailRoute() {
       sections={(pkg) => mainSections(pkg, canChat, { term: tableSearch, setTerm: setTableSearch })}
       wide
       variant="showcase"
-      loading={<StateView state="loading" message="Loading package…" />}
+      loading="Loading package…"
       failed={<StateView state="failed" message="Failed to load this package." />}
       notFound={<StateView state="not_found" message="This package no longer exists." />}
     >

@@ -16,8 +16,10 @@ import { ClassicPageLink } from '../../../features/admin-server-config/TransferA
 import { useServerConfig } from '../../../features/admin-server-config/useServerConfig'
 import { StateView } from '../../../patterns'
 import { SettingsOverview } from '../../../patterns/SettingsOverview'
+import { ServerConfigPending } from '../../../features/admin-server-config/ServerConfigPending'
 
 export const Route = createFileRoute('/admin/server-config/')({
+  pendingComponent: ServerConfigPending,
   component: ServerConfigOverviewRoute,
 })
 
@@ -54,7 +56,7 @@ function ServerConfigOverviewRoute() {
       historyHref={HISTORY_HREF}
       search={{ index: searchIndex, synonyms: SYNONYMS, answers }}
       actions={() => <ClassicPageLink />}
-      loading={<StateView state="loading" message="Loading settings…" />}
+      loading="Loading settings…"
       failed={<StateView state="failed" message="Failed to load settings" />}
     />
   )

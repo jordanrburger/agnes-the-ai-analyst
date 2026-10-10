@@ -95,8 +95,10 @@ to remove it, delete the file from its collection and the table goes with it.
 ## 3. Group tables into data packages
 
 A data package is the thing people receive. You share packages, not
-individual tables. Open [Data packages](/admin/data-packages) to create a
-package, add tables to it and describe it.
+individual tables. Open [Data packages](/admin/data-packages) and choose **New** → **New
+package** to create one, then add tables to it and describe it. The page lists
+data packages and memory domains together, grouped by kind; **Display** can
+group them by sharing instead, and search and **Filter** cover both.
 
 Build packages around a job or a team, for example "Sales pipeline" or
 "Finance close". Don't build one package per source. A clear name and
@@ -462,8 +464,11 @@ and `/api/admin/telemetry/identities`.
   transcripts, with cost and outcome, to review how people actually use
   {{ brand }}.
 - [Adoption](/admin/adoption): who is using {{ brand }}, and how often.
-- [Corporate memory](/admin/corporate-memory): review and approve
-  knowledge before it reaches everyone.
+- [Corporate memory](/admin/corporate-memory): create the memory domains
+  that group corporate memory, and share each one with the groups that
+  should receive it. Proposals for new knowledge are reviewed with
+  `agnes admin memory proposals`, see
+  [Knowledge and memory](/documentation/corporate-memory).
 
 ## Best practices
 

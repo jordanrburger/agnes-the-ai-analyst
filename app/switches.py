@@ -554,7 +554,23 @@ SWITCHES: tuple[Switch, ...] = (
             "The rebuilt corporate memory. Session analysis records what users teach, "
             "correct or find missing as memory signals (GET /api/memory/signals). Adds one "
             "LLM call per lesson found, not per conversation. Needs `session_analysis` on. "
-            "Postgres-only. While on, the legacy `corporate_memory` settings are hidden."
+            "Postgres-only. While off, no corporate memory is delivered."
+        ),
+    ),
+    Switch(
+        name="memory_trust_upstream_approval",
+        config_keys=("corporate_memory_v2", "trust_upstream_approval"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Applies a create or update proposal that came from a note Keboola Kai already approved without a "
+            "second person, when its memory check passes, it names one domain, has no conflict or directive "
+            "finding and an organisation-wide audience. Inert until memory checks exist. Needs "
+            "`corporate_memory_v2` on."
         ),
     ),
     Switch(
@@ -635,23 +651,6 @@ SWITCHES: tuple[Switch, ...] = (
             "Artifacts: self-contained HTML/Markdown documents published at a stable "
             "link on a dedicated host, with versions, comments, Reader/Commenter/Editor roles "
             "and design systems. Off by default."
-        ),
-    ),
-    Switch(
-        name="artifacts_list_preview",
-        config_keys=("features", "artifacts_list_preview"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Offers every user two new artifacts lists to compare, /artifacts-preview (a "
-            "sidebar) and /artifacts-filters (search and filters): a banner on /artifacts "
-            "invites them and each page collects visits and a thumbs vote with an optional, "
-            "admin-visible comment. Off hides the banner, both pages and the feedback API. "
-            "Requires artifacts and the Postgres app-state backend."
         ),
     ),
     Switch(
@@ -971,6 +970,27 @@ SWITCHES: tuple[Switch, ...] = (
             "shown a setup path that cannot work for them. This hides UI ONLY: the MCP protocol "
             "endpoints (/api/mcp/http, /api/mcp/sse) keep serving in-network clients regardless "
             "of this switch."
+        ),
+    ),
+    Switch(
+        name="metric_governance",
+        config_keys=("features", "metric_governance_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Metric governance: metric approvals and owners, the Metrics catalog "
+            "(/metric-catalog), and verified numbers from metrics in Artifacts "
+            "and certified queries (plus the requests that will join them). Off by "
+            "default. Off: /metric-catalog answers 404, /api/metric-approvals/* and "
+            "/api/admin/metric-owners/* answer 404 feature_disabled, metric "
+            "responses carry no approval block, /api/certified-queries* and "
+            "/api/admin/certified-quer* answer 404 feature_disabled, publishing a "
+            "metric or certified query entry in an Artifact's queries.json is "
+            "refused and existing ones are served as unverified, and the All metrics tab of /semantic-layer works as before."
         ),
     ),
     Switch(

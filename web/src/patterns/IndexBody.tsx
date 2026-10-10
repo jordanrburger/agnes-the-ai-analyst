@@ -6,6 +6,8 @@ import {
   type MouseEvent as ReactMouseEvent,
   type ReactNode,
 } from 'react'
+import { GroupHeadRow, GroupToggle, type GroupHeadProps } from './groupToggle'
+import { SkeletonCards, SkeletonRows } from './PageSkeleton'
 import { StateView, type ViewState } from './StateView'
 
 /* app/web/static/js/table_scroll_cue.js binds every `.data-table-wrap` it can
@@ -81,6 +83,7 @@ export interface IndexBodyProps<T> {
   onRowActivate?: (row: T) => void
   groups?: IndexGroup<T>[]
   selection?: RowSelection<T>
+  groupHead?: GroupHeadProps
 }
 
 export interface IndexGroup<T> {
@@ -89,36 +92,6 @@ export interface IndexGroup<T> {
   /** Replaces the row count beside the label ("3 requests"). */
   countLabel?: ReactNode
   rows: T[]
-}
-
-function GroupToggle({
-  label,
-  count,
-  countLabel,
-  open,
-  onToggle,
-}: {
-  label: ReactNode
-  count: number
-  countLabel?: ReactNode
-  open: boolean
-  onToggle: () => void
-}) {
-  return (
-    <button type="button" className="fbar-grouptoggle" aria-expanded={open} onClick={onToggle}>
-      <svg className="fbar-group__caret" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-        <path
-          d="m6 9 6 6 6-6"
-          stroke="currentColor"
-          strokeWidth="2"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
-      </svg>
-      <span className="fbar-group__title">{label}</span>
-      <span className="fbar-group__n">{countLabel ?? count}</span>
-    </button>
-  )
 }
 
 const ROW_ACTIVATE_EXEMPT_SELECTOR = [
@@ -218,6 +191,7 @@ export function IndexBody<T>({
   onRowActivate,
   groups,
   selection,
+  groupHead,
 }: IndexBodyProps<T>) {
   const rowActivation = useRowActivation(onRowActivate)
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set())
@@ -346,7 +320,9 @@ export function IndexBody<T>({
     // state message or the rows, in every state.
     return (
       <>
-        {state !== 'ready' ? (
+        {state === 'loading' ? (
+          <SkeletonCards label={message} />
+        ) : state !== 'ready' ? (
           message !== undefined && <StateView state={state} message={message} />
         ) : groups ? (
           groups.map((group) => {
@@ -414,6 +390,7 @@ export function IndexBody<T>({
             a new one on a new element. The body keeps the DS `Table.*`
             leaves, which carry no such finding. */}
         <thead>
+          {groupHead && <GroupHeadRow colSpan={colSpan} {...groupHead} />}
           <tr>
             {selection && (
               <th className="index-select">
@@ -437,7 +414,8 @@ export function IndexBody<T>({
           </tr>
         </thead>
         <Table.Body>
-          {state !== 'ready' && message !== undefined && (
+          {state === 'loading' && <SkeletonRows columns={colSpan} label={message} />}
+          {state !== 'ready' && state !== 'loading' && message !== undefined && (
             <StateView state={state} message={message} asRow={{ colSpan }} />
           )}
           {state === 'ready' && !groups && (rows ?? []).map((row) => renderRow(row))}

@@ -99,6 +99,8 @@ from cli.commands.artifact import artifact_app
 from cli.commands.attachment import attachment_app
 from cli.commands.auth import auth_app
 from cli.commands.catalog import catalog_app
+from cli.commands.certification_request import certification_request_app
+from cli.commands.certified_query import certified_query_app
 from cli.commands.changelog import changelog_app
 from cli.commands.chat import chat_app
 from cli.commands.collections import collections_app
@@ -549,6 +551,8 @@ app.add_typer(setup_app, name="setup", rich_help_panel=_PANEL_GETTING_STARTED)
 
 # --- Data & Queries ---
 app.add_typer(catalog_app, name="catalog", rich_help_panel=_PANEL_DATA_QUERIES)
+app.add_typer(certified_query_app, name="certified-query", rich_help_panel=_PANEL_DATA_QUERIES)
+app.add_typer(certification_request_app, name="certification-request", rich_help_panel=_PANEL_DATA_QUERIES)
 app.add_typer(schema_app, name="schema", rich_help_panel=_PANEL_DATA_QUERIES)
 app.command("describe", rich_help_panel=_PANEL_DATA_QUERIES)(describe)
 # `agnes sample <table>` — shorthand for `agnes describe <table> -n 5`.

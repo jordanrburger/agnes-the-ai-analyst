@@ -68,7 +68,6 @@ from src.repositories import (
     RequiresPostgresBackend,
     access_policy_revisions_repo,
     audit_repo,
-    knowledge_repo,
     profile_repo,
     store_entities_repo,
     store_submissions_repo,
@@ -1152,7 +1151,14 @@ _ARTIFACTS_EDITABLE_OBJECT_STORE_KEYS: frozenset[str] = frozenset({"endpoint_url
 #: The one `artifacts.limits` leaf an admin edits at runtime: the byte cap on a
 #: reader's answer to an artifact's form. Read per call (`service()` rebuilds
 #: from `artifacts_limits()`), so a save applies to the next answer.
-_ARTIFACTS_EDITABLE_LIMITS_KEYS: frozenset[str] = frozenset({"form_response_max_bytes"})
+_ARTIFACTS_EDITABLE_LIMITS_KEYS: frozenset[str] = frozenset(
+    {
+        "form_response_max_bytes",
+        "max_filtered_runs_per_hour",
+        "max_filtered_runs_per_identity_per_hour",
+        "max_filtered_cache_bytes_per_artifact",
+    }
+)
 
 #: The top-level keys `_validate_artifacts_section` allows under `artifacts`.
 _ARTIFACTS_EDITABLE_TOP_KEYS: frozenset[str] = frozenset(
@@ -1166,7 +1172,12 @@ _ARTIFACTS_EDITABLE_TOP_KEYS: frozenset[str] = frozenset(
         "external_access",
         "object_store",
         "limits",
+        "reports",
     }
+)
+
+_ARTIFACTS_EDITABLE_REPORTS_KEYS: frozenset[str] = frozenset(
+    {"recommended_design_system", "recommended_content_system"}
 )
 
 
@@ -1197,7 +1208,7 @@ def _validate_artifacts_section(sections: dict[str, dict[str, Any]]) -> None:
                 f"artifacts.{unknown[0]} cannot be changed here; only artifacts.code_review.model, "
                 "artifacts.status_bars.*, artifacts.expiry_reminders.*, artifacts.usage_telemetry.* and "
                 "artifacts.chat.enabled, artifacts.chat.selection_images, artifacts.limits.form_response_max_bytes, "
-                "artifacts.external_access "
+                "artifacts.external_access, artifacts.reports.* "
                 "and artifacts.object_store.endpoint_url and region are editable at runtime. The rest of artifacts is set in "
                 "instance.yaml or by the deployment."
             ),
@@ -1363,8 +1374,22 @@ def _validate_artifacts_section(sections: dict[str, dict[str, Any]]) -> None:
         if extra:
             raise HTTPException(
                 status_code=422,
-                detail=f"artifacts.limits.{extra[0]} cannot be changed here; only artifacts.limits.form_response_max_bytes is.",
+                detail=(
+                    f"artifacts.limits.{extra[0]} cannot be changed here; only form_response_max_bytes, "
+                    "max_filtered_runs_per_hour, max_filtered_runs_per_identity_per_hour and "
+                    "max_filtered_cache_bytes_per_artifact are."
+                ),
             )
+        for field in (
+            "max_filtered_runs_per_hour",
+            "max_filtered_runs_per_identity_per_hour",
+            "max_filtered_cache_bytes_per_artifact",
+        ):
+            value = limits.get(field)
+            if value is not None and (isinstance(value, bool) or not isinstance(value, int) or value < 0):
+                raise HTTPException(
+                    status_code=422, detail=f"artifacts.limits.{field} must be a non-negative integer (0 disables)"
+                )
         from src.artifacts.service import MAX_DOCUMENT_COMMENT_BYTES
 
         cap = limits.get("form_response_max_bytes")
@@ -1375,8 +1400,68 @@ def _validate_artifacts_section(sections: dict[str, dict[str, Any]]) -> None:
                 status_code=422,
                 detail=f"artifacts.limits.form_response_max_bytes must be an integer from 1024 to {MAX_DOCUMENT_COMMENT_BYTES}",
             )
+    if "reports" in patch:
+        _validate_artifacts_reports(patch["reports"])
     if "object_store" in patch:
         _validate_artifacts_object_store(patch["object_store"])
+
+
+def _validate_artifacts_reports(reports: Any) -> None:
+    if not isinstance(reports, dict):
+        raise HTTPException(status_code=422, detail="artifacts.reports must be an object")
+    extra = sorted(k for k in reports if k not in _ARTIFACTS_EDITABLE_REPORTS_KEYS)
+    if extra:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"artifacts.reports.{extra[0]} cannot be changed here; only recommended_design_system "
+                "and recommended_content_system are."
+            ),
+        )
+    for key, value in reports.items():
+        if value is not None and not isinstance(value, str):
+            raise HTTPException(status_code=422, detail=f"artifacts.reports.{key} must be a string")
+
+
+def _validate_artifacts_reports_refs(sections: dict[str, dict[str, Any]], user: dict) -> None:
+    patch = sections.get("artifacts")
+    reports = patch.get("reports") if isinstance(patch, dict) else None
+    if not isinstance(reports, dict):
+        return
+    design_ref = (reports.get("recommended_design_system") or "").strip()
+    if design_ref:
+        from src.artifacts.errors import ArtifactError
+        from src.artifacts.service import ArtifactsService
+        from src.repositories import RequiresPostgresBackend, design_systems_repo
+
+        try:
+            ArtifactsService._check_design_system_ref(design_ref, design_systems_repo())
+        except RequiresPostgresBackend:
+            pass
+        except ArtifactError as exc:
+            raise HTTPException(
+                status_code=422,
+                detail=f"artifacts.reports.recommended_design_system {design_ref!r} is not usable: {exc}",
+            ) from exc
+    content_ref = (reports.get("recommended_content_system") or "").strip()
+    if content_ref:
+        from src.content_systems import resolve
+
+        try:
+            found = resolve.resolve(content_ref, str(user.get("id") or ""))
+        except resolve.ContentSystemError as exc:
+            raise HTTPException(
+                status_code=422,
+                detail=f"artifacts.reports.recommended_content_system {content_ref!r} is not usable: {exc}",
+            ) from exc
+        if found.content_kind != "structure":
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    f"artifacts.reports.recommended_content_system {content_ref!r} is a writing style; "
+                    "a report follows a document type"
+                ),
+            )
 
 
 def _validate_artifacts_object_store(object_store: Any) -> None:
@@ -2453,7 +2538,6 @@ _STATIC_EDITABLE_SECTIONS: tuple[str, ...] = (
     "server",
     "auth",
     "ai",
-    "corporate_memory",
     "materialize",
     "marketplace",
     "connectors",
@@ -2512,7 +2596,9 @@ _PARTIALLY_EDITABLE_LOCKED_SECTIONS: dict[str, str] = {
         "per selection) and artifacts.download_mode (redirect or stream) and "
         "artifacts.object_store.endpoint_url/region (how the artifact "
         "store is reached; its key pair is a separate vault secret) and "
-        "artifacts.limits.form_response_max_bytes (form answer size cap); the artifacts switch "
+        "artifacts.limits.form_response_max_bytes (form answer size cap), the three "
+        "artifacts.limits.max_filtered_* caps on reader-filtered runs and "
+        "artifacts.reports.* (the recommended report design and content system); the artifacts switch "
         "stays locked and _validate_artifacts_section refuses everything else"
     ),
     "data_apps": (
@@ -2552,6 +2638,11 @@ _PARTIAL_SECTION_LEAVES: dict[str, tuple[tuple[str, ...], ...]] = {
         ("object_store", "endpoint_url"),
         ("object_store", "region"),
         ("limits", "form_response_max_bytes"),
+        ("limits", "max_filtered_runs_per_hour"),
+        ("limits", "max_filtered_runs_per_identity_per_hour"),
+        ("limits", "max_filtered_cache_bytes_per_artifact"),
+        ("reports", "recommended_design_system"),
+        ("reports", "recommended_content_system"),
     ),
     "observability": (("otlp", "endpoint"),),
     "data_apps": (("deploy_wait_seconds",),),
@@ -2736,7 +2827,6 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "telegram": "restart",  # services/telegram_bot/bot.py reads instance.yaml ONCE at module import, in a separate process — restarting the API alone does not refresh it
     "data_source": "restart",  # cross-process: THIS process reads it live (resolved per call; reset_cache() explicitly clears connectors.bigquery.access.get_bq_access's cache), but reset_cache() drops only the in-process overlay — under a role-split deployment (api/gateway/worker as separate processes, a documented mode) the scheduler and workers keep extracting against the pre-save coordinates until they are bounced, so a connection-settings save must not be reported as fully live; same reasoning as telegram above. NARROWED scope since D2.2/D2.3: this classification covers writes to THIS yaml overlay only — the Add-data wizard's Snowflake/Databricks panes (and every Keboola/BigQuery connection edit) now write the `source_connections` ROW instead (PUT/POST /api/admin/source-connections*), which every process reads live straight off the DB with no cache to bounce, so those saves carry no restart notice at all. A hand-edited `data_source.snowflake.*`/`data_source.databricks.*` yaml block is IGNORED (not merely stale) once a row of that type exists — connections_seed.py's own deprecation-warning pattern, not this restart flag — but still reachable (and still genuinely restart-classified) on an un-migrated instance with no row yet, or for a source this section still owns end-to-end (keboola's stack_url predates the registry too, though its own CRUD long since moved to source_connections as well).
     "support": "live",  # `intake_url` and `cutover_at` are read per send by the API and the worker (app/support_config.py::_setting -> get_value, no cache), and the scheduler re-derives its `support-sync` retry row and cadence (`support.retry_interval`) every minute (services/scheduler/__main__.py::reconcile_tick, #2855), so a save applies within a minute with no restart. An AGNES_SUPPORT_* environment override still needs a restart, but it locks the field read-only in the editor.
-    "corporate_memory": "live",
 }
 
 _KEY_EFFECT: dict[tuple[str, ...], str] = {
@@ -2766,7 +2856,6 @@ _SECTION_RESTART_TARGETS: dict[str, tuple[str, ...]] = {
     "auth": ("api",),
     "server": ("api", "gateway"),
     "data_source": ("scheduler", "worker"),
-    "corporate_memory": ("api", "worker"),
     "email": (),
     "telegram": (),
 }
@@ -3695,6 +3784,33 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 },
             },
         },
+        "reports": {
+            "kind": "object",
+            "hint": (
+                "What a new report starts from: the design system and the document type that are "
+                "recommended, applied when someone starts a report from the Artifact starter."
+            ),
+            "fields": {
+                "recommended_design_system": {
+                    "kind": "string",
+                    "default": "",
+                    "hint": (
+                        "A design system as <slug or id>@<version>, for example brand@3. Empty means none. "
+                        "Pinned to that version when a report is created, so changing it never restyles "
+                        "existing reports. Read per call, so a save applies immediately."
+                    ),
+                },
+                "recommended_content_system": {
+                    "kind": "string",
+                    "default": "",
+                    "hint": (
+                        "A document type as agnes/<slug>@<n> or <store item id>@<version>. Empty uses "
+                        "agnes/decision-report@1. A writing style is refused. Pinned when a report is "
+                        "created. Read per call, so a save applies immediately."
+                    ),
+                },
+            },
+        },
         "object_store": {
             "kind": "object",
             "hint": (
@@ -3733,6 +3849,30 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "hint": (
                         "Largest answer, in bytes, a reader may send through an artifact's form "
                         "(1024 to 204800, the document-comment size cap). Read per call, so a save applies to the next answer."
+                    ),
+                },
+                "max_filtered_runs_per_hour": {
+                    "kind": "int",
+                    "default": 60,
+                    "hint": (
+                        "Filtered runs of verified-metric entries one artifact may start per hour, "
+                        "cache hits not counted. 0 disables the cap. Read per call."
+                    ),
+                },
+                "max_filtered_runs_per_identity_per_hour": {
+                    "kind": "int",
+                    "default": 300,
+                    "hint": (
+                        "Filtered runs one data identity (the artifact's backing account, or a viewer) may start "
+                        "per hour across all artifacts. 0 disables the cap. Read per call."
+                    ),
+                },
+                "max_filtered_cache_bytes_per_artifact": {
+                    "kind": "int",
+                    "default": 33554432,
+                    "hint": (
+                        "Bytes of filtered results one artifact may hold in the cache at a time; past it new "
+                        "filtered runs wait. 0 disables the cap. Read per call."
                     ),
                 },
             },
@@ -3868,8 +4008,8 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "analysis on. Postgres-only. Takes effect on the next extraction, no restart. "
                 "Turning it on runs session analysis over existing history once more (facet "
                 "prompt version 2), which is how signals are captured from past conversations; "
-                "turning it off again triggers no new analysis. While on, the legacy "
-                "corporate_memory section is hidden from this page."
+                "turning it off again triggers no new analysis. While off, no corporate memory "
+                "is delivered."
             ),
         },
         "approval_policy": {
@@ -3888,6 +4028,17 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "int",
             "default": 2,
             "hint": "Under auto: how many different users' conversations must support a proposal. Clamped 1-50.",
+        },
+        "trust_upstream_approval": {
+            "kind": "bool",
+            "default": False,
+            "hint": (
+                "Apply a note a Keboola Kai project already approved without a person. Only a create or "
+                "update of a verified memory that names exactly one domain (the memory domain tagged to "
+                "the connection) and conflicts with nothing is applied; distinct-user support and "
+                "approval_policy are not consulted. Everything else still waits for a person. Memory "
+                "checks are not built yet, so this currently applies nothing."
+            ),
         },
     },
     "wallet": {
@@ -4571,6 +4722,17 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "home page rather than a publish form."
             ),
         },
+        "metric_governance_enabled": {
+            "kind": "bool",
+            "default": _flag_default("features", "metric_governance_enabled", False),
+            "hint": (
+                "Metric governance: metric approvals and owners, the Metrics catalog "
+                "(/metric-catalog), and verified numbers from metrics in Artifacts. "
+                "OFF by default. Off: the catalog pages and the approval and owner "
+                "APIs answer 404, metric responses carry no approval block, and "
+                "metric entries in an Artifact are not published or verified."
+            ),
+        },
         "chat_stream_block_sealing": {
             "kind": "bool",
             "default": _flag_default("features", "chat_stream_block_sealing", True),
@@ -4654,17 +4816,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "rest of the CLI loads, as it always does on macOS and Linux. OFF "
                 "by default until verified on Windows: the fast path skips the "
                 "console UTF-8 setup the full CLI performs."
-            ),
-        },
-        "artifacts_list_preview": {
-            "kind": "bool",
-            "default": _flag_default("features", "artifacts_list_preview", False),
-            "hint": (
-                "Offers every user two new artifacts lists to compare, /artifacts-preview "
-                "(a sidebar) and /artifacts-filters (search and filters): a banner on "
-                "/artifacts invites them and each page collects visits and a thumbs vote "
-                "with an optional, admin-visible comment. OFF hides the banner, both pages "
-                "and the feedback API. Requires artifacts and the Postgres app-state backend."
             ),
         },
         "issue_reports_enabled": {
@@ -5463,101 +5614,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "fallback. auto=all three layers including prompt-based JSON (most "
                 "compatible, least strict)."
             ),
-        },
-    },
-    # corporate_memory governance — optional. When the section is missing
-    # from instance.yaml the system runs in legacy democratic-wiki mode
-    # (no admin review). Schema mirrors config/instance.yaml.example
-    # lines 224-317; renderer handles arbitrary depth + arrays + maps.
-    "corporate_memory": {
-        "distribution_mode": {
-            "kind": "select",
-            "options": ["mandatory_only", "admin_curated", "hybrid"],
-            "default": "hybrid",
-            "hint": (
-                "How OPTIONAL (approved, non-required) items reach a user's "
-                "bundle/sync. Required (mandatory) items always reach their "
-                "target audience in every mode — this only ever narrows the "
-                "optional channel. mandatory_only / admin_curated = no "
-                "optional channel at all (admin_curated's voting is a "
-                "feedback signal for admins, not a distribution trigger); "
-                "hybrid = default — an approved item also reaches a caller "
-                "who has personally upvoted it. Enforced at "
-                "GET /api/memory/bundle, the per-domain markdown `agnes pull` "
-                "writes, and the sync-manifest md5 — all three call the same "
-                "predicate (select_distributable_items in app/api/memory.py)."
-            ),
-        },
-        "approval_mode": {
-            "kind": "select",
-            "options": ["review_queue", "auto_publish", "threshold"],
-            "default": "review_queue",
-            "hint": (
-                "How AI-extracted items enter the system. review_queue = admin "
-                "approval required (default); auto_publish = live immediately; "
-                "threshold = high-confidence auto, low-confidence to queue."
-            ),
-        },
-        "auto_publish_min_confidence": {
-            "kind": "float",
-            "default": 0.80,
-            "hint": (
-                "Only used when approval_mode='threshold'. Items with a "
-                "confidence score >= this auto-publish; below it, they go "
-                "to the review queue. An item an admin adds by hand is "
-                "scored 0.50, so the default (0.80) behaves like "
-                "review_queue."
-            ),
-        },
-        "review_period_months": {
-            "kind": "int",
-            "default": 6,
-            "hint": (
-                "How often approved/mandatory items are flagged for "
-                "re-review (months). Not yet wired — no scheduled "
-                "job reads this value or moves items to an expired state "
-                "yet; real item expiry is a standalone future feature."
-            ),
-        },
-        "notify_on_new_items": {
-            "kind": "bool",
-            "default": True,
-            "hint": "Send every admin a Notifications item for each new Corporate Memory item that waits for review.",
-        },
-        "extraction": {
-            "kind": "object",
-            "fields": {
-                "model": {
-                    "kind": "string",
-                    "default": "claude-haiku-4-5-20251001",
-                    "hint": (
-                        "Overrides extraction.model for the NER pass. Unset "
-                        "falls back to extraction.model, then the built-in "
-                        "default; only the model changes, credentials/provider "
-                        "stay shared."
-                    ),
-                },
-            },
-        },
-        "domain_owners": {
-            "kind": "map",
-            "key_kind": "string",
-            "value_kind": "array",
-            "value_item_kind": "string",
-            "hint": ("Per-domain admin emails. Key = domain name; value = email list."),
-        },
-        "domains": {
-            "kind": "array",
-            "item_kind": "string",
-            "default": [
-                "finance",
-                "engineering",
-                "product",
-                "data",
-                "operations",
-                "infrastructure",
-            ],
-            "hint": ("Knowledge domains analysts can target. Each must match a key in domain_owners."),
         },
     },
     # materialize — file-lock TTL for the concurrent-materialize safety net.
@@ -6703,14 +6759,6 @@ def _chat_flag_runtime_view(flag) -> tuple:
     return effective, ("config" if has_key else "default")
 
 
-def _visible_server_config_sections() -> list[str]:
-    from app.instance_config import legacy_corporate_memory_enabled
-
-    if legacy_corporate_memory_enabled():
-        return list(_EDITABLE_SECTIONS)
-    return [section for section in _EDITABLE_SECTIONS if section != "corporate_memory"]
-
-
 @router.get("/server-config")
 async def get_server_config(
     user: dict = Depends(require_admin),
@@ -6728,7 +6776,7 @@ async def get_server_config(
     # Surface every editable section so the UI renders them even when the
     # file omits them — operator can populate from scratch without manual
     # JSON edits.
-    visible_sections = _visible_server_config_sections()
+    visible_sections = list(_EDITABLE_SECTIONS)
     sections = {section: _project_partial_section(section, redacted.get(section, {})) for section in visible_sections}
     # Always surface the optional BQ knobs so the operator sees them in the
     # UI's JSON editor instead of having to know they exist (Phase J).
@@ -7236,6 +7284,7 @@ def update_server_config(
     _validate_voice_switchboard_number(scrubbed_sections)
     _validate_agents_section(scrubbed_sections)
     _validate_wallet_section(scrubbed_sections)
+    _validate_artifacts_reports_refs(scrubbed_sections, user)
     _probe_artifacts_code_review_model(scrubbed_sections, user)
 
     # Serialize read-modify-write across concurrent admin saves. Without the
@@ -15682,77 +15731,6 @@ def run_knowledge_digests(
         raise HTTPException(status_code=500, detail=audit_params["unhandled_error"])
 
     return {"ok": not summary.get("errors"), "details": summary}
-
-
-@router.post("/run-knowledge-migration")
-def run_knowledge_migration(
-    user: dict = Depends(require_admin),
-):
-    """Retroactively import knowledge items from knowledge.json into the DB.
-
-    One-time migration for instances where collect_all() ran before v0.71.60
-    (which added the DB sync step). Idempotent — items already in the DB are
-    skipped. Remove this endpoint after all instances have been migrated.
-    """
-    data_dir = Path(os.environ.get("DATA_DIR", "./data"))
-    knowledge_file = data_dir / "corporate-memory" / "knowledge.json"
-
-    try:
-        knowledge_data = json.loads(knowledge_file.read_text())
-    except FileNotFoundError:
-        knowledge_data = []
-    except (json.JSONDecodeError, OSError) as e:
-        raise HTTPException(status_code=500, detail=f"Failed to read knowledge.json: {e}")
-
-    if isinstance(knowledge_data, dict) and "items" in knowledge_data:
-        knowledge_data = list(knowledge_data["items"].values())
-    elif not isinstance(knowledge_data, list):
-        raise HTTPException(status_code=500, detail="knowledge.json has unexpected format")
-
-    count = 0
-    repo = knowledge_repo()
-    for item in knowledge_data:
-        if not isinstance(item, dict):
-            continue
-        item_id = item.get("id", "")
-        if not item_id:
-            continue
-        if repo.get_by_id(item_id):
-            continue
-        # Validate domain slug before INSERT to avoid a partial commit: create()
-        # does the INSERT first, then resolves the slug; if the slug is unknown
-        # it raises ValueError after the row is already committed, leaving an
-        # orphaned item that can never be re-migrated. Resolve upfront instead.
-        domain_slug = item.get("domain")
-        if domain_slug and not repo._resolve_domain_slug(domain_slug):
-            domain_slug = None
-        repo.create(
-            id=item_id,
-            title=item.get("title", ""),
-            content=item.get("content", ""),
-            category=item.get("category", ""),
-            source_user=item.get("source_user"),
-            tags=item.get("tags"),
-            status=item.get("status", "pending"),
-            confidence=item.get("confidence"),
-            domain=domain_slug,
-            entities=item.get("entities"),
-            source_type=item.get("source_type", "claude_local_md"),
-            source_ref=item.get("source_ref"),
-            sensitivity=item.get("sensitivity", "internal"),
-            is_personal=item.get("is_personal", False),
-        )
-        count += 1
-
-    audit_repo().log(
-        user_id=user.get("id"),
-        client_kind=client_kind_from_user(user),
-        action="run_knowledge_migration",
-        resource="job:knowledge-migration",
-        params={"knowledge_imported": count},
-    )
-
-    return {"ok": True, "knowledge_imported": count}
 
 
 # ---------------------------------------------------------------------------

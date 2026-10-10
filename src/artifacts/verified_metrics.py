@@ -4,7 +4,7 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from src.artifacts import provenance
+from src.artifacts import certified_entries, provenance
 from src.artifacts.errors import ArtifactError
 from src.artifacts.queries import MetricRefused, Query
 from src.semantic.metric_compiler import CompiledQuery, CompileError, compile_metric_request
@@ -14,11 +14,12 @@ APPROVAL_REVOKED = "approval_revoked"
 DEFINITION_CHANGED = "definition_changed"
 DATA_TOO_OLD = "data_too_old"
 
+FEATURE_DISABLED = "feature_disabled"
 SQL_ENTRY = "sql_entry"
 VIEWER_MODE = "viewer_mode"
 TRUNCATED = "truncated"
 
-WITHHOLDING_LAPSES = frozenset({APPROVAL_REVOKED, DEFINITION_CHANGED})
+WITHHOLDING_LAPSES = frozenset({APPROVAL_REVOKED, DEFINITION_CHANGED}) | certified_entries.WITHHOLDING_LAPSES
 
 
 @dataclass(frozen=True)
@@ -29,15 +30,26 @@ class Resolution:
     compiled: CompiledQuery | None = None
     approver_email: str | None = None
 
+    @property
+    def sql(self) -> str | None:
+        return self.compiled.sql if self.compiled is not None else None
+
 
 def _iso(value: datetime | None) -> str | None:
     return value.isoformat() if value is not None else None
 
 
 def pin_entry(query: Query) -> tuple[Query, str]:
+    from app.instance_config import get_metric_governance_enabled
     from src.repositories import metric_repo, table_registry_repo
     from src.semantic.metric_approval import STATE_APPROVED, STATE_UNAVAILABLE, approval_block
 
+    if not get_metric_governance_enabled():
+        raise ArtifactError(
+            "feature_disabled",
+            422,
+            "verified numbers from metrics are turned off on this instance",
+        )
     metric_id = query.metric_id
     metric = metric_repo().get(metric_id)
     if metric is None:
@@ -60,6 +72,9 @@ def pin_entry(query: Query) -> tuple[Query, str]:
     table = table_registry_repo().get(contract["table"])
     if table is None:
         raise MetricRefused(f"the table of metric {metric_id!r} is not registered")
+    unknown = sorted(set(query.reader_filters) - set(contract["dimensions"]))
+    if unknown:
+        raise MetricRefused(f"reader_filters name dimensions the approval does not cover: {', '.join(unknown)}")
     try:
         compiled = compile_metric_request(
             contract, query.request, today=datetime.now(UTC).date(), relation=table["name"]
@@ -96,7 +111,7 @@ def lapse_reason(query: Query, approval: dict[str, Any] | None, metric: dict[str
     return None
 
 
-def resolve_for_run(query: Query, now: datetime) -> Resolution:
+def resolve_for_run(query: Query, now: datetime, empty_filter_keys: tuple[str, ...] = ()) -> Resolution:
     from src.repositories import table_registry_repo
     from src.semantic.metric_approval import approver_emails
 
@@ -109,7 +124,9 @@ def resolve_for_run(query: Query, now: datetime) -> Resolution:
     table = table_registry_repo().get(contract["table"])
     if table is None:
         return Resolution(lapse=DEFINITION_CHANGED)
-    compiled = compile_metric_request(contract, query.request, today=now.date(), relation=table["name"])
+    compiled = compile_metric_request(
+        contract, query.request, today=now.date(), relation=table["name"], empty_filter_keys=empty_filter_keys
+    )
     emails = approver_emails([approval])
     return Resolution(
         approval=approval,
@@ -172,6 +189,11 @@ def _projection(
         "metric_id": query.metric_id if query is not None and is_metric else None,
         "metric_name": evidence.get("metric_name"),
         "approved_by_email": evidence.get("approved_by_email"),
+        "certified_query_slug": None,
+        "certified_query_title": None,
+        "certified_by_email": None,
+        "check_health": None,
+        "last_check_at": None,
         "data_as_of": evidence.get("data_as_of"),
         "expires_at": evidence.get("expires_at"),
         "checked_at": now.isoformat(),
@@ -187,7 +209,14 @@ def evaluate(
     has_object: bool,
     now: datetime,
     loaded: tuple[dict[str, Any] | None, dict[str, Any] | None] | None = None,
+    identity_user_id: str | None = None,
 ) -> dict[str, Any]:
+    if query is not None and query.certified is not None:
+        if mode != "shared":
+            return certified_entries.projection(query, "unverified", VIEWER_MODE, now)
+        return certified_entries.evaluate(
+            query, row=row, has_object=has_object, now=now, identity_user_id=identity_user_id
+        )
     if mode != "shared":
         return _projection(query, "unverified", VIEWER_MODE, now)
     if query is None or query.metric is None:
@@ -203,6 +232,10 @@ def evaluate(
     reason = lapse_reason(query, approval, metric)
     if reason is not None:
         return _projection(query, "lapsed", reason, now, evidence, result_id)
+    from app.instance_config import get_metric_governance_enabled
+
+    if not get_metric_governance_enabled():
+        return _projection(query, "unverified", FEATURE_DISABLED, now, evidence, result_id)
     if not has_object or not result_id:
         return _projection(query, "unverified", provenance.PROVENANCE_UNKNOWN, now, evidence)
     if evidence.get("unverified"):
@@ -218,6 +251,8 @@ def evaluate(
 
 
 def unavailable(query: Query | None, now: datetime) -> dict[str, Any]:
+    if query is not None and query.certified is not None:
+        return certified_entries.projection(query, "unverified", provenance.PROVENANCE_UNKNOWN, now)
     return _projection(query, "unverified", provenance.PROVENANCE_UNKNOWN, now)
 
 
@@ -226,6 +261,8 @@ def withholds_rows(verification: dict[str, Any]) -> bool:
 
 
 def detail(evidence: dict[str, Any] | None) -> dict[str, Any] | None:
+    if isinstance(evidence, dict) and evidence.get("kind") == certified_entries.KIND:
+        return certified_entries.detail(evidence)
     if not isinstance(evidence, dict) or evidence.get("kind") != "metric" or evidence.get("lapsed"):
         return None
     return {

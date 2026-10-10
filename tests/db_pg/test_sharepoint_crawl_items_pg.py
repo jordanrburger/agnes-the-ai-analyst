@@ -203,3 +203,20 @@ def test_counts_are_scoped_to_the_requested_kind(pg_engine, monkeypatch):
         empty=_EMPTY_DELTA,
     )
     assert repo.counts("conn-a", "crawl") == {"failed_items_count": 1, "empty_items_count": 0}
+
+
+def test_has_ctag_matches_only_the_named_kinds_and_the_exact_ctag(pg_engine, monkeypatch):
+    repo = _make_repo(pg_engine, monkeypatch)
+    repo.apply_delta(
+        "conn-a",
+        "crawl:b!drive1",
+        ctags=_delta(set_entries={"graph:1": "c1"}),
+        failed=_EMPTY_DELTA,
+        empty=_EMPTY_DELTA,
+    )
+
+    assert repo.has_ctag("conn-a", ["crawl", "crawl:b!drive1"], "graph:1", "c1") is True
+    assert repo.has_ctag("conn-a", ["crawl", "crawl:b!drive1"], "graph:1", "c0") is False
+    assert repo.has_ctag("conn-a", ["crawl"], "graph:1", "c1") is False
+    assert repo.has_ctag("conn-b", ["crawl:b!drive1"], "graph:1", "c1") is False
+    assert repo.has_ctag("conn-a", [], "graph:1", "c1") is False

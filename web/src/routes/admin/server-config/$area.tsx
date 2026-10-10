@@ -25,8 +25,10 @@ import { TransferActions } from '../../../features/admin-server-config/TransferA
 import { useServerConfig } from '../../../features/admin-server-config/useServerConfig'
 import { StateView } from '../../../patterns'
 import { SettingsArea } from '../../../patterns/SettingsArea'
+import { ServerConfigPending } from '../../../features/admin-server-config/ServerConfigPending'
 
 export const Route = createFileRoute('/admin/server-config/$area')({
+  pendingComponent: ServerConfigPending,
   component: ServerConfigAreaRoute,
 })
 
@@ -101,7 +103,7 @@ function ServerConfigAreaRoute() {
         ) : undefined
       }
       onSave={save}
-      loading={<StateView state="loading" message="Loading settings…" />}
+      loading="Loading settings…"
       failed={
         <StateView
           state="failed"

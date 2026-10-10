@@ -48,6 +48,7 @@ export interface NewArtifactDialogProps {
   publicLinks?: boolean
   defaultVisibility?: Visibility
   onCreated?: (artifact: CreatedArtifact) => void
+  preset?: { contentSystem?: string; writingStyle?: string; designSystem?: string }
 }
 
 export function openCreatedArtifact(artifact: CreatedArtifact) {
@@ -68,6 +69,7 @@ export function NewArtifactDialog({
   publicLinks = true,
   defaultVisibility = 'instance',
   onCreated = openCreatedArtifact,
+  preset,
 }: NewArtifactDialogProps) {
   const [choices, setChoices] = useState<Choices>({
     visibility: null,
@@ -75,6 +77,15 @@ export function NewArtifactDialog({
     writingStyle: NONE,
     designSystem: NONE,
   })
+  const [appliedPreset, setAppliedPreset] = useState(preset)
+  if (preset !== appliedPreset) {
+    setAppliedPreset(preset)
+    setChoices((prev) => ({
+      ...prev,
+      ...Object.fromEntries(Object.keys(appliedPreset ?? {}).map((key) => [key, NONE])),
+      ...preset,
+    }))
+  }
   return (
     <Modal open={open} onOpenChange={onOpenChange}>
       <Modal.Content
@@ -299,7 +310,7 @@ function NewArtifactForm({
               onValueChange={(next) => onChoices({ designSystem: next })}
             />
             <FormGroup.Help>
-              Manage them under <a href="/artifacts/design-systems">Design systems</a>.
+              Manage them under <a href="/artifacts?view=design-systems">Design systems</a>.
             </FormGroup.Help>
           </FormGroup>
         </div>

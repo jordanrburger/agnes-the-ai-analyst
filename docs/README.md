@@ -83,7 +83,7 @@ Deploying, configuring, and running an Agnes instance.
 - [`observability.md`](observability.md) — structured logs, metrics, and what each carries
 - [`session-telemetry-managed-machines.md`](session-telemetry-managed-machines.md) — pointing Claude Code and Codex on managed machines at the server's OTLP endpoint: token kinds, `managed-settings.json` and Codex machine-wide config, attribution and identity assignment
 - [`session-analysis.md`](session-analysis.md) — on-instance conversation facet extraction: corpora, config, incremental caching, reconciliation rules, cost
-- [`corporate-memory-v2.md`](corporate-memory-v2.md) — rebuilt corporate memory (M2a, M2b): the item store, the review queue, the `memory_domain_curation` grant, and the hourly improvement agent
+- [`corporate-memory-v2.md`](corporate-memory-v2.md) — corporate memory (the only store since the legacy `knowledge_items` store was removed in M7 part B, #3838): the item store, the review queue, the `memory_domain_curation` grant, the hourly improvement agent and delivery. The legacy governance design and v1 ADR are in [`archive/`](archive/README.md)
 - [`gcp-logging.md`](gcp-logging.md) — shipping container logs to Google Cloud Logging (fluentd driver + Ops Agent)
 - [`datadog-logging.md`](datadog-logging.md) — shipping container logs to Datadog instead (json-file driver + host agent)
 - [`load-testing.md`](load-testing.md) — measuring a live instance under concurrent load: throwaway identities, a journey driven over the web-chat WebSocket, and the server-side capture the dashboards cannot see
@@ -130,8 +130,6 @@ Working on the Agnes codebase.
 - [`planning/configuration-surface-map.md`](planning/configuration-surface-map.md) — map of every configuration and secret surface: layers, precedence, where env vars come from, the fleet, and findings ([drawing](planning/configuration-surface-map.html))
 - [`superpowers/specs/2026-09-21-single-source-config-design.md`](superpowers/specs/2026-09-21-single-source-config-design.md) — proposal: one store, one write path, a bootstrap-only environment tier, the fleet writing through the API ([drawing](superpowers/specs/2026-09-21-single-source-config.html))
 - [`STORE_GUARDRAILS.md`](STORE_GUARDRAILS.md) — flea-market upload guardrails (static checks + LLM review)
-- [`corporate-memory-governance.md`](corporate-memory-governance.md) — knowledge-distribution governance design
-- [`ADR-corporate-memory-v1.md`](ADR-corporate-memory-v1.md) — ADR: corporate-memory v1 decisions
 - [`llm-routing.md`](llm-routing.md) — design: provider-agnostic LLM routing
 - [`sample-data.md`](sample-data.md) — sample data generator (e-commerce schema, size presets)
 - [`theme-reference.html`](theme-reference.html) — web UI theme/color reference

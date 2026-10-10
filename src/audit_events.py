@@ -1612,6 +1612,58 @@ CATALOG: dict[str, AuditEvent] = {
     "metric.revoke": AuditEvent(
         "metric.revoke", "mutation", "A metric owner or admin revoked the approval of a business metric."
     ),
+    "certification_request.file": AuditEvent(
+        "certification_request.file",
+        "mutation",
+        "Someone (person or agent) asked for a metric or certified query to be certified, or added a vote to an open request.",
+    ),
+    "certification_request.vote": AuditEvent(
+        "certification_request.vote", "mutation", "Someone added a vote to an open certification request."
+    ),
+    "certification_request.resolve": AuditEvent(
+        "certification_request.resolve", "mutation", "An admin resolved a certification request."
+    ),
+    "metric.reference_set": AuditEvent(
+        "metric.reference_set",
+        "mutation",
+        "A metric owner or admin coupled a business metric to a certified query's result.",
+    ),
+    "metric.reference_clear": AuditEvent(
+        "metric.reference_clear",
+        "mutation",
+        "A metric owner or admin removed a business metric's certified query coupling.",
+    ),
+    "metric.policy_update": AuditEvent(
+        "metric.policy_update",
+        "mutation",
+        "A metric owner or admin changed whether reports may refresh the metric's numbers when a reader opens them.",
+    ),
+    "certified_query.create": AuditEvent(
+        "certified_query.create", "mutation", "A certified query (a parameterised SELECT answering a question) was created."
+    ),
+    "certified_query.update": AuditEvent(
+        "certified_query.update", "mutation", "A certified query's text, parameters or metric link was changed."
+    ),
+    "certified_query.delete": AuditEvent(
+        "certified_query.delete", "mutation", "A certified query was deleted and its certifications were revoked."
+    ),
+    "certified_query.certify": AuditEvent(
+        "certified_query.certify",
+        "mutation",
+        "A certified query was certified against a reference result by its owner or an admin.",
+    ),
+    "certified_query.revoke": AuditEvent(
+        "certified_query.revoke", "mutation", "The certifications of a certified query were revoked."
+    ),
+    "certified_query.owner_assign": AuditEvent(
+        "certified_query.owner_assign", "mutation", "An admin assigned or replaced the owner of a certified query."
+    ),
+    "certified_query.owner_remove": AuditEvent(
+        "certified_query.owner_remove", "mutation", "An admin removed the owner of a certified query."
+    ),
+    "certified_query.check_request": AuditEvent(
+        "certified_query.check_request", "mutation", "An admin queued an immediate check of a certified query."
+    ),
     "metric_definition.delete": AuditEvent(
         "metric_definition.delete", "mutation", "A business metric definition was deleted."
     ),
@@ -2565,6 +2617,11 @@ CATALOG: dict[str, AuditEvent] = {
         "artifact.data.refresh",
         "mutation",
         "An artifact's live data was refreshed (a shared refresh job was queued, or a viewer's own run).",
+    ),
+    "artifact.data.filtered_run": AuditEvent(
+        "artifact.data.filtered_run",
+        "mutation",
+        "A reader ran a verified-metric entry of an artifact with their own filters (served from cache or queued/run).",
     ),
     "artifact.code_review.complete": AuditEvent(
         "artifact.code_review.complete",

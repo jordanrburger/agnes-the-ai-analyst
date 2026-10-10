@@ -16,7 +16,7 @@ WRAPPED = {
     _purge.METRICS_PATH: "metrics",
 }
 BARE = (_purge.SEMANTIC_SOURCES_PATH, _purge.SEMANTIC_MODELS_PATH, _purge.MEMORY_DOMAINS_PATH)
-CONTENT_PATHS = (*WRAPPED, *BARE, _purge.STORE_ENTITIES_PATH, _purge.MEMORY_PATH)
+CONTENT_PATHS = (*WRAPPED, *BARE, _purge.STORE_ENTITIES_PATH)
 
 
 def _response(method: str, path: str, status: int, body: object = None) -> httpx.Response:
@@ -100,7 +100,7 @@ class FakeAdmin:
             return _response("GET", path, status, body)
         if path.startswith(f"{_purge.SEMANTIC_SOURCES_PATH}/"):
             return self._source_get(path)
-        later = params.get("skip", 0) > 0 or params.get("page", 1) > 1
+        later = params.get("skip", 0) > 0
         if later and path in self.later_page_response:
             status, body = self.later_page_response[path]
             return _response("GET", path, status, body)
@@ -114,11 +114,6 @@ class FakeAdmin:
         if path == _purge.STORE_ENTITIES_PATH:
             page = rows[params["skip"] : params["skip"] + params["limit"]]
             return _response("GET", path, 200, {"items": page, "total": len(rows)})
-        if path == _purge.MEMORY_PATH:
-            assert params["exclude_personal"] == "false"
-            size = params["per_page"]
-            page = rows[(params["page"] - 1) * size : params["page"] * size]
-            return _response("GET", path, 200, {"items": page, "total_pages": max(1, -(-len(rows) // size))})
         return _response("GET", path, 200, rows)
 
     def _owned(self, source_id: str) -> list[dict]:
@@ -148,12 +143,6 @@ class FakeAdmin:
                     if row["id"] == model_id:
                         row["sync_mode"] = "detached"
             return _response("POST", path, status, body)
-        if path.startswith(f"{_purge.MEMORY_REVOKE_PATH}?item_id="):
-            item_id = path.partition("=")[2]
-            for row in self.content[_purge.MEMORY_PATH]:
-                if row["id"] == item_id:
-                    row["status"] = "revoked"
-            return _response("POST", path, 200, {"id": item_id, "status": "revoked"})
         raise AssertionError(f"unexpected POST {path}")
 
     def _delete_model(self, path: str) -> httpx.Response:
@@ -367,11 +356,6 @@ def _content(admin: FakeAdmin) -> None:
         {"id": f"manual/_/{SQL}northwind/aov", "name": "aov"},
         {"id": "revenue/net_revenue", "name": "net_revenue"},
     ]
-    admin.content[_purge.MEMORY_PATH] = [
-        {"id": "m1", "title": f"{PREFIX}Net revenue definition", "status": "approved"},
-        {"id": "m2", "title": f"{PREFIX}Old fact", "status": "revoked"},
-        {"id": "m3", "title": "Team fact", "status": "approved"},
-    ]
     admin.content[_purge.MEMORY_DOMAINS_PATH] = [
         {"id": "md1", "slug": f"{PREFIX}revenue", "name": f"{PREFIX}Revenue"},
         {"id": "md2", "slug": "finance", "name": "Finance"},
@@ -400,7 +384,6 @@ def test_every_content_kind_of_the_run_is_removed_before_the_personas():
     assert admin.deleted[13] == "/api/admin/data-packages/p1"
     assert admin.posted == [
         (f"/api/admin/semantic-models/ossie_upload/ss1/{SQL}up_support/detach", {"confirm_detach": True}),
-        ("/api/memory/admin/revoke?item_id=m1", _purge.REVOKE_BODY),
     ]
     assert result.failures == []
     assert result.leftovers == []
@@ -408,7 +391,6 @@ def test_every_content_kind_of_the_run_is_removed_before_the_personas():
     assert left[_purge.AGENTS_PATH] == ["ag3", "ag4"]
     assert left[_purge.METRICS_PATH] == ["revenue/net_revenue"]
     assert left[_purge.SEMANTIC_MODELS_PATH] == ["manual/_/finance"]
-    assert [r["status"] for r in admin.content[_purge.MEMORY_PATH]] == ["revoked", "revoked", "approved"]
 
 
 def test_an_already_detached_model_is_still_deleted():
@@ -554,21 +536,18 @@ def test_design_systems_with_artifacts_off_are_skipped_and_the_rest_purged():
     assert result.leftovers == []
 
 
-def test_store_and_memory_listings_are_read_page_by_page(monkeypatch):
+def test_store_listing_is_read_page_by_page(monkeypatch):
     monkeypatch.setattr(_purge, "STORE_PAGE", 1)
-    monkeypatch.setattr(_purge, "MEMORY_PAGE", 1)
     admin = FakeAdmin()
     _content(admin)
     result = purge(admin, PREFIX)
     assert {"/api/store/entities/se1?hard=true", "/api/store/entities/se2?hard=true"} <= set(admin.deleted)
-    assert ("/api/memory/admin/revoke?item_id=m1", _purge.REVOKE_BODY) in admin.posted
     assert result.leftovers == []
 
 
-@pytest.mark.parametrize("path", [_purge.STORE_ENTITIES_PATH, _purge.MEMORY_PATH])
-def test_a_later_page_that_is_unavailable_stops_the_purge(monkeypatch, path):
+def test_a_later_page_that_is_unavailable_stops_the_purge(monkeypatch):
+    path = _purge.STORE_ENTITIES_PATH
     monkeypatch.setattr(_purge, "STORE_PAGE", 1)
-    monkeypatch.setattr(_purge, "MEMORY_PAGE", 1)
     admin = FakeAdmin()
     _content(admin)
     admin.later_page_response[path] = (503, {"detail": {"error": "storage_unavailable"}})

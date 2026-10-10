@@ -481,9 +481,7 @@ def default_model() -> str:
     branch simply does not go through it — the endpoint is the authority on
     what it serves.
 
-    Otherwise: ``corporate_memory.extraction.model`` (where corporate-memory
-    extraction reads its own) wins, then a top-level ``extraction.model``,
-    then :data:`FALLBACK_MODEL`. Tier names (``haiku``/``sonnet``/``opus``)
+    Otherwise: ``extraction.model``, then :data:`FALLBACK_MODEL`. Tier names (``haiku``/``sonnet``/``opus``)
     are resolved to concrete ids by the shared factory, and a typo raises
     there rather than at first call.
     """
@@ -495,11 +493,9 @@ def default_model() -> str:
     try:
         from app.instance_config import get_value
 
-        for path in (("corporate_memory", "extraction", "model"), ("extraction", "model")):
-            value = get_value(*path, default="")
-            if isinstance(value, str) and value.strip():
-                raw = value.strip()
-                break
+        value = get_value("extraction", "model", default="")
+        if isinstance(value, str) and value.strip():
+            raw = value.strip()
     except Exception:  # noqa: BLE001 — no config package/instance.yaml is fine
         raw = ""
     if not raw:

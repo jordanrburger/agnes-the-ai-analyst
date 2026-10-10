@@ -392,6 +392,9 @@ _HARNESS_SERVER_ERRORS: dict[str, tuple[int, str]] = {
     "GET /chats": (
         -1,
         "reads app.state.chat_config, which only the ASGI lifespan sets; the docker smoke run covers it",
+    ),    "GET /_legacy/chats": (
+        -1,
+        "reads app.state.chat_config, which only the ASGI lifespan sets; the docker smoke run covers it",
     ),
 }
 

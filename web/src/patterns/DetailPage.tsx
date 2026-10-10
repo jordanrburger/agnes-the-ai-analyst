@@ -2,6 +2,7 @@ import type { ReactNode } from 'react'
 import { ApiError } from '../api/errors'
 import type { QueryLike } from './IndexPage'
 import { PageHeader, type PageHeaderProps } from './PageHeader'
+import { PageSkeleton } from './PageSkeleton'
 import { SectionCard } from './SectionCard'
 
 export interface DetailSection {
@@ -94,7 +95,7 @@ export function DetailPage<T>({
   variant = 'default',
   children,
 }: DetailPageProps<T>) {
-  if (query.isPending) return <>{loading}</>
+  if (query.isPending) return <PageSkeleton kind="detail" label={loading} />
   if (query.isError) {
     if (isNotFound(query.error)) return <>{notFound}</>
     return failed !== undefined ? <>{failed}</> : null

@@ -3,8 +3,15 @@ import { useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useAppToast } from '../../components/Toaster'
 import { DetailPage, StateView, type DetailSection } from '../../patterns'
+import {
+  MetricReference,
+  type MetricReferenceBlock,
+} from '../../features/certified-queries/MetricReference'
+import { LinkedQueries } from '../../features/certified-queries/LinkedQueries'
 import { metricsApi } from '../../features/metrics/api'
 import { ApprovalSection } from '../../features/metrics/ApprovalSection'
+import { certificationApi } from '../../features/metrics/certificationApi'
+import { RequestCertification } from '../../features/metrics/RequestCertification'
 import { StateBadge, metricTitle } from '../../features/metrics/columns'
 import { DefinitionSection } from '../../features/metrics/DefinitionSection'
 import { LeaveGuard } from '../../features/metrics/LeaveGuard'
@@ -19,6 +26,7 @@ export const Route = createFileRoute('/metric-catalog/$')({
 function MetricDetailRoute() {
   const { api } = Route.useRouteContext()
   const client = useMemo(() => metricsApi(api), [api])
+  const certification = useMemo(() => certificationApi(api), [api])
   const toast = useAppToast()
   const href = useRouterState({ select: (state) => state.location.href })
   const metricId = metricIdFromHref(href)
@@ -50,6 +58,35 @@ function MetricDetailRoute() {
           />
         ) : null,
     },
+    ...(row.approval?.reference
+      ? [
+          {
+            id: 'reference',
+            title: 'Certified reference',
+            body: <MetricReference reference={row.approval.reference as MetricReferenceBlock} />,
+          },
+        ]
+      : []),
+    {
+      id: 'certified-queries',
+      title: 'Certified queries',
+      body: <LinkedQueries api={api} metricId={row.id} />,
+    },
+    ...(row.approval?.state === 'none'
+      ? [
+          {
+            id: 'certification',
+            title: 'Certification',
+            body: (
+              <RequestCertification
+                client={certification}
+                metric={{ id: row.id, label: metricTitle(row) }}
+                toast={toast}
+              />
+            ),
+          },
+        ]
+      : []),
   ]
 
   return (
@@ -64,7 +101,7 @@ function MetricDetailRoute() {
           : { href: METRICS_PATH, label: 'Metrics' },
       })}
       sections={sections}
-      loading={<StateView state="loading" message="Loading…" />}
+      loading="Loading…"
       failed={<StateView state="failed" message="Failed to load this metric." />}
       notFound={
         <StateView state="not_found" message="This metric does not exist or you cannot read it." />

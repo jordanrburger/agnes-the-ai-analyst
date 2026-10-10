@@ -12,6 +12,7 @@ from datetime import UTC, datetime
 import pyarrow as pa
 import pytest
 
+from app.api.ui_previews import PREVIEW_SWITCHES
 from tests.helpers.factories import (
     make_agent_zip,
     make_bad_desc_zip,
@@ -1542,51 +1543,10 @@ class TestMcpConnectConfigSmoke:
 
 
 class TestMemorySmoke:
-    def test_memory_list(self, seeded_app_both):
-        r = seeded_app_both["client"].get("/api/memory", headers=_admin_headers(seeded_app_both))
+    def test_memory_bundle_is_empty_while_corporate_memory_is_off(self, seeded_app_both):
+        r = seeded_app_both["client"].get("/api/memory/bundle", headers=_admin_headers(seeded_app_both))
         assert r.status_code == 200
-        body = r.json()
-        items = body if isinstance(body, list) else body.get("items", [])
-        assert isinstance(items, list)
-
-    def test_memory_create(self, seeded_app_both):
-        r = seeded_app_both["client"].post(
-            "/api/memory",
-            json={"title": "Smoke test fact", "content": "Revenue doubled QoQ in Q1.", "category": "business"},
-            headers=_admin_headers(seeded_app_both),
-        )
-        assert r.status_code == 201
-        assert "id" in r.json()
-
-    def test_memory_stats(self, seeded_app_both):
-        r = seeded_app_both["client"].get("/api/memory/stats", headers=_admin_headers(seeded_app_both))
-        assert r.status_code == 200
-
-    def test_memory_provenance(self, seeded_app_both):
-        rc = seeded_app_both["client"].post(
-            "/api/memory",
-            json={"title": "Prov test", "content": "Revenue doubled QoQ in Q1.", "category": "business"},
-            headers=_admin_headers(seeded_app_both),
-        )
-        assert rc.status_code == 201
-        item_id = rc.json()["id"]
-        r = seeded_app_both["client"].get(f"/api/memory/{item_id}/provenance", headers=_admin_headers(seeded_app_both))
-        assert r.status_code == 200
-
-    def test_memory_vote(self, seeded_app_both):
-        rc = seeded_app_both["client"].post(
-            "/api/memory",
-            json={"title": "Vote test", "content": "Revenue doubled QoQ in Q1.", "category": "business"},
-            headers=_admin_headers(seeded_app_both),
-        )
-        assert rc.status_code == 201
-        item_id = rc.json()["id"]
-        r = seeded_app_both["client"].post(
-            f"/api/memory/{item_id}/vote",
-            json={"vote": 1},
-            headers=_admin_headers(seeded_app_both),
-        )
-        assert r.status_code == 200
+        assert r.json()["approved"] == [] and r.json()["mandatory"] == []
 
 
 # ---------------------------------------------------------------------------
@@ -5021,15 +4981,17 @@ class TestTelemetryIngestAdminSmoke:
 
 
 class TestUiPreviewsSmoke:
-    def test_routes_answer_per_backend(self, seeded_app_both):
+    def test_routes_answer_per_backend(self, seeded_app_both, monkeypatch):
+        monkeypatch.setitem(PREVIEW_SWITCHES, "example-preview", "example_preview")
+        monkeypatch.setattr("app.api.ui_previews.switch_value", lambda _name: False)
         s = seeded_app_both
         c = s["client"]
         calls = (
-            c.get("/api/ui-previews/artifacts-list", headers=_analyst_headers(s)),
-            c.put("/api/ui-previews/artifacts-list/feedback", json={"vote": 1}, headers=_analyst_headers(s)),
-            c.post("/api/ui-previews/artifacts-list/visit", headers=_analyst_headers(s)),
+            c.get("/api/ui-previews/example-preview", headers=_analyst_headers(s)),
+            c.put("/api/ui-previews/example-preview/feedback", json={"vote": 1}, headers=_analyst_headers(s)),
+            c.post("/api/ui-previews/example-preview/visit", headers=_analyst_headers(s)),
         )
-        summary = c.get("/api/admin/ui-previews/artifacts-list/feedback", headers=_admin_headers(s))
+        summary = c.get("/api/admin/ui-previews/example-preview/feedback", headers=_admin_headers(s))
         if s["backend"] != "pg":
             for r in (*calls, summary):
                 _assert_issue_501(r)

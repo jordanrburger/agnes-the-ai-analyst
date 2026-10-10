@@ -4,7 +4,7 @@ import sqlalchemy as sa
 
 from tests.db_pg.test_artifacts_api_pg import _skip_unless_pg
 
-KEY = "artifacts-list"
+KEY = "example-preview"
 
 
 def _repo():

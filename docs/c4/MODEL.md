@@ -204,11 +204,10 @@ Artifacts list, filters, preview and access requests, design- and content-system
 
 *Component · React*
 
-The caller's agent memories and memory mining, issue reports (reused by /admin/issues), the notification inbox and agent schedules and runs.
+The caller's agent memories, issue reports (reused by /admin/issues), the notification inbox and agent schedules and runs.
 
 - Uses:
   - → `apiAgentsApi` Agent profiles API — Agent memories and schedules [HTTPS]
-  - → `apiKnowledgeApi` Corporate memory and knowledge API — Memory mining [HTTPS]
   - → `apiIssues` Issue reports and support mirror — Issue reports [HTTPS]
   - → `apiOnboarding` Onboarding and self-service API — Notification inbox [HTTPS]
   - → `spaPatterns` Page patterns — Page patterns [in-process]
@@ -509,7 +508,7 @@ Every app-state repository, one module per table family: identity and grants, th
   - ← `apiAudit` Audit log — audit_log rows [in-process]
   - ← `apiGrants` Grant resolution — resource_grants, groups and memberships [in-process]
   - ← `apiRepoFactory` Repositories factory — Constructs the class registered for the active backend [in-process]
-  - ← `apiKnowledgeSearch` Knowledge search — Candidate chunks, knowledge items, metrics and glossary [in-process]
+  - ← `apiKnowledgeSearch` Knowledge search — Candidate chunks, memory items, metrics and glossary [in-process]
 
 ##### App-state schema models — `apiAppStateSchema`
 
@@ -654,7 +653,7 @@ Per connection and table BigQuery enforcement: service reads with the connection
 
 *Component · FastAPI, Arrow*
 
-/api/catalog profiles, /api/v2 catalog, schema, sample and scan (the snapshot path, Arrow IPC), metrics CRUD with owners and contract-bound approvals (Postgres-only), column-metadata CRUD, a read-only glossary (written only by the semantic projection), and the scheduled BigQuery metadata refresh. where_validator.py is the single predicate perimeter before BigQuery; the v2 quota is per process, so caps multiply per replica.
+/api/catalog profiles, /api/v2 catalog, schema, sample and scan (the snapshot path, Arrow IPC), metrics CRUD with owners and contract-bound approvals (Postgres-only), certified queries whose parameterised SELECT is certified against a reference result run as the query's owner and certification requests with votes and an admin queue (Postgres-only), column-metadata CRUD, a read-only glossary (written only by the semantic projection), and the scheduled BigQuery metadata refresh. where_validator.py is the single predicate perimeter before BigQuery; the v2 quota is per process, so caps multiply per replica.
 
 - Uses:
   - → `apiQuery` Query API — Reuses the query guards and quota for sample and scan [in-process]
@@ -792,23 +791,19 @@ Fetches Ossie documents (upload, git, or a connection adapter for the Keboola Me
 
 *Component · FastAPI*
 
-Corporate memory: knowledge items, voting, governance and contradictions, memory domains, opt-in and PII-scanned memory mining, knowledge digests, unified /api/knowledge/search and the authoring suggestions queue. Renders approved items into .claude/rules/km\_\*.md for both the laptop pull and the chat sandbox. Search resolves the caller's grants fail-closed before it fans out.
+Corporate memory: memory domains, memory signals, the proposal review queue and memory items, the delivery bundle and the detection-run ledger, knowledge digests, unified /api/knowledge/search and the authoring suggestions queue. Renders the memory items that reach a caller into .claude/rules/km\_\*.md for both the laptop pull and the chat sandbox. Search resolves the caller's grants fail-closed before it fans out.
 
 - Uses:
   - → `apiKnowledgeSearch` Knowledge search — Fans one query over collections, knowledge and tables [in-process]
-  - → `wkMemoryCapture` Corporate memory capture — Collector, governance and contradiction detection [in-process]
-  - → `wkLlmClient` LLM extraction client — Auto-tagging and the detector dry run [in-process]
-  - → `wkAnonymize` Anonymization — Detects dialable contact details in notes [in-process]
-  - → `appState` App state — knowledge_items, memory domains, digests and suggestions [SQL]
+  - → `wkMemoryCapture` Corporate memory capture — Proposal review and item retirement [in-process]
+  - → `appState` App state — memory_items, proposals, memory domains, digests and suggestions [SQL]
 - Used by:
   - ← `gwWorkspace` Workspace and profile staging — Corporate memory as .claude/rules/km\_\*.md [in-process]
-  - ← `wkSessionAnalysis` Session facet analysis — Next-action suggestion normalization [in-process]
   - ← `cliPull` Pull and distribution sync — Memory bundle, knowledge digests and knowledge packages [HTTPS]
   - ← `cliQuery` Query, catalog and snapshots — /api/knowledge/search [HTTPS]
   - ← `cliMcp` Stdio MCP server — knowledge_search tool [HTTPS]
   - ← `cliAdminContent` Admin commands for content and observability — Memory, memory domains and digests [HTTPS]
   - ← `spaAdminStore` Admin pages for the store and marketplaces — Studio domains, authoring suggestions and digests [HTTPS]
-  - ← `spaPersonal` Personal pages — Memory mining [HTTPS]
 
 ##### Collections and fact graph API — `apiCollectionsApi`
 
@@ -863,10 +858,10 @@ ingest_file routes one file: tabular files become parquet published atomically u
 
 *Component · Python, Postgres FTS*
 
-Hybrid retrieval over the caller's granted Collection chunks (lexical overlap plus optional local embeddings), unified fan-out across chunks, knowledge items, table cards, metrics and glossary, and DuckDB full-text index maintenance. RBAC is the caller's job; an empty grant set returns nothing, never everything.
+Hybrid retrieval over the caller's granted Collection chunks (lexical overlap plus optional local embeddings), unified fan-out across chunks, memory items, table cards, metrics and glossary, and DuckDB full-text index maintenance. RBAC is the caller's job; an empty grant set returns nothing, never everything.
 
 - Uses:
-  - → `apiRepositories` App-state repositories — Candidate chunks, knowledge items, metrics and glossary [in-process]
+  - → `apiRepositories` App-state repositories — Candidate chunks, memory items, metrics and glossary [in-process]
   - → `appState` App state — BM25 indexes on the DuckDB backend [DuckDB]
 - Used by:
   - ← `apiRepositories` App-state repositories — BM25 indexes on the DuckDB backend [in-process]
@@ -1335,7 +1330,6 @@ The /api/admin core (server-config overlay, table registry and access-policy aut
   - → `apiSourceAccess` BigQuery enforcement modes — Gates registry and data-project changes on BigQuery enforcement modes [in-process]
   - → `apiStore` Store guardrails — Store moderation re-runs, blocked-bundle purge and stuck-review reaping [in-process]
   - → `wkSessionCollector` Session collector — Runs the session collector on the scheduler's call [in-process]
-  - → `wkMemoryCapture` Corporate memory capture — Refreshes the corporate-memory catalog on the scheduler's call [in-process]
   - → `wkOrchestrator` SyncOrchestrator — Rebuilds the master views in the request after a remote Keboola row is registered, in every role; after a BigQuery materialization only when this process holds the worker role [in-process]
 - Used by:
   - ← `scheduler` Scheduler — run-\* maintenance endpoints [HTTP + bearer]
@@ -1436,7 +1430,7 @@ A per-processor runner over Claude Code and Codex session transcripts in /data/u
   - → `wkSessionAnalysis` Session facet analysis — Facet decisions shared with the chat driver [in-process]
   - → `stateDisk` Instance data disk — Parses session transcripts [File]
   - → `appState` App state — Processor state, knowledge, usage and usage_turns [SQL]
-  - → `wkMemoryCapture` Corporate memory capture — Captures memory signals; scores confidence and detects contradictions [in-process]
+  - → `wkMemoryCapture` Corporate memory capture — Captures memory signals [in-process]
   - → `gwChatManager` ChatManager — Exports stale web-chat sessions to JSONL transcripts [in-process]
 - Used by:
   - ← `apiManifest` Distribution and sync API — Runs the usage processor on an uploaded session [in-process]
@@ -1669,7 +1663,7 @@ The /api/chat REST and WebSocket routes (sessions, streaming and join, uploads, 
   - → `gwRouting` Routing lease — Reads which replica owns a session [in-process]
   - → `gwFileIntake` File intake and previews — Upload type checks, office and deck previews, thumbnails [in-process]
   - → `gwArtifactChat` Ask Agnes in artifacts — Validates artifact bindings and grounds reader selections [in-process]
-  - → `gwGrounding` Answer grounding and suggestions — Sources verdict, document links, follow-ups and suggested starters [in-process]
+  - → `gwGrounding` Answer grounding and suggestions — Sources verdict, document links and suggested starters [in-process]
   - → `gwProvider` Sandbox providers — Lists, previews and downloads session files from the engine sandbox [in-process]
   - → `apiCollectionsIngest` Collections ingestion — Saves a session file or chat upload to the Library [in-process]
 - Used by:
@@ -1843,7 +1837,7 @@ Runs agents called as an API: one-shot and durable agent jobs with the agent_job
 
 *Component · Python*
 
-Checks what an answer claims against the tool calls in the chat: resolves document claims to RBAC-safe links, derives artifact sources, and serves suggested starters, memory follow-ups and the data overview. A declared source no tool call touched is still shown, marked unverified; the verdict is advisory and recomputed on read, never stored.
+Checks what an answer claims against the tool calls in the chat: resolves document claims to RBAC-safe links, derives artifact sources, and serves suggested starters and the data overview. A declared source no tool call touched is still shown, marked unverified; the verdict is advisory and recomputed on read, never stored.
 
 - Uses:
   - → `apiAccess` Access gates — Checks RBAC before linking a document [in-process]
@@ -1851,7 +1845,7 @@ Checks what an answer claims against the tool calls in the chat: resolves docume
   - → `appState` App state — table_registry, usage ranking and document rows [SQL]
   - → `apiCatalog` Catalog and table metadata API — Column schemas and accessible metric definitions for the data overview [in-process]
 - Used by:
-  - ← `gwChatApi` Chat API — Sources verdict, document links, follow-ups and suggested starters [in-process]
+  - ← `gwChatApi` Chat API — Sources verdict, document links and suggested starters [in-process]
   - ← `gwChatManager` ChatManager — Builds the sources block from the turn's tool calls [in-process]
 
 ##### Ask Agnes in artifacts — `gwArtifactChat`
@@ -1963,7 +1957,7 @@ Durable jobs: lane slots claim with claim_next (FOR UPDATE SKIP LOCKED, a fresh 
   - → `wkCrawler` SharePoint crawler — corpus-extraction, folder reindex, ACL sync [in-process]
   - → `wkFacts` Fact extraction — sharepoint-facts-extraction [in-process]
   - → `wkMarketplaceSync` Marketplace sync — marketplaces-sync [in-process]
-  - → `wkMemoryCapture` Corporate memory capture — corporate-memory [in-process]
+  - → `wkMemoryCapture` Corporate memory capture — corporate-memory-improve [in-process]
   - → `wkSessionCollector` Session collector — session-collector [in-process]
   - → `wkKnowledgePackaging` Knowledge packaging and digests — knowledge-packaging [in-process]
   - → `wkArtifactsJobs` Artifacts maintenance jobs — artifacts blob delete, reconcile, summarize, code-review and usage jobs [in-process]
@@ -1974,7 +1968,7 @@ Durable jobs: lane slots claim with claim_next (FOR UPDATE SKIP LOCKED, a fresh 
   - → `coordination` Coordination backend — Per-job leases such as artifacts-refresh [Redis]
   - → `wkProductJobs` Agent, support, voice and wallet jobs — agent_run, agent-job-sweep, support-sync, voice and wallet jobs [in-process]
   - → `wkDeliveries` Outbound deliveries — Webhook, artifact watch, mention, expiry and agent-job-deliveries jobs [in-process]
-  - → `wkSessionAnalysis` Session facet analysis — session-facets, session-topics, conversation-export, client-session projection and next-action mining [in-process]
+  - → `wkSessionAnalysis` Session facet analysis — session-facets, session-topics, conversation-export and client-session projection [in-process]
   - → `apiInstanceAdmin` Instance admin and operations — analytics-rebuild materializes the BigQuery extract [in-process]
   - → `apiCollectionsApi` Collections and fact graph API — collections-purge runs the derived-table purge [in-process]
   - → `apiCollectionsIngest` Collections ingestion — collections-purge re-ingests the file [in-process]
@@ -2257,7 +2251,6 @@ Deterministic regex tier plus an optional LLM entity-recognition tier that repla
   - → `appState` App state — Reads or provisions the anonymization/hmac_key vault row [SQL]
 - Used by:
   - ← `apiPolicies` Table access policies — agnes_hmac keyed by the instance anonymization key [in-process]
-  - ← `apiKnowledgeApi` Corporate memory and knowledge API — Detects dialable contact details in notes [in-process]
   - ← `apiLlmObservability` LLM observability and cost — Anonymizes exported content [in-process]
   - ← `wkCrawler` SharePoint crawler — Anonymizes markdown before ingest [in-process]
   - ← `wkConvert` Document conversion — Builds its LLM client through the anonymization client factory [in-process]
@@ -2295,7 +2288,6 @@ A provider-agnostic structured-extraction client built from the instance ai bloc
   - → `apiEgressSafety` Egress allowlists and outbound safety — Base-URL host allowlist [in-process]
   - → `apiLlmObservability` LLM observability and cost — One trace per call [in-process]
 - Used by:
-  - ← `apiKnowledgeApi` Corporate memory and knowledge API — Auto-tagging and the detector dry run [in-process]
   - ← `apiCollectionsApi` Collections and fact graph API — Ontology drafting [in-process]
   - ← `apiBuilders` Builder assistants — Builder turn on the configured provider [in-process]
   - ← `apiArtifactsService` Artifacts service — Drafts decision suggestions [in-process]
@@ -2306,7 +2298,7 @@ A provider-agnostic structured-extraction client built from the instance ai bloc
   - ← `wkProductJobs` Agent, support, voice and wallet jobs — Voice-call summary [in-process]
   - ← `wkConvert` Document conversion — Model tier and Vertex settings for scan OCR and vision [in-process]
   - ← `wkFacts` Fact extraction — Model tier and Vertex settings [in-process]
-  - ← `wkMemoryCapture` Corporate memory capture — Catalog refresh, signal extraction, tagging and contradiction detection [in-process]
+  - ← `wkMemoryCapture` Corporate memory capture — Signal extraction and improvement proposals [in-process]
   - ← `wkSessionAnalysis` Session facet analysis — Facet extraction [in-process]
   - ← `wkKnowledgePackaging` Knowledge packaging and digests — Digest regeneration [in-process]
   - ← `wkArtifactsJobs` Artifacts maintenance jobs — Summary and code-review prompts [in-process]
@@ -2318,42 +2310,39 @@ A provider-agnostic structured-extraction client built from the instance ai bloc
 
 *Component · Python, LLM*
 
-Corporate memory capture and review: the signal pass over analysed conversations stores memory_signals; the improvement agent, run by the hourly corporate-memory-improve job and by a direct-only run an explicit remember or suggested note queues, decides each signal under a claim lease and drains explicit-capture signals one at a time; proposal review applies improvement proposals to memory_items within the user's curated domains, automatically under the auto approval policy, and hands an admin's decision on a semantic-layer proposal to the semantic layer engine, which writes the semantic annotation in the same transaction; corporate-memory-import copies legacy knowledge_items into memory_items; and the legacy corporate-memory job (a no-op when corporate_memory_v2 is on) sends every user's CLAUDE.local.md plus the catalog to one LLM call that must preserve item ids.
+Corporate memory capture and review: the signal pass over analysed conversations stores memory_signals; the improvement agent, run by the hourly corporate-memory-improve job and by a direct-only run an explicit remember or suggested note queues, decides each signal under a claim lease and drains explicit-capture signals one at a time; proposal review applies improvement proposals to memory_items within the user's curated domains, automatically under the auto approval policy, and hands an admin's decision on a semantic-layer proposal to the semantic layer engine, which writes the semantic annotation in the same transaction.
 
 - Uses:
-  - → `wkLlmClient` LLM extraction client — Catalog refresh, signal extraction, tagging and contradiction detection [in-process]
+  - → `wkLlmClient` LLM extraction client — Signal extraction and improvement proposals [in-process]
   - → `wkSessionAnalysis` Session facet analysis — Conversation records and knowledge-signal references [in-process]
   - → `wkAnonymize` Anonymization — Redacts contact details before storing [in-process]
-  - → `stateDisk` Instance data disk — Uploaded CLAUDE.local.md files and refresh hashes [File]
-  - → `appState` App state — knowledge_items, memory_signals with their claim leases, improvement proposals and detection runs [SQL]
+  - → `appState` App state — memory_signals with their claim leases, improvement proposals, memory_items and detection runs [SQL]
   - → `apiSemanticEngine` Semantic layer engine — Applies an approved semantic finding as a semantic annotation [in-process]
 - Used by:
-  - ← `apiKnowledgeApi` Corporate memory and knowledge API — Collector, governance and contradiction detection [in-process]
+  - ← `apiKnowledgeApi` Corporate memory and knowledge API — Proposal review and item retirement [in-process]
   - ← `apiAgentsApi` Agent profiles API — Stores explicit-capture memory signals from remember and a suggested note [in-process]
   - ← `apiAgentsApi` Agent profiles API — Queues a direct-only corporate-memory-improve run [job queue]
-  - ← `apiInstanceAdmin` Instance admin and operations — Refreshes the corporate-memory catalog on the scheduler's call [in-process]
-  - ← `apiSessionPipeline` Session pipeline — Captures memory signals; scores confidence and detects contradictions [in-process]
-  - ← `wkRuntime` Job runtime — corporate-memory [in-process]
-  - ← `wkSessionAnalysis` Session facet analysis — session-facets captures memory signals; next-action mining scores confidence [in-process]
+  - ← `apiSessionPipeline` Session pipeline — Captures memory signals [in-process]
+  - ← `wkRuntime` Job runtime — corporate-memory-improve [in-process]
+  - ← `wkSessionAnalysis` Session facet analysis — session-facets captures memory signals [in-process]
 
 ##### Session facet analysis — `wkSessionAnalysis`
 
 *Component · Python, LLM*
 
-Conversation facet extraction (deterministic facets, one structured LLM call with the transcript fenced as untrusted, reconciliation where recorded fact overrides the model) and the Postgres-only jobs around it: session-facets, session-topics fit and assign, conversation-export, client-session projection and next-action mining. The export advances its watermark only after a 2xx.
+Conversation facet extraction (deterministic facets, one structured LLM call with the transcript fenced as untrusted, reconciliation where recorded fact overrides the model) and the Postgres-only jobs around it: session-facets, session-topics fit and assign, conversation-export and client-session projection. The export advances its watermark only after a 2xx.
 
 - Uses:
   - → `wkLlmClient` LLM extraction client — Facet extraction [in-process]
   - → `webhookReceivers` Webhook receivers — Conversation export as NDJSON batches to an allowlisted endpoint [HTTPS]
   - → `appState` App state — Chat sessions and messages, facets, topics and export watermarks [SQL]
   - → `apiSessionTelemetry` Session telemetry and search — Conversation export records, client-session projection and usage events [in-process]
-  - → `wkMemoryCapture` Corporate memory capture — session-facets captures memory signals; next-action mining scores confidence [in-process]
-  - → `apiKnowledgeApi` Corporate memory and knowledge API — Next-action suggestion normalization [in-process]
+  - → `wkMemoryCapture` Corporate memory capture — session-facets captures memory signals [in-process]
 - Used by:
   - ← `apiUsage` Usage and sessions admin API — Queues session-facets and session-topics-fit [job queue]
   - ← `apiSessionTelemetry` Session telemetry and search — Queues client-session-projection [job queue]
   - ← `apiSessionPipeline` Session pipeline — Facet decisions shared with the chat driver [in-process]
-  - ← `wkRuntime` Job runtime — session-facets, session-topics, conversation-export, client-session projection and next-action mining [in-process]
+  - ← `wkRuntime` Job runtime — session-facets, session-topics, conversation-export and client-session projection [in-process]
   - ← `wkMemoryCapture` Corporate memory capture — Conversation records and knowledge-signal references [in-process]
 
 ##### Session collector — `wkSessionCollector`
@@ -2663,7 +2652,7 @@ Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, a
   - ← `apiJiraConnector` Jira connector — Jira token and webhook secret from the vault [SQL]
   - ← `apiSemanticApi` Semantic layer API — Semantic models, sources, feedback, mutes and semantic annotations [SQL]
   - ← `apiSemanticEngine` Semantic layer engine — semantic_models, their projections, semantic_annotations and semantic improvement proposals [SQL]
-  - ← `apiKnowledgeApi` Corporate memory and knowledge API — knowledge_items, memory domains, digests and suggestions [SQL]
+  - ← `apiKnowledgeApi` Corporate memory and knowledge API — memory_items, proposals, memory domains, digests and suggestions [SQL]
   - ← `apiCollectionsApi` Collections and fact graph API — Corpora, chunks, the fact graph and ontology drafts [SQL]
   - ← `apiCollectionsIngest` Collections ingestion — corpus_files, corpus_chunks and the derived table's registry row [SQL]
   - ← `apiKnowledgeSearch` Knowledge search — BM25 indexes on the DuckDB backend [DuckDB]
@@ -2722,7 +2711,7 @@ Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, a
   - ← `wkCrawler` SharePoint crawler — corpus_files, extraction_runs, connection state, mirrored groups and grants [SQL]
   - ← `wkAnonymize` Anonymization — Reads or provisions the anonymization/hmac_key vault row [SQL]
   - ← `wkFacts` Fact extraction — Graph facts, the LLM response cache and per-connection facts state [SQL]
-  - ← `wkMemoryCapture` Corporate memory capture — knowledge_items, memory_signals with their claim leases, improvement proposals and detection runs [SQL]
+  - ← `wkMemoryCapture` Corporate memory capture — memory_signals with their claim leases, improvement proposals, memory_items and detection runs [SQL]
   - ← `wkSessionAnalysis` Session facet analysis — Chat sessions and messages, facets, topics and export watermarks [SQL]
   - ← `wkKnowledgePackaging` Knowledge packaging and digests — Corpus chunks and files, file corpora and knowledge_digests [SQL]
   - ← `wkMarketplaceSync` Marketplace sync — marketplace_registry rows and sync state [SQL]
@@ -2818,7 +2807,6 @@ DATA_DIR outside the extracts tree: the instance.yaml overlay and .env overlay, 
   - ← `gwFileIntake` File intake and previews — Caches rendered deck slides [File]
   - ← `gwArtifactChat` Ask Agnes in artifacts — Writes selection images into the user's uploads directory [File]
   - ← `wkCrawler` SharePoint crawler — Per-connection state files on the frozen DuckDB backend [File]
-  - ← `wkMemoryCapture` Corporate memory capture — Uploaded CLAUDE.local.md files and refresh hashes [File]
   - ← `wkSessionCollector` Session collector — Copies home-directory transcripts into /data/user_sessions [File]
   - ← `wkKnowledgePackaging` Knowledge packaging and digests — Packaged knowledge files under DATA_DIR/knowledge [File]
   - ← `wkMarketplaceSync` Marketplace sync — Marketplace clones [File]

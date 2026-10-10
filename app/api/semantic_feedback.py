@@ -162,7 +162,8 @@ async def resolve_semantic_feedback(
     repository's guarded transition refuses to overwrite the first admin's
     note, so the queue never loses who actually fixed the thing.
     """
-    if repo.get(feedback_id) is None:
+    existing = repo.get(feedback_id)
+    if existing is None or existing.get("kind") != "issue":
         raise HTTPException(
             status_code=404,
             detail={"error": "unknown_feedback", "message": f"no semantic feedback {feedback_id!r}"},

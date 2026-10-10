@@ -791,7 +791,7 @@ def test_resource_grants_registered_with_fk_parents():
         "resource_id_table": ("table_registry", "id"),
         "resource_id_data_package": ("data_packages", "id"),
         "resource_id_memory_domain": ("memory_domains", "id"),
-        "resource_id_memory_item": ("knowledge_items", "id"),
+        "resource_id_memory_item": ("memory_items", "id"),
         "resource_id_recipe": ("recipes", "id"),
     }
 
@@ -838,6 +838,8 @@ def test_orphaned_fk_grant_skipped_with_warning(tmp_path, pg_with_schema, caplog
 def test_orphaned_grant_not_counted_as_missing_in_validation(tmp_path, pg_with_schema):
     """The intentionally-dropped orphan must not make validation fail —
     it is excluded from the 'missing' set, so checksum_match stays True."""
+    import sqlalchemy as sa
+
     from src.db import _ensure_schema
     from scripts.migrate_duckdb_to_pg import run_task, validate_task, TASKS
 
@@ -846,11 +848,16 @@ def test_orphaned_grant_not_counted_as_missing_in_validation(tmp_path, pg_with_s
     _ensure_schema(duck)
     duck.execute("INSERT INTO user_groups (id, name) VALUES ('g-test', 'Test')")
     duck.execute("INSERT INTO table_registry (id, name) VALUES ('real_tbl', 'Real')")
+    duck.execute("INSERT INTO knowledge_items (id, title) VALUES ('ki-legacy', 'Legacy')")
     duck.execute(
         "INSERT INTO resource_grants (id, group_id, resource_type, resource_id, "
         "resource_id_table) VALUES "
         "('grant-ok', 'g-test', 'table', 'real_tbl', 'real_tbl'), "
         "('grant-orphan', 'g-test', 'table', 'ghost_tbl', 'ghost_tbl')"
+    )
+    duck.execute(
+        "INSERT INTO resource_grants (id, group_id, resource_type, resource_id, "
+        "resource_id_memory_item) VALUES ('grant-legacy-item', 'g-test', 'memory_item', 'ki-legacy', 'ki-legacy')"
     )
     duck.close()
 
@@ -864,6 +871,9 @@ def test_orphaned_grant_not_counted_as_missing_in_validation(tmp_path, pg_with_s
 
     assert report["missing_count"] == 0
     assert report["checksum_match"] is True
+    with pg_with_schema.connect() as conn:
+        copied = {r[0] for r in conn.execute(sa.text("SELECT id FROM resource_grants WHERE id LIKE 'grant-%'")).all()}
+    assert copied == {"grant-ok"}
 
 
 def test_validation_tolerates_target_superset(duckdb_with_audit_rows, pg_with_schema):
