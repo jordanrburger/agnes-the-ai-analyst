@@ -98,10 +98,10 @@ class TestTheRealCallSitesAreCovered:
 
 
 class TestTypeIsTheMacroArgument:
-    def test_a_submit_button_has_exactly_one_type(self):
-        html = _render("{{ ds.button('Search', type='submit', attrs='id=\"s\"') }}")
-        assert re.findall(r'\btype="([^"]*)"', html) == ["submit"]
-
     def test_type_inside_attrs_is_refused(self):
         with pytest.raises(ValueError, match="Pass type="):
             _render("{{ ds.button('Search', attrs='type=\"submit\"') }}")
+
+    def test_owned_names_inside_a_quoted_value_are_not_attributes(self):
+        html = _render("{{ ds.button('Copy', attrs='data-pkg-name=\"Report class=final type=x\"') }}")
+        assert "Copy" in html

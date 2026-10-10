@@ -425,18 +425,19 @@ def _pager_href(qs: dict[str, Any], page_param: str, page: int) -> str:
 
 templates.env.globals["pager_href"] = _pager_href
 
-_MACRO_OWNED_ATTR = re.compile(r"(?:^|\s)(type|class)\s*=", re.IGNORECASE)
+_HTML_ATTR = re.compile(r"""([^\s="'>/]+)(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'>]+))?""")
+_MACRO_OWNED_ATTRS = frozenset({"type", "class"})
 
 
 def _ds_button_reject_owned_attrs(attrs: str) -> None:
-    owned = _MACRO_OWNED_ATTR.search(attrs)
-    if owned:
-        name = owned.group(1).lower()
-        param = "klass" if name == "class" else name
-        raise ValueError(
-            f"ds.button got {name}= inside attrs={attrs!r}; the macro writes {name} itself, "
-            f"so the browser ignores this one. Pass {param}=... as the macro argument."
-        )
+    for match in _HTML_ATTR.finditer(str(attrs)):
+        name = match.group(1).lower()
+        if name in _MACRO_OWNED_ATTRS:
+            param = "klass" if name == "class" else name
+            raise ValueError(
+                f"ds.button got {name}= inside attrs={attrs!r}; the macro writes {name} itself, "
+                f"so the browser ignores this one. Pass {param}=... as the macro argument."
+            )
 
 
 templates.env.globals["ds_button_reject_owned_attrs"] = _ds_button_reject_owned_attrs
