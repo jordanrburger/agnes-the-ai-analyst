@@ -3296,7 +3296,7 @@ def _numbers_item(live: Any, ctx: ReaderContext, query: Any) -> dict:
 
 
 @router.get("/p/{share_id}/numbers", dependencies=[Depends(_require_host_scope)])
-def numbers(ctx: ReaderContext = _READ, live=_LIVE) -> Response:
+def numbers(request: Request, ctx: ReaderContext = _READ, live=_LIVE) -> Response:
     """The trusted inspection page for verified numbers (Agnes-rendered, no author content).
 
     Needs a signed-in reader session: an anonymous caller, and the data
@@ -3304,6 +3304,13 @@ def numbers(ctx: ReaderContext = _READ, live=_LIVE) -> Response:
     read are shown only to a reader who may read every one of those tables."""
     from src.artifacts.audience import require_audience
 
+    headers = request.headers
+    if (
+        headers.get("sec-fetch-mode") != "navigate"
+        or headers.get("sec-fetch-dest") != "document"
+        or "origin" in headers
+    ):
+        raise ArtifactError("navigation_required", 403, "open this page from the document menu; scripts cannot read it")
     if ctx.actor is None or ctx.user is None:
         raise ArtifactError("sign_in_required", 403, "sign in to this Agnes instance to check the numbers")
     artifact = ctx.artifact
@@ -3315,6 +3322,7 @@ def numbers(ctx: ReaderContext = _READ, live=_LIVE) -> Response:
         pages.numbers_page(ctx.share_id, str(artifact["title"]), items, base_url=_host_origin()),
     )
     apply_chrome_headers(response)
+    response.headers["cache-control"] = "private, no-store"
     return response
 
 

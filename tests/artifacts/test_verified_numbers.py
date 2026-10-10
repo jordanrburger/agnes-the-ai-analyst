@@ -296,7 +296,16 @@ def test_the_inspection_page_needs_a_session_and_ignores_a_data_token(reader_cli
 
     overrides = reader_client.app.dependency_overrides
     monkeypatch.setitem(overrides, artifacts_reader.live_data_dependency, lambda: None)
-    assert reader_client.get("/p/sharE1/numbers").status_code == 403
+    navigation = {"sec-fetch-mode": "navigate", "sec-fetch-dest": "document"}
+    assert reader_client.get("/p/sharE1/numbers", headers=navigation).status_code == 403
+    for scripted in (
+        {"sec-fetch-mode": "cors", "sec-fetch-dest": "empty"},
+        {**navigation, "origin": "null"},
+        {},
+    ):
+        refused = reader_client.get("/p/sharE1/numbers", headers=scripted)
+        assert refused.status_code == 403
+        assert "sign in" not in refused.text
     token = mint_data_token(
         fx.make_artifact(),
         user_id="owner-1",
@@ -304,5 +313,5 @@ def test_the_inspection_page_needs_a_session_and_ignores_a_data_token(reader_cli
         queries_hash="",
         binding={"sb": "cookie", "sms": int(time.time() * 1000) - 1, "sadm": "owner-1", "rsid": "rs-test"},
     )
-    refused = reader_client.get("/p/sharE1/numbers", headers={"authorization": f"Bearer {token}"})
+    refused = reader_client.get("/p/sharE1/numbers", headers={**navigation, "authorization": f"Bearer {token}"})
     assert refused.status_code == 403

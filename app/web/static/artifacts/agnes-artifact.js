@@ -55,6 +55,8 @@
   var listeners = [];
   var manifest = null;           /* the last /data answer */
   var cache = {};                /* name -> snapshot */
+  var fetchedAt = {};
+  var VERIFICATION_TTL_MS = 60000;
   var timer = null;
   var pollSeconds = 0;
   var refreshing = null;         /* the ONE refresh in flight, see Agnes.refresh */
@@ -338,6 +340,7 @@
         })
         .then(function (body) {
           cache[name] = body;
+          fetchedAt[name] = Date.now();
           return body;
         });
     },
@@ -347,7 +350,9 @@
       return cached.then(function (body) {
         var current = (body && body.verification) || null;
         var expires = current && current.expires_at ? Date.parse(current.expires_at) : NaN;
-        if (current && current.status === "verified" && !isNaN(expires) && expires <= Date.now()) {
+        var fetched = fetchedAt[name] || Date.now();
+        var validUntil = Math.min(isNaN(expires) ? Infinity : expires, fetched + VERIFICATION_TTL_MS);
+        if (current && current.status === "verified" && validUntil <= Date.now()) {
           delete cache[name];
           return Agnes.data(name).then(function (fresh) { return (fresh && fresh.verification) || null; });
         }
@@ -512,6 +517,9 @@
   };
 
   window.Agnes = window.Agnes || Agnes;
+  document.addEventListener("visibilitychange", function () {
+    if (!document.hidden) { cache = {}; fetchedAt = {}; }
+  });
   if (window.Agnes !== Agnes) {
     /* Somebody (the author, or a second injection) already defined it. Do not
        fight over the global; the first one wins and this one stays inert. */

@@ -1,10 +1,3 @@
-"""artifact verified numbers: per-result evidence and the metric usage of the head version
-
-Revision ID: 0257_artifact_verified_numbers
-Revises: 0255_chat_turn_stop
-Create Date: 2026-10-10
-"""
-
 from __future__ import annotations
 
 from collections.abc import Sequence
