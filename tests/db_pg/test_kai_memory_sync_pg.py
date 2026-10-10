@@ -9,6 +9,7 @@ import requests
 import sqlalchemy as sa
 
 from connectors.keboola.metastore_client import MetastoreApiError
+from src.corporate_memory.withdrawal import RETIRE_REASON_CHANGED
 
 pytestmark = pytest.mark.pg
 
@@ -382,7 +383,7 @@ def test_an_edited_note_withdraws_its_old_text_and_opens_a_changed_upstream_reti
     assert proposals.get(item["proposal_id"])["evidence"][0]["withdrawn_at"] is not None
     (retire,) = [p for p in proposals.list(limit=None) if p["action"] == "retire"]
     assert retire["target_id"] == item["id"]
-    assert retire["payload"]["reason"] == "its only evidence, a Kai note, was changed upstream"
+    assert retire["payload"]["reason"] == RETIRE_REASON_CHANGED
     signal = {r["external_id"]: r for r in _rows(env["engine"])}[SECOND]
     assert signal["statement"] == new_text
     assert signal["consumed_at"] is None
