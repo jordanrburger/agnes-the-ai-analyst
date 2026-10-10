@@ -1,7 +1,7 @@
 import { Button } from '@keboola/design'
 import { Plus } from '@keboola/design/icons'
 import { createContext, useContext } from 'react'
-import { NEW_ARTIFACT_PATH } from './api'
+import { NEW_ARTIFACT_PATH, NEW_REPORT_PATH } from './api'
 
 export const NewArtifactContext = createContext<(() => void) | null>(null)
 
@@ -22,6 +22,14 @@ export function NewArtifactButton() {
   return (
     <Button asChild variant="primary" size="small">
       <a href={NEW_ARTIFACT_PATH}>{label}</a>
+    </Button>
+  )
+}
+
+export function NewReportButton() {
+  return (
+    <Button asChild variant="outline" size="small">
+      <a href={NEW_REPORT_PATH}>New report</a>
     </Button>
   )
 }

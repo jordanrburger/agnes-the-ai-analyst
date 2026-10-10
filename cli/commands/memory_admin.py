@@ -73,8 +73,11 @@ def signals_list(
         typer.echo(_json.dumps(data, indent=2))
         return
     for signal in data.get("signals") or []:
+        origin = signal.get("origin")
+        origin_label = "explicit" if origin == "explicit_capture" else _plain_excerpt(origin or "session_analysis")
+        unconfirmed = " (unconfirmed)" if signal.get("confirmed_by_user") is False else ""
         typer.echo(
-            f"[{signal.get('signal_kind')}] {_plain_excerpt(signal.get('subject'))}"
+            f"[{signal.get('signal_kind')}] {origin_label}{unconfirmed} {_plain_excerpt(signal.get('subject'))}"
             f" - {_plain_excerpt(signal.get('statement'))}"
             f" ({_plain_excerpt(signal.get('source'))}/{_plain_excerpt(signal.get('thread_id'))})"
         )

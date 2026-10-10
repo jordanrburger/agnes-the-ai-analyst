@@ -1,8 +1,10 @@
 # Reference: Agnes design system (tokens, themes, layouts)
 
-The binding visual standard for ANY agent touching web UI. The look is
+The binding visual standard for Jinja pages and the shared CSS. The look is
 token-driven and theme-switched — you never hardcode a palette, and you
-never change the default chrome for existing instances.
+never change the default chrome for existing instances. A React page takes
+its look from the patterns and `@keboola/design` instead: start from
+`web/src/patterns/README.md`.
 
 ## Architecture in one paragraph
 

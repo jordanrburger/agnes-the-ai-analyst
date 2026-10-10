@@ -653,7 +653,7 @@ Per connection and table BigQuery enforcement: service reads with the connection
 
 *Component · FastAPI, Arrow*
 
-/api/catalog profiles, /api/v2 catalog, schema, sample and scan (the snapshot path, Arrow IPC), metrics CRUD with owners and contract-bound approvals (Postgres-only), column-metadata CRUD, a read-only glossary (written only by the semantic projection), and the scheduled BigQuery metadata refresh. where_validator.py is the single predicate perimeter before BigQuery; the v2 quota is per process, so caps multiply per replica.
+/api/catalog profiles, /api/v2 catalog, schema, sample and scan (the snapshot path, Arrow IPC), metrics CRUD with owners and contract-bound approvals (Postgres-only), certified queries whose parameterised SELECT is certified against a reference result run as the query's owner (Postgres-only), column-metadata CRUD, a read-only glossary (written only by the semantic projection), and the scheduled BigQuery metadata refresh. where_validator.py is the single predicate perimeter before BigQuery; the v2 quota is per process, so caps multiply per replica.
 
 - Uses:
   - → `apiQuery` Query API — Reuses the query guards and quota for sample and scan [in-process]
@@ -874,13 +874,15 @@ Hybrid retrieval over the caller's granted Collection chunks (lexical overlap pl
 
 *Component · FastAPI*
 
-/api/v1/agents CRUD, scope grants and agent-PAT issuance, admin actions on others' agents, instructions, per-agent credentials, execution profile, unattended tool approvals, outbound webhooks, schedules, signed inbound triggers, voice settings and the remember tool. Management is owner-scoped and never accepts an agent PAT or a sandbox principal: creating, deleting and rescoping an agent and minting its PAT need an interactive session, while reads and some edits also accept the owner's user PAT. A memory write binds to the calling session, never the path id.
+/api/v1/agents CRUD, scope grants and agent-PAT issuance, admin actions on others' agents, instructions, per-agent credentials, execution profile, unattended tool approvals, outbound webhooks, schedules, signed inbound triggers, voice settings and the remember tool, which with the owner's suggest action on a pending note stores explicit-capture memory signals and queues a direct improvement run. Management is owner-scoped and never accepts an agent PAT or a sandbox principal: creating, deleting and rescoping an agent and minting its PAT need an interactive session, while reads and some edits also accept the owner's user PAT. A memory write binds to the calling session, never the path id.
 
 - Uses:
   - → `apiAgentAuthority` Agent authority and runs — Owner grants intersected with the declared scope; trigger verification [in-process]
   - → `apiConfig` Runtime configuration, switches and secrets — Agent credentials and encrypted trigger secrets [in-process]
   - → `gwAgentRuns` Agent runs — Queues agent runs for schedules and triggers [job queue]
   - → `appState` App state — Agents, scope, agent PATs, schedules, triggers, webhooks and memories [SQL]
+  - → `wkMemoryCapture` Corporate memory capture — Stores explicit-capture memory signals from remember and a suggested note [in-process]
+  - → `wkMemoryCapture` Corporate memory capture — Queues a direct-only corporate-memory-improve run [job queue]
 - Used by:
   - ← `clientApp` Client application — Signed trigger webhooks [HTTPS + HMAC]
   - ← `apiBuilders` Builder assistants — Applies an agent patch through the agent validators [in-process]
@@ -2308,16 +2310,18 @@ A provider-agnostic structured-extraction client built from the instance ai bloc
 
 *Component · Python, LLM*
 
-Corporate memory capture and review: the signal pass over analysed conversations stores memory_signals; the hourly corporate-memory-improve job turns signals into improvement proposals; proposal review applies them to memory_items within the user's curated domains, automatically under the auto approval policy, and hands an admin's decision on a semantic-layer proposal to the semantic layer engine, which writes the semantic annotation in the same transaction.
+Corporate memory capture and review: the signal pass over analysed conversations stores memory_signals; the improvement agent, run by the hourly corporate-memory-improve job and by a direct-only run an explicit remember or suggested note queues, decides each signal under a claim lease and drains explicit-capture signals one at a time; proposal review applies improvement proposals to memory_items within the user's curated domains, automatically under the auto approval policy, and hands an admin's decision on a semantic-layer proposal to the semantic layer engine, which writes the semantic annotation in the same transaction.
 
 - Uses:
   - → `wkLlmClient` LLM extraction client — Signal extraction and improvement proposals [in-process]
   - → `wkSessionAnalysis` Session facet analysis — Conversation records and knowledge-signal references [in-process]
   - → `wkAnonymize` Anonymization — Redacts contact details before storing [in-process]
-  - → `appState` App state — memory_signals, improvement proposals, memory_items and detection runs [SQL]
+  - → `appState` App state — memory_signals with their claim leases, improvement proposals, memory_items and detection runs [SQL]
   - → `apiSemanticEngine` Semantic layer engine — Applies an approved semantic finding as a semantic annotation [in-process]
 - Used by:
   - ← `apiKnowledgeApi` Corporate memory and knowledge API — Proposal review and item retirement [in-process]
+  - ← `apiAgentsApi` Agent profiles API — Stores explicit-capture memory signals from remember and a suggested note [in-process]
+  - ← `apiAgentsApi` Agent profiles API — Queues a direct-only corporate-memory-improve run [job queue]
   - ← `apiSessionPipeline` Session pipeline — Captures memory signals [in-process]
   - ← `wkRuntime` Job runtime — corporate-memory-improve [in-process]
   - ← `wkSessionAnalysis` Session facet analysis — session-facets captures memory signals [in-process]
@@ -2707,7 +2711,7 @@ Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, a
   - ← `wkCrawler` SharePoint crawler — corpus_files, extraction_runs, connection state, mirrored groups and grants [SQL]
   - ← `wkAnonymize` Anonymization — Reads or provisions the anonymization/hmac_key vault row [SQL]
   - ← `wkFacts` Fact extraction — Graph facts, the LLM response cache and per-connection facts state [SQL]
-  - ← `wkMemoryCapture` Corporate memory capture — memory_signals, improvement proposals, memory_items and detection runs [SQL]
+  - ← `wkMemoryCapture` Corporate memory capture — memory_signals with their claim leases, improvement proposals, memory_items and detection runs [SQL]
   - ← `wkSessionAnalysis` Session facet analysis — Chat sessions and messages, facets, topics and export watermarks [SQL]
   - ← `wkKnowledgePackaging` Knowledge packaging and digests — Corpus chunks and files, file corpora and knowledge_digests [SQL]
   - ← `wkMarketplaceSync` Marketplace sync — marketplace_registry rows and sync state [SQL]

@@ -91,6 +91,42 @@ def test_an_admin_lists_and_reads_a_proposal_with_its_evidence(api):
     assert detail.json()["support_distinct_users"] == 1
 
 
+def test_the_reviewer_sees_an_unconfirmed_explicit_capture_on_its_evidence(api):
+    from src.repositories import improvement_proposals_repo
+
+    proposal = improvement_proposals_repo().create(
+        action="create",
+        subject="fiscal year",
+        target_id=None,
+        payload={
+            "title": "fiscal year",
+            "statement": "Our fiscal year starts in July.",
+            "entities": [],
+            "audience": "all",
+            "domain_ids": ["md_finance"],
+            "conflict_item_ids": [],
+        },
+        evidence=[
+            {
+                "evidence_kind": "signal",
+                "source": "chat",
+                "thread_id": "c9",
+                "user_id": "u1",
+                "signal_kind": "explicit_capture",
+                "statement": "Our fiscal year starts in July.",
+                "evidence_quote": "Our fiscal year starts in July.",
+                "confirmed_by_user": False,
+            }
+        ],
+    )
+    detail = api["client"].get(f"/api/memory/proposals/{proposal['id']}", headers=api["admin"])
+    assert detail.status_code == 200, detail.text
+    assert detail.json()["evidence"][0]["confirmed_by_user"] is False
+    plain = api["propose"]()
+    plain_detail = api["client"].get(f"/api/memory/proposals/{plain['id']}", headers=api["admin"])
+    assert plain_detail.json()["evidence"][0]["confirmed_by_user"] is None
+
+
 def test_a_proposal_shows_its_audience_hint_to_the_reviewer(api):
     team = api["propose"](hint="team")
     plain = api["propose"]()

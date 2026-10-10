@@ -373,7 +373,7 @@ function McpSourceDetailRoute() {
         })
       }
       aside={asideSections}
-      loading={<StateView state="loading" message="Loading MCP source…" />}
+      loading="Loading MCP source…"
       failed={<StateView state="failed" message="Failed to load this MCP source." />}
       notFound={<StateView state="not_found" message="This MCP source no longer exists." />}
     >

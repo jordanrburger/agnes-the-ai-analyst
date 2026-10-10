@@ -139,7 +139,7 @@ wkLlmClient -> apiLlmObservability "One trace per call" "in-process"
 wkMemoryCapture -> wkLlmClient "Signal extraction and improvement proposals" "in-process"
 wkMemoryCapture -> wkSessionAnalysis "Conversation records and knowledge-signal references" "in-process"
 wkMemoryCapture -> wkAnonymize "Redacts contact details before storing" "in-process"
-wkMemoryCapture -> appState "memory_signals, improvement proposals, memory_items and detection runs" "SQL"
+wkMemoryCapture -> appState "memory_signals with their claim leases, improvement proposals, memory_items and detection runs" "SQL"
 wkMemoryCapture -> apiSemanticEngine "Applies an approved semantic finding as a semantic annotation" "in-process"
 
 wkSessionAnalysis -> wkLlmClient "Facet extraction" "in-process"

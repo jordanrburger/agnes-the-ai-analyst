@@ -11,7 +11,7 @@ import {
 } from '@keboola/design/icons'
 import { useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react'
 import { ConfirmAction } from '../../patterns'
-import { T } from '../artifacts-preview/styles'
+import { T } from './styles'
 import { parseDisplay, storedDisplay, type DisplayPrefs } from './Display'
 import {
   FACET_KEYS,

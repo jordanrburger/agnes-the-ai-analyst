@@ -92,6 +92,7 @@ _VERB_PATH_ALLOWLIST = frozenset(
         "/api/admin/session-analysis/run",
         # State transitions on governance resources
         "/api/metric-approvals/{metric_id}/revoke",
+        "/api/certified-queries/{query_id}/certification/revoke",
         # Memory-domain suggestion lifecycle — pending → approved/rejected
         # state-machine. Approve also creates the real memory_domains row as
         # a side effect, so it's not a clean PATCH on a single field.

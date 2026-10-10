@@ -56,6 +56,7 @@ from app.instance_config import (
     get_instance_theme,
     get_knowledge_digests_ui_enabled,
     get_mcp_connector_ui_enabled,
+    get_metric_governance_enabled,
     get_named_browse_destinations_enabled,
     get_nav_style,
     get_news_enabled,
@@ -92,7 +93,7 @@ from app.web import vocabulary
 from app.web.semantic_layer_view import DIRECT_LABEL, DeclaringModels
 from app.web.semantic_layer_view import newest_by_slug as newest_rows_by_slug
 from app.web.studio import get_domain as get_studio_domain
-from src.metric_urls import metric_path
+from src.metric_urls import metric_link, metric_path
 from src.repositories import (
     audit_repo,
     corpus_files_repo,
@@ -423,6 +424,23 @@ def _pager_href(qs: dict[str, Any], page_param: str, page: int) -> str:
 
 
 templates.env.globals["pager_href"] = _pager_href
+
+_HTML_ATTR = re.compile(r"""([^\s="'>/]+)(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'>]+))?""")
+_MACRO_OWNED_ATTRS = frozenset({"type", "class"})
+
+
+def _ds_button_reject_owned_attrs(attrs: str) -> None:
+    for match in _HTML_ATTR.finditer(str(attrs)):
+        name = match.group(1).lower()
+        if name in _MACRO_OWNED_ATTRS:
+            param = "klass" if name == "class" else name
+            raise ValueError(
+                f"ds.button got {name}= inside attrs={attrs!r}; the macro writes {name} itself, "
+                f"so the browser ignores this one. Pass {param}=... as the macro argument."
+            )
+
+
+templates.env.globals["ds_button_reject_owned_attrs"] = _ds_button_reject_owned_attrs
 
 # Stateless asset helper — register as a global so EVERY template resolves CSS/JS
 # URLs even on routes that build a minimal context (e.g. the studio pages).
@@ -3665,7 +3683,6 @@ def _registry_href_for_metric(row: dict, metric_name: str, user: dict, conn) -> 
     Best-effort for the same reason as the forward map: a repository failure
     must cost the link, not the page.
     """
-    from urllib.parse import quote
 
     try:
         from app.api.metrics import _first_inaccessible_table
@@ -3681,7 +3698,7 @@ def _registry_href_for_metric(row: dict, metric_name: str, user: dict, conn) -> 
         visible = [r for r in rows if _first_inaccessible_table(r, allowed) is None]
         if not visible:
             return None
-        return metric_path(str(visible[0]["id"]))
+        return metric_link(str(visible[0]["id"]), str(visible[0].get("name") or metric_name))
     except Exception as e:  # noqa: BLE001 - the link is best-effort
         logger.warning("/semantic-layer: registry back-link resolution failed: %s", e)
         return None
@@ -3718,7 +3735,7 @@ async def catalog_semantics(request: Request, user: dict = Depends(get_current_u
         [("tab", request.query_params["tab"])] if request.query_params.get("tab") else [("legacy", "1")]
     )
     params += [(k, v) for k, v in request.query_params.multi_items() if k != "tab"]
-    return RedirectResponse(url="/semantic-layer?" + urlencode(params), status_code=308)
+    return RedirectResponse(url="/semantic-layer?" + urlencode(params), status_code=307)
 
 
 # ---------------------------------------------------------------------------
@@ -3739,6 +3756,7 @@ async def catalog_semantics(request: Request, user: dict = Depends(get_current_u
 # editing in place, which is why the list and object-detail pages below
 # still carry none of it.
 # ---------------------------------------------------------------------------
+
 
 def _readable_model_for_link(slug: str, model_id: str, user: dict, conn) -> dict | None:
     """Resolve the row a detail link MEANT, preferring an explicit ``model_id``.
@@ -3914,13 +3932,13 @@ async def semantic_layer_list(
     are three answers off one list. The check resolves a model's Data Packages
     per row, so a second sweep doubles the page's cost for an answer it has.
     """
-    if tab == "all_metrics":
+    if tab == "all_metrics" and get_metric_governance_enabled():
         carried: list[tuple[str, str]] = []
         for key, value in request.query_params.multi_items():
             if not value or key not in ("q", "model", "no_model", "domain", "source", "from_chat"):
                 continue
             carried.append(("no_model", "true") if key == "model" and value == "direct" else (key, value))
-        return RedirectResponse(url="/metric-catalog" + ("?" + urlencode(carried) if carried else ""), status_code=308)
+        return RedirectResponse(url="/metric-catalog" + ("?" + urlencode(carried) if carried else ""), status_code=307)
 
     from app.web.semantic_layer_view import is_imported, model_dialects, model_of, object_counts, source_label
 
@@ -4226,7 +4244,7 @@ async def semantic_layer_list(
                 "description_rich": _definition_is_rich(render_safe(m.get("description"), html_source=stores_html(m))),
                 "sql_variants": _variants(m.get("sql_variants")),
                 "model_href": document_hrefs.get(m.get("id")),
-                "catalog_href": metric_path(str(m.get("id") or "")),
+                "catalog_href": metric_path(str(m.get("id") or "")) if get_metric_governance_enabled() else None,
             }
             for m in visible_metrics
         ]
@@ -5547,6 +5565,7 @@ def _chrome_ctx(request: Request, user: dict | None) -> dict:
         # can_agent_profiles above — set independently here so it survives on
         # every _chrome_ctx page too.
         "can_mcp_connector_ui": get_mcp_connector_ui_enabled(),
+        "can_metric_governance": get_metric_governance_enabled(),
         # Marketplace / Data Packages / Memory rail rows — off by default:
         # the three sections are Library bands, not separate destinations,
         # and were rendering unconditionally for every signed-in caller.
@@ -6090,6 +6109,7 @@ async def logout_submit(
 _SLACK_BIND_CSRF_COOKIE = "slack_bind_csrf"
 
 
+@router.get(f"{LEGACY_MIRROR_PREFIX}/slack/bind", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/slack/bind", response_class=HTMLResponse)
 async def slack_bind(
     request: Request,
@@ -6111,7 +6131,7 @@ async def slack_bind(
     An unauthenticated visitor is bounced to sign-in and lands back here (``next=``).
     """
     if user is None:
-        nxt = quote(f"/slack/bind?code={code}", safe="")
+        nxt = quote(f"/slack/bind?code={code}" if code else "/slack/bind", safe="")
         return RedirectResponse(url=f"/login?next={nxt}", status_code=302)
 
     if not code:
@@ -7006,8 +7026,6 @@ async def documentation_api(
         "documentation_api.html",
         ctx,
     )
-
-
 
 
 @router.get("/admin", response_class=HTMLResponse)
@@ -10371,43 +10389,49 @@ async def profile_sessions_redirect(request: Request):
 
 
 @router.get("/profile/sessions/{filename}")
-async def profile_session_download(
+def profile_session_download(
     filename: str,
     user: dict = Depends(get_current_user),
 ):
-    """Download a single jsonl session file owned by the caller.
+    """Download one of the caller's own sessions as JSONL.
 
-    Path safety: filename is single-component (no separators, no `..`,
-    must end in `.jsonl`); the served path is built under
-    `${DATA_DIR}/user_sessions/<current_user.id>/` and must resolve into
-    that directory. Any deviation yields 404 — never 403, so we don't
-    leak the existence of files belonging to other users.
+    An uploaded session is served from `${DATA_DIR}/user_sessions/<current_user.id>/`.
+    A session received over telemetry has no file; with the
+    `telemetry_session_download` switch on it is rebuilt from its stored events,
+    but only when the caller owns it. The filename is a single path
+    component ending in `.jsonl`; only a name without a leading `.` or a `..`
+    is looked up on disk. Anything else, including another person's
+    session, answers 404, never 403, so the existence of other people's
+    sessions does not leak.
     """
     import pathlib
 
-    if "/" in filename or "\\" in filename or filename.startswith(".") or ".." in filename:
-        raise HTTPException(status_code=404, detail="Not found")
-    if not filename.endswith(".jsonl"):
+    from app.switches import switch_value
+    from src.session_telemetry.stored import owned_stored_session, stored_session_turns
+
+    if "/" in filename or "\\" in filename or not filename.endswith(".jsonl"):
         raise HTTPException(status_code=404, detail="Not found")
 
-    user_id = user["id"]
-    data_dir = pathlib.Path(os.environ.get("DATA_DIR", "/data")).resolve()
-    user_dir = (data_dir / "user_sessions" / user_id).resolve()
-    target = (user_dir / filename).resolve()
+    user_id = str(user["id"])
+    headers = {"Content-Disposition": f'attachment; filename="{filename}"'}
+    if not filename.startswith(".") and ".." not in filename:
+        data_dir = pathlib.Path(os.environ.get("DATA_DIR", "/data")).resolve()
+        user_dir = (data_dir / "user_sessions" / user_id).resolve()
+        target = (user_dir / filename).resolve()
+        try:
+            target.relative_to(user_dir)
+        except ValueError:
+            raise HTTPException(status_code=404, detail="Not found")
+        if target.is_file():
+            return FileResponse(path=str(target), filename=filename, media_type="application/x-ndjson", headers=headers)
 
-    try:
-        target.relative_to(user_dir)
-    except ValueError:
+    session = None
+    if switch_value("telemetry_session_download"):
+        session = owned_stored_session((f"telemetry/{filename}", f"{user_id}/{filename}"), user_id)
+    if session is None:
         raise HTTPException(status_code=404, detail="Not found")
-    if not target.is_file():
-        raise HTTPException(status_code=404, detail="Not found")
-
-    return FileResponse(
-        path=str(target),
-        filename=filename,
-        media_type="application/x-ndjson",
-        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
-    )
+    payload = "".join(_json.dumps(turn, ensure_ascii=False) + "\n" for turn in stored_session_turns(session))
+    return Response(content=payload.encode("utf-8"), media_type="application/x-ndjson", headers=headers)
 
 
 @router.get("/_debug/error-surfaces", response_class=HTMLResponse, include_in_schema=False)
@@ -12984,10 +13008,6 @@ def artifacts_handoff(
 # `/{full_path:path}` catch-all just below — so Starlette's registration-
 # order matching resolves them before the catch-all swallows the path (the
 # same reasoning `artifacts_handoff` above already documents for itself).
-# `/artifacts/design-systems` is registered BEFORE
-# `/artifacts/{artifact_id}` for the same reason: a literal segment
-# must win the match race against a variable one declared later, or
-# "design-systems" would be captured as a `artifact_id`.
 #
 # Every route below builds its context directly from the service/repos
 # (never an internal HTTP call to `/api/artifacts*`) and spreads
@@ -13112,499 +13132,26 @@ def _artifact_shared_with(repo, artifact_id: str, granted_group_ids: "set[str] |
     return rows
 
 
-#: Views of the `/artifacts` list, in tab order. `instance` is appended for
-#: admins only (the REST route refuses it to anyone else as well).
-_ARTIFACT_LIST_VIEWS = (("mine", "Mine"), ("shared", "Shared with me"), ("all", "All I can see"))
-#: A head-version keyword that marks an artifact as a walkthrough of the
-#: feature itself; the list page's "Try it" dialogs link the newest one the
-#: caller can see (see `artifacts_list_page`).
-_ARTIFACTS_GUIDE_KEYWORD = "artifacts-guide"
-_ARTIFACT_LIST_SORTS = (
-    ("updated", "Recently updated"),
-    ("created", "Newest"),
-    ("opens", "Most opened"),
-    ("title", "Title"),
-)
-#: Rows per page. The grouped "Shared with me" view asks for more, so a group
-#: is not cut in half by a page boundary on any realistic inbox.
-_ARTIFACT_LIST_PAGE = 50
-_ARTIFACT_LIST_GROUPED_PAGE = 200
-#: The owner typeahead's owner set is capped (ordered by name); past the cap
-#: the page says so rather than pretending the list is complete.
-_ARTIFACT_OWNER_OPTIONS_CAP = 500
-#: No-JS fallback: at most this many "Show only artifacts owned by …" links
-#: when a submitted search also names owners.
-_ARTIFACT_OWNER_FALLBACK_LINKS = 3
+@router.get("/artifacts-preview")
+@router.get("/artifacts-filters")
+async def artifacts_index_alias(request: Request):
+    query = request.url.query
+    return RedirectResponse(url=f"/artifacts?{query}" if query else "/artifacts", status_code=308)
 
 
-def _fold_for_match(text: str) -> str:
-    """Case- and accent-insensitive form ("Mašek" -> "masek") — mirrored by
-    `fold()` in `static/js/artifacts_owner_suggest.js`. Upper-then-lower
-    (not ``casefold()``) because JavaScript has no casefold: both languages
-    apply the same Unicode full case mapping this way ("ß" -> "ss",
-    dotless "ı" -> "i"), so the typeahead and these links always agree.
-    Capital sharp S ("ẞ") lowers to "ß" without expanding, hence the
-    explicit "ß" -> "ss" at the end (mirrored in JS)."""
-    import unicodedata
-
-    decomposed = unicodedata.normalize("NFKD", text)
-    return "".join(ch for ch in decomposed if not unicodedata.combining(ch)).upper().lower().replace("ß", "ss")
+def _systems_tab_url(view: str, request: Request) -> str:
+    kept = [(k, v) for k, v in request.query_params.multi_items() if k != "view"]
+    return "/artifacts?" + urlencode([("view", view), *kept])
 
 
-def _owner_matches(query: str, name: str | None, email: str | None) -> bool:
-    """Word-prefix match of a search box `query` against an owner.
-
-    The query is split into words on anything that is not a letter or digit
-    ("renat.m" -> "renat", "m"), and every one must start some word of the
-    name or of the email's local part. The email domain takes no part:
-    typing a company domain would otherwise match every owner. The same
-    rule runs client-side in `static/js/artifacts_owner_suggest.js`.
-    """
-    tokens = [t for t in re.split(r"[\W_]+", _fold_for_match(query)) if t]
-    if not tokens:
-        return False
-    local = (email or "").split("@", 1)[0]
-    words = [w for h in (name or "", local) for w in re.split(r"[\W_]+", _fold_for_match(h)) if w]
-    return all(any(w.startswith(t) for w in words) for t in tokens)
+@router.get("/artifacts/design-systems", response_class=HTMLResponse)
+async def artifacts_design_systems_alias(request: Request):
+    return RedirectResponse(url=_systems_tab_url("design-systems", request), status_code=308)
 
 
-def _relative_time(value: "datetime | None", now: "datetime") -> str:
-    """ "3 h ago" for a list cell; the exact timestamp rides in `title`."""
-    if value is None:
-        return ""
-    if value.tzinfo is None:
-        value = value.replace(tzinfo=UTC)
-    seconds = max(0, int((now - value).total_seconds()))
-    if seconds < 60:
-        return "just now"
-    minutes = seconds // 60
-    if minutes < 60:
-        return f"{minutes} min ago"
-    hours = minutes // 60
-    if hours < 24:
-        return f"{hours} h ago"
-    days = hours // 24
-    if days < 14:
-        return f"{days} d ago"
-    if days < 60:
-        return f"{days // 7} wk ago"
-    if days < 365:
-        return f"{days // 30} mo ago"
-    return f"{days // 365} y ago"
-
-
-@router.get("/artifacts", response_class=HTMLResponse)
-async def artifacts_list_page(request: Request, user: dict = Depends(get_current_user)):
-    """`/artifacts` — the caller's artifacts list: views (Mine / Shared with
-    me / All I can see, plus All on instance for admins), server-side search,
-    status / live-data / personal-tag filters, sorting and paging, with open
-    counts, age and the caller's private tags on every row.
-
-    Every filter is a query-string parameter read here by hand (not as typed
-    FastAPI parameters): a stale bookmark with an unknown value must fall back
-    to the default and still render, never answer a 422 page. The page asks
-    the repository for ONE decorated page of rows (`list_view`), so there is
-    no per-row query for comments, opens or tags.
-    """
-    from app.artifacts.access import _group_ids
-    from app.instance_config import artifacts_config
-
-    cfg = artifacts_config()
-    if not cfg.get("enabled"):
-        return RedirectResponse(url="/", status_code=302)
-
-    from app.api.artifacts import _service
-    from app.artifacts.access import require_person
-    from app.auth.access import is_user_admin
-    from app.services.library_sharing import share_group_ids_by_resource, visibility_from_group_ids
-    from src.artifacts.links import enqueue_index, highlight_terms, snippet_html
-    from src.grant_scopes import EVERYONE_TARGET_ID, EVERYONE_TARGET_LABEL
-    from src.repositories import RequiresPostgresBackend
-
-    svc = _service()
-    # A person's page: an agent / co-session credential would otherwise list
-    # as its human, Admin "All on instance" view included (review #4).
-    uid = require_person(user)
-    is_admin = is_user_admin(uid)
-    qp = request.query_params
-
-    views = list(_ARTIFACT_LIST_VIEWS) + ([("instance", "All on instance")] if is_admin else [])
-    view_keys = {k for k, _ in views}
-    view = qp.get("view") if qp.get("view") in view_keys else "all"
-    group_by = "owner" if qp.get("group") == "owner" else "group"
-    status = qp.get("status") if qp.get("status") in ("draft", "final", "trashed") else None
-    live = qp.get("live") == "1"
-    # "Watching": only artifacts the caller watches (any of their channels).
-    watching = qp.get("watching") == "1"
-    q = (qp.get("q") or "").strip()[:200]
-    sorts = ((("relevance", "Best match"),) if q else ()) + _ARTIFACT_LIST_SORTS
-    default_sort = "relevance" if q else "updated"
-    sort = qp.get("sort") if qp.get("sort") in dict(sorts) else default_sort
-    # Exact "filter by owner": unlike `q` (which ORs an owner name/email
-    # substring in with title/summary/tags), `owner` is a single
-    # `owner_user_id` and clears `q` on the link that sets it — see the
-    # owner-cell/chip below.
-    owner = (qp.get("owner") or "").strip()[:200] or None
-    try:
-        offset = max(0, int(qp.get("offset") or 0))
-    except ValueError:
-        offset = 0
-
-    tag = None
-    raw_tag = (qp.get("tag") or "").strip()
-    if raw_tag:
-        from src.repositories.artifact_user_tags_pg import InvalidTag, normalize_tag
-
-        try:
-            tag = normalize_tag(raw_tag)
-        except InvalidTag:
-            tag = None
-
-    # A keyword of the head version's summary (wave 3) — what a keyword chip
-    # on the detail page links to. A malformed one is dropped, like `tag`.
-    keyword = None
-    raw_keyword = (qp.get("keyword") or "").strip()
-    if raw_keyword:
-        from src.artifacts.errors import ArtifactError
-        from src.artifacts.summaries import normalize_keywords
-
-        try:
-            keyword = (normalize_keywords([raw_keyword]) or [None])[0]
-        except ArtifactError:
-            keyword = None
-
-    grouped = view == "shared"
-    limit = _ARTIFACT_LIST_GROUPED_PAGE if grouped else _ARTIFACT_LIST_PAGE
-    if q and svc.repo.has_stale_index():
-        enqueue_index()
-    rows, total = svc.repo.list_view(
-        uid,
-        group_ids=_group_ids(uid),
-        view=view,
-        is_admin=is_admin,
-        q=q or None,
-        tag=tag,
-        keyword=keyword,
-        status=status,
-        include_trashed=status == "trashed",
-        has_live_data=True if live else None,
-        watching=watching,
-        sort=sort,
-        limit=limit,
-        offset=offset,
-        owner=owner,
-    )
-    from src.artifacts.covers import cover_fields
-
-    for row in rows:
-        row.update(cover_fields(row))
-        escaped = snippet_html(row.get("search_snippet"))
-        row["search_snippet"] = Markup(escaped) if escaped else None
-        if q and q.strip():
-            for field in ("title", "head_summary"):
-                marked = highlight_terms(row.get(field), q)
-                row[f"{field}_html"] = Markup(marked) if marked else None
-
-    # The caller's tag cloud (the sidebar "folders"). Decorative next to the
-    # list itself: a backend without the table renders the list untagged
-    # rather than failing the page.
-    try:
-        from src.repositories import artifact_user_tags_repo
-
-        my_tags = artifact_user_tags_repo().list_tags(uid)
-    except RequiresPostgresBackend:
-        my_tags = []
-
-    # The owner typeahead's scoped owner set: the owners of what THIS view
-    # and its structured filters would list — never `q`, `owner` or paging,
-    # so a search that matched nothing or an owner filter already in place
-    # never blocks switching owners. Only names/emails the rows' own owner
-    # tooltips already disclose to this caller. Decorative: a failure
-    # renders the page without suggestions.
-    owner_options: list[dict] = []
-    owner_options_truncated = False
-    try:
-        owner_rows, owner_options_truncated = svc.repo.list_view_owners(
-            uid,
-            group_ids=_group_ids(uid),
-            view=view,
-            is_admin=is_admin,
-            tag=tag,
-            keyword=keyword,
-            status=status,
-            include_trashed=status == "trashed",
-            has_live_data=True if live else None,
-            watching=watching,
-            limit=_ARTIFACT_OWNER_OPTIONS_CAP,
-        )
-        owner_options = [
-            {
-                "id": o["owner_user_id"],
-                "name": o.get("owner_name") or o.get("owner_email") or o["owner_user_id"],
-                "email": o.get("owner_email") or "",
-            }
-            for o in owner_rows
-            if o.get("owner_user_id")
-        ]
-    except Exception:
-        logger.warning("artifacts list: owner set lookup failed", exc_info=True)
-
-    # ONE read of the grants table for the whole page — see
-    # `share_group_ids_by_resource`; the per-row helper would repeat it.
-    granted_by_id = share_group_ids_by_resource("artifact")
-    try:
-        from src.repositories import user_groups_repo
-
-        group_names = {g["id"]: g["name"] for g in user_groups_repo().list_all()}
-    except Exception:  # noqa: BLE001 — group names only label the bands; ids still render
-        group_names = {}
-    group_names[EVERYONE_TARGET_ID] = EVERYONE_TARGET_LABEL
-
-    now = datetime.now(UTC)
-    artifacts = []
-    for row in rows:
-        decorated = svc._decorated(row)
-        decorated.setdefault("open_comments", 0)
-        decorated.setdefault("my_tags", [])
-        decorated["owner_label"] = row.get("owner_name") or row.get("owner_email") or row.get("owner_user_id")
-        decorated["is_mine"] = row.get("owner_user_id") == uid
-        decorated["i_watch"] = bool(row.get("i_watch"))
-        decorated["webhook_count"] = int(row.get("webhook_count") or 0)
-        # A direct (per-person) grant, spec §1 — its own "Shared with you
-        # directly" bucket below, and the "New" badge in the row itself.
-        decorated["shared_directly"] = bool(row.get("shared_directly"))
-        decorated["new_for_me"] = bool(row.get("new_for_me"))
-        decorated["age_label"] = _relative_time(row.get("created_at"), now)
-        decorated["updated_label"] = _relative_time(row.get("updated_at"), now)
-        # The sharing badge is the row's share CONTROL for an owner/Admin and
-        # a read-out for everyone else, exactly as the Library table's is.
-        # A group holding only a Commenter/Editor role (`artifact_grants`, no
-        # plain read row) reaches the artifact too — count it, as
-        # `visibility_for` and `_artifact_shared_with` do.
-        granted = set(granted_by_id.get(row["id"], set())) | set(row.get("role_group_ids") or ())
-        share_visibility = visibility_from_group_ids(granted)
-        # A people-only artifact (no group grant at all) still reads
-        # "Shared", never "Private" — same upgrade `visibility_for` makes,
-        # from the same batched `list_view` query rather than a per-row
-        # lookup (`has_user_grants` is ANY direct grant, not just the
-        # caller's own — this is the OWNER's list, checking their own
-        # artifact's reach, not "am I shared with").
-        if share_visibility == "private" and row.get("has_user_grants"):
-            share_visibility = "shared"
-        decorated["share_visibility"] = share_visibility
-        # How many named groups hold a grant — the Reach cell's tooltip says
-        # "shared with 2 groups" where the badge itself says "Specific groups".
-        decorated["share_group_count"] = len(set(granted) - {EVERYONE_TARGET_ID})
-        decorated["can_share"] = decorated["is_mine"] or is_admin
-        # Trash rows carry their own Restore button. A trashed artifact is
-        # listed for its owner and Admins only (`list_view`, PR #2969
-        # decision 4), and those are exactly who may restore it.
-        decorated["can_restore"] = row.get("status") == "trashed" and (decorated["is_mine"] or is_admin)
-        artifacts.append(decorated)
-
-    # "Shared with me" is grouped — by the group it reached the caller
-    # through (a row reachable through two groups is listed under both), or
-    # by who owns it. Everyone first, then alphabetical.
-    #
-    # A directly-shared row (spec §1, Review Focus 2) is bucketed under
-    # "Shared with you directly" ONLY, even when it is also reachable
-    # through a group — it appears once, never duplicated across a group
-    # bucket and the direct one, and never falls through to the Everyone
-    # bucket for lack of a `via_group_ids` entry (a direct grant carries no
-    # group at all).
-    _DIRECT_BUCKET = "__direct__"
-    groups: list[dict] = []
-    if grouped:
-        buckets: dict[str, dict] = {}
-        for p in artifacts:
-            if group_by == "owner":
-                keys = [(p.get("owner_user_id") or "", p["owner_label"] or "Unknown owner")]
-            elif p.get("shared_directly"):
-                keys = [(_DIRECT_BUCKET, "Shared with you directly")]
-            else:
-                via = p.get("via_group_ids") or [EVERYONE_TARGET_ID]
-                keys = [(gid, group_names.get(gid, gid)) for gid in via]
-            for key, label in keys:
-                buckets.setdefault(key, {"key": key, "label": label, "rows": []})["rows"].append(p)
-
-        def _bucket_order(b: dict) -> tuple[int, str]:
-            # Everyone first, then the direct bucket (a person is a
-            # narrower, more personal audience than any single named
-            # group), then every group alphabetically.
-            if b["key"] == EVERYONE_TARGET_ID:
-                return (0, "")
-            if b["key"] == _DIRECT_BUCKET:
-                return (1, "")
-            return (2, b["label"].lower())
-
-        groups = sorted(buckets.values(), key=_bucket_order)
-
-    def _url(**over: object) -> str:
-        """This page's URL with `over` applied; `None` drops a parameter."""
-        from urllib.parse import urlencode
-
-        params = {
-            "view": view,
-            "q": q or None,
-            "tag": tag,
-            "keyword": keyword,
-            "owner": owner,
-            "status": status,
-            "live": "1" if live else None,
-            "watching": "1" if watching else None,
-            "sort": sort if sort != default_sort else None,
-            "group": group_by if grouped and group_by != "group" else None,
-        }
-        params.update(over)
-        return "/artifacts?" + urlencode({k: v for k, v in params.items() if v not in (None, "")})
-
-    filters_active = bool(q or tag or keyword or owner or status or live or watching)
-
-    # "What can artifacts do?" (templates/_artifacts_landing.html): the full
-    # landing replaces an empty, unfiltered view; a list with rows gets the
-    # compact strip. An empty FILTERED view keeps its "no match" message —
-    # the person is searching, not wondering what artifacts are for.
-    landing_mode = "full" if not rows and not filters_active else ("strip" if rows else None)
-    # Its live-app and watch dialogs link a published walkthrough when the
-    # caller can see one: any artifact whose head version carries the
-    # `artifacts-guide` keyword (the newest wins). Decorative, so a failed
-    # lookup renders the page without it.
-    landing_guide = None
-    if landing_mode:
-        try:
-            guide_rows, _ = svc.repo.list_view(
-                uid,
-                group_ids=_group_ids(uid),
-                view="all",
-                is_admin=is_admin,
-                keyword=_ARTIFACTS_GUIDE_KEYWORD,
-                include_trashed=False,
-                limit=1,
-            )
-            if guide_rows:
-                landing_guide = {"id": guide_rows[0]["id"], "title": guide_rows[0].get("title") or "Walkthrough"}
-        except Exception:
-            logger.debug("artifacts landing: guide lookup failed", exc_info=True)
-
-    # The chip's label comes only from visible data — the scoped owner set,
-    # then the rows this call returned — never a global user lookup by id,
-    # which would leak whether an id exists at all. Neither knowing it means
-    # the caller cannot see this owner's artifacts (or the id does not
-    # exist); either way the chip still shows, generically, so the filter
-    # itself stays visible and removable.
-    owner_label = None
-    if owner:
-        owner_label = next((o["name"] for o in owner_options if o["id"] == owner), None)
-        if not owner_label:
-            for a in artifacts:
-                if a.get("owner_user_id") == owner:
-                    owner_label = a.get("owner_label")
-                    break
-        if not owner_label:
-            owner_label = "Owner filter"
-
-    # No-JS fallback for the typeahead: a submitted search that also names
-    # owners in the scoped owner set offers explicit links to the exact
-    # owner filter (even on a zero-result page). `q` itself is never
-    # reinterpreted as an owner filter.
-    owner_suggestions = []
-    if q:
-        for o in owner_options:
-            if o["id"] != owner and _owner_matches(q, o["name"], o["email"]):
-                owner_suggestions.append({**o, "url": _url(owner=o["id"], q=None, offset=None)})
-                if len(owner_suggestions) == _ARTIFACT_OWNER_FALLBACK_LINKS:
-                    break
-
-    design_systems = svc.design_systems.list()
-    from app.api.ui_previews import preview_enabled
-
-    preview_banner = preview_enabled("artifacts-list")
-    preview_url = "/artifacts-preview"
-    if preview_banner:
-        from urllib.parse import urlencode
-
-        carried = {"q": q, "view": "trash"} if status == "trashed" else {"q": q, "status": status, "view": view}
-        if watching and status != "trashed":
-            carried["view"] = "watching"
-        carried.update({"label": tag, "topic": keyword, "owner": owner})
-        qs = urlencode({k: v for k, v in carried.items() if v})
-        preview_url = f"/artifacts-preview?{qs}" if qs else preview_url
-    filters_preview_url = "/artifacts-filters"
-    if preview_banner:
-        carried_owner = None
-        if owner:
-            carried_owner = "You" if owner == str(user["id"]) else owner_label
-            if carried_owner == "Owner filter":
-                carried_owner = None
-        filters_carried = {
-            "view": view if view in ("mine", "shared", "instance") else None,
-            "status": status,
-            "q": q,
-            "tag": tag,
-            "topic": keyword,
-            "owner": carried_owner,
-            "watching": "1" if watching else None,
-            "live": "1" if live else None,
-        }
-        filters_qs = urlencode({k: v for k, v in filters_carried.items() if v})
-        filters_preview_url = f"/artifacts-filters?{filters_qs}" if filters_qs else filters_preview_url
-
-    from src.content_systems.resolve import list_available
-
-    viewer = _content_system_viewer(user)
-    content_systems = list_available(viewer, content_kind="structure", limit=_ALL_CONTENT_SYSTEMS)
-    writing_styles = list_available(viewer, content_kind="style", limit=_ALL_CONTENT_SYSTEMS)
-    return templates.TemplateResponse(
-        request,
-        "artifacts.html",
-        {
-            **_chrome_ctx(request, user),
-            "preview_banner": preview_banner,
-            "preview_url": preview_url,
-            "filters_preview_url": filters_preview_url,
-            "artifacts": artifacts,
-            "groups": groups,
-            "grouped": grouped,
-            "group_by": group_by,
-            "views": views,
-            "view": view,
-            "sorts": sorts,
-            "sort": sort,
-            "default_sort": default_sort,
-            "q": q,
-            "tag": tag,
-            "keyword": keyword,
-            "owner": owner,
-            "owner_label": owner_label,
-            "owner_options": owner_options,
-            "owner_options_truncated": owner_options_truncated,
-            "owner_suggestions": owner_suggestions,
-            "owner_url_template": _url(owner="__OWNER__", q=None, offset=None),
-            "status": status,
-            "live": live,
-            "watching": watching,
-            "my_tags": my_tags,
-            "filters_active": filters_active,
-            "landing_mode": landing_mode,
-            "landing_guide": landing_guide,
-            "total": total,
-            "offset": offset,
-            "limit": limit,
-            "prev_url": _url(offset=max(0, offset - limit) or None) if offset else None,
-            "next_url": _url(offset=offset + limit) if offset + len(rows) < total else None,
-            "list_url": _url,
-            "design_systems": design_systems,
-            "design_systems_count": len(design_systems),
-            "content_systems": content_systems,
-            "writing_styles": writing_styles,
-            "default_visibility": cfg.get("default_visibility"),
-            "external_access": cfg.get("external_access"),
-            "host": cfg.get("host"),
-        },
-    )
-
-
-_ALL_CONTENT_SYSTEMS = 1_000_000
+@router.get("/artifacts/content-systems", response_class=HTMLResponse)
+async def artifacts_content_systems_alias(request: Request):
+    return RedirectResponse(url=_systems_tab_url("content-systems", request), status_code=308)
 
 
 def _content_system_viewer(user: dict) -> str:
@@ -13614,80 +13161,6 @@ def _content_system_viewer(user: dict) -> str:
     return ArtifactsService.content_system_viewer(user) or human_id(user)
 
 
-def _content_system_cards(user: dict) -> list[dict]:
-    from src.content_systems import resolve, starters
-
-    viewer = _content_system_viewer(user)
-    cards = []
-    for summary in resolve.list_available(viewer, limit=_ALL_CONTENT_SYSTEMS):
-        try:
-            found = resolve.resolve(summary["ref"], viewer)
-        except resolve.ContentSystemError:
-            continue
-        payload = found.payload
-        builtin = found.kind == "starter"
-        slug = found.ref.split("/", 1)[1].split("@", 1)[0] if builtin else None
-        example = starters.example_markdown(slug) if slug else None
-        example_title = next((line[2:].strip() for line in (example or "").splitlines() if line.startswith("# ")), None)
-        is_style = found.content_kind == "style"
-        cards.append(
-            {
-                "ref": found.ref,
-                "link": slug or found.ref,
-                "example_title": example_title,
-                "title": found.title,
-                "builtin": builtin,
-                "content_kind": found.content_kind,
-                "purpose": payload["purpose"],
-                "when_to_use": payload.get("when_to_use"),
-                "when_not_to_use": payload.get("when_not_to_use"),
-                "sections": [] if is_style else payload["sections"],
-                "languages": payload.get("languages", []) if is_style else [],
-                "max_words_in_lists": payload.get("sentence", {}).get("max_words_in_lists") if is_style else None,
-                "max_words_in_paragraphs": (
-                    payload.get("sentence", {}).get("max_words_in_paragraphs") if is_style else None
-                ),
-                "max_sentences": payload.get("paragraph", {}).get("max_sentences") if is_style else None,
-            }
-        )
-    return cards
-
-
-@router.get("/artifacts/content-systems", response_class=HTMLResponse)
-async def artifacts_content_systems_page(request: Request, user: dict = Depends(get_current_user)):
-    from app.instance_config import artifacts_config
-
-    if not artifacts_config().get("enabled"):
-        return RedirectResponse(url="/", status_code=302)
-
-    from app.api.artifacts import _service
-    from app.api.content_system_examples import example_link_for, missing_example_slugs
-    from app.artifacts.access import human_id
-    from app.auth.access import is_user_admin
-
-    svc = _service()
-    cards = _content_system_cards(user)
-    for card in cards:
-        card["example_url"] = (
-            example_link_for(card["link"], user) if card["builtin"] and card["content_kind"] != "style" else None
-        )
-    is_admin = is_user_admin(human_id(user))
-    return templates.TemplateResponse(
-        request,
-        "artifacts_content_systems.html",
-        {
-            **_chrome_ctx(request, user),
-            "is_page_admin": is_admin,
-            "missing_examples": missing_example_slugs() if is_admin else [],
-            "content_systems": cards,
-            "document_types": [c for c in cards if c["content_kind"] != "style"],
-            "writing_styles": [c for c in cards if c["content_kind"] == "style"],
-            "content_systems_count": len(cards),
-            "design_systems_count": len(svc.design_systems.list()),
-        },
-    )
-
-
 @router.get("/artifacts/content-systems/{ref:path}", response_class=HTMLResponse)
 async def artifacts_content_system_detail_page(ref: str, request: Request, user: dict = Depends(get_current_user)):
     from app.instance_config import artifacts_config
@@ -13695,10 +13168,8 @@ async def artifacts_content_system_detail_page(ref: str, request: Request, user:
     if not artifacts_config().get("enabled"):
         return RedirectResponse(url="/", status_code=302)
 
-    from app.api.artifacts import _service
     from src.content_systems import render, resolve, starters
 
-    svc = _service()
     viewer = _content_system_viewer(user)
     builtin_slug = None
     try:
@@ -13741,8 +13212,8 @@ async def artifacts_content_system_detail_page(ref: str, request: Request, user:
             "showcase_url": f"{showcase_url}#style={builtin_slug}" if showcase_url else None,
             "latest_ref": latest_ref if builtin_slug and latest_ref != found.ref else None,
             "latest_link": builtin_slug,
-            "design_systems_count": len(svc.design_systems.list()),
-            "content_systems_count": len(_content_system_cards(user)),
+            "back_href": "/artifacts?"
+            + urlencode({"view": "content-systems", "sel": builtin_slug or found.ref.split("@", 1)[0]}),
         },
     )
 
@@ -13829,12 +13300,9 @@ def _reader_menu_items_context(pub: dict, brand: str) -> list[dict]:
 
 
 def _artifact_list_return(value: str | None) -> str:
-    if (
-        value
-        and (value == "/artifacts-filters" or value.startswith("/artifacts-filters?"))
-        and "\\" not in value
-        and "//" not in value
-    ):
+    if value and value.startswith("/artifacts-filters"):
+        value = "/artifacts" + value.removeprefix("/artifacts-filters")
+    if value and (value == "/artifacts" or value.startswith("/artifacts?")) and "\\" not in value and "//" not in value:
         return value
     return "/artifacts"
 

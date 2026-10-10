@@ -41,11 +41,13 @@ If your instance has [agents](/documentation/agents) turned on, each agent you b
 
 ## How knowledge gets added
 
-Memory items come from your conversations. Session analysis notes the moments where someone teaches or corrects the agent ("no, cancelled orders shouldn't count") or explains a business rule unprompted. Those notes are turned into proposals, and each proposal records where it came from.
+Memory items come from your conversations, in two ways. Session analysis notes the moments where someone teaches or corrects the agent ("no, cancelled orders shouldn't count") or explains a business rule unprompted, and you can suggest a fact yourself while you chat, as described below. Each becomes a proposal that records where it came from.
 
 A proposal becomes a memory item only after an admin, or a curator of its memory domain, reviews and approves it. They can edit the wording, the domains and who it is shared with before they approve, and they can retire an item that is no longer true. Review happens from the command line or the API; there is no review page in the web app yet.
 
 To get a fact into corporate memory, state it in a chat conversation. That is how admins add knowledge too.
+
+If you want a fact shared, you can suggest it yourself while you chat: when the line under an answer reads **Remember for everyone**, press **Suggest for everyone**. The fact goes to your organization's reviewers as a proposal, usually within minutes, and nobody receives it until a reviewer approves it. See [What the chat remembers about you](/documentation/chat-memory).
 
 ## Keeping a session out of it
 

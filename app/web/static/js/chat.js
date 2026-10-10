@@ -3690,7 +3690,7 @@ function _answerDisplayText(content) {
 const _USER_NOTE_TOOL = "remember";
 const _USER_NOTE_HOSTS = ["mcp__host__", "mcp__agnes__"];
 const _USER_NOTE_DISMISS_MS = 8000;
-const _USER_NOTE_COLLAPSED = new Set(["checking", "saved", "dismissed", "removed", "gone", "locked", "unchecked"]);
+const _USER_NOTE_COLLAPSED = new Set(["checking", "saved", "dismissed", "removed", "gone", "locked", "unchecked", "suggested"]);
 const _userNoteCalls = new Map();
 const _userNoteIndexCache = new Map();
 const _userNotePending = new Map();
@@ -3742,6 +3742,8 @@ function _userNoteFromResult(rawResult, args) {
     flags: Array.isArray(result.flags) ? result.flags : [],
     origin: args && args.origin,
     reason: args && args.reason,
+    scope: result.scope === "organization" ? "organization" : "personal",
+    canSuggest: result.can_suggest === true,
   };
 }
 
@@ -3923,6 +3925,8 @@ function _applyUserNoteRow(el, note, rows) {
   } else if (row.status === "active") {
     note.noUndo = note.status !== "active";
     _settleUserNote(el, note, note.status === "active" ? "remembered" : "saved");
+  } else if (row.status === "suggested") {
+    _settleUserNote(el, note, "suggested");
   } else if (row.status === "archived") {
     _settleUserNote(el, note, "removed");
   } else {
@@ -3973,21 +3977,43 @@ function _userNoteOutcome(note) {
   }
   if (note.state === "dismissed") return "Dismissed.";
   if (note.state === "removed") return "Removed.";
+  if (note.state === "suggested") return "Suggested for everyone. A reviewer decides whether everyone gets it.";
   if (note.state === "locked") return "Only the note's owner can change it.";
   if (note.state === "unchecked") return "Couldn't check this note. Reload to try again.";
   return "This note is no longer waiting.";
+}
+
+function _userNoteMaySuggest(note) {
+  return note.canSuggest === true && !note.replaces && note.origin !== "observed";
+}
+
+function _userNoteChoiceButtons(el, note) {
+  const save = (className) => _userNoteButton(el, note, "Save for me", className, _userNoteSave);
+  const suggest = (className) => _userNoteButton(el, note, "Suggest for everyone", className, _userNoteSuggest);
+  return note.scope === "organization"
+    ? [suggest("cloud-chat-note-save"), save("cloud-chat-note-link")]
+    : [save("cloud-chat-note-save"), suggest("cloud-chat-note-link")];
 }
 
 function _userNoteControls(el, note) {
   const actions = document.createElement("div");
   actions.className = "cloud-chat-note-actions";
   const saveLabel = note.replaces ? "Replace" : "Save";
+  const choices = (note.state === "proposal" || note.state === "editing") && _userNoteMaySuggest(note);
   if (note.state === "proposal") {
-    actions.appendChild(_userNoteButton(el, note, saveLabel, "cloud-chat-note-save", _userNoteSave));
+    if (choices) {
+      for (const button of _userNoteChoiceButtons(el, note)) actions.appendChild(button);
+    } else {
+      actions.appendChild(_userNoteButton(el, note, saveLabel, "cloud-chat-note-save", _userNoteSave));
+    }
     actions.appendChild(_userNoteLink(el, note, "Edit", _userNoteEdit));
     actions.appendChild(_userNoteLink(el, note, "Dismiss", _userNoteDismiss));
   } else if (note.state === "editing") {
-    actions.appendChild(_userNoteButton(el, note, saveLabel, "cloud-chat-note-save", _userNoteSave));
+    if (choices) {
+      for (const button of _userNoteChoiceButtons(el, note)) actions.appendChild(button);
+    } else {
+      actions.appendChild(_userNoteButton(el, note, saveLabel, "cloud-chat-note-save", _userNoteSave));
+    }
     actions.appendChild(_userNoteLink(el, note, "Cancel", _userNoteCancel));
   } else if (note.state === "saved" && !note.noUndo) {
     actions.appendChild(_userNoteLink(el, note, "Undo", _userNoteUndo));
@@ -4031,7 +4057,13 @@ function _renderUserNote(el, note) {
   } else {
     const editing = note.state === "editing";
     const heading =
-      note.state === "remembered" ? "Remembered" : note.replaces ? "Update what I remember" : "Remember for next time";
+      note.state === "remembered"
+        ? "Remembered"
+        : note.replaces
+          ? "Update what I remember"
+          : note.scope === "organization" && _userNoteMaySuggest(note)
+            ? "Remember for everyone"
+            : "Remember for next time";
     main.appendChild(_userNoteLine("cloud-chat-note-hd", heading));
     if (note.replaces && note.oldText && !(note.state === "remembered")) {
       main.appendChild(_userNoteLine("cloud-chat-note-old", note.oldText));
@@ -4091,7 +4123,7 @@ function _failUserNote(el, note, message, focus = true) {
   if (focus) _focusUserNote(el);
 }
 
-async function _userNoteWrite(el, note, body, failure, goneOnMissing) {
+async function _userNoteWrite(el, note, body, failure, goneOnMissing, failureByStatus = {}) {
   const held = _userNoteHoldsFocus(el);
   note.busy = true;
   _renderUserNote(el, note);
@@ -4106,7 +4138,7 @@ async function _userNoteWrite(el, note, body, failure, goneOnMissing) {
     } else if (goneOnMissing && err && (err.status === 404 || err.status === 409)) {
       _setUserNoteState(el, note, "gone", focus);
     } else {
-      _failUserNote(el, note, failure, focus);
+      _failUserNote(el, note, (err && failureByStatus[err.status]) || failure, focus);
     }
     return null;
   }
@@ -4139,6 +4171,31 @@ async function _userNoteSave(el, note) {
   _countUserNote(note);
   note.noUndo = false;
   _setUserNoteState(el, note, "saved", done.focus);
+}
+
+async function _userNoteSuggest(el, note) {
+  const body = { action: "suggest" };
+  if (note.state === "editing") {
+    const input = el.querySelector(".cloud-chat-note-input");
+    note.draft = input ? input.value : "";
+    if (!note.draft.trim()) {
+      _failUserNote(el, note, "A note can't be empty.");
+      return;
+    }
+    body.content = note.draft;
+  }
+  const unavailable = "Suggesting for everyone isn't available here.";
+  const done = await _userNoteWrite(el, note, body, "Couldn't suggest this note. Try again.", true, {
+    400: unavailable,
+    501: unavailable,
+  });
+  if (!done) return;
+  if (!done.reply || done.reply.status !== "suggested") {
+    _setUserNoteState(el, note, "gone", done.focus);
+    return;
+  }
+  if (body.content !== undefined) note.content = body.content;
+  _setUserNoteState(el, note, "suggested", done.focus);
 }
 
 async function _userNoteUndo(el, note) {
@@ -10580,24 +10637,169 @@ const _TOOL_JSON_PREVIEW_CHARS = 4000;
 const _HEADER_CONTAINER_RE = /headers$/i;
 const _SENSITIVE_HEADER_RE = /(^|[-_])(authorization|cookie|set-cookie|token|secret|api[-_]?key|password|signature|payment)($|[-_])/i;
 const _MASKED_HEADER_VALUE = "••••••••";
-const _HEADER_LINE_RE = /^([ \t]*)([A-Za-z0-9][A-Za-z0-9_-]*)([ \t]*:[ \t]*)([^\n]+)$/;
+const _HEADER_LINE_RE = /^([ \t]*(?:[<>*][ \t]*)?)([A-Za-z0-9][A-Za-z0-9_-]*)([ \t]*:[ \t]*)([^\n]+)$/;
 const _CREDENTIAL_HEADER_RE = /^(?:(proxy-)?authorization|(set-)?cookie|(x[-_])?api[-_]?key|x-payment(-response)?|payment-signature|token|secret|password|passwd)$/i;
 const _CREDENTIAL_SUFFIX_RE = /^.+[-_](token|secret|key|password|signature)$/i;
+
+const _CLI_HEADER_START_RE = /(?:^|[ \t])(?:-H|--header)[ \t]*(?:=[ \t]*)?/gm;
+const _AUTH_SCHEME_RE = /^(?:bearer|basic|token|digest|negotiate|bot)$/i;
+const _HEADER_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
+
+function _isCredentialName(name) {
+  return _CREDENTIAL_HEADER_RE.test(name) || _CREDENTIAL_SUFFIX_RE.test(name);
+}
+
+function _isBreak(ch) {
+  return ch === "\n" || ch === "\r";
+}
+
+function _continuationLength(text, i) {
+  if (text[i + 1] === "\n") return 2;
+  return text[i + 1] === "\r" && text[i + 2] === "\n" ? 3 : 0;
+}
+
+const _QUOTE_MAX_LINES = 4;
+const _QUOTE_MAX_CHARS = 4096;
+
+function _quoteCloses(text, from, quote, escapes) {
+  const limit = Math.min(text.length, from + _QUOTE_MAX_CHARS);
+  let lines = 0;
+  let j = from;
+  while (j < limit) {
+    const ch = text[j];
+    if (ch === "\n") {
+      lines += 1;
+      if (lines > _QUOTE_MAX_LINES) return false;
+    }
+    if (ch === "\\" && escapes) {
+      j += 2;
+    } else if (ch === quote) {
+      return true;
+    } else {
+      j += 1;
+    }
+  }
+  return false;
+}
+
+function _scanShellArg(text, from) {
+  const n = text.length;
+  let i = from;
+  let quote = "";
+  let ansi = false;
+  let name = "";
+  let value = "";
+  let colonAt = -1;
+  let quoteAtColon = "";
+  const take = (ch, next) => {
+    if (colonAt >= 0) {
+      value += ch;
+    } else if (ch === ":") {
+      colonAt = next;
+      quoteAtColon = quote;
+    } else {
+      name += ch;
+    }
+  };
+  while (i < n) {
+    const c = text[i];
+    if (quote) {
+      if (c === quote) {
+        quote = "";
+        ansi = false;
+        i += 1;
+      } else if (c === "\\" && (quote === '"' || ansi) && i + 1 < n) {
+        const skip = _continuationLength(text, i);
+        if (!skip) take(text[i + 1], i + 2);
+        i += skip || 2;
+      } else {
+        if (c === "\n" && !_quoteCloses(text, i, quote, quote === '"' || ansi)) break;
+        take(c, i + 1);
+        i += 1;
+      }
+    } else if (c === " " || c === "\t" || _isBreak(c)) {
+      break;
+    } else if (c === "\\" && i + 1 < n) {
+      const skip = _continuationLength(text, i);
+      if (!skip) take(text[i + 1], i + 2);
+      i += skip || 2;
+    } else if (c === "$" && text[i + 1] === "'") {
+      quote = "'";
+      ansi = true;
+      i += 2;
+    } else if (c === '"' || c === "'") {
+      quote = c;
+      i += 1;
+    } else {
+      take(c, i + 1);
+      i += 1;
+    }
+  }
+  return { end: i, name, value, colonAt, quoteAtColon };
+}
+
+function _skipBlanks(text, from) {
+  let i = from;
+  while (i < text.length && (text[i] === " " || text[i] === "\t")) i += 1;
+  return i;
+}
+
+function _maskCliHeaderArg(line, start) {
+  const arg = _scanShellArg(line, start);
+  const raw = line.slice(start, arg.end);
+  if (arg.colonAt < 0 || !_HEADER_NAME_RE.test(arg.name) || !_isCredentialName(arg.name)) {
+    return { end: arg.end, text: raw };
+  }
+  if (arg.value.trim()) {
+    let valueStart = _skipBlanks(line, arg.colonAt);
+    if (valueStart > arg.end) valueStart = arg.end;
+    let closer = arg.quoteAtColon;
+    if (!closer && valueStart < arg.end && (line[valueStart] === '"' || line[valueStart] === "'")) {
+      closer = line[valueStart];
+      valueStart += 1;
+    }
+    const breaks = line.slice(valueStart, arg.end).replace(/[^\r\n]/g, "");
+    return { end: arg.end, text: line.slice(start, valueStart) + _MASKED_HEADER_VALUE + breaks + closer };
+  }
+  if (arg.value !== "" || arg.quoteAtColon || arg.colonAt !== arg.end) return { end: arg.end, text: raw };
+  const next = _skipBlanks(line, arg.end);
+  if (next >= line.length || _isBreak(line[next])) return { end: arg.end, text: raw };
+  const schemeEnd = _scanShellArg(line, next).end;
+  if (!_AUTH_SCHEME_RE.test(line.slice(next, schemeEnd))) return { end: arg.end, text: raw };
+  const credential = _skipBlanks(line, schemeEnd);
+  const hasCredential = credential < line.length && line[credential] !== "-" && !_isBreak(line[credential]);
+  const end = hasCredential ? _scanShellArg(line, credential).end : schemeEnd;
+  return { end, text: raw + line.slice(arg.end, next) + _MASKED_HEADER_VALUE };
+}
+
+function _maskCliHeaders(line) {
+  if (!line.includes("-H") && !line.includes("--header")) return line;
+  let out = "";
+  let pos = 0;
+  _CLI_HEADER_START_RE.lastIndex = 0;
+  let match;
+  while ((match = _CLI_HEADER_START_RE.exec(line))) {
+    const start = match.index + match[0].length;
+    const masked = _maskCliHeaderArg(line, start);
+    out += line.slice(pos, start) + masked.text;
+    pos = masked.end;
+    _CLI_HEADER_START_RE.lastIndex = masked.end;
+  }
+  return out + line.slice(pos);
+}
 
 function _maskHeaderLine(line) {
   const ending = line.endsWith("\r") ? "\r" : "";
   const body = ending ? line.slice(0, -1) : line;
   const match = _HEADER_LINE_RE.exec(body);
   if (!match || !match[4].trim()) return line;
-  const name = match[2];
-  if (!_CREDENTIAL_HEADER_RE.test(name) && !_CREDENTIAL_SUFFIX_RE.test(name)) return line;
+  if (!_isCredentialName(match[2])) return line;
   return `${match[1]}${match[2]}${match[3]}${_MASKED_HEADER_VALUE}${ending}`;
 }
 
 function _maskHeaderLines(text) {
-  const lines = text.split("\n");
-  const masked = lines.map(_maskHeaderLine);
-  return masked.every((line, i) => line === lines[i]) ? text : masked.join("\n");
+  const joined = _maskCliHeaders(text).split("\n").map(_maskHeaderLine).join("\n");
+  return joined === text ? text : joined;
 }
 
 function _maskHeaderMap(headers) {
@@ -10607,6 +10809,19 @@ function _maskHeaderMap(headers) {
     if (out === headers) out = { ...headers };
     out[name] = _MASKED_HEADER_VALUE;
   }
+  return out;
+}
+
+function _maskHeaderPairs(list) {
+  let out = list;
+  list.forEach((item, i) => {
+    const isPair = item && typeof item === "object" && !Array.isArray(item)
+      && typeof item.name === "string" && typeof item.value === "string"
+      && item.value !== "" && _isCredentialName(item.name);
+    if (!isPair) return;
+    if (out === list) out = list.slice();
+    out[i] = { ...item, value: _MASKED_HEADER_VALUE };
+  });
   return out;
 }
 
@@ -10636,8 +10851,11 @@ function _maskSecretHeaders(value) {
   if (!value || typeof value !== "object") return value;
   let out = value;
   for (const [key, item] of Object.entries(value)) {
-    const isHeaderMap = _HEADER_CONTAINER_RE.test(key) && item && typeof item === "object" && !Array.isArray(item);
-    const next = isHeaderMap ? _maskHeaderMap(item) : _maskSecretHeaders(item);
+    const inHeaderKey = _HEADER_CONTAINER_RE.test(key);
+    const isHeaderMap = inHeaderKey && item && typeof item === "object" && !Array.isArray(item);
+    const next = isHeaderMap
+      ? _maskHeaderMap(item)
+      : inHeaderKey && Array.isArray(item) ? _maskSecretHeaders(_maskHeaderPairs(item)) : _maskSecretHeaders(item);
     if (next === item) continue;
     if (out === value) out = { ...value };
     out[key] = next;
@@ -10949,7 +11167,7 @@ function renderApprovalRequest(frame) {
       const parsed = JSON.parse(cmdText);
       if (parsed && typeof parsed === "object") cmdText = JSON.stringify(_maskSecretHeaders(parsed), null, 2);
     } catch {
-      /* not JSON — keep as-is */
+      cmdText = _maskSecretHeaders(cmdText);
     }
     const pre = document.createElement("pre");
     pre.className = "cloud-chat-approval-cmd";

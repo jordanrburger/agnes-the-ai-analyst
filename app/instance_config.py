@@ -2698,6 +2698,10 @@ def get_mcp_connector_ui_enabled() -> bool:
     return feature_enabled("mcp", "connector_ui_enabled", env_var="AGNES_MCP_CONNECTOR_UI_ENABLED", default=True)
 
 
+def get_metric_governance_enabled() -> bool:
+    return feature_enabled("features", "metric_governance_enabled", default=False)
+
+
 def get_mcp_source_url_runtime_enforce() -> bool:
     return feature_enabled(
         "mcp",
@@ -3216,6 +3220,9 @@ _ARTIFACTS_LIMIT_DEFAULTS: dict[str, int] = {
     "query_timeout_s": 60,
     "max_result_bytes": 5242880,
     "max_refreshes_per_day": 500,
+    "max_filtered_runs_per_hour": 60,
+    "max_filtered_runs_per_identity_per_hour": 300,
+    "max_filtered_cache_bytes_per_artifact": 33554432,
     # Floor under the author-set cadence: a document that could refresh every
     # second would turn every reader's tab into a query generator.
     "min_refresh_interval_s": 60,

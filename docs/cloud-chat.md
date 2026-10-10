@@ -568,7 +568,7 @@ mode `auto` nothing asks; the line reads "Remembered" with a Remove
 (`{"action": "archive"}`). The composer's notebook button sets `memory_off`
 when the first message creates the session.
 
-The tool and the REST route also take `scope`: `personal` (the default) saves the note for the user, and `organization` is reserved for suggesting it to everyone and is refused with `organization_scope_unavailable` until that ships.
+The tool and the REST route also take `scope`: `personal` (the default) saves the note for the user, and `organization` proposes a fact for everyone: with the confirm line the user chooses **Save for me** or **Suggest for everyone**, which queues it for review; through the REST route it is queued for review directly. It is refused with `organization_scope_unavailable` while corporate memory is off or the backend is DuckDB.
 
 Two ways to be without it: the user's default agent in
 `memory_write_mode: off` (nothing proposed, nothing loaded; notes are kept),

@@ -1505,7 +1505,12 @@ keyed on `connection_id` alone.
 
 ### New Web Page
 
-Dashboard pages use the design-system page shell (see **Web UI** above). To add one:
+A new page is React: see [`frontend-spa.md`](frontend-spa.md) and the pattern
+catalogue [`web/src/patterns/README.md`](../web/src/patterns/README.md). No new
+Jinja page is added. The recipe below is how the existing Jinja pages are
+built, for changes to a page that has no React head yet.
+
+Jinja pages use the design-system page shell (see **Web UI** above):
 
 1. Add a route in `app/web/router.py` returning
    `templates.TemplateResponse(request, "<name>.html", ctx)`.

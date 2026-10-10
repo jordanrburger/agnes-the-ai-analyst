@@ -1,4 +1,4 @@
-import { Badge, Select } from '@keboola/design'
+import { Badge, Select, Skeleton } from '@keboola/design'
 import { useRouter } from '@tanstack/react-router'
 import { Fragment, useLayoutEffect, useRef, type ReactNode } from 'react'
 import { AppLink } from './AppLink'
@@ -57,6 +57,24 @@ export function SideNav({ title, label, items, current }: SideNavProps) {
         </Fragment>
       ))}
     </nav>
+  )
+}
+
+export function SideNavSkeleton({ items = 9 }: { items?: number }) {
+  return (
+    <div className="sidenav sidenav--pending" aria-hidden="true">
+      <div className="sidenav__select">
+        <Skeleton height="lg" />
+      </div>
+      <div className="sidenav__title">
+        <Skeleton height="xxs" />
+      </div>
+      {Array.from({ length: items }, (_, item) => (
+        <div className="sidenav__item" key={item}>
+          <Skeleton height="xxs" />
+        </div>
+      ))}
+    </div>
   )
 }
 

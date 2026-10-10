@@ -2003,6 +2003,10 @@ _PROMPT_POLL_S = 0.2
 
 def _run_interactive(session_id: str, label: str, *, owned: bool, history: list[dict] | None = None) -> None:
     typer.echo(f"Chatting with '{label}' — session {session_id}.")
+    if not owned:
+        link = conversation_link(None, session_id)
+        if link:
+            typer.echo(f"Open in the browser: {link}")
     typer.echo("Type a message and press enter. /exit or Ctrl-D to quit; Ctrl-C cancels an in-flight turn.")
     if history:
         _print_resume_history(history)

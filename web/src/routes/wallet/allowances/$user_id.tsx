@@ -44,7 +44,7 @@ function WalletPersonRoute() {
       notes={() => shell.notice}
       sections={personSections(user_id)}
       aside={personAside}
-      loading={<StateView state="loading" message="Loading person…" />}
+      loading="Loading person…"
       failed={<StateView state="failed" message="Failed to load this person." />}
       notFound={<StateView state="not_found" message={PERSON_NOT_FOUND} />}
     >

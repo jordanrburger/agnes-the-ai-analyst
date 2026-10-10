@@ -51,7 +51,7 @@ function WalletMandateRoute() {
       notes={() => shell.notice}
       sections={mandateSections}
       aside={mandateAside}
-      loading={<StateView state="loading" message="Loading mandate…" />}
+      loading="Loading mandate…"
       failed={<StateView state="failed" message="Failed to load this mandate." />}
       notFound={<StateView state="not_found" message={MANDATE_NOT_FOUND} />}
     >

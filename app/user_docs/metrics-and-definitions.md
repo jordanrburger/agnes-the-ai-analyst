@@ -9,18 +9,18 @@ Ask three people to calculate "monthly recurring revenue" and you can get three 
 
 ## Where to find definitions
 
-Metrics and glossary terms are browsed in two places. Open [Metrics](/metric-catalog) for every metric you can read, whichever model it came from. Open [Definitions](/semantic-layer) for semantic models and the glossary. The Definitions page has these tabs:
+Open [Definitions](/semantic-layer) for semantic models, the glossary and, by default, the list of every metric you can read (the **All metrics** tab). When an admin has turned on metric governance, [Metrics](/metric-catalog) is a separate catalog of every metric you can read, whichever model it came from, with owners and approvals; without it, the **All metrics** tab on the Definitions page is the list. The Definitions page has these tabs:
 
 | Tab | What it lists |
 |---|---|
 | **Semantic models** | Structured descriptions of your data: which tables exist, how they relate, and which metrics are defined on them. Open a model to browse its contents. |
 | **All glossary** | Business terms and what they mean here, such as "active customer" or "churned account". |
 
-To go straight to a list, open [Metrics](/metric-catalog) or [All glossary](/semantic-layer?tab=all_glossary). The old **All metrics** address on the Definitions page opens Metrics. When a search on the Definitions page finds nothing on the tab you are on, it tells you which of the other tabs has matches.
+To go straight to a list, open [All metrics](/semantic-layer?tab=all_metrics) or [All glossary](/semantic-layer?tab=all_glossary). With metric governance on, the **All metrics** address opens the [Metrics](/metric-catalog) catalog instead. When a search on the Definitions page finds nothing on the tab you are on, it tells you which of the other tabs has matches.
 
 ### Reading a metric
 
-Click a metric in [Metrics](/metric-catalog) to open it. Depending on how it was defined, you'll see:
+Click a metric in the metric list to open it. Depending on how it was defined, you'll see:
 
 - a description of what it measures
 - its type, unit and **grain** (the level it's calculated at, such as per customer per month)
@@ -43,7 +43,7 @@ An approval also records a maximum age for a number, and whether an admin approv
 
 #### Approving a metric
 
-Open [Metrics](/metric-catalog) to browse every metric you can read. Search by name, synonym or id, and narrow the list by **Domain**, **Source**, **Model**, **Owner** (All, Mine, Unassigned) and **Approval** (All, Needs attention, Approved, Lapsed, Not approved). **Needs attention** lists the metrics you own that are not approved or have lapsed; admins also see metrics with no owner and every lapsed one. The filters are kept in the address, so a shared link opens the same view. An admin assigns the owner.
+Approvals are available only when an admin has turned on metric governance on this instance; otherwise metrics have no owner or approval state and the **All metrics** tab on the Definitions page is the list. With it on, open [Metrics](/metric-catalog) to browse every metric you can read. Search by name, synonym or id, and narrow the list by **Domain**, **Source**, **Model**, **Owner** (All, Mine, Unassigned) and **Approval** (All, Needs attention, Approved, Lapsed, Not approved). **Needs attention** lists the metrics you own that are not approved or have lapsed; admins also see metrics with no owner and every lapsed one. The filters are kept in the address, so a shared link opens the same view. An admin assigns the owner.
 
 Click a metric to open it. The **Definition** section shows what the metric is and which model declares it; the **Approval** section shows who approved it and when. Only the owner or an admin can approve it; everyone else sees the saved approval read-only. For the owner or an admin the section shows the contract the approval would certify next to the canonical SQL:
 
@@ -52,7 +52,23 @@ Click a metric to open it. The **Definition** section shows what the metric is a
 - the required predicates, which are combined with AND and apply to every number
 - the maximum age of a number: 1 hour, 6 hours, 24 hours or 7 days
 
-The predicates are prefilled from the metric's filters and can be incomplete, so compare them with the canonical SQL, tick **I compared the required predicates with the canonical SQL** and then approve. With no dimensions, no breakdowns are approved; with no grains, no time breakdown is approved. The approval certifies this contract's calculation, not arbitrary SQL and not the quality of the data. If the metric changes while you are reviewing, you are shown what changed and must confirm again. **Revoke approval** withdraws every active approval of the metric. Changing or removing a metric's owner keeps its existing approvals. On an instance without the Postgres app-state backend the list still works, but approvals show as unavailable.
+The predicates are prefilled from the metric's filters and can be incomplete, so compare them with the canonical SQL, tick **I compared the required predicates with the canonical SQL** and then approve. With no dimensions, no breakdowns are approved; with no grains, no time breakdown is approved. The approval certifies this contract's calculation, not arbitrary SQL and not the quality of the data. If the metric changes while you are reviewing, you are shown what changed and must confirm again. **Revoke approval** withdraws every active approval of the metric. The owner or an admin can also tick **Refresh when a reader opens a report**: reports with verified numbers from this metric then refresh just those numbers when a reader opens them and they are older than the report's refresh interval. The owner or an admin also chooses which approved dimensions readers may filter report numbers by, and whether they may narrow the time range. These settings do not change the approval, and anyone can see whether they are on. Changing or removing a metric's owner keeps its existing approvals. On an instance without the Postgres app-state backend the list still works, but approvals show as unavailable.
+
+### Certified queries
+
+A **certified query** is a ready-made, parameterised SELECT that answers one business question, such as "revenue by country for a given month". Its owner has run it with a reference set of parameters and confirmed that the result matches an expected result. Agents and people can then reuse the query instead of writing their own.
+
+A certified query shows one of three states:
+
+- **certified**: the newest certification was made for the query as it is today, run as its current owner.
+- **stale**: it was certified, but the SQL, the parameters or the owner has changed since. Treat its results as unverified until the owner certifies it again.
+- **uncertified**: nobody has certified it.
+
+A query that an artifact uses is also re-run every day as its owner and compared with the expected result. `agnes certified-query show <slug>` prints the outcome as the daily check: `healthy`, `missing` (not checked yet) or `lapsed` (the result no longer matches, the run failed, the last check is older than 26 hours, or the certification was revoked or went stale). The owner gets a notification when the check starts failing and when it passes again. An admin can run the check right away with `agnes certified-query check <slug>`.
+
+You only see queries whose every table you can read. List them with `agnes certified-query list` and read one with `agnes certified-query show <slug>`; agents use the `certified_queries_list` and `certified_query_get` tools. Anyone who can read the tables can create a query with `agnes certified-query create`. An admin assigns the owner (`agnes certified-query owner`), and only the owner or an admin can edit, certify (`agnes certified-query certify`), revoke or delete it.
+
+Placeholders are written `$name` and are declared with a type (`string`, `int`, `float`, `bool` or `date`) and optional allowed values or a range. A placeholder can stand only for a value: in a comparison, an IN list, a BETWEEN bound or a function argument, never for a table, column or sort order. Certifying runs the query as its owner, never as the admin who certifies, so the reference result is what the owner is allowed to see. The check compares column names and order, treats NULL as equal only to NULL, compares numeric columns as exact decimals within an optional tolerance, and compares rows in order only when the query ends in an ORDER BY. A tolerance on a result of several rows therefore needs an ORDER BY. A certification vouches for the query's result on the reference run, not for the quality of the underlying data.
 
 ### Glossary terms
 
@@ -93,7 +109,7 @@ For problems that aren't about definitions, such as a query that fails or a feat
 
 ## Best practices
 
-- **Look before you calculate.** Check [Metrics](/metric-catalog) before building a KPI from scratch. It probably already exists.
+- **Look before you calculate.** Check the **All metrics** tab on the [Definitions](/semantic-layer?tab=all_metrics) page before building a KPI from scratch. It probably already exists.
 - **Use the agreed words.** If the glossary calls it an "active account", use that phrase. Synonyms are matched, but exact terms are clearest.
 - **Keep the period explicit.** "Q2 2026" is better than "last quarter". For an open period like "this year", the agent counts up to today unless you say otherwise.
 - **Read the Notes.** Caveats in a metric's notes, such as excluded segments or late-arriving data, often explain a surprising number.

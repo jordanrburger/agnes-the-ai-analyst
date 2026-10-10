@@ -677,3 +677,19 @@ def test_identified_per_user_caller_never_reaches_the_env_credential(monkeypatch
     src = {"id": "src_pu", "scope": "per_user", "auth_secret_env": "SR_M05_SERVICE_TOKEN"}
     with pytest.raises(PerUserCredentialUnavailable):
         resolve_source_credential(src, caller_user_id="analyst1")
+
+
+def test_an_unreadable_oauth_token_refuses_instead_of_failing_as_an_upstream_error(monkeypatch):
+    import asyncio
+
+    from connectors.mcp.client import PerUserCredentialUnavailable, _resolve_oauth_access_token
+    from src import repositories
+
+    class _Unreachable:
+        def get(self, *_args, **_kwargs):
+            raise ConnectionError("state database unreachable")
+
+    monkeypatch.setattr(repositories, "mcp_user_oauth_tokens_repo", lambda: _Unreachable())
+    src = {"id": "src_oauth", "scope": "per_user", "auth_method": "oauth"}
+    with pytest.raises(PerUserCredentialUnavailable):
+        asyncio.run(_resolve_oauth_access_token(src, "analyst1"))

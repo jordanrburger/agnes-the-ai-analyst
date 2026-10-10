@@ -1151,7 +1151,14 @@ _ARTIFACTS_EDITABLE_OBJECT_STORE_KEYS: frozenset[str] = frozenset({"endpoint_url
 #: The one `artifacts.limits` leaf an admin edits at runtime: the byte cap on a
 #: reader's answer to an artifact's form. Read per call (`service()` rebuilds
 #: from `artifacts_limits()`), so a save applies to the next answer.
-_ARTIFACTS_EDITABLE_LIMITS_KEYS: frozenset[str] = frozenset({"form_response_max_bytes"})
+_ARTIFACTS_EDITABLE_LIMITS_KEYS: frozenset[str] = frozenset(
+    {
+        "form_response_max_bytes",
+        "max_filtered_runs_per_hour",
+        "max_filtered_runs_per_identity_per_hour",
+        "max_filtered_cache_bytes_per_artifact",
+    }
+)
 
 #: The top-level keys `_validate_artifacts_section` allows under `artifacts`.
 _ARTIFACTS_EDITABLE_TOP_KEYS: frozenset[str] = frozenset(
@@ -1165,7 +1172,12 @@ _ARTIFACTS_EDITABLE_TOP_KEYS: frozenset[str] = frozenset(
         "external_access",
         "object_store",
         "limits",
+        "reports",
     }
+)
+
+_ARTIFACTS_EDITABLE_REPORTS_KEYS: frozenset[str] = frozenset(
+    {"recommended_design_system", "recommended_content_system"}
 )
 
 
@@ -1196,7 +1208,7 @@ def _validate_artifacts_section(sections: dict[str, dict[str, Any]]) -> None:
                 f"artifacts.{unknown[0]} cannot be changed here; only artifacts.code_review.model, "
                 "artifacts.status_bars.*, artifacts.expiry_reminders.*, artifacts.usage_telemetry.* and "
                 "artifacts.chat.enabled, artifacts.chat.selection_images, artifacts.limits.form_response_max_bytes, "
-                "artifacts.external_access "
+                "artifacts.external_access, artifacts.reports.* "
                 "and artifacts.object_store.endpoint_url and region are editable at runtime. The rest of artifacts is set in "
                 "instance.yaml or by the deployment."
             ),
@@ -1362,8 +1374,22 @@ def _validate_artifacts_section(sections: dict[str, dict[str, Any]]) -> None:
         if extra:
             raise HTTPException(
                 status_code=422,
-                detail=f"artifacts.limits.{extra[0]} cannot be changed here; only artifacts.limits.form_response_max_bytes is.",
+                detail=(
+                    f"artifacts.limits.{extra[0]} cannot be changed here; only form_response_max_bytes, "
+                    "max_filtered_runs_per_hour, max_filtered_runs_per_identity_per_hour and "
+                    "max_filtered_cache_bytes_per_artifact are."
+                ),
             )
+        for field in (
+            "max_filtered_runs_per_hour",
+            "max_filtered_runs_per_identity_per_hour",
+            "max_filtered_cache_bytes_per_artifact",
+        ):
+            value = limits.get(field)
+            if value is not None and (isinstance(value, bool) or not isinstance(value, int) or value < 0):
+                raise HTTPException(
+                    status_code=422, detail=f"artifacts.limits.{field} must be a non-negative integer (0 disables)"
+                )
         from src.artifacts.service import MAX_DOCUMENT_COMMENT_BYTES
 
         cap = limits.get("form_response_max_bytes")
@@ -1374,8 +1400,68 @@ def _validate_artifacts_section(sections: dict[str, dict[str, Any]]) -> None:
                 status_code=422,
                 detail=f"artifacts.limits.form_response_max_bytes must be an integer from 1024 to {MAX_DOCUMENT_COMMENT_BYTES}",
             )
+    if "reports" in patch:
+        _validate_artifacts_reports(patch["reports"])
     if "object_store" in patch:
         _validate_artifacts_object_store(patch["object_store"])
+
+
+def _validate_artifacts_reports(reports: Any) -> None:
+    if not isinstance(reports, dict):
+        raise HTTPException(status_code=422, detail="artifacts.reports must be an object")
+    extra = sorted(k for k in reports if k not in _ARTIFACTS_EDITABLE_REPORTS_KEYS)
+    if extra:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"artifacts.reports.{extra[0]} cannot be changed here; only recommended_design_system "
+                "and recommended_content_system are."
+            ),
+        )
+    for key, value in reports.items():
+        if value is not None and not isinstance(value, str):
+            raise HTTPException(status_code=422, detail=f"artifacts.reports.{key} must be a string")
+
+
+def _validate_artifacts_reports_refs(sections: dict[str, dict[str, Any]], user: dict) -> None:
+    patch = sections.get("artifacts")
+    reports = patch.get("reports") if isinstance(patch, dict) else None
+    if not isinstance(reports, dict):
+        return
+    design_ref = (reports.get("recommended_design_system") or "").strip()
+    if design_ref:
+        from src.artifacts.errors import ArtifactError
+        from src.artifacts.service import ArtifactsService
+        from src.repositories import RequiresPostgresBackend, design_systems_repo
+
+        try:
+            ArtifactsService._check_design_system_ref(design_ref, design_systems_repo())
+        except RequiresPostgresBackend:
+            pass
+        except ArtifactError as exc:
+            raise HTTPException(
+                status_code=422,
+                detail=f"artifacts.reports.recommended_design_system {design_ref!r} is not usable: {exc}",
+            ) from exc
+    content_ref = (reports.get("recommended_content_system") or "").strip()
+    if content_ref:
+        from src.content_systems import resolve
+
+        try:
+            found = resolve.resolve(content_ref, str(user.get("id") or ""))
+        except resolve.ContentSystemError as exc:
+            raise HTTPException(
+                status_code=422,
+                detail=f"artifacts.reports.recommended_content_system {content_ref!r} is not usable: {exc}",
+            ) from exc
+        if found.content_kind != "structure":
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    f"artifacts.reports.recommended_content_system {content_ref!r} is a writing style; "
+                    "a report follows a document type"
+                ),
+            )
 
 
 def _validate_artifacts_object_store(object_store: Any) -> None:
@@ -2510,7 +2596,9 @@ _PARTIALLY_EDITABLE_LOCKED_SECTIONS: dict[str, str] = {
         "per selection) and artifacts.download_mode (redirect or stream) and "
         "artifacts.object_store.endpoint_url/region (how the artifact "
         "store is reached; its key pair is a separate vault secret) and "
-        "artifacts.limits.form_response_max_bytes (form answer size cap); the artifacts switch "
+        "artifacts.limits.form_response_max_bytes (form answer size cap), the three "
+        "artifacts.limits.max_filtered_* caps on reader-filtered runs and "
+        "artifacts.reports.* (the recommended report design and content system); the artifacts switch "
         "stays locked and _validate_artifacts_section refuses everything else"
     ),
     "data_apps": (
@@ -2550,6 +2638,11 @@ _PARTIAL_SECTION_LEAVES: dict[str, tuple[tuple[str, ...], ...]] = {
         ("object_store", "endpoint_url"),
         ("object_store", "region"),
         ("limits", "form_response_max_bytes"),
+        ("limits", "max_filtered_runs_per_hour"),
+        ("limits", "max_filtered_runs_per_identity_per_hour"),
+        ("limits", "max_filtered_cache_bytes_per_artifact"),
+        ("reports", "recommended_design_system"),
+        ("reports", "recommended_content_system"),
     ),
     "observability": (("otlp", "endpoint"),),
     "data_apps": (("deploy_wait_seconds",),),
@@ -3691,6 +3784,33 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 },
             },
         },
+        "reports": {
+            "kind": "object",
+            "hint": (
+                "What a new report starts from: the design system and the document type that are "
+                "recommended, applied when someone starts a report from the Artifact starter."
+            ),
+            "fields": {
+                "recommended_design_system": {
+                    "kind": "string",
+                    "default": "",
+                    "hint": (
+                        "A design system as <slug or id>@<version>, for example brand@3. Empty means none. "
+                        "Pinned to that version when a report is created, so changing it never restyles "
+                        "existing reports. Read per call, so a save applies immediately."
+                    ),
+                },
+                "recommended_content_system": {
+                    "kind": "string",
+                    "default": "",
+                    "hint": (
+                        "A document type as agnes/<slug>@<n> or <store item id>@<version>. Empty uses "
+                        "agnes/decision-report@1. A writing style is refused. Pinned when a report is "
+                        "created. Read per call, so a save applies immediately."
+                    ),
+                },
+            },
+        },
         "object_store": {
             "kind": "object",
             "hint": (
@@ -3729,6 +3849,30 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "hint": (
                         "Largest answer, in bytes, a reader may send through an artifact's form "
                         "(1024 to 204800, the document-comment size cap). Read per call, so a save applies to the next answer."
+                    ),
+                },
+                "max_filtered_runs_per_hour": {
+                    "kind": "int",
+                    "default": 60,
+                    "hint": (
+                        "Filtered runs of verified-metric entries one artifact may start per hour, "
+                        "cache hits not counted. 0 disables the cap. Read per call."
+                    ),
+                },
+                "max_filtered_runs_per_identity_per_hour": {
+                    "kind": "int",
+                    "default": 300,
+                    "hint": (
+                        "Filtered runs one data identity (the artifact's backing account, or a viewer) may start "
+                        "per hour across all artifacts. 0 disables the cap. Read per call."
+                    ),
+                },
+                "max_filtered_cache_bytes_per_artifact": {
+                    "kind": "int",
+                    "default": 33554432,
+                    "hint": (
+                        "Bytes of filtered results one artifact may hold in the cache at a time; past it new "
+                        "filtered runs wait. 0 disables the cap. Read per call."
                     ),
                 },
             },
@@ -4483,6 +4627,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
     },
     "features": {
+        "telemetry_session_download": {
+            "kind": "bool",
+            "default": _flag_default("features", "telemetry_session_download", False),
+            "hint": (
+                "Offer Download in the Activity center for a session received over telemetry, "
+                "which has no uploaded file. The session is rebuilt as JSONL from its stored "
+                "events and served only to the person who owns it. OFF lists telemetry sessions "
+                "without a Download link. Needs a Postgres-backed instance."
+            ),
+        },
         "agent_job_durable_runs": {
             "kind": "bool",
             "default": _flag_default("features", "agent_job_durable_runs", False),
@@ -4555,6 +4709,17 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "OFF by default since the admin cleanup — the Library's skill "
                 "builder is the supported path. A stale external button lands on the "
                 "home page rather than a publish form."
+            ),
+        },
+        "metric_governance_enabled": {
+            "kind": "bool",
+            "default": _flag_default("features", "metric_governance_enabled", False),
+            "hint": (
+                "Metric governance: metric approvals and owners, the Metrics catalog "
+                "(/metric-catalog), and verified numbers from metrics in Artifacts. "
+                "OFF by default. Off: the catalog pages and the approval and owner "
+                "APIs answer 404, metric responses carry no approval block, and "
+                "metric entries in an Artifact are not published or verified."
             ),
         },
         "chat_stream_block_sealing": {
@@ -4640,17 +4805,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "rest of the CLI loads, as it always does on macOS and Linux. OFF "
                 "by default until verified on Windows: the fast path skips the "
                 "console UTF-8 setup the full CLI performs."
-            ),
-        },
-        "artifacts_list_preview": {
-            "kind": "bool",
-            "default": _flag_default("features", "artifacts_list_preview", False),
-            "hint": (
-                "Offers every user two new artifacts lists to compare, /artifacts-preview "
-                "(a sidebar) and /artifacts-filters (search and filters): a banner on "
-                "/artifacts invites them and each page collects visits and a thumbs vote "
-                "with an optional, admin-visible comment. OFF hides the banner, both pages "
-                "and the feedback API. Requires artifacts and the Postgres app-state backend."
             ),
         },
         "issue_reports_enabled": {
@@ -7119,6 +7273,7 @@ def update_server_config(
     _validate_voice_switchboard_number(scrubbed_sections)
     _validate_agents_section(scrubbed_sections)
     _validate_wallet_section(scrubbed_sections)
+    _validate_artifacts_reports_refs(scrubbed_sections, user)
     _probe_artifacts_code_review_model(scrubbed_sections, user)
 
     # Serialize read-modify-write across concurrent admin saves. Without the

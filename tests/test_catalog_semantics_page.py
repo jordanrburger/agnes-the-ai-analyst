@@ -17,6 +17,15 @@ in tests/test_web_semantic_layer_browse.py::TestFlatProjectionTabsFold.
 
 from __future__ import annotations
 
+import pytest
+
+from tests.metric_governance_helpers import enable_metric_governance
+
+
+@pytest.fixture(autouse=True)
+def _metric_governance_on(e2e_env, monkeypatch):
+    enable_metric_governance(monkeypatch)
+
 
 def _direct_key() -> str:
     """The route's own key for "declared by no document", so a test asserting
