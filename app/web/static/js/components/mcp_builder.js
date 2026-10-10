@@ -218,6 +218,10 @@
     return draft.auth_method === 'oauth';
   }
 
+  function everyoneByDefault() {
+    return !editing && signsInPerUser();
+  }
+
   function sourceScope() {
     return signsInPerUser() ? 'per_user' : draft.scope;
   }
@@ -1219,6 +1223,14 @@
         }).join('') + '</div>'
       : (editing && editing.partialGroups.length)
       ? ''
+      : everyoneByDefault()
+      ? '<div class="ag-slot">' +
+          '<p class="ag-slot-head">Everyone, unless you choose groups.</p>' +
+          '<p class="ag-slot-body">A source that signs people in is shared with everyone when it is registered: ' +
+          'they see it under My connections, connect their own accounts and get its read-only tools. Tools ' +
+          'that change data stay off until you allow them on the source page. Add groups to share it with ' +
+          'them instead.</p>' +
+        '</div>'
       : '<div class="ag-slot">' +
           '<p class="ag-slot-head">Nobody yet.</p>' +
           '<p class="ag-slot-body">Until you grant a group, this source is registered and unreachable — ' +
@@ -1308,7 +1320,8 @@
         key: 'access', no: 4, title: 'Access', note: 'who may call them',
         collapsed: !!collapsed.access,
         sub: 'Granting a group means every agent its members build can call these tools.',
-        summary: draft.groups.length ? draft.groups.length + ' group' + (draft.groups.length === 1 ? '' : 's') : 'nobody',
+        summary: draft.groups.length ? draft.groups.length + ' group' + (draft.groups.length === 1 ? '' : 's')
+          : everyoneByDefault() ? 'Everyone' : 'nobody',
         body: accessBody(),
       }) +
       (hasLister() ? sec({

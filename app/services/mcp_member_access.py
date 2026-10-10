@@ -219,6 +219,20 @@ def set_member_access(
     return {**row, "group_ids": groups}, sync
 
 
+def grant_everyone_by_default(source_id: str, *, actor_id: str) -> bool:
+    from src.repositories import user_groups_repo
+    from src.wallet.access_classify import is_purchased_source
+
+    everyone = user_groups_repo().get_by_name("Everyone")
+    if everyone is None or is_purchased_source(source_id):
+        return False
+    try:
+        set_member_access(source_id, group_ids=[everyone["id"]], allow_writes=False, actor_id=actor_id)
+    except RequiresPostgresBackend:
+        return False
+    return True
+
+
 def revoke_group(source_id: str, group_id: str) -> GrantSync:
     if get_member_access(source_id) is None:
         return GrantSync()

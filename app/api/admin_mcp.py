@@ -1224,12 +1224,21 @@ async def create_mcp_source(
     # "works like today" — under the new ResourceType.MCP_SOURCE gate; an
     # admin narrows it afterwards on /admin/access. Best-effort: a failure
     # here must not undo the source registration that already succeeded.
-    try:
-        from src.mcp_source_grants import ensure_default_mcp_source_grant
+    everyone_member_access = False
+    if payload.auth_method == "oauth":
+        try:
+            from app.services.mcp_member_access import grant_everyone_by_default
 
-        ensure_default_mcp_source_grant(source_id)
-    except Exception:
-        logger.exception("could not seed the default Everyone grant for mcp_source %s", source_id)
+            everyone_member_access = grant_everyone_by_default(source_id, actor_id=user["id"])
+        except Exception:
+            logger.exception("could not give Everyone Member Access to mcp_source %s", source_id)
+    if not everyone_member_access:
+        try:
+            from src.mcp_source_grants import ensure_default_mcp_source_grant
+
+            ensure_default_mcp_source_grant(source_id)
+        except Exception:
+            logger.exception("could not seed the default Everyone grant for mcp_source %s", source_id)
     _audit(
         conn,
         user["id"],
@@ -1239,6 +1248,7 @@ async def create_mcp_source(
             "name": name,
             "transport": payload.transport,
             **({"url_warning": url_warning} if url_warning else {}),
+            **({"member_access": "Everyone"} if everyone_member_access else {}),
         },
     )
     return {"id": source_id}
