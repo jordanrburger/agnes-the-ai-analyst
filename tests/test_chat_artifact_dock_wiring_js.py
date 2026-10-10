@@ -212,6 +212,7 @@ console.log(JSON.stringify({ cached: SUBJECT.version, target: _artifactDock.targ
     assert out["target"]["version"] == 2
 
 
+@pytest.mark.parametrize("v", [None, 0, -1, 1.5, "2"])
 def test_no_or_a_bad_version_docks_the_subjects_own_version(v):
     out = _node(
         f"""

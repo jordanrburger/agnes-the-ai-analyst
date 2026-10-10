@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 from tests.test_artifacts_web import (  # noqa: F401 — pytest fixtures
@@ -181,6 +183,9 @@ def test_a_public_link_readers_way_back_is_the_reader_host(web_client, viewer_he
     reader_url = fake_service._decorated(pub)["url"]
     assert reader_url.startswith("https://") and f'href="{reader_url}"' in r.text
     assert f'href="/artifacts/{pub["id"]}"' not in r.text
+
+
+TEMPLATE = Path("app/web/templates/artifact_ask.html")
 
 
 def test_the_refusal_panel_is_centred_solid_and_leads_with_the_primary_way_back():
