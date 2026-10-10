@@ -4,7 +4,7 @@
 
 Reader: Head of Operations. Owner: Supply planning. Status: final. Updated 6 Oct 2026; data as of 5 Oct 2026 06:00.
 
-In September 2026, part C lead time (9.4 days against 7) and part A stock cover (6.1 days against 7) are off track. Switch the supplier of part C and create a purchase order for part A; monitor the two at-risk KPIs.
+In September, part C lead time (9.4 days against 7) and part A stock cover (6.1 days against 7) are off track. Switch the supplier of part C and create a purchase order for part A; monitor the two at-risk KPIs.
 
 <!-- cs:actions -->
 ## Action list
