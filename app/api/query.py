@@ -495,8 +495,29 @@ _name_reference_re = name_reference_re
 
 
 def _bigquery_name_reading(sql_lower: str):
-    masked = _mask_backticks(sql_lower)
-    return lambda name: _name_reference_re(name).search(masked) is not None
+    names = _unqualified_table_names(sql_lower)
+    if names is None:
+        masked = _mask_backticks(sql_lower)
+        return lambda name: _name_reference_re(name).search(masked) is not None
+    return names.__contains__
+
+
+def _unqualified_table_names(sql_lower: str) -> frozenset[str] | None:
+    from src.source_access.catalog_names import table_position_names
+    from src.sql_gate import Refusal
+    from src.sql_gate.parse import parse_sql
+    from src.sql_length import max_inspected_sql_bytes
+
+    parsed = parse_sql(sql_lower, max_bytes=max_inspected_sql_bytes())
+    if not isinstance(parsed, Refusal):
+        return frozenset(r.name for r in parsed.relations if not r.catalog and not r.schema)
+    try:
+        positions = table_position_names(sql_lower)
+    except Exception:
+        return None
+    if not positions:
+        return None
+    return frozenset(parts[0].lower() for parts in positions if len(parts) == 1)
 
 
 def _relation_names_test(parsed):

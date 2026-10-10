@@ -221,6 +221,38 @@ def test_real_references_spelled_like_keywords_still_match():
     assert _bigquery_name_reading("select * from (table values) t")("values")
 
 
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "select country_code, sum(orders) as total from juno group by 1",
+        "select country_code, count(*) as orders from juno group by 1",
+        "select t.orders from juno as t",
+        "select sum(orders) from juno where x in unnest(@arr)",
+        "with orders as (select 1 as n) select n from orders",
+    ],
+)
+def test_a_column_alias_or_cte_named_like_a_table_is_not_a_reference(sql):
+    assert not _bigquery_name_reading(sql)("orders")
+    assert _bigquery_name_reading(sql)("juno") == ("from juno" in sql)
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "select 1 from orders",
+        "select * from juno j join orders o on j.id = o.id",
+        "select * from juno where id in (select id from orders)",
+        "select * from orders where x in unnest(@arr)",
+    ],
+)
+def test_a_real_table_reference_still_matches(sql):
+    assert _bigquery_name_reading(sql)("orders")
+
+
+def test_a_statement_neither_parser_reads_falls_back_to_the_text_reading():
+    assert _bigquery_name_reading("select sum(orders from juno")("orders")
+
+
 @pytest.fixture
 def registry_env(tmp_path, monkeypatch):
     """Fresh system.duckdb so ``table_registry_repo()`` resolves per-test."""
