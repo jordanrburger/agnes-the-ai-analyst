@@ -207,6 +207,16 @@ async def browse_stack(
     return {"items": items}
 
 
+def _resolve_resource_id(rt: ResourceType, reference: str) -> str:
+    from src.repositories import data_packages_repo, memory_domains_repo
+
+    repo = data_packages_repo() if rt == ResourceType.DATA_PACKAGE else memory_domains_repo()
+    row = repo.get(reference) or repo.get_by_slug(reference)
+    if row is None:
+        raise HTTPException(status_code=404, detail="no_such_resource")
+    return row["id"]
+
+
 def subscribe_resource(user: dict, rt: ResourceType, resource_id: str) -> None:
     """The mutation body of ``POST /api/stack/subscribe`` — see the route's
     own docstring for the auto-membership vs. classic semantics.
@@ -216,6 +226,7 @@ def subscribe_resource(user: dict, rt: ResourceType, resource_id: str) -> None:
     never re-implementing the RBAC check (``can_access``) or the resolver
     write. The route below is now a thin HTTP wrapper over this."""
     _reject_co_session(user)
+    resource_id = _resolve_resource_id(rt, resource_id)
     if not can_access(user["id"], rt.value, resource_id):
         raise HTTPException(status_code=403, detail="no_grant")
     resolver = StackResolver()
@@ -234,6 +245,7 @@ def unsubscribe_resource(user: dict, rt: ResourceType, resource_id: str) -> None
     """The mutation body of ``DELETE /api/stack/subscription/{type}/{id}``
     — see :func:`subscribe_resource`'s docstring for why this is extracted."""
     _reject_co_session(user)
+    resource_id = _resolve_resource_id(rt, resource_id)
     resolver = StackResolver()
     resolver.remove_from_stack(user["id"], rt, resource_id)
     _emit_event(

@@ -7846,6 +7846,8 @@ opens it and waits for the connection.
 
 ### `/api/stack` — Stack subscriptions
 
+`resource_id` on `POST /api/stack/subscribe` and `DELETE /api/stack/subscription/{resource_type}/{resource_id}` accepts the resource id or its slug; an unknown reference answers `404 no_such_resource`.
+
 - /api/stack
 - /api/stack/browse
 - /api/stack/subscribe

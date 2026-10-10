@@ -90,3 +90,62 @@ class TestApiStackMaterializedField:
         items = r.json()["items"]
         match = next(it for it in items if it["id"] == pkg_id)
         assert match["materialized"] is True
+
+
+class TestSubscribeResolvesReference:
+    def _setup(self, slug):
+        from src.db import get_system_db
+
+        conn = get_system_db()
+        pkg_id = _grant_available_package(conn, slug=slug, name=slug, user_id="analyst1")
+        conn.close()
+        return pkg_id
+
+    def _stored_ids(self, seeded_app, token):
+        r = seeded_app["client"].get("/api/stack?type=data_package", headers=_auth(token))
+        return {it["id"]: it for it in r.json()["items"]}
+
+    def test_subscribe_by_slug_stores_package_id(self, seeded_app):
+        pkg_id = self._setup("slug-resolve-pkg")
+        token = seeded_app["analyst_token"]
+        r = seeded_app["client"].post(
+            "/api/stack/subscribe",
+            json={"resource_type": "data_package", "resource_id": "slug-resolve-pkg"},
+            headers=_auth(token),
+        )
+        assert r.status_code == 200, r.text
+        items = self._stored_ids(seeded_app, token)
+        assert items[pkg_id]["materialized"] is True
+        assert "slug-resolve-pkg" not in items
+
+    @pytest.mark.parametrize("token_key", ["admin_token", "analyst_token"])
+    def test_unknown_reference_is_404(self, seeded_app, token_key):
+        r = seeded_app["client"].post(
+            "/api/stack/subscribe",
+            json={"resource_type": "data_package", "resource_id": "no-such-package"},
+            headers=_auth(seeded_app[token_key]),
+        )
+        assert r.status_code == 404
+        assert r.json()["detail"] == "no_such_resource"
+
+    def test_unknown_reference_unsubscribe_is_404(self, seeded_app):
+        r = seeded_app["client"].delete(
+            "/api/stack/subscription/data_package/no-such-package",
+            headers=_auth(seeded_app["analyst_token"]),
+        )
+        assert r.status_code == 404
+        assert r.json()["detail"] == "no_such_resource"
+
+    def test_unsubscribe_by_slug(self, seeded_app):
+        pkg_id = self._setup("slug-unsub-pkg")
+        token = seeded_app["analyst_token"]
+        c = seeded_app["client"]
+        c.post(
+            "/api/stack/subscribe",
+            json={"resource_type": "data_package", "resource_id": pkg_id},
+            headers=_auth(token),
+        )
+        assert self._stored_ids(seeded_app, token)[pkg_id]["materialized"] is True
+        r = c.delete("/api/stack/subscription/data_package/slug-unsub-pkg", headers=_auth(token))
+        assert r.status_code == 204, r.text
+        assert self._stored_ids(seeded_app, token)[pkg_id]["materialized"] is False

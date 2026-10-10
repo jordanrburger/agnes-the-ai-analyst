@@ -236,6 +236,12 @@ def stack_add(
                     err=True,
                 )
                 raise typer.Exit(0)
+            if detail == "no_such_resource":
+                typer.echo(
+                    f"No {rt} with id or slug '{resource_id}'. Run `agnes stack browse` to list what you can add.",
+                    err=True,
+                )
+                raise typer.Exit(1)
             if detail == "no_grant":
                 typer.echo(
                     f"Access denied: your groups have no grant on {rt}/{resource_id}. Ask an admin to grant it.",
@@ -273,6 +279,12 @@ def stack_remove(
         except Exception:
             body = {}
         detail = body.get("detail") if isinstance(body, dict) else None
+        if detail == "no_such_resource":
+            typer.echo(
+                f"No {rt} with id or slug '{resource_id}'. Run `agnes stack browse` to list what you can remove.",
+                err=True,
+            )
+            raise typer.Exit(1)
         if isinstance(detail, str) and detail.startswith("cannot_remove_required"):
             typer.echo(
                 f"{rt}/{resource_id} is required by your group's grant — always downloaded, "
