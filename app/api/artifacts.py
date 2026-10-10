@@ -194,6 +194,14 @@ class ArtifactCreate(BaseModel):
         ),
     )
     queries: list[dict] | None = None
+    starter: Literal["report"] | None = Field(
+        default=None,
+        description=(
+            "Start from an Artifact starter ('report'). Fills the design system and content system the instance "
+            "recommends (when the caller can use them) and a skeleton document when no html or markdown is sent. "
+            "Anything sent explicitly wins; design_system: null starts without a design system."
+        ),
+    )
     # Wave 3: the version's summary and keywords (``src/artifacts/summaries.py``
     # enforces the bounds and normalization; the loose caps here only stop an
     # absurd body before it reaches the service).
@@ -722,11 +730,26 @@ def create_artifact(body: ArtifactCreate, user: Any = Depends(get_current_user),
     if not isinstance(user, AgentPrincipal):
         pub_access.require_person(user)
     cfg = artifacts_config()
+    actor = _actor(user)
+    content = None
+    design_system, content_system = body.design_system, body.content_system
     try:
+        if body.starter:
+            from src.artifacts.report_starter import resolve_artifact_starter
+
+            starter = resolve_artifact_starter(body.starter, actor)
+            if "design_system" not in body.model_fields_set:
+                design_system = starter["design_system"]
+            if "content_system" not in body.model_fields_set:
+                content_system = starter["content_system"]
+            if body.html is None and body.markdown is None:
+                content = {"html": starter["skeleton_html"], "markdown_source": starter["skeleton_markdown"]}
+        if content is None:
+            content = body.content()
         pub = svc.create(
-            actor=_actor(user),
+            actor=actor,
             title=body.title,
-            content=body.content(),
+            content=content,
             visibility=body.visibility or cfg["default_visibility"],
             instance_audience=body.instance_audience or "shared",
             comments_open=True if body.comments_open is None else body.comments_open,
@@ -734,8 +757,8 @@ def create_artifact(body: ArtifactCreate, user: Any = Depends(get_current_user),
             reader_menu=cfg["reader_menu_default"] if body.reader_menu is None else body.reader_menu,
             reader_menu_hidden=body.reader_menu_hidden,
             password=body.password,
-            design_system_ref=body.design_system,
-            content_system_ref=body.content_system,
+            design_system_ref=design_system,
+            content_system_ref=content_system,
             writing_style_ref=body.writing_style,
             queries=body.queries,
             summary=body.summary,

@@ -12561,6 +12561,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/artifact-starters/{kind}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Artifact Starter
+         * @description The starting point for a new artifact of this kind: the design system and content system an instance recommends (only ones the caller can use), and a skeleton with no queries.
+         *
+         *     Today the only kind is `report`. A starter fills `POST /api/artifacts` when `starter` is sent; whatever the caller sends explicitly wins.
+         */
+        get: operations["get_artifact_starter_api_artifact_starters__kind__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/artifacts": {
         parameters: {
             query?: never;
@@ -31490,6 +31512,11 @@ export interface components {
             reader_menu?: boolean | null;
             /** Reader Menu Hidden */
             reader_menu_hidden?: string[] | null;
+            /**
+             * Starter
+             * @description Start from an Artifact starter ('report'). Fills the design system and content system the instance recommends (when the caller can use them) and a skeleton document when no html or markdown is sent. Anything sent explicitly wins; design_system: null starts without a design system.
+             */
+            starter?: "report" | null;
             /** Summary */
             summary?: string | null;
             /** Title */
@@ -32331,6 +32358,25 @@ export interface components {
             status: string;
             /** Title */
             title: string;
+        };
+        /** ArtifactStarter */
+        ArtifactStarter: {
+            /** Content System */
+            content_system?: string | null;
+            /** Design System */
+            design_system?: string | null;
+            /** Kind */
+            kind: string;
+            /** Notes */
+            notes: string[];
+            /** Queries */
+            queries: {
+                [key: string]: unknown;
+            }[];
+            /** Skeleton Html */
+            skeleton_html: string;
+            /** Skeleton Markdown */
+            skeleton_markdown: string;
         };
         /** ArtifactStoreStatus */
         ArtifactStoreStatus: {
@@ -72263,6 +72309,53 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_artifact_starter_api_artifact_starters__kind__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                kind: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactStarter"];
                 };
             };
             /** @description Not authenticated */

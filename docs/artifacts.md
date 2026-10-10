@@ -2366,6 +2366,38 @@ host>/ds/<slug>`); `GET /ds` on the reader host is the public gallery; `GET
 /ds/{ref}/{bundle,tokens,css,starter,guidance}` are the machine-readable
 endpoints an agent or an artifact's own page template consumes.
 
+### Artifact starter: New report
+
+An Artifact starter is what a new artifact begins from. The one kind today is
+`report`: a decision-report skeleton (decision, recommendation, key numbers,
+evidence, options, risks, provenance) built from the report components
+(`<agnes-kpi>`, `<agnes-table>`, `<agnes-chart>`, `<agnes-provenance>` from
+`/_static/agnes-components.js`). It carries no queries and no sample numbers:
+every binding reads "not configured" until the agent adds queries.
+
+An admin recommends a design system and a document type in
+`/admin/server-config` under `artifacts.reports`:
+`recommended_design_system` (`<slug or id>@<version>`) and
+`recommended_content_system` (`agnes/<slug>@<n>` or `<store item id>@<version>`,
+a document type; a writing style is refused on save). Empty design system means
+none; empty content system means `agnes/decision-report@1`. Both are read on
+every call, so a save applies at once.
+
+One resolver (`src/artifacts/report_starter.py::resolve_artifact_starter`)
+serves every surface: `GET /api/artifact-starters/report` (any signed-in
+person; `agnes artifact starter report`, MCP `artifact_starter_get`) previews
+the result, and `POST /api/artifacts` with `"starter": "report"` (CLI
+`agnes artifact create --starter report`, MCP `artifact_create(starter="report")`)
+creates from it. Precedence: what the caller sends explicitly (including
+`design_system: null`, CLI `--no-design-system`) > the recommendation if the
+caller can use it > the built-in document type with no design system. An
+unavailable recommendation never blocks creation, never grants access and
+comes back as a `notes` entry. Versions are pinned at creation, so changing the
+recommendation never restyles an existing artifact. The viewer-author approval
+and data-release gates are unchanged: starting a report is open to everyone,
+releasing viewer data is not. The `/artifacts` page has a **New report** action
+that opens a chat asking the agent to build one from the starter.
+
 ### Starter systems
 
 Agnes ships ten ready-made design systems under

@@ -86,6 +86,7 @@
 <style>
   .pub-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; width: 100%; }
   .pub-toolbar__tabs { flex: 1 1 auto; min-width: 0; }
+  .pub-toolbar__actions { display: flex; align-items: center; gap: 8px; }
 
   /* ── Views row ── the view switch on the left, the grouping on the right. */
   .art-views { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin: 0 0 12px; }
@@ -394,6 +395,7 @@
 {% endblock %}
 
 {% block toolbar %}
+{% set new_report_prompt = 'Build a decision report from the Agnes report starter: read it with artifact_starter_get, publish it with artifact_create (starter "report"), then replace every "not configured" number with a query on approved data and give me the link. Ask me for the decision first.' %}
 <div class="pub-toolbar">
   <div class="pub-toolbar__tabs">
     {{ ds.tabs(items=[
@@ -402,7 +404,10 @@
          {'label': 'Content systems (' ~ ((content_systems | length) + (writing_styles | length)) ~ ')', 'href': '/artifacts/content-systems', 'active': False},
        ], aria_label='Artifacts sections') }}
   </div>
-  {{ ds.button('New artifact', variant='primary', id='pub-new-btn') }}
+  <div class="pub-toolbar__actions">
+    {{ ds.button('New report', variant='secondary', id='pub-new-report-btn', href='/chat?q=' ~ (new_report_prompt | urlencode)) }}
+    {{ ds.button('New artifact', variant='primary', id='pub-new-btn') }}
+  </div>
 </div>
 {% endblock %}
 

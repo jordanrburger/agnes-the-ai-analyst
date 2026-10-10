@@ -53,7 +53,7 @@ import { ArtifactExamples, ArtifactExamplesButton, useArtifactsGuide } from './A
 import { ArtifactPreview } from './ArtifactPreview'
 import { ContentSystemsList, matchesContentSystem, type ContentSystemRow } from './ContentSystems'
 import { LoadMoreOnScroll } from './LoadMoreOnScroll'
-import { NewArtifactButton, NewArtifactContext } from './Menus'
+import { NewArtifactButton, NewArtifactContext, NewReportButton } from './Menus'
 import { SearchBox } from './SearchBox'
 import { NewArtifactDialog } from './NewArtifactDialog'
 import { WatchChannelDialog } from './WatchChannelDialog'
@@ -1371,7 +1371,12 @@ export function ArtifactsFiltersPage({
                           <ArrowUpRight aria-hidden size={14} />
                         </a>
                       </Button>
-                      {narrow && !nothingAtAll && <NewArtifactButton />}
+                      {narrow && !nothingAtAll && (
+                        <>
+                          <NewReportButton />
+                          <NewArtifactButton />
+                        </>
+                      )}
                     </span>
                   )}
             </div>
@@ -1473,7 +1478,12 @@ export function ArtifactsFiltersPage({
                     {filterButton()}
                     <span className="fbar__end tw:flex tw:items-center tw:gap-2">
                       {displayMenu(docked || narrow)}
-                      {!narrow && <NewArtifactButton />}
+                      {!narrow && (
+                        <>
+                          <NewReportButton />
+                          <NewArtifactButton />
+                        </>
+                      )}
                     </span>
                   </div>
                 )}

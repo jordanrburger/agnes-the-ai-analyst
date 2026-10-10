@@ -31,6 +31,7 @@ import {
 import { ArtifactRow } from './ArtifactRow'
 import { Inspector } from './Inspector'
 import { ListHeader } from './ListHeader'
+import { NEW_REPORT_PATH } from '../artifacts-filters/api'
 import { Explainer, NEW_ARTIFACT_PATH } from './Explainer'
 import { FeedbackButton } from './FeedbackButton'
 import { plural } from './format'
@@ -585,9 +586,14 @@ export function ArtifactsPreviewPage({
   )
 
   const newArtifact = (
-    <Button size="small" onClick={() => window.location.assign(NEW_ARTIFACT_PATH)}>
-      New artifact
-    </Button>
+    <>
+      <Button size="small" variant="outline" onClick={() => window.location.assign(NEW_REPORT_PATH)}>
+        New report
+      </Button>
+      <Button size="small" onClick={() => window.location.assign(NEW_ARTIFACT_PATH)}>
+        New artifact
+      </Button>
+    </>
   )
 
   const setPanel = (panel: 'feedback' | 'explainer') => (open: boolean) => {
