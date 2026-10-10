@@ -2616,7 +2616,6 @@ DEBUG = _debug_enabled()
 _TOOLBAR_SKIP_EXACT = (
     "/api/version",
     "/api/health",
-    "/api/memory/stats",
 )
 _TOOLBAR_SKIP_PREFIXES = ("/api/notifications",)
 
