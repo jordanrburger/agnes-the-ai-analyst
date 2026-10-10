@@ -1112,7 +1112,11 @@ def _create(ctx: _Ctx) -> None:
             "Who can open it",
             _pick(_VISIBILITY, visibility) or _raw(visibility),
         )
+    starter = _str(ctx.get("starter"))
+    ctx.fact("Starts from", f"the {starter} starter" if starter else None)
     ctx.fact("Design system", _str(ctx.get("design_system")))
+    if ctx.get("no_design_system") is True:
+        ctx.fact("Design system", "none")
     ctx.fact("Document type", _str(ctx.get("content_system")))
     ctx.fact("Writing style", _str(ctx.get("writing_style")))
     queries = ctx.get("queries")
