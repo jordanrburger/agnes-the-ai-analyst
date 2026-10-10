@@ -1,3 +1,9 @@
+> **Archived:** removed in M7 part B (#3838). The legacy `knowledge_items`
+> store, its votes, Required flag, dismissals and `distribution_mode`, and the
+> `corporate_memory:` settings this document describes no longer exist. The
+> rebuilt corporate memory is described in
+> [`../corporate-memory-v2.md`](../corporate-memory-v2.md).
+
 # Corporate Memory Governance — Design Document
 
 > Reviewed by: Google Gemini, Claude Sonnet 4.5, OpenAI GPT-5.4
@@ -6,9 +12,9 @@
 > **Status:** design record, not a configuration reference. The `users:` /
 > `km_admin` flag and the `groups:` section shown below are not read from
 > `instance.yaml` today: review rights come from the **Admin** group (see
-> [`RBAC.md`](RBAC.md)) and groups are managed at `/admin/access`. The live
+> [`RBAC.md`](../RBAC.md)) and groups are managed at `/admin/access`. The live
 > `corporate_memory` settings are documented in
-> [`CONFIGURATION.md`](CONFIGURATION.md) and `config/instance.yaml.example`.
+> [`CONFIGURATION.md`](../CONFIGURATION.md) and `config/instance.yaml.example`.
 
 ## Problem
 

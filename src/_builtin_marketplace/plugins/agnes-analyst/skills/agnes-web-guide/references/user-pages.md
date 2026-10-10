@@ -58,7 +58,10 @@ user sees there, and when to send them.
   and `/catalog/r/{slug}`.
 - `/memory` — (switch on; otherwise forwards to the Library's Memory band)
   the corporate-memory domains the user can draw on. Rows open
-  `/memory/d/{slug}`.
+  `/memory/d/{slug}`, which lists the active memory items in that domain
+  that reach the user (title, text, revision) — read-only, no vote or
+  dismiss. With corporate memory off (`corporate_memory_v2`, the default)
+  every domain is empty and no memory reaches the agent.
 - `/agents` — the agent builder: create a named, scoped agent over the
   user's own stack — identity, knowledge, capabilities, surfaces,
   schedules, boundaries. The model and other boundaries are admin-set

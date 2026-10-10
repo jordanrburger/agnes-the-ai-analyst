@@ -451,11 +451,14 @@ install offline, and therefore possible.
 
 ### Corporate memory in a chat session
 
-A knowledge item that is approved, marked **required** and whose domain is
-granted to one of the caller's groups reaches their session as
-`.claude/rules/km_<id>.md`, with the optional (approved) tier rolled up into
-`km_approved.md` — the directory Claude Code loads at session start. The
-selection is the body of `GET /api/memory/bundle`
+The memory items that reach the caller (an active item whose audience
+includes them and that sits in a memory domain granted to them, see
+[`corporate-memory-v2.md`](corporate-memory-v2.md) → *Delivery (M3)*) reach
+their session as `.claude/rules/km_approved.md`, the core set within the
+bundle's token budget — the directory Claude Code loads at session start.
+There is no Required tier and no per-item `km_<id>.md` any more, and while
+`corporate_memory_v2` is off nothing is written. The selection is the body
+of `GET /api/memory/bundle`
 (`app.api.memory.build_agent_bundle`), so a sandbox never receives an item the
 caller's own `agnes pull` would not, and the rendering is the module
 `agnes pull` renders through (`src/memory_rules.py`), so a note reads
@@ -472,7 +475,7 @@ not write, so a revoked item leaves the sandbox. Co-drive sessions get none
 answer for a session several people drive) and reach the library through the
 intersection-gated `knowledge_search`. Before #2293 neither provider delivered
 these files at all — `agnes pull` was the only writer, and the sandbox is told
-never to run it, so "required" was inert on the surface most users are on.
+never to run it.
 
 ### Data overview
 

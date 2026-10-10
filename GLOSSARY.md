@@ -319,7 +319,7 @@ _Avoid_: Signal (alone), lesson, insight
 
 **Memory Item**:
 One approved statement of organizational knowledge — a definition, a source of truth, a business rule — with an audience, domains, and immutable revisions that each trace back to the proposal that produced them.
-_Avoid_: Knowledge item (the legacy store), memory (alone), fact
+_Avoid_: Knowledge item (the removed legacy store), memory (alone), fact
 
 **Improvement Proposal**:
 A proposed change to what shapes agent behavior, with its evidence and how many distinct users support it, waiting for a reviewer or an explicit policy. For memory it creates, updates or retires an item, or resolves a conflict between items. Nothing changes an item except an applied proposal or a reviewer retiring it.

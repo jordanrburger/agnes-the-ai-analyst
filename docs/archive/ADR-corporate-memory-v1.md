@@ -1,3 +1,9 @@
+> **Archived:** removed in M7 part B (#3838). The legacy `knowledge_items`
+> store, its votes, Required flag, dismissals and `distribution_mode`, and the
+> `corporate_memory:` settings this document describes no longer exist. The
+> rebuilt corporate memory is described in
+> [`../corporate-memory-v2.md`](../corporate-memory-v2.md).
+
 # ADR — Corporate Memory V1 must-fix changes
 
 **Status:** Accepted

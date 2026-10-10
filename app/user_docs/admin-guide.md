@@ -457,8 +457,11 @@ and `/api/admin/telemetry/identities`.
   transcripts, with cost and outcome, to review how people actually use
   {{ brand }}.
 - [Adoption](/admin/adoption): who is using {{ brand }}, and how often.
-- [Corporate memory](/admin/corporate-memory): review and approve
-  knowledge before it reaches everyone.
+- [Corporate memory](/admin/corporate-memory): create the memory domains
+  that group corporate memory, and share each one with the groups that
+  should receive it. Proposals for new knowledge are reviewed with
+  `agnes admin memory proposals`, see
+  [Knowledge and memory](/documentation/corporate-memory).
 
 ## Best practices
 

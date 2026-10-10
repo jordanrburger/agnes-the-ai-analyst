@@ -98,7 +98,7 @@ For problems that aren't about definitions, such as a query that fails or a feat
 - **Use the agreed words.** If the glossary calls it an "active account", use that phrase. Synonyms are matched, but exact terms are clearest.
 - **Keep the period explicit.** "Q2 2026" is better than "last quarter". For an open period like "this year", the agent counts up to today unless you say otherwise.
 - **Read the Notes.** Caveats in a metric's notes, such as excluded segments or late-arriving data, often explain a surprising number.
-- **Don't paste a definition into every chat.** If you keep repeating a rule, it belongs in the definitions or in shared knowledge. Ask your admin, or ask the agent to submit it. See [Knowledge and memory](/documentation/corporate-memory).
+- **Don't paste a definition into every chat.** If you keep repeating a rule, it belongs in the definitions or in shared knowledge. Ask your admin, or state the rule clearly in a chat so it can be proposed for shared knowledge. See [Knowledge and memory](/documentation/corporate-memory).
 - **Flag, don't work around.** If a definition is wrong, report it rather than quietly using your own version. Everyone else is still getting the wrong number.
 
 ## From the command line

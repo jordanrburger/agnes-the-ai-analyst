@@ -149,7 +149,8 @@ they were active. It never shows anyone's prompts.
 When your admin has turned on corporate memory, session analysis notes the
 moments in your conversations where you teach or correct the agent, such as
 how a metric is really calculated. Those notes can become shared knowledge
-that other analysts draw on, but only after review. A session marked private
+that other analysts draw on, but only after an admin or a domain curator
+reviews and approves them. A session marked private
 with `/agnes-private` is never uploaded, so it is never used. For more, see
 [Knowledge and memory](/documentation/corporate-memory).
 

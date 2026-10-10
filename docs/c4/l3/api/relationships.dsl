@@ -186,10 +186,8 @@ apiSemanticEngine -> apiEgressSafety "Git host, scheme and token allowlists" "in
 apiSemanticEngine -> appState "semantic_models and their projections" "SQL"
 
 apiKnowledgeApi -> apiKnowledgeSearch "Fans one query over collections, knowledge and tables" "in-process"
-apiKnowledgeApi -> wkMemoryCapture "Collector, governance and contradiction detection" "in-process"
-apiKnowledgeApi -> wkLlmClient "Auto-tagging and the detector dry run" "in-process"
-apiKnowledgeApi -> wkAnonymize "Detects dialable contact details in notes" "in-process"
-apiKnowledgeApi -> appState "knowledge_items, memory domains, digests and suggestions" "SQL"
+apiKnowledgeApi -> wkMemoryCapture "Proposal review and item retirement" "in-process"
+apiKnowledgeApi -> appState "memory_items, proposals, memory domains, digests and suggestions" "SQL"
 
 apiCollectionsApi -> apiCollectionsIngest "Ingests uploads when the process holds the worker role" "in-process"
 apiCollectionsApi -> gwFileIntake "Upload type allowlists" "in-process"
@@ -211,7 +209,7 @@ apiCollectionsIngest -> stateDisk "Content-addressed corpus files" "File"
 apiCollectionsIngest -> coordination "Per-collection ingest lease" "Redis"
 apiCollectionsIngest -> appState "corpus_files, corpus_chunks and the derived table's registry row" "SQL"
 
-apiKnowledgeSearch -> apiRepositories "Candidate chunks, knowledge items, metrics and glossary" "in-process"
+apiKnowledgeSearch -> apiRepositories "Candidate chunks, memory items, metrics and glossary" "in-process"
 apiKnowledgeSearch -> appState "BM25 indexes on the DuckDB backend" "DuckDB"
 
 apiAgentsApi -> apiAgentAuthority "Owner grants intersected with the declared scope; trigger verification" "in-process"
@@ -384,7 +382,6 @@ apiInstanceAdmin -> apiPolicies "Validates, probes and compiles access policies 
 apiInstanceAdmin -> apiSourceAccess "Gates registry and data-project changes on BigQuery enforcement modes" "in-process"
 apiInstanceAdmin -> apiStore "Store moderation re-runs, blocked-bundle purge and stuck-review reaping" "in-process"
 apiInstanceAdmin -> wkSessionCollector "Runs the session collector on the scheduler's call" "in-process"
-apiInstanceAdmin -> wkMemoryCapture "Refreshes the corporate-memory catalog on the scheduler's call" "in-process"
 apiInstanceAdmin -> wkOrchestrator "Rebuilds the master views in the request after a remote Keboola row is registered, in every role; after a BigQuery materialization only when this process holds the worker role" "in-process"
 
 apiVaultSecrets -> apiConfig "Fernet-encrypted system_secrets" "in-process"
@@ -417,7 +414,7 @@ apiSessionPipeline -> wkLlmClient "Verification and facet extraction" "in-proces
 apiSessionPipeline -> wkSessionAnalysis "Facet decisions shared with the chat driver" "in-process"
 apiSessionPipeline -> stateDisk "Parses session transcripts" "File"
 apiSessionPipeline -> appState "Processor state, knowledge, usage and usage_turns" "SQL"
-apiSessionPipeline -> wkMemoryCapture "Captures memory signals; scores confidence and detects contradictions" "in-process"
+apiSessionPipeline -> wkMemoryCapture "Captures memory signals" "in-process"
 apiSessionPipeline -> gwChatManager "Exports stale web-chat sessions to JSONL transcripts" "in-process"
 
 apiLlmObservability -> wkAnonymize "Anonymizes exported content" "in-process"
