@@ -38,6 +38,7 @@ import { Route as MeIssuesRouteImport } from './routes/me/issues'
 import { Route as MeMemoriesRouteImport } from './routes/me/memories'
 import { Route as MetricCatalogIndexRouteImport } from './routes/metric-catalog/index'
 import { Route as MetricCatalogSplatRouteImport } from './routes/metric-catalog/$'
+import { Route as SlackBindRouteImport } from './routes/slack/bind'
 import { Route as StoreExamplesRouteImport } from './routes/store/examples'
 import { Route as WalletIndexRouteImport } from './routes/wallet/index'
 import { Route as WalletAccessRouteImport } from './routes/wallet/access'
@@ -221,6 +222,11 @@ const MetricCatalogIndexRoute = MetricCatalogIndexRouteImport.update({
 const MetricCatalogSplatRoute = MetricCatalogSplatRouteImport.update({
   id: '/metric-catalog/$',
   path: '/metric-catalog/$',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const SlackBindRoute = SlackBindRouteImport.update({
+  id: '/slack/bind',
+  path: '/slack/bind',
   getParentRoute: () => rootRouteImport,
 } as any)
 const StoreExamplesRoute = StoreExamplesRouteImport.update({
@@ -449,6 +455,7 @@ export interface FileRoutesByFullPath {
   '/me/issues': typeof MeIssuesRoute
   '/me/memories': typeof MeMemoriesRoute
   '/metric-catalog/$': typeof MetricCatalogSplatRoute
+  '/slack/bind': typeof SlackBindRoute
   '/store/examples': typeof StoreExamplesRoute
   '/wallet/access': typeof WalletAccessRoute
   '/wallet/notices': typeof WalletNoticesRoute
@@ -518,6 +525,7 @@ export interface FileRoutesByTo {
   '/me/issues': typeof MeIssuesRoute
   '/me/memories': typeof MeMemoriesRoute
   '/metric-catalog/$': typeof MetricCatalogSplatRoute
+  '/slack/bind': typeof SlackBindRoute
   '/store/examples': typeof StoreExamplesRoute
   '/wallet/access': typeof WalletAccessRoute
   '/wallet/notices': typeof WalletNoticesRoute
@@ -588,6 +596,7 @@ export interface FileRoutesById {
   '/me/issues': typeof MeIssuesRoute
   '/me/memories': typeof MeMemoriesRoute
   '/metric-catalog/$': typeof MetricCatalogSplatRoute
+  '/slack/bind': typeof SlackBindRoute
   '/store/examples': typeof StoreExamplesRoute
   '/wallet/access': typeof WalletAccessRoute
   '/wallet/notices': typeof WalletNoticesRoute
@@ -659,6 +668,7 @@ export interface FileRouteTypes {
     | '/me/issues'
     | '/me/memories'
     | '/metric-catalog/$'
+    | '/slack/bind'
     | '/store/examples'
     | '/wallet/access'
     | '/wallet/notices'
@@ -728,6 +738,7 @@ export interface FileRouteTypes {
     | '/me/issues'
     | '/me/memories'
     | '/metric-catalog/$'
+    | '/slack/bind'
     | '/store/examples'
     | '/wallet/access'
     | '/wallet/notices'
@@ -797,6 +808,7 @@ export interface FileRouteTypes {
     | '/me/issues'
     | '/me/memories'
     | '/metric-catalog/$'
+    | '/slack/bind'
     | '/store/examples'
     | '/wallet/access'
     | '/wallet/notices'
@@ -867,6 +879,7 @@ export interface RootRouteChildren {
   MeIssuesRoute: typeof MeIssuesRoute
   MeMemoriesRoute: typeof MeMemoriesRoute
   MetricCatalogSplatRoute: typeof MetricCatalogSplatRoute
+  SlackBindRoute: typeof SlackBindRoute
   StoreExamplesRoute: typeof StoreExamplesRoute
   WalletAccessRoute: typeof WalletAccessRoute
   WalletNoticesRoute: typeof WalletNoticesRoute
@@ -1114,6 +1127,13 @@ declare module '@tanstack/react-router' {
       path: '/metric-catalog/$'
       fullPath: '/metric-catalog/$'
       preLoaderRoute: typeof MetricCatalogSplatRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/slack/bind': {
+      id: '/slack/bind'
+      path: '/slack/bind'
+      fullPath: '/slack/bind'
+      preLoaderRoute: typeof SlackBindRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/store/examples': {
@@ -1411,6 +1431,7 @@ const rootRouteChildren: RootRouteChildren = {
   MeIssuesRoute: MeIssuesRoute,
   MeMemoriesRoute: MeMemoriesRoute,
   MetricCatalogSplatRoute: MetricCatalogSplatRoute,
+  SlackBindRoute: SlackBindRoute,
   StoreExamplesRoute: StoreExamplesRoute,
   WalletAccessRoute: WalletAccessRoute,
   WalletNoticesRoute: WalletNoticesRoute,
