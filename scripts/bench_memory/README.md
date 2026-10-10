@@ -33,6 +33,35 @@ Judges:
 | `prepublication` | all 10 | `_s`, 5 per type | same | before a publication run |
 | `publication` | all 10 | `_s`, all 500 | none | public numbers |
 | `smoke` | — | oracle variant, 1 per type (6 questions) | 1 per question | checking a stack or harness change in about 15 minutes, a few dollars |
+| `dev` | the first 6 sessions of `conv-26`, 21 questions (up to 6 per category 1–4) | oracle variant, 10 answerable questions covering all six types | none | everyday development of memory code: under $10 a run, about 15–20 minutes |
+
+## The dev tier
+
+`dev` is for working on memory code between milestones. It is cheap and quick, and every run is comparable with the
+one before it.
+
+- **A frozen slice.** `dev_manifest.yaml` names every question, chosen once with seed 42 and committed. It covers:
+  - LoCoMo: the first 6 sessions of `conv-26`, and only questions whose evidence lies in them, up to 6 per category;
+  - LongMemEval: the oracle variant, the smallest-session items of each type.
+
+  Every run asks exactly these 31 questions.
+- **Cached baselines.** A0, A1 and A2 do not depend on Agnes's memory code. Their judged results are cached under
+  `.bench-runs/baseline-cache/<key>/`, keyed on the manifest, the answerer and judge models, and the source of the
+  answer, judge, retrieval and dataset modules. The first run pays for them; later runs reuse them. A change to any of
+  those inputs makes a new key, so stale baselines are never reused.
+- **Notebook arms only.** Each run ingests `b1` and `b1i` afresh into its own directory, `.bench-runs/dev/<UTC time>/`,
+  and answers, judges and diagnoses only those arms.
+- **A spend cap.** `--max-usd` defaults to 10. Before every relay, answer, judge and diagnosis call the harness checks
+  what is already spent, what is in flight, and the next call's estimate (relay estimates are learnt from the
+  measured cost). It stops before passing the cap, with exit code 3 and the exact resume command. The report's
+  *Measured spend this run* line is taken from the ledger deltas and the priced harness calls, not from estimates.
+- **The change against the previous dev run.** The report pairs this run's notebook-arm answers with the latest
+  earlier dev run's, per dataset. It gives the change in points with a 95% bootstrap interval and n, and calls it
+  noise unless the interval excludes zero. At 21 and 10 questions, only large moves clear that bar.
+
+```bash
+.venv/bin/python -m scripts.bench_memory all --tier dev
+```
 
 ## What the report holds
 

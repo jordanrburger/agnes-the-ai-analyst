@@ -12,11 +12,16 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--tier", default="regression", help="a tier from scripts/bench_memory/tiers.yaml")
     parser.add_argument(
         "--arms",
-        default="a0,a1,a2,b1,b1i,b1e2e",
-        help="comma-separated subset of a0,a1,a2,b1,b1i,b1e2e",
+        default=None,
+        help="comma-separated subset of a0,a1,a2,b1,b1i,b1e2e (dev: a0,a1,a2,b1,b1i; otherwise all six)",
     )
     parser.add_argument("--instance-dir", type=Path, default=Path(".bench-runs/instance"))
-    parser.add_argument("--run-dir", type=Path, default=None, help="default: .bench-runs/<tier>")
+    parser.add_argument(
+        "--run-dir", type=Path, default=None, help="default: .bench-runs/<tier>; dev: a new .bench-runs/dev/<UTC time>"
+    )
+    parser.add_argument(
+        "--max-usd", type=float, default=None, help="stop before spending more than this (dev default: 10)"
+    )
     parser.add_argument("--data-dir", type=Path, default=Path(".bench-data"))
     parser.add_argument("--base-url", default="http://127.0.0.1:8765")
     parser.add_argument("--answerer-model", default="claude-sonnet-5-5")
@@ -38,12 +43,11 @@ def main() -> None:
     if env_file.exists():
         load_dotenv(env_file, override=False)
 
-    from scripts.bench_memory import cost, report
+    from scripts.bench_memory import cost, dev, report
+    from scripts.bench_memory.budget import Budget, BudgetExceeded, Unlimited
     from scripts.bench_memory.run import (
         ALL_ARMS,
-        CONTEXT_ARMS,
         E2E_ARM,
-        NOTEBOOK_ARMS,
         Settings,
         answer,
         diagnose,
@@ -53,7 +57,9 @@ def main() -> None:
         tier_config,
     )
 
-    arms = tuple(a.strip() for a in args.arms.split(",") if a.strip())
+    is_dev = args.tier == "dev"
+    default_arms = "a0,a1,a2,b1,b1i" if is_dev else "a0,a1,a2,b1,b1i,b1e2e"
+    arms = tuple(a.strip() for a in (args.arms or default_arms).split(",") if a.strip())
     unknown = set(arms) - set(ALL_ARMS)
     if unknown:
         raise SystemExit(f"unknown arms: {sorted(unknown)}")
@@ -63,7 +69,7 @@ def main() -> None:
     settings = Settings(
         tier=args.tier,
         data_dir=args.data_dir,
-        run_dir=args.run_dir or Path(".bench-runs") / args.tier,
+        run_dir=args.run_dir or (dev.new_run_dir() if is_dev else Path(".bench-runs") / args.tier),
         instance_dir=args.instance_dir,
         base_url=args.base_url,
         admin_token=token_file.read_text().strip() if token_file.exists() else "",
@@ -81,27 +87,57 @@ def main() -> None:
     if args.phase == "download":
         return
     ledger = cost.install()
-    if args.phase in ("ingest", "all") and set(arms) & set(NOTEBOOK_ARMS):
+    max_usd = args.max_usd if args.max_usd is not None else (10.0 if is_dev else None)
+    settings.run_dir.mkdir(parents=True, exist_ok=True)
+    if max_usd is not None:
+        settings.budget = Budget(max_usd, ledger, report.measured_spend(settings, items)["total_usd"])
+    else:
+        settings.budget = Unlimited()
+    key = dev.baseline_key(dev.MANIFEST, settings.answerer_model, settings.judge_model) if is_dev else None
+    if key:
+        restored = dev.restore_baselines(settings.run_dir, key, arms)
+        if restored:
+            print(f"baselines {', '.join(restored)} restored from cache {key}", flush=True)
+    stopped = None
+    try:
+        _run_phases(args.phase, settings, items, arms, ledger, ingest, answer, judge, diagnose, report)
+    except BudgetExceeded as exc:
+        stopped = str(exc)
+    if key:
+        dev.store_baselines(settings.run_dir, key, arms)
+    path = report.write(settings, items, ledger)
+    print(path.read_text())
+    print(f"per-question results: {settings.run_dir}/<arm>/judged.jsonl")
+    if stopped:
+        print(
+            f"\n{stopped}\nresume with: python -m scripts.bench_memory {args.phase} --tier {args.tier} "
+            f"--run-dir {settings.run_dir} --max-usd <higher>",
+            flush=True,
+        )
+        raise SystemExit(3)
+
+
+def _run_phases(phase, settings, items, arms, ledger, ingest, answer, judge, diagnose, report) -> None:
+    from scripts.bench_memory.run import CONTEXT_ARMS, NOTEBOOK_ARMS
+
+    if phase in ("ingest", "all") and set(arms) & set(NOTEBOOK_ARMS):
         if not settings.admin_token:
-            raise SystemExit(f"no admin token at {token_file}; run scripts/bench_memory/stack.sh up first")
+            raise SystemExit("no admin token; run scripts/bench_memory/stack.sh up first")
         ingest(settings, items)
-    if args.phase in ("answer", "all"):
+    if phase in ("answer", "all"):
         for arm in arms:
             if arm in CONTEXT_ARMS:
                 answer(settings, items, arm)
                 report.persist_cost(settings, ledger)
-    if args.phase in ("judge", "all"):
+    if phase in ("judge", "all"):
         for arm in arms:
             judge(settings, arm)
             report.persist_cost(settings, ledger)
-    if args.phase in ("diagnose", "all"):
+    if phase in ("diagnose", "all"):
         for arm in arms:
             if arm in NOTEBOOK_ARMS:
                 diagnose(settings, items, arm)
                 report.persist_cost(settings, ledger)
-    path = report.write(settings, items, ledger)
-    print(path.read_text())
-    print(f"per-question results: {settings.run_dir}/<arm>/judged.jsonl")
 
 
 if __name__ == "__main__":

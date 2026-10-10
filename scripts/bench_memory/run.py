@@ -15,6 +15,7 @@ import yaml
 
 from scripts.bench_memory import agnes, locomo, longmemeval, retrieval, scoring
 from scripts.bench_memory import answer as answerer
+from scripts.bench_memory.budget import Unlimited
 from scripts.bench_memory.items import Item, Question
 
 NOTEBOOK_ARMS = ("b1", "b1i")
@@ -51,6 +52,7 @@ class Settings:
     arms: tuple[str, ...]
     rejudge: bool = False
     tier_config: dict = field(default_factory=dict)
+    budget: Any = field(default_factory=Unlimited)
 
 
 def tier_config(name: str) -> dict:
@@ -83,6 +85,10 @@ def append_jsonl(path: Path, row: dict[str, Any]) -> None:
 
 def load_items(settings: Settings) -> list[Item]:
     config = settings.tier_config
+    if "manifest" in config:
+        from scripts.bench_memory import dev
+
+        return dev.load_items(settings.data_dir, Path(__file__).with_name(config["manifest"]))
     items: list[Item] = []
     if "locomo" in config:
         all_locomo = locomo.load(locomo.download(settings.data_dir))
@@ -164,6 +170,7 @@ def _ingest_item(settings: Settings, admin: agnes.Admin, user: agnes.BenchUser, 
     ingest_id = uuid.uuid4().hex
     agnes.reset_notebook(user.agent_id)
     for session in item.sessions:
+        estimate = settings.budget.reserve("relay")
         before_costs = admin.user_costs()
         before_notes = agnes.read_notebook(user.agent_id).active_notes
         try:
@@ -182,6 +189,7 @@ def _ingest_item(settings: Settings, admin: agnes.Admin, user: agnes.BenchUser, 
             "notes_after": agnes.read_notebook(user.agent_id).active_notes,
             "cost": agnes.cost_delta(before_costs, admin.user_costs(), user.user_id),
         }
+        settings.budget.settle("relay", estimate, row["cost"]["cost_usd"])
         append_jsonl(directory / "ingest.jsonl", row)
         if status != "ok":
             (directory / "failed.json").write_text(json.dumps(row))
@@ -206,6 +214,7 @@ def _e2e_item(settings: Settings, admin: agnes.Admin, user: agnes.BenchUser, ite
     for question in _e2e_questions(settings, item):
         if question.question_id in done:
             continue
+        estimate = settings.budget.reserve("relay")
         before_costs = admin.user_costs()
         try:
             result = _relay_with_retry(settings, user, f"On {question.today}: {question.question}")
@@ -213,14 +222,9 @@ def _e2e_item(settings: Settings, admin: agnes.Admin, user: agnes.BenchUser, ite
         except Exception as exc:  # noqa: BLE001
             response, error = "", str(exc)[:300]
             ok = False
-        append_jsonl(
-            path,
-            _answer_row(item, question, response, error, 0)
-            | {
-                "cost": agnes.cost_delta(before_costs, admin.user_costs(), user.user_id),
-                "notebook_id": ingest_id,
-            },
-        )
+        spent = agnes.cost_delta(before_costs, admin.user_costs(), user.user_id)
+        settings.budget.settle("relay", estimate, spent["cost_usd"])
+        append_jsonl(path, _answer_row(item, question, response, error, 0) | {"cost": spent, "notebook_id": ingest_id})
     return ok
 
 
@@ -337,12 +341,14 @@ def answer(settings: Settings, items: list[Item], arm: str) -> None:
         if context is None:
             return None
         text, extra = context
+        estimate = settings.budget.reserve("answer")
         with llm_context(workload="memory_benchmark", purpose=f"answer:{arm}"):
             try:
                 response = answerer.answer(extractor, context=text, today=question.today, question=question.question)
                 error = None
             except Exception as exc:  # noqa: BLE001
                 response, error = "", str(exc)[:300]
+        settings.budget.settle("answer", estimate)
         return _answer_row(item, question, response, error, len(text)) | extra
 
     with ThreadPoolExecutor(max_workers=settings.workers) as executor:
@@ -394,11 +400,14 @@ def judge(settings: Settings, arm: str) -> None:
     extractor = _extractor(settings.judge_model)
 
     def one(row: dict) -> dict:
+        estimate = settings.budget.reserve("judge")
         with llm_context(workload="memory_benchmark", purpose=f"judge:{arm}"):
             try:
-                return _judge_row(extractor, row)
+                judged = _judge_row(extractor, row)
             except Exception as exc:  # noqa: BLE001
-                return row | {"j": {"correct": False, "label": "ERROR", "reasoning": str(exc)[:300]}, "f1": None}
+                judged = row | {"j": {"correct": False, "label": "ERROR", "reasoning": str(exc)[:300]}, "f1": None}
+        settings.budget.settle("judge", estimate)
+        return judged
 
     with ThreadPoolExecutor(max_workers=settings.workers) as executor:
         for row in executor.map(one, pending):
@@ -439,11 +448,13 @@ def diagnose(settings: Settings, items: list[Item], arm: str) -> None:
         if row["abstention"]:
             return {"question_id": row["question_id"], "outcome": "abstention missed", "verdict_key": key}
         directory = _item_dir(settings, arm, by_id[row["item_id"]])
+        estimate = settings.budget.reserve("diagnose")
         with llm_context(workload="memory_benchmark", purpose=f"diagnose:{arm}"):
             try:
                 outcome = _classify(extractor, row, directory)
             except Exception as exc:  # noqa: BLE001
                 outcome = f"diagnosis error: {str(exc)[:120]}"
+        settings.budget.settle("diagnose", estimate)
         return {"question_id": row["question_id"], "outcome": outcome, "verdict_key": key}
 
     pending = [row for row in judged if row["item_id"] in by_id and done.get(row["question_id"]) != verdict_key(row)]
