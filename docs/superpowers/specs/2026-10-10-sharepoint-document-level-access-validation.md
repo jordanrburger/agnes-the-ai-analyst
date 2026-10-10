@@ -47,6 +47,12 @@ Fresh cursors (`token=latest`) on the 1.16 M-item drive, one action each, read 2
 | Add 3 users to the site **Members** group | **`410`** | **`410`** | nothing | ❌ design cost assumption |
 | The same file grant with cursors created **without `$select`** | the file with `@microsoft.graph.sharedChanged: true` | — | — | ⚠ |
 
+Webhooks (E9): two subscriptions on the drive root with `Prefer: includesecuritywebhooks`, one per consent, a
+receiver behind a temporary tunnel. **Every one of seven actions notified both subscriptions in 32–34 s**, including
+3–8 s for the admin call that made the change: a content edit, a file grant, a file reset, a folder grant, a folder
+revoke, adding a user to the Members group and removing them. So a site-group membership change does notify at this
+scale.
+
 What this means:
 
 - **A site-group membership change ends every `Prefer` cursor of the site, whatever the consent.** With one cursor per
@@ -56,6 +62,9 @@ What this means:
   it: with `hierarchicalsharing`, a changed item is re-sent with or without `shared`, and that is enough to decide.
 - **With Read.All, every folder-level permission change costs a full re-enumeration.** This strengthens O2's
   recommendation of full control.
+- **Webhooks are fast for every kind of change measured (about 30 s),** so the minutes target holds when a
+  notification arrives. PR #3319 saw one revoke without a notification, so a cheap periodic read of each cursor stays
+  as the backstop.
 
 ### 2.3 Reading permissions
 
@@ -134,8 +143,11 @@ Other checks on today's code:
 ### 2.7 Ground truth for personas
 
 Delegated content download per persona and file matched the tenant's permissions exactly, including temporary grants
-during the experiments. SharePoint search was not usable as an oracle within the night: it indexed the fixture only
-partly (some files missing even for `p-full`) and sometimes answered `500`.
+during the experiments. SharePoint search (Graph `/search/query`, delegated) needed more than an hour to index the
+fixture; at about 22:00 UTC, 70 minutes after the upload, **its results equalled the open set for every persona**,
+including the site-group members, with one exception: `p-link`, who had redeemed the organization link of
+`B/linked.docx` about 30 minutes earlier, could open the file but search did not return it. That matches D11
+("hidden, as in SharePoint search"), unless the search index catches up later (re-checked in §2.4 if it does).
 
 ## 3. Changes to the design (v6)
 
@@ -143,6 +155,7 @@ partly (some files missing even for `p-full`) and sometimes answered `500`.
 |---|---|
 | O1 decided: (b), existence stays hidden (D8) | product owner, 2026-10-10 |
 | Two delta cursors per drive: a plain **content cursor** and a **permission cursor** with the `Prefer` values; one lease, one generation counter | §2.2: site-group changes `410` every `Prefer` cursor; the plain cursor is unaffected |
+| A 5-minute read of every permission cursor as a backstop to webhooks | §2.2: webhooks arrive in about 30 s, but PR #3319 saw one missed |
 | `410` on the permission cursor: refresh every known ACL set and the site's group snapshots at once, then re-enumerate in the background; content stays visible until the staleness limit | §2.2, §2.1 (42 min per re-enumeration) |
 | No dependence on `@microsoft.graph.sharedChanged`; every re-sent row is re-evaluated from `shared` | §2.2 |
 | Principal mapper table with explicit kinds for `application`, organization and anyone links (including their `grantedToIdentitiesV2`), specific-people links, site collection admins | §2.3, §2.4 |
@@ -150,4 +163,4 @@ partly (some files missing even for `p-full`) and sometimes answered `500`.
 | Rate limiter in resource units, per app and tenant, with per-sub-request `Retry-After` in `$batch` | §2.3 |
 | Predicate rewritten as readable ACL sets joined through bindings; plan test for a broad and a narrow reader | §2.5 |
 | §1 updated for today's `main`: Folder Reindex merged, corporate memory rebuilt, unattended agent runs act as the owner, no drive id per file, mirrored mode confirmed destructive | code map and §2.6 |
-| New open decisions N1–N7 | §2.4 and the code map |
+| New open decisions N1–N8 | §2.4 and the code map |

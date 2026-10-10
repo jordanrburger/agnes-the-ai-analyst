@@ -74,6 +74,7 @@ Each needs a named person. Everything else in this spec is either decided (D1–
 | N5 | The **admin SharePoint wizard** (tree, search, shard and split plans) shows folder and file names. Exception to D2? | code map §2.13 | Folder names yes (the admin configures scopes by folder); file names, paths of files with unique permissions (`excluded_subtrees`) and content no. | slice 6a |
 | N6 | **Corporate memory** proposals can now apply automatically (`approval_policy: auto`). May one that depends on SharePoint content? | code map §2.6 | Never automatically; it waits for a person, and the item still carries the dependency manifest. | slice 6a |
 | N7 | **Continuing an old chat (D19) in a live sandbox** cannot drop earlier tool results from the model's own transcript. | code map §2.10 | Start a fresh sandbox with a filtered restore whenever an earlier turn's SharePoint dependency is no longer readable. | slice 6b |
+| N8 | **Corporate memory items made before dependency records exist** cannot show whether they used SharePoint content. | code map §2.6; implementation plan §3 | Hidden in `document` mode until an admin reviews each one and records it as free of SharePoint content (audited, the admin accountable as in D17, no bulk release); new items carry records from the start. | slice 6a |
 
 ## 1. Where the code is today (verified at `19d7b33d4`; re-checked at `9bcc331e83`, 2026-10-08, and at `e9492a3dcf`, 2026-10-10)
 
@@ -640,10 +641,10 @@ readable_sp_files(user) :=
 | Change in SharePoint | Signal | Target |
 |---|---|---|
 | File new, changed, moved or deleted | driveItem subscription on the drive root, then `delta` | minutes |
-| Item permissions changed | the same subscription created with `Prefer: includesecuritywebhooks`; `delta` with `deltashowsharingchanges`, `deltashowremovedasdeleted` and `deltatraversepermissiongaps`, which marks items `@microsoft.graph.sharedChanged`. PR #3319: security notifications arrive in about 30 s, also with read-only consent; one revoke did not notify | minutes |
+| Item permissions changed | the same subscription created with `Prefer: includesecuritywebhooks` (v6: measured on 1.16 M items, 32–34 s for file, folder and site-group changes, both consents); `delta` with `deltashowsharingchanges`, `deltashowremovedasdeleted` and `deltatraversepermissiongaps`, which marks items `@microsoft.graph.sharedChanged`. PR #3319: security notifications arrive in about 30 s, also with read-only consent; one revoke did not notify | minutes |
 | Folder, library or web permissions changed; site lock | with full control, `sharedChanged` on the folder only (descendants re-bound by §3.3); otherwise, and always at library or web level, `410 Gone` and a full re-enumeration | minutes with full control; one re-enumeration otherwise |
 | Entra membership or account status | 3 h snapshot; Entra membership changes never produce a SharePoint notification (PR #3319 §5.1) | ≤ 3 h |
-| SharePoint group membership, site access policy | 3 h snapshot; v6: a membership change of a group with a web-level role also ends every `acl_cursor` of the site with `410` (validation §2.2). No webhook fires for it, so every `acl_cursor` is read at least every 5 minutes (one request when nothing changed), and the `410` triggers the immediate refresh of §3.3 | ≤ 10 min for a group with a web-level role; ≤ 3 h otherwise |
+| SharePoint group membership, site access policy | 3 h snapshot; v6: a membership change of a group with a web-level role also ends every `acl_cursor` of the site with `410` (validation §2.2). A security webhook fires for it in about 30 s (measured, validation §2.2); as a backstop every `acl_cursor` is also read every 5 minutes (one request when nothing changed). The `410` triggers the immediate refresh of §3.3 | minutes for a group with a web-level role (≤ 10 min if the webhook is lost); ≤ 3 h otherwise |
 | Anything missed | 3 h reconcile: delta catch-up per drive and a refresh of every ACL set | ≤ 3 h |
 
 `hierarchicalsharing` only marks which items carry their own sharing, and only on a delta listing (§3.3). It does
@@ -754,7 +755,7 @@ them (H8b):
 | Item permission removed (file) | minutes (webhook + `sp-delta`) | 3 h (reconcile) | hidden at the staleness limit (24 h) |
 | Folder, library or web permission changed | minutes with full control; a full re-enumeration (`410`) without it (O2) | 3 h | 24 h |
 | Removed from an Entra group; account disabled | ≤ 2 h | 3 h | 24 h |
-| Removed from a SharePoint site group with a web-level role (v6) | ≤ 10 min (5-minute `acl_cursor` poll, `410`, snapshot refresh) | 3 h | 24 h |
+| Removed from a SharePoint site group with a web-level role (v6) | minutes (webhook in about 30 s, `410`, snapshot refresh); ≤ 10 min through the 5-minute `acl_cursor` read if the webhook is lost | 3 h | 24 h |
 | Site access policy turned on | ≤ 2 h | 3 h | 24 h |
 | Graph unreachable, or consent revoked | — | — | hidden at 24 h |
 | Offline laptop copy (distribution on) | next pull | never, for the file on disk | never |
@@ -937,7 +938,7 @@ Still open:
 
 ## 10. Decisions
 
-Product decisions are recorded in §0 (D1–D20) and §12 (H1–H8). v6: O1 is decided; O2–O4 and N1–N7 are open, listed in §0.1.
+Product decisions are recorded in §0 (D1–D20) and §12 (H1–H8). v6: O1 is decided; O2–O4 and N1–N8 are open, listed in §0.1.
 The remaining unknowns are technical and are listed in §9. They are settled on the test tenant before the build plan
 is final, and if one fails, the dependent decision (D15, D20, O2) comes back to the product owner.
 
@@ -1027,7 +1028,7 @@ shape) and checked against `main` at `e9492a3dcf`. Evidence: `2026-10-10-sharepo
 | Predicate as readable ACL sets joined through bindings; denormalization rejected | §3.6, §3.3 | Benchmark: 2.16 s vs 6.46 s (broad reader), 0.47 s vs 11.7 s (narrow reader, denormalized). |
 | §1 updated: Folder Reindex merged; mirrored mode confirmed destructive and not reversible; no caller identity in repositories; no drive id per file; unattended runs act as owner; corporate memory rebuilt | §1 | Code survey of `e9492a3dcf` and the local run. |
 | New §4 rows: agent output file links, collection-derived SQL tables, admin wizard, ingest runs and data-source labels | §4 | Code survey. |
-| O4's three gaps; new decisions N1–N7 | §0.1 | Folder Reindex merged as designed for collections; code survey. |
+| O4's three gaps; new decisions N1–N8 | §0.1 | Folder Reindex merged as designed for collections; code survey. |
 | §9 split again: items settled by the validation | §9 | Validation. |
 | Switch-over by `sharepoint.read_model` (`collection` until ready, then `document`) instead of hiding everything at Release A | §7 | Hiding SharePoint content for the months the build takes is not acceptable on an instance in daily use; `collection` mode is today's behaviour, so no wider path is added. |
 

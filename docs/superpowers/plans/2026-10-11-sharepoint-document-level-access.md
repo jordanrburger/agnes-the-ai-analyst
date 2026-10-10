@@ -17,7 +17,7 @@ next to this file (the "code map").
 **Tracking.** GitHub #3787 (SharePoint document-level access: update design to v5 and add an e2e test plan), Linear
 TEAG-90 (Role-based access to documents and data). End-to-end test plan: published artifact
 https://artifacts.agnes.keboola.systems/p/BbJeUL9mokxhg-kUO3Adld17, source
-`docs/superpowers/specs/2026-10-08-sharepoint-document-level-access-e2e-test-plan.md` (scenario ids S01–S24,
+`docs/superpowers/specs/2026-10-08-sharepoint-document-level-access-e2e-test-plan.md` (scenario ids S01–S27,
 F01–F11 below come from it).
 
 **Tech.** Python, FastAPI, Postgres-only app state (A3 ratchet: new tables are Alembic revisions only; next free
@@ -44,11 +44,13 @@ Not verified, and where the plan checks it:
 
 - The production tenant's rate limit and real number of roots: slice 2 measures it on the customer instance
   read-only, before the switch.
-- Webhook latency for permission changes at this scale: PR #3319 measured about 30 s on small libraries; slice 5's
-  check measures it on mirror-a.
+- Webhook latency at this scale is verified (32–34 s for edits, file, folder and site-group changes, both consents),
+  but not how often Microsoft drops one: PR #3319 saw one missed revoke, so slice 5 keeps a 5-minute backstop.
 - Custom permission levels and site groups with hidden membership: not present on mirror-a. The mapper marks them
   `partial` (hidden), which is safe; slice 2 adds a fixture case.
-- SharePoint search as an oracle for discovery: not reliable within the night. No slice depends on it.
+- SharePoint search as an oracle for discovery: after its indexing delay (over an hour) it matched the open set for
+  every persona; whether it ever returns a file to someone who only redeemed an organization link is not settled.
+  No slice depends on it.
 
 ## 2. How the switch-over works (refines design §7)
 
@@ -133,7 +135,7 @@ named.
 | N5 admin wizard | folder names only | 6a |
 | N6 memory auto-apply | never for SharePoint-dependent proposals | 6a |
 | N7 old chat in a live sandbox | fresh sandbox with filtered restore | 6b |
-| N8 (new) corporate memory items created before slice 6a carry no dependency manifest | hidden in `document` mode until an admin releases them in bulk (audited) | 6a |
+| N8 (new) corporate memory items created before slice 6a carry no dependency manifest | hidden in `document` mode until an admin reviews each one and records it as free of SharePoint content (audited, no bulk release) | 6a |
 
 ## 4. Slices
 
@@ -192,13 +194,22 @@ was closed unmerged. The document model replaces mirroring, so the safe fix is t
      `mirrored` → 409; an existing mirrored scope can be set to `manual`; `manual` confirms unchanged.
 2. **CLI and wizard text**: `cli/commands/admin_sharepoint.py` `scope set-mode` help (:91) and the wizard's mode
    control say mirrored mode is not available and why. User docs page for SharePoint scopes updated.
-3. **`inheritedFrom` by key** (`connectors/sharepoint/acl_sync.py:450`): `"inherited" if "inheritedFrom" in perm
+3. **Stop the sweep on scopes that are already mirrored.** The subtree sweep is what excludes and purges files, and
+   with the dead probe it can only do harm. It runs only as the `sharepoint-subtree-sweep` job (`run_subtree_sweep`,
+   `acl_sync.py:2036`): remove its `daily 07:00` schedule row and refuse its manual trigger (`POST …/subtree-sweep`
+   → `409 subtree_sweep_retired`), and make the job kind a no-op for jobs already queued. Existing exclusions stay as they are (nothing is
+   re-ingested or deleted); the group-grant part of the ACL sync keeps running until slice 8.
+   - Test: the scheduler no longer derives the sweep row; the trigger answers 409; a mirrored scope's files are not
+     touched by an ACL sync run.
+4. **`inheritedFrom` by key** (`connectors/sharepoint/acl_sync.py:450`): `"inherited" if "inheritedFrom" in perm
    else "direct"`. Test: an entry with `inheritedFrom: {}` is inherited.
-4. Changelog fragment (`### Fixed`): switching a scope to mirrored mode is refused because it removed the scope's
-   documents.
+5. Changelog fragment (`### Fixed`): switching a scope to mirrored mode is refused, and the subtree sweep no longer
+   runs, because both removed the scope's documents.
 
 **Check.** On a local instance with one manual scope: `POST …/scopes` with `access_mode: mirrored` → 409 and the
-scope's files are untouched; `scope set-mode … manual` on a seeded mirrored scope works.
+scope's files are untouched; `scope set-mode … manual` on a seeded mirrored scope works; `POST …/subtree-sweep` →
+409, and a scope seeded as mirrored keeps all its files through an ACL sync run (the validation's purge does not
+repeat).
 
 ---
 
@@ -238,9 +249,10 @@ predicate. Nothing changes in `collection` mode.
    SharePoint check **before** any `LIMIT`, count or rank. An admin's container part is "all collections", but the
    SharePoint part has no admin bypass (D2).
 4. **`manifest_readable` and the dependency store** (`src/sharepoint_access/dependencies.py`, PG-only table): the
-   readers of digests, corporate memory (delivery funnel and its bypassing readers), agent memory, the pull manifest
-   and `knowledge.duckdb` download call it. A subject with no dependency record is not readable in `document` mode
-   (N8 for old memory items).
+   readers of digests, corporate memory (delivery funnel and its bypassing readers) and agent memory call it. A
+   subject with no dependency record is not readable in `document` mode (N8 for old memory items). Packages are not
+   a manifest case: in `document` mode the pull manifest and the `knowledge.duckdb` download refuse a collection
+   package that contains SharePoint-origin chunks, until slice 6a rebuilds packages without them.
 5. **Guards that keep it so.**
    - A static check (AST, ratchet style, `tests/test_sharepoint_read_scope_guard.py`): every repository method whose
      SQL names `corpus_files`, `corpus_chunks`, `claims` or `node_alias_sources` takes a `ReadScope`; a frozen
@@ -321,8 +333,8 @@ ACL set's version.
    `effective_principals` (empty for no binding, disabled, failed or stale snapshot), the site policy conditions. The
    surface predicate joins `sp_file_bindings` on the file and `binding_state = 'verified'` and `acl_set_id` in the
    readable sets. This replaces slice 1's `FALSE` inside `ReadScope`, in one place. One cache in
-   `src/sharepoint_access/predicate.py` (TTL never above the earliest input expiry, invalidated through coordination
-   pub/sub); the Library's `collection_graph_summary` cache (`app/web/router.py` ~:3991) keys on its generation or
+   `src/sharepoint_access/predicate.py`: invalidated through coordination pub/sub, and in any case at most 60 s old
+   and never older than the earliest input expiry, so a lost invalidation costs at most a minute; the Library's `collection_graph_summary` cache (`app/web/router.py` ~:3991) keys on its generation or
    goes.
 2. **Register it** for: knowledge search (all legs), collections list (D13: a collection appears only when the reader
    reads ≥1 document in it, and counts count readable documents), collection detail, file list and count, preview,
@@ -376,7 +388,10 @@ alias that only one deleted file carried disappears while its entity stays throu
 
 1. **`sp-delta` job per drive** (`delta_job.py` driving `DriveSyncState` from `drive_sync.py`). It never runs a full
    re-enumeration itself: that is the separate `sp-acl-walk` job of slice 2, so a 42-minute walk never holds up
-   content. It takes the lease (`lease_epoch += 1`), loops on `requested_gen` (design §5.3), reads
+   content. The lease is exclusive: a second `sp-delta` for the same drive (webhook, dispatcher, reconcile) exits at
+   once while the lease is live, and the generation counter carries its request. The epoch only fences a worker
+   whose lease expired: each page's effects and the cursor move are one transaction conditioned on the epoch, so a
+   fenced-out worker's page rolls back whole. It takes the lease (`lease_epoch += 1`), loops on `requested_gen` (design §5.3), reads
    the `content_cursor` (downloads, moves, deletes; honours `extraction.webhook_min_interval_s`) and the
    `acl_cursor` (roots and bindings, processed at once), commits both cursors and `completed_gen` fenced on the epoch.
    The in-scope filter (`change_scope.py` walker) moves here.
@@ -385,11 +400,13 @@ alias that only one deleted file carried disappears while its entity stays throu
    re-bind it and its subtree (enumerated by folder delta). Never depends on `sharedChanged` (validation §2.2).
 3. **`410` on the `acl_cursor`**: the four steps of design §3.3: refresh known ACL sets and site groups at once,
    re-seed with `token=latest`, enqueue `sp-acl-walk` for the background re-enumeration, keep bindings until the
-   staleness limit. A file that the `content_cursor` brings while the walk runs stays `unverified` until the re-seeded
-   `acl_cursor` or the walk has seen it. `410` on the `content_cursor`: full listing with removal by absence.
-4. **A 5-minute `acl_cursor` poll per drive.** No webhook fires for a site-group membership change, so the `410` it
-   causes is found only when the cursor is read. The recovery dispatcher row also bumps `requested_gen` of every drive
-   whose `acl_cursor` has not been read for 5 minutes. A read with no change costs one request (0.5 s measured), so
+   staleness limit. The re-seeded `acl_cursor` reports every item changed after the `410`, so a new file is bound at
+   once to its nearest known root. Only a file whose ancestor chain crosses a folder whose root status changed in the
+   gap stays `unverified` until the walk reaches it. `410` on the `content_cursor`: full listing with removal by absence.
+4. **A 5-minute `acl_cursor` read per drive, as a backstop.** Security webhooks arrived in about 30 s for every
+   change measured, site-group membership included (validation §2.2), but PR #3319 saw one revoke without a
+   notification. The recovery dispatcher row also bumps `requested_gen` of every drive whose `acl_cursor` has not
+   been read for 5 minutes. A read with no change costs one request (0.5 s measured), so
    288 requests per drive per day.
 5. **Removal by absence** keyed on the binding's `(drive_id, item_id)`, reusing `_item_left_the_collection`
    (`crawler.py:6630`).
@@ -413,8 +430,9 @@ alias that only one deleted file carried disappears while its entity stays throu
   the change within 5 min; the background walk finishes in about 45 min, and a file edited elsewhere during it is
   searchable within 5 min. A **new** root created during a `410` gap is applied when the walk reaches it (≤ 45 min
   on this library).
-- S25 site-group change: add `p-none` to the Members group → the next 5-minute poll finds the `410`, the refresh
-  runs, `p-none` reads `A/` within 10 min; remove → hidden within 10 min.
+- S25 site-group change: add `p-none` to the Members group → the webhook (about 30 s) or at the latest the
+  5-minute read finds the `410`, the refresh runs, `p-none` reads `A/` within 5 min (10 min with the webhook
+  subscription deleted); remove → hidden within the same bounds.
 - S11 (Entra group) within 3 h; S13, S14, S15, S19, S22 within 5 min.
 - F02/F03 with `acl_max_age_hours: 1`; F07 lost webhook (applied by the reconcile); F08 worker killed mid-`sp-delta`
   (recovered within 5 min, no verified binding with an old version); F09 library-level change (`410`, S06 holds
@@ -433,7 +451,8 @@ alias that only one deleted file carried disappears while its entity stays throu
    - corporate memory: collected from signals and proposal evidence onto `memory_item_revisions`; checked in
      `src/corporate_memory/delivery.py` and the readers that bypass it (`domain_items.py`, pull bundle); a
      SharePoint-dependent proposal never auto-applies (N6); items created before this slice are hidden in `document`
-     mode until an admin releases them (N8, audited bulk action);
+     mode until an admin reviews each one and records it as "no SharePoint content" (N8; per item, audited, the admin
+     is accountable as in D17; no bulk release);
    - agent memory notebooks: from the turn's marks (slice 6b provides them; until then only notes with no SharePoint
      dependency load in `document` mode).
 2. **`agnes pull`**: packages exclude SharePoint-origin chunks, and earlier package URLs answer 403. The design's
@@ -456,8 +475,10 @@ alias that only one deleted file carried disappears while its entity stays throu
    turns lost a dependency is replaced by a fresh one with the filtered restore.
 3. **Delegation**: the delegate's marks propagate to the delegating turn (`manager.py:7983`).
 4. **Unattended runs (N3)**: schedules and triggers run with no SharePoint reader; "run now" runs as the clicker.
-5. **Slack and Telegram (H2, N4)**: a turn with marks is held in a channel; the asker chooses privately (post, post
-   without details, send only to me); bound channels run as the mentioner narrowed by the agent's scope.
+5. **Slack and Telegram (H2, N4)**: a channel turn whose reader can reach SharePoint content is not streamed: the
+   sink (`services/slack_bot/sink.py:114-137`) buffers it until the turn ends, and a turn with marks is held; the
+   asker chooses privately (post, post without details, send only to me). Bound channels run as the mentioner
+   narrowed by the agent's scope. (Until this slice, channel sessions have no SharePoint reader at all, slice 1.)
 6. **Agent output file links** (#3582): a link carries no more than the run's reader could read.
 
 **Check.** S02, S09, S20, S24, F04, F11 on the fixture.
@@ -468,7 +489,8 @@ alias that only one deleted file carried disappears while its entity stays throu
 
 **Tasks.** O4(a) in `app/api/collection_folder_reindex.py` and `connectors/sharepoint/folder_reindex.py`: start
 allowed when the reader reads ≥1 document under the folder's nearest indexed ancestor; every count, page and
-notification counts readable documents only, per caller, also when two callers share a job; reindexed files are
+notification counts readable documents only, per caller, also when two callers share a job, and no status,
+progress or error answer carries a file path or name; reindexed files are
 written `unverified` with `requested_gen += 1` and reported as "waiting for a permission check"; a pasted link to a
 folder the caller cannot read answers like a missing folder; Graph calls through the limiter. User docs and the MCP
 docstring updated.
