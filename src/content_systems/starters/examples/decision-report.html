@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
-<title>September supply review: two of five KPIs are off track; order part A and switch the supplier of part C</title>
+<title>September supply review: two of five KPIs are off track; switch the supplier of part C and order part A</title>
 <style>
 :root{color-scheme:light dark;--bg:#fbfaf7;--fg:#1d1c1a;--mu:#5e5a52;--ln:#ddd8cc;--cd:#ffffff;--ac:#1f5fbf;--ac2:#b8500a;--acs:#e9f0fc;--wr:#fdf1e6}
 @media (prefers-color-scheme:dark){:root{--bg:#14161a;--fg:#ecebe8;--mu:#a6a39b;--ln:#34373d;--cd:#1b1e24;--ac:#82b1ff;--ac2:#ffa561;--acs:#1c2a40;--wr:#33261a}}
@@ -79,10 +79,10 @@ svg text.onbar{fill:#fff;font-weight:700}
 <body>
 <main>
 <article>
-<h1>September supply review: two of five KPIs are off track; order part A and switch the supplier of part C</h1>
+<h1>September supply review: two of five KPIs are off track; switch the supplier of part C and order part A</h1>
 <p class="fiction"><em>Copper Finch Meals and every number here are fictional; this is a worked example of <code>agnes/decision-report@1</code>.</em></p>
 <p class="meta">Reader: Head of Operations. Owner: Supply planning. Status: final. Updated 6 Oct 2026; data as of 5 Oct 2026 06:00.</p>
-<p class="lead">In September 2026, fill rate (91.2% against 95%) and part C lead time (9.4 days against 7) are off track. Create a purchase order for part A now and switch the supplier of part C; monitor the other two items.</p>
+<p class="lead">In September 2026, part C lead time (9.4 days against 7) and part A stock cover (6.1 days against 7) are off track. Switch the supplier of part C and create a purchase order for part A; monitor fill rate (91.2% against 95%, at risk) and supplier on-time rate.</p>
 <nav class="toc" aria-label="Sections"><a href="#actions">Action list</a><a href="#status">Status against target</a><a href="#problems">Problems and likely causes</a><a href="#recommendations">Recommended actions</a><a href="#provenance">Data and verification</a></nav>
 <!-- cs:actions -->
 <h2 id="actions">Action list</h2>
@@ -90,18 +90,18 @@ svg text.onbar{fill:#fff;font-weight:700}
 <ul><li><strong>Create a purchase order:</strong> order stock from the current supplier.</li><li><strong>Switch supplier:</strong> move a part to its approved alternate supplier.</li><li><strong>Update the forecast:</strong> change the demand forecast and rerun planning.</li><li><strong>Monitor:</strong> take no action; review at the next report.</li></ul>
 <!-- cs:status -->
 <h2 id="status">Status against target</h2>
-<p>Rule: on track at or beyond target; at risk within 5% of target; off track beyond that.</p>
-<div class="tw" role="region" tabindex="0" aria-label="Table: KPI"><table><thead><tr><th scope="col">KPI</th><th scope="col">September 2026</th><th scope="col">Target</th><th scope="col">Status</th></tr></thead><tbody><tr><td>Fill rate</td><td>91.2%</td><td>95%</td><td>Off track</td></tr><tr><td>Part C lead time</td><td>9.4 days</td><td>7 days</td><td>Off track</td></tr><tr><td>Stock cover, part A</td><td>6.1 days</td><td>7 days</td><td>At risk</td></tr><tr><td>Forecast error</td><td>8.3%</td><td>10%</td><td>On track</td></tr><tr><td>Supplier on-time rate</td><td>93.5%</td><td>95%</td><td>At risk</td></tr></tbody></table></div>
-<p>Takeaway: two KPIs miss target outright and two are close behind. Text equivalent: the rows above; no colour is used.</p>
+<p>Rule: on track at or beyond target; at risk within 5% of target; off track beyond that. For lead time and forecast error lower is better, so on track at or below target.</p>
+<div class="tw" role="region" tabindex="0" aria-label="Table: KPI"><table><thead><tr><th scope="col">KPI</th><th scope="col">September 2026</th><th scope="col">Target</th><th scope="col">Status</th></tr></thead><tbody><tr><td>Fill rate</td><td>91.2%</td><td>95%</td><td>At risk</td></tr><tr><td>Part C lead time</td><td>9.4 days</td><td>7 days</td><td>Off track</td></tr><tr><td>Stock cover, part A</td><td>6.1 days</td><td>7 days</td><td>Off track</td></tr><tr><td>Forecast error</td><td>8.3%</td><td>10%</td><td>On track</td></tr><tr><td>Supplier on-time rate</td><td>93.5%</td><td>95%</td><td>At risk</td></tr></tbody></table></div>
+<p>Takeaway: two KPIs are well off target and two are close behind. Text equivalent: the rows above; no colour is used.</p>
 <!-- cs:problems -->
 <h2 id="problems">Problems and likely causes</h2>
-<p><strong>Fill rate, 91.2% against 95%.</strong> Hypothesis: part A ran short for 4 days in the second week of September. Evidence: 71% of unfilled order lines in the month contain part A (E1). Confidence: moderate, because part A stock cover is also below target.</p>
+<p><strong>Fill rate, 91.2% against 95%.</strong> Hypothesis: part A ran short for 4 days in the second week of September. Evidence: 71% of unfilled order lines in the month contain part A (E1). Confidence: moderate, because part A stock cover is also below target. The gap to target is 4.0%, so the status is at risk.</p>
 <p><strong>Part C lead time, 9.4 days against 7.</strong> Hypothesis: the current supplier's capacity is constrained. Evidence: its lead time rose in each of the last 3 months (7.8, 8.6, 9.4 days; E2) while its order volume stayed flat. Confidence: high.</p>
 <p><strong>Stock cover, part A, 6.1 days against 7.</strong> Hypothesis: demand grew faster than the forecast. Evidence: part A demand was 6% above forecast, but forecast error overall is 8.3%, inside target. Confidence: low.</p>
 <p><strong>Supplier on-time rate, 93.5% against 95%.</strong> Hypothesis: one late shipment on 19 Sep. Evidence: without it the rate is 94.8% (E2). Confidence: low.</p>
 <!-- cs:recommendations -->
 <h2 id="recommendations">Recommended actions</h2>
-<div class="tw" role="region" tabindex="0" aria-label="Table: Problem"><table><thead><tr><th scope="col">Problem</th><th scope="col">Action</th><th scope="col">Owner</th><th scope="col">Expected effect</th></tr></thead><tbody><tr><td>Fill rate</td><td>Create a purchase order for part A</td><td>Buyer</td><td>Part A cover back to 7 days or more within 10 days; fill rate recovers by about 2 points</td></tr><tr><td>Part C lead time</td><td>Switch supplier for part C</td><td>Procurement lead</td><td>Lead time near the alternate supplier's 6.5 days from the second order</td></tr><tr><td>Stock cover, part A</td><td>Monitor</td><td>Supply planning</td><td>Resolved by the purchase order above; review in the October report</td></tr><tr><td>Supplier on-time rate</td><td>Monitor</td><td>Supply planning</td><td>One late shipment is not a trend; review in the October report</td></tr></tbody></table></div>
+<div class="tw" role="region" tabindex="0" aria-label="Table: Problem"><table><thead><tr><th scope="col">Problem</th><th scope="col">Action</th><th scope="col">Owner</th><th scope="col">Expected effect</th></tr></thead><tbody><tr><td>Fill rate</td><td>Monitor</td><td>Supply planning</td><td>Driven by the part A shortage, resolved by the purchase order below; review in the October report</td></tr><tr><td>Part C lead time</td><td>Switch supplier for part C</td><td>Procurement lead</td><td>Lead time near the alternate supplier's 6.5 days from the second order</td></tr><tr><td>Stock cover, part A</td><td>Create a purchase order for part A</td><td>Buyer</td><td>Part A cover back to 7 days or more within 10 days; fill rate recovers by about 2 points</td></tr><tr><td>Supplier on-time rate</td><td>Monitor</td><td>Supply planning</td><td>One late shipment is not a trend; review in the October report</td></tr></tbody></table></div>
 <!-- cs:provenance -->
 <h2 id="provenance">Data and verification</h2>
 <p>Sources, all inspected on 5 Oct 2026: E1, the <code>order_lines</code> export (as of 5 Oct 06:00); E2, the <code>supplier_deliveries</code> export (same time).</p>

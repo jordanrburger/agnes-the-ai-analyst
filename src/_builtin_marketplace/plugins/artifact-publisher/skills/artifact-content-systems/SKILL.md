@@ -1,6 +1,6 @@
 ---
 name: artifact-content-systems
-description: "Write an Agnes Artifact by a content system — a document type (structure: outline, method, checklist) and/or a writing style (sentence limits, rules, words to avoid). Use when the user names a content system or a writing style, asks for plain or concise wording, asks for a document of a kind listed here (design proposal, data report, findings report, strategy brief, living register, runbook, company strategy, product feature, end-to-end test plan), or the artifact already carries one."
+description: "Write an Agnes Artifact by a content system — a document type (structure: outline, method, checklist) and/or a writing style (sentence limits, rules, words to avoid). Use when the user names a content system or a writing style, asks for plain or concise wording, asks for a document of a kind listed here (design proposal, data report, decision report, findings report, strategy brief, living register, runbook, company strategy, product feature, end-to-end test plan), or the artifact already carries one."
 ---
 
 # Content systems
