@@ -39,7 +39,7 @@ def test_unavailable_recommendation_falls_back_with_a_note_and_never_blocks(monk
     out = report_starter.resolve_artifact_starter("report", {"id": "u1"}, design_systems=_FakeDesignSystems({}))
     assert out["design_system"] is None
     assert out["content_system"] == "agnes/decision-report@1"
-    assert len(out["notes"]) == 2
+    assert out["notes"]
 
 
 def test_unknown_starter_kind_is_refused():

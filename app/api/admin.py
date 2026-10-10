@@ -2577,7 +2577,8 @@ _PARTIALLY_EDITABLE_LOCKED_SECTIONS: dict[str, str] = {
         "per selection) and artifacts.download_mode (redirect or stream) and "
         "artifacts.object_store.endpoint_url/region (how the artifact "
         "store is reached; its key pair is a separate vault secret) and "
-        "artifacts.limits.form_response_max_bytes (form answer size cap); the artifacts switch "
+        "artifacts.limits.form_response_max_bytes (form answer size cap) and "
+        "artifacts.reports.* (the recommended report design and content system); the artifacts switch "
         "stays locked and _validate_artifacts_section refuses everything else"
     ),
     "data_apps": (
@@ -2617,6 +2618,8 @@ _PARTIAL_SECTION_LEAVES: dict[str, tuple[tuple[str, ...], ...]] = {
         ("object_store", "endpoint_url"),
         ("object_store", "region"),
         ("limits", "form_response_max_bytes"),
+        ("reports", "recommended_design_system"),
+        ("reports", "recommended_content_system"),
     ),
     "observability": (("otlp", "endpoint"),),
     "data_apps": (("deploy_wait_seconds",),),

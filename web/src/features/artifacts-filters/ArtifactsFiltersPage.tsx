@@ -867,13 +867,23 @@ export function ArtifactsFiltersPage({
     if (place === 'mine')
       return {
         message: 'You have not made any artifacts yet.',
-        action: <NewArtifactButton />,
+        action: (
+          <>
+            <NewReportButton />
+            <NewArtifactButton />
+          </>
+        ),
       }
     if (place === 'instance') return { message: 'No artifacts on this instance yet.' }
     return {
       message:
         'No artifacts yet. An artifact is a document or page you or your assistant publish at a stable link, for others to read, comment on and build on.',
-      action: <NewArtifactButton />,
+      action: (
+        <>
+          <NewReportButton />
+          <NewArtifactButton />
+        </>
+      ),
     }
   }
 

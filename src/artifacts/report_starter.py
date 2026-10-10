@@ -9,15 +9,17 @@ STARTER_KINDS = (REPORT,)
 FALLBACK_CONTENT_SYSTEM = "agnes/decision-report@1"
 NOT_CONFIGURED = "not configured"
 
-_SECTIONS = (
-    ("Decision", "State the decision, who owns it and by when it is needed."),
-    ("Recommendation", "One sentence: what to do."),
-    ("Key numbers", None),
-    ("Evidence", None),
-    ("Options and trade-offs", "The alternatives that were weighed and why the recommendation wins."),
-    ("Risks and open questions", "What could change the answer."),
-    ("Provenance", None),
+STATUS_SECTION = "status"
+VERIFICATION_SECTION = "provenance"
+LEAD = "Describe the decision in one sentence."
+
+_KPIS = (
+    f'<agnes-kpi query="key_number_1" value="value" label="Key number 1" format="number">{NOT_CONFIGURED}</agnes-kpi>',
+    f'<agnes-kpi query="key_number_2" value="value" label="Key number 2" format="number">{NOT_CONFIGURED}</agnes-kpi>',
 )
+_CHART = f'<agnes-chart query="trend" type="line" x="period" y="value">{NOT_CONFIGURED}</agnes-chart>'
+_TABLE = f'<agnes-table query="detail">{NOT_CONFIGURED}</agnes-table>'
+_PROVENANCE = f'<agnes-provenance query="key_number_1">{NOT_CONFIGURED}</agnes-provenance>'
 
 
 class UnknownStarter(_Coded):
@@ -25,40 +27,49 @@ class UnknownStarter(_Coded):
     STATUS = 404
 
 
-def _html_body() -> str:
-    parts = ["<h1>Decision report</h1>", "<p>Describe the decision in one sentence.</p>"]
-    for title, prompt in _SECTIONS:
-        parts.append(f"<h2>{title}</h2>")
-        if title == "Key numbers":
-            parts.append(f'<agnes-kpi query="key_number_1" value="value" label="Key number 1" format="number">{NOT_CONFIGURED}</agnes-kpi>')
-            parts.append(f'<agnes-kpi query="key_number_2" value="value" label="Key number 2" format="number">{NOT_CONFIGURED}</agnes-kpi>')
-        elif title == "Evidence":
-            parts.append(f'<agnes-chart query="trend" type="line" x="period" y="value">{NOT_CONFIGURED}</agnes-chart>')
-            parts.append(f'<agnes-table query="detail">{NOT_CONFIGURED}</agnes-table>')
-        elif title == "Provenance":
-            parts.append(f'<agnes-provenance query="key_number_1">{NOT_CONFIGURED}</agnes-provenance>')
-        else:
-            parts.append(f"<p>{prompt}</p>")
-    return "\n".join(parts)
+def _starting_sections(payload: dict | None) -> list[dict]:
+    if not payload:
+        return []
+    return [s for s in payload.get("sections") or [] if s.get("presence") == "required" and not s.get("variant")]
 
 
-def skeleton_html() -> str:
+def _components_for(section_id: str, section_ids: set[str]) -> list[str]:
+    if STATUS_SECTION in section_ids or VERIFICATION_SECTION in section_ids:
+        if section_id == STATUS_SECTION:
+            return [*_KPIS, _CHART]
+        if section_id == VERIFICATION_SECTION:
+            return [_TABLE, _PROVENANCE]
+    return []
+
+
+def _prompt(section: dict) -> str:
+    return section.get("answers") or section["title"]
+
+
+def skeleton_html(sections: list[dict]) -> str:
+    ids = {s["id"] for s in sections}
+    anchored = STATUS_SECTION in ids or VERIFICATION_SECTION in ids
+    body = ["<h1>Decision report</h1>", f"<p>{LEAD}</p>"]
+    if not anchored:
+        body.extend([*_KPIS, _CHART, _TABLE, _PROVENANCE])
+    for section in sections:
+        body.append(f"<!-- cs:{section['id']} -->")
+        body.append(f"<h2>{section['title']}</h2>")
+        body.append(f"<p>{_prompt(section)}</p>")
+        body.extend(_components_for(section["id"], ids))
     return (
         '<!doctype html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n'
         "<title>Decision report</title>\n"
         '<script src="/_static/chart.umd.min.js"></script>\n'
         '<script src="/_static/agnes-components.js"></script>\n'
-        f"</head>\n<body>\n{_html_body()}\n</body>\n</html>\n"
+        "</head>\n<body>\n" + "\n".join(body) + "\n</body>\n</html>\n"
     )
 
 
-def skeleton_markdown() -> str:
-    lines = ["# Decision report", "", "Describe the decision in one sentence.", ""]
-    for title, prompt in _SECTIONS:
-        lines.append(f"## {title}")
-        lines.append("")
-        lines.append(prompt or f"Numbers, charts and tables go here ({NOT_CONFIGURED} until queries are added).")
-        lines.append("")
+def skeleton_markdown(sections: list[dict]) -> str:
+    lines = ["# Decision report", "", LEAD, ""]
+    for section in sections:
+        lines.extend([f"<!-- cs:{section['id']} -->", f"## {section['title']}", "", _prompt(section), ""])
     return "\n".join(lines)
 
 
@@ -71,14 +82,14 @@ def _design_system(ref: str, design_systems: Any) -> tuple[str | None, str | Non
         return None, f"The recommended design system {ref} is not available to you, so none was applied."
 
 
-def _content_system(ref: str, viewer: str | None) -> str | None:
+def _content_system(ref: str, viewer: str | None) -> Any:
     from src.content_systems import resolve
 
     try:
         found = resolve.resolve(ref, viewer or "")
     except resolve.ContentSystemError:
         return None
-    return found.ref if found.content_kind == "structure" else None
+    return found if found.content_kind == "structure" else None
 
 
 def resolve_artifact_starter(kind: str, actor: Any, *, design_systems: Any = None) -> dict:
@@ -100,20 +111,21 @@ def resolve_artifact_starter(kind: str, actor: Any, *, design_systems: Any = Non
         design_ref, note = _design_system(recommended_design, design_systems)
         if note:
             notes.append(note)
-    content_ref = _content_system(recommended_content, viewer) if recommended_content else None
-    if recommended_content and content_ref is None:
+    content = _content_system(recommended_content, viewer) if recommended_content else None
+    if recommended_content and content is None:
         notes.append(
             f"The recommended content system {recommended_content} is not available to you, "
             f"so {FALLBACK_CONTENT_SYSTEM} was used."
         )
-    if content_ref is None:
-        content_ref = _content_system(FALLBACK_CONTENT_SYSTEM, viewer)
+    if content is None:
+        content = _content_system(FALLBACK_CONTENT_SYSTEM, viewer)
+    sections = _starting_sections(content.payload if content else None)
     return {
         "kind": kind,
         "design_system": design_ref,
-        "content_system": content_ref,
+        "content_system": content.ref if content else None,
         "notes": notes,
-        "skeleton_html": skeleton_html(),
-        "skeleton_markdown": skeleton_markdown(),
+        "skeleton_html": skeleton_html(sections),
+        "skeleton_markdown": skeleton_markdown(sections),
         "queries": [],
     }

@@ -587,7 +587,11 @@ export function ArtifactsPreviewPage({
 
   const newArtifact = (
     <>
-      <Button size="small" variant="outline" onClick={() => window.location.assign(NEW_REPORT_PATH)}>
+      <Button
+        size="small"
+        variant="outline"
+        onClick={() => window.location.assign(NEW_REPORT_PATH)}
+      >
         New report
       </Button>
       <Button size="small" onClick={() => window.location.assign(NEW_ARTIFACT_PATH)}>

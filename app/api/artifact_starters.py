@@ -32,7 +32,10 @@ def get_artifact_starter(kind: str, user: Any = Depends(get_current_user)) -> di
 
     Today the only kind is `report`. A starter fills `POST /api/artifacts` when `starter` is sent; whatever the caller sends explicitly wins.
     """
-    pub_access.require_person(user)
+    from app.auth.session_principal import AgentPrincipal
+
+    if not isinstance(user, AgentPrincipal):
+        pub_access.require_person(user)
     try:
         return resolve_artifact_starter(kind, _actor(user))
     except ArtifactError as exc:
