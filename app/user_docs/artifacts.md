@@ -497,7 +497,7 @@ only: live data and the reader menu load only when you open the artifact
 itself. Select a card to see its details, as with a row. Each card has a checkbox
 in the corner of its preview, shown on hover and on every card once you have
 ticked one, for the same actions on several artifacts as in the list. When an artifact has an uploaded or extracted
-[cover image](/documentation/artifacts), the card shows it instead of the live preview. A card shows a plain
+[cover image](#cover-image-and-link-previews), the card shows it instead of the live preview. A card shows a plain
 placeholder when there is nothing to preview, for example in the trash.
 
 Display then sets the order under **Ordering**: last edited, created, title or
@@ -520,7 +520,7 @@ design system. Publishing opens the new artifact. On the Design systems tab,
 **What can artifacts do?** (the ⓘ button) shows six situations, each with a
 prompt to copy and hand your assistant. When All I can see or My
 work is empty, the same situations show in full, with **New artifact**.
-**My watches** on every view opens your [watches page](/me/artifact-watches), where
+**My watches**, above the list, opens your [watches page](/me/artifact-watches), where
 you choose where notifications go.
 
 If nothing matches, the page says which filter to remove to get results back.
@@ -622,7 +622,7 @@ The search box at [Artifacts](/artifacts) looks inside the documents, not only
 at titles: it matches the text of the current version, the summary, the
 keywords, the decisions recorded on it, the owner and your own tags, puts the best match first (a new search starts on *Best match*; **Display**'s
 ordering still lets you pick another) and shows a short excerpt, centred on your
-words and highlighted on its own line below the summary. A match inside a decision shows that decision's text. You only ever find artifacts you
+words and highlighted, in place of the summary. A match inside a decision shows that decision's text. You only ever find artifacts you
 can open.
 
 Artifacts can point at each other. The **Knowledge map** card on an artifact's

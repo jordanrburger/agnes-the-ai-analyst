@@ -890,9 +890,9 @@
         wList.replaceChildren();
         rows.forEach(function (w) { wList.appendChild(watchItem(w)); });
         if (!rows.length) {
-          var empty = el("li", "aw-note", "You are not watching any artifact. Use Watch on ");
-          var a = el("a", "", "Sent to me");
-          a.href = "/artifacts?view=shared";
+          var empty = el("li", "aw-note", "You are not watching any artifact. Use the eye on its row at ");
+          var a = el("a", "", "Artifacts");
+          a.href = "/artifacts";
           empty.appendChild(a);
           empty.appendChild(document.createTextNode("."));
           wList.appendChild(empty);

@@ -90,13 +90,15 @@ user sees there, and when to send them.
   the list (versions, sharing, tags, settings); ticking several offers bulk
   actions. *New artifact* uploads a file or pastes Markdown; the ⓘ beside the
   title opens *What can artifacts do?*, six situations with a prompt to copy;
-  *My watches* opens `/me/artifact-watches`. Its
-  *Design systems* tab opens `/artifacts/design-systems`, the versioned
-  token/component-bundle gallery every signed-in user can browse, and its
-  *Content systems* tab opens `/artifacts/content-systems`, the gallery of
+  *My watches* opens `/me/artifact-watches`. Its *Design systems* and
+  *Content systems* tabs list those inside the page; the full galleries are
+  `/artifacts/design-systems`, the versioned token/component-bundle gallery
+  every signed-in user can browse (with a prompt for building a new one), and
+  `/artifacts/content-systems`, the gallery of
   ways to compose and write a document, in two groups: *Document types* (how it is composed) and *Writing styles* (how its sentences are written), built-in and Store ones, with a
-  guide for each (a worked example only for built-in document types, not Store ones) and an *Add content system* dialog. Rows open
-  `/artifacts/{id}` — link (copy/rotate/password), People & access (the
+  guide for each (a worked example only for built-in document types, not Store ones) and an *Add content system* dialog. An
+  artifact's full page is `/artifacts/{id}`, opened from its details or its
+  row menu — link (copy/rotate/password), People & access (the
   Reader / Commenter / Editor roles, who may comment and who sees the
   comments), versions with pin/delete, the Comments panel (passage and
   document comments, marked addressed in a version), Lifecycle (Draft /
