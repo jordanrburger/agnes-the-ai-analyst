@@ -187,12 +187,8 @@ function SharedToolbarRow({ toolbar }: { toolbar: SharedToolbar }) {
             trigger={narrow ? 'icon' : 'filter'}
           />
         )}
-        {(flat || display) && (
-          <div className="index-toolbar__end">
-            {flat && <FlatDisplay flat={flat} />}
-            {display}
-          </div>
-        )}
+        {flat && <FlatDisplay flat={flat} />}
+        {display}
       </div>
       {shared && appliedCount(selection) > 0 && <FacetChipRow facets={shared} menu={menu} />}
     </>
@@ -376,11 +372,11 @@ function SingleList<T>({
               trigger={narrow ? 'icon' : 'filter'}
             />
           )}
+          {display}
           {filter}
-          {(showCards || display) && (
+          {showCards && (
             <div className="index-toolbar__end">
-              {showCards && <ViewSwitch view={shownView} onChange={chooseView} />}
-              {display}
+              <ViewSwitch view={shownView} onChange={chooseView} />
             </div>
           )}
         </div>

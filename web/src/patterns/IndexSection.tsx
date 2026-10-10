@@ -3,6 +3,8 @@ import type { ReactNode } from 'react'
 import { useFacetMenu } from './FacetFilter'
 import { FacetChipRow, FacetMenuControl, type ListFacets } from './facetBar'
 import { applyFacets, appliedCount, countText } from './facets'
+import { useState } from 'react'
+import { GroupToggle } from './groupToggle'
 import { IndexBody, type IndexBodyProps, type IndexGroup } from './IndexBody'
 import type { IndexSearch, QueryLike } from './IndexPage'
 import { useSharedSection } from './sharedToolbar'
@@ -78,6 +80,7 @@ export function IndexSection<T>({
   body,
 }: IndexSectionProps<T>) {
   const menu = useFacetMenu()
+  const [folded, setFolded] = useState(false)
   const shared = useSharedSection<T>(sectionId)
   const all = query.data ?? []
   const term = search?.value.trim() ?? ''
@@ -105,12 +108,24 @@ export function IndexSection<T>({
   const headMeta = shared ? countText(rows.length, all.length, shared.section.noun) : meta
   return (
     <section className={className ? `index-section ${className}` : 'index-section'}>
-      <div className="apg-sechead">
-        <h2 className="apg-sechead__title">{title}</h2>
-        {headMeta && !loading && <span className="apg-sechead__count">{headMeta}</span>}
-        {actions && <span className="apg-sechead__end">{actions}</span>}
-      </div>
-      {showEmpty ? (
+      {shared ? (
+        <div className="fbar-groupband">
+          <GroupToggle
+            label={title}
+            count={rows.length}
+            countLabel={headMeta}
+            open={!folded}
+            onToggle={() => setFolded(!folded)}
+          />
+        </div>
+      ) : (
+        <div className="apg-sechead">
+          <h2 className="apg-sechead__title">{title}</h2>
+          {meta && !loading && <span className="apg-sechead__count">{meta}</span>}
+          {actions && <span className="apg-sechead__end">{actions}</span>}
+        </div>
+      )}
+      {shared && folded ? null : showEmpty ? (
         empty
       ) : (
         <>

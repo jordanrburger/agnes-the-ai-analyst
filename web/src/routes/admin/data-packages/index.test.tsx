@@ -102,15 +102,15 @@ async function pick(user: ReturnType<typeof userEvent.setup>, label: string, opt
 describe('data packages: one list grouped by kind', () => {
   it('renders both kinds as sections by default', async () => {
     mount()
-    expect(await screen.findByRole('heading', { name: 'Data Packages' })).toBeInTheDocument()
-    expect(screen.getByRole('heading', { name: 'Memory Domains' })).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: /^Data Packages/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /^Memory Domains/ })).toBeInTheDocument()
     expect(screen.getAllByRole('table')).toHaveLength(2)
   })
 
   it('groups one table by sharing, not-shared first, and keeps it in the URL', async () => {
     const user = userEvent.setup()
     const { history } = mount()
-    await screen.findByRole('heading', { name: 'Data Packages' })
+    await screen.findByRole('button', { name: /^Data Packages/ })
     await pick(user, 'Grouping', 'Sharing')
     await waitFor(() => expect(history.location.search).toContain('group=sharing'))
     expect(screen.getAllByRole('table')).toHaveLength(1)
@@ -143,7 +143,7 @@ describe('data packages: one list grouped by kind', () => {
     await user.click(await screen.findByRole('button', { name: 'Reset to default' }))
     await waitFor(() => expect(history.location.search).not.toContain('group='))
     expect(history.location.search).not.toContain('order=')
-    expect(await screen.findByRole('heading', { name: 'Memory Domains' })).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: /^Memory Domains/ })).toBeInTheDocument()
   })
 
   it('narrows only the kind that has the filtered category when flat', async () => {

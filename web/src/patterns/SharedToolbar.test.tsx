@@ -100,9 +100,21 @@ function Page({ initial = {} as FacetSelection }) {
 }
 
 const section = (name: string) =>
-  screen.getByRole('heading', { name }).closest('section') as HTMLElement
+  screen.getByRole('button', { name: new RegExp(`^${name}`) }).closest('section') as HTMLElement
 
 describe('IndexPage sections with a shared toolbar', () => {
+  it('shows each kind as a foldable group row with its own table', async () => {
+    render(<Page />)
+    expect(screen.queryByRole('heading', { name: 'Packages' })).not.toBeInTheDocument()
+    expect(screen.getAllByRole('table')).toHaveLength(2)
+    await userEvent.click(screen.getByRole('button', { name: /^Packages/ }))
+    expect(screen.getByRole('button', { name: /^Packages/ })).toHaveAttribute(
+      'aria-expanded',
+      'false',
+    )
+    expect(screen.getAllByRole('table')).toHaveLength(1)
+  })
+
   it('draws one toolbar and no per-section search', () => {
     render(<Page />)
     expect(screen.getAllByRole('searchbox')).toHaveLength(1)
@@ -116,7 +128,10 @@ describe('IndexPage sections with a shared toolbar', () => {
     expect(within(section('Packages')).getByRole('cell', { name: 'Revenue' })).toBeInTheDocument()
     expect(within(section('Memory domains')).getByText('0 of 1 domain')).toBeInTheDocument()
     expect(screen.getByText('No memory domains match')).toBeInTheDocument()
-    expect(screen.getByRole('heading', { name: 'Memory domains' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /^Memory domains/ })).toHaveAttribute(
+      'aria-expanded',
+      'true',
+    )
   })
 
   it('shows plain counts when nothing is narrowed', () => {

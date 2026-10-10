@@ -1640,9 +1640,7 @@ export function ArtifactsFiltersPage({
                       />
                     </div>
                     {filterButton()}
-                    <span className="fbar__end tw:flex tw:items-center tw:gap-2">
-                      {displayMenu(docked || narrow)}
-                    </span>
+                    {displayMenu(docked || narrow)}
                   </div>
                 )}
                 {unknownView && (

@@ -24,7 +24,7 @@ async function walk(page: Page, path: string): Promise<Seen[]> {
   const seen: Seen[] = []
   const read = async () =>
     seen.push({
-      count: (await pkg.locator('.apg-sechead__count').textContent())?.trim() ?? '',
+      count: (await pkg.locator('.fbar-group__n').textContent())?.trim() ?? '',
       badge: (await toolbar.locator('.fbar-filter__n').isVisible())
         ? ((await toolbar.locator('.fbar-filter__n').textContent())?.trim() ?? '')
         : '',

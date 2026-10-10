@@ -228,9 +228,7 @@ describe('IndexPage — views, filter menu and display', () => {
     expect(screen.getByRole('radio', { name: 'Cards view' })).toBeInTheDocument()
     rerender(<Harness display />)
     expect(screen.queryByRole('radio', { name: 'Cards view' })).not.toBeInTheDocument()
-    expect(
-      screen.getByRole('button', { name: 'Display' }).closest('.index-toolbar__end'),
-    ).not.toBeNull()
+    expect(screen.getByRole('button', { name: 'Display' }).closest('.index-toolbar')).not.toBeNull()
   })
 })
 

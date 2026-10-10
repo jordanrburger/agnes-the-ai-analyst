@@ -286,6 +286,14 @@ const RULES = [
     'A page that creates more than one kind of thing shows one New button with a menu of the options. Other actions are the secondary action beside it; more go in the menu.',
   ],
   [
+    'Toolbar order',
+    'Search, Filter, Display, grouped on the left. On a phone Filter and Display are icon buttons side by side.',
+  ],
+  [
+    'Groups look the same whatever the grouping',
+    'A row with a chevron, the name and the count, foldable. Under Kind each kind is such a row with its own column headers underneath.',
+  ],
+  [
     'Several kinds on one page are groups',
     'Grouping by kind is the default and shows one section per kind, each with its own columns, count and empty message. Display can regroup (a page-defined grouping, or None) into one table of the columns the kinds share, ordered within each group. Grouping and ordering live in the URL.',
   ],
@@ -307,7 +315,7 @@ const JOBS = [
   ['Find', 'Search box first, then one Filter menu, then the applied chips under the toolbar.'],
   [
     'Display',
-    'How results look: layout, ordering, grouping, fields shown. One menu, right of the toolbar.',
+    'How results look: layout, ordering, grouping, fields shown. One menu, right after Filter.',
   ],
   ['Act', 'The page’s primary action, in the page header.'],
 ]
