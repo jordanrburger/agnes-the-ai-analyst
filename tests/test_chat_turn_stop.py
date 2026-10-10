@@ -916,7 +916,7 @@ def test_late_proof_survives_an_ownership_handover_and_never_touches_the_executi
     assert (second["exec_state"], second["evidence"], second["outcome"]) == ("delivered", "unknown", None)
 
 
-def test_a_slow_harvest_does_not_delay_the_teardown_and_a_refused_stop_reopens_harvesting(
+def test_a_hanging_final_harvest_does_not_block_the_teardown_and_a_refused_stop_reopens_harvesting(
     tmp_path, durable, monkeypatch
 ):
     from app.chat import agent_run_cancel
@@ -927,7 +927,7 @@ def test_a_slow_harvest_does_not_delay_the_teardown_and_a_refused_stop_reopens_h
     fake = durable(mgr._repo)
 
     async def hanging(chat_id, **kwargs):
-        await asyncio.sleep(30)
+        await asyncio.Event().wait()
 
     monkeypatch.setattr(mgr, "harvest_session_now", hanging)
 
@@ -936,19 +936,16 @@ def test_a_slow_harvest_does_not_delay_the_teardown_and_a_refused_stop_reopens_h
         await mgr.send_user_message(session.id, "q1", sender_email="u@x", turn_id="t1")
         await mgr.send_user_message(session.id, "q2", sender_email="u@x", turn_id="t2")
         fake.request_stop(session.id, "t2", "u")
-        started = asyncio.get_running_loop().time()
         refused = await mgr.stop_turn_teardown(session.id, "", turn_id="t2")
-        elapsed = asyncio.get_running_loop().time() - started
         reopened = session.id not in mgr._harvest_closed
         fake.request_stop(session.id, "t1", "u")
         recovered = await mgr.stop_turn_teardown(session.id, "", turn_id="t1")
-        snapshot = (refused, elapsed, reopened, recovered, list(provider.destroyed))
+        snapshot = (refused, reopened, recovered, list(provider.destroyed))
         await _stop(mgr, provider)
         return snapshot
 
-    refused, elapsed, reopened, recovered, destroyed = asyncio.run(run())
+    refused, reopened, recovered, destroyed = asyncio.run(run())
     assert refused is False and reopened is True
-    assert elapsed < 5
     assert recovered is True and destroyed
 
 
@@ -1052,29 +1049,93 @@ def test_failed_deliveries_count_toward_the_bound_and_an_unresolved_owner_does_n
     assert fake.turn("c1", "t1")["stop_signal_attempts"] == MAX_STOP_ATTEMPTS
 
 
-def test_waiting_for_an_inflight_harvest_is_bounded_without_cancelling_it(tmp_path, durable, monkeypatch):
+def test_a_stuck_inflight_harvest_is_cancelled_with_its_gate_released_before_the_sandbox_is_destroyed(
+    tmp_path, durable, monkeypatch
+):
     from app.chat import agent_run_cancel
 
     monkeypatch.setattr(agent_run_cancel, "teardown_deadline_seconds", lambda: 0.2)
     provider = VerifyingProvider()
     mgr = _manager(tmp_path, provider)
     fake = durable(mgr._repo)
+    seen = {}
+    original_destroy = provider.destroy
+
+    async def destroy(*, sandbox_id):
+        seen["cancelled_before_destroy"] = seen["inflight"].cancelled()
+        seen["gate_released_before_destroy"] = seen["chat"] not in mgr._harvest_gates
+        await original_destroy(sandbox_id=sandbox_id)
+
+    monkeypatch.setattr(provider, "destroy", destroy)
 
     async def run():
         session, _ws, _live = await _open(mgr)
         await mgr.send_user_message(session.id, "q1", sender_email="u@x", turn_id="t1")
         fake.request_stop(session.id, "t1", "u")
-        inflight = asyncio.ensure_future(asyncio.sleep(30))
-        mgr._harvest_tasks[session.id] = inflight
-        started = asyncio.get_running_loop().time()
-        recovered = await mgr.stop_turn_teardown(session.id, "", turn_id="t1")
-        elapsed = asyncio.get_running_loop().time() - started
-        inflight.cancel()
-        await _stop(mgr, provider)
-        return recovered, elapsed
 
-    recovered, elapsed = asyncio.run(run())
-    assert recovered is True and elapsed < 3
+        async def stuck_harvest():
+            async with mgr.harvest_gate(session.id):
+                await asyncio.Event().wait()
+
+        inflight = asyncio.ensure_future(stuck_harvest())
+        await asyncio.sleep(0)
+        mgr._harvest_tasks[session.id] = inflight
+        seen["inflight"] = inflight
+        seen["chat"] = session.id
+        recovered = await mgr.stop_turn_teardown(session.id, "", turn_id="t1")
+        await _stop(mgr, provider)
+        return recovered
+
+    assert asyncio.run(run()) is True
+    assert seen["cancelled_before_destroy"] is True and seen["gate_released_before_destroy"] is True
+
+
+def test_an_orphan_recovery_releases_the_harvest_barrier_it_closed(tmp_path, durable, server):
+    provider = VerifyingProvider()
+    repo = ChatRepository(migrated_system_db())
+    first = _manager(tmp_path / "a", provider, repo)
+    second = _manager(tmp_path / "b", provider, repo)
+    fake = durable(repo)
+
+    async def run():
+        session, _ws, live = await _open(first)
+        await first.send_user_message(session.id, "q1", sender_email="u@x", turn_id="t1")
+        fake.request_stop(session.id, "t1", "u")
+        _crash(live)
+        server["id"] = "gw-b"
+        fake.owners[session.id]["lease_live"] = False
+        recovered = await second.stop_turn_teardown(session.id, "", turn_id="t1")
+        snapshot = (recovered, session.id in second._live, session.id in second._harvest_closed)
+        await _stop(second, provider)
+        return snapshot
+
+    assert asyncio.run(run()) == (True, False, False)
+
+
+def test_a_pending_teardown_is_not_settled_while_a_stop_is_still_unresolved(tmp_path, durable):
+    provider = VerifyingProvider()
+    mgr = _manager(tmp_path, provider)
+    fake = durable(mgr._repo)
+
+    async def run():
+        session, _ws, live = await _open(mgr)
+        await mgr.send_user_message(session.id, "q1", sender_email="u@x", turn_id="t1")
+        fake.request_stop(session.id, "t1", "u")
+        provider.verify_results = [None]
+        failed = await mgr.stop_turn_teardown(session.id, "", turn_id="t1")
+        fake.turn(session.id, "t1").update(exec_state="ended", outcome="failed", evidence="unverified")
+        await mgr._reap_once()
+        kept = (session.id in mgr._live, live.cancel_teardown_pending, list(provider.destroyed))
+        fake.turn(session.id, "t1")["stop_signal_attempts"] = 99
+        await mgr._reap_once()
+        gone = session.id not in mgr._live
+        await _stop(mgr, provider)
+        return failed, kept, gone
+
+    failed, kept, gone = asyncio.run(run())
+    assert failed is False
+    assert kept[0] is True and kept[1] is True and kept[2].count("fake-sbx-0") == 1
+    assert gone is True
 
 
 def test_a_refused_stop_does_not_reopen_a_harvest_barrier_closed_by_someone_else(tmp_path, durable):
@@ -1113,7 +1174,9 @@ def test_the_reaper_never_kills_a_replacement_session_installed_before_its_clean
         live.state = SessionState.DEAD
         live.cancel_teardown_pending = True
         live.stop_teardown_pending = True
-        fake.turn(session.id, "t1").update(exec_state="quiesced", outcome="stopped", evidence="verified")
+        fake.turn(session.id, "t1").update(
+            exec_state="quiesced", outcome="stopped", evidence="verified", stop_confirmed_at=True
+        )
         replacement = copy.copy(live)
         replacement.state = SessionState.ACTIVE
         replacement.cancel_teardown_pending = False

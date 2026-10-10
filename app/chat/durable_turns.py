@@ -787,7 +787,9 @@ class DurableTurns:
         if not self.active(live):
             return False
         try:
-            return not await self.has_open_turns(live)
+            if await self.has_open_turns(live):
+                return False
+            return not await asyncio.to_thread(self._repo().has_unresolved_stops, live.chat_id)
         except Exception:
             logger.warning("reading the open turns of %s failed", live.chat_id, exc_info=True)
             return False

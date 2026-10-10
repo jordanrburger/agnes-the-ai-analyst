@@ -81,22 +81,36 @@ export function stopEntryFromDecision(decision) {
 
 export function createStopLine() {
   const entries = new Map();
+  let targets = null;
+  function visible() {
+    if (targets) return [...targets];
+    return [...entries.keys()].filter((id) => entries.get(id).active);
+  }
   function copy() {
-    return stopPollCopy([...entries.values()], [...entries.keys()]);
+    return stopPollCopy([...entries.values()], visible());
   }
   function merge(turns) {
     for (const turn of Array.isArray(turns) ? turns : []) {
       if (!turn || typeof turn.turn_id !== "string" || !turn.stop) continue;
       const previous = entries.get(turn.turn_id);
+      if (previous && previous.stop === "confirmed") continue;
       entries.set(turn.turn_id, {
         turn_id: turn.turn_id,
         stop: turn.stop,
         state: turn.state ?? turn.outcome ?? (previous ? previous.state : undefined),
+        active: Boolean(previous && previous.active) || turn.stop !== "unconfirmed",
       });
     }
     return copy();
   }
-  return { merge, copy, clear: () => entries.clear() };
+  function follow(ids) {
+    targets = new Set(ids);
+    return copy();
+  }
+  function hasRequested(ids) {
+    return ids.some((id) => entries.get(id)?.stop === "requested");
+  }
+  return { merge, follow, copy, hasRequested, clear: () => entries.clear() };
 }
 
 export function stopResolved(turns, ids) {

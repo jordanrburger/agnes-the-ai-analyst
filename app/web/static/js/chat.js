@@ -22,7 +22,6 @@ import {
   createStopLine,
   stopEntryFromDecision,
   stopPollDelay,
-  stopResolved,
   stopTargetIds,
   stopTargetsFromStatus,
   turnStateReconcileAction,
@@ -7336,13 +7335,17 @@ function _applyWatchedTurnState(state, chatId) {
 const _durableChats = new Set();
 const _stopLines = new Map();
 
-function _noteStopTurns(chatId, turns) {
+function _stopLine(chatId) {
   let line = _stopLines.get(chatId);
   if (!line) {
     line = createStopLine();
     _stopLines.set(chatId, line);
   }
-  const copy = line.merge(turns);
+  return line;
+}
+
+function _noteStopTurns(chatId, turns) {
+  const copy = _stopLine(chatId).merge(turns);
   if (copy && chatId === currentChatId) setStatus(copy, "info");
 }
 const _durableResolved = new Set();
@@ -14380,7 +14383,7 @@ async function _pollStopConfirmation(chatId, ids, generation, startedAt, attempt
   for (const turn of turns) {
     if (ids.includes(turn.turn_id) && turn.stop === "confirmed") _turnWatcher.untrack(chatId, turn.turn_id);
   }
-  if (stopResolved(turns, ids)) return;
+  if (!_stopLine(chatId).hasRequested(ids)) return;
   return _pollStopConfirmation(chatId, ids, generation, startedAt, attempt + 1);
 }
 
@@ -14406,6 +14409,7 @@ async function requestStop() {
     });
     if (generation !== _stopGeneration || chatId !== currentChatId) return;
     const answered = (result.turns || []).filter((t) => t.state !== "not_found");
+    _stopLine(chatId).follow(answered.map((t) => t.turn_id));
     _noteStopTurns(chatId, answered.map(stopEntryFromDecision).filter(Boolean));
     if (answered.some((t) => t.state === "requested")) {
       _pollStopConfirmation(chatId, answered.map((t) => t.turn_id), generation, Date.now());

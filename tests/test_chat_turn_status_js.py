@@ -680,7 +680,7 @@ console.log(JSON.stringify({
     assert out["byExecution"] == ["answered", "stale"]
 
 
-def test_the_stop_poll_ends_only_when_no_asked_turn_is_still_requested_and_gives_up_after_two_minutes() -> None:
+def test_the_stop_poll_ends_only_when_no_asked_turn_is_still_requested_and_gives_up_after_thirty_minutes() -> None:
     out = _run(
         """
 const turn = (id, stop) => ({ turn_id: id, state: "completed", exec_state: "delivered", evidence: "unknown", stop });
@@ -831,3 +831,45 @@ console.log(JSON.stringify({
     assert out["afterLaterProof"] == copy["confirmed"]
     assert out["restarted"] == copy["requested"]
     assert out["decisions"][3] is None and out["decisions"][1]["state"] == "completed"
+
+
+def test_a_confirmed_turn_is_never_downgraded_by_a_stale_response_and_the_poll_follows_the_line() -> None:
+    out = _run(
+        """
+const line = createStopLine();
+line.follow(["a", "b"]);
+line.merge([{ turn_id: "a", stop: "requested" }, { turn_id: "b", stop: "requested" }]);
+line.merge([{ turn_id: "a", stop: "confirmed", state: "stopped" }]);
+const stale = line.merge([{ turn_id: "a", stop: "requested", state: "running" }, { turn_id: "b", stop: "requested" }]);
+const staleUnconfirmed = line.merge([{ turn_id: "a", stop: "unconfirmed", state: "completed" }]);
+const stillRequested = line.hasRequested(["a", "b"]);
+line.merge([{ turn_id: "b", stop: "confirmed", state: "stopped" }]);
+console.log(JSON.stringify({ stale, staleUnconfirmed, stillRequested, done: line.hasRequested(["a", "b"]), final: line.copy(), copy: STOP_COPY }));
+"""
+    )
+    copy = out["copy"]
+    assert out["stale"] == copy["requested"]
+    assert out["staleUnconfirmed"] == copy["requested"]
+    assert out["stillRequested"] is True and out["done"] is False
+    assert out["final"] == copy["confirmed"]
+
+
+def test_the_stop_line_follows_only_the_current_stop_not_old_unconfirmed_ones() -> None:
+    out = _run(
+        """
+const watcherLine = createStopLine();
+watcherLine.merge([{ turn_id: "old", stop: "unconfirmed", state: "completed" }]);
+const onlyOld = watcherLine.copy();
+const withNew = watcherLine.merge([{ turn_id: "new", stop: "requested" }]);
+const afterConfirm = watcherLine.merge([{ turn_id: "new", stop: "confirmed", state: "stopped" }]);
+const line = createStopLine();
+line.merge([{ turn_id: "old", stop: "unconfirmed", state: "completed" }]);
+line.follow(["new"]);
+const followed = line.merge([{ turn_id: "new", stop: "confirmed", state: "stopped" }]);
+console.log(JSON.stringify({ onlyOld, withNew, afterConfirm, followed, copy: STOP_COPY }));
+"""
+    )
+    copy = out["copy"]
+    assert out["onlyOld"] is None
+    assert out["withNew"] == copy["requested"]
+    assert out["afterConfirm"] == copy["confirmed"] == out["followed"]

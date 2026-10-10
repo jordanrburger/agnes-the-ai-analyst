@@ -2366,14 +2366,25 @@ class ChatManager:
             return False
         return True
 
-    async def _harvest_for_stop(self, chat_id: str) -> bool:
-        budget = max(0.05, agent_run_cancel.teardown_deadline_seconds() / 4)
+    async def _harvest_for_stop(self, chat_id: str, turn_id: str) -> bool:
+        deadline = agent_run_cancel.teardown_deadline_seconds()
+        in_flight_budget = max(0.05, deadline * 0.4)
+        final_budget = max(0.05, deadline * 0.1)
+        cancel_budget = max(0.05, deadline * 0.05)
         was_closed = chat_id in self._harvest_closed
         in_flight = self._close_harvests(chat_id)
-        if in_flight is not None and not await self._within(asyncio.shield(in_flight), budget):
-            logger.warning("stop teardown: the in-flight harvest of %s did not finish; proceeding", chat_id)
-        if not await self._within(self.harvest_session_now(chat_id), budget):
-            logger.warning("stop teardown: the final harvest of %s did not finish; proceeding", chat_id)
+        if in_flight is not None:
+            await asyncio.wait({in_flight}, timeout=in_flight_budget)
+            if not in_flight.done():
+                logger.warning(
+                    "stop teardown: cancelling the in-flight harvest of %s (turn %s); outputs not yet uploaded are lost",
+                    chat_id,
+                    turn_id,
+                )
+                in_flight.cancel()
+                await asyncio.wait({in_flight}, timeout=cancel_budget)
+        if not await self._within(self.harvest_session_now(chat_id), final_budget):
+            logger.warning("stop teardown: the final harvest of %s (turn %s) did not finish; proceeding", chat_id, turn_id)
         return not was_closed
 
     async def _finish_settled_stop_teardown(self, chat_id: str, live: LiveSession) -> None:
@@ -2391,7 +2402,7 @@ class ChatManager:
         interrupted: BaseException | None = None
         try:
             async with self._get_session_lock(chat_id):
-                closed_here = await self._harvest_for_stop(chat_id)
+                closed_here = await self._harvest_for_stop(chat_id, turn_id)
                 live = self._live.get(chat_id)
                 barrier = live._stdin_lock if live is not None else contextlib.nullcontext()
                 async with barrier:
@@ -2410,7 +2421,7 @@ class ChatManager:
                     elif live.state != SessionState.DEAD:
                         live.cancel_teardown_pending = False
                         live.stop_teardown_pending = False
-                if not recovered and closed_here:
+                if closed_here:
                     self._harvest_closed.discard(chat_id)
             if interrupted is not None and not isinstance(interrupted, Exception):
                 raise interrupted

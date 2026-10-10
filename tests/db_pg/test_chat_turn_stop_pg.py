@@ -501,7 +501,9 @@ def test_a_request_older_than_the_expiry_is_unconfirmed_and_no_longer_swept(repo
     assert repo.stop_state(chat_id, "t1") == "unconfirmed"
     assert repo.claim_unconfirmed_stops(10) == []
     assert repo.list_turns(chat_id, [])[0]["stop_expired"] is True
-    assert repo.request_stop(chat_id, "t1", "u_one").state == chat_turns_pg.STOP_UNCONFIRMED
+    restarted = repo.request_stop(chat_id, "t1", "u_one")
+    assert (restarted.state, restarted.created) == (chat_turns_pg.STOP_REQUESTED, True)
+    assert repo.stop_state(chat_id, "t1") == "requested"
     assert _done(repo, chat_id, "t1", generation, verified=True)
     assert repo.stop_state(chat_id, "t1") == "confirmed"
 
@@ -529,3 +531,24 @@ def test_an_explicit_new_stop_restarts_the_bounded_cycle_for_an_open_turn_only(r
     assert turn["stop_signal_attempts"] == 0 and turn["stop_requested_by"] == "u_two"
     assert repo.stop_state(chat_id, "open") == "requested"
     assert [c["turn_id"] for c in repo.claim_unconfirmed_stops(10)] == ["open"]
+
+
+def test_unresolved_stops_are_those_neither_confirmed_exhausted_nor_expired(repo, engine, chat_id):
+    generation = repo.acquire_owner(chat_id, A, LEASE)
+    assert repo.has_unresolved_stops(chat_id) is False
+    _deliver(repo, chat_id, "t1", generation)
+    repo.request_stop(chat_id, "t1", "u_one")
+    assert repo.has_unresolved_stops(chat_id) is True
+    assert _done(repo, chat_id, "t1", generation, verified=False)
+    assert repo.has_unresolved_stops(chat_id) is True
+    with engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE chat_turns SET stop_signal_attempts = :n WHERE chat_id = :c"),
+            {"n": chat_turns_pg.MAX_STOP_ATTEMPTS, "c": chat_id},
+        )
+    assert repo.has_unresolved_stops(chat_id) is False
+    with engine.begin() as conn:
+        conn.execute(sa.text("UPDATE chat_turns SET stop_signal_attempts = 0 WHERE chat_id = :c"), {"c": chat_id})
+    assert repo.has_unresolved_stops(chat_id) is True
+    assert _done(repo, chat_id, "t1", generation, verified=True)
+    assert repo.has_unresolved_stops(chat_id) is False
