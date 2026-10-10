@@ -16,7 +16,7 @@ _CREDENTIAL_HEADER_RE = re.compile(
     re.IGNORECASE,
 )
 _CREDENTIAL_SUFFIX_RE = re.compile(r".+[-_](token|secret|key|password|signature)", re.IGNORECASE)
-_CLI_HEADER_START_RE = re.compile(r"(?:^|[ \t])(?:-H|--header)[ \t]*(?:=[ \t]*)?")
+_CLI_HEADER_START_RE = re.compile(r"(?:^|[ \t])(?:-H|--header)[ \t]*(?:=[ \t]*)?", re.MULTILINE)
 _HEADER_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
 MASKED_HEADER_VALUE = "•" * 8
 
@@ -36,10 +36,17 @@ class _ShellArg:
         self.quote_at_colon = quote_at_colon
 
 
+def _continuation_length(text: str, i: int) -> int:
+    if text[i + 1 : i + 2] == "\n":
+        return 2
+    return 3 if text[i + 1 : i + 3] == "\r\n" else 0
+
+
 def _scan_shell_arg(text: str, start: int) -> _ShellArg:
     n = len(text)
     i = start
     quote = ""
+    ansi = False
     name: list[str] = []
     value: list[str] = []
     colon_at = -1
@@ -60,17 +67,26 @@ def _scan_shell_arg(text: str, start: int) -> _ShellArg:
         if quote:
             if c == quote:
                 quote = ""
+                ansi = False
                 i += 1
-            elif quote == '"' and c == "\\" and i + 1 < n:
-                take(text[i + 1], i + 2)
-                i += 2
+            elif c == "\\" and (quote == '"' or ansi) and i + 1 < n:
+                skip = _continuation_length(text, i)
+                if not skip:
+                    take(text[i + 1], i + 2)
+                i += skip or 2
             else:
                 take(c, i + 1)
                 i += 1
-        elif c in " \t":
+        elif c in " \t\r\n":
             break
         elif c == "\\" and i + 1 < n:
-            take(text[i + 1], i + 2)
+            skip = _continuation_length(text, i)
+            if not skip:
+                take(text[i + 1], i + 2)
+            i += skip or 2
+        elif c == "$" and text[i + 1 : i + 2] == "'":
+            quote = "'"
+            ansi = True
             i += 2
         elif c in "\"'":
             quote = c
@@ -99,19 +115,21 @@ def _mask_cli_header_arg(line: str, start: int) -> tuple[int, str]:
         if not closer and value_start < arg.end and line[value_start] in "\"'":
             closer = line[value_start]
             value_start += 1
-        return arg.end, line[start:value_start] + MASKED_HEADER_VALUE + closer
+        breaks = "".join(ch for ch in line[value_start : arg.end] if ch in "\r\n")
+        return arg.end, line[start:value_start] + MASKED_HEADER_VALUE + breaks + closer
     if arg.value != "" or arg.quote_at_colon or arg.colon_at != arg.end:
         return arg.end, raw
     nxt = _skip_blanks(line, arg.end)
-    if nxt >= len(line) or line[nxt] == "-":
-        return arg.end, raw
-    end = nxt
-    while True:
-        end = _scan_shell_arg(line, end).end
-        following = _skip_blanks(line, end)
-        if following >= len(line) or line[following] == "-":
+    end = arg.end
+    cursor = nxt
+    while cursor < len(line) and line[cursor] != "-" and line[cursor] not in "\r\n":
+        word_end = _scan_shell_arg(line, cursor).end
+        if "://" in line[cursor:word_end]:
             break
-        end = following
+        end = word_end
+        cursor = _skip_blanks(line, end)
+    if end == arg.end:
+        return arg.end, raw
     return end, raw + line[arg.end : nxt] + MASKED_HEADER_VALUE
 
 
@@ -151,16 +169,15 @@ def _mask_header_line(line: str) -> str:
     body = line[: len(line) - len(ending)]
     match = _HEADER_LINE_RE.fullmatch(body)
     if match is None or not match.group(4).strip():
-        return _mask_cli_headers(line)
+        return line
     if not _is_credential_name(match.group(2)):
-        return _mask_cli_headers(line)
+        return line
     return f"{match.group(1)}{match.group(2)}{match.group(3)}{MASKED_HEADER_VALUE}{ending}"
 
 
 def _mask_header_lines(text: str) -> str:
-    lines = text.split("\n")
-    masked = [_mask_header_line(line) for line in lines]
-    return text if masked == lines else "\n".join(masked)
+    joined = "\n".join(_mask_header_line(line) for line in _mask_cli_headers(text).split("\n"))
+    return text if joined == text else joined
 
 
 def _mask_header_pairs(items: list[Any]) -> list[Any]:

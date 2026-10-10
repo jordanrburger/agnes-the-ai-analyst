@@ -10684,17 +10684,27 @@ const _HEADER_LINE_RE = /^([ \t]*(?:[<>*][ \t]*)?)([A-Za-z0-9][A-Za-z0-9_-]*)([ 
 const _CREDENTIAL_HEADER_RE = /^(?:(proxy-)?authorization|(set-)?cookie|(x[-_])?api[-_]?key|x-payment(-response)?|payment-signature|token|secret|password|passwd)$/i;
 const _CREDENTIAL_SUFFIX_RE = /^.+[-_](token|secret|key|password|signature)$/i;
 
-const _CLI_HEADER_START_RE = /(?:^|[ \t])(?:-H|--header)[ \t]*(?:=[ \t]*)?/g;
+const _CLI_HEADER_START_RE = /(?:^|[ \t])(?:-H|--header)[ \t]*(?:=[ \t]*)?/gm;
 const _HEADER_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
 
 function _isCredentialName(name) {
   return _CREDENTIAL_HEADER_RE.test(name) || _CREDENTIAL_SUFFIX_RE.test(name);
 }
 
+function _isBreak(ch) {
+  return ch === "\n" || ch === "\r";
+}
+
+function _continuationLength(text, i) {
+  if (text[i + 1] === "\n") return 2;
+  return text[i + 1] === "\r" && text[i + 2] === "\n" ? 3 : 0;
+}
+
 function _scanShellArg(text, from) {
   const n = text.length;
   let i = from;
   let quote = "";
+  let ansi = false;
   let name = "";
   let value = "";
   let colonAt = -1;
@@ -10714,18 +10724,25 @@ function _scanShellArg(text, from) {
     if (quote) {
       if (c === quote) {
         quote = "";
+        ansi = false;
         i += 1;
-      } else if (quote === '"' && c === "\\" && i + 1 < n) {
-        take(text[i + 1], i + 2);
-        i += 2;
+      } else if (c === "\\" && (quote === '"' || ansi) && i + 1 < n) {
+        const skip = _continuationLength(text, i);
+        if (!skip) take(text[i + 1], i + 2);
+        i += skip || 2;
       } else {
         take(c, i + 1);
         i += 1;
       }
-    } else if (c === " " || c === "\t") {
+    } else if (c === " " || c === "\t" || _isBreak(c)) {
       break;
     } else if (c === "\\" && i + 1 < n) {
-      take(text[i + 1], i + 2);
+      const skip = _continuationLength(text, i);
+      if (!skip) take(text[i + 1], i + 2);
+      i += skip || 2;
+    } else if (c === "$" && text[i + 1] === "'") {
+      quote = "'";
+      ansi = true;
       i += 2;
     } else if (c === '"' || c === "'") {
       quote = c;
@@ -10758,18 +10775,20 @@ function _maskCliHeaderArg(line, start) {
       closer = line[valueStart];
       valueStart += 1;
     }
-    return { end: arg.end, text: line.slice(start, valueStart) + _MASKED_HEADER_VALUE + closer };
+    const breaks = line.slice(valueStart, arg.end).replace(/[^\r\n]/g, "");
+    return { end: arg.end, text: line.slice(start, valueStart) + _MASKED_HEADER_VALUE + breaks + closer };
   }
   if (arg.value !== "" || arg.quoteAtColon || arg.colonAt !== arg.end) return { end: arg.end, text: raw };
   const next = _skipBlanks(line, arg.end);
-  if (next >= line.length || line[next] === "-") return { end: arg.end, text: raw };
-  let end = next;
-  for (;;) {
-    end = _scanShellArg(line, end).end;
-    const following = _skipBlanks(line, end);
-    if (following >= line.length || line[following] === "-") break;
-    end = following;
+  let end = arg.end;
+  let cursor = next;
+  while (cursor < line.length && line[cursor] !== "-" && !_isBreak(line[cursor])) {
+    const wordEnd = _scanShellArg(line, cursor).end;
+    if (line.slice(cursor, wordEnd).includes("://")) break;
+    end = wordEnd;
+    cursor = _skipBlanks(line, end);
   }
+  if (end === arg.end) return { end: arg.end, text: raw };
   return { end, text: raw + line.slice(arg.end, next) + _MASKED_HEADER_VALUE };
 }
 
@@ -10793,15 +10812,14 @@ function _maskHeaderLine(line) {
   const ending = line.endsWith("\r") ? "\r" : "";
   const body = ending ? line.slice(0, -1) : line;
   const match = _HEADER_LINE_RE.exec(body);
-  if (!match || !match[4].trim()) return _maskCliHeaders(line);
-  if (!_isCredentialName(match[2])) return _maskCliHeaders(line);
+  if (!match || !match[4].trim()) return line;
+  if (!_isCredentialName(match[2])) return line;
   return `${match[1]}${match[2]}${match[3]}${_MASKED_HEADER_VALUE}${ending}`;
 }
 
 function _maskHeaderLines(text) {
-  const lines = text.split("\n");
-  const masked = lines.map(_maskHeaderLine);
-  return masked.every((line, i) => line === lines[i]) ? text : masked.join("\n");
+  const joined = _maskCliHeaders(text).split("\n").map(_maskHeaderLine).join("\n");
+  return joined === text ? text : joined;
 }
 
 function _maskHeaderMap(headers) {
