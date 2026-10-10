@@ -22,6 +22,7 @@ A `<button disabled>` is untouched: the browser refuses its activation without
 from __future__ import annotations
 
 import re
+from html.parser import HTMLParser
 from pathlib import Path
 
 import pytest
@@ -97,6 +98,16 @@ class TestTheRealCallSitesAreCovered:
             assert "title=" in block, name
 
 
+class _ButtonAttrs(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.attrs: dict[str, str | None] = {}
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "button":
+            self.attrs = dict(attrs)
+
+
 class TestTypeIsTheMacroArgument:
     def test_type_inside_attrs_is_refused(self):
         with pytest.raises(ValueError, match="Pass type="):
@@ -104,4 +115,6 @@ class TestTypeIsTheMacroArgument:
 
     def test_owned_names_inside_a_quoted_value_reach_the_page_intact(self):
         html = _render("{{ ds.button('Copy', attrs='data-pkg-name=\"Report class=final type=x\"') }}")
-        assert 'data-pkg-name="Report class=final type=x"' in html
+        parser = _ButtonAttrs()
+        parser.feed(html)
+        assert parser.attrs.get("data-pkg-name") == "Report class=final type=x"
