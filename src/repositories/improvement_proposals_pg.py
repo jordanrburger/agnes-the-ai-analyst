@@ -54,8 +54,11 @@ def _evidence_key(evidence: dict[str, Any]) -> str:
         str(evidence.get("legacy_item_id") or ""),
         normalise_statement(evidence.get("statement")),
     ]
-    if evidence.get("confirmed_by_user") is False:
+    confirmed = evidence.get("confirmed_by_user")
+    if confirmed is False:
         parts.append("unconfirmed")
+    elif confirmed is True:
+        parts.append("confirmed")
     return hashlib.sha256("\x1f".join(parts).encode("utf-8")).hexdigest()[:32]
 
 
