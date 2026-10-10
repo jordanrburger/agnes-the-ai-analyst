@@ -30,7 +30,7 @@ every pattern has a story in the published Storybook
 
 | The page shows                                          | Use                                                                        | Import from          | Reference page                            |
 | ------------------------------------------------------- | -------------------------------------------------------------------------- | -------------------- | ----------------------------------------- |
-| A searchable, filterable list of records                | `IndexPage` (single list)                                                  | `patterns`           | `routes/me/issues.tsx`                    |
+| A searchable, filterable list of records                | `IndexPage` (single list)                                                  | `patterns`           | `patterns/ListToolbar.stories.tsx`        |
 | Several lists of different kinds on one page            | `IndexPage` with `sections` of `IndexSection`                              | `patterns`           | `routes/admin/data-packages/index.tsx`    |
 | One record: header, facts, sections, related records    | `DetailPage` (rules in its `Rules` story)                                  | `patterns`           | `routes/catalog/p/$slug.tsx`              |
 | A settings or edit page that is not a modal over a list | `FormPage`                                                                 | `patterns/FormPage`  | `routes/admin/datasource-credentials.tsx` |
@@ -67,7 +67,7 @@ header, never the toolbar. Never build a feature-specific filter bar or use a
 
 | Need                                                               | Use                                                                                                                                              |
 | ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Pick which set of records (All / Open / Failing, stat-card counts) | `ViewTabs` in `IndexPage` `views`, each tab a named preset with a count                                                                          |
+| Pick which set of records (All / Open / Failing, stat-card counts) | `ViewTabs` in `IndexPage` `views`, each tab a named preset, with a count when the list already knows it                                          |
 | Search the list                                                    | `IndexPage` `search`                                                                                                                             |
 | Any number of optional filters                                     | `IndexPage` `facets` (renders `FacetFilter`): one Filter menu, the applied `FacetChips` with "Clear all" and an "N of M" count under the toolbar |
 | Sort, table or cards, grouping, fields shown                       | `DisplayMenu` in `IndexPage` `display` (ordering, layout, grouping, fields); no sort `Select`, no clickable column headers                       |

@@ -102,15 +102,15 @@ async function pick(user: ReturnType<typeof userEvent.setup>, label: string, opt
 describe('data packages: one list grouped by kind', () => {
   it('renders both kinds as sections by default', async () => {
     mount()
-    expect(await screen.findByRole('button', { name: /^Data Packages/ })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /^Memory Domains/ })).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: /^Data packages/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /^Memory domains/ })).toBeInTheDocument()
     expect(screen.getAllByRole('table')).toHaveLength(2)
   })
 
   it('groups one table by sharing, not-shared first, and keeps it in the URL', async () => {
     const user = userEvent.setup()
     const { history } = mount()
-    await screen.findByRole('button', { name: /^Data Packages/ })
+    await screen.findByRole('button', { name: /^Data packages/ })
     await pick(user, 'Grouping', 'Sharing')
     await waitFor(() => expect(history.location.search).toContain('group=sharing'))
     expect(screen.getAllByRole('table')).toHaveLength(1)
@@ -122,6 +122,27 @@ describe('data packages: one list grouped by kind', () => {
     expect(screen.getAllByRole('cell', { name: 'Data package' })).toHaveLength(2)
     expect(screen.getByRole('cell', { name: 'Memory domain' })).toBeInTheDocument()
     expect(screen.getByRole('cell', { name: '9 tables' })).toBeInTheDocument()
+  })
+
+  it('keeps search and filters in the URL, so a reload or a shared link shows the same list', async () => {
+    const user = userEvent.setup()
+    const { history } = mount('/admin/data-packages?shared=Shared')
+    expect(await screen.findByRole('cell', { name: /Beta/ })).toBeInTheDocument()
+    expect(screen.queryByRole('cell', { name: /Alpha/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('cell', { name: /Onboarding/ })).not.toBeInTheDocument()
+    await user.type(
+      screen.getByRole('searchbox', { name: 'Search data packages and memory domains' }),
+      'be',
+    )
+    await waitFor(() => expect(history.location.search).toContain('q=be'))
+    expect(history.location.search).toContain('shared=Shared')
+  })
+
+  it('ignores a grouping or ordering it does not know', async () => {
+    mount('/admin/data-packages?group=bogus&order=nope')
+    await screen.findByRole('button', { name: /^Data packages/ })
+    expect(screen.getAllByRole('table')).toHaveLength(2)
+    expect(screen.queryByText('(changed)')).not.toBeInTheDocument()
   })
 
   it('reads the grouping and ordering from the URL, and orders within groups', async () => {
@@ -143,7 +164,7 @@ describe('data packages: one list grouped by kind', () => {
     await user.click(await screen.findByRole('button', { name: 'Reset to default' }))
     await waitFor(() => expect(history.location.search).not.toContain('group='))
     expect(history.location.search).not.toContain('order=')
-    expect(await screen.findByRole('button', { name: /^Memory Domains/ })).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: /^Memory domains/ })).toBeInTheDocument()
   })
 
   it('narrows only the kind that has the filtered category when flat', async () => {

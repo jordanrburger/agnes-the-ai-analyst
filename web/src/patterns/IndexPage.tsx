@@ -1,6 +1,6 @@
 import { Button, DropdownMenu, SearchInput, ToggleGroup } from '@keboola/design'
 import { ChevronDown, LayoutGrid, Menu } from '@keboola/design/icons'
-import { useState, type ComponentProps, type ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import { applyFacets, appliedCount, countText, type FacetSelection } from './facets'
 import {
   mergeFacets,
@@ -32,7 +32,9 @@ export interface IndexSearch<T> {
   matches: (row: T, term: string) => boolean
 }
 
-export type PageAction = { label: string } & ({ onClick: () => void } | { href: string })
+export type PageAction = { label: string; hint?: string } & (
+  { onClick: () => void } | { href: string }
+)
 
 export type PrimaryAction = PageAction | { label: string; menu: PageAction[] }
 
@@ -112,43 +114,29 @@ function deriveState<T>(query: QueryLike<T[]>, rows: T[], narrowed: boolean): Vi
   return 'ready'
 }
 
-type ActionSize = ComponentProps<typeof Button>['size']
-
-function ActionButton({
-  action,
-  variant,
-  size,
-}: {
-  action: PageAction
-  variant: 'primary' | 'outline'
-  size?: ActionSize
-}) {
+function ActionButton({ action, variant }: { action: PageAction; variant: 'primary' | 'outline' }) {
   if ('href' in action) {
     return (
-      <Button asChild variant={variant} size={size}>
-        <a href={action.href}>{action.label}</a>
+      <Button asChild variant={variant}>
+        <a href={action.href} title={action.hint}>
+          {action.label}
+        </a>
       </Button>
     )
   }
   return (
-    <Button type="button" variant={variant} size={size} onClick={action.onClick}>
+    <Button type="button" variant={variant} title={action.hint} onClick={action.onClick}>
       {action.label}
     </Button>
   )
 }
 
-export function PrimaryActionButton({
-  action,
-  size,
-}: {
-  action: PrimaryAction
-  size?: ActionSize
-}) {
-  if (!('menu' in action)) return <ActionButton action={action} variant="primary" size={size} />
+export function PrimaryActionButton({ action }: { action: PrimaryAction }) {
+  if (!('menu' in action)) return <ActionButton action={action} variant="primary" />
   return (
     <DropdownMenu>
       <DropdownMenu.Trigger asChild>
-        <Button type="button" variant="primary" size={size}>
+        <Button type="button" variant="primary">
           {action.label}
           <ChevronDown aria-hidden size={16} />
         </Button>
@@ -157,10 +145,12 @@ export function PrimaryActionButton({
         {action.menu.map((item) =>
           'href' in item ? (
             <DropdownMenu.Item key={item.label} asChild>
-              <a href={item.href}>{item.label}</a>
+              <a href={item.href} title={item.hint}>
+                {item.label}
+              </a>
             </DropdownMenu.Item>
           ) : (
-            <DropdownMenu.Item key={item.label} onSelect={item.onClick}>
+            <DropdownMenu.Item key={item.label} title={item.hint} onSelect={item.onClick}>
               {item.label}
             </DropdownMenu.Item>
           ),
@@ -176,6 +166,11 @@ function SharedToolbarRow({ toolbar }: { toolbar: SharedToolbar }) {
   const { search, facets, sections, display, flat } = toolbar
   const merged = mergeFacets(sections)
   if (!search && !facets && !display && !flat) return null
+  // Nothing to search on an instance with no records: each section shows its own empty state.
+  const nothingAtAll = sections.every(
+    (s) => !s.isPending && !s.isError && (s.rows?.length ?? 0) === 0,
+  )
+  if (nothingAtAll) return null
   const selection = facets?.selection ?? {}
   const shared = facets && { ...facets, list: merged.list }
   return (

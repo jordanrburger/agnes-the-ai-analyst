@@ -2241,6 +2241,11 @@ tr.is-expired,
   border-bottom-right-radius: 12px;
 }
 
+.fbar-group__heading {
+  display: block;
+  margin: 0;
+}
+
 .fbar-grouptoggle {
   display: flex;
   align-items: center;

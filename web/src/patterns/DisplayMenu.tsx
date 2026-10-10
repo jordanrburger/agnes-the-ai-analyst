@@ -12,6 +12,7 @@ import {
   type SelectItem,
 } from '@keboola/design'
 import { LayoutGrid, Rows3, SlidersHorizontal } from '@keboola/design/icons'
+import { useNarrow } from './useNarrow'
 
 export type DisplayLayout = 'list' | 'grid'
 
@@ -38,7 +39,7 @@ export interface DisplayMenuProps {
   }
   changed?: boolean
   onReset?: () => void
-  compact?: boolean
+  compact?: boolean // icon-only trigger; defaults to on at phone width
 }
 
 function toItems(choices: readonly DisplayChoice[]): SelectItem[] {
@@ -63,8 +64,10 @@ function DisplayMenuBody({
   fields,
   changed = false,
   onReset,
-  compact = false,
+  compact: compactProp,
 }: DisplayMenuProps) {
+  const narrow = useNarrow()
+  const compact = compactProp ?? narrow
   const trigger = (
     <Popover.Trigger asChild>
       <Button

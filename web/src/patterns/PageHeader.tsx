@@ -135,7 +135,12 @@ export function PageHeader({
   const heading = (
     <h1 className="page-header__title">
       {title}
-      {count !== undefined && count !== null && <span className="page-header__count">{count}</span>}
+      {count !== undefined && count !== null && (
+        <>
+          <span className="tw:sr-only">, </span>
+          <span className="page-header__count">{count}</span>
+        </>
+      )}
     </h1>
   )
   const text = (
@@ -166,10 +171,11 @@ export function PageHeader({
             <KindTile kind={kind} size={40} />
             <div className="page-header__text">
               {eyebrow && <div className="page-header__eyebrow">{eyebrow}</div>}
-              {allBadges ? (
+              {allBadges || help ? (
                 <div className="page-header__title-row">
                   {heading}
-                  <span className="page-header__badges">{allBadges}</span>
+                  {help}
+                  {allBadges && <span className="page-header__badges">{allBadges}</span>}
                 </div>
               ) : (
                 heading

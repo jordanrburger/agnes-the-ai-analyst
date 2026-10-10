@@ -1450,7 +1450,6 @@ export function ArtifactsFiltersPage({
       <Button
         type="button"
         variant="outline"
-        size="small"
         disabled={importExamples.isPending}
         title="Ready-made systems such as executive report, technical documentation and academic paper. Adding them leaves the design systems you created untouched."
         onClick={() => importExamples.mutate()}
@@ -1465,7 +1464,6 @@ export function ArtifactsFiltersPage({
       <Button
         type="button"
         variant="outline"
-        size="small"
         disabled={importWorkedExamples.isPending}
         title="Publishes one example artifact per document type and a showcase of the writing styles. Examples someone changed are left alone."
         onClick={() => importWorkedExamples.mutate()}
@@ -1474,7 +1472,7 @@ export function ArtifactsFiltersPage({
       </Button>
     )
   ) : (
-    <Button asChild variant="outline" size="small">
+    <Button asChild variant="outline">
       <a href={WATCHES_PATH} title="Opens your watches and notification channels">
         <Bell aria-hidden size={16} />
         {narrow ? 'Watches' : 'My watches'}
@@ -1484,23 +1482,17 @@ export function ArtifactsFiltersPage({
   )
 
   const headerPrimary = isDesignSystems ? (
-    <Button type="button" variant="primary" size="small" onClick={openNewDesignSystem}>
+    <Button type="button" variant="primary" onClick={openNewDesignSystem}>
       New design system
     </Button>
   ) : isContentSystems ? (
-    <Button
-      type="button"
-      variant="primary"
-      size="small"
-      onClick={() => setAddContentSystemOpen(true)}
-    >
+    <Button type="button" variant="primary" onClick={() => setAddContentSystemOpen(true)}>
       Add content system
     </Button>
   ) : (
     !nothingAtAll &&
     !editor && (
       <PrimaryActionButton
-        size="small"
         action={{
           label: 'New',
           menu: [

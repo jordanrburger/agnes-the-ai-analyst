@@ -1,8 +1,10 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
-import { useMemo, useState } from 'react'
+import { useMemo } from 'react'
 import { sectionTabsFor } from '../../../bootstrap'
 import {
+  GROUP_BY_KIND,
+  GROUP_BY_NONE,
   IndexPage,
   IndexSection,
   Note,
@@ -30,13 +32,61 @@ import {
   packageRowActions,
 } from '../../../features/data-packages-index/columns'
 
-type DataPackagesSearch = { group?: string; order?: string }
+const FACET_KEYS = ['shared', 'contents', 'tier', 'cat'] as const
+type FacetKey = (typeof FACET_KEYS)[number]
+
+type DataPackagesSearch = { group?: string; order?: string; q?: string } & Partial<
+  Record<FacetKey, string>
+>
+
+const nonEmpty = (raw: unknown) => (typeof raw === 'string' && raw !== '' ? raw : undefined)
+
+const GROUPS = new Set([GROUP_BY_KIND, GROUP_BY_NONE, ...FLAT_GROUPINGS.map((g) => g.id)])
+const ORDERS = new Set(FLAT_ORDERINGS.map((o) => o.id))
 
 function validateSearch(raw: Record<string, unknown>): DataPackagesSearch {
-  return {
-    ...(typeof raw.group === 'string' && raw.group !== '' ? { group: raw.group } : {}),
-    ...(typeof raw.order === 'string' && raw.order !== '' ? { order: raw.order } : {}),
+  const out: DataPackagesSearch = {}
+  for (const key of ['q', ...FACET_KEYS] as const) {
+    const value = nonEmpty(raw[key])
+    if (value !== undefined) out[key] = value
   }
+  // Set even when unknown: the root route passes raw params through, so a
+  // missing key here would let `?group=bogus` reach the page.
+  const group = nonEmpty(raw.group)
+  out.group = group !== undefined && GROUPS.has(group) ? group : undefined
+  const order = nonEmpty(raw.order)
+  out.order = order !== undefined && ORDERS.has(order) ? order : undefined
+  return out
+}
+
+// A comma separates values; a value's own comma or backslash is escaped.
+const joinValues = (values: readonly string[]) =>
+  values.length > 0
+    ? values.map((v) => v.replace(/\\/g, '\\\\').replace(/,/g, '\\,')).join(',')
+    : undefined
+
+function splitValues(raw: string): string[] {
+  const out: string[] = []
+  let current = ''
+  for (let i = 0; i < raw.length; i++) {
+    const ch = raw[i]
+    if (ch === '\\' && i + 1 < raw.length) current += raw[++i]
+    else if (ch === ',') {
+      out.push(current)
+      current = ''
+    } else current += ch
+  }
+  out.push(current)
+  return out.filter((v) => v !== '')
+}
+
+function selectionOf(search: DataPackagesSearch): FacetSelection {
+  const sel: Record<string, string[]> = {}
+  for (const key of FACET_KEYS) {
+    const raw = search[key]
+    if (raw) sel[key] = splitValues(raw)
+  }
+  return sel
 }
 
 export const Route = createFileRoute('/admin/data-packages/')({
@@ -49,11 +99,15 @@ function DataPackagesIndexRoute() {
   const client = useMemo(() => overviewApi(api), [api])
   const q = useQuery({ queryKey: ['data-packages-overview'], queryFn: () => client.get() })
   const navigate = Route.useNavigate()
-  const { group, order } = Route.useSearch()
+  const search = Route.useSearch()
+  const { group, order } = search
   const setDisplay = (next: DataPackagesSearch) =>
     void navigate({ search: (prev) => ({ ...prev, ...next }), replace: true })
-  const [term, setTerm] = useState('')
-  const [selection, setSelection] = useState<FacetSelection>({})
+  const term = search.q ?? ''
+  const setTerm = (q: string) => setDisplay({ q: q === '' ? undefined : q })
+  const selection = useMemo(() => selectionOf(search), [search])
+  const setSelection = (next: FacetSelection) =>
+    setDisplay(Object.fromEntries(FACET_KEYS.map((k) => [k, joinValues(next[k] ?? [])])))
 
   const packagesQuery = {
     data: q.data?.packages,
@@ -101,12 +155,17 @@ function DataPackagesIndexRoute() {
         label: 'New',
         menu: [
           { label: 'New package', href: '/admin/data-packages/new?from=admin' },
-          { label: 'New memory domain', href: '/admin/corporate-memory' },
+          {
+            label: 'New memory domain',
+            href: '/admin/corporate-memory',
+            hint: 'Opens Corporate memory, where memory domains are created',
+          },
         ],
       }}
       secondaryAction={{
         label: 'Suggest packages by bucket',
         href: '/admin/tables?group_by_bucket=1',
+        hint: 'Create one package per distinct bucket and assign its tables',
       }}
       sharedToolbar={{
         search: {
@@ -132,7 +191,7 @@ function DataPackagesIndexRoute() {
           messages: {
             loading: 'Loading data packages and memory domains…',
             empty: 'No data packages or memory domains yet.',
-            nothingFound: 'Nothing matches these filters.',
+            nothingFound: 'Nothing matches your search or filters.',
             failed,
           },
           grouping: group ?? 'kind',
@@ -144,8 +203,8 @@ function DataPackagesIndexRoute() {
         sections: [
           sharedSection({
             id: 'packages',
-            name: 'Packages',
-            noun: 'package',
+            name: 'Data packages',
+            noun: 'data package',
             rows: q.data?.packages,
             isPending: q.isPending,
             isError: q.isError,
@@ -156,7 +215,7 @@ function DataPackagesIndexRoute() {
           sharedSection({
             id: 'domains',
             name: 'Memory domains',
-            noun: 'domain',
+            noun: 'memory domain',
             rows: q.data?.domains,
             isPending: q.isPending,
             isError: q.isError,
@@ -169,25 +228,23 @@ function DataPackagesIndexRoute() {
       sections={
         <>
           <IndexSection
-            title="Data Packages"
+            title="Data packages"
             sectionId="packages"
             className="adp-section"
             query={packagesQuery}
             empty={
               <div className="empty-state">
-                <h3>No Data Packages yet</h3>
+                <h3>No data packages yet</h3>
                 <p>
                   A package is the unit an analyst receives — group related tables, share the
                   package with a team, and it lands in their workspace.
                 </p>
-                <p>
-                  <a className="btn btn-primary btn-sm" href="/admin/data-packages/new?from=admin">
-                    Create the first one
-                  </a>
-                </p>
+                <p>Create one with New at the top of the page.</p>
               </div>
             }
-            nothingFound={<div className="adp-noresults">No packages match these filters.</div>}
+            nothingFound={
+              <div className="adp-noresults">No data packages match your search or filters.</div>
+            }
             body={{
               columns: PACKAGE_COLUMNS,
               rowKey: (r) => r.id,
@@ -199,20 +256,20 @@ function DataPackagesIndexRoute() {
             }}
           />
           <IndexSection
-            title="Memory Domains"
+            title="Memory domains"
             sectionId="domains"
             className="adp-section"
             query={domainsQuery}
             empty={
               <div className="empty-state">
-                <h3>No Memory Domains yet</h3>
+                <h3>No memory domains yet</h3>
                 <p>
-                  Create one from <a href="/admin/corporate-memory">/admin/corporate-memory</a>.
+                  Create one in <a href="/admin/corporate-memory">Corporate memory</a>.
                 </p>
               </div>
             }
             nothingFound={
-              <div className="adp-noresults">No memory domains match these filters.</div>
+              <div className="adp-noresults">No memory domains match your search or filters.</div>
             }
             body={{
               columns: DOMAIN_COLUMNS,

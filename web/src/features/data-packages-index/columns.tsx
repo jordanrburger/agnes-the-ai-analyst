@@ -351,18 +351,14 @@ const tierFacet = <T extends { sharing: OverviewShare[] }>(): Facet<T> => ({
 
 export const PACKAGE_FACETS: Facet<OverviewPackage>[] = [
   sharedFacet(),
-  { key: 'contents', label: 'Contents', values: (p) => [p.table_count ? 'Has tables' : 'Empty'] },
+  { key: 'contents', label: 'Contents', values: (p) => [p.table_count ? 'Has contents' : 'Empty'] },
   tierFacet(),
   { key: 'cat', label: 'Category', values: (p) => (p.category ? [p.category] : []) },
 ]
 
 export const DOMAIN_FACETS: Facet<OverviewDomain>[] = [
   sharedFacet(),
-  {
-    key: 'domain_contents',
-    label: 'Contents',
-    values: (d) => [d.items_count ? 'Has items' : 'Empty'],
-  },
+  { key: 'contents', label: 'Contents', values: (d) => [d.items_count ? 'Has contents' : 'Empty'] },
   tierFacet(),
 ]
 

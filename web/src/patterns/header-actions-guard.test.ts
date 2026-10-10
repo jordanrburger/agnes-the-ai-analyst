@@ -17,10 +17,34 @@ function sourceFiles(dir: string): string[] {
   })
 }
 
+// A header built in place or by an inline function (`header={(e) => ({ ...,
+// actions })}`) carries an object literal with an `actions` key somewhere
+// below the attribute; nested JSX is skipped so a child's own props don't count.
+function hasActionsProperty(node: ts.Node, sf: ts.SourceFile): boolean {
+  if (ts.isJsxElement(node) || ts.isJsxSelfClosingElement(node) || ts.isJsxFragment(node))
+    return false
+  if (
+    ts.isObjectLiteralExpression(node) &&
+    node.properties.some((q) => q.name?.getText(sf) === 'actions')
+  )
+    return true
+  return ts.forEachChild(node, (child) => hasActionsProperty(child, sf) || undefined) ?? false
+}
+
 export function headerUses(source: string): { freeActions: boolean; handBuiltTitle: boolean } {
   const sf = ts.createSourceFile('x.tsx', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX)
   const found = { freeActions: false, handBuiltTitle: false }
   const visit = (node: ts.Node): void => {
+    // A helper typed as PageHeaderProps that builds a header with `actions`.
+    if (
+      (ts.isFunctionDeclaration(node) ||
+        ts.isArrowFunction(node) ||
+        ts.isFunctionExpression(node) ||
+        ts.isVariableDeclaration(node)) &&
+      node.type?.getText(sf).includes('PageHeaderProps') &&
+      hasActionsProperty(node, sf)
+    )
+      found.freeActions = true
     if (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) {
       const tag = node.tagName.getText(sf)
       for (const p of node.attributes.properties) {
@@ -29,13 +53,7 @@ export function headerUses(source: string): { freeActions: boolean; handBuiltTit
         if (tag === 'PageHeader' && name === 'actions') found.freeActions = true
         const init = p.initializer
         const expr = init && ts.isJsxExpression(init) ? init.expression : undefined
-        if (
-          name === 'header' &&
-          expr &&
-          ts.isObjectLiteralExpression(expr) &&
-          expr.properties.some((q) => q.name?.getText(sf) === 'actions')
-        )
-          found.freeActions = true
+        if (name === 'header' && expr && hasActionsProperty(expr, sf)) found.freeActions = true
         if (tag === 'h1' && name === 'className' && /\bpage-title\b/.test(init?.getText(sf) ?? ''))
           found.handBuiltTitle = true
       }
@@ -68,6 +86,12 @@ describe('page header guard', () => {
       freeActions: false,
       handBuiltTitle: true,
     })
+    expect(
+      headerUses('const a = <DetailPage header={(e) => ({ title: e.name, actions: <B /> })} />'),
+    ).toEqual({ freeActions: true, handBuiltTitle: false })
+    expect(
+      headerUses('function h(): PageHeaderProps { return { title: "x", actions: <B /> } }'),
+    ).toEqual({ freeActions: true, handBuiltTitle: false })
     expect(
       headerUses('const a = <IndexSection actions={<B />} header={{ title: "x" }} />'),
     ).toEqual({ freeActions: false, handBuiltTitle: false })

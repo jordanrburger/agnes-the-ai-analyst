@@ -287,7 +287,7 @@ const RULES = [
   ],
   [
     'Toolbar order',
-    'Search, Filter, Display, grouped on the left. On a phone Filter and Display are icon buttons side by side.',
+    'Search, Filter, Display, grouped on the left. On a phone search fills the row and Filter and Display are icon buttons beside it.',
   ],
   [
     'Groups look the same whatever the grouping',
@@ -303,7 +303,7 @@ const RULES = [
   ],
   [
     'Phone',
-    'Views become a dropdown, search sits on its own row, Filter and Display are icon buttons.',
+    'Views become a dropdown; search fills the row with the Filter and Display icon buttons beside it.',
   ],
 ]
 
@@ -358,10 +358,24 @@ function ListToolbarRules() {
         </Block>
         <Block title="Compose it">
           <p>
-            <code>IndexPage</code> takes <code>views</code> (a <code>ViewTabs</code>),{' '}
-            <code>facets</code> (the Filter menu, chips and count), <code>display</code> (a{' '}
-            <code>DisplayMenu</code>) and <code>primaryAction</code>. The legacy <code>filter</code>{' '}
-            slot and <code>ExclusiveFacetFilter</code> are frozen; new lists do not use them.
+            A single list: <code>IndexPage</code> takes <code>views</code> (a <code>ViewTabs</code>
+            ), <code>search</code>, <code>facets</code> (the Filter menu, chips and count) and{' '}
+            <code>display</code> (a <code>DisplayMenu</code>).
+          </p>
+          <p>
+            Several kinds of record: <code>IndexPage</code> takes <code>sharedToolbar</code> (
+            <code>search</code>, <code>facets</code>, a <code>sharedSection</code> per kind and an
+            optional <code>flatList</code> for Display grouping) plus one <code>IndexSection</code>{' '}
+            per kind with a matching <code>sectionId</code>. See the Several sections story.
+          </p>
+          <p>
+            The header: <code>header</code> (<code>title</code>, <code>count</code>,{' '}
+            <code>help</code>, <code>subtitle</code>), at most one <code>secondaryAction</code>,
+            then <code>primaryAction</code> (with <code>menu</code> for several things to create).
+          </p>
+          <p>
+            Frozen, never in new code: the <code>filter</code> slot,{' '}
+            <code>ExclusiveFacetFilter</code> and the free-form header <code>actions</code> slot.
           </p>
         </Block>
       </div>

@@ -110,7 +110,7 @@ export function IndexSection<T>({
     ? {
         label: title,
         count: rows.length,
-        countLabel: headMeta,
+        countLabel: loading ? '' : headMeta,
         open: !folded,
         onToggle: () => setFolded(!folded),
       }
