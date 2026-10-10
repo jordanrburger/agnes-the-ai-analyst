@@ -4338,13 +4338,15 @@ a.prompt-list__item:is(:hover, :focus-visible) .prompt-list__go {
     transform: translate(-50%, -50%);
   }
 
-  .fbar button[data-variant]::after,
+  :is(.fbar, .index-toolbar, .index-toolbar__end) button[data-variant]::after,
   .fbar-chip__x::after,
   .pattern-hit::after {
     width: max(100%, 44px);
   }
 
-  .fbar {
+  .fbar,
+  .index-toolbar,
+  .index-toolbar__end {
     gap: 12px;
   }
 
