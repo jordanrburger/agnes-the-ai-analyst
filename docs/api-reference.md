@@ -5641,6 +5641,11 @@ to populate it from yet — do not key a cache or a refresh trigger on this
 field ever being non-empty.
 
 - /api/chat/citation
+- /api/chat/overview — `GET`. The `/chats` page payload: the caller's own
+  conversations (archived included) and the co-drive conversations shared
+  with them, each with its agent, surface and lifecycle state, plus the
+  tallies (`counts`, `agent_options`, `surface_options`) the page's filters
+  offer.
 - /api/chat/journey
 - /api/chat/sessions — `GET`. `profile` + `subject` find a builder's own
   conversation instead of the history; with `profile=artifact-companion`

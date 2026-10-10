@@ -31,6 +31,7 @@ import { Route as AppsIndexRouteImport } from './routes/apps/index'
 import { Route as ArtifactsIndexRouteImport } from './routes/artifacts/index'
 import { Route as CertifiedQueriesIndexRouteImport } from './routes/certified-queries/index'
 import { Route as CertifiedQueriesSplatRouteImport } from './routes/certified-queries/$'
+import { Route as ChatsIndexRouteImport } from './routes/chats/index'
 import { Route as ConnectionsSource_idRouteImport } from './routes/connections/$source_id'
 import { Route as DocumentationIndexRouteImport } from './routes/documentation/index'
 import { Route as DocumentationSlugRouteImport } from './routes/documentation/$slug'
@@ -190,6 +191,11 @@ const CertifiedQueriesIndexRoute = CertifiedQueriesIndexRouteImport.update({
 const CertifiedQueriesSplatRoute = CertifiedQueriesSplatRouteImport.update({
   id: '/certified-queries/$',
   path: '/certified-queries/$',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ChatsIndexRoute = ChatsIndexRouteImport.update({
+  id: '/chats/',
+  path: '/chats/',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ConnectionsSource_idRoute = ConnectionsSource_idRouteImport.update({
@@ -484,6 +490,7 @@ export interface FileRoutesByFullPath {
   '/apps/': typeof AppsIndexRoute
   '/artifacts/': typeof ArtifactsIndexRoute
   '/certified-queries/': typeof CertifiedQueriesIndexRoute
+  '/chats/': typeof ChatsIndexRoute
   '/documentation/': typeof DocumentationIndexRoute
   '/metric-catalog/': typeof MetricCatalogIndexRoute
   '/wallet/': typeof WalletIndexRoute
@@ -557,6 +564,7 @@ export interface FileRoutesByTo {
   '/apps': typeof AppsIndexRoute
   '/artifacts': typeof ArtifactsIndexRoute
   '/certified-queries': typeof CertifiedQueriesIndexRoute
+  '/chats': typeof ChatsIndexRoute
   '/documentation': typeof DocumentationIndexRoute
   '/metric-catalog': typeof MetricCatalogIndexRoute
   '/wallet': typeof WalletIndexRoute
@@ -631,6 +639,7 @@ export interface FileRoutesById {
   '/apps/': typeof AppsIndexRoute
   '/artifacts/': typeof ArtifactsIndexRoute
   '/certified-queries/': typeof CertifiedQueriesIndexRoute
+  '/chats/': typeof ChatsIndexRoute
   '/documentation/': typeof DocumentationIndexRoute
   '/metric-catalog/': typeof MetricCatalogIndexRoute
   '/wallet/': typeof WalletIndexRoute
@@ -706,6 +715,7 @@ export interface FileRouteTypes {
     | '/apps/'
     | '/artifacts/'
     | '/certified-queries/'
+    | '/chats/'
     | '/documentation/'
     | '/metric-catalog/'
     | '/wallet/'
@@ -779,6 +789,7 @@ export interface FileRouteTypes {
     | '/apps'
     | '/artifacts'
     | '/certified-queries'
+    | '/chats'
     | '/documentation'
     | '/metric-catalog'
     | '/wallet'
@@ -852,6 +863,7 @@ export interface FileRouteTypes {
     | '/apps/'
     | '/artifacts/'
     | '/certified-queries/'
+    | '/chats/'
     | '/documentation/'
     | '/metric-catalog/'
     | '/wallet/'
@@ -926,6 +938,7 @@ export interface RootRouteChildren {
   AppsIndexRoute: typeof AppsIndexRoute
   ArtifactsIndexRoute: typeof ArtifactsIndexRoute
   CertifiedQueriesIndexRoute: typeof CertifiedQueriesIndexRoute
+  ChatsIndexRoute: typeof ChatsIndexRoute
   DocumentationIndexRoute: typeof DocumentationIndexRoute
   MetricCatalogIndexRoute: typeof MetricCatalogIndexRoute
   WalletIndexRoute: typeof WalletIndexRoute
@@ -1117,6 +1130,13 @@ declare module '@tanstack/react-router' {
       path: '/certified-queries/$'
       fullPath: '/certified-queries/$'
       preLoaderRoute: typeof CertifiedQueriesSplatRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/chats/': {
+      id: '/chats/'
+      path: '/chats'
+      fullPath: '/chats/'
+      preLoaderRoute: typeof ChatsIndexRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/connections/$source_id': {
@@ -1502,6 +1522,7 @@ const rootRouteChildren: RootRouteChildren = {
   AppsIndexRoute: AppsIndexRoute,
   ArtifactsIndexRoute: ArtifactsIndexRoute,
   CertifiedQueriesIndexRoute: CertifiedQueriesIndexRoute,
+  ChatsIndexRoute: ChatsIndexRoute,
   DocumentationIndexRoute: DocumentationIndexRoute,
   MetricCatalogIndexRoute: MetricCatalogIndexRoute,
   WalletIndexRoute: WalletIndexRoute,

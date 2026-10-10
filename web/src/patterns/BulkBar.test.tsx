@@ -50,11 +50,11 @@ describe('row selection with BulkBar', () => {
     expect(screen.queryByRole('button', { name: 'Archive' })).toBeNull()
     expect(screen.queryByRole('checkbox', { name: 'Select Three' })).toBeNull()
 
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Select all shown' }))
+    fireEvent.click(screen.getByRole('checkbox', { name: /select all/i }))
     fireEvent.click(screen.getByRole('button', { name: 'Archive' }))
     expect(onArchive).toHaveBeenCalledWith(['a', 'b'])
 
-    fireEvent.click(screen.getByRole('button', { name: 'Clear' }))
+    fireEvent.click(screen.getByRole('button', { name: /clear/i }))
     expect(screen.queryByRole('button', { name: 'Archive' })).toBeNull()
   })
 
@@ -62,7 +62,7 @@ describe('row selection with BulkBar', () => {
     const onArchive = vi.fn()
     render(<Harness onArchive={onArchive} />)
     fireEvent.click(screen.getByRole('checkbox', { name: 'Select One' }))
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Select all shown' }))
+    fireEvent.click(screen.getByRole('checkbox', { name: /select all/i }))
     fireEvent.click(screen.getByRole('button', { name: 'Archive' }))
     expect(onArchive).toHaveBeenCalledWith(['a', 'b'])
   })
@@ -70,7 +70,7 @@ describe('row selection with BulkBar', () => {
   it('drops a chosen row once it is no longer shown', () => {
     const onArchive = vi.fn()
     const { rerender } = render(<Harness onArchive={onArchive} />)
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Select all shown' }))
+    fireEvent.click(screen.getByRole('checkbox', { name: /select all/i }))
     rerender(<Harness onArchive={onArchive} rows={ROWS.slice(1)} />)
     fireEvent.click(screen.getByRole('button', { name: 'Archive' }))
     expect(onArchive).toHaveBeenCalledWith(['b'])
