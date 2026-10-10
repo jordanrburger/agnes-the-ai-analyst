@@ -173,11 +173,9 @@ every page.
 
 ### D18: Does a new page sit on the white sheet or the grey canvas?
 
-**Answer:** The white sheet. A new app-chrome route record sets
-`"sheet": true` (admin chrome already gets a white container); without it the
-page shows the grey body canvas. Many older app-chrome SPA records predate
-this and still leave `sheet` unset; copy the key, not their omission.
+**Answer:** The white sheet. App-chrome pages get it by default (`sheet`
+defaults to `true` for `chrome: "app"`; admin chrome has its own white
+container). `"sheet": false` opts a page out and needs a reason in its PR.
 **Why:** The Jinja pages all sit on a white sheet, and a page left on the grey
 reads as a different product.
-**Source:** `app/web/spa.py` (`sheet`), `app/web/static/css/style-custom.css` (`body.page-sheet`), keboola/agnes-the-ai-analyst#3435
-
+**Source:** `app/web/spa.py` (`sheet`), keboola/agnes-the-ai-analyst#4017

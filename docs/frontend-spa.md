@@ -703,7 +703,7 @@ in, and the migration order ends up set by the feature backlog.
 
 | The work | Build it | Its gate |
 |---|---|---|
-| A brand-new page | React. `"spa": true, "legacy": false`, `"sheet": true` for app chrome — no `/_legacy` twin, no mirror entry, one head; one archetype, slots from `web/src/patterns/README.md` | the parity gate's **selftest** (it must render identically twice), the a11y gate, `tests/test_design_system_contract.py` on its CSS, vitest tests. Only the *legacy* comparisons are skipped — they diff a React head against a Jinja one, and this page has no Jinja head |
+| A brand-new page | React. `"spa": true, "legacy": false` — no `/_legacy` twin, no mirror entry, one head; one archetype, slots from `web/src/patterns/README.md` | the parity gate's **selftest** (it must render identically twice), the a11y gate, `tests/test_design_system_contract.py` on its CSS, vitest tests. Only the *legacy* comparisons are skipped — they diff a React head against a Jinja one, and this page has no Jinja head |
 | A change to an already-flipped page | Both heads, one change | structural parity + a11y twin audit + the mirror notice |
 | A change to a page whose React head is built but not flipped (`spa: false`, listed under `staged`) | Both heads, one change — Jinja is what users see, the React head is what they see after the flip. Leaving the React head behind is allowed only when the PR body says so | the mirror notice and the React head's vitest tests; structural parity only once the page flips, which is why the drift has to be closed in the PR that makes it |
 | A change to a page still on Jinja, with no React head | Jinja, unchanged recipe. It does **not** trigger that page's migration | the gates a Jinja page already has |

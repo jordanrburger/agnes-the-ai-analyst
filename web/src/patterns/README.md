@@ -12,8 +12,8 @@ every pattern has a story in the published Storybook
 
 1. A new page is React (`web/src/routes/`), never a new Jinja template
    (decision D1). Its route record in `web/pages/<page>.json` sets
-   `"spa": true, "legacy": false`, `"sheet": true` for app chrome (D18) and
-   no `stylesheets` (D17).
+   `"spa": true, "legacy": false` and no `stylesheets` (D17); app pages sit
+   on the white sheet by default (D18).
 2. Pick exactly one page type from the first table. The route file is data
    hooks plus that one archetype (`archetype-guard.test.ts`).
 3. Fill its slots with the patterns below. Look for the need in the tables
