@@ -722,6 +722,8 @@ POSTURE: dict[str, str] = {
     "POST /api/certification-requests": "certification_request.file",
     "POST /api/certification-requests/{request_id}/vote": "certification_request.vote",
     "POST /api/admin/certification-requests/{request_id}/resolve": "certification_request.resolve",
+    "PUT /api/metric-approvals/{metric_id:path}/reference": "metric.reference_set",
+    "DELETE /api/metric-approvals/{metric_id:path}/reference": "metric.reference_clear",
     "POST /api/certified-queries": "certified_query.create",
     "PATCH /api/certified-queries/{query_id}": "certified_query.update",
     "DELETE /api/certified-queries/{query_id}": "certified_query.delete",

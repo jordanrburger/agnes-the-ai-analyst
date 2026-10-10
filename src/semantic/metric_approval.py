@@ -23,6 +23,7 @@ from src.semantic.metric_contract import (
     definition_hash,
     normalize_contract,
 )
+from src.semantic.metric_reference import reference_block
 
 STATE_APPROVED = "approved"
 STATE_LAPSED = "lapsed"
@@ -92,7 +93,12 @@ def approval_block(metric: dict[str, Any]) -> dict[str, Any]:
         rows = metric_approvals_repo().list_active(metric["id"])
     except RequiresPostgresBackend:
         return {"state": STATE_UNAVAILABLE, "reason": "requires_postgres_backend"}
-    return evaluate_approval(metric, rows, owner, approver_emails(rows))
+    block = evaluate_approval(metric, rows, owner, approver_emails(rows))
+    try:
+        block["reference"] = reference_block(metric["id"])
+    except RequiresPostgresBackend:
+        block["reference"] = None
+    return block
 
 
 def metric_table(metric: dict[str, Any]) -> dict[str, Any] | None:

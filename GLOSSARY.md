@@ -603,6 +603,10 @@ _Avoid_: Verified query, approved query, saved query
 A request, filed by a person or an agent, for a metric or certified query to be certified. An open request for the same ask is never duplicated: asking again adds a vote. An admin resolves it as an approved metric, a certified query, a duplicate of another request or declined, and the requester and voters are told.
 _Avoid_: Approval request, ticket
 
+**Metric Reference**:
+The coupling of an approved metric to a Certified Query: the metric's contract, run for a stated period as the query's owner, must give the single value the query was certified with. It lapses, without revoking the approval, when that certification is no longer current.
+_Avoid_: Metric certification, metric link
+
 ## MCP
 
 External Model Context Protocol servers whose tools Agnes offers to its people.

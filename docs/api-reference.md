@@ -7267,6 +7267,7 @@ Postgres-only: the typed `501` on the DuckDB app-state backend.
 - /api/metrics/{metric_id}
 - /api/metric-approvals/{metric_id}
 - /api/metric-approvals/{metric_id}/preview
+- /api/metric-approvals/{metric_id}/reference
 - /api/metric-approvals/{metric_id}/revoke
 
 `GET /api/metrics` keeps its default envelope (`{metrics, count}` with full rows).
@@ -7321,8 +7322,38 @@ personal access token; sandbox and agent credentials get 403.
   not the owner approves with `admin_override` recorded.
 - `POST /api/metric-approvals/{metric_id}/revoke` (owner or admin) takes a
   `reason` and revokes the metric's non-revoked approvals.
+- `PUT /api/metric-approvals/{metric_id}/reference` (metric owner or admin, and also the
+  certification's reference owner or an admin: `403 reference_owner_required`; person credential)
+  couples the metric to a certified query's result. The body is
+  `certified_query_id` (an id or a slug) and `reference_request`: `from` and `to`
+  (ISO dates, a half-open period), optional `filters`, `dimensions` (must be empty)
+  and `grain` (must be null); the comparison is scalar only. The metric must be
+  `approved` (`409 approval_required`) and the query certified and current
+  (`409 certification_required`, `409 certification_stale`). The metric's approved
+  contract is compiled with the request and run as the certification's reference
+  owner through the same authorized query path as the certification; its `value` is
+  compared with the certification's expected result, which must hold exactly one
+  row with a `value` column (`422 reference_not_scalar`), under the certification's
+  tolerance. A NULL equals only a NULL, and an empty result equals only an expected
+  empty result. A difference answers `422 reference_mismatch` with a bounded `diff`,
+  a failed run `422 reference_execution_failed`. A successful call replaces any
+  earlier coupling and answers the approval block, whose `reference` member holds the
+  link, `last_comparison` and `last_compared_at`. `DELETE` on the same path answers
+  `204` and removes the coupling (`404 reference_not_set`); existing approvals are kept.
 
-Audited as `metric.approve` and `metric.revoke`. Postgres app-state only.
+Approving a coupled metric repeats the comparison against the candidate contract
+before the approval is created (a mismatch shows its `diff` only to the reference owner or an admin) and records `reference_certification_id` and
+`reference_request_hash` on it; `409 reference_changed` means the certification or
+the coupling moved while it ran. `approval.reference.state` is `ok` or `lapsed`; it
+lapses, with a `reason`, when the certified query is deleted, its certification is
+revoked, stale or replaced by a newer one, or its scheduled check last failed.
+This is informational: a lapse never revokes the approval. The association lives on
+the metric; `metric_id` on a certified query is an informational label that couples
+nothing, and `linked_metric_ids` on the query's detail lists the metrics that
+reference it.
+
+Audited as `metric.approve`, `metric.revoke`, `metric.reference_set` and
+`metric.reference_clear`. Postgres app-state only.
 
 ### `/api/my-stack` — User stack subscriptions
 

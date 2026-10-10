@@ -12,15 +12,24 @@ from app.auth.dependencies import _get_db, get_current_user, require_person_cred
 from app.auth.session_principal import PRINCIPAL_TYPES
 from src.audit_helpers import client_kind_from_user, log_safe
 from src.rbac import get_accessible_tables, table_not_in_stack_message
-from src.repositories import metric_approvals_repo, metric_owners_repo, metric_repo, users_repo
+from src.repositories import (
+    certified_queries_repo,
+    metric_approvals_repo,
+    metric_owners_repo,
+    metric_reference_links_repo,
+    metric_repo,
+    users_repo,
+)
+from src.repositories.metric_reference_links_pg import ReferenceNotCurrent
+from src.semantic import metric_reference
+from src.semantic.certified_query import CertifiedQueryError
 from src.semantic.metric_approval import (
     approval_block,
-    approver_emails,
     eligibility_findings,
-    evaluate_approval,
     metric_table,
     table_findings,
 )
+from src.semantic.metric_compiler import CompileError, compile_metric_request
 from src.semantic.metric_contract import (
     ContractInvalid,
     Finding,
@@ -47,6 +56,11 @@ class ApprovalBody(BaseModel):
 
 class RevokeBody(BaseModel):
     reason: str = Field(min_length=1, max_length=500)
+
+
+class ReferenceBody(BaseModel):
+    certified_query_id: str = Field(min_length=1, max_length=256)
+    reference_request: dict[str, Any]
 
 
 class OwnerAssignment(BaseModel):
@@ -111,8 +125,62 @@ def _authorize(user: Any, metric: dict[str, Any], owner: dict[str, Any] | None, 
         raise HTTPException(status_code=403, detail=table_not_in_stack_message(denial))
 
 
+def _may_see_reference_values(user: Any, cert: dict[str, Any]) -> bool:
+    return is_admin_session(user) or user.get("id") == cert["reference_owner_user_id"]
+
+
 def _today():
     return datetime.now(UTC).date()
+
+
+def _current_certification(certified_query_id: str) -> dict[str, Any]:
+    repo = certified_queries_repo()
+    query = repo.get(certified_query_id)
+    cert = repo.newest_active_certifications([certified_query_id]).get(certified_query_id) if query else None
+    if cert is None:
+        raise _coded(409, "certification_required", "the certified query has no certification; certify it first")
+    if not metric_reference.certification_is_current(query, cert):
+        raise _coded(409, "certification_stale", "the certified query changed since it was certified; certify it again")
+    return cert
+
+
+def _compare_to_reference(
+    metric: dict[str, Any],
+    contract: dict[str, Any],
+    cert: dict[str, Any],
+    normalized_request: dict[str, Any],
+    reveal: bool,
+) -> dict[str, Any]:
+    from app.api.certified_queries import _run_as_owner
+
+    owner = users_repo().get_by_id(cert["reference_owner_user_id"])
+    if owner is None or owner.get("active") is False:
+        raise _coded(409, "owner_unavailable", "the certified query's owner is not an active account")
+    table = metric_table(metric)
+    if table is None:
+        raise _coded(422, "metric_table_unresolved", "the metric must reference exactly one registered table")
+    try:
+        compiled = compile_metric_request(
+            contract, metric_reference.compile_request(normalized_request), today=_today(), relation=table["name"]
+        )
+    except CompileError as e:
+        raise _coded(422, "invalid_reference_request", e.message, reason=e.code) from None
+    try:
+        actual = _run_as_owner(owner, compiled.sql)
+    except HTTPException as e:
+        if reveal or not isinstance(e.detail, dict):
+            raise
+        raise _coded(422, e.detail.get("code", "reference_execution_failed"), "the reference run failed") from None
+    try:
+        comparison = metric_reference.compare_scalar(cert["expected_result"], cert["tolerance"], actual)
+    except metric_reference.ReferenceInvalid as e:
+        raise _coded(422, e.code, e.message) from None
+    except CertifiedQueryError as e:
+        raise _coded(422, e.code, e.message, **e.extra) from None
+    if not comparison.match:
+        extra = {"diff": comparison.diff} if reveal else {}
+        raise _coded(422, "reference_mismatch", "the metric does not match the certified query's result", **extra)
+    return {"match": True, "certification_id": cert["id"]}
 
 
 def _resolve_owner(reference: str) -> dict[str, Any]:
@@ -219,6 +287,99 @@ def preview_metric_approval(
     }
 
 
+@router.put("/api/metric-approvals/{metric_id:path}/reference", response_model=ApprovalBlock)
+def set_metric_reference(
+    metric_id: str,
+    body: ReferenceBody,
+    user: dict = Depends(require_person_credential),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+):
+    """Couple the metric to a certified query's result (owner or admin).
+
+    The metric's current approved contract is run with `reference_request` as the
+    certification's reference owner and its `value` is compared with the certified
+    expected result (exactly one row with a `value` column) under the certification's
+    tolerance. A mismatch answers 422 `reference_mismatch` with a diff, a failed run
+    422 `reference_execution_failed`. Later approvals of the metric repeat the check.
+    """
+    from app.api.certified_queries import _load_visible, _Reach
+
+    links = metric_reference_links_repo()
+    metric = _load_metric(metric_id)
+    owner = metric_owners_repo().get(metric_id)
+    _authorize(user, metric, owner, conn)
+    query = _load_visible(body.certified_query_id, _Reach(user, conn))
+    block = approval_block(metric)
+    if block["state"] != "approved":
+        raise _coded(409, "approval_required", "approve the metric before coupling it to a certified query")
+    try:
+        normalized_request = metric_reference.normalize_reference_request(body.reference_request)
+    except metric_reference.ReferenceInvalid as e:
+        raise _coded(422, e.code, e.message) from None
+    cert = _current_certification(query["id"])
+    if not _may_see_reference_values(user, cert):
+        raise _coded(
+            403,
+            "reference_owner_required",
+            "only the certification's reference owner or an admin can couple a metric to this query",
+        )
+    comparison = _compare_to_reference(metric, block["contract"], cert, normalized_request, reveal=True)
+    previous = links.get(metric_id)
+    digest = metric_reference.request_hash(normalized_request)
+    try:
+        links.set(
+            metric_id=metric_id,
+            certified_query_id=query["id"],
+            certification_id=cert["id"],
+            reference_request=normalized_request,
+            reference_request_hash=digest,
+            comparison=comparison,
+            set_by=user["id"],
+            approval_id=block["approval_id"],
+            approval_definition_hash=block["definition_hash"],
+        )
+    except ReferenceNotCurrent:
+        raise _coded(409, "reference_changed", "the certified query changed while it was being checked") from None
+    log_safe(
+        user_id=user.get("id"),
+        action="metric.reference_set",
+        resource=f"metric:{metric_id}"[:256],
+        params={
+            "certified_query_id": query["id"],
+            "certification_id": cert["id"],
+            "reference_request_hash": digest,
+            "previous_certified_query_id": previous["certified_query_id"] if previous else None,
+        },
+        result="success",
+        client_kind=client_kind_from_user(user),
+    )
+    return approval_block(metric_repo().get(metric_id) or metric)
+
+
+@router.delete("/api/metric-approvals/{metric_id:path}/reference", status_code=204)
+def clear_metric_reference(
+    metric_id: str,
+    user: dict = Depends(require_person_credential),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+):
+    """Remove the metric's coupling to a certified query (owner or admin). Existing approvals are kept."""
+    links = metric_reference_links_repo()
+    metric = _load_metric(metric_id)
+    owner = metric_owners_repo().get(metric_id)
+    _authorize(user, metric, owner, conn)
+    previous = links.get(metric_id)
+    if previous is None or not links.delete(metric_id):
+        raise _coded(404, "reference_not_set", "the metric is not coupled to a certified query")
+    log_safe(
+        user_id=user.get("id"),
+        action="metric.reference_clear",
+        resource=f"metric:{metric_id}"[:256],
+        params={"previous_certified_query_id": previous["certified_query_id"]},
+        result="success",
+        client_kind=client_kind_from_user(user),
+    )
+
+
 @router.put("/api/metric-approvals/{metric_id:path}", response_model=ApprovalBlock)
 def approve_metric(
     metric_id: str,
@@ -257,16 +418,34 @@ def approve_metric(
     if findings:
         raise _findings_error(findings)
     admin_override = user["id"] != owner["owner_user_id"]
-    approval = approvals.create(
-        metric_id=metric_id,
-        definition_hash=current_hash,
-        definition=definition_snapshot(metric, normalized),
-        contract=normalized,
-        owner_user_id=owner["owner_user_id"],
-        approved_by=user["id"],
-        admin_override=admin_override,
-        max_age_s=body.max_age_s,
-    )
+    link = metric_reference_links_repo().get(metric_id)
+    fence = None
+    if link is not None:
+        cert = _current_certification(link["certified_query_id"])
+        _compare_to_reference(
+            metric, normalized, cert, link["reference_request"], reveal=_may_see_reference_values(user, cert)
+        )
+        fence = {
+            "certified_query_id": link["certified_query_id"],
+            "certification_id": cert["id"],
+            "request_hash": link["reference_request_hash"],
+        }
+    try:
+        approval = approvals.create(
+            metric_id=metric_id,
+            definition_hash=current_hash,
+            definition=definition_snapshot(metric, normalized),
+            contract=normalized,
+            owner_user_id=owner["owner_user_id"],
+            approved_by=user["id"],
+            admin_override=admin_override,
+            max_age_s=body.max_age_s,
+            reference=fence,
+        )
+    except ReferenceNotCurrent:
+        raise _coded(
+            409, "reference_changed", "the metric's certified query changed while it was being checked"
+        ) from None
     log_safe(
         user_id=user.get("id"),
         action="metric.approve",
@@ -277,13 +456,12 @@ def approve_metric(
             "admin_override": admin_override,
             "max_age_s": body.max_age_s,
             "owner_user_id": owner["owner_user_id"],
+            "reference_certification_id": fence["certification_id"] if fence else None,
         },
         result="success",
         client_kind=client_kind_from_user(user),
     )
-    fresh = metric_repo().get(metric_id) or metric
-    active = approvals.list_active(metric_id)
-    return evaluate_approval(fresh, active, owner, approver_emails(active))
+    return approval_block(metric_repo().get(metric_id) or metric)
 
 
 @router.post("/api/metric-approvals/{metric_id:path}/revoke", response_model=ApprovalBlock)

@@ -1246,6 +1246,11 @@ _EXEMPT: dict[str, str] = {
         "the approver's review step, reached by `agnes admin metrics approval-preview`; the approval state an agent "
         "needs is the `approval` block of `metric_get`, so there is no MCP tool"
     ),
+    "/api/metric-approvals/{metric_id}/reference": (
+        "coupling a metric to a certified query is an owner/admin governance decision, reached by "
+        "`agnes admin metrics reference`; an agent reads the link in `approval.reference` of `metric_get` "
+        "and cannot change it, so there is no MCP tool"
+    ),
     "/api/metric-approvals/{metric_id}/revoke": (
         "revoking a metric approval is an owner/admin governance decision, reached by "
         "`agnes admin metrics revoke`; it is never agent-callable, so there is no MCP tool"
