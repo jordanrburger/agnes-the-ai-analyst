@@ -49,7 +49,6 @@ _FROZEN_DUCKDB_REGISTRY_KEYS: frozenset[str] = frozenset(
         "glossary",
         "idempotency",
         "jobs",
-        "knowledge",
         "knowledge_digests",
         "llm_usage",
         "marketplace_plugins",
