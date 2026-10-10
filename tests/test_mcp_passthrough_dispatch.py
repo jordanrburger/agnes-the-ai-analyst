@@ -480,6 +480,7 @@ def test_a_long_structured_error_on_a_pii_tool_keeps_its_reason(seeded_app):
 
 
 def test_an_unreadable_per_user_credential_is_a_retryable_refusal_not_an_upstream_error(seeded_app, monkeypatch):
+    from app.api.mcp_policy import credential_read_refusal
     from src import repositories
 
     class _Unreachable:
@@ -503,5 +504,5 @@ def test_an_unreadable_per_user_credential_is_a_retryable_refusal_not_an_upstrea
     with _upstream() as upstream, pytest.raises(ToolError) as excinfo:
         _call(mcp, "personal", {"q": "x"})
 
-    assert "Try again in a moment" in str(excinfo.value)
+    assert str(excinfo.value) == credential_read_refusal({"id": source_id, "name": source_id})
     upstream.assert_not_called()

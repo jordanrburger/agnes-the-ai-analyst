@@ -1320,6 +1320,7 @@ def test_list_omits_tool_with_malformed_input_schema_and_keeps_others(seeded_app
 
 
 def test_invoke_per_user_unreadable_credential_refuses_with_retryable_403(seeded_app, monkeypatch):
+    from app.api.mcp_policy import credential_read_refusal
     from src import repositories
 
     class _Unreachable:
@@ -1336,11 +1337,12 @@ def test_invoke_per_user_unreadable_credential_refuses_with_retryable_403(seeded
             json={"arguments": {}},
         )
     assert r.status_code == 403, r.text
-    assert "Try again in a moment" in r.json()["detail"]
+    assert r.json()["detail"] == credential_read_refusal({"id": "src_pu_pt", "name": "pu-upstream"})
     mock.assert_not_called()
 
 
 def test_invoke_credential_unreadable_at_forward_time_is_a_403_not_a_502(seeded_app):
+    from app.api.mcp_policy import credential_read_refusal
     from connectors.mcp.client import PerUserCredentialUnavailable
 
     _seed_two_tools_two_groups()
@@ -1352,4 +1354,4 @@ def test_invoke_credential_unreadable_at_forward_time_is_a_403_not_a_502(seeded_
             json={"arguments": {"q": "Alice"}},
         )
     assert r.status_code == 403, r.text
-    assert "Try again in a moment" in r.json()["detail"]
+    assert r.json()["detail"] == credential_read_refusal({"id": "src_test", "name": "test-upstream"})
