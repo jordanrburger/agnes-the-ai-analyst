@@ -1662,7 +1662,8 @@ function _syncSubjectLine(subject) {
   const url = typeof subject.url === "string" && /^https?:\/\//.test(subject.url) ? subject.url : "";
   if (url) link.href = url;
   else link.removeAttribute("href");
-  version.textContent = Number.isInteger(subject.version) ? `\u00b7 v${subject.version}` : "";
+  const shownVersion = _dockedSubject(subject).version;
+  version.textContent = Number.isInteger(shownVersion) ? `\u00b7 v${shownVersion}` : "";
   line.hidden = false;
 }
 
@@ -1914,6 +1915,21 @@ function _startNewBoundArtifactConversation() {
   return _newBoundConversationPending;
 }
 
+let _pendingDockVersion = null;
+let _dockedVersion = null;
+
+function _dockedSubject(subject) {
+  if (!subject || !_dockedVersion || _dockedVersion.chatId !== currentChatId) return subject;
+  return Object.assign({}, subject, { version: _dockedVersion.version });
+}
+
+function _takePendingDockVersion() {
+  const pending = _pendingDockVersion;
+  if (!pending || pending.chatId !== currentChatId) return null;
+  _pendingDockVersion = null;
+  return pending.version;
+}
+
 function _syncArtifactDock(subject) {
   _syncNewArtifactConversationButton(subject);
   _syncLegacyCompanionButton();
@@ -1932,13 +1948,20 @@ function _syncArtifactDock(subject) {
     }
     return;
   }
+  const requested = _takePendingDockVersion();
+  if (requested) _dockedVersion = { chatId: currentChatId, version: requested };
+  const shown = _dockedSubject(subject);
   if (_dockChatId === currentChatId) {
+    if (requested) {
+      _showBesideChat(shown);
+      return;
+    }
     _setArtifactDockOpen(!_dockDismissed);
     return;
   }
   _dockChatId = currentChatId;
   _dockDismissed = false;
-  const target = window.ArtifactDock.targetFrom(subject);
+  const target = window.ArtifactDock.targetFrom(shown);
   _setArtifactDockOpen(true);
   _artifactDock.show(target);
   _syncArtifactsStrip(_lastArtifactsStrip);
@@ -1997,31 +2020,25 @@ async function _adoptOrCreateBoundArtifactChat(ref, { fresh = false, version = n
     }
   }
   const row = Array.isArray(rows) ? rows.find(r => r && r.id && r.artifact_chat && r.artifact_chat.bound === true) : null;
-  let result;
-  if (row && !row.artifact_chat.refused) {
-    if (!_sessionsCache.some(s => s.id === row.id)) _sessionsCache.unshift(row);
-    await openSession(row.id);
-    result = { sessionId: row.id, created: false };
-  } else {
+  const dockVersion = Number.isInteger(version) && version >= 1 ? version : null;
+  try {
+    if (row && !row.artifact_chat.refused) {
+      if (!_sessionsCache.some(s => s.id === row.id)) _sessionsCache.unshift(row);
+      if (dockVersion) _pendingDockVersion = { chatId: row.id, version: dockVersion };
+      await openSession(row.id);
+      return { sessionId: row.id, created: false };
+    }
     let sessionId;
     try {
-      sessionId = await newChat(null, ref, { ask: true });
+      sessionId = await newChat(null, ref, { ask: true, dockVersion });
     } catch (err) {
       if (!err || err.status !== 501) throw err;
       return { sessionId: await newChat(null, ref), created: true };
     }
-    result = { sessionId, created: true };
+    return { sessionId, created: true };
+  } finally {
+    _pendingDockVersion = null;
   }
-  _dockRequestedVersion(version, result.sessionId);
-  return result;
-}
-
-function _dockRequestedVersion(version, sessionId) {
-  if (!Number.isInteger(version) || version < 1) return;
-  if (!sessionId || currentChatId !== sessionId) return;
-  const meta = _boundDiscussMeta();
-  if (!meta || !meta.subject || meta.subject.kind !== "artifact") return;
-  _showBesideChat(Object.assign({}, meta.subject, { version }));
 }
 
 {
@@ -2049,7 +2066,7 @@ if (_artifactDock) {
         _dockDismissed = false;
         _setArtifactDockOpen(true);
       } else if (meta && meta.subject) {
-        _showBesideChat(meta.subject);
+        _showBesideChat(_dockedSubject(meta.subject));
       }
     });
   }
@@ -6825,7 +6842,7 @@ async function _followersStillUploaded(followerIds) {
   }
 }
 
-async function newChat(agentSlug, artifactId, { ask = false, attachUploadIds = [], onAttached = null } = {}) {
+async function newChat(agentSlug, artifactId, { ask = false, dockVersion = null, attachUploadIds = [], onAttached = null } = {}) {
   _flushUserNoteDismissals();
   await _releaseEmptyCurrentSession();
   const following = _chipsThatFollowANewChat();
@@ -6891,6 +6908,7 @@ async function newChat(agentSlug, artifactId, { ask = false, attachUploadIds = [
   });
   // A pending `chat_new` is this create's; the open below claims it.
   _journeyTag("chat_new", "opening");
+  if (dockVersion) _pendingDockVersion = { chatId: created.id, version: dockVersion };
   openSession(created.id, created.ws_url);
   // `openSession` claimed `chat_new` for this generation before its first await.
   const openGen = _openGeneration;

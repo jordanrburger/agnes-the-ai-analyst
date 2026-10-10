@@ -69,7 +69,7 @@ const toasts = [];
 const notes = [];
 let finderRows = [];
 async function api(url) { calls.push(['api', url]); return finderRows; }
-async function openSession(id) { calls.push(['openSession', id]); currentChatId = id; }
+async function openSession(id) { calls.push(['openSession', id]); currentChatId = id; const row = _sessionsCache.find((r) => r.id === id); _syncArtifactDock(row ? row.subject : null); }
 async function newChat(slug, ref, opts) { calls.push(['newChat', slug, ref, opts || null]); return 'new-1'; }
 function showToast(t, k) { toasts.push([t, k]); }
 function renderSystemNote(text, tone, opts) { notes.push({ text, tone, label: opts && opts.action && opts.action.label, go: opts && opts.action && opts.action.onClick }); }
