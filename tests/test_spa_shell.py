@@ -1060,6 +1060,14 @@ def _real_package(name: str = "Shell Probe") -> str:
     )
 
 
+_BOOTSTRAP_SCRIPT = re.compile(r'<script id="agnes-bootstrap" type="application/json">(.*?)</script>', re.DOTALL)
+
+
+def _bootstrap(response) -> dict | None:
+    match = _BOOTSTRAP_SCRIPT.search(response.text)
+    return json.loads(match.group(1)) if match else None
+
+
 class TestFlippedAdminChatOnTheRealApp:
     def _get(self, seeded_app, accept: str):
         return seeded_app["client"].get(
@@ -1071,7 +1079,7 @@ class TestFlippedAdminChatOnTheRealApp:
     def test_a_browser_gets_the_shell(self, seeded_app) -> None:
         r = self._get(seeded_app, "text/html")
         assert r.status_code == 200
-        assert '<div id="agnes-spa">' in r.text
+        assert _bootstrap(r) is not None
 
     def test_a_json_client_still_gets_the_session_list(self, seeded_app) -> None:
         r = self._get(seeded_app, "application/json")
@@ -1092,34 +1100,31 @@ class TestFlippedPackageDetailOnTheRealApp:
     def test_an_existing_id_serves_the_shell(self, seeded_app) -> None:
         r = self._get(seeded_app, f"/admin/data-packages/{_real_package()}")
         assert r.status_code == 200
-        assert '<div id="agnes-spa">' in r.text
+        assert _bootstrap(r) is not None
 
     def test_a_missing_id_answers_404(self, seeded_app) -> None:
         r = self._get(seeded_app, "/admin/data-packages/pkg_does_not_exist")
         assert r.status_code == 404
-        assert '<div id="agnes-spa">' not in r.text
+        assert _bootstrap(r) is None
 
     def test_new_still_serves_the_builder(self, seeded_app) -> None:
         r = self._get(seeded_app, "/admin/data-packages/new")
         assert r.status_code == 200
-        assert '<div id="agnes-spa">' not in r.text
+        assert _bootstrap(r) is None
 
     def test_edit_still_serves_jinja(self, seeded_app) -> None:
         r = self._get(seeded_app, f"/admin/data-packages/{_real_package()}/edit")
         assert r.status_code == 200
-        assert '<div id="agnes-spa">' not in r.text
+        assert _bootstrap(r) is None
 
     def test_the_bootstrap_tells_the_client_new_is_not_a_package(self, seeded_app) -> None:
         """The client router matches the template too. Without the server's literal
         siblings in the bootstrap, a client-side transition to `/new` would render
         package "new" instead of handing off to the builder."""
-        import json
-        import re
-
         r = self._get(seeded_app, f"/admin/data-packages/{_real_package()}")
-        raw = re.search(r'<script id="agnes-bootstrap" type="application/json">(.*?)</script>', r.text, re.DOTALL)
-        assert raw is not None
-        routes = {e["path"]: e for e in json.loads(raw.group(1))["routes"]}
+        bootstrap = _bootstrap(r)
+        assert bootstrap is not None
+        routes = {e["path"]: e for e in bootstrap["routes"]}
         entry = routes["/admin/data-packages/{package_id}"]
         assert entry["spa"] is True
         assert "/admin/data-packages/new" in entry["literal_siblings"]
@@ -1156,18 +1161,18 @@ class TestFlippedAppsIndexOnAFreshApp:
     def test_apps_serves_the_shell(self, client) -> None:
         r = client("/apps")
         assert r.status_code == 200
-        assert '<div id="agnes-spa">' in r.text
+        assert _bootstrap(r) is not None
 
     def test_the_mirror_still_serves_the_jinja_list(self, client) -> None:
         r = client("/_legacy/apps")
         assert r.status_code == 200
-        assert '<div id="agnes-spa">' not in r.text
+        assert _bootstrap(r) is None
         assert "/apps/detail/flip-app" in r.text
 
     def test_detail_still_beats_the_proxy_catch_all(self, client) -> None:
         r = client("/apps/detail/flip-app")
         assert r.status_code == 200
-        assert '<div id="agnes-spa">' not in r.text
+        assert _bootstrap(r) is None
 
 
 @pytest.fixture
@@ -1208,7 +1213,7 @@ class TestFlippedAppDetailOnAFreshApp:
     def test_known_app_serves_the_shell(self, client) -> None:
         r = client("/apps/detail/flip-app")
         assert r.status_code == 200
-        assert '<div id="agnes-spa">' in r.text
+        assert _bootstrap(r) is not None
 
     def test_unknown_app_is_a_typed_404(self, client) -> None:
         r = client("/apps/detail/no-such-app")
@@ -1218,7 +1223,7 @@ class TestFlippedAppDetailOnAFreshApp:
     def test_the_mirror_still_serves_the_jinja_detail(self, client) -> None:
         r = client("/_legacy/apps/detail/flip-app")
         assert r.status_code == 200
-        assert '<div id="agnes-spa">' not in r.text
+        assert _bootstrap(r) is None
 
 
 def test_dev_server_is_ignored_outside_local_dev_mode(shell_app: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
