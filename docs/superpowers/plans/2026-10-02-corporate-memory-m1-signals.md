@@ -14,19 +14,19 @@
 
 ## Phase 1 roadmap
 
-Phase 1 is too large for one plan. It is cut into milestones; each ships as its own PR, works on its own behind the switch, and gets its own plan written when the previous one lands. Only M1 is planned in detail below.
+Phase 1 is too large for one plan. It is cut into milestones; each ships as its own PR, works on its own behind the switch, and gets its own plan written when the previous one lands. Only M1 is planned in detail below. The table is the roadmap as planned on 2026-10-02; the spec's status line, §12 and §13 are current. Since then: nothing is imported from the legacy store (#3879, spec row 18), M2 shipped as M2a and M2b, M5 was split into M5a and M5c with chip mining dropped (rows 19–20), and M7 follows M2 rather than four weeks on the fleet.
 
 | Milestone | Delivers | Spec | Acceptance criteria it closes (§10) |
 |---|---|---|---|
 | **M1 — Signals** (this plan, shipped in #3367) | `knowledge_signals` facet, excerpt pass, `memory_signals` table, `corporate_memory_v2` switch, admin read surface | §5.1, §5.2, §6, §12.1 | part of 2, 6, 8 |
-| M2 — Proposals and items | `improvement_proposals` + evidence, `memory_items` + revisions + domains, the seeded improvement agent (group, retrieve, decide, write), review API/CLI, `review`/`auto` policy (auto inert until M4 verifies), per-domain curator grant, legacy import | §5.3, §5.5, §6 | 3, 4 |
+| M2 — Proposals and items | `improvement_proposals` + evidence, `memory_items` + revisions + domains, the seeded improvement agent (group, retrieve, decide, write), review API/CLI, `review`/`auto` policy (auto inert until M4 verifies), per-domain curator grant; no legacy import (removed in #3879) | §5.3, §5.5, §6 | 3, 4 |
 | M3 — Delivery | one selection function over `memory_items` for the agent bundle, per-domain bundle and manifest hash; approved means delivered; core-set budget; `knowledge_search` re-pointed; `memory_item_usage` attribution | §5.6, §5.7 (attribution) | 5 |
 | M4 — Memory checks | `memory_checks` / runs, drafting, candidate overlay, k-of-n runner, scoring, daily budget; `auto` policy becomes reachable | §5.4 | 1, 6, 11 |
 | M5 — More signal sources | `remember` with `scope: organization` (replacing its `501 organization_scope_unavailable`) + **Suggest for everyone** on the line, diff-based `CLAUDE.local.md`, annotations, thumbs-down reasons, chip mining, Kai Metastore import | §5.1 table, §5.8, §5.9 | 9, 10 |
 | M6 — Surfaces and cutover | React `/admin/memory`, `/memory` user view, user docs, legacy jobs stop when the switch is on, re-check lifecycle, labelled corpus, Impact tab | §5.7, §7, §10, §12.2–3 | 2, 7 |
-| M7 — Clean-up | delete legacy modules, routes, templates, tables and docs (§9) after four weeks on the fleet | §9, §12.4 | — |
+| M7 — Clean-up | delete legacy modules, routes, templates, tables and docs (§9) right after M2 | §9, §12.4 | — |
 
-`memory_signals` gains its other columns with the milestone that first writes them: `consumed_by_proposal_id` in M2, and `confirmed_by_user`, `approved_upstream`, `source_ref`, `external_id`, `turn_id`, `tool_call_id` with their unique keys (§6) in M5. A `personal` audience hint is stored in M1 and routed away from the organisation in M2.
+`memory_signals` gains its other columns with the milestone that first writes them: `confirmed_by_user`, `approved_upstream`, `turn_id` and `capture_id` with their unique keys (§6) in M5. Consumption is recorded per conversation in `memory_signal_captures`, not per signal. A `personal` audience hint is stored in M1 and routed away from the organisation in M2.
 
 ## Global Constraints
 

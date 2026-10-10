@@ -1,6 +1,12 @@
 # Corporate memory, rebuilt on session analysis
 
-**Status:** Approved for phase 1. Milestone M1 (signals, §5.1–5.2) shipped in #3367 and was tightened after its first pilot run (signals prompt version 3, #3649); the rest is unbuilt. Legacy corporate memory is removed right after M2 (decided 2026-10-08, §12). Milestones are sub-issues of #3258: M2a #3833, M2b #3834, M3 #3835, M4 #3836, M5 #3326 (M5a capture and Kai notes; M5c, after M6, the other sources), M6 #3837, M7 #3838 (legacy clean-up), semantic annotations #3839, memory benchmarks #3840.
+**Status:** Approved for phase 1. Milestones are sub-issues of #3258.
+- **Shipped:** M1 signals (#3367, tightened in #3649), M2a item store and review (#3862), M2b improvement agent (#3874), removal of the legacy import (#3879), M3 delivery (#3961), M7 part A, the legacy extraction pipeline deleted (#3959).
+- **In flight:** M4 memory checks (#3836, plan #3974; the five-minute target of criterion 9 is follow-up #3975), M5 capture and Kai notes (#3326; M5c, after M6, the other sources, #3962), M7 part B, the rest of the legacy store (#3838).
+- **Not started:** M6 surfaces, re-checks, labelled corpus and Impact tab (#3837).
+- **Neighbouring designs:** semantic annotations, spec #3821 (slice 1 is #3979; tracking #3839); memory benchmarks, spec #3829 and runner #3863 (tracking #3840); the company-brain benchmark, spec #3932.
+
+Legacy corporate memory is removed right after M2 (decided 2026-10-08, §12). Decisions marked **provisional** in §13 are in effect as built and wait for the product owner's confirmation.
 **Date:** 2026-10-01
 **Author:** Jordan Burger
 **Tracking:** #3258 / TEAG-293; in-chat capture and Kai's knowledge base, #3326. Related: #2522 / TEAG-23 (session analysis), TEAG-283 (memory switched on for a pilot instance).
@@ -169,9 +175,13 @@ implementation PR (they describe shipped behaviour, so they land with it).
   the source's document with its active semantic annotations applied. _Avoid_:
   merged model, overlay.
 
-The last three come from the semantic-layer edits design (#3821, `docs/superpowers/specs/2026-10-08-semantic-layer-edits-from-findings-design.md` §13) and are
-still under review there; they land in `GLOSSARY.md` with that design's first
-implementation PR.
+The last three come from the
+[semantic-layer edits design](2026-10-08-semantic-layer-edits-from-findings-design.md)
+(#3821, §13); they land in `GLOSSARY.md` with that design's first
+implementation PR (#3979). M4 adds **Memory check** and **Candidate overlay**
+to `GLOSSARY.md`; each one's _Avoid_ list names the other's neighbour
+(**Data probe**, **Effective document**), so "overlay" alone stays ambiguous
+and is not used (row 33).
 
 "Extraction" is deliberately not used as a name: it is a generic word, and
 session analysis already uses it for facets.
@@ -242,6 +252,16 @@ knowledge_signals: [            -- empty when the conversation carries none
 Each entry's position in the list is its `signal_ordinal` (§6). The located
 `turn_ids` are what lets §5.2 excerpt each lesson separately.
 
+The ordinal names a row within one capture of one conversation state, not a
+lesson across captures. A re-extraction (a later `conversation_end`) replaces
+every signal of that conversation, and a new lesson may shift the ordinals of
+the others. Nothing downstream holds an ordinal: proposal evidence copies the
+signal's statement, quote, user and `conversation_end` and is keyed by source,
+thread and normalised statement, so a reordered capture neither repoints
+existing evidence nor duplicates it. Consumption is recorded per conversation
+(§5.3), and a statement a proposal already holds for that conversation is
+skipped when the new capture is read.
+
 - `user_taught` — the user supplied a fact, definition, rule or source of truth
   the agent did not have.
 - `user_corrected` — the user said the agent's answer or assumption was wrong
@@ -289,10 +309,10 @@ Other signal sources write the same `memory_signals` row shape directly:
 |---|---|---|
 | Session annotation (`session_annotations`) with a note | `user_corrected` or `knowledge_missing` | An admin's note on a transcript ("should have used the assignments table") is the strongest single signal. Delayed to M5c, after M6: most of it is `knowledge_missing`, which nothing consumes before M6. |
 | Thumbs-down with a free-text reason | `knowledge_missing` | Via the facet reconcile rules; Rule 1 already outranks the model. Delayed to M5c, after M6, for the same reason. |
-| `CLAUDE.local.md` change | `user_taught` | Diff-based: only changed sections produce signals. Replaces the whole-catalogue collector. Delayed to M5c, after M6, not dropped: it needs a per-user baseline of the file and its own rule for what is personal and what is organisational. |
+| `CLAUDE.local.md` change | `user_taught` | Diff-based: only changed sections produce signals. Replaces the whole-catalogue collector. Delayed to M5c, after M6, not dropped: it needs a per-user baseline of the file and its own rule for what is personal and what is organisational. The gap is intended: the old collector already stopped wherever `corporate_memory_v2` is on (#3827) and was deleted in M7 part A (#3959), so between M7 and M5c no instance learns from this file. |
 | Explicit capture during a chat | `user_taught` | `remember` with `scope: organization` (§5.8): the agent offers to record a fact the user stated, the user chooses **Suggest for everyone** on the line, a signal is written and fast-tracked. The same tool saves personal notes (#3113), so it is also the bridge from personal to organisation. It never writes an item. |
 | An external knowledge base: Kai's approved notes | `user_taught` | Read from the Keboola Metastore by the Keboola connector (§5.9), marked as approved upstream. |
-| Next-action chip mining | — | Dropped (2026-10-09): `kinds_next_action_mining.py` is deleted with the legacy store in M7 (#3838). |
+| Next-action chip mining | — | Dropped (2026-10-09): `kinds_next_action_mining.py` was deleted in M7 part A (#3959). |
 
 ### 5.2 The signal pass
 
@@ -387,9 +407,11 @@ Rules carried over from the triage agent's learning loop
   a merged statement.
 - Praise or a successful conversation is a reason to keep an item, not to change
   it.
-- A signal used by a proposal is marked consumed (a seen ledger, as in
-  `evals/feedback-seen.json`); an unused signal stays available to pair with
-  later ones.
+- A conversation whose signals have been read is marked consumed up to its
+  `conversation_end` (`memory_signal_captures.consumed_end`, a seen ledger as
+  in `evals/feedback-seen.json`). A later capture of the same conversation
+  makes it unconsumed again; its signals are read once more and a statement
+  already held as evidence is skipped.
 
 The proposal's statement goes through `src/knowledge_directive_scan.py`: a
 memory item becomes a standing instruction once delivered as a rule, so a
@@ -400,18 +422,40 @@ statement that reads as a directive is flagged to the reviewer.
 This is the capability named as missing for a fully autonomous loop. Phase 1
 builds the minimum of it that memory needs.
 
-**Drafting.** For each proposal the improvement agent drafts one or more
-checks: a question the next user would plausibly ask (generalised from the
-evidence conversation, PII-free), plus expected properties in the check
-vocabulary of the knowledge evaluation design — `must_contain`,
-`must_not_contain`, expected `tables` / `metrics` in tool arguments, and
-`memory_items` in results.
+**Drafting.** For each memory proposal the check job, not the improvement
+agent, drafts at most two checks with its own fixed prompt
+(`memory_check_draft`), so drafting cannot eat the improvement agent's tick
+and its failures stay separate from decision failures (row 28). A check is a
+question the next user would plausibly ask (generalised from the evidence
+conversation, PII-free), plus expected properties in the company-brain
+benchmark's `expect` shape (#3932 §4.3): `must_contain`, `must_not_contain`,
+expected `tables` / `metrics` in tool arguments, and `expected_source`, one
+mapping, `{"memory_item": <id>}` or `{"annotation": <address>}` (row 22).
+A check needs at least one expectation on the answer; a `must_contain`
+phrase that already appears in the question is dropped (row 24). Drafts are
+validated in code (length, PII, literal count, existing table and metric
+ids), and the grader matches literals only, never a model-supplied pattern.
+Semantic proposals get no memory check; their data probe stands in (§5.10).
 
-**Running.** A check runs through the normal agent-response path as the
-check-runner system principal, `k` times **without** the candidate and `k`
+**Who runs it.** A check runs through the normal agent-response path, a
+headless one-shot chat turn, as `memory-check-runner@system.local`. The runner
+holds the access every person has, never Admin, so a question that needs a
+group-restricted table fails in both arms and the proposal waits for a person
+(row 21, **provisional**). Because the runner cannot act as a group, only a
+proposal addressed to everyone is checked; a group-addressed proposal ends
+`unverified` with reason `audience_not_checkable` before anything is drafted
+or spent. Both arms receive the memory domains granted to everyone, which is
+what an everyone-addressed item's real readers receive (row 32). The runner's
+sessions never reach session analysis, signals, usage or anyone's history, and
+each attempt closes its sandbox. The runner is also bound by the chat
+per-sender cap `chat.daily_anthropic_spend_usd`; it is not exempt (row 34,
+**provisional**).
+
+**Running.** Each check runs `k` times **without** the candidate and `k`
 times **with** it. "With" needs one new mechanism: a **candidate overlay** — the
-check runner may name proposal ids, and the session's `.claude/rules/` is
-materialised as the real bundle with each proposal applied to it, so the run
+check job registers each attempt's session, with the proposal ids it applies,
+before the sandbox spawns, and the session's `.claude/rules/` is materialised
+as the real bundle with each proposal applied to it, so the run
 sees the state the item would be in after approval, and nothing else:
 
 - `create` adds the candidate statement;
@@ -421,18 +465,49 @@ sees the state the item would be in after approval, and nothing else:
 - `resolve_conflict` delivers the resolution the proposal names, with the
   losing statement removed.
 
-The baseline run is the real bundle, unmodified. The overlay is accepted only
-from the check-runner principal, only for proposals in `evaluating` state, and
-is recorded on the run. No user session can request it.
+The baseline run is the real bundle, unmodified. The overlay is applied only
+to a check-runner session with a registered candidate attempt, only for
+proposals in `evaluating` state, and the run records the proposals applied and
+a fingerprint of the rules it received; a candidate attempt with no
+fingerprint is an error, not a run that saw no lift. No route, tool or request
+parameter can name a proposal for an overlay. A reviewer who decides a
+proposal mid-evaluation wins: the overlay stops applying and the evaluation's
+result is discarded.
 
 **Scoring.** A proposal **verifies** when the with-candidate pass rate beats the
 baseline by a configured margin and no existing check that retrieves an item in
-the same subject regresses. Runs record tokens and cost through
-`src/llm_pricing.py` and are capped by a daily budget; a proposal whose check
-could not run inside the budget is marked `unverified`, never `verified`.
+the same subject regresses. The regression set is the target item's own checks
+plus at most two checks of the nearest items, run in both arms; a regression is
+fewer passes with the candidate than without it, so an `update` that
+contradicts its target's existing checks always goes to a person (row 30).
+Whether the candidate was retrieved (grounding) is recorded on every attempt
+but does not decide pass or fail, because the overlay delivers the candidate
+by construction (row 23). An attempt that errors in either arm, after one
+retry, makes the evaluation `unverified`; it never counts as a baseline
+failure. `retire` and `resolve_conflict` proposals are checked too, for the
+reviewer, although policy never applies them (row 31).
+
+**Budget.** Runs record tokens and cost in `llm_calls` under the
+`corporate_memory` workload (`memory_check_draft`, `memory_check_run`), priced
+by `src/llm_pricing.py`, and are capped by a daily budget. A proposal whose
+checks could not run inside the budget is `unverified`, never `verified`, and
+stays so until a person re-queues it (`POST
+/api/memory/proposals/{id}/evaluations`); nothing re-queues it by itself
+(row 25). Settings, read live from `/admin/server-config`:
+`check_daily_budget_usd` (default 5), `check_runs_per_arm` (`k`, default 3)
+and `check_margin` (default 0.5); a budget of `0` runs no checks. Fixed in
+code: at most two drafted checks and two regression checks per proposal
+(row 26, **provisional**).
+
+**When.** The check job runs every ten minutes, and `request_memory_checks`
+queues a named proposal ahead of that batch (M5's explicit capture uses it,
+§5.8). Attempts run one after another; the parallel attempts that the
+five-minute target of criterion 9 needs are follow-up #3975.
 
 **Keeping.** When a proposal is applied, its checks become the item's checks.
-They are re-run on a schedule (§5.7) and they are what proves an item is still
+If a reviewer edited the statement before approving, the checks are adopted
+unchanged, and the scheduled re-check catches a mismatch (row 29). Checks are
+re-run on a schedule (§5.7, M6) and they are what proves an item is still
 true.
 
 ### 5.5 Review and policy
@@ -572,15 +647,17 @@ chat surface can only suggest an organisation fact where a personal note can
 be written: the default agent in a solo session, with the person's notebook
 not switched `off`. Someone who turns off memory about themselves therefore
 also loses the line's **Suggest for everyone**, and a named agent or a shared
-chat has no line. Accepted for phase 1 on 2026-10-09 (row 19); the fix is a
+chat has no line. Accepted for phase 1 on 2026-10-09 and in effect, but
+**provisional** until the product owner confirms it (row 19); the fix is a
 draft store of its own for organisation suggestions, separate from the
 notebook.
 
 **Fast path.** The statement is already distilled, so an explicit signal skips
 the facet field and the excerpt pass. Writing it enqueues an improvement-agent
 run for that one signal: group against existing items and open proposals, write
-the proposal, draft and run its memory check. The proposal reaches the review
-queue within minutes, not on the next scheduled cycle. Everything after that is
+the proposal, and hand its id to `request_memory_checks`, which queues its
+memory check ahead of the scheduled batch (§5.4). The proposal reaches the
+review queue within minutes, not on the next scheduled cycle. Everything after that is
 §5.5 unchanged: an explicit signal is one distinct user's support, so the `auto`
 policy's `min_distinct_users` still applies and a person approves it by default.
 
@@ -714,14 +791,14 @@ backend the feature answers the typed `501 requires_postgres_backend`.
 
 | Table | Purpose |
 |---|---|
-| `memory_signals` | One row per signal (§5.1, §5.2). Keyed on `(source, thread_id, signal_ordinal, prompt_version)` for session-analysis signals, on `(source, thread_id, turn_id, capture_id)` for an explicit capture (§5.8), where `capture_id` is the server's own id for the call, so two facts taught in one turn are two signals, and on `(source, thread_id)` with thread id `<connection_id>/<uuid>` for an external knowledge base (§5.9); carries `confirmed_by_user`, `approved_upstream` and `consumed_by_proposal_id`. |
-| `improvement_proposals` | `target_kind` (`memory` and `semantic_model` in phase 1; the semantic object type lives in the address, not in further kinds), `action`, `target_id`, `payload` (statement, audience, domains), `status` (`drafted → evaluating → verified / unverified → approved / rejected → applied`), `support_distinct_users`, `policy_decision`, `decided_by`, timestamps. |
+| `memory_signals` | One row per signal (§5.1, §5.2). Keyed on `(source, thread_id, signal_ordinal, prompt_version)` for session-analysis signals, on `(source, thread_id, turn_id, capture_id)` for an explicit capture (§5.8), where `capture_id` is the server's own id for the call, so two facts taught in one turn are two signals, and on `(source, thread_id)` with thread id `<connection_id>/<uuid>` for an external knowledge base (§5.9); carries `confirmed_by_user` and `approved_upstream`. Consumption is per conversation, in `memory_signal_captures` (§5.3). |
+| `improvement_proposals` | `target_kind` (`memory` and `semantic_model` in phase 1; the semantic object type lives in the address, not in further kinds), `action`, `target_id`, `payload` (statement, audience, domains), `status` (`drafted → evaluating → verified / unverified → applied / rejected`; approving applies, so there is no separate `approved` state, row 27), `support_distinct_users`, `policy_decision`, `decided_by`, timestamps. |
 | `improvement_proposal_evidence` | Links a proposal to signals, conversations (`source`, `thread_id`), annotations and documents. |
 | `memory_signal_captures` | Shipped in #3367. Per `(source, thread_id, prompt_version)`: the `conversation_end` the last completed signal capture covered (including one that found nothing), or a `pending` capture with the lesson references a retry needs, and its attempt count. It is what stops a slower capture of an older state from writing over a newer one, and what lets a failed capture be retried without repeating the facet call. |
 | `memory_items` | The item's current state: `id`, `current_revision`, `status` (`active`, `retired`), `audience`. There is no `is_personal` flag: personal memory belongs to #3113's notebook, not to this table. |
 | `memory_item_revisions` | Immutable revisions: statement, entities, audience, `proposal_id`, `created_by`, `created_at`. |
 | `memory_item_domains` | Item ↔ existing `memory_domains`. |
-| `memory_checks`, `memory_check_runs` | The subset of the knowledge evaluation design's `knowledge_checks` / `knowledge_check_runs` that memory needs, in the same shape, so the general harness can absorb them later instead of migrating them. |
+| `memory_checks`, `memory_check_evaluations`, `memory_check_runs`, `memory_check_attempts` | The subset of the knowledge evaluation design's `knowledge_checks` / `knowledge_check_runs` that memory needs, in the same shape, so the general harness can absorb them later instead of migrating them. An evaluation is one scoring of one proposal; a run is one check in one arm; an attempt is one agent turn, registered before its sandbox spawns so the overlay can find it (§5.4). |
 | `memory_item_usage` | Conversation ↔ item ↔ revision, `delivered` / `retrieved`. |
 
 `memory_detection_runs` (migration 0095) is kept and widened into the run ledger
@@ -777,7 +854,8 @@ classification.
 ### 8.1 Knowledge evaluation and improvement loop (2026-09-05)
 
 That design is unbuilt. This spec adopts its check model (question checks,
-k-of-n scoring, the `memory_items` expectation, the knowledge fingerprint) and
+k-of-n scoring, the result-side expectation, named `expected_source` here to
+match the company-brain benchmark (row 22), the knowledge fingerprint) and
 its invariants (no agent lands a change; agents receive no raw transcripts;
 cases are pushed, not pulled). Memory checks are built in its shape so the
 general harness can absorb them.
@@ -835,11 +913,14 @@ separate. The two were settled together on the #3113 thread (2026-10-04):
 
 `scripts/eval/` remains the offline harness for benchmark comparisons, and
 `scripts/bench_memory/` is the offline memory benchmark (#3840, design in
-#3829). Its corporate dataset is the company-brain benchmark (CBB): the
+#3829). Its corporate dataset is the company-brain benchmark (CBB, spec
+#3932): the
 labelled corpus of §10 criterion 2 plus multi-user, contradiction and
 access-control scenarios, written in the §5.4 check expectation shape
-(`must_contain` / `must_not_contain` / tables / metrics / `memory_items`), so
-the two instruments share one item format. The CBB scores the agent's answer,
+(`must_contain` / `must_not_contain` / tables / metrics / `expected_source`),
+so the two instruments share one item format. A check is promoted into the
+CBB by copying its `expect` block; the one rename is the instance's
+`memory_item` to the CBB's `memory_item_for`, which names a fixture lesson. The CBB scores the agent's answer,
 not where a fact came from, so a fact delivered through a semantic annotation
 (§5.10) counts the same as one delivered as a memory item. Memory checks stay
 the on-instance, per-proposal instrument and run through the agent-response
@@ -895,13 +976,13 @@ over `/api/kai/mcp` like the other foundation tools.
 | Safety-sandwich prompt pattern | **Keep** the pattern | Proven separation of trusted policy from untrusted content. |
 | `services/session_pipeline/` | **Keep** | Shared with the usage and facets processors. |
 | `knowledge_search` knowledge leg, FTS index | **Keep**, re-point at `memory_items` | Retrieval for the long tail. |
-| `memory-curator` seeded profile | **Replace** with the improvement agent | Same pattern, wider job. |
-| Next-action chip mining | **Delete** (M7 #3838) | Dropped as a signal source on 2026-10-09; the explicit `remember` capture covers what it was for. |
-| `knowledge_item_follow_ups` | **Keep** if chips stay item-backed; re-point at `memory_items` | Recent, clean, Postgres-only. |
-| `services/corporate_memory/collector.py` | **Delete**; replaced by diff-based `CLAUDE.local.md` signals | Whole-catalogue LLM rewrite, ids left to the model. |
-| `services/verification_detector/*`, `services/session_processors/verification.py` | **Delete** | Replaced by the facet field and the signal pass. |
+| `memory-curator` seeded profile | **Replace** with the improvement agent (done, #3874, #3959) | Same pattern, wider job. |
+| Next-action chip mining | **Delete** (done, #3959) | Dropped as a signal source on 2026-10-09; the explicit `remember` capture covers what it was for. |
+| `knowledge_item_follow_ups` and the memory-sourced next-action chips | **Delete** (M7 part B, #3838) | Nothing writes them since chip mining went. If item-backed chips are wanted again, they are rebuilt on `memory_items` with a real authoring path (follow-up on M6, #3837). The model's own `next_actions` chips stay. |
+| `services/corporate_memory/collector.py` | **Delete** (done, #3959); replaced by diff-based `CLAUDE.local.md` signals in M5c (§5.1) | Whole-catalogue LLM rewrite, ids left to the model. |
+| `services/verification_detector/*`, `services/session_processors/verification.py` | **Delete** (done, #3959) | Replaced by the facet field and the signal pass. |
 | `confidence.py`, `governance.py`, `tagger.py`, `entities.py`, `contradiction.py`, `duplicates.py`, `_is_duplicate_content` | **Delete** | Lookup-table confidence, fail-open governance, hardcoded vocabularies, unsafe dedup. |
-| Memory mining (`app/api/memory_mining.py`, consent table, `/me/memory-mining`) | **Delete** | A placeholder that extracts nothing. #3113's "Remember things about me" becomes the one personal consent (§8.3); `/me/memories` replaces the mining link. |
+| Memory mining (`app/api/memory_mining.py`, consent table, `/me/memory-mining`) | **Delete** (done, #3959) | A placeholder that extracts nothing. #3113's "Remember things about me" becomes the one personal consent (§8.3); `/me/memories` replaces the mining link. |
 | `distribution_mode`, upvote-gated delivery, votes as a delivery trigger | **Delete** | Approved means delivered. |
 | `knowledge_items` and its satellites (contradictions, relations, verification_evidence, votes, dismissals) | **Delete**, with no import (§6) | Frozen DuckDB↔PG pair produced by the defective detector; new state is Postgres-only. |
 | `app/api/memory.py` (35 routes), `admin_corporate_memory.html`, `corporate_memory.html`, `cli/commands/memory_admin.py` | **Replace** | Rewritten against the new model (§7). |
@@ -953,11 +1034,13 @@ judgement.
    view.
 9. **Explicit capture is fast and honest.** An end-to-end test: a `remember`
    call that the user sends with **Suggest for everyone** produces a proposal
-   with a run check in the review queue within five minutes (M5a delivers the
-   proposal, `unverified`, and hands its id to one named hook,
-   `request_memory_checks`; the run check, and with it this criterion, is met
-   when M4 fills that hook), and the same call
-   sent with **Save for me** writes no signal. The signal's session, user and thread come from the
+   with a run check in the review queue within five minutes, and the same call
+   sent with **Save for me** writes no signal. M5a delivers the proposal and
+   hands its id to `request_memory_checks`; M4 implements that hook as a
+   prioritised on-write check job. The five-minute target needs the check's
+   attempts to run in parallel, which is follow-up #3975; until it lands, the
+   run check completes within one requested job but not reliably within five
+   minutes. The signal's session, user and thread come from the
    request, never from tool arguments. An unconfirmed call writes nothing on a
    surface with a confirm line. The labelled corpus (criterion 2) gains cases
    where the agent must **not** call the tool: inferred facts, task-local
@@ -1009,27 +1092,34 @@ can regress anything.
 ## 12. Rollout
 
 1. **Build behind a switch.** `corporate_memory_v2` (`corporate_memory_v2.enabled`)
-   in `app/switches.py`, off by default, shipped in #3367. While off, the legacy
-   pipeline runs unchanged and session analysis keeps its version 1 prompt.
+   in `app/switches.py`, off by default, shipped in #3367. While off, session
+   analysis keeps its version 1 prompt and whatever legacy code remains runs
+   unchanged. The switch outlives the legacy store: once M7 has removed it,
+   `corporate_memory_v2` stays as the rebuild's on/off switch, and off means
+   the instance has no corporate memory (row 35).
 2. **Switching on** an instance moves session analysis to the signals prompt
    (one re-extraction of its corpus, §5.1), turns every legacy job into a
    no-op (`corporate-memory` collector, `session-processor:verification`,
    memory mining) and hides the legacy `corporate_memory` section of
-   `/admin/server-config` (#3827). Nothing is imported (§6). Switching off
-   again resumes the legacy jobs.
+   `/admin/server-config` (#3827). Nothing is imported (§6). Before M7 part A
+   (#3959) switching off again resumed the legacy jobs; those jobs are now
+   deleted.
 3. **Development instance first**, then the pilot instance (TEAG-283), then the
    fleet default.
-4. **Clean-up PR right after M2** (M7 #3838; decided 2026-10-08, replacing
-   "after four weeks on the fleet"): delete every §9 Delete and Replace row
-   (the legacy modules, routes, templates and tests), drop `knowledge_items`
-   and its satellite tables in an Alembic revision, remove the frozen DuckDB
-   repository pair, and archive the old docs. It keeps memory domains, the
+4. **Clean-up right after M2** (M7 #3838; decided 2026-10-08, replacing
+   "after four weeks on the fleet"), in two parts. Part A (#3959, merged)
+   deleted the legacy extraction pipeline: the collector, the detector,
+   memory mining and chip mining. Part B, after M3, deletes the rest of the §9
+   Delete and Replace rows (delivery from `knowledge_items`, the legacy routes,
+   templates, CLI and tests), drops `knowledge_items` and its satellite tables
+   in an Alembic revision, removes the frozen DuckDB repository pair, and
+   archives the old docs. It keeps memory domains, the
    `km_*.md` delivery path, the directive scan and the detection-run ledger
    (§9 Keep rows).
 
 ## 13. Decisions
 
-Settled on 2026-10-02, before planning. Each row records the decision; rows 1–4 were chosen explicitly, rows 5–11 adopt the recommendation. Rows 12–14 were settled with #3113 on 2026-10-04, and row 1 was revised then. Rows 15–16 were settled on 2026-10-07 after scoring the pilot instance's first signals, and row 17 on 2026-10-08. Rows 6 and 14 were revised on 2026-10-08 by the decision to remove legacy memory right after M2, which row 18 records. Rows 19–20, and the revision to row 4, answer M5 planning's questions on 2026-10-09.
+Settled on 2026-10-02, before planning. Each row records the decision; rows 1–4 were chosen explicitly, rows 5–11 adopt the recommendation. Rows 12–14 were settled with #3113 on 2026-10-04, and row 1 was revised then. Rows 15–16 were settled on 2026-10-07 after scoring the pilot instance's first signals, and row 17 on 2026-10-08. Rows 6 and 14 were revised on 2026-10-08 by the decision to remove legacy memory right after M2, which row 18 records. Rows 19–20, and the revision to row 4, answer M5 planning's questions on 2026-10-09. Rows 21–34 answer M4 planning's questions (#3974) on 2026-10-10 by adopting the plan's default, which revises row 5; row 35 records the switch's future. Rows marked **provisional** are product calls put to the product owner on #3273; until answered, the default is what is built.
 
 | # | Question | Decision |
 |---|---|---|
@@ -1037,7 +1127,7 @@ Settled on 2026-10-02, before planning. Each row records the decision; rows 1–
 | 2 | Default approval policy, and auto-approval thresholds for instances that opt in. | Both `review` and `auto` exist; `review` is the default. Under `auto`: `min_distinct_users: 2`, check `verified`, `max_auto_audience` = a single domain. |
 | 3 | Who may curate a domain without being an admin, and how it is granted. | A resource grant on the domain, managed in `/admin/access`. |
 | 4 | Keep `CLAUDE.local.md` as a signal source? | Yes, diff-based. It is the only source that has produced items in practice. Delayed to M5c, after M6, on 2026-10-09 (row 20); kept, not dropped. |
-| 5 | Daily check budget default. | A conservative USD cap per instance; unverified proposals still reach review. |
+| 5 | Daily check budget default. | A conservative USD cap per instance; unverified proposals still reach review. Set to 5 USD a day by row 26. |
 | 6 | What happens to legacy items that never get a passing check. | Moot since 2026-10-08: legacy items are not imported (§6), and the legacy store is deleted right after M2 (§12). |
 | 7 | Should a user see why an item reached them (evidence count, source)? | Yes; it is also how flagging (a `user_corrected` signal) becomes natural. |
 | 8 | Does an explicit in-chat capture need the user's confirmation before a signal is written? | Yes, on every surface that can show the confirm line. It keeps the tool from becoming a second, noisier detector. |
@@ -1051,5 +1141,20 @@ Settled on 2026-10-02, before planning. Each row records the decision; rows 1–
 | 16 | One admin page for memory, or for the whole loop? | For the whole loop: memory and source gaps now, skills and prompts later (§7; 2026-10-07). |
 | 17 | How does an approved fix reach agents when a source owns the semantic model? | Through a semantic annotation merged into the effective document; the source wins on change, and the PR or feedback row is the handoff, not the apply step. Data facts are verified by a data probe before a proposal opens, one `semantic_model` target kind covers datasets, fields, metrics and glossary terms, and reviewers can retarget between semantic and memory (§5.3, §5.10, §7; adopted from #3821's amendments, 2026-10-08). Amendment 1 changes how source-owned models behave; signed off by Jordan Burger as the semantic layer owner on 2026-10-08. |
 | 18 | When is legacy corporate memory removed? | Right after M2, with no import (§6, §12; M7 #3838). Decided 2026-10-08: the legacy store came from the defective detector, the pilot's items are being wiped, and turning v2 on already stops every legacy job (#3827). |
-| 19 | Where does an unconfirmed organisation suggestion wait, and what does that cost? | In the pending personal note #3352 already writes; **Suggest for everyone** writes the signal and marks the note `suggested` in one transaction. Cost, accepted for phase 1: a chat surface can suggest only where a personal note can be written (default agent, solo session, notebook not `off`). The fix is a separate draft store (§5.8; 2026-10-09). |
+| 19 | Where does an unconfirmed organisation suggestion wait, and what does that cost? | **Provisional.** In the pending personal note #3352 already writes; **Suggest for everyone** writes the signal and marks the note `suggested` in one transaction. Cost, accepted for phase 1: a chat surface can suggest only where a personal note can be written (default agent, solo session, notebook not `off`). The fix is a separate draft store (§5.8; 2026-10-09). |
 | 20 | Which other capture sources ship with M5? | M5a ships explicit capture and Kai's notes. Chip mining is dropped (deleted in M7). Session annotations, thumbs-down reasons and `CLAUDE.local.md` diffs move to M5c, after M6, because the first two produce mostly `knowledge_missing`, which nothing consumes before M6, and the third needs its own baseline and personal/organisational rule (§5.1; 2026-10-09). |
+| 21 | Who does a memory check run as? | **Provisional.** `memory-check-runner@system.local`, with the access every person has, never Admin. A fact that needs a group-restricted table always waits for a person, and only proposals addressed to everyone are checked; a group-addressed one ends `unverified` / `audience_not_checkable` with nothing spent. Group-faithful checks, where the runner holds a group's data access for the run, are not built (§5.4). |
+| 22 | What is the result-side expectation called? | `expected_source`, one mapping, as in the company-brain benchmark (#3932 §4.3): `{"memory_item": <id>}` or `{"annotation": <address>}`. Promotion into the CBB renames `memory_item` to `memory_item_for` (§5.4, §8.4). |
+| 23 | Does grounding decide whether a check passes? | No. It is recorded on every attempt and left out of the verdict, because the overlay delivers the candidate by construction (§5.4). |
+| 24 | Is a check with only `must_contain` accepted? | Yes, when it has an expectation on the answer: the with/without contrast is the signal. A `must_contain` phrase already in the question is dropped (§5.4). |
+| 25 | Does a budget-exhausted proposal re-queue itself? | No. It stays `unverified` until a person re-queues it through `POST /api/memory/proposals/{id}/evaluations` (§5.4). |
+| 26 | Check defaults. | **Provisional.** 5 USD a day, `k = 3`, margin 0.5, at most two drafted checks and two regression checks per proposal (§5.4). |
+| 27 | Is `approved` a proposal state? | No. Approving applies (M2a), so the lifecycle is `drafted → evaluating → verified / unverified → applied / rejected` (§6). |
+| 28 | Who drafts checks? | The check job, with its own fixed prompt (`memory_check_draft`), not the improvement agent. The drafting policy is not editable in phase 1 (§5.4). |
+| 29 | Does editing a statement before approval re-run its checks? | No. The checks are adopted unchanged and the scheduled re-check (M6) catches a mismatch (§5.4). |
+| 30 | What counts as a regression? | Fewer passes with the candidate than without it, on the target item's own checks plus at most two nearest items' checks. An `update` that contradicts its target's checks therefore goes to a person (§5.4). |
+| 31 | Are `retire` and `resolve_conflict` proposals checked? | Yes, for the reviewer, although policy never applies them (§5.4). |
+| 32 | Which memory domains does a check see? | The domains granted to everyone, in both arms: what an everyone-addressed item's readers receive. Not narrowed to the proposal's own domains (§5.4). |
+| 33 | "Candidate overlay" and "effective document" both touch the word overlay. | Both terms stand; each glossary entry's _Avoid_ list names the other, and "overlay" alone is not used (§4). |
+| 34 | Is the check runner exempt from `chat.daily_anthropic_spend_usd`? | **Provisional.** No. The runner is bound by the per-sender chat cap as well as the check budget; raising the check budget above the chat cap has no effect until the chat cap is raised too (§5.4). |
+| 35 | What does `corporate_memory_v2` mean once legacy memory is gone? | It stays as the rebuild's on/off switch. Off means the instance has no corporate memory (§12). |
