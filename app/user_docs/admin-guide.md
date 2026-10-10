@@ -217,7 +217,11 @@ an owner may also be removed with `agnes admin metrics owner <id> --remove`.
   **Server** in [Server config](/admin/server-config).
   A server added by URL that signs people in through OAuth is registered
   without a connection check, because it answers only to a signed-in account.
-  Pick the groups that may use it before saving: **Register and sign in**
+  It is shared with **Everyone** as soon as it is registered: everyone sees it
+  under My connections, can sign in with their own account, and gets its tools
+  as they are added, except tools that change data, which stay off until you
+  allow them. Pick groups before saving to share it with those groups
+  instead, or change them later on its edit page. **Register and sign in**
   (or **Save and sign in** when editing) registers its OAuth client and takes
   you to the service's sign-in page. When you come back, Agnes lists its
   tools and gives them to those groups; tools that change data stay off until

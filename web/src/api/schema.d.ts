@@ -34928,6 +34928,11 @@ export interface components {
             env?: {
                 [key: string]: string;
             } | null;
+            /**
+             * Member Access Group Ids
+             * @description Give these groups Member Access from the moment the source exists, with write tools off. Omitted on an OAuth source, Everyone gets it.
+             */
+            member_access_group_ids?: string[] | null;
             /** Name */
             name: string;
             /** Scope */

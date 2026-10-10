@@ -232,6 +232,14 @@ class CreateMCPSourceRequest(BaseModel):
     enabled: bool = True
     scope: str | None = None  # 'shared' (default) | 'per_user'
     connect_hint: str | None = None
+    member_access_group_ids: list[str] | None = Field(
+        default=None,
+        min_length=1,
+        description=(
+            "Give these groups Member Access from the moment the source exists, with write tools off. "
+            "Omitted on an OAuth source, Everyone gets it."
+        ),
+    )
 
     @field_validator("transport")
     @classmethod
@@ -1160,6 +1168,19 @@ async def _check_source_url_or_400(row: dict) -> str:
     return verdict.warning
 
 
+def _resolve_member_access_groups(group_ids: list[str] | None) -> list[str] | None:
+    if group_ids is None:
+        return None
+    from app.services import mcp_member_access
+
+    mcp_member_access.require_repo()
+    try:
+        return mcp_member_access.resolve_groups(group_ids)
+    except mcp_member_access.MemberAccessError as exc:
+        status = 404 if exc.code == "user_group_not_found" else 400
+        raise HTTPException(status_code=status, detail={"error": exc.code, "message": exc.message}) from None
+
+
 def _mutable_source(source_id: str, user: dict = Depends(require_admin)) -> None:
     from app.api.mcp_policy import refuse_purchased_access_source
 
@@ -1197,6 +1218,7 @@ async def create_mcp_source(
     url_warning = await _check_source_url_or_400(
         {"transport": payload.transport, "url": payload.url},
     )
+    member_access_groups = _resolve_member_access_groups(payload.member_access_group_ids)
     source_id = str(uuid.uuid4())
     try:
         repo.upsert(
@@ -1224,12 +1246,21 @@ async def create_mcp_source(
     # "works like today" — under the new ResourceType.MCP_SOURCE gate; an
     # admin narrows it afterwards on /admin/access. Best-effort: a failure
     # here must not undo the source registration that already succeeded.
-    try:
-        from src.mcp_source_grants import ensure_default_mcp_source_grant
+    shared_with: list[str] | None = None
+    if member_access_groups is not None or payload.auth_method == "oauth":
+        try:
+            from app.services.mcp_member_access import share_new_source
 
-        ensure_default_mcp_source_grant(source_id)
-    except Exception:
-        logger.exception("could not seed the default Everyone grant for mcp_source %s", source_id)
+            shared_with = share_new_source(source_id, group_ids=member_access_groups, actor_id=user["id"])
+        except Exception:
+            logger.exception("could not set Member Access on new mcp_source %s", source_id)
+    if shared_with is None:
+        try:
+            from src.mcp_source_grants import ensure_default_mcp_source_grant
+
+            ensure_default_mcp_source_grant(source_id)
+        except Exception:
+            logger.exception("could not seed the default Everyone grant for mcp_source %s", source_id)
     _audit(
         conn,
         user["id"],
@@ -1239,6 +1270,7 @@ async def create_mcp_source(
             "name": name,
             "transport": payload.transport,
             **({"url_warning": url_warning} if url_warning else {}),
+            **({"member_access_group_ids": shared_with} if shared_with is not None else {}),
         },
     )
     return {"id": source_id}
