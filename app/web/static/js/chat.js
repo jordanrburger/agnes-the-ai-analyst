@@ -10680,17 +10680,32 @@ const _TOOL_JSON_PREVIEW_CHARS = 4000;
 const _HEADER_CONTAINER_RE = /headers$/i;
 const _SENSITIVE_HEADER_RE = /(^|[-_])(authorization|cookie|set-cookie|token|secret|api[-_]?key|password|signature|payment)($|[-_])/i;
 const _MASKED_HEADER_VALUE = "••••••••";
-const _HEADER_LINE_RE = /^([ \t]*)([A-Za-z0-9][A-Za-z0-9_-]*)([ \t]*:[ \t]*)([^\n]+)$/;
+const _HEADER_LINE_RE = /^([ \t]*(?:[<>*][ \t]*)?)([A-Za-z0-9][A-Za-z0-9_-]*)([ \t]*:[ \t]*)([^\n]+)$/;
 const _CREDENTIAL_HEADER_RE = /^(?:(proxy-)?authorization|(set-)?cookie|(x[-_])?api[-_]?key|x-payment(-response)?|payment-signature|token|secret|password|passwd)$/i;
 const _CREDENTIAL_SUFFIX_RE = /^.+[-_](token|secret|key|password|signature)$/i;
+
+const _CLI_HEADER_QUOTED_RE = /((?:^|[ \t])(?:-H|--header)(?:[ \t]+|=)(["']))([A-Za-z0-9][A-Za-z0-9_-]*)([ \t]*:[ \t]*)((?:\\.|(?!\2)[^\n\\])*)/g;
+const _CLI_HEADER_BARE_RE = /((?:^|[ \t])(?:-H|--header)(?:[ \t]+|=))([A-Za-z0-9][A-Za-z0-9_-]*)(:[ \t]*)([^\s"']+)/g;
+
+function _isCredentialName(name) {
+  return _CREDENTIAL_HEADER_RE.test(name) || _CREDENTIAL_SUFFIX_RE.test(name);
+}
+
+function _maskCliHeaders(line) {
+  if (!line.includes("-H") && !line.includes("--header")) return line;
+  return line
+    .replace(_CLI_HEADER_QUOTED_RE, (all, lead, _q, name, sep, value) =>
+      value.trim() && _isCredentialName(name) ? `${lead}${name}${sep}${_MASKED_HEADER_VALUE}` : all)
+    .replace(_CLI_HEADER_BARE_RE, (all, lead, name, sep, value) =>
+      value && _isCredentialName(name) ? `${lead}${name}${sep}${_MASKED_HEADER_VALUE}` : all);
+}
 
 function _maskHeaderLine(line) {
   const ending = line.endsWith("\r") ? "\r" : "";
   const body = ending ? line.slice(0, -1) : line;
   const match = _HEADER_LINE_RE.exec(body);
-  if (!match || !match[4].trim()) return line;
-  const name = match[2];
-  if (!_CREDENTIAL_HEADER_RE.test(name) && !_CREDENTIAL_SUFFIX_RE.test(name)) return line;
+  if (!match || !match[4].trim()) return _maskCliHeaders(line);
+  if (!_isCredentialName(match[2])) return _maskCliHeaders(line);
   return `${match[1]}${match[2]}${match[3]}${_MASKED_HEADER_VALUE}${ending}`;
 }
 
@@ -10735,7 +10750,11 @@ function _maskSecretHeaders(value) {
   }
   if (!value || typeof value !== "object") return value;
   let out = value;
+  const maskPairValue = typeof value.name === "string" && typeof value.value === "string"
+    && value.value !== "" && _isCredentialName(value.name);
+  if (maskPairValue) out = { ...value, value: _MASKED_HEADER_VALUE };
   for (const [key, item] of Object.entries(value)) {
+    if (maskPairValue && key === "value") continue;
     const isHeaderMap = _HEADER_CONTAINER_RE.test(key) && item && typeof item === "object" && !Array.isArray(item);
     const next = isHeaderMap ? _maskHeaderMap(item) : _maskSecretHeaders(item);
     if (next === item) continue;

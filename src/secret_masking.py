@@ -9,14 +9,42 @@ _SENSITIVE_HEADER_RE = re.compile(
     r"(^|[-_])(authorization|cookie|set-cookie|token|secret|api[-_]?key|password|signature|payment)($|[-_])",
     re.IGNORECASE,
 )
-_HEADER_LINE_RE = re.compile(r"([ \t]*)([A-Za-z0-9][A-Za-z0-9_-]*)([ \t]*:[ \t]*)([^\n]+)")
+_HEADER_LINE_RE = re.compile(r"([ \t]*(?:[<>*][ \t]*)?)([A-Za-z0-9][A-Za-z0-9_-]*)([ \t]*:[ \t]*)([^\n]+)")
 _CREDENTIAL_HEADER_RE = re.compile(
     r"(proxy-)?authorization|(set-)?cookie|(x[-_])?api[-_]?key|x-payment(-response)?|payment-signature"
     r"|token|secret|password|passwd",
     re.IGNORECASE,
 )
 _CREDENTIAL_SUFFIX_RE = re.compile(r".+[-_](token|secret|key|password|signature)", re.IGNORECASE)
+_CLI_HEADER_QUOTED_RE = re.compile(
+    r"""((?:^|[ \t])(?:-H|--header)(?:[ \t]+|=)(["']))"""
+    r"""([A-Za-z0-9][A-Za-z0-9_-]*)([ \t]*:[ \t]*)((?:\\.|(?!\2)[^\n\\])*)"""
+)
+_CLI_HEADER_BARE_RE = re.compile(
+    r"""((?:^|[ \t])(?:-H|--header)(?:[ \t]+|=))([A-Za-z0-9][A-Za-z0-9_-]*)(:[ \t]*)([^\s"']+)"""
+)
 MASKED_HEADER_VALUE = "•" * 8
+
+
+def _is_credential_name(name: str) -> bool:
+    return _CREDENTIAL_HEADER_RE.fullmatch(name) is not None or _CREDENTIAL_SUFFIX_RE.fullmatch(name) is not None
+
+
+def _mask_cli_headers(line: str) -> str:
+    if "-H" not in line and "--header" not in line:
+        return line
+
+    def quoted(m: re.Match[str]) -> str:
+        if not m.group(5).strip() or not _is_credential_name(m.group(3)):
+            return m.group(0)
+        return f"{m.group(1)}{m.group(3)}{m.group(4)}{MASKED_HEADER_VALUE}"
+
+    def bare(m: re.Match[str]) -> str:
+        if not _is_credential_name(m.group(2)):
+            return m.group(0)
+        return f"{m.group(1)}{m.group(2)}{m.group(3)}{MASKED_HEADER_VALUE}"
+
+    return _CLI_HEADER_BARE_RE.sub(bare, _CLI_HEADER_QUOTED_RE.sub(quoted, line))
 
 
 def _mask_header_map(headers: dict[str, Any]) -> dict[str, Any]:
@@ -35,10 +63,9 @@ def _mask_header_line(line: str) -> str:
     body = line[: len(line) - len(ending)]
     match = _HEADER_LINE_RE.fullmatch(body)
     if match is None or not match.group(4).strip():
-        return line
-    name = match.group(2)
-    if _CREDENTIAL_HEADER_RE.fullmatch(name) is None and _CREDENTIAL_SUFFIX_RE.fullmatch(name) is None:
-        return line
+        return _mask_cli_headers(line)
+    if not _is_credential_name(match.group(2)):
+        return _mask_cli_headers(line)
     return f"{match.group(1)}{match.group(2)}{match.group(3)}{MASKED_HEADER_VALUE}{ending}"
 
 
@@ -72,7 +99,17 @@ def mask_secret_headers(value: Any) -> Any:
     if not isinstance(value, dict) or not value:
         return value
     out = value
+    mask_pair_value = (
+        isinstance(value.get("name"), str)
+        and isinstance(value.get("value"), str)
+        and value["value"] != ""
+        and _is_credential_name(value["name"])
+    )
+    if mask_pair_value:
+        out = {**value, "value": MASKED_HEADER_VALUE}
     for key, item in value.items():
+        if mask_pair_value and key == "value":
+            continue
         is_header_map = bool(_HEADER_CONTAINER_RE.search(str(key))) and isinstance(item, dict) and bool(item)
         masked_item = _mask_header_map(item) if is_header_map else mask_secret_headers(item)
         if masked_item is item:
