@@ -115,23 +115,29 @@ the rule and only shrinks.
 
 ## Loading is the archetype's job
 
-A page's or a list's first load is a skeleton drawn by `PageSkeleton`
-(`web/src/patterns/`), never a spinner, a `DotsLoader` or a
-`StateView state="loading"` card. A button's own busy state after a click is
-not a page load and keeps its spinner. Pass the
-archetype its query and a short `loading` string ("Loading package…"); the
-archetype draws the skeleton while `query.isPending` and the string is what a
-screen reader hears. `IndexPage` keeps its real header and toolbar and fills
-the table or card grid with skeleton rows; `DetailPage`, `FormPage`,
-`ProseView`, `SettingsOverview` and `SettingsArea` draw their own skeleton
-kind. While data is pending a page shows no counts or totals ("0 packages" reads
-as an empty list); `IndexSection` already holds back its `meta` and count. Before the bundle runs, the SPA shell serves the same `PageSkeleton`,
-rendered to HTML at build time, and the router shows it while a page's code
-loads, so a cold load goes skeleton → page with no blank frame. A part that
-loads after the page is shown (a panel, a section's own query) uses
-`PageSkeleton` or the design system's `Skeleton` in its slot, sized like the
-content it waits for. A screen that composes no archetype (the inbox) does
-the same with `PageSkeleton` or `Skeleton` shaped like its own layout.
+A page's or a list's first load is a skeleton, never a spinner, a `DotsLoader`
+or "Loading…" text. Pass the archetype its query and a short `loading` string
+("Loading package…"); the archetype draws the skeleton while `query.isPending`
+and the string is what a screen reader hears. `IndexPage` keeps its real header
+and toolbar and fills the table or card grid with skeleton rows; `DetailPage`,
+`FormPage`, `ProseView`, `SettingsOverview` and `SettingsArea` draw their own
+skeleton kind (`PageSkeleton`, `web/src/patterns/`). A part that loads after the
+page is shown (a panel, a sheet, a section's own query) renders
+`<StateView state="loading" message="…" />` in its slot, which is a skeleton
+too. While data is pending a page shows no counts or totals ("0 packages" reads
+as an empty list); `IndexSection` holds back its `meta` and count. A button's own
+busy label ("Saving…") is not a page load and stays. `agnes/no-loading-text`
+(`web/eslint.config.js`) fails hand-written "Loading…" text in routes and
+features.
+
+Before the bundle runs, the SPA shell serves the skeleton of the route's own
+archetype: the build reads each route's archetype (the same reading the
+archetype guard uses) and renders the matching skeleton to HTML. A bespoke
+screen gets the generic one unless the build plugin
+(`web/src/build-plugins/page-skeleton.ts`) names its own, as the inbox does.
+The router shows `PageSkeleton` while a page's code loads; a route whose layout
+outlives the page (a secondary nav) sets its own `pendingComponent` that keeps
+that layout, as `/admin/server-config` does.
 
 ## Spacing belongs to the pattern
 

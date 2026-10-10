@@ -40,6 +40,7 @@ import {
 } from './columns'
 import type { TagCount } from './TagsField'
 import { TagsField } from './TagsField'
+import { StateView } from '../../patterns/StateView'
 
 export interface DrawerVersion {
   number: number
@@ -380,11 +381,7 @@ function CommentsActivity({ api, row }: { api: FiltersApi; row: ArtifactRowData 
         <MessageSquare aria-hidden size={14} style={{ color: T.textMuted }} />
         {plural(count, 'open comment')}
       </span>
-      {comments.isPending && (
-        <span className="tw:text-sm" style={{ color: T.textMuted }}>
-          Loading comments…
-        </span>
-      )}
+      {comments.isPending && <StateView state="loading" message="Loading comments…" />}
       {threads.length > 0 && (
         <ul
           aria-label="Latest open comments"

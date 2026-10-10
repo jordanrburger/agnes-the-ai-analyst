@@ -58,6 +58,7 @@ export {
 export { ToolbarButton, type ToolbarButtonProps } from './ToolbarButton'
 export {
   PageSkeleton,
+  SkeletonBlock,
   SkeletonCards,
   SkeletonRows,
   type PageSkeletonKind,

@@ -1,5 +1,6 @@
 import { EmptyState } from '@keboola/design'
 import type { ReactNode } from 'react'
+import { SkeletonBlock } from './PageSkeleton'
 
 // The UI vocabulary (tests/test_ui_vocabulary_contract.py) plus loading/not_found,
 // the two states the Jinja vocabulary has no need for but a query-backed page does.
@@ -23,17 +24,20 @@ function tone(state: ViewState): 'neutral' | 'warn' | 'danger' {
 }
 
 export function StateView({ state, message, action, asRow }: StateViewProps) {
-  const panel = (
-    <div className={`state-panel state-panel--${tone(state)}`} data-state-kind={state}>
-      <EmptyState variant="compact" className="state-panel__body tw:flex-1">
-        {/* `Description` (a `<p>`), not `Title` (an `<h3>`) — this status
+  const panel =
+    state === 'loading' ? (
+      <SkeletonBlock label={message} />
+    ) : (
+      <div className={`state-panel state-panel--${tone(state)}`} data-state-kind={state}>
+        <EmptyState variant="compact" className="state-panel__body tw:flex-1">
+          {/* `Description` (a `<p>`), not `Title` (an `<h3>`) — this status
             message can land anywhere (a table row, a page body) and must
             never inject a heading into a page's heading order. */}
-        <EmptyState.Description className="state-panel__text">{message}</EmptyState.Description>
-        {action && <EmptyState.Actions className="tw:shrink-0">{action}</EmptyState.Actions>}
-      </EmptyState>
-    </div>
-  )
+          <EmptyState.Description className="state-panel__text">{message}</EmptyState.Description>
+          {action && <EmptyState.Actions className="tw:shrink-0">{action}</EmptyState.Actions>}
+        </EmptyState>
+      </div>
+    )
   if (!asRow) return panel
   return (
     <tr>

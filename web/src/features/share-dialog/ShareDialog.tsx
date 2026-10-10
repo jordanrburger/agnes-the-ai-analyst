@@ -26,6 +26,7 @@ import {
   type ShareState,
   type Tone,
 } from './model'
+import { StateView } from '../../patterns/StateView'
 
 const C = {
   text: 'var(--ds-text-primary)',
@@ -283,9 +284,7 @@ export function ShareDialog({ api, request, onClose, onSaved, onDeclinesSeen }: 
                 you to a group.
               </p>
             ) : !model ? (
-              <p className="tw:m-0 tw:text-sm" style={{ color: C.textMuted }}>
-                Loading groups…
-              </p>
+              <StateView state="loading" message="Loading groups…" />
             ) : (
               <div className="tw:flex tw:flex-col">
                 {lines.length > 0 && (

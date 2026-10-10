@@ -5,14 +5,18 @@ export function DesignSystemsTabs({
   count,
   contentSystemsCount,
 }: {
-  count: number
+  count: number | null
   contentSystemsCount: number | null
 }) {
   return (
     <SectionTabs
       items={[
         { label: 'Artifacts', href: '/artifacts', active: false },
-        { label: `Design systems (${count})`, href: '/artifacts/design-systems', active: true },
+        {
+          label: count === null ? 'Design systems' : `Design systems (${count})`,
+          href: '/artifacts/design-systems',
+          active: true,
+        },
         {
           label:
             contentSystemsCount === null

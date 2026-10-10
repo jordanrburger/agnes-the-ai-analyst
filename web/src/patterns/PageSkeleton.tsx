@@ -162,3 +162,16 @@ export function SkeletonCards({ label }: { label: ReactNode }) {
     </div>
   )
 }
+
+export function SkeletonBlock({ label, lines = 3 }: { label: ReactNode; lines?: number }) {
+  return (
+    <div className="state-skeleton" data-state-kind="loading" role="status">
+      <span className="tw:sr-only">{label}</span>
+      <div className="state-skeleton__lines" aria-hidden="true">
+        {Array.from({ length: lines }, (_, line) => (
+          <Bar slot="line" key={line} />
+        ))}
+      </div>
+    </div>
+  )
+}

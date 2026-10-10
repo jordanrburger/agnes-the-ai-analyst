@@ -27,6 +27,7 @@ import {
   useOpenTopResult,
   SettingRow,
   SettingsFrame,
+  SettingsPending,
   settingAnchor,
   SettingsConfirmationRequired,
   slug,
@@ -37,7 +38,6 @@ import {
   type SettingsSearch,
   type SettingsView,
 } from './settingsParts'
-import { PageSkeleton } from './PageSkeleton'
 import './patterns.css'
 
 export interface SettingsAreaProps<T> {
@@ -449,13 +449,8 @@ function SettingsAreaBody<T>({
 }
 
 export function SettingsArea<T>({ query, loading, failed, ...rest }: SettingsAreaProps<T>) {
-  if (query.isPending)
-    return (
-      <SettingsFrame>
-        <PageSkeleton kind="form" label={loading} />
-      </SettingsFrame>
-    )
+  if (query.isPending) return <SettingsPending label={loading} />
   if (query.isError || query.data === undefined)
-    return <SettingsFrame>{failed ?? null}</SettingsFrame>
+    return <SettingsFrame nav={null}>{failed ?? null}</SettingsFrame>
   return <SettingsAreaBody data={query.data} {...rest} />
 }

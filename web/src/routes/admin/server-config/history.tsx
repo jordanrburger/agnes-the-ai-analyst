@@ -5,8 +5,10 @@ import { HISTORY_HREF, historyEntries, navFor } from '../../../features/admin-se
 import { useServerConfig } from '../../../features/admin-server-config/useServerConfig'
 import { StateView } from '../../../patterns'
 import { SettingsOverview } from '../../../patterns/SettingsOverview'
+import { ServerConfigPending } from '../../../features/admin-server-config/ServerConfigPending'
 
 export const Route = createFileRoute('/admin/server-config/history')({
+  pendingComponent: ServerConfigPending,
   validateSearch: (search: Record<string, unknown>): { area?: string } =>
     typeof search.area === 'string' ? { area: search.area } : {},
   component: ServerConfigHistoryRoute,

@@ -13,13 +13,13 @@ import {
   SearchBox,
   SearchResults,
   SettingsFrame,
+  SettingsPending,
   useOpenTopResult,
   type AreaNavProps,
   type HistoryEntry,
   type RestartState,
   type SettingsSearch,
 } from './settingsParts'
-import { PageSkeleton } from './PageSkeleton'
 import './patterns.css'
 
 export interface AttentionItem {
@@ -275,13 +275,8 @@ function OverviewBody<T>({
 }
 
 export function SettingsOverview<T>({ query, loading, failed, ...rest }: SettingsOverviewProps<T>) {
-  if (query.isPending)
-    return (
-      <SettingsFrame>
-        <PageSkeleton kind="form" label={loading} />
-      </SettingsFrame>
-    )
+  if (query.isPending) return <SettingsPending label={loading} />
   if (query.isError || query.data === undefined)
-    return <SettingsFrame>{failed ?? null}</SettingsFrame>
+    return <SettingsFrame nav={null}>{failed ?? null}</SettingsFrame>
   return <OverviewBody data={query.data} {...rest} />
 }

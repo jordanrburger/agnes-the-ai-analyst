@@ -1037,7 +1037,8 @@ export function RestartBanner({ state }: { state: RestartState }) {
 
 export { AppLink } from './AppLink'
 import { AppLink } from './AppLink'
-import { SideNav, SideNavPage, type SideNavItem } from './SideNavPage'
+import { PageSkeleton } from './PageSkeleton'
+import { SideNav, SideNavPage, SideNavSkeleton, type SideNavItem } from './SideNavPage'
 
 export interface AreaNavItem {
   id: string
@@ -1266,12 +1267,20 @@ export function HistoryList({ entries }: { entries: HistoryEntry[] }) {
   )
 }
 
-export function SettingsFrame({ children }: { children: ReactNode }) {
+export function SettingsFrame({ children, nav }: { children: ReactNode; nav?: ReactNode }) {
   return (
     <div className="settings">
-      <SideNavPage nav={null}>
+      <SideNavPage nav={nav === undefined ? <SideNavSkeleton /> : nav}>
         <div className="settings__main">{children}</div>
       </SideNavPage>
     </div>
+  )
+}
+
+export function SettingsPending({ nav, label }: { nav?: AreaNavProps; label?: ReactNode }) {
+  return (
+    <SettingsFrame nav={nav ? <AreaNav {...nav} /> : undefined}>
+      <PageSkeleton kind="form" label={label} />
+    </SettingsFrame>
   )
 }

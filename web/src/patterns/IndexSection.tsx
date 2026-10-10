@@ -1,4 +1,4 @@
-import { SearchInput } from '@keboola/design'
+import { SearchInput, Skeleton } from '@keboola/design'
 import type { ReactNode } from 'react'
 import { FacetChips, FacetFilter, useFacetMenu } from './FacetFilter'
 import { applyFacets, appliedCount, countText, type Facet, type FacetSelection } from './facets'
@@ -135,13 +135,19 @@ export function IndexSection<T>({
                   />
                 )}
                 {toolbarExtra}
-                {count && !loading && (
+                {count && (
                   <span className="fbar__end">
-                    <span className="fbar__count" role="status" aria-live="polite">
-                      {'text' in count
-                        ? count.text
-                        : countText(rows.length, all.length, count.noun)}
-                    </span>
+                    {loading ? (
+                      <span className="fbar__count fbar__count--pending" aria-hidden="true">
+                        <Skeleton height="xxs" />
+                      </span>
+                    ) : (
+                      <span className="fbar__count" role="status" aria-live="polite">
+                        {'text' in count
+                          ? count.text
+                          : countText(rows.length, all.length, count.noun)}
+                      </span>
+                    )}
                   </span>
                 )}
               </div>

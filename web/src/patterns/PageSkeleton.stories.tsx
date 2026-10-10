@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
-import { PageSkeleton, SkeletonCards, SkeletonRows } from './PageSkeleton'
+import { PageSkeleton, SkeletonBlock, SkeletonCards, SkeletonRows } from './PageSkeleton'
 
 const meta = {
   title: 'Patterns/PageSkeleton',
@@ -46,6 +46,10 @@ export const TableRows: Story = {
       </table>
     </div>
   ),
+}
+
+export const Block: Story = {
+  render: () => <SkeletonBlock label="Loading who has access…" />,
 }
 
 export const Cards: Story = {

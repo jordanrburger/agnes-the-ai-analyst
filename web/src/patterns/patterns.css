@@ -4133,3 +4133,51 @@ a.prompt-list__item:is(:hover, :focus-visible) .prompt-list__go {
   flex-direction: column;
   gap: 10px;
 }
+
+.state-skeleton {
+  padding: 14px 0;
+}
+
+.state-skeleton__lines {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.fbar__count--pending {
+  display: inline-flex;
+  align-items: center;
+  width: 72px;
+}
+
+.fbar__count--pending > [data-skeleton] {
+  flex: 1;
+}
+
+.sidenav--pending .sidenav__title {
+  width: 96px;
+  height: 16px;
+  display: flex;
+  align-items: center;
+}
+
+.sidenav--pending .sidenav__item {
+  height: 32px;
+}
+
+.sidenav--pending .sidenav__item > [data-skeleton] {
+  width: 70%;
+}
+
+.sidenav--pending .sidenav__item:nth-child(3n) > [data-skeleton] {
+  width: 52%;
+}
+
+.sidenav--pending .sidenav__item:nth-child(3n + 1) > [data-skeleton] {
+  width: 84%;
+}
+
+.settings__main > .page-skeleton {
+  flex: 1;
+  min-width: 0;
+}
