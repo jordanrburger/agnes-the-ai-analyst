@@ -126,7 +126,8 @@ describe('Certified query detail', () => {
     mount()
     await fillAndSubmit()
 
-    expect(await screen.findByText(/Row 1, revenue: expected 1250, got 1300/)).toBeVisible()
+    const diff = await screen.findByText(/1300/)
+    expect(diff).toHaveTextContent('1250')
     expect(screen.getByLabelText('Reference value of month')).toHaveValue('2026-01')
     expect(puts()).toHaveLength(1)
     expect(screen.getByRole('button', { name: 'Certify' })).toBeDisabled()

@@ -71,6 +71,12 @@ export function toParamValue(spec: ParamDeclaration, text: string): Parsed<unkno
     if (spec.type === 'int' && !Number.isInteger(value)) {
       return { ok: false, error: `${spec.name} must be a whole number.` }
     }
+    if (spec.type === 'int' && !Number.isSafeInteger(value)) {
+      return {
+        ok: false,
+        error: `${spec.name} must be a whole number between -9007199254740991 and 9007199254740991.`,
+      }
+    }
     return { ok: true, value }
   }
   if (spec.type === 'bool') {

@@ -457,7 +457,9 @@ def list_certified_queries(
     if owner == "mine":
         rows = [row for row in rows if isinstance(user, dict) and row.get("owner_user_id") == user.get("id")]
     if metric_id:
-        rows = [row for row in rows if row.get("metric_id") == metric_id]
+        coupled = metric_reference_links_repo().get(metric_id)
+        coupled_id = coupled["certified_query_id"] if coupled else None
+        rows = [row for row in rows if row.get("metric_id") == metric_id or row["id"] == coupled_id]
     needle = (q or "").strip().casefold()
     if needle:
         rows = [row for row in rows if needle in _search_text(row)]

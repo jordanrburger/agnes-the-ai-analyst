@@ -60,6 +60,22 @@ class MetricApprovalsPgRepository:
                 ):
                     raise ReferenceNotCurrent(metric_id)
                 lock_current_certification(conn, link["certified_query_id"], reference["certification_id"])
+                conn.execute(
+                    sa.text(
+                        """
+                        UPDATE metric_reference_links
+                           SET certification_id = :certification_id,
+                               last_comparison = CAST(:comparison AS JSONB),
+                               last_compared_at = CURRENT_TIMESTAMP
+                         WHERE metric_id = :metric_id
+                        """
+                    ),
+                    {
+                        "metric_id": metric_id,
+                        "certification_id": reference["certification_id"],
+                        "comparison": json.dumps({"match": True, "certification_id": reference["certification_id"]}),
+                    },
+                )
             conn.execute(
                 sa.text(
                     """

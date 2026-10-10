@@ -48,6 +48,15 @@ def test_only_a_single_value_column_result_can_be_a_reference():
     with pytest.raises(reference.ReferenceInvalid) as no_value:
         reference.compare_scalar({"columns": ["total"], "rows": [[1]]}, None, _actual(1))
     assert no_value.value.code == "reference_not_scalar"
+    with pytest.raises(reference.ReferenceInvalid) as wide_expected:
+        reference.compare_scalar({"columns": ["value", "other"], "rows": [[1, 2]]}, None, _actual(1))
+    assert wide_expected.value.code == "reference_not_scalar"
+    with pytest.raises(reference.ReferenceInvalid) as wide_actual:
+        reference.compare_scalar(_expected(1), None, results.Tabular(["value", "other"], [[1, 2]]))
+    assert wide_actual.value.code == "reference_not_scalar"
+    with pytest.raises(reference.ReferenceInvalid) as long_actual:
+        reference.compare_scalar(_expected(1), None, _actual(1, 1))
+    assert long_actual.value.code == "reference_not_scalar"
 
 
 @pytest.mark.parametrize(

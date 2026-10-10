@@ -8,6 +8,7 @@
     "legacy": false,
     "title": "Certification requests",
     "chrome": "app",
+    "guard": "metric_governance",
     "admin": true
   },
   "gate": {

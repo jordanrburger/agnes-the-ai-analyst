@@ -78,10 +78,9 @@ def compile_request(normalized: dict[str, Any]) -> dict[str, Any]:
 
 
 def _value_table(table: results.Tabular, code: str) -> results.Tabular:
-    if VALUE_COLUMN not in table.columns:
-        raise ReferenceInvalid(code, f"a reference result needs a '{VALUE_COLUMN}' column")
-    index = table.columns.index(VALUE_COLUMN)
-    return results.Tabular([VALUE_COLUMN], [[row[index]] for row in table.rows])
+    if table.columns != [VALUE_COLUMN] or len(table.rows) > 1:
+        raise ReferenceInvalid(code, f"a reference result is at most one row with only a '{VALUE_COLUMN}' column")
+    return table
 
 
 def compare_scalar(expected_result: Any, tolerance: Any, actual: results.Tabular) -> results.Comparison:
@@ -90,8 +89,6 @@ def compare_scalar(expected_result: Any, tolerance: Any, actual: results.Tabular
         parsed = results.parse_tolerance(tolerance)
     except CertifiedQueryError as exc:
         raise ReferenceInvalid(exc.code, exc.message) from None
-    if len(expected.rows) > 1:
-        raise ReferenceInvalid("reference_not_scalar", "the certified expected result has more than one row")
     return results.compare(
         _value_table(expected, "reference_not_scalar"),
         _value_table(actual, "reference_not_scalar"),
@@ -124,7 +121,7 @@ def lapse_reason(link: dict[str, Any], inputs: dict[str, Any]) -> str | None:
     return None
 
 
-def reference_block(metric_id: str) -> dict[str, Any] | None:
+def reference_block(metric_id: str, reveal: Any = None) -> dict[str, Any] | None:
     repo = metric_reference_links_repo()
     link = repo.get(metric_id)
     if link is None:
@@ -132,13 +129,15 @@ def reference_block(metric_id: str) -> dict[str, Any] | None:
     inputs = repo.lapse_inputs(link["certified_query_id"])
     reason = lapse_reason(link, inputs)
     query = inputs["query"]
+    cert = inputs["certification"]
+    visible = bool(reveal and reveal(cert))
     return {
         "state": STATE_LAPSED if reason else STATE_OK,
         "reason": reason,
         "certified_query_id": link["certified_query_id"],
         "certified_query_slug": query["slug"] if query else None,
         "certification_id": link["certification_id"],
-        "reference_request": link["reference_request"],
+        "reference_request": link["reference_request"] if visible else None,
         "last_comparison": link["last_comparison"],
         "last_compared_at": link["last_compared_at"].isoformat() if link["last_compared_at"] else None,
     }

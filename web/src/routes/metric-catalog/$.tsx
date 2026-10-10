@@ -3,6 +3,10 @@ import { useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useAppToast } from '../../components/Toaster'
 import { DetailPage, StateView, type DetailSection } from '../../patterns'
+import {
+  MetricReference,
+  type MetricReferenceBlock,
+} from '../../features/certified-queries/MetricReference'
 import { LinkedQueries } from '../../features/certified-queries/LinkedQueries'
 import { metricsApi } from '../../features/metrics/api'
 import { ApprovalSection } from '../../features/metrics/ApprovalSection'
@@ -54,6 +58,15 @@ function MetricDetailRoute() {
           />
         ) : null,
     },
+    ...(row.approval?.reference
+      ? [
+          {
+            id: 'reference',
+            title: 'Certified reference',
+            body: <MetricReference reference={row.approval.reference as MetricReferenceBlock} />,
+          },
+        ]
+      : []),
     {
       id: 'certified-queries',
       title: 'Certified queries',

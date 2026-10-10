@@ -184,4 +184,28 @@ describe('Metric detail', () => {
     expect(screen.getByRole('button', { name: 'Approve' })).toBeDisabled()
     expect(screen.getByText('day').closest('button')).toHaveAttribute('aria-pressed', 'true')
   })
+
+  it('shows a lapsed certified reference with its link and reason', async () => {
+    mount()
+    handlers.set(DETAIL, () =>
+      json({
+        ...ROW,
+        approval: {
+          ...ROW.approval,
+          state: 'approved',
+          reference: {
+            state: 'lapsed',
+            reason: 'certification_revoked',
+            certified_query_id: 'q1',
+            certified_query_slug: 'monthly-revenue',
+            reference_request: null,
+            last_compared_at: null,
+          },
+        },
+      }),
+    )
+    const link = await screen.findByRole('link', { name: 'monthly-revenue' })
+    expect(link).toHaveAttribute('href', '/certified-queries/monthly-revenue')
+    expect(document.querySelector('[data-state="lapsed"]')).not.toBeNull()
+  })
 })

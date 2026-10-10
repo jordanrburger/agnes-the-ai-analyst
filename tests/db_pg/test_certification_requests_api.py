@@ -52,7 +52,12 @@ def _file(client, token, **body):
 
 def test_duplicate_filing_becomes_a_vote_transactionally(cr_env):
     client, admin_token, analyst_token = cr_env
-    first = _file(client, admin_token, proposed_metric_description="Monthly recurring revenue, net of refunds")
+    first = _file(
+        client,
+        admin_token,
+        proposed_metric_description="Monthly recurring revenue, net of refunds",
+        example_expected_value="123456",
+    )
     assert first.status_code == 201
     assert first.json()["outcome"] == "created"
 
@@ -61,6 +66,7 @@ def test_duplicate_filing_becomes_a_vote_transactionally(cr_env):
     assert second.json()["outcome"] == "voted"
     assert second.json()["request"]["id"] == first.json()["request"]["id"]
     assert second.json()["request"]["votes"] == 2
+    assert second.json()["request"]["example_expected_value"] is None
 
     queue = client.get(QUEUE, headers=_h(admin_token)).json()
     assert queue["count"] == 1
@@ -250,3 +256,25 @@ def test_suggestions_match_requests_by_question_for_readable_metrics(cr_env):
         "/api/certification-requests/suggestions", params={"q": "churn"}, headers=_h(analyst_token)
     ).json()
     assert [r["metric_id"] for r in found["requests"]] == ["growth/signups"]
+
+
+def test_suggestions_match_a_request_by_the_query_it_targets(cr_env):
+    client, admin_token, analyst_token = cr_env
+    query = client.post(
+        "/api/certified-queries",
+        json={
+            "slug": "arr-by-region",
+            "title": "ARR by region",
+            "question": "Annual recurring revenue per region?",
+            "sql": "SELECT 1 AS x",
+            "parameters": [],
+        },
+        headers=_h(admin_token),
+    ).json()
+    filed = _file(client, admin_token, question="Please certify", certified_query_id=query["id"])
+    assert filed.status_code == 201
+    for needle in ("arr-by-region", "ARR by region", "per region", query["id"]):
+        found = client.get(
+            "/api/certification-requests/suggestions", params={"q": needle}, headers=_h(analyst_token)
+        ).json()
+        assert [r["id"] for r in found["requests"]] == [filed.json()["request"]["id"]], needle

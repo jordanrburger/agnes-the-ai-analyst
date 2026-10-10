@@ -148,6 +148,12 @@ def _may_see_reference_values(user: Any, cert: dict[str, Any]) -> bool:
     return is_admin_session(user) or user.get("id") == cert["reference_owner_user_id"]
 
 
+def _reveal_to(user: Any):
+    from app.api.certified_queries import can_see_reference
+
+    return lambda cert: cert is not None and can_see_reference(user, cert)
+
+
 def _today():
     return datetime.now(UTC).date()
 
@@ -186,10 +192,10 @@ def _compare_to_reference(
         raise _coded(422, "invalid_reference_request", e.message, reason=e.code) from None
     try:
         actual = _run_as_owner(owner, compiled.sql)
-    except HTTPException as e:
-        if reveal or not isinstance(e.detail, dict):
-            raise
-        raise _coded(422, e.detail.get("code", "reference_execution_failed"), "the reference run failed") from None
+    except HTTPException:
+        raise _coded(422, "reference_execution_failed", "the reference run failed") from None
+    except Exception:
+        raise _coded(422, "reference_execution_failed", "the reference run failed") from None
     try:
         comparison = metric_reference.compare_scalar(cert["expected_result"], cert["tolerance"], actual)
     except metric_reference.ReferenceInvalid as e:
@@ -365,7 +371,7 @@ def set_metric_policy(
         result="success",
         client_kind=client_kind_from_user(user),
     )
-    return approval_block(metric)
+    return approval_block(metric, _reveal_to(user))
 
 
 @router.put("/api/metric-approvals/{metric_id:path}/reference", response_model=ApprovalBlock)
@@ -434,7 +440,7 @@ def set_metric_reference(
         result="success",
         client_kind=client_kind_from_user(user),
     )
-    return approval_block(metric_repo().get(metric_id) or metric)
+    return approval_block(metric_repo().get(metric_id) or metric, _reveal_to(user))
 
 
 @router.delete("/api/metric-approvals/{metric_id:path}/reference", status_code=204)
@@ -503,9 +509,13 @@ def approve_metric(
     fence = None
     if link is not None:
         cert = _current_certification(link["certified_query_id"])
-        _compare_to_reference(
-            metric, normalized, cert, link["reference_request"], reveal=_may_see_reference_values(user, cert)
-        )
+        if not _may_see_reference_values(user, cert):
+            raise _coded(
+                403,
+                "reference_owner_required",
+                "only the certification's reference owner or an admin can approve a metric coupled to this query",
+            )
+        _compare_to_reference(metric, normalized, cert, link["reference_request"], reveal=True)
         fence = {
             "certified_query_id": link["certified_query_id"],
             "certification_id": cert["id"],
@@ -542,7 +552,7 @@ def approve_metric(
         result="success",
         client_kind=client_kind_from_user(user),
     )
-    return approval_block(metric_repo().get(metric_id) or metric)
+    return approval_block(metric_repo().get(metric_id) or metric, _reveal_to(user))
 
 
 @router.post("/api/metric-approvals/{metric_id:path}/revoke", response_model=ApprovalBlock)
@@ -568,4 +578,4 @@ def revoke_metric_approval(
         result="success",
         client_kind=client_kind_from_user(user),
     )
-    return approval_block(metric)
+    return approval_block(metric, _reveal_to(user))

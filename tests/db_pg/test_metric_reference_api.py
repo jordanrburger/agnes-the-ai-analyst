@@ -29,12 +29,14 @@ def reference_env(tmp_path, monkeypatch, pg_engine):
     import app.api.query as query_module
 
     real = query_module.run_catalog_query
-    state = SimpleNamespace(value=100, before_return=None, metric_runs=0)
+    state = SimpleNamespace(value=100, before_return=None, metric_runs=0, error=None)
 
     def fake(sql, *, user, **kwargs):
         if '"subs"' not in sql:
             return real(sql, user=user, **kwargs)
         state.metric_runs += 1
+        if state.error:
+            raise state.error
         if state.before_return:
             state.before_return()
         return SimpleNamespace(columns=["value"], rows=[[state.value]], truncated=False)
@@ -210,12 +212,31 @@ def test_only_the_reference_owner_or_an_admin_sees_values_or_couples(reference_e
 
     assert _couple(client, token).status_code == 200
     state.value = 77
-    mismatch = _approve(client, analyst)
-    assert mismatch.status_code == 422
-    detail = mismatch.json()["detail"]
-    assert detail["code"] == "reference_mismatch"
-    assert "diff" not in detail
-    assert "77" not in mismatch.text
+    runs = state.metric_runs
+    refused_approval = _approve(client, analyst)
+    assert refused_approval.status_code == 403
+    assert refused_approval.json()["detail"]["code"] == "reference_owner_required"
+    assert "77" not in refused_approval.text
+    assert state.metric_runs == runs
+
+
+def test_recertifying_the_query_and_reapproving_keeps_the_reference_ok(reference_env):
+    client, token, _ = reference_env
+    query = _certified_query(client, token)
+    assert _couple(client, token).status_code == 200
+    recertified = client.put(
+        f"/api/certified-queries/{query['id']}/certification",
+        json={
+            "reference_params": {"n": 0},
+            "expected_result": {"columns": ["value"], "rows": [[100]]},
+            "expected_definition_hash": query["definition_hash"],
+        },
+        headers=_h(token),
+    )
+    assert recertified.status_code == 200
+    assert _metric(client, token)["approval"]["reference"]["state"] == "lapsed"
+    assert _approve(client, token).status_code == 200
+    assert _metric(client, token)["approval"]["reference"]["state"] == "ok"
 
 
 def test_revoking_the_approval_mid_flow_blocks_the_coupling(reference_env):
@@ -231,3 +252,32 @@ def test_revoking_the_approval_mid_flow_blocks_the_coupling(reference_env):
     assert blocked.status_code == 409
     assert blocked.json()["detail"]["code"] == "reference_changed"
     assert _metric(client, token)["approval"]["reference"] is None
+
+
+def test_a_failing_reference_run_never_leaks_its_error(reference_env):
+    client, token, state = reference_env
+    _certified_query(client, token)
+    assert _couple(client, token).status_code == 200
+    state.error = RuntimeError("secret row 424242 is hidden")
+    failed = _approve(client, token)
+    assert failed.status_code == 422
+    assert failed.json()["detail"] == {
+        "code": "reference_execution_failed",
+        "message": "the reference run failed",
+    }
+    assert "424242" not in failed.text
+
+
+def test_the_coupling_selects_the_query_and_hides_the_request_from_other_viewers(reference_env):
+    client, token, _ = reference_env
+    query = _certified_query(client, token)
+    assert _couple(client, token).status_code == 200
+    listed = client.get("/api/certified-queries", params={"metric_id": METRIC_ID}, headers=_h(token)).json()
+    assert [q["id"] for q in listed["data"]] == [query["id"]]
+
+    admin_view = _metric(client, token)["approval"]["reference"]
+    assert admin_view["reference_request"]["from"] == PERIOD["from"]
+    from src.semantic.metric_reference import reference_block
+
+    assert reference_block(METRIC_ID, lambda cert: False)["reference_request"] is None
+    assert reference_block(METRIC_ID, lambda cert: False)["state"] == "ok"

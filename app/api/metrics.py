@@ -225,7 +225,9 @@ async def get_metric(
         return with_description_text(decode_json_objects(metric))
     from app.api.metric_catalog import detail_extras
 
-    block = approval_block(metric)
+    from app.api.certified_queries import can_see_reference
+
+    block = approval_block(metric, lambda cert: cert is not None and can_see_reference(user, cert))
     return {
         **with_description_text(decode_json_objects(metric)),
         "approval": block,

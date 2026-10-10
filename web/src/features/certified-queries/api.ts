@@ -27,7 +27,16 @@ export function certifiedQueriesApi(api: ApiClient) {
     )
   return {
     page: (search: QuerySearch, cursor?: string) => list(search, cursor, PAGE_SIZE),
-    forMetric: async (metricId: string) => (await list({}, undefined, 500, metricId)).data,
+    forMetric: async (metricId: string) => {
+      const rows: CertifiedQueryList['data'] = []
+      let cursor: string | undefined
+      for (;;) {
+        const result = await list({}, cursor, 500, metricId)
+        rows.push(...result.data)
+        if (!result.has_more || !result.next_cursor) return rows
+        cursor = result.next_cursor
+      }
+    },
     detail: (ref: string): Promise<CertifiedQueryDetail> =>
       unwrap(api.GET('/api/certified-queries/{query_id}', { params: { path: { query_id: ref } } })),
     certify: (id: string, payload: CertifyPayload): Promise<CertifiedQueryDetail> =>

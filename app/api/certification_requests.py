@@ -11,7 +11,7 @@ from app.api.metric_approvals import require_metric_governance
 from app.api.certified_queries import STATE_UNCERTIFIED, _certification_block, _find, _Reach
 from app.api.metric_catalog import _load_governance, build_catalog, readable_metric, readable_metrics
 from app.artifacts import access as artifact_access
-from app.auth.access import require_admin
+from app.auth.access import is_admin_session, require_admin
 from app.auth.dependencies import _get_db, get_current_user, require_person_credential
 from src.repositories import (
     artifacts_repo,
@@ -147,6 +147,13 @@ def _public(row: dict[str, Any]) -> dict[str, Any]:
     return {key: row.get(key) for key in CertificationRequest.model_fields}
 
 
+def _redacted(row: dict[str, Any], user: Any, actor: str) -> dict[str, Any]:
+    out = _public(row)
+    if row.get("requester_user_id") != actor and not is_admin_session(user):
+        out["example_expected_value"] = None
+    return out
+
+
 def _admin_view(row: dict[str, Any], repo: Any, emails: dict[str, str | None]) -> dict[str, Any]:
     out = _public(row)
     out["requester_user_id"] = row.get("requester_user_id")
@@ -250,7 +257,17 @@ def certification_request_suggestions(
 
     requests = []
     for row in repo.list(status="open"):
-        if not _contains(needle, row["question"], row.get("proposed_metric_description"), row.get("metric_id")):
+        target = queries_repo.get(row["certified_query_id"]) if row.get("certified_query_id") else None
+        target_fields = (
+            (target["id"], target["slug"], target["title"], target["question"]) if target else ()
+        )
+        if not _contains(
+            needle,
+            row["question"],
+            row.get("proposed_metric_description"),
+            row.get("metric_id"),
+            *target_fields,
+        ):
             continue
         if row.get("metric_id") and row["metric_id"] not in readable_metric_ids:
             continue
@@ -332,7 +349,7 @@ def file_certification_request(
     return {
         "outcome": "created" if outcome["created"] else "voted",
         "vote_added": outcome["voted"],
-        "request": _public(outcome["request"]),
+        "request": _redacted(outcome["request"], user, actor),
     }
 
 
@@ -351,7 +368,7 @@ def vote_certification_request(
         raise _coded(404, "certification_request_not_found", "no such open certification request")
     if repo.vote(request_id, artifact_access.human_id(user)) is None:
         raise _coded(404, "certification_request_not_found", "no such open certification request")
-    return _public(repo.get(request_id))
+    return _redacted(repo.get(request_id), user, artifact_access.human_id(user))
 
 
 @router.get("/api/admin/certification-requests", response_model=CertificationRequestList)

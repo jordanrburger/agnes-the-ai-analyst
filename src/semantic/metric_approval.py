@@ -94,7 +94,7 @@ def evaluate_approval(
     return block
 
 
-def approval_block(metric: dict[str, Any]) -> dict[str, Any]:
+def approval_block(metric: dict[str, Any], reveal_reference: Any = None) -> dict[str, Any]:
     try:
         owner = metric_owners_repo().get(metric["id"])
         rows = metric_approvals_repo().list_active(metric["id"])
@@ -103,7 +103,7 @@ def approval_block(metric: dict[str, Any]) -> dict[str, Any]:
         return {"state": STATE_UNAVAILABLE, "reason": "requires_postgres_backend"}
     block = evaluate_approval(metric, rows, owner, approver_emails(rows), **policy_fields(policy))
     try:
-        block["reference"] = reference_block(metric["id"])
+        block["reference"] = reference_block(metric["id"], reveal_reference)
     except RequiresPostgresBackend:
         block["reference"] = None
     return block
