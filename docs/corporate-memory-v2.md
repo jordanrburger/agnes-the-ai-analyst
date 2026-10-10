@@ -397,11 +397,25 @@ reviewer, are opened once per item, and are asked for checks through
 `request_memory_checks` like any other. The sweep skips withdrawal when the
 read listed no objects at all.
 
-**A restored note.** When a withdrawn note is approved again (same text) or
-changes (new text), the signal's `withdrawn_at` is cleared, its evidence rows
-are restored (`restore_evidence`), and the machine-opened retire or update
-proposals for it that are still open are rejected with a note that the Kai
-note was read again. A proposal a person opened is never touched.
+**A note edited in Kai.** When a live note's text changes, the evidence
+recorded for its old text is withdrawn first, by the same rules as a deletion
+(`withdraw_evidence(..., changed=True)` withdraws only the rows whose
+normalised statement is the old text), and a retire or update proposal it
+opens gives the reason that the note "was changed upstream". Only then is the
+signal rewritten with the new text and queued again, so the new text is
+decided fresh. If the withdrawal fails, the signal still holds the old text and
+the next sync retries. A change that only touches whitespace or letter case
+withdraws nothing.
+
+**A restored note.** When a withdrawn note is approved again with the same
+text, the signal's `withdrawn_at` is cleared, the evidence rows for its current
+text are restored (`restore_evidence` with a statement filter), and the
+machine-opened retire or update proposals that this note alone triggered for
+that text and that are still open are rejected with a note that the Kai note
+was read again. A proposal that also carries a withdrawal from another note,
+and a proposal a person opened, is never touched. A withdrawn note that comes
+back with new text restores nothing and closes nothing: its old claim is still
+not approved, and the new text is decided fresh.
 
 **`trust_upstream_approval`.** `corporate_memory_v2.trust_upstream_approval`
 (default `false`, editable in `/admin/server-config`) lets a note that Kai

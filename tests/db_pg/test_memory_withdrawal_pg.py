@@ -258,6 +258,58 @@ def test_restoring_evidence_clears_the_withdrawal_and_support(store):
     assert proposals.restore_evidence(source=KAI, thread_id="conn1/n1") == []
 
 
+def test_restoring_by_statement_leaves_evidence_for_other_text_withdrawn(store):
+    proposals, _ = store
+    proposal = proposals.create(
+        action="create",
+        subject="fiscal year",
+        payload=_payload("Our fiscal year starts in July."),
+        evidence=[_kai_evidence(user_id="u2"), _kai_evidence(statement="Our fiscal year starts on 1 July.")],
+    )
+    proposals.withdraw_evidence_rows(source=KAI, thread_id="conn1/n1")
+    restored = proposals.restore_evidence(
+        source=KAI, thread_id="conn1/n1", statement="  our fiscal YEAR starts in   july. "
+    )
+    assert restored == [proposal["id"]]
+    state = {e["statement"]: e["withdrawn_at"] for e in proposals.get(proposal["id"])["evidence"]}
+    assert state["Our fiscal year starts in July."] is None
+    assert state["Our fiscal year starts on 1 July."] is not None
+    assert proposals.get(proposal["id"])["support_distinct_users"] == 1
+
+
+def test_only_proposals_triggered_by_one_note_alone_are_open_withdrawal_proposals(store):
+    from src.corporate_memory.improvement_agent import IMPROVEMENT_AGENT_ACTOR
+
+    proposals, _ = store
+
+    def withdrawal(external_id, statement="Our fiscal year starts in July."):
+        return {**_kai_evidence(external_id, statement), "evidence_kind": "withdrawal", "signal_kind": None}
+
+    def machine(*evidence):
+        return proposals.create(
+            action="retire",
+            subject="fiscal year",
+            payload=_payload("Our fiscal year starts in July."),
+            created_by=IMPROVEMENT_AGENT_ACTOR,
+            evidence=list(evidence),
+        )["id"]
+
+    both = machine(withdrawal("n1"), withdrawal("n2"))
+    alone = machine(withdrawal("n1"))
+    other_text = machine(withdrawal("n1", statement="Our fiscal year starts on 1 July."))
+
+    def found(thread_id, statement=None):
+        return proposals.open_withdrawal_proposals(
+            source=KAI, thread_id=thread_id, created_by=IMPROVEMENT_AGENT_ACTOR, statement=statement
+        )
+
+    assert both not in found("conn1/n1")
+    assert both not in found("conn1/n2")
+    assert alone in found("conn1/n1")
+    assert other_text in found("conn1/n1")
+    assert found("conn1/n1", statement="our fiscal year starts in july.") == [alone]
+
+
 def test_withdrawal_evidence_is_not_itself_withdrawn_or_restored(store):
     from src.corporate_memory.withdrawal import withdraw_evidence
 
@@ -391,10 +443,10 @@ def test_checks_run_for_committed_proposals_when_a_later_signal_fails(store, mon
     monkeypatch.setattr(withdrawal, "request_memory_checks", lambda ids: calls.append(list(ids)) or {})
     real = type(proposals).withdraw_evidence_rows
 
-    def failing(self, *, source, thread_id, conn=None):
+    def failing(self, *, source, thread_id, statement=None, conn=None):
         if thread_id == "conn1/boom":
             raise RuntimeError("boom")
-        return real(self, source=source, thread_id=thread_id, conn=conn)
+        return real(self, source=source, thread_id=thread_id, statement=statement, conn=conn)
 
     monkeypatch.setattr(type(proposals), "withdraw_evidence_rows", failing)
     with pytest.raises(RuntimeError, match="boom"):

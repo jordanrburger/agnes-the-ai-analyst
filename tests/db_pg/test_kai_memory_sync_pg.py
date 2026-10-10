@@ -338,26 +338,56 @@ def test_a_returning_note_with_no_evidence_restores_and_supersedes_nothing(env):
     assert result["superseded"] == 0
 
 
-def test_a_returning_note_with_new_text_is_changed_and_still_restores(env):
+def _edited(external_id, content):
+    return [
+        {**i, "attributes": {**i["attributes"], "content": content}} if i["id"] == external_id else i
+        for i in FIXTURE["data"]
+    ]
+
+
+def test_a_returning_note_with_new_text_is_changed_and_restores_nothing(env):
     from src.repositories import improvement_proposals_repo
 
     proposals = improvement_proposals_repo()
     _sync(FakeClient(FIXTURE["data"]))
     item = _approve_with_kai_evidence(SECOND)
     _sync(FakeClient(_without(SECOND)))
-    edited = [
-        {**i, "attributes": {**i["attributes"], "content": "An active customer ordered in the last 60 days."}}
-        if i["id"] == SECOND
-        else i
-        for i in FIXTURE["data"]
-    ]
-    result = _sync(FakeClient(edited))
+    (retire,) = [p for p in proposals.list(limit=None) if p["action"] == "retire"]
+    result = _sync(FakeClient(_edited(SECOND, "An active customer ordered in the last 60 days.")))
     assert result["changed"] == 1
     assert result["returned"] == 1
-    assert result["restored"] == 1
-    assert result["superseded"] == 1
+    assert result["restored"] == 0
+    assert result["superseded"] == 0
     assert env["enqueues"] == 2
-    assert proposals.get(item["proposal_id"])["evidence"][0]["withdrawn_at"] is None
+    assert proposals.get(item["proposal_id"])["evidence"][0]["withdrawn_at"] is not None
+    assert proposals.get(retire["id"])["status"] == "unverified"
+
+
+def test_an_edited_note_withdraws_its_old_text_and_opens_a_changed_upstream_retire(env):
+    from src.repositories import improvement_proposals_repo
+
+    proposals = improvement_proposals_repo()
+    _sync(FakeClient(FIXTURE["data"]))
+    item = _approve_with_kai_evidence(SECOND)
+    with env["engine"].begin() as conn:
+        conn.execute(
+            sa.text("UPDATE memory_signals SET consumed_at = now(), consumed_by_proposal_id = :p WHERE external_id = :e"),
+            {"p": item["proposal_id"], "e": SECOND},
+        )
+    new_text = "An active customer ordered in the last 60 days."
+    result = _sync(FakeClient(_edited(SECOND, new_text)))
+    assert result["changed"] == 1
+    assert result["withdrawn"] == 0
+    assert result["retire_proposals"] == 1
+    assert proposals.get(item["proposal_id"])["evidence"][0]["withdrawn_at"] is not None
+    (retire,) = [p for p in proposals.list(limit=None) if p["action"] == "retire"]
+    assert retire["target_id"] == item["id"]
+    assert retire["payload"]["reason"] == "its only evidence, a Kai note, was changed upstream"
+    signal = {r["external_id"]: r for r in _rows(env["engine"])}[SECOND]
+    assert signal["statement"] == new_text
+    assert signal["consumed_at"] is None
+    assert signal["withdrawn_at"] is None
+    assert env["enqueues"] == 2
 
 
 def test_a_changed_note_that_was_never_withdrawn_restores_nothing(env):

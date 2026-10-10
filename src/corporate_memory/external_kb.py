@@ -9,6 +9,7 @@ from app.instance_config import get_memory_config
 from src.corporate_memory.explicit_capture import prepare_statement
 from src.corporate_memory.withdrawal import withdraw_evidence
 from src.repositories import use_pg
+from src.repositories.improvement_proposals_pg import normalise_statement
 
 logger = logging.getLogger(__name__)
 
@@ -84,14 +85,14 @@ def _error(connection_id: str, exc: Exception) -> dict[str, Any]:
     return {**_result("error"), "error": message}
 
 
-def _supersede(source: str, thread_id: str) -> int:
+def _supersede(source: str, thread_id: str, statement: str) -> int:
     from src.corporate_memory.improvement_agent import IMPROVEMENT_AGENT_ACTOR
     from src.corporate_memory.review import ReviewError, decide
     from src.repositories import improvement_proposals_repo
 
     closed = 0
     for proposal_id in improvement_proposals_repo().open_withdrawal_proposals(
-        source=source, thread_id=thread_id, created_by=IMPROVEMENT_AGENT_ACTOR
+        source=source, thread_id=thread_id, created_by=IMPROVEMENT_AGENT_ACTOR, statement=statement
     ):
         try:
             decide(proposal_id, decision="reject", actor_id=None, note=SUPERSEDED_NOTE)
@@ -109,10 +110,24 @@ def _withdraw(signals: Any, source: str, connection_id: str, gone: set[str], res
     pending = list({row["id"]: row for row in (*newly, *still)}.values())
     if not pending:
         return
-    outcome = withdraw_evidence(pending)
-    result["retire_proposals"] = len(outcome["retire_proposals"])
-    result["update_proposals"] = len(outcome["update_proposals"])
-    result["recheck_items"] = len(outcome["recheck_items"])
+    _count(result, withdraw_evidence(pending))
+
+
+def _count(result: dict[str, Any], outcome: dict[str, Any]) -> None:
+    result["retire_proposals"] += len(outcome["retire_proposals"])
+    result["update_proposals"] += len(outcome["update_proposals"])
+    result["recheck_items"] += len(outcome["recheck_items"])
+
+
+def _withdraw_old_text(
+    signals: Any, source: str, connection_id: str, external_id: str, statement: str, result: dict[str, Any]
+) -> None:
+    stored = signals.get_external(source=source, source_ref=connection_id, external_id=external_id)
+    if stored is None or stored["withdrawn_at"] is not None:
+        return
+    if normalise_statement(stored["statement"]) == normalise_statement(statement):
+        return
+    _count(result, withdraw_evidence([stored], changed=True))
 
 
 def sync_kai_memory(connection_id: str, *, client_factory: Callable[[str, str], Any] | None = None) -> dict[str, Any]:
@@ -145,6 +160,7 @@ def sync_kai_memory(connection_id: str, *, client_factory: Callable[[str, str], 
     }
     for note in read.notes:
         prepared = prepare_statement(note.content)
+        _withdraw_old_text(signals, KAI_MEMORY_SOURCE, connection_id, note.uuid, prepared.statement, result)
         outcome = signals.upsert_external(
             source=KAI_MEMORY_SOURCE,
             source_ref=connection_id,
@@ -155,14 +171,16 @@ def sync_kai_memory(connection_id: str, *, client_factory: Callable[[str, str], 
             conversation_end=note.last_updated,
             approved_upstream=True,
         )
+        if outcome == "changed" and note.uuid in previously_withdrawn:
+            result["returned"] += 1
         if outcome != "restored":
             result[outcome] += 1
-        if outcome == "restored" or (outcome == "changed" and note.uuid in previously_withdrawn):
-            thread_id = external_thread_id(connection_id, note.uuid)
-            result["returned"] += 1
-            if proposals.restore_evidence(source=KAI_MEMORY_SOURCE, thread_id=thread_id):
-                result["restored"] += 1
-            result["superseded"] += _supersede(KAI_MEMORY_SOURCE, thread_id)
+            continue
+        thread_id = external_thread_id(connection_id, note.uuid)
+        result["returned"] += 1
+        if proposals.restore_evidence(source=KAI_MEMORY_SOURCE, thread_id=thread_id, statement=prepared.statement):
+            result["restored"] += 1
+        result["superseded"] += _supersede(KAI_MEMORY_SOURCE, thread_id, prepared.statement)
 
     if read.listed > 0:
         gone = (

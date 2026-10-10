@@ -388,6 +388,18 @@ class MemorySignalsPgRepository:
             )
             return "changed"
 
+    def get_external(self, *, source: str, source_ref: str, external_id: str) -> dict[str, Any] | None:
+        table = self._table
+        stmt = sa.select(*table.c).where(
+            table.c.origin == ORIGIN_EXTERNAL_KB,
+            table.c.source == source,
+            table.c.source_ref == source_ref,
+            table.c.external_id == external_id,
+        )
+        with self._engine.connect() as conn:
+            row = conn.execute(stmt).first()
+        return None if row is None else _decode(dict(row._mapping))
+
     def external_ids(self, *, source: str, source_ref: str) -> set[str]:
         table = self._table
         stmt = sa.select(table.c.external_id).where(

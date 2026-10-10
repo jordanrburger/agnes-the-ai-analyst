@@ -164,7 +164,9 @@ class ImprovementProposalsPgRepository:
             self._refresh_support(c, proposal_id)
             return added
 
-    def _set_withdrawn(self, *, source: str, thread_id: str, withdrawn: bool, conn: Connection | None) -> list[str]:
+    def _set_withdrawn(
+        self, *, source: str, thread_id: str, withdrawn: bool, statement: str | None, conn: Connection | None
+    ) -> list[str]:
         evidence = self._evidence
         state = evidence.c.withdrawn_at.is_(None) if withdrawn else evidence.c.withdrawn_at.is_not(None)
         matching = sa.and_(
@@ -180,6 +182,13 @@ class ImprovementProposalsPgRepository:
                 .order_by(self._proposals.c.id)
                 .with_for_update()
             ).all()
+            if statement is not None:
+                wanted = normalise_statement(statement)
+                candidates = c.execute(sa.select(evidence.c.id, evidence.c.statement).where(matching)).all()
+                ids = [row.id for row in candidates if normalise_statement(row.statement) == wanted]
+                if not ids:
+                    return []
+                matching = sa.and_(matching, evidence.c.id.in_(ids))
             rows = c.execute(
                 sa.update(evidence)
                 .where(matching)
@@ -191,15 +200,21 @@ class ImprovementProposalsPgRepository:
                 self._refresh_support(c, proposal_id)
             return proposal_ids
 
-    def withdraw_evidence_rows(self, *, source: str, thread_id: str, conn: Connection | None = None) -> list[str]:
-        return self._set_withdrawn(source=source, thread_id=thread_id, withdrawn=True, conn=conn)
+    def withdraw_evidence_rows(
+        self, *, source: str, thread_id: str, statement: str | None = None, conn: Connection | None = None
+    ) -> list[str]:
+        return self._set_withdrawn(source=source, thread_id=thread_id, withdrawn=True, statement=statement, conn=conn)
 
-    def restore_evidence(self, *, source: str, thread_id: str, conn: Connection | None = None) -> list[str]:
-        return self._set_withdrawn(source=source, thread_id=thread_id, withdrawn=False, conn=conn)
+    def restore_evidence(
+        self, *, source: str, thread_id: str, statement: str | None = None, conn: Connection | None = None
+    ) -> list[str]:
+        return self._set_withdrawn(source=source, thread_id=thread_id, withdrawn=False, statement=statement, conn=conn)
 
-    def open_withdrawal_proposals(self, *, source: str, thread_id: str, created_by: str) -> list[str]:
+    def open_withdrawal_proposals(
+        self, *, source: str, thread_id: str, created_by: str, statement: str | None = None
+    ) -> list[str]:
         proposals, evidence = self._proposals, self._evidence
-        stmt = (
+        candidates = (
             sa.select(proposals.c.id)
             .where(
                 proposals.c.created_by == created_by,
@@ -212,10 +227,21 @@ class ImprovementProposalsPgRepository:
                     )
                 ),
             )
-            .order_by(proposals.c.id)
         )
+        stmt = (
+            sa.select(evidence.c.proposal_id, evidence.c.source, evidence.c.thread_id, evidence.c.statement)
+            .where(evidence.c.proposal_id.in_(candidates), evidence.c.evidence_kind == EVIDENCE_KIND_WITHDRAWAL)
+            .order_by(evidence.c.proposal_id)
+        )
+        wanted = None if statement is None else normalise_statement(statement)
+        verdict: dict[str, bool] = {}
         with self._engine.connect() as conn:
-            return [row[0] for row in conn.execute(stmt)]
+            for row in conn.execute(stmt):
+                own = (row.source, row.thread_id) == (source, thread_id) and (
+                    wanted is None or normalise_statement(row.statement) == wanted
+                )
+                verdict[row.proposal_id] = verdict.get(row.proposal_id, True) and own
+        return [proposal_id for proposal_id, own in verdict.items() if own]
 
     def with_live_evidence(self, proposal_ids: Sequence[str], *, conn: Connection) -> set[str]:
         wanted = list(dict.fromkeys(proposal_ids))
