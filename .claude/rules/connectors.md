@@ -1,5 +1,5 @@
 ---
-paths: ["connectors/**", "src/orchestrator.py", "src/orchestrator_security.py", "src/remote_attach*.py", "src/remote_engines.py", "src/parquet_publish.py"]
+paths: ["connectors/**", "src/parquet_publish.py"]
 ---
 
 # Connectors and the extract.duckdb contract
