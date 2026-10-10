@@ -27,8 +27,8 @@
   `approve`, `reject`, `revoke`, `require`, `unrequire`, `stats` and `duplicates`, and
   `agnes admin memory-domain add-item` / `remove-item`. Use `agnes admin memory proposals` and
   `agnes admin memory items`.
-- **The legacy memory pages are reduced.** `/corporate-memory` always redirects to the Memory listing,
-  `/admin/corporate-memory` is now only the memory domains admin, and a domain page lists the active memory
+- **The legacy memory pages are reduced.** `/corporate-memory` sends you to the Memory listing, or shows it
+  with its empty state when no domain reaches you, `/admin/corporate-memory` is now only the memory domains admin, and a domain page lists the active memory
   items you receive, without votes or dismissals. The "Memory items pending" admin card and its Inbox
   notifications are gone.
 
