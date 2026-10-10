@@ -1091,63 +1091,6 @@ ai:
 #   # Default 144 (6 days).
 #   lint_audit_min_interval_hours: 144
 
-# --- Corporate Memory governance (optional) ---
-# Controls how AI-extracted knowledge is reviewed and distributed.
-# If not present, system operates in legacy mode (democratic wiki, no admin review).
-#
-# The corporate_memory.* schema is editable via /admin/server-config UI; you can
-# also continue to manage it via this YAML file. The UI surfaces every leaf with
-# a hint, so use it to discover the schema if this comment block has aged.
-#
-# corporate_memory:
-#   # Which OPTIONAL (approved, non-required) items are distributed to a
-#   # user's bundle (GET /api/memory/bundle, the per-domain markdown
-#   # `agnes pull` writes, and the matching sync-manifest md5). Required
-#   # (mandatory) items always reach their target audience regardless of
-#   # this setting — it only ever narrows the optional channel, never it.
-#   # "mandatory_only" — no optional channel at all; approved items stay
-#   #   catalog-browsable but are never bundled/synced
-#   # "admin_curated"  — same distribution as mandatory_only; voting is a
-#   #   feedback signal for admins only, it never triggers distribution
-#   # "hybrid"          — approved items are personally opt-in: only items
-#   #   the caller has upvoted (vote > 0) join their bundle (default)
-#   distribution_mode: "hybrid"
-#
-#   # How new AI-extracted items enter the system:
-#   # "review_queue" — nothing published without admin approval (default)
-#   # "auto_publish" — items go live immediately, admin intervenes retroactively
-#   # "threshold" — high-confidence auto-publish, low-confidence to review queue
-#   approval_mode: "review_queue"
-#
-#   auto_publish_min_confidence: 0.80
-#
-#   # Default review period for approved/mandatory items (months).
-#   # Not yet wired (#1971) — no scheduled job reads this or expires items
-#   # yet. Real item expiry is a standalone feature (see
-#   # docs/ADR-corporate-memory-v1.md -> "Knowledge Freshness & Expiry"),
-#   # out of scope for #1971's detection-observability/routing work.
-#   review_period_months: 6
-#
-#   # Send every admin a Notifications item for each new Corporate Memory
-#   # item that waits for review
-#   notify_on_new_items: true
-#
-#   extraction:
-#     model: "claude-haiku-4-5-20251001"
-#
-#   domain_owners:
-#     finance: ["cfo@company.com"]
-#     engineering: ["cto@company.com"]
-#     product: ["pm@company.com"]
-#
-#   domains:
-#     - finance
-#     - engineering
-#     - product
-#     - data
-#     - operations
-#     - infrastructure
-
 # --- Data profiler (optional) ---
 # profiler:
 #   sample_size: 500000              # If table > this, sample this many rows; otherwise use all

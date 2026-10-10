@@ -192,19 +192,6 @@ def _resolve_agent_share_requests() -> Optional[Signal]:
     return Signal(count=total, href="/admin/agents/requests", blurb=blurb)
 
 
-def _resolve_memory_items() -> Optional[Signal]:
-    from src.repositories import knowledge_repo
-
-    total = knowledge_repo().count_items(statuses=["pending"])
-    if not total:
-        return None
-    return Signal(
-        count=total,
-        href="/admin/corporate-memory",
-        blurb=f"Corporate Memory {_plural(total, 'item is', 'items are')} awaiting review.",
-    )
-
-
 def _resolve_studio_suggestions() -> Optional[Signal]:
     from app.instance_config import get_studio_enabled
     from src.repositories import authoring_suggestions_repo
@@ -521,13 +508,6 @@ ADMIN_SIGNALS: list[SignalSpec] = [
         zone=ZONE_NEEDS_YOU,
         severity="action",
         resolve=_resolve_agent_share_requests,
-    ),
-    SignalSpec(
-        key="memory_items",
-        title="Memory items pending",
-        zone=ZONE_NEEDS_YOU,
-        severity="action",
-        resolve=_resolve_memory_items,
     ),
     SignalSpec(
         key="studio_suggestions",

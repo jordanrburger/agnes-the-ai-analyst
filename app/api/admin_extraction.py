@@ -2880,25 +2880,13 @@ def _config_row(
 
 
 def _ner_model_row() -> Dict[str, Any]:
-    """The NER model row, labelled with WHICH of the two config paths won.
-
-    ``src/anonymization_ner.py`` resolves ``corporate_memory.extraction.model``
-    first, then ``extraction.model``, then a built-in fallback. A drawer that
-    read only ``extraction.model`` would mislabel every instance that set the
-    corporate-memory path — so the order is walked here, once, and the row
-    names the winner.
-    """
     from app.instance_config import get_value
 
-    for keys in (("corporate_memory", "extraction", "model"), ("extraction", "model")):
-        raw = get_value(*keys, default=None)
-        if raw:
-            return _config_row("NER model", keys, default=None, value=raw)
+    raw = get_value("extraction", "model", default=None)
+    if raw:
+        return _config_row("NER model", ("extraction", "model"), default=None, value=raw)
     row = _config_row("NER model", (), default="claude-haiku-4-5")
-    row["note"] = (
-        "nothing configured — the built-in fallback. Set corporate_memory.extraction.model "
-        "or extraction.model to pin one."
-    )
+    row["note"] = "nothing configured — the built-in fallback. Set extraction.model to pin one."
     return row
 
 
