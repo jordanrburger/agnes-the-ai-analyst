@@ -17,7 +17,7 @@ export interface PageHeaderProps {
   eyebrow?: string
   title: string
   count?: ReactNode // the record count beside a list title, e.g. "244" or "12 of 244"
-  help?: ReactNode // one icon button after the title that explains the page
+  help?: ReactNode // one icon button after the title that explains the page in place (a dialog), never a link out
   subtitle?: ReactNode // JSX, never an HTML string
   back?: { href: string; label: string }
   /** @deprecated Free-form actions. Use secondaryAction, primaryAction and menu; frozen by header-actions-guard.test.ts. */

@@ -130,7 +130,9 @@ The full rules, with a live example, are the `Rules` story at `Patterns/ListTool
 
 - `PageHeader`: every archetype renders it from its `header` prop; a route
   never places one itself, except a page listed in `bespoke.json`. A list
-  title's record count goes in `count`, an explainer button in `help`.
+  title's record count goes in `count`, an explainer button in `help`. `help`
+  opens an explanation in the page (a dialog); a link to docs elsewhere is a
+  ⋯ `menu` item.
 - `SideNavPage` / `SideNav`: rendered by the settings archetypes.
 - `DialogHost`: lets a dialog open inside a drawer or panel (`DialogShell`).
 - `FacetToggle`, `FilterTabs`: exported but not used by any page and not
