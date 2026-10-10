@@ -8946,6 +8946,8 @@ def register_foundation_tools(
         if starter is not None:
             payload["starter"] = starter
         if no_design_system:
+            if design_system is not None:
+                raise ValueError("design_system and no_design_system are mutually exclusive")
             payload["design_system"] = None
         if queries is not None:
             payload["queries"] = queries
