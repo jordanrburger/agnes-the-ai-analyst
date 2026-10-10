@@ -42,6 +42,7 @@ function ArtifactsFiltersRoute() {
       search={search}
       currentUserId={bootstrap.user.id}
       isAdmin={bootstrap.user.is_admin}
+      instanceName={bootstrap.instance.name}
       instanceSettings={bootstrap.artifacts}
       newArtifactRequest={newRequest}
       onSearch={(next, options) =>

@@ -4771,6 +4771,8 @@ browser-only routes are `embed-codes` (the compare modal's visual side-by-side a
 - /api/artifacts/{artifact_id}/data-settings
 - /api/artifacts/{artifact_id}/data
 - /api/artifacts/{artifact_id}/data/refresh
+- /api/artifacts/{artifact_id}/data/{name}/runs — `POST {filters?, time_range?}` (read level): run a verified-metric entry with the caller's own filters. `filters` is `{dimension: value | [values]}` with typed values (string, number, boolean, `{"date": "YYYY-MM-DD"}`; one type per key, no null, no repeated value, at most 8 keys / 100 values per key / 4 KiB) and `time_range` is `{from, to}` (UTC, half-open) or `{last_days}` within the entry's own range. The entry must opt in (`reader_filters`, `reader_time_range`) and the approved contract and the metric owner's live policy must allow each filter (`403 filter_not_allowed`, `403 time_range_not_allowed`, `422 time_range_outside_entry`, `422 invalid_filters`, `422 not_filterable`). Reader filters intersect the entry's own filters; an empty intersection returns zero rows. `200` with the result when an identical run is cached (or `viewer` mode, which runs inline), `202 {run_key, status: running, result_url}` when queued (`shared`, an `artifacts-filtered-run` job) or already in flight. Reserved against `artifacts.limits.max_filtered_runs_per_hour`, `max_filtered_runs_per_identity_per_hour` and the daily refresh cap before it is enqueued (`429 filtered_runs_quota_exhausted` / `refresh_quota_exhausted`, `429 filtered_cache_full`); a failed run is charged, a cache hit or a waiter is not. Audited `artifact.data.filtered_run`. CLI `agnes artifact query --filter/--from/--to`, MCP `artifact_query(filters, time_range)`.
+- /api/artifacts/{artifact_id}/data/{name}/runs/{run_key} — `GET` (read level): `202` while the run is in flight, `200 {run_key, status: ready|failed, columns, rows, row_count, truncated, computed_at, expires_at, result_id, filters, error, verification, verification_detail?}`. Only the principal that started the run can read it; an expired run is `404 run_not_found`. Every serve re-checks the approval, the live policy and the identity's table grants; a shared result is `verified` with evidence bound to its effective filters, a `viewer` result stays `unverified` (`viewer_mode`).
 - /api/artifacts/{artifact_id}/content — `GET [?version=N&representation=agent|source&offset=&limit=]` (read level): one version's text, paged — Ask Agnes in Artifacts phase 1's read surface. `representation=agent` (default) is the author's own Markdown when there is one, else a Markdown/plain-text conversion — never raw markup to execute; `source` is the retained source verbatim and needs at least Editor (`manage`) access (`403 insufficient_level` otherwise), same bar as the export/source routes. Returns `{artifact_id, title, share_id, url, version, representation, sha256, total_chars, offset, truncated, next_offset, content}` — `title` is the author-written title (untrusted text, the MCP/CLI notice says so) and `url` the reader-host link (`null` without a configured `artifacts.host`), so an agent can cite the document as `[title](url)` instead of the id it was handed (#2983); `limit` default 40000, max 200000. `content` is RAW here (REST callers are programs); `next_offset` is where the next page starts on the original text, `null` on the last page — page with it, never with `offset + len(content)`, because the model-facing surfaces (MCP `artifact_read`, CLI `agnes artifact read` by default) hand the same page over fenced as untrusted content (`<<<UNTRUSTED_ARTIFACT_CONTENT <nonce>>>>` … `<<<END_UNTRUSTED_ARTIFACT_CONTENT <nonce>>>>`, `src/artifacts/agent_access.py::fence_untrusted`) with `untrusted: true` and a `notice`; `sha256`/`total_chars` always describe the original text. Charges the per-artifact-per-client hourly export counter under the caller's id — one unit per (version, representation) per UTC hour, whatever the `offset`, and only once the version is known to exist (a `404` spends nothing). `version` omitted pins the head once; the returned `version` names the version the text came from. `{artifact_id}` may be the internal id or the share id. Besides a grant, a signed-in person may read a `public` artifact they hold the link to, as on the reader host — only when addressed by its CURRENT share id (the internal id opens only what a grant opens, so "Rotate link" cuts link-holders off here too), never while `artifacts.external_access` is `deny`, never a password-protected link, never for an agent or shared-session credential (`app/artifacts/access.py::agent_read_level`).
 - /api/artifacts/{artifact_id}/data/{name} — `GET` (read level, or a signed-in person holding a public link, same id-or-share-id rule as `.../content`; such a link-only caller gets data exactly when the reader host would honour their data token — its `reader_level` and the backing account's audience, `403 audience_exceeded`): one published query's current result, as the CALLER would see it — the per-query counterpart of `.../data`. `data_mode == "none"` is `409 data_disabled`; an unknown query `name` is `404 no_such_query`. A `shared` artifact answers only while its backing account's audience still covers the current sharing (`409 audience_exceeded`). A `viewer`-mode query refuses with `409` while the security check holds the version's data (`src/artifacts/code_review.py::hold_error`); otherwise a caller's FIRST read computes their own rows on the spot (as a manual refresh would), subject to the artifact's refresh cadence and daily refresh cap (`409` once the cap is exhausted) — it never answers 404 just for being uncached. `404 no_snapshot` is a known query with genuinely no result after that. Returns `{artifact_id, title, share_id, url, name, mode, columns, rows, row_count, truncated, refreshed_at, description, error, stale_seconds?}` — `title`/`url` as on `.../content` — (the MCP tool adds `untrusted: true` and a `notice`: description, column names and every cell are author-controlled data; the CLI prints that notice on stderr) — `error` carries a failed or entitlement-denied query's message (still `200`, rows emptied), so that state never reads as "ran and found nothing".
 - /api/artifacts/{artifact_id}/code-review — `GET [?version=N]` (manage): the security check `viewer`-mode data waits for, for one version (head by default): `{version, state: pending|approved|flagged|needs_admin|error|null, data_released, findings: [{severity, where, trace, why, source: scan|llm}], reviewer (model id, `scan`, or `admin:<id>`), note, policy, requested_at, reviewed_at, automatic (a model is configured and the check is on), author: {user_id, approved, group}}`. `404` for a version that is not live. CLI `agnes artifact code-review`, MCP `artifact_code_review`.
@@ -4899,7 +4901,7 @@ validates a local store root without creating it, so a root the process
 cannot create reaches this 503 at request time.
 
 **Live data on the reader host** (wave 2, spec §2.3). An artifact whose
-`data_mode` is `shared` or `viewer` serves five extra routes on the reader
+`data_mode` is `shared` or `viewer` serves six extra routes on the reader
 host, all of them for **signed-in readers only**:
 
 - `GET /p/{share_id}/data` — the manifest: `mode`, `queries` (each with
@@ -4914,10 +4916,16 @@ host, all of them for **signed-in readers only**:
   worker job under the artifact's backing account, or `200` with the last
   result when the call is inside the author's cadence; `viewer`: `200` with
   the rows, computed as the caller.
+- `POST /p/{share_id}/data/auto-refresh` — `shared`: `202 {enqueued, job_id,
+  generation, max_wait_s}` after queueing a refresh of only the verified-metric
+  entries whose metric allows refresh on open and whose snapshot is due, or
+  `200 {enqueued: false}` when none is. Each manifest query carries
+  `auto_refresh_due`.
+- `POST /p/{share_id}/data/{name}/runs` — run a verified-metric entry with the reader's filters, body `{filters?, time_range?}`; `200` with the result when cached (or `viewer` mode), `202 {run_key, status, result_url}` when queued or already in flight. `GET /p/{share_id}/data/{name}/runs/{run_key}` — that run's state and, when ready, its rows and verification projection. Same rules as `POST /api/artifacts/{id}/data/{name}/runs`; a view-as session on a `shared` report is refused.
 - `GET /p/{share_id}/data/jobs/{job_id}` — that job's status (this
   artifact's jobs only).
-- `GET /p/{share_id}/numbers` — the trusted inspection page for verified
-  numbers (HTML written by Agnes, no author content). Needs a signed-in reader
+- `GET /p/{share_id}/numbers[?result=<result_id>]` — the trusted inspection page for verified
+  numbers (with `result`, one filtered run instead of the published snapshots) (HTML written by Agnes, no author content). Needs a signed-in reader
   session; the data token is not accepted (`403 sign_in_required`). Lists per
   query the verification status, the metric, approver, data-as-of, expiry and
   result id, a bounded sample of values, and the compiled SQL and tables read
@@ -5005,6 +5013,18 @@ after `agent_api.webhook_max_failures` (default 5, shared knob with agent
 webhooks) consecutive delivery failures; the owner's own `DELETE` is the
 only way to remove the row.
 
+### `/api/artifact-starters` — Artifact starters
+
+What a new artifact begins from. `GET /api/artifact-starters/{kind}` (any
+signed-in person; the only kind is `report`) returns `{kind, design_system,
+content_system, notes, skeleton_html, skeleton_markdown, queries}`: the
+recommended design system and document type the caller can use, a skeleton with
+no queries, and a note for each recommendation that was not available.
+`POST /api/artifacts` with `"starter": "report"` creates from it; explicit
+fields win.
+
+- /api/artifact-starters/{kind}
+
 ### `/api/design-systems` — Design systems (spec §12)
 
 Versioned design-token bundles (DTCG tokens, role aliases, a small
@@ -5045,9 +5065,9 @@ shipped starter (digest listed in
 `src/artifacts/design_system_shipped_digests.json`) gets the current starter
 as a new version (`upgraded`); any other existing slug is a `conflict` and is
 never touched, so re-running it after a new starter file lands imports only
-that one. It is the Import-starter-systems button on
-`/artifacts/design-systems` and has no CLI or MCP sibling (`agnes
-design-system version` already covers pushing any single bundle).
+that one. It is the Add-starter-design-systems button on the Artifacts
+page's Design systems tab (`/artifacts?view=design-systems`), `agnes
+design-system import-examples` and the MCP tool `design_system_import_examples`.
 
 **Postgres-only** (A3 ratchet), same posture as `/api/artifacts` above.
 
@@ -5495,6 +5515,91 @@ credential-provisioning exemption in CONTRIBUTING.md.
   caller's stack (a `surface='stack'` admin token is held to its stack).
   403 `not_shared:table:<name>` on no access, 404 on an unknown id.
   `exempt:ui_support` audit posture — web-page-only, no CLI/MCP surface.
+
+### `/api/certified-queries` — Certified queries
+
+- /api/certified-queries
+- /api/certified-queries/{query_id}
+- /api/certified-queries/{query_id}/certification
+- /api/certified-queries/{query_id}/certification/revoke
+- /api/admin/certified-query-owners/{query_id}
+- /api/admin/certified-queries/{query_id}/check
+
+A certified query is a parameterised SELECT with the `question` it answers and an
+owner who has checked it against a reference result. `{query_id}` is the query's id
+or its slug. Writes need a person's own session or personal access token (sandbox and
+agent credentials get 403); reads work for any credential. Postgres app-state only: on
+the DuckDB backend every route answers a typed `501 requires_postgres_backend`.
+
+- `POST /api/certified-queries` takes `slug`, `title`, `question`, `sql`, `parameters`
+  and an optional `metric_id`. The creator is recorded; the owner starts unset and the
+  query starts `uncertified`. The caller must be able to read every table the SQL reads
+  (403 otherwise). `PATCH` and `DELETE` on `/api/certified-queries/{query_id}` are for
+  the owner or an admin; a changed `sql`, `parameters` or `metric_id` changes the
+  `definition_hash`; delete revokes the certifications and keeps them as history.
+- Placeholders are `$name`, declared in `parameters` as `{name, type, required, default,
+  allowed | min/max}` with `type` one of `string`, `int`, `float`, `bool`, `date`. A
+  placeholder stands for a value only: a comparison operand, an IN list item, a BETWEEN
+  bound or a scalar function argument. In a table, column, alias, type, ORDER BY,
+  GROUP BY or LIMIT position it is refused (`422 placeholder_position`), as are SQL
+  comments, `?`, `$1`, dollar quotes and `E'...'` strings. Every placeholder must be
+  declared and every declared parameter used. Values are type-strict (a boolean is not
+  an integer, a date is `YYYY-MM-DD`), checked against `allowed` or `min`/`max`, and
+  rendered as literals; the bound statement must equal the template with those
+  literals substituted, and passes the same SELECT-only checks as `POST /api/query`.
+  Remote-engine tables are not accepted.
+- `GET /api/certified-queries` (`owner=all|mine`, `state`, `limit`, `cursor`) lists the queries
+  whose every table the caller can read, oldest first: metadata and `certification` only,
+  as `{data, has_more, next_cursor}`.
+  `GET /api/certified-queries/{query_id}` adds `sql` and, to an admin or the account the certification ran as (a new owner sees it only after certifying again),
+  the `reference` (params, expected
+  result, tolerance). A query the caller cannot read answers 404.
+- `PUT /api/certified-queries/{query_id}/certification` (owner or admin) takes
+  `reference_params`, `expected_result` (`{columns, rows}`, at most 1000 rows and 1 MiB),
+  `tolerance` (`{abs, rel}`, default 0) and `expected_definition_hash`. The query runs
+  as its assigned owner (never the admin who certifies; `admin_override` records the
+  difference) with a 60 second limit. `409 owner_required` / `owner_unavailable` mean
+  no active owner; `409 definition_changed` means the definition or the owner moved
+  before or while the check ran; `422 reference_mismatch` carries a bounded `diff`;
+  `422 reference_execution_failed` means the run itself failed; `422 result_too_large`
+  means the result was truncated or over the caps.
+- `POST /api/certified-queries/{query_id}/certification/revoke` (owner or admin) takes
+  a `reason` and revokes the non-revoked certifications.
+- `PUT /api/admin/certified-query-owners/{query_id}` takes `{"owner": "<email or user
+  id>"}` (an active user); `DELETE` removes the owner. Admin only.
+
+`certification.state` is `certified` only when the newest non-revoked certification
+holds the query's current `definition_hash` and was run as its current owner; otherwise
+`stale` (`reason` is `definition_changed` or `owner_changed`) or, with none, `uncertified`.
+An older certification never takes over.
+
+The result comparison: the columns must match by name and order and be unique; NULL
+equals only NULL; a boolean is not a number; strings compare exactly. A column is
+numeric when every non-NULL cell on both sides is a finite number (or a numeric
+string); its cells compare as exact decimals, within `max(abs, rel x |expected|)`.
+With an outermost ORDER BY the rows compare position by position; otherwise as a
+multiset that keeps duplicates. A tolerance above 0 on a result of several rows
+needs an outermost ORDER BY (`422 order_by_required`).
+
+Daily check. A certification of a query an artifact uses (rows in
+`artifact_certified_query_usage`, filled by the artifact integration) is re-run every day at
+02:30 UTC by the `certified-queries-check` job: the reference parameters run as the
+certification's owner, freshly resolved and active, with the same limits as certifying, and the
+result is compared with the stored expected result. The outcome (`ok`, `mismatch` or `error`,
+with a reason code and counts, never cell values) is recorded only while that certification is
+still the query's current one and only if the run started after the last recorded check, so an
+older job never overwrites a newer outcome. `GET /api/certified-queries/{query_id}` returns it as
+`check`: `health` is `healthy`, `missing` (no check yet) or `lapsed` with `reason` `mismatch`,
+`error`, `overdue` (last check older than 26 hours), `revoked` or `stale`; `status` and
+`last_check_at` are the last recorded check. The owner gets an inbox notification when the status
+changes to `mismatch` or `error` and when it recovers, not on repeats.
+`POST /api/admin/certified-queries/{query_id}/check` (admin) answers `202` after queueing an
+immediate check of the current certification (`404 no_active_certification` when there is none).
+
+Audited as `certified_query.create`, `.update`, `.delete`, `.certify`, `.revoke`,
+`.owner_assign`, `.owner_remove` and `.check_request`; the audit rows hold ids and hashes, never SQL or
+results. The CLI is `agnes certified-query`; agents read through the MCP tools
+`certified_queries_list` and `certified_query_get` (the reference result is not returned).
 
 ### `/api/chat` — Chat sessions
 
@@ -7387,7 +7492,12 @@ personal access token; sandbox and agent credentials get 403.
 - `POST /api/metric-approvals/{metric_id}/revoke` (owner or admin) takes a
   `reason` and revokes the metric's non-revoked approvals.
 
-Audited as `metric.approve` and `metric.revoke`. Postgres app-state only.
+- `PUT /api/metric-approvals/{metric_id}/policy` (owner or admin) takes
+  `refresh_on_open` and sets whether reports may refresh the metric's verified
+  numbers when a reader opens them. It returns the `approval` block, which
+  carries `refresh_on_open`. The policy is outside the definition hash.
+
+Audited as `metric.approve`, `metric.revoke` and `metric.policy_update`. Postgres app-state only.
 
 ### `/api/my-stack` — User stack subscriptions
 

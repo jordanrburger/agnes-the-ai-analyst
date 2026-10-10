@@ -150,7 +150,7 @@ function ContributeSkillRoute() {
       )}
       sections={(data) => [source(data)]}
       danger={() => (published ? [removal(published)] : [])}
-      loading={<StateView state="loading" message="Loading…" />}
+      loading="Loading…"
       failed={<StateView state="failed" message="Failed to load groups" />}
     >
       <ToastStack toasts={toasts} />

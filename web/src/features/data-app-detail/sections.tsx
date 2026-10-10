@@ -2,7 +2,14 @@ import { useMemo, useState, type ReactNode } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { ApiClient } from '../../api/client'
 import { ApiError } from '../../api/errors'
-import { CodeBlock, ConfirmAction, FactList, type DetailSection, type Fact } from '../../patterns'
+import {
+  CodeBlock,
+  ConfirmAction,
+  FactList,
+  StateView,
+  type DetailSection,
+  type Fact,
+} from '../../patterns'
 import { useAppToast } from '../../components/Toaster'
 import type { FormSections, SelectOption } from '../../patterns/FormPage'
 import { asBroadShareConfirmation, dataAppDetailApi } from './api'
@@ -194,9 +201,9 @@ function LogsSection({ api, slug }: { api: ApiClient; slug: string }) {
     queryKey: LOGS_QUERY_KEY(slug),
     queryFn: () => client.logs(slug, 200),
   })
+  if (logs.isPending) return <StateView state="loading" message="Loading logs…" />
   let text: string
-  if (logs.isPending) text = 'Loading…'
-  else if (logs.isError) text = 'Failed to load logs: ' + errMessage(logs.error)
+  if (logs.isError) text = 'Failed to load logs: ' + errMessage(logs.error)
   else text = logs.data.logs || '(no logs yet)'
   return <CodeBlock code={text} label="Logs" />
 }

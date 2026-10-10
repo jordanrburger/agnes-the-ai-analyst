@@ -1,10 +1,29 @@
 {
   "path": "/slack/bind",
   "status": {
-    "state": "jinja"
+    "state": "staged"
+  },
+  "route": {
+    "spa": false,
+    "title": "Link Slack",
+    "chrome": "app",
+    "admin": false,
+    "private": true
   },
   "gate": {
     "maxDiffRatio": 0.001,
     "masks": []
+  },
+  "staged": {
+    "heads": {
+      "jinja": [
+        "app/web/templates/slack_bind.html"
+      ],
+      "react": [
+        "web/src/routes/slack/bind.tsx",
+        "web/src/features/slack-bind/"
+      ]
+    },
+    "shared": []
   }
 }

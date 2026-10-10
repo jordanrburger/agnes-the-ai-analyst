@@ -117,7 +117,7 @@ function StoreSubmissionDetailRoute() {
       )}
       sections={mainSections}
       aside={asideSections}
-      loading={<StateView state="loading" message="Loading submission…" />}
+      loading="Loading submission…"
       failed={<StateView state="failed" message="Failed to load this submission." />}
       notFound={<StateView state="not_found" message="This submission no longer exists." />}
     >

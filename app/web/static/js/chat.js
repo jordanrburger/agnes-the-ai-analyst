@@ -10680,24 +10680,169 @@ const _TOOL_JSON_PREVIEW_CHARS = 4000;
 const _HEADER_CONTAINER_RE = /headers$/i;
 const _SENSITIVE_HEADER_RE = /(^|[-_])(authorization|cookie|set-cookie|token|secret|api[-_]?key|password|signature|payment)($|[-_])/i;
 const _MASKED_HEADER_VALUE = "••••••••";
-const _HEADER_LINE_RE = /^([ \t]*)([A-Za-z0-9][A-Za-z0-9_-]*)([ \t]*:[ \t]*)([^\n]+)$/;
+const _HEADER_LINE_RE = /^([ \t]*(?:[<>*][ \t]*)?)([A-Za-z0-9][A-Za-z0-9_-]*)([ \t]*:[ \t]*)([^\n]+)$/;
 const _CREDENTIAL_HEADER_RE = /^(?:(proxy-)?authorization|(set-)?cookie|(x[-_])?api[-_]?key|x-payment(-response)?|payment-signature|token|secret|password|passwd)$/i;
 const _CREDENTIAL_SUFFIX_RE = /^.+[-_](token|secret|key|password|signature)$/i;
+
+const _CLI_HEADER_START_RE = /(?:^|[ \t])(?:-H|--header)[ \t]*(?:=[ \t]*)?/gm;
+const _AUTH_SCHEME_RE = /^(?:bearer|basic|token|digest|negotiate|bot)$/i;
+const _HEADER_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
+
+function _isCredentialName(name) {
+  return _CREDENTIAL_HEADER_RE.test(name) || _CREDENTIAL_SUFFIX_RE.test(name);
+}
+
+function _isBreak(ch) {
+  return ch === "\n" || ch === "\r";
+}
+
+function _continuationLength(text, i) {
+  if (text[i + 1] === "\n") return 2;
+  return text[i + 1] === "\r" && text[i + 2] === "\n" ? 3 : 0;
+}
+
+const _QUOTE_MAX_LINES = 4;
+const _QUOTE_MAX_CHARS = 4096;
+
+function _quoteCloses(text, from, quote, escapes) {
+  const limit = Math.min(text.length, from + _QUOTE_MAX_CHARS);
+  let lines = 0;
+  let j = from;
+  while (j < limit) {
+    const ch = text[j];
+    if (ch === "\n") {
+      lines += 1;
+      if (lines > _QUOTE_MAX_LINES) return false;
+    }
+    if (ch === "\\" && escapes) {
+      j += 2;
+    } else if (ch === quote) {
+      return true;
+    } else {
+      j += 1;
+    }
+  }
+  return false;
+}
+
+function _scanShellArg(text, from) {
+  const n = text.length;
+  let i = from;
+  let quote = "";
+  let ansi = false;
+  let name = "";
+  let value = "";
+  let colonAt = -1;
+  let quoteAtColon = "";
+  const take = (ch, next) => {
+    if (colonAt >= 0) {
+      value += ch;
+    } else if (ch === ":") {
+      colonAt = next;
+      quoteAtColon = quote;
+    } else {
+      name += ch;
+    }
+  };
+  while (i < n) {
+    const c = text[i];
+    if (quote) {
+      if (c === quote) {
+        quote = "";
+        ansi = false;
+        i += 1;
+      } else if (c === "\\" && (quote === '"' || ansi) && i + 1 < n) {
+        const skip = _continuationLength(text, i);
+        if (!skip) take(text[i + 1], i + 2);
+        i += skip || 2;
+      } else {
+        if (c === "\n" && !_quoteCloses(text, i, quote, quote === '"' || ansi)) break;
+        take(c, i + 1);
+        i += 1;
+      }
+    } else if (c === " " || c === "\t" || _isBreak(c)) {
+      break;
+    } else if (c === "\\" && i + 1 < n) {
+      const skip = _continuationLength(text, i);
+      if (!skip) take(text[i + 1], i + 2);
+      i += skip || 2;
+    } else if (c === "$" && text[i + 1] === "'") {
+      quote = "'";
+      ansi = true;
+      i += 2;
+    } else if (c === '"' || c === "'") {
+      quote = c;
+      i += 1;
+    } else {
+      take(c, i + 1);
+      i += 1;
+    }
+  }
+  return { end: i, name, value, colonAt, quoteAtColon };
+}
+
+function _skipBlanks(text, from) {
+  let i = from;
+  while (i < text.length && (text[i] === " " || text[i] === "\t")) i += 1;
+  return i;
+}
+
+function _maskCliHeaderArg(line, start) {
+  const arg = _scanShellArg(line, start);
+  const raw = line.slice(start, arg.end);
+  if (arg.colonAt < 0 || !_HEADER_NAME_RE.test(arg.name) || !_isCredentialName(arg.name)) {
+    return { end: arg.end, text: raw };
+  }
+  if (arg.value.trim()) {
+    let valueStart = _skipBlanks(line, arg.colonAt);
+    if (valueStart > arg.end) valueStart = arg.end;
+    let closer = arg.quoteAtColon;
+    if (!closer && valueStart < arg.end && (line[valueStart] === '"' || line[valueStart] === "'")) {
+      closer = line[valueStart];
+      valueStart += 1;
+    }
+    const breaks = line.slice(valueStart, arg.end).replace(/[^\r\n]/g, "");
+    return { end: arg.end, text: line.slice(start, valueStart) + _MASKED_HEADER_VALUE + breaks + closer };
+  }
+  if (arg.value !== "" || arg.quoteAtColon || arg.colonAt !== arg.end) return { end: arg.end, text: raw };
+  const next = _skipBlanks(line, arg.end);
+  if (next >= line.length || _isBreak(line[next])) return { end: arg.end, text: raw };
+  const schemeEnd = _scanShellArg(line, next).end;
+  if (!_AUTH_SCHEME_RE.test(line.slice(next, schemeEnd))) return { end: arg.end, text: raw };
+  const credential = _skipBlanks(line, schemeEnd);
+  const hasCredential = credential < line.length && line[credential] !== "-" && !_isBreak(line[credential]);
+  const end = hasCredential ? _scanShellArg(line, credential).end : schemeEnd;
+  return { end, text: raw + line.slice(arg.end, next) + _MASKED_HEADER_VALUE };
+}
+
+function _maskCliHeaders(line) {
+  if (!line.includes("-H") && !line.includes("--header")) return line;
+  let out = "";
+  let pos = 0;
+  _CLI_HEADER_START_RE.lastIndex = 0;
+  let match;
+  while ((match = _CLI_HEADER_START_RE.exec(line))) {
+    const start = match.index + match[0].length;
+    const masked = _maskCliHeaderArg(line, start);
+    out += line.slice(pos, start) + masked.text;
+    pos = masked.end;
+    _CLI_HEADER_START_RE.lastIndex = masked.end;
+  }
+  return out + line.slice(pos);
+}
 
 function _maskHeaderLine(line) {
   const ending = line.endsWith("\r") ? "\r" : "";
   const body = ending ? line.slice(0, -1) : line;
   const match = _HEADER_LINE_RE.exec(body);
   if (!match || !match[4].trim()) return line;
-  const name = match[2];
-  if (!_CREDENTIAL_HEADER_RE.test(name) && !_CREDENTIAL_SUFFIX_RE.test(name)) return line;
+  if (!_isCredentialName(match[2])) return line;
   return `${match[1]}${match[2]}${match[3]}${_MASKED_HEADER_VALUE}${ending}`;
 }
 
 function _maskHeaderLines(text) {
-  const lines = text.split("\n");
-  const masked = lines.map(_maskHeaderLine);
-  return masked.every((line, i) => line === lines[i]) ? text : masked.join("\n");
+  const joined = _maskCliHeaders(text).split("\n").map(_maskHeaderLine).join("\n");
+  return joined === text ? text : joined;
 }
 
 function _maskHeaderMap(headers) {
@@ -10707,6 +10852,19 @@ function _maskHeaderMap(headers) {
     if (out === headers) out = { ...headers };
     out[name] = _MASKED_HEADER_VALUE;
   }
+  return out;
+}
+
+function _maskHeaderPairs(list) {
+  let out = list;
+  list.forEach((item, i) => {
+    const isPair = item && typeof item === "object" && !Array.isArray(item)
+      && typeof item.name === "string" && typeof item.value === "string"
+      && item.value !== "" && _isCredentialName(item.name);
+    if (!isPair) return;
+    if (out === list) out = list.slice();
+    out[i] = { ...item, value: _MASKED_HEADER_VALUE };
+  });
   return out;
 }
 
@@ -10736,8 +10894,11 @@ function _maskSecretHeaders(value) {
   if (!value || typeof value !== "object") return value;
   let out = value;
   for (const [key, item] of Object.entries(value)) {
-    const isHeaderMap = _HEADER_CONTAINER_RE.test(key) && item && typeof item === "object" && !Array.isArray(item);
-    const next = isHeaderMap ? _maskHeaderMap(item) : _maskSecretHeaders(item);
+    const inHeaderKey = _HEADER_CONTAINER_RE.test(key);
+    const isHeaderMap = inHeaderKey && item && typeof item === "object" && !Array.isArray(item);
+    const next = isHeaderMap
+      ? _maskHeaderMap(item)
+      : inHeaderKey && Array.isArray(item) ? _maskSecretHeaders(_maskHeaderPairs(item)) : _maskSecretHeaders(item);
     if (next === item) continue;
     if (out === value) out = { ...value };
     out[key] = next;
@@ -11049,7 +11210,7 @@ function renderApprovalRequest(frame) {
       const parsed = JSON.parse(cmdText);
       if (parsed && typeof parsed === "object") cmdText = JSON.stringify(_maskSecretHeaders(parsed), null, 2);
     } catch {
-      /* not JSON — keep as-is */
+      cmdText = _maskSecretHeaders(cmdText);
     }
     const pre = document.createElement("pre");
     pre.className = "cloud-chat-approval-cmd";

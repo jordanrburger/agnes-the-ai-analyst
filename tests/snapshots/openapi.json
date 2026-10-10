@@ -4013,6 +4013,20 @@
             ],
             "title": "Definition Hash"
           },
+          "filterable_dimensions": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Filterable Dimensions"
+          },
           "max_age_s": {
             "anyOf": [
               {
@@ -4034,6 +4048,17 @@
               }
             ]
           },
+          "reader_time_range": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reader Time Range"
+          },
           "reason": {
             "anyOf": [
               {
@@ -4044,6 +4069,17 @@
               }
             ],
             "title": "Reason"
+          },
+          "refresh_on_open": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Refresh On Open"
           },
           "scope": {
             "anyOf": [
@@ -5455,6 +5491,19 @@
             ],
             "title": "Reader Menu Hidden"
           },
+          "starter": {
+            "anyOf": [
+              {
+                "const": "report",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Start from an Artifact starter ('report'). Fills the design system and content system the instance recommends (when the caller can use them) and a skeleton document when no html or markdown is sent. Anything sent explicitly wins; design_system: null starts without a design system.",
+            "title": "Starter"
+          },
           "summary": {
             "anyOf": [
               {
@@ -6774,6 +6823,247 @@
           "total"
         ],
         "title": "ArtifactFacetsResponse",
+        "type": "object"
+      },
+      "ArtifactFilteredRun": {
+        "properties": {
+          "columns": {
+            "anyOf": [
+              {
+                "items": {},
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Columns"
+          },
+          "computed_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Computed At"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "filters": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The effective filters and resolved time range.",
+            "title": "Filters"
+          },
+          "mode": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mode"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "result_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Result Id"
+          },
+          "result_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Result Url"
+          },
+          "row_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Row Count"
+          },
+          "rows": {
+            "anyOf": [
+              {
+                "items": {},
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rows"
+          },
+          "run_key": {
+            "title": "Run Key",
+            "type": "string"
+          },
+          "share_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Share Id"
+          },
+          "status": {
+            "description": "running, ready or failed.",
+            "title": "Status",
+            "type": "string"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The artifact's title \u2014 author-written, untrusted text.",
+            "title": "Title"
+          },
+          "truncated": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Truncated"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          },
+          "verification": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArtifactVerification"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "verification_detail": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArtifactVerificationDetail"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "run_key",
+          "status"
+        ],
+        "title": "ArtifactFilteredRun",
+        "type": "object"
+      },
+      "ArtifactFilteredRunRequest": {
+        "properties": {
+          "filters": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Dimension -> value or list of values: strings, numbers, booleans or {\"date\": \"YYYY-MM-DD\"}. One type per key, no nulls, no duplicates, at most 8 keys and 100 values per key. Reader filters intersect the entry's own filters, never replace them.",
+            "title": "Filters"
+          },
+          "time_range": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "{from, to} ISO dates (UTC, half-open) or {last_days}; must lie within the entry's own range.",
+            "title": "Time Range"
+          }
+        },
+        "title": "ArtifactFilteredRunRequest",
         "type": "object"
       },
       "ArtifactLinkItem": {
@@ -9036,6 +9326,68 @@
         "title": "ArtifactRelatedCreated",
         "type": "object"
       },
+      "ArtifactStarter": {
+        "properties": {
+          "content_system": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content System"
+          },
+          "design_system": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Design System"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "notes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Notes",
+            "type": "array"
+          },
+          "queries": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Queries",
+            "type": "array"
+          },
+          "skeleton_html": {
+            "title": "Skeleton Html",
+            "type": "string"
+          },
+          "skeleton_markdown": {
+            "title": "Skeleton Markdown",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "notes",
+          "skeleton_html",
+          "skeleton_markdown",
+          "queries"
+        ],
+        "title": "ArtifactStarter",
+        "type": "object"
+      },
       "ArtifactStoreStatus": {
         "properties": {
           "backend": {
@@ -9303,6 +9655,50 @@
             ],
             "title": "Approved By Email"
           },
+          "certified_by_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Certified By Email"
+          },
+          "certified_query_slug": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Certified Query Slug"
+          },
+          "certified_query_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Certified Query Title"
+          },
+          "check_health": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Check Health"
+          },
           "checked_at": {
             "title": "Checked At",
             "type": "string"
@@ -9332,6 +9728,17 @@
           "kind": {
             "title": "Kind",
             "type": "string"
+          },
+          "last_check_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Check At"
           },
           "metric_id": {
             "anyOf": [
@@ -9403,6 +9810,17 @@
               }
             ],
             "title": "Approval Id"
+          },
+          "certification_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Certification Id"
           },
           "compiled_sql": {
             "anyOf": [
@@ -11515,6 +11933,19 @@
         "title": "BindGitRequest",
         "type": "object"
       },
+      "BindResult": {
+        "properties": {
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "title": "BindResult",
+        "type": "object"
+      },
       "Body_chat_upload_api_chat_uploads_post": {
         "properties": {
           "chat_id": {
@@ -13069,6 +13500,694 @@
           "icon_key"
         ],
         "title": "CategoryEntry",
+        "type": "object"
+      },
+      "CertifiedQueryCapabilities": {
+        "properties": {
+          "can_manage": {
+            "title": "Can Manage",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "can_manage"
+        ],
+        "title": "CertifiedQueryCapabilities",
+        "type": "object"
+      },
+      "CertifiedQueryCertification": {
+        "properties": {
+          "admin_override": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Admin Override"
+          },
+          "certification_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Certification Id"
+          },
+          "certified_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Certified At"
+          },
+          "certified_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Certified By"
+          },
+          "certified_by_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Certified By Email"
+          },
+          "definition_hash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Definition Hash"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "reference_owner": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OwnerRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "state": {
+            "enum": [
+              "certified",
+              "stale",
+              "uncertified"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state"
+        ],
+        "title": "CertifiedQueryCertification",
+        "type": "object"
+      },
+      "CertifiedQueryCertifyBody": {
+        "properties": {
+          "expected_definition_hash": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Expected Definition Hash",
+            "type": "string"
+          },
+          "expected_result": {
+            "additionalProperties": true,
+            "title": "Expected Result",
+            "type": "object"
+          },
+          "reference_params": {
+            "additionalProperties": true,
+            "title": "Reference Params",
+            "type": "object"
+          },
+          "tolerance": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tolerance"
+          }
+        },
+        "required": [
+          "expected_result",
+          "expected_definition_hash"
+        ],
+        "title": "CertifiedQueryCertifyBody",
+        "type": "object"
+      },
+      "CertifiedQueryCheckHealth": {
+        "properties": {
+          "health": {
+            "enum": [
+              "healthy",
+              "missing",
+              "lapsed"
+            ],
+            "title": "Health",
+            "type": "string"
+          },
+          "last_check_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Check At"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "enum": [
+                  "ok",
+                  "mismatch",
+                  "error"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          }
+        },
+        "required": [
+          "health"
+        ],
+        "title": "CertifiedQueryCheckHealth",
+        "type": "object"
+      },
+      "CertifiedQueryCheckQueued": {
+        "properties": {
+          "certification_id": {
+            "title": "Certification Id",
+            "type": "string"
+          },
+          "job_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Job Id"
+          },
+          "status": {
+            "const": "queued",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "certification_id"
+        ],
+        "title": "CertifiedQueryCheckQueued",
+        "type": "object"
+      },
+      "CertifiedQueryCreateBody": {
+        "properties": {
+          "metric_id": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Metric Id"
+          },
+          "parameters": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Parameters",
+            "type": "array"
+          },
+          "question": {
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Question",
+            "type": "string"
+          },
+          "slug": {
+            "maxLength": 63,
+            "minLength": 1,
+            "title": "Slug",
+            "type": "string"
+          },
+          "sql": {
+            "maxLength": 20000,
+            "minLength": 1,
+            "title": "Sql",
+            "type": "string"
+          },
+          "title": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "slug",
+          "title",
+          "question",
+          "sql"
+        ],
+        "title": "CertifiedQueryCreateBody",
+        "type": "object"
+      },
+      "CertifiedQueryDetail": {
+        "properties": {
+          "capabilities": {
+            "$ref": "#/components/schemas/CertifiedQueryCapabilities"
+          },
+          "certification": {
+            "$ref": "#/components/schemas/CertifiedQueryCertification"
+          },
+          "check": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CertifiedQueryCheckHealth"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "created_by": {
+            "title": "Created By",
+            "type": "string"
+          },
+          "created_by_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created By Email"
+          },
+          "definition_hash": {
+            "title": "Definition Hash",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "metric_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Metric Id"
+          },
+          "owner": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OwnerRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "parameters": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Parameters",
+            "type": "array"
+          },
+          "question": {
+            "title": "Question",
+            "type": "string"
+          },
+          "reference": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CertifiedQueryReference"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "slug": {
+            "title": "Slug",
+            "type": "string"
+          },
+          "sql": {
+            "title": "Sql",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "slug",
+          "title",
+          "question",
+          "parameters",
+          "definition_hash",
+          "created_by",
+          "created_at",
+          "updated_at",
+          "certification",
+          "capabilities",
+          "sql"
+        ],
+        "title": "CertifiedQueryDetail",
+        "type": "object"
+      },
+      "CertifiedQueryList": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/CertifiedQuerySummary"
+            },
+            "title": "Data",
+            "type": "array"
+          },
+          "has_more": {
+            "title": "Has More",
+            "type": "boolean"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "data",
+          "has_more"
+        ],
+        "title": "CertifiedQueryList",
+        "type": "object"
+      },
+      "CertifiedQueryOwnerBody": {
+        "properties": {
+          "owner": {
+            "maxLength": 320,
+            "minLength": 1,
+            "title": "Owner",
+            "type": "string"
+          }
+        },
+        "required": [
+          "owner"
+        ],
+        "title": "CertifiedQueryOwnerBody",
+        "type": "object"
+      },
+      "CertifiedQueryReference": {
+        "properties": {
+          "certification_id": {
+            "title": "Certification Id",
+            "type": "string"
+          },
+          "expected_result": {
+            "additionalProperties": true,
+            "title": "Expected Result",
+            "type": "object"
+          },
+          "params": {
+            "additionalProperties": true,
+            "title": "Params",
+            "type": "object"
+          },
+          "tolerance": {
+            "additionalProperties": true,
+            "title": "Tolerance",
+            "type": "object"
+          }
+        },
+        "required": [
+          "certification_id",
+          "params",
+          "expected_result",
+          "tolerance"
+        ],
+        "title": "CertifiedQueryReference",
+        "type": "object"
+      },
+      "CertifiedQueryRevokeBody": {
+        "properties": {
+          "reason": {
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "title": "CertifiedQueryRevokeBody",
+        "type": "object"
+      },
+      "CertifiedQuerySummary": {
+        "properties": {
+          "capabilities": {
+            "$ref": "#/components/schemas/CertifiedQueryCapabilities"
+          },
+          "certification": {
+            "$ref": "#/components/schemas/CertifiedQueryCertification"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "created_by": {
+            "title": "Created By",
+            "type": "string"
+          },
+          "created_by_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created By Email"
+          },
+          "definition_hash": {
+            "title": "Definition Hash",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "metric_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Metric Id"
+          },
+          "owner": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OwnerRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "parameters": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Parameters",
+            "type": "array"
+          },
+          "question": {
+            "title": "Question",
+            "type": "string"
+          },
+          "slug": {
+            "title": "Slug",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "slug",
+          "title",
+          "question",
+          "parameters",
+          "definition_hash",
+          "created_by",
+          "created_at",
+          "updated_at",
+          "certification",
+          "capabilities"
+        ],
+        "title": "CertifiedQuerySummary",
+        "type": "object"
+      },
+      "CertifiedQueryUpdateBody": {
+        "properties": {
+          "metric_id": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Metric Id"
+          },
+          "parameters": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parameters"
+          },
+          "question": {
+            "anyOf": [
+              {
+                "maxLength": 2000,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Question"
+          },
+          "sql": {
+            "anyOf": [
+              {
+                "maxLength": 20000,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sql"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          }
+        },
+        "title": "CertifiedQueryUpdateBody",
         "type": "object"
       },
       "ChainObservation": {
@@ -38048,6 +39167,49 @@
           "name"
         ],
         "title": "PluginResponse",
+        "type": "object"
+      },
+      "PolicyBody": {
+        "properties": {
+          "filterable_dimensions": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 8,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Filterable Dimensions"
+          },
+          "reader_time_range": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reader Time Range"
+          },
+          "refresh_on_open": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Refresh On Open"
+          }
+        },
+        "title": "PolicyBody",
         "type": "object"
       },
       "PolicyCompileRequest": {
@@ -64246,6 +65408,202 @@
           }
         },
         "summary": "Warmup Stream"
+      }
+    },
+    "/api/admin/certified-queries/{query_id}/check": {
+      "post": {
+        "description": "Queue an immediate check of a certified query's current certification (admin only).\n\nThe worker runs the reference parameters as the certification's owner and compares the\nresult with the stored expected result; read the outcome in `check` on the query detail.",
+        "operationId": "request_certified_query_check_api_admin_certified_queries__query_id__check_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "query_id",
+            "required": true,
+            "schema": {
+              "title": "Query Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CertifiedQueryCheckQueued"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Request Certified Query Check",
+        "tags": [
+          "certified-queries"
+        ]
+      }
+    },
+    "/api/admin/certified-query-owners/{query_id}": {
+      "delete": {
+        "description": "Remove the owner of a certified query (admin only). The current certification becomes stale.",
+        "operationId": "remove_certified_query_owner_api_admin_certified_query_owners__query_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "query_id",
+            "required": true,
+            "schema": {
+              "title": "Query Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Remove Certified Query Owner",
+        "tags": [
+          "certified-queries"
+        ]
+      },
+      "put": {
+        "description": "Assign (or replace) the owner of a certified query (admin only).\n\nThe query runs as its owner when it is certified, so a new owner makes the\nexisting certification stale until it is repeated.",
+        "operationId": "assign_certified_query_owner_api_admin_certified_query_owners__query_id__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "query_id",
+            "required": true,
+            "schema": {
+              "title": "Query Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CertifiedQueryOwnerBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CertifiedQuerySummary"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Assign Certified Query Owner",
+        "tags": [
+          "certified-queries"
+        ]
       }
     },
     "/api/admin/config-surface": {
@@ -92866,6 +94224,71 @@
         ]
       }
     },
+    "/api/artifact-starters/{kind}": {
+      "get": {
+        "description": "The starting point for a new artifact of this kind: the design system and content system an instance recommends (only ones the caller can use), and a skeleton with no queries.\n\nToday the only kind is `report`. A starter fills `POST /api/artifacts` when `starter` is sent; whatever the caller sends explicitly wins.",
+        "operationId": "get_artifact_starter_api_artifact_starters__kind__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "kind",
+            "required": true,
+            "schema": {
+              "title": "Kind",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtifactStarter"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Artifact Starter",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
     "/api/artifacts": {
       "get": {
         "description": "One page of the caller's artifacts list.\n\n``view``: ``mine`` (owned), ``shared`` (readable through a group grant, a\nCommenter/Editor role or instance-wide visibility, not owned), ``all``\n(both \u2014 the default), ``instance`` (every artifact; admins only, ``403``\notherwise). ``q`` searches title, owner name/email, the caller's own\ntags, the head version's summary and keywords and the text of the head\ndocument, ranked by relevance unless ``sort`` says otherwise (each row\nthen carries ``search_snippet``); ``tag`` filters to one\nof the caller's tags, ``keyword`` to one keyword of the head version.\n``owner`` is an exact ``owner_user_id`` filter (unlike ``q``, which only\nORs an owner name/email substring in with other fields) \u2014 an unknown id,\nor one whose artifacts are not visible to the caller, returns the same\nempty page as any other filter that matches nothing, never a 404.\nEach row adds ``owner_name``, ``owner_email``, ``via_group_ids``,\n``open_comments``, ``opens_total``/``opens_unique``\n(``null`` unless readership is on and the caller may see it),\n``my_tags`` and ``head_summary``/``head_keywords``/``head_summary_source``,\n``head_topics`` (up to two normalized topics), ``all_topics`` (every one), ``access_label`` and\n``created_by_agent_name``. ``keyword`` matches the normalized topic;\n``agent`` is an exact creating-agent id, ``made_by_agents`` keeps the\ncaller's own artifacts made by an agent, ``watching`` the ones the\ncaller watches. ``id`` is an exact artifact id, still subject to the\ncaller's visibility. A restricted principal gets ``400 person_only_filter``\nfor ``tag``, ``watching`` and ``made_by_agents``.",
@@ -95451,6 +96874,193 @@
           }
         },
         "summary": "Get Data Query",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/artifacts/{artifact_id}/data/{name}/runs": {
+      "post": {
+        "description": "Run a verified-metric entry with the caller's own filters.\n\n`200` with the result when an identical run is cached; `202` with the\n`run_key` and `result_url` to poll when it was queued (`shared` mode) or is\nalready in flight; `viewer` mode runs inline as the caller. Filters must be\nones the entry (`reader_filters`), the approved contract and the metric\nowner's live policy all allow (`403 filter_not_allowed`); values are typed\nand never coerced (`422 invalid_filters`). Counts against the artifact's and\nthe data identity's hourly filtered-run budgets and the daily refresh cap\n(`429`); a cache hit or a wait on an in-flight run costs nothing.",
+        "operationId": "create_filtered_run_api_artifacts__artifact_id__data__name__runs_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ArtifactFilteredRunRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtifactFilteredRun"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtifactFilteredRun"
+                }
+              }
+            },
+            "description": "The run was queued or is already in flight."
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Filtered Run",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/artifacts/{artifact_id}/data/{name}/runs/{run_key}": {
+      "get": {
+        "description": "One filtered run's state: `202` while it runs, `200` with rows and the\nverification projection when ready (or failed, with `error`). Only the\nprincipal that started the run can read it; an expired run is\n`404 run_not_found`. Every serve re-checks the artifact's access, the\napproval, the owner's live policy and the identity's table grants.",
+        "operationId": "get_filtered_run_api_artifacts__artifact_id__data__name__runs__run_key__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "run_key",
+            "required": true,
+            "schema": {
+              "title": "Run Key",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtifactFilteredRun"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtifactFilteredRun"
+                }
+              }
+            },
+            "description": "The run is still in flight."
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Filtered Run",
         "tags": [
           "artifacts"
         ]
@@ -98572,6 +100182,529 @@
         "summary": "Get Catalog Table Detail",
         "tags": [
           "catalog"
+        ]
+      }
+    },
+    "/api/certified-queries": {
+      "get": {
+        "description": "List certified queries the caller can read, with their certification state.\n\nA query is listed only when the caller can read every table its SQL reads.\nMetadata only: the SQL and the reference result are on the detail route.\nPages follow `next_cursor` while `has_more` is true.",
+        "operationId": "list_certified_queries_api_certified_queries_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "owner",
+            "required": false,
+            "schema": {
+              "default": "all",
+              "enum": [
+                "all",
+                "mine"
+              ],
+              "title": "Owner",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "state",
+            "required": false,
+            "schema": {
+              "default": "all",
+              "enum": [
+                "all",
+                "certified",
+                "stale",
+                "uncertified"
+              ],
+              "title": "State",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CertifiedQueryList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Certified Queries",
+        "tags": [
+          "certified-queries"
+        ]
+      },
+      "post": {
+        "description": "Create a certified query: a parameterised SELECT with a question it answers.\n\nThe query starts uncertified and without an owner. Placeholders are `$name`\nand are accepted only where a value stands; every one must be declared in\n`parameters` and every declared parameter must be used.",
+        "operationId": "create_certified_query_api_certified_queries_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CertifiedQueryCreateBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CertifiedQueryDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Certified Query",
+        "tags": [
+          "certified-queries"
+        ]
+      }
+    },
+    "/api/certified-queries/{query_id}": {
+      "delete": {
+        "description": "Delete a certified query (owner or admin). Its certifications are revoked and kept as history.",
+        "operationId": "delete_certified_query_api_certified_queries__query_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "query_id",
+            "required": true,
+            "schema": {
+              "title": "Query Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Certified Query",
+        "tags": [
+          "certified-queries"
+        ]
+      },
+      "get": {
+        "description": "One certified query: SQL, parameters and, for a caller allowed to see it, the reference result.",
+        "operationId": "get_certified_query_api_certified_queries__query_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "query_id",
+            "required": true,
+            "schema": {
+              "title": "Query Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CertifiedQueryDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Certified Query",
+        "tags": [
+          "certified-queries"
+        ]
+      },
+      "patch": {
+        "description": "Edit a certified query (owner or admin).\n\nA change to the SQL, the parameters or the metric changes the definition hash,\nso the current certification stops being current until the query is certified again.",
+        "operationId": "update_certified_query_api_certified_queries__query_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "query_id",
+            "required": true,
+            "schema": {
+              "title": "Query Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CertifiedQueryUpdateBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CertifiedQueryDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Update Certified Query",
+        "tags": [
+          "certified-queries"
+        ]
+      }
+    },
+    "/api/certified-queries/{query_id}/certification": {
+      "put": {
+        "description": "Certify a query against a reference result (owner or admin).\n\nThe query is run as its assigned owner with `reference_params` and compared with\n`expected_result` under `tolerance`. A mismatch answers 422 `reference_mismatch` with a\nbounded diff, a run that fails answers 422 `reference_execution_failed`, and 409\n`definition_changed` means the definition or the owner moved since the review.",
+        "operationId": "certify_certified_query_api_certified_queries__query_id__certification_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "query_id",
+            "required": true,
+            "schema": {
+              "title": "Query Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CertifiedQueryCertifyBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CertifiedQueryDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Certify Certified Query",
+        "tags": [
+          "certified-queries"
+        ]
+      }
+    },
+    "/api/certified-queries/{query_id}/certification/revoke": {
+      "post": {
+        "description": "Revoke the query's certifications (owner or admin). The rows stay as history.",
+        "operationId": "revoke_certification_api_certified_queries__query_id__certification_revoke_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "query_id",
+            "required": true,
+            "schema": {
+              "title": "Query Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CertifiedQueryRevokeBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CertifiedQueryDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Revoke Certification",
+        "tags": [
+          "certified-queries"
         ]
       }
     },
@@ -117031,6 +119164,81 @@
         ]
       }
     },
+    "/api/metric-approvals/{metric_id}/policy": {
+      "put": {
+        "description": "Set the live execution policy of a metric (owner or admin): whether reports refresh its numbers when a reader opens them, which approved dimensions readers may filter by, and whether readers may narrow the time range.\n\nSend only the fields to change. `filterable_dimensions` must be a subset\nof the dimensions of the metric's approved contract. The policy sits\noutside the definition hash: changing it never invalidates an approval or\na verified number, and it is checked again at admission and by the worker\nwhen a refresh or a filtered run executes.",
+        "operationId": "set_metric_policy_api_metric_approvals__metric_id__policy_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "metric_id",
+            "required": true,
+            "schema": {
+              "title": "Metric Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PolicyBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApprovalBlock"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Metric Policy",
+        "tags": [
+          "metrics"
+        ]
+      }
+    },
     "/api/metric-approvals/{metric_id}/preview": {
       "get": {
         "description": "Prefill an approval contract from the metric row so the approver can review and edit it.\n\n``definition_hash`` is the hash of the prefilled contract; ``metric_definition_hash``\ncovers the metric row alone and is accepted as ``expected_definition_hash`` when the\ncontract is edited before approving. Prefilled predicates come from the metric's\n``filters`` and must be compared with ``canonical_sql`` before approving.",
@@ -120368,7 +122576,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/BindResult"
+                }
               }
             },
             "description": "Successful Response"
@@ -136915,25 +139125,7 @@
     },
     "/artifacts/content-systems": {
       "get": {
-        "operationId": "artifacts_content_systems_page_artifacts_content_systems_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
+        "operationId": "artifacts_content_systems_alias_artifacts_content_systems_get",
         "responses": {
           "200": {
             "content": {
@@ -136944,19 +139136,9 @@
               }
             },
             "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
           }
         },
-        "summary": "Artifacts Content Systems Page",
+        "summary": "Artifacts Content Systems Alias",
         "tags": [
           "web"
         ]
@@ -137015,6 +139197,27 @@
           }
         },
         "summary": "Artifacts Content System Detail Page",
+        "tags": [
+          "web"
+        ]
+      }
+    },
+    "/artifacts/design-systems": {
+      "get": {
+        "operationId": "artifacts_design_systems_alias_artifacts_design_systems_get",
+        "responses": {
+          "200": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Artifacts Design Systems Alias",
         "tags": [
           "web"
         ]

@@ -1162,7 +1162,23 @@ class ArtifactsPgRepository:
                 "JOIN artifact_versions v ON v.artifact_id = a.id AND v.number = a.head_version AND v.state = 'live' "
                 "CROSS JOIN LATERAL jsonb_to_recordset(v.queries_metrics) "
                 "AS m(query_name text, metric_id text, approval_id text) "
-                "WHERE a.id = :id AND a.status <> 'trashed' AND v.queries_metrics IS NOT NULL"
+                "WHERE a.id = :id AND a.status <> 'trashed' AND v.queries_metrics IS NOT NULL "
+                "AND m.metric_id IS NOT NULL"
+            ),
+            {"id": artifact_id},
+        )
+        conn.execute(sa.text("DELETE FROM artifact_certified_query_usage WHERE artifact_id = :id"), {"id": artifact_id})
+        conn.execute(
+            sa.text(
+                "INSERT INTO artifact_certified_query_usage "
+                "(artifact_id, query_name, certified_query_id, certification_id) "
+                "SELECT a.id, m.query_name, m.certified_query_id, m.certification_id "
+                "FROM artifacts a "
+                "JOIN artifact_versions v ON v.artifact_id = a.id AND v.number = a.head_version AND v.state = 'live' "
+                "CROSS JOIN LATERAL jsonb_to_recordset(v.queries_metrics) "
+                "AS m(query_name text, certified_query_id text, certification_id text) "
+                "WHERE a.id = :id AND a.status <> 'trashed' AND v.queries_metrics IS NOT NULL "
+                "AND m.certified_query_id IS NOT NULL"
             ),
             {"id": artifact_id},
         )
@@ -2045,18 +2061,18 @@ class ArtifactsPgRepository:
         return GrantDiff(added=added, raised=raised, lowered=lowered, removed=removed)
 
     # -- quota counters ------------------------------------------------
-    def bump_counter(self, conn: Connection, scope: str, key: str, bucket: str) -> int:
+    def bump_counter(self, conn: Connection, scope: str, key: str, bucket: str, amount: int = 1) -> int:
         """Increment and read one counter atomically, in the caller's
         transaction — so a quota check and the write it guards commit or roll
         back together."""
         return int(
             conn.execute(
                 sa.text(
-                    "INSERT INTO artifact_counters (scope, key, bucket, value) VALUES (:s, :k, :b, 1) "
-                    "ON CONFLICT (scope, key, bucket) DO UPDATE SET value = artifact_counters.value + 1 "
+                    "INSERT INTO artifact_counters (scope, key, bucket, value) VALUES (:s, :k, :b, :n) "
+                    "ON CONFLICT (scope, key, bucket) DO UPDATE SET value = artifact_counters.value + :n "
                     "RETURNING value"
                 ),
-                {"s": scope, "k": key, "b": bucket},
+                {"s": scope, "k": key, "b": bucket, "n": amount},
             ).scalar_one()
         )
 

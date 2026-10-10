@@ -97,7 +97,9 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "agent_tool_approvals": ["agent_id", "grant_key"],
     "mcp_source_member_access": ["source_id"],
     "chat_upload_conversions": ["upload_id"],
+    "metric_execution_policies": ["metric_id"],
     "metric_owners": ["metric_id"],
+    "certified_query_checks": ["certification_id"],
     "mcp_source_status": ["source_id"],
     "agent_trigger_deliveries": ["trigger_id", "delivery_id"],
     "facts_llm_cache": ["cache_key"],  # 0097: content-hash LLM response cache (PG-only, but keep the map honest)
@@ -214,6 +216,7 @@ _PK_COLUMNS: dict[str, list[str]] = {
     # keep a plain "id" PK and need no entry.
     "artifact_data_snapshots": ["artifact_id", "query_name"],
     "artifact_metric_usage": ["artifact_id", "query_name"],
+    "artifact_certified_query_usage": ["artifact_id", "query_name"],
     # artifacts personal tags (0125) — PG-only with no DuckDB source; one
     # row per (user, artifact, tag), so the triple IS the identity.
     "artifact_user_tags": ["user_id", "artifact_id", "tag"],

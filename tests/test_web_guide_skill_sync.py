@@ -95,10 +95,6 @@ ALLOWED_EXTRA_PATHS: dict[str, str] = {
         "live SPA page (web/pages route record, legacy: false) with no Jinja route in "
         "app/web/router.py; the Schedules list reached from the Agents area"
     ),
-    "/artifacts/design-systems": (
-        "live SPA page (web/pages route record, legacy: false) with no Jinja route in "
-        "app/web/router.py; the design systems list reached from the Artifacts area"
-    ),
     "/me/issues": (
         "live SPA page (web/pages route record, legacy: false) with no Jinja route in "
         "app/web/router.py; the reporter's own issue list"

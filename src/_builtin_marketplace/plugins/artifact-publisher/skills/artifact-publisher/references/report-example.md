@@ -12,8 +12,8 @@ up and use its approved dimensions. Component reference:
 
 ```json
 {"schema": 1, "queries": [
-  {"name": "mrr_now", "metric": "revenue/mrr", "time_range": {"last_days": 1}, "max_rows": 1},
-  {"name": "mrr_by_country", "metric": "revenue/mrr", "dimensions": ["country"], "time_range": {"last_days": 1}, "max_rows": 20},
+  {"name": "mrr_now", "metric": "revenue/mrr", "time_range": {"last_days": 1}, "max_rows": 1, "reader_filters": ["country"]},
+  {"name": "mrr_by_country", "metric": "revenue/mrr", "dimensions": ["country"], "time_range": {"last_days": 1}, "max_rows": 20, "reader_filters": ["country"]},
   {"name": "mrr_trend", "metric": "revenue/mrr", "time_range": {"last_days": 180}, "grain": "month", "max_rows": 12},
   {"name": "mrr_plan", "sql": "SELECT 120000 AS plan", "description": "Plan figure agreed for the quarter"}
 ]}
@@ -52,13 +52,15 @@ entries are verified while their approval holds.
 
 <!-- cs:status -->
 <h2>Status against target</h2>
+<agnes-filter for="mrr_kpi,mrr_countries" dimension="country" label="Country"
+              options="CZ,DE,US"></agnes-filter>
 <div class="kpis">
-  <agnes-kpi query="mrr_now" value="value" label="Monthly recurring revenue"
+  <agnes-kpi id="mrr_kpi" query="mrr_now" value="value" label="Monthly recurring revenue"
              format="currency" unit="USD" target-query="mrr_plan" target-value="plan"
              at-risk="0.03" off-track="0.08"></agnes-kpi>
 </div>
 <agnes-chart query="mrr_trend" type="line" x="period" y="value"></agnes-chart>
-<agnes-table query="mrr_by_country" columns="country,value" labels="Country,MRR"></agnes-table>
+<agnes-table id="mrr_countries" query="mrr_by_country" columns="country,value" labels="Country,MRR"></agnes-table>
 
 <!-- cs:problems -->
 <h2>Problems and likely causes</h2>

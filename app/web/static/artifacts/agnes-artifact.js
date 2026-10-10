@@ -190,13 +190,17 @@
     return { "Authorization": "Bearer " + token, "Accept": "application/json" };
   }
 
-  function send(path, method) {
+  function send(path, method, payload) {
     var init = {
       method: method,
       headers: headers(),
       credentials: "omit",       /* the token is the only authority; see above */
       cache: "no-store"
     };
+    if (payload !== undefined) {
+      init.headers["Content-Type"] = "application/json";
+      init.body = JSON.stringify(payload);
+    }
     return fetch(base + path, init).then(function (response) {
       return response.json().catch(function () { return {}; }).then(function (body) {
         if (!response.ok) {
@@ -219,14 +223,15 @@
     /* Disconnected: nothing will be answered, so nothing is sent. */
     if (disconnected) { return Promise.reject(disconnectedError()); }
     var method = (options && options.method) || "GET";
+    var payload = options && options.body;
     var ready = (token && renewAt && Date.now() >= renewAt && !disconnected)
       ? renew().catch(function () { /* the call below reports it */ })
       : Promise.resolve();
     return ready.then(function () {
       if (disconnected) { throw disconnectedError(); }
-      return send(path, method).catch(function (error) {
+      return send(path, method, payload).catch(function (error) {
         if (!token || disconnected || error.status !== 403 || error.code !== "invalid_data_token") { throw error; }
-        return renew().then(function () { return send(path, method); }, function () { throw error; });
+        return renew().then(function () { return send(path, method, payload); }, function () { throw error; });
       });
     });
   }
@@ -315,6 +320,60 @@
     });
   }
 
+  var RUN_WAIT_MS = 120000;
+
+  function runResult(body) {
+    return {
+      rows: body.rows || [],
+      columns: body.columns || [],
+      verification: body.verification || null,
+      result_id: body.result_id || null,
+      filters_echo: body.filters || null,
+      truncated: !!body.truncated,
+      refreshed_at: body.computed_at || null,
+      run_key: body.run_key || null
+    };
+  }
+
+  function followRun(name, runKey) {
+    var started = Date.now();
+    var delay = 500;
+    return new Promise(function (resolve, reject) {
+      function poll() {
+        call("/" + encodeURIComponent(name) + "/runs/" + encodeURIComponent(runKey), { method: "GET" }).then(function (body) {
+          if (body.status === "ready") { resolve(runResult(body)); return; }
+          if (body.status === "failed") {
+            var failed = helperError("run_failed", body.error || "the run failed");
+            failed.detail = body;
+            reject(failed);
+            return;
+          }
+          if (Date.now() - started + delay > RUN_WAIT_MS) { reject(helperError("run_timeout", "the filtered run took too long")); return; }
+          window.setTimeout(poll, delay);
+          delay = Math.min(Math.round(delay * 1.5), 5000);
+        }, reject);
+      }
+      window.setTimeout(poll, delay);
+    });
+  }
+
+  function autoRefresh() {
+    var queries = (manifest && manifest.queries) || [];
+    var due = false;
+    for (var i = 0; i < queries.length; i++) {
+      if (queries[i].auto_refresh_due) { due = true; }
+    }
+    if (!due || disconnected || refreshing) { return; }
+    call("/auto-refresh", { method: "POST" }).then(function (body) {
+      if (!body || !body.enqueued || !body.job_id) { return; }
+      return waitForJob(body.job_id, body.max_wait_s).then(function (job) {
+        if (job && job.status === "pending") { return; }
+        cache = {};
+        return loadManifest().then(announce);
+      });
+    }).catch(function () {});
+  }
+
   function queryEntry(name) {
     var queries = (manifest && manifest.queries) || [];
     for (var i = 0; i < queries.length; i++) {
@@ -343,6 +402,21 @@
           fetchedAt[name] = Date.now();
           return body;
         });
+    },
+
+    run: function (name, options) {
+      var payload = {};
+      if (options && options.filters) { payload.filters = options.filters; }
+      if (options && options.time_range) { payload.time_range = options.time_range; }
+      return call("/" + encodeURIComponent(name) + "/runs", { method: "POST", body: payload }).then(function (body) {
+        if (body.status === "ready") { return runResult(body); }
+        if (body.status === "failed") {
+          var failed = helperError("run_failed", body.error || "the run failed");
+          failed.detail = body;
+          throw failed;
+        }
+        return followRun(name, body.run_key);
+      });
     },
 
     verification: function (name) {
@@ -534,6 +608,7 @@
     loadManifest().then(function () {
       announce();
       document.dispatchEvent(new CustomEvent("agnes:data", { detail: Agnes.freshness() }));
+      autoRefresh();
     }, function () { /* no data is not a reason to break the document */ });
   }
 })();

@@ -1,4 +1,4 @@
-"""Artifacts web section — `/artifacts`, `/artifacts/design-systems`,
+"""Artifacts web section — `/artifacts`, the content system pages,
 `/artifacts/{id}` (plan Task 11, spec §19).
 
 Same DuckDB-side-service-faked idiom as `tests/test_artifacts_api.py`
@@ -63,11 +63,6 @@ def _fake_effective_level(user, artifact):
     if artifact["visibility"] == "instance" and artifact["instance_audience"] == "everyone":
         return "read"
     return None
-
-
-@pytest.fixture
-def fake_imports(web_client) -> FakeExampleImportsRepo:
-    return web_client.example_imports
 
 
 @pytest.fixture
@@ -165,20 +160,11 @@ def test_artifacts_page_redirects_when_disabled(web_client, owner_headers, fake_
     assert r.headers["location"] == "/"
 
 
-# ---------------------------------------------------------------------------
-# /artifacts/design-systems
-# ---------------------------------------------------------------------------
-def test_design_systems_page_renders_when_enabled(web_client, owner_headers):
-    r = web_client.get("/artifacts/design-systems", headers=owner_headers)
-    assert r.status_code == 200
-    assert "Design systems" in r.text
-
-
-def test_design_systems_page_redirects_when_disabled(web_client, owner_headers, fake_config, monkeypatch):
-    fake_config["enabled"] = False
-    monkeypatch.setattr("app.instance_config.artifacts_config", lambda: fake_config)
-    r = web_client.get("/artifacts/design-systems", headers=owner_headers, follow_redirects=False)
-    assert r.status_code == 302
+@pytest.mark.parametrize("place", ["design-systems", "content-systems"])
+def test_the_systems_galleries_redirect_to_their_artifacts_tab(web_client, owner_headers, place):
+    r = web_client.get(f"/artifacts/{place}?view=mine&q=report", headers=owner_headers, follow_redirects=False)
+    assert r.status_code == 308
+    assert r.headers["location"] == f"/artifacts?view={place}&q=report"
 
 
 # ---------------------------------------------------------------------------
@@ -1272,30 +1258,6 @@ def test_artifact_settings_return_to_the_list_only(web_client, owner_headers, fa
         assert "evil.example" not in page
 
 
-def test_content_systems_tab_is_on_the_content_systems_page(web_client, owner_headers):
-    text = web_client.get("/artifacts/content-systems", headers=owner_headers).text
-    assert 'href="/artifacts/content-systems"' in text
-    assert "Content systems (" in text
-
-
-def test_content_systems_gallery_redirects_when_disabled(web_client, owner_headers, fake_config):
-    fake_config["enabled"] = False
-    r = web_client.get("/artifacts/content-systems", headers=owner_headers, follow_redirects=False)
-    assert r.status_code == 302
-
-
-def test_content_systems_add_modal_markup(web_client, owner_headers):
-    text = web_client.get("/artifacts/content-systems", headers=owner_headers).text
-    for needle in (
-        'id="cs-add-btn"',
-        'id="cs-add-modal"',
-        'id="cs-add-prompt"',
-        'id="cs-add-copy"',
-        "artifact-content-systems",
-    ):
-        assert needle in text, needle
-
-
 def test_content_system_detail_renders_guide(web_client, owner_headers):
     r = web_client.get("/artifacts/content-systems/data-report", headers=owner_headers)
     assert r.status_code == 200
@@ -1310,67 +1272,6 @@ def test_content_system_detail_by_ref(web_client, owner_headers):
 
 def test_content_system_detail_unknown_is_404(web_client, owner_headers):
     assert web_client.get("/artifacts/content-systems/no-such-thing", headers=owner_headers).status_code == 404
-
-
-def test_content_system_gallery_and_tab_count_are_not_truncated(web_client, owner_headers, monkeypatch):
-    from src.content_systems import resolve, starters
-
-    ref = starters.latest_versions()[0].ref
-    summaries = [{"ref": ref} for _ in range(250)]
-    monkeypatch.setattr(
-        resolve, "list_available", lambda viewer, *, limit=50, offset=0: summaries[offset : offset + limit]
-    )
-    text = web_client.get("/artifacts/content-systems", headers=owner_headers).text
-    assert "Content systems (250)" in text
-    assert text.count('class="csg-card"') == 250
-
-
-def test_gallery_card_shows_example_title(web_client, owner_headers, monkeypatch):
-    monkeypatch.setattr("src.content_systems.starters.example_markdown", lambda slug: "# Zebra Quarterly\n\nbody")
-    text = web_client.get("/artifacts/content-systems", headers=owner_headers).text
-    assert "Example:" in text and "Zebra Quarterly" in text
-
-
-def test_add_content_system_prompt_asks_for_type_or_style(web_client, owner_headers):
-    text = web_client.get("/artifacts/content-systems", headers=owner_headers).text
-    prompt = text.split('id="cs-add-prompt"')[1].split("</textarea>")[0]
-    assert "document type" in prompt and "writing style" in prompt
-
-
-def _import_example(fake_service, fake_imports, slug, *, owner="admin1", visibility="instance", audience="everyone"):
-    pub = fake_service.create(
-        actor={"id": owner},
-        title=f"Example {slug}",
-        content={"markdown": f"# Example {slug}"},
-        visibility=visibility,
-        instance_audience=audience,
-        reader_menu=True,
-        password=None,
-        design_system_ref=None,
-    )
-    fake_imports.upsert(slug, pub["id"], 1, "digest", owner)
-    return pub
-
-
-def test_gallery_card_links_the_example_artifact_when_imported(web_client, owner_headers, fake_service, fake_imports):
-    pub = _import_example(fake_service, fake_imports, "runbook")
-    r = web_client.get("/artifacts/content-systems", headers=owner_headers)
-    assert r.status_code == 200, r.text[:800]
-    text = r.text
-    card = text.split('data-content-system="agnes/runbook@')[1].split("</article>")[0]
-    assert "Open the example artifact" in card
-    assert pub["share_id"] in card or pub["id"] in card
-    other = text.split('data-content-system="agnes/data-report@')[1].split("</article>")[0]
-    assert "Open the example artifact" not in other
-
-
-def test_gallery_hides_the_example_link_from_a_viewer_who_may_not_open_it(
-    web_client, owner_headers, fake_service, fake_imports
-):
-    _import_example(fake_service, fake_imports, "runbook", audience="shared")
-    text = web_client.get("/artifacts/content-systems", headers=owner_headers).text
-    card = text.split('data-content-system="agnes/runbook@')[1].split("</article>")[0]
-    assert "Open the example artifact" not in card
 
 
 def _make_public_pub(fake_service, title="Public doc"):

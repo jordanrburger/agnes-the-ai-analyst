@@ -29,7 +29,7 @@ All your artifacts, and the ones shared with you, are listed at
 
 ## Creating one
 
-There are three ways in:
+There are four ways in:
 
 - **From a chat.** Ask {{ brand }} to write the result as an HTML or
   Markdown file ("put this analysis in a one-page HTML report"). An `.html`
@@ -40,9 +40,16 @@ There are three ways in:
 - **Directly.** At [Artifacts](/artifacts), choose **New artifact** and
   upload an HTML or Markdown file, or paste Markdown.
 
+- **A new report.** At [Artifacts](/artifacts), choose **New report**. {{ brand }}
+  opens a chat and builds a decision report from your organization's starter:
+  the recommended design system and document type, and a skeleton whose numbers
+  say "not configured" until {{ brand }} connects them to your data.
+
 A **design system** gives an artifact your organization's colours, fonts and
 components. Browse the available ones at
-[Design systems](/artifacts/design-systems). A new version keeps the design
+[Design systems](/artifacts?view=design-systems). Select one to see its
+details beside the list, a prompt to give your agent, **Use in new artifact**
+and its style guide. A new version keeps the design
 system of the version it was based on; change it, or remove it, only when
 you publish the version that should differ.
 
@@ -89,28 +96,32 @@ agnes content-system check agnes/plain-language@1 --markdown report.md --languag
 agnes artifact create --markdown report.md --content-system agnes/data-report@2 --writing-style agnes/plain-language@1
 ```
 
-Browse them all at [Content systems](/artifacts/content-systems), in two
-groups: **Document types** and **Writing styles**. A document type's card shows
-what it is for, when to use it and when not to, and its outline, with optional
-sections marked; **Open guide and example** shows the full guide and a worked
-example, a fictional company written in that document type, which you can also
-copy as Markdown. A writing style's card shows what it is for, its languages and
-its limits; **Open guide** shows its rules, the words to avoid and what to use
-instead, before-and-after examples and its checklist, and for a built-in style
-the same article written in that style. When an administrator has imported the
-worked examples, a document type's card and page also link **Open the example
-artifact**, and a style's page links the showcase article opened on that style.
-Administrators see an **Import worked examples** button on this page until all
-of them are imported; importing never overwrites an example someone changed.
+Browse them all under [Content systems](/artifacts?view=content-systems), a
+tab of the Artifacts page, in two groups: **Document types** and **Writing
+styles**. The ⓘ beside the title explains how the three choices fit together.
+Each card says when to use it. Select one to see its details beside the list:
+what it is for, what it is a good fit and not a fit for, a document type's
+outline or a writing style's limits, **Copy chat prompt** to ask your agent for
+it, and **Use in new artifact**, which opens **New artifact** with it already
+picked. **Open the full guide and example** on a document type shows
+the full guide, its outline with optional sections marked, and a worked example,
+a fictional company written in that document type, which you can also copy as
+Markdown. **Open the full guide** on a writing style shows its rules, the words to avoid
+and what to use instead, before-and-after examples and its checklist, and for a
+built-in style the same article written in that style. When an administrator has
+imported the worked examples, a document type's page also links **Open the
+example artifact**, and a style's page links the showcase article opened on that
+style. Administrators add them with **Add worked examples** on the
+Content systems tab; importing never overwrites an example someone changed.
 
 To add your own, choose **Add content system**. A content system is best
 written with an AI agent (Claude Code, Codex or the {{ brand }} chat): describe
 whether you want a document type or a writing style and who reads the result, and the agent drafts it following the
 `artifact-content-systems` skill, checks it, and publishes it to the Store. The
-dialog has a ready prompt to copy. Likewise, **New design system** on
-[Design systems](/artifacts/design-systems) leads with a prompt for building one
-with an agent, and still offers an empty design system if you prefer to start
-from scratch.
+panel has a ready prompt to copy. Likewise, **New design system** on the
+[Design systems](/artifacts?view=design-systems) tab leads with a prompt for
+building one with an agent, and still offers an empty design system if you
+prefer to start from scratch.
 
 ## Sharing
 
@@ -402,7 +413,29 @@ revoked or the metric changes, its rows are withheld until you publish a new
 version. Readers open *Check numbers* in the document menu to see, on a page
 the document's author cannot change, who approved the metric, how old the data
 is and when it expires. An approved metric is needed to publish one; ask the
-metric's owner in the metric catalog.
+metric's owner in the metric catalog. The owner can also let reports refresh
+that metric's numbers when someone opens a report (**Refresh when a reader opens
+a report** on the metric's page); only numbers from approved metrics that are
+due are refreshed, and never numbers from your own SQL.
+
+**Filters for readers.** An entry that uses an approved metric can let readers
+narrow its numbers: list the dimensions in `reader_filters` (and set
+`reader_time_range` to let them change the dates) in `queries.json`. The
+metric's owner decides which of its approved dimensions readers may really
+filter by, on the metric's page, and can switch that off at any time. A
+reader's filter narrows what the entry already shows and can never widen it;
+a filter that matches nothing returns no rows. A filtered number in a shared
+report is verified like any other and can be inspected in *Check numbers*
+while it is kept; a number computed for one reader in a per-reader report
+stays unverified. From the command line use `agnes artifact query <id> <name>
+--filter region=EMEA --from 2026-01-01 --to 2026-04-01`.
+
+A query can also name a certified query by its slug, with fixed parameters.
+It needs a current certification to publish, and its number is marked
+*verified* only while that certification stands, its daily check passes and
+the artifact's data runs under the account the query was certified as. If the
+artifact runs as a different account, such as a service account, the number is
+shown as unverified.
 
 **Report components.** When an assistant builds a report for you, it can use
 ready-made elements for live numbers: a KPI card with a target, a table, a
@@ -412,6 +445,13 @@ a target the author chose. *Verified number*, *Not verified* or *Lapsed* is
 {{ brand }}'s statement about where the number comes from. A number is shown
 as *Unknown* rather than green whenever the data cannot support a status.
 Open *Check numbers* in the document menu to see the proof.
+
+A report can also offer filters, such as a region or a period. Choosing one
+re-runs the numbers it covers and shows what was applied; while it runs the
+cards say so instead of showing old numbers. A card the filter does not
+apply to says *Filter not applicable*, and a target that ignores the filter
+says so. *Reset* returns to the report as published, and *Check numbers*
+opens the proof of exactly the filtered result.
 
 **For authors: binding charts to their data.** For **Pick** and **Region**
 to hand {{ brand }} the numbers behind an element, the element must say

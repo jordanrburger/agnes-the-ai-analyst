@@ -123,10 +123,24 @@ class Query:
     max_rows: int
     metric: dict[str, Any] | None = None
     pin: dict[str, Any] | None = None
+    reader_filters: tuple[str, ...] = ()
+    reader_time_range: bool = False
+    certified: dict[str, Any] | None = None
 
     @property
     def metric_id(self) -> str:
         return str((self.metric or {})["id"])
+
+    @property
+    def certified_slug(self) -> str:
+        return str((self.certified or {})["slug"])
+
+    @property
+    def pinned_tables(self) -> list[str]:
+        pin = self.pin or {}
+        if self.certified is not None:
+            return [str(t) for t in pin.get("tables") or []]
+        return [str(pin["table"])] if pin.get("table") else []
 
     @property
     def request(self) -> dict[str, Any]:
@@ -139,6 +153,18 @@ class Query:
         }
 
     def as_dict(self) -> dict[str, Any]:
+        if self.certified is not None:
+            out_certified: dict[str, Any] = {
+                "name": self.name,
+                "sql": None,
+                "description": self.description,
+                "max_rows": self.max_rows,
+                "certified_query": self.certified_slug,
+                "params": dict(self.certified.get("params") or {}),
+            }
+            if self.pin is not None:
+                out_certified["pin"] = dict(self.pin)
+            return out_certified
         if self.metric is None:
             return {"name": self.name, "sql": self.sql, "description": self.description, "max_rows": self.max_rows}
         out: dict[str, Any] = {
@@ -151,6 +177,10 @@ class Query:
         }
         if self.pin is not None:
             out["pin"] = dict(self.pin)
+        if self.reader_filters:
+            out["reader_filters"] = list(self.reader_filters)
+        if self.reader_time_range:
+            out["reader_time_range"] = True
         return out
 
 
@@ -183,6 +213,17 @@ class Manifest:
             if q.metric is not None and q.pin is not None
         ]
 
+    def certified_usage(self) -> list[dict[str, str]]:
+        return [
+            {
+                "query_name": q.name,
+                "certified_query_id": str((q.pin or {})["certified_query_id"]),
+                "certification_id": str((q.pin or {})["certification_id"]),
+            }
+            for q in self.queries
+            if q.certified is not None and q.pin is not None
+        ]
+
     def get(self, name: str) -> Query | None:
         for query in self.queries:
             if query.name == name:
@@ -201,10 +242,14 @@ EMPTY = Manifest(queries=())
 
 
 MetricPinner = Callable[[Query], tuple[Query, str]]
+CertifiedPinner = Callable[[Query], tuple[Query, str]]
 
 _AUTHOR_REFUSED_KEYS = ("pin", "pins", "approval_id", "definition_hash", "evidence", "compiled_sql", "verification")
 _METRIC_PARAM_KEYS = ("dimensions", "filters", "time_range", "grain")
 _PIN_KEYS = ("approval_id", "definition_hash", "table")
+_READER_KEYS = ("reader_filters", "reader_time_range")
+MAX_READER_FILTERS = 8
+_CERTIFIED_PIN_KEYS = ("certified_query_id", "certification_id", "definition_hash", "reference_owner_user_id")
 
 
 def parse_manifest(raw: Any) -> Manifest:
@@ -226,6 +271,7 @@ def validate_manifest(
     catalog: Any,
     trusted: bool = False,
     metric_pinner: MetricPinner | None = None,
+    certified_pinner: CertifiedPinner | None = None,
 ) -> Manifest:
     """Validate a query manifest, or raise :class:`InvalidQueries` (422).
 
@@ -253,21 +299,24 @@ def validate_manifest(
     resolved: list[Query] = []
     for index, query in enumerate(manifest.queries):
         checked_sql = query.sql
-        if query.metric is not None:
+        if query.metric is not None or query.certified is not None:
             if trusted:
-                table = str((query.pin or {}).get("table") or "")
-                if table in remote_ids:
-                    findings.append(
-                        {"index": index, "name": query.name, "error": f"{table} is a remote table; {remote_hint}"}
-                    )
+                for table in query.pinned_tables:
+                    if table in remote_ids:
+                        findings.append(
+                            {"index": index, "name": query.name, "error": f"{table} is a remote table; {remote_hint}"}
+                        )
+                        break
                 resolved.append(query)
                 continue
-            if metric_pinner is None:
-                findings.append({"index": index, "name": query.name, "error": "metric queries are not supported here"})
+            pinner = metric_pinner if query.metric is not None else certified_pinner
+            if pinner is None:
+                kind = "metric" if query.metric is not None else "certified query"
+                findings.append({"index": index, "name": query.name, "error": f"{kind} entries are not supported here"})
                 resolved.append(query)
                 continue
             try:
-                query, checked_sql = metric_pinner(query)
+                query, checked_sql = pinner(query)
             except MetricRefused as exc:
                 findings.append({"index": index, "name": query.name, "error": str(exc)})
                 resolved.append(query)
@@ -280,8 +329,10 @@ def validate_manifest(
                 (checked_sql, rows_fingerprint),
                 lambda sql=checked_sql: _remote_reference(sql, remote_rows),
             )
-            if remote is None and query.metric is not None and str((query.pin or {}).get("table") or "") in remote_ids:
-                remote = f"{(query.pin or {})['table']} is a remote table"
+            if remote is None:
+                pinned_remote = next((t for t in query.pinned_tables if t in remote_ids), None)
+                if pinned_remote is not None:
+                    remote = f"{pinned_remote} is a remote table"
             if remote is not None:
                 error = f"{remote}; {remote_hint}"
         if error is not None:
@@ -336,21 +387,27 @@ def _shape(raw: Any, *, collect: bool = False, trusted: bool = False) -> tuple[M
         max_rows = item.get("max_rows", DEFAULT_MAX_ROWS)
         metric_id = item.get("metric")
         is_metric = metric_id is not None
+        certified_slug = item.get("certified_query")
+        is_certified = certified_slug is not None
         error: str | None = None
         if not isinstance(name, str) or not NAME_RE.match(name):
             error = "name must match ^[a-z][a-z0-9_]{0,63}$"
         elif name in seen:
             error = "duplicate query name"
-        elif is_metric and sql is not None:
-            error = "give exactly one of sql or metric"
+        elif sum(value is not None for value in (sql, metric_id, certified_slug)) > 1:
+            error = "give exactly one of sql, metric or certified_query"
         elif not trusted and any(key in item for key in _AUTHOR_REFUSED_KEYS):
             error = "pins, approvals, evidence and compiled SQL are set by Agnes, not by the bundle"
         elif is_metric:
             error = _metric_error(item, metric_id, trusted)
-        elif any(key in item for key in _METRIC_PARAM_KEYS):
-            error = "dimensions, filters, time_range and grain only apply to a metric query"
+        elif is_certified:
+            error = _certified_error(item, certified_slug, trusted)
+        elif "params" in item:
+            error = "params only apply to a certified query"
+        elif any(key in item for key in (*_METRIC_PARAM_KEYS, *_READER_KEYS)):
+            error = "dimensions, filters, time_range, grain, reader_filters and reader_time_range only apply to a metric query"
         elif not isinstance(sql, str) or not sql.strip():
-            error = "give exactly one of sql or metric"
+            error = "give exactly one of sql, metric or certified_query"
         elif len(sql) > MAX_SQL_CHARS:
             error = f"sql is longer than {MAX_SQL_CHARS} characters"
         if error is None and description is not None and not isinstance(description, str):
@@ -366,6 +423,18 @@ def _shape(raw: Any, *, collect: bool = False, trusted: bool = False) -> tuple[M
             continue
         assert isinstance(name, str)
         seen.add(name)
+        if is_certified:
+            queries.append(
+                Query(
+                    name=name,
+                    sql="",
+                    description=description,
+                    max_rows=int(max_rows),
+                    certified={"slug": str(certified_slug), "params": dict(item.get("params") or {})},
+                    pin=dict(item["pin"]) if trusted and isinstance(item.get("pin"), dict) else None,
+                )
+            )
+            continue
         if is_metric:
             queries.append(
                 Query(
@@ -381,6 +450,8 @@ def _shape(raw: Any, *, collect: bool = False, trusted: bool = False) -> tuple[M
                         "grain": item.get("grain"),
                     },
                     pin=dict(item["pin"]) if trusted and isinstance(item.get("pin"), dict) else None,
+                    reader_filters=tuple(item.get("reader_filters") or ()),
+                    reader_time_range=bool(item.get("reader_time_range")),
                 )
             )
             continue
@@ -403,10 +474,39 @@ def _metric_error(item: dict[str, Any], metric_id: Any, trusted: bool) -> str | 
         return "time_range is required for a metric query"
     if grain is not None and not isinstance(grain, str):
         return "grain must be a string"
+    reader_filters, reader_time_range = (item.get(k) for k in _READER_KEYS)
+    if reader_filters is not None and (
+        not isinstance(reader_filters, list)
+        or len(reader_filters) > MAX_READER_FILTERS
+        or any(not isinstance(d, str) for d in reader_filters)
+        or len(set(reader_filters)) != len(reader_filters)
+    ):
+        return f"reader_filters must be a list of at most {MAX_READER_FILTERS} unique dimension names"
+    if reader_time_range is not None and not isinstance(reader_time_range, bool):
+        return "reader_time_range must be true or false"
     if trusted:
         pin = item.get("pin")
         if not isinstance(pin, dict) or not all(isinstance(pin.get(k), str) and pin[k] for k in _PIN_KEYS):
             return "a stored metric query carries its pin"
+    return None
+
+
+def _certified_error(item: dict[str, Any], slug: Any, trusted: bool) -> str | None:
+    if not isinstance(slug, str) or not slug.strip() or len(slug) > 256:
+        return "certified_query must be a certified query slug"
+    if any(key in item for key in _METRIC_PARAM_KEYS):
+        return "dimensions, filters, time_range and grain only apply to a metric query"
+    params = item.get("params")
+    if params is not None and not isinstance(params, dict):
+        return "params must be an object"
+    if trusted:
+        pin = item.get("pin")
+        if (
+            not isinstance(pin, dict)
+            or not all(isinstance(pin.get(k), str) and pin[k] for k in _CERTIFIED_PIN_KEYS)
+            or not isinstance(pin.get("tables"), list)
+        ):
+            return "a stored certified query entry carries its pin"
     return None
 
 
