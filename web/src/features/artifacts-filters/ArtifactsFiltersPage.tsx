@@ -49,12 +49,7 @@ import {
   useDisplay,
   type DisplayPrefs,
 } from './Display'
-import {
-  ArtifactExamples,
-  ArtifactExamplesButton,
-  copyText,
-  useArtifactsGuide,
-} from './ArtifactExamples'
+import { ArtifactExamples, ArtifactExamplesButton, useArtifactsGuide } from './ArtifactExamples'
 import { ArtifactPreview } from './ArtifactPreview'
 import {
   AddContentSystemPanel,
@@ -346,6 +341,14 @@ export function ArtifactsFiltersPage({
   const selectedContentSystem = isContentSystems
     ? allContentSystems.find((row) => contentSystemKey(row) === search.sel)
     : undefined
+  const revealedSelection = useRef(false)
+  useEffect(() => {
+    if (revealedSelection.current || !selectedContentSystem) return
+    revealedSelection.current = true
+    document
+      .querySelector<HTMLElement>(`[data-row-title="${CSS.escape(search.sel ?? '')}"]`)
+      ?.scrollIntoView({ block: 'center' })
+  }, [selectedContentSystem, search.sel])
   const allDesignSystems: DesignSystemRow[] = designSystems.data?.data ?? []
   const designSystemRows = allDesignSystems.filter((row) => matchesDesignSystem(row, search.q))
   const examples = useQuery({
@@ -506,12 +509,7 @@ export function ArtifactsFiltersPage({
       document.activeElement instanceof HTMLElement ? document.activeElement : null
     setNewArtifactOpen(true)
   }
-  const copyChatPrompt = (prompt: string) => {
-    copyText(prompt).then(
-      () => toast.success('Prompt copied', { description: prompt }),
-      () => toast.error('Your browser blocked the clipboard'),
-    )
-  }
+
   useEffect(() => {
     if (newArtifactRequest > 0) setNewArtifactOpen(true)
   }, [newArtifactRequest])
@@ -636,11 +634,12 @@ export function ArtifactsFiltersPage({
   const shownCount = reveal.key === scopeKey ? reveal.count : RENDER_STEP
   const [focusRequest, setFocusRequest] = useState<FocusRequest | undefined>()
   const focusSeq = useRef(0)
-  const selectedFromList = search.sel ? loaded.find((r) => r.id === search.sel) : undefined
+  const selectedFromList =
+    search.sel && !isLibrary ? loaded.find((r) => r.id === search.sel) : undefined
   const one = useQuery({
     queryKey: KEYS.one(search.sel ?? ''),
     queryFn: () => api.one(search.sel ?? ''),
-    enabled: Boolean(search.sel) && !selectedFromList && !list.isPending,
+    enabled: Boolean(search.sel) && !isLibrary && !selectedFromList && !list.isPending,
   })
   const selectedRow = selectedFromList ?? one.data ?? null
   const versions = useQuery({
@@ -1195,17 +1194,22 @@ export function ArtifactsFiltersPage({
 
   const contentSystemOpen = isContentSystems && Boolean(search.sel)
   const drawerOpen = (Boolean(search.sel) && !isLibrary) || contentSystemOpen
-  const drawerLabel = contentSystemOpen ? 'Content system details' : 'Artifact details'
+  const drawerLabel = !contentSystemOpen
+    ? 'Artifact details'
+    : selectedContentSystem?.content_kind === 'style'
+      ? 'Writing style'
+      : 'Document type'
   const renderDrawer = (inSheet: boolean) =>
     contentSystemOpen ? (
       selectedContentSystem ? (
         <ContentSystemDetails
           key={selectedContentSystem.ref}
           row={selectedContentSystem}
+          known={allContentSystems}
           api={api}
           inSheet={inSheet}
           onClose={() => patch({ sel: undefined })}
-          onCopyPrompt={copyChatPrompt}
+          onSelect={(row) => patch({ sel: contentSystemKey(row) })}
           onUse={useContentSystem}
         />
       ) : contentSystems.isPending ? (
@@ -1770,6 +1774,7 @@ export function ArtifactsFiltersPage({
           open={newArtifactOpen}
           onOpenChange={(next) => {
             setNewArtifactOpen(next)
+            if (!next) setNewArtifactPreset(undefined)
             if (!next) window.setTimeout(() => newArtifactOpener.current?.focus(), 0)
           }}
           client={client}

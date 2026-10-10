@@ -172,20 +172,22 @@ export function useArtifactsGuide(api: FiltersApi, enabled = true): ArtifactsGui
   return row ? { id: row.id, title: row.title || 'Walkthrough' } : null
 }
 
-export function copyText(text: string): Promise<void> {
+function copyText(text: string): Promise<void> {
   if (navigator.clipboard)
     return navigator.clipboard.writeText(text).catch(() => copyWithSelection(text))
   return copyWithSelection(text)
 }
 
 function copyWithSelection(text: string): Promise<void> {
+  const active = document.activeElement instanceof HTMLElement ? document.activeElement : null
+  const host = active?.closest('[role="dialog"]') ?? document.body
   return new Promise((resolve, reject) => {
     const area = document.createElement('textarea')
     area.value = text
     area.setAttribute('readonly', '')
     area.style.position = 'fixed'
     area.style.opacity = '0'
-    document.body.appendChild(area)
+    host.appendChild(area)
     area.select()
     try {
       if (document.execCommand('copy')) resolve()
@@ -193,7 +195,8 @@ function copyWithSelection(text: string): Promise<void> {
     } catch (error) {
       reject(error)
     } finally {
-      document.body.removeChild(area)
+      host.removeChild(area)
+      active?.focus()
     }
   })
 }

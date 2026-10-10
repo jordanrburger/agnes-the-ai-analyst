@@ -190,7 +190,13 @@ export function artifactsFiltersApi(api: ApiClient) {
       return { content_systems: [...byRef.values()] }
     },
     contentSystem: (ref: string) =>
-      unwrap(api.GET('/api/content-systems/{ref}', { params: { path: { ref } } })),
+      unwrap(
+        api.GET('/api/content-systems/{ref}', {
+          params: { path: { ref } },
+          pathSerializer: (pathname) =>
+            pathname.replace('{ref}', ref.split('/').map(encodeURIComponent).join('/')),
+        }),
+      ),
     createDesignSystem: (body: { slug: string; name: string; description?: string | null }) =>
       unwrap(api.POST('/api/design-systems', { body })),
     designSystemExamples: () => unwrap(api.GET('/api/admin/design-systems/examples')),

@@ -13534,7 +13534,8 @@ async def artifacts_content_system_detail_page(ref: str, request: Request, user:
             "showcase_url": f"{showcase_url}#style={builtin_slug}" if showcase_url else None,
             "latest_ref": latest_ref if builtin_slug and latest_ref != found.ref else None,
             "latest_link": builtin_slug,
-            "back_href": "/artifacts?" + urlencode({"view": "content-systems", "sel": builtin_slug or found.ref}),
+            "back_href": "/artifacts?"
+            + urlencode({"view": "content-systems", "sel": builtin_slug or found.ref.split("@", 1)[0]}),
         },
     )
 

@@ -1108,7 +1108,7 @@ describe('ArtifactsFiltersPage', () => {
             },
           ],
         }),
-      'GET /api/content-systems/agnes%2Fdata-report%402': () =>
+      'GET /api/content-systems/agnes/data-report%402': () =>
         json({
           ref: 'agnes/data-report@2',
           kind: 'starter',
@@ -1136,7 +1136,7 @@ describe('ArtifactsFiltersPage', () => {
     expect(screen.queryByRole('button', { name: 'Filter' })).not.toBeInTheDocument()
     await user.click(report)
     await waitFor(() => expect(history.location.search).toContain('sel=data-report'))
-    const details = await screen.findByRole('complementary', { name: 'Content system details' })
+    const details = await screen.findByRole('complementary', { name: 'Document type' })
     expect(within(details).getByText('A report built on numbers.')).toBeInTheDocument()
     expect(await within(details).findByText('Proposing a system change.')).toBeInTheDocument()
     await user.click(within(details).getByRole('button', { name: 'Use in new artifact' }))

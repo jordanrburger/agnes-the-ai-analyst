@@ -1,7 +1,7 @@
 import { Badge, Button, Modal, Tooltip } from '@keboola/design'
 import { Info, Maximize2, X } from '@keboola/design/icons'
 import { useQuery } from '@tanstack/react-query'
-import type { MouseEvent } from 'react'
+import type { MouseEvent, ReactNode } from 'react'
 import { FitGuide, IndexBody, SidePanel, StateView } from '../../patterns'
 import { AgentPrompt } from './AgentPrompt'
 import { KEYS, type FiltersApi } from './api'
@@ -38,11 +38,11 @@ export function matchesContentSystem(row: ContentSystemRow, q: string | undefine
 
 export function contentSystemKey(row: ContentSystemRow): string {
   const slug = row.kind === 'starter' ? row.ref.split('/', 2)[1]?.split('@', 1)[0] : undefined
-  return slug ?? row.ref
+  return slug ?? row.ref.split('@', 1)[0] ?? row.ref
 }
 
 export function contentSystemHref(row: ContentSystemRow): string {
-  return `/artifacts/content-systems/${contentSystemKey(row)}`
+  return `/artifacts/content-systems/${row.kind === 'starter' ? contentSystemKey(row) : row.ref}`
 }
 
 const isStyle = (row: ContentSystemRow) => row.content_kind === 'style'
@@ -70,19 +70,22 @@ function ContentSystemCard({
   return (
     <div className="tw:flex tw:h-full tw:flex-col tw:gap-2">
       <div className="tw:flex tw:items-start tw:justify-between tw:gap-3">
-        <a
-          href={contentSystemHref(row)}
-          aria-current={selected ? 'true' : undefined}
-          onClick={(event) => {
-            if (!plainClick(event)) return
-            event.preventDefault()
-            onSelect()
-          }}
-          className="tw:rounded tw:text-base tw:font-semibold tw:focus-visible:outline-none tw:focus-visible:ring-2 tw:focus-visible:ring-ring/50"
-          style={{ color: T.text, textDecoration: 'none' }}
-        >
-          {row.title}
-        </a>
+        <h3 className="tw:text-base tw:font-semibold" style={{ margin: 0 }}>
+          <a
+            href={contentSystemHref(row)}
+            aria-current={selected ? 'true' : undefined}
+            data-row-title={contentSystemKey(row)}
+            onClick={(event) => {
+              if (!plainClick(event)) return
+              event.preventDefault()
+              onSelect()
+            }}
+            className="tw:rounded tw:focus-visible:outline-none tw:focus-visible:ring-2 tw:focus-visible:ring-ring/50"
+            style={{ color: T.text, textDecoration: 'none' }}
+          >
+            {row.title}
+          </a>
+        </h3>
         {row.kind !== 'starter' && <Badge color="gray-inverse">From the Store</Badge>}
       </div>
       <p className="tw:line-clamp-3 tw:text-sm" style={{ color: T.textSecondary, margin: 0 }}>
@@ -194,19 +197,56 @@ function languageName(code: string): string {
   }
 }
 
+export function withLinks(
+  text: string,
+  rows: ContentSystemRow[],
+  onSelect: (row: ContentSystemRow) => void,
+): ReactNode {
+  const byKey = new Map(
+    rows.filter((r) => r.kind === 'starter').map((r) => [contentSystemKey(r), r]),
+  )
+  const pattern = /\b(?:agnes\/)?([a-z][a-z0-9]*(?:-[a-z0-9]+)+)(?:@\d+)?\b/g
+  const parts: ReactNode[] = []
+  let last = 0
+  for (const match of text.matchAll(pattern)) {
+    const target = byKey.get(match[1] ?? '')
+    if (!target) continue
+    parts.push(text.slice(last, match.index))
+    parts.push(
+      <a
+        key={match.index}
+        href={`/artifacts?view=content-systems&sel=${encodeURIComponent(contentSystemKey(target))}`}
+        onClick={(event) => {
+          if (!plainClick(event)) return
+          event.preventDefault()
+          onSelect(target)
+        }}
+        style={{ color: T.link }}
+      >
+        {target.title}
+      </a>,
+    )
+    last = match.index + match[0].length
+  }
+  parts.push(text.slice(last))
+  return parts.length === 1 ? text : <>{parts}</>
+}
+
 export function ContentSystemDetails({
   row,
+  known,
   api,
   inSheet,
   onClose,
-  onCopyPrompt,
+  onSelect,
   onUse,
 }: {
   row: ContentSystemRow
+  known: ContentSystemRow[]
   api: FiltersApi
   inSheet: boolean
   onClose: () => void
-  onCopyPrompt: (prompt: string) => void
+  onSelect: (row: ContentSystemRow) => void
   onUse: (row: ContentSystemRow) => void
 }) {
   const detail = useQuery({
@@ -253,10 +293,32 @@ export function ContentSystemDetails({
           {row.purpose}
         </p>
       </div>
-      <FitGuide
-        fits={row.when_to_use ? [row.when_to_use] : []}
-        misfits={payload.when_not_to_use ? [payload.when_not_to_use] : []}
-      />
+      <section className="tw:flex tw:flex-col tw:gap-3" aria-label="Use it">
+        <AgentPrompt prompt={contentSystemChatPrompt(row)} />
+        <span className="tw:flex tw:flex-wrap tw:items-center tw:gap-3">
+          <Button type="button" variant="outline" size="small" onClick={() => onUse(row)}>
+            Use in new artifact
+          </Button>
+          <span className="tw:text-xs" style={{ color: T.textMuted }}>
+            Records it on the artifact. It doesn&apos;t rewrite what you upload.
+          </span>
+        </span>
+      </section>
+      {detail.isPending ? (
+        <StateView state="loading" message="Loading details…" />
+      ) : (
+        <FitGuide
+          fits={row.when_to_use ? [withLinks(row.when_to_use, known, onSelect)] : []}
+          misfits={
+            payload.when_not_to_use ? [withLinks(payload.when_not_to_use, known, onSelect)] : []
+          }
+        />
+      )}
+      {detail.isError && (
+        <p className="tw:text-sm" style={{ color: T.textMuted, margin: 0 }}>
+          Some details could not be loaded. The full guide has all of them.
+        </p>
+      )}
       {!style && (row.sections?.length ?? 0) > 0 && (
         <section className="tw:flex tw:flex-col tw:gap-2" aria-label="Outline">
           <h3 className="tw:text-sm tw:font-semibold" style={{ color: T.text, margin: 0 }}>
@@ -296,29 +358,6 @@ export function ContentSystemDetails({
           </ul>
         </section>
       )}
-      <section className="tw:flex tw:flex-col tw:gap-2" aria-label="Use it">
-        <h3 className="tw:text-sm tw:font-semibold" style={{ color: T.text, margin: 0 }}>
-          Use it
-        </h3>
-        <p className="tw:text-sm" style={{ color: T.textSecondary, margin: 0 }}>
-          {style
-            ? 'Ask your agent to write in this style, or pick it under Writing style when you add an artifact.'
-            : 'Ask your agent to write the document this way, or pick it under Document type when you add an artifact.'}
-        </p>
-        <span className="tw:flex tw:flex-wrap tw:gap-2">
-          <Button
-            type="button"
-            variant="primary"
-            size="small"
-            onClick={() => onCopyPrompt(contentSystemChatPrompt(row))}
-          >
-            Copy chat prompt
-          </Button>
-          <Button type="button" variant="outline" size="small" onClick={() => onUse(row)}>
-            Use in new artifact
-          </Button>
-        </span>
-      </section>
       <a href={contentSystemHref(row)} className="tw:text-sm" style={{ color: T.link }}>
         {guideLabel}
       </a>
@@ -339,6 +378,7 @@ const LAYERS = [
   },
   {
     title: 'Design system',
+    href: '/artifacts?view=design-systems',
     text: 'How it looks: colours, fonts and components.',
     example: 'Executive report: navy and gold, serif headings.',
   },
@@ -368,7 +408,13 @@ export function SystemsExplainerButton() {
                 style={{ background: T.surfaceDim }}
               >
                 <h3 className="tw:text-sm tw:font-semibold" style={{ color: T.text, margin: 0 }}>
-                  {layer.title}
+                  {'href' in layer ? (
+                    <a href={layer.href} style={{ color: T.link }}>
+                      {layer.title}
+                    </a>
+                  ) : (
+                    layer.title
+                  )}
                 </h3>
                 <p className="tw:text-sm" style={{ color: T.textSecondary, margin: 0 }}>
                   {layer.text}
@@ -381,6 +427,9 @@ export function SystemsExplainerButton() {
             <p className="tw:text-sm" style={{ color: T.textSecondary, margin: 0 }}>
               When they disagree on wording, the writing style wins. It never removes a section or
               changes a fact, and the design system only changes the look.
+            </p>
+            <p className="tw:text-sm" style={{ color: T.textSecondary, margin: 0 }}>
+              Open a card to see its outline or limits and a prompt to give your agent.
             </p>
           </div>
         </Modal.Body>

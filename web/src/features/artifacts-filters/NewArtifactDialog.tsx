@@ -80,7 +80,11 @@ export function NewArtifactDialog({
   const [appliedPreset, setAppliedPreset] = useState(preset)
   if (preset !== appliedPreset) {
     setAppliedPreset(preset)
-    if (preset) setChoices((prev) => ({ ...prev, ...preset }))
+    setChoices((prev) => ({
+      ...prev,
+      ...Object.fromEntries(Object.keys(appliedPreset ?? {}).map((key) => [key, NONE])),
+      ...preset,
+    }))
   }
   return (
     <Modal open={open} onOpenChange={onOpenChange}>

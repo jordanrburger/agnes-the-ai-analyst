@@ -99,7 +99,7 @@ it, and **Use in new artifact**, which opens **New artifact** with it already
 picked. **Open the full guide and example** on a document type shows
 the full guide, its outline with optional sections marked, and a worked example,
 a fictional company written in that document type, which you can also copy as
-Markdown. **Open guide** on a writing style shows its rules, the words to avoid
+Markdown. **Open the full guide** on a writing style shows its rules, the words to avoid
 and what to use instead, before-and-after examples and its checklist, and for a
 built-in style the same article written in that style. When an administrator has
 imported the worked examples, a document type's page also links **Open the

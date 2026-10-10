@@ -3,3 +3,6 @@
 
 ### Removed
 - **The standalone design systems page and the content systems gallery.** Their links in the New artifact dialog, the user guide and the chat agent's web guide point at the tabs instead.
+
+### Internal
+- **`FitGuide` items accept links.** Its `fits` and `misfits` take React nodes instead of plain strings, so a "Not a fit" line can link to the alternative. Existing string callers are unchanged.
