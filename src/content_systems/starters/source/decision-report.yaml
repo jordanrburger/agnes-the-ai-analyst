@@ -1,0 +1,70 @@
+include: [reader-contract, evidence-status, cite-inspected, conditional-sections, no-filler, bilingual-on-request]
+payload:
+  schema: 1
+  skill:
+    name: content-system-decision-report
+    title: Decision report
+    description: Gives an answer, not just numbers - status against target, likely causes and one recommended action per problem from a closed action list.
+  purpose: Give an answer, not just numbers. A reader must see status against target, the likely cause of each problem, and one recommended action per problem chosen from a closed list of allowed actions.
+  when_to_use: A recurring or one-off report that must end in a decision - KPI review, operations or supply status, budget check.
+  when_not_to_use: Exploratory analysis with no decision attached (use data-report); proposing a change to a system (use design-proposal).
+  method:
+    - step: Fix the frame
+      instruction: Take the KPIs, targets and status rules from canonical metric definitions; state the period before computing anything.
+    - step: Mark verified numbers
+      instruction: Say for each number whether it is verified against an approved metric or certified query, or unverified, and give the data age.
+    - step: Separate layers
+      instruction: Keep what was observed apart from the hypothesis that explains it and from the recommendation.
+    - step: Choose from the list
+      instruction: Recommend only actions from the action list; where evidence is weak, recommend monitor rather than invent an action.
+  lead:
+    guidance: 'The decision in one or two sentences: what is off track and what to do. Bad: "Several KPIs need attention." Good: "Two of five KPIs are off track in September; create a purchase order for part A and switch supplier for part C."'
+    max_words: 80
+  sections:
+    - id: "changes"
+      title: "What changed"
+      answers: "What is different from the previous version?"
+      presence: "when-earlier-version"
+      max_words: 150
+      guidance: "Changed statuses and recommendations old to new, with the reason."
+    - id: "actions"
+      title: "Action list"
+      answers: "Which actions may this report recommend?"
+      presence: "required"
+      max_words: 200
+      guidance: "The closed list, declared by the author or the company, each with a one-line meaning. The report never recommends anything outside it."
+    - id: "status"
+      title: "Status against target"
+      answers: "Where does each KPI stand against its target?"
+      presence: "required"
+      max_words: 400
+      guidance: "Each KPI with value, target, period and a status (on track, at risk, off track), and the rule that gives the status."
+    - id: "problems"
+      title: "Problems and likely causes"
+      answers: "Why is each off-track or at-risk item where it is?"
+      presence: "required"
+      max_words: 500
+      guidance: "For each problem, the likely cause as a hypothesis, the evidence for it and how sure we are."
+    - id: "recommendations"
+      title: "Recommended actions"
+      answers: "What should be done about each problem?"
+      presence: "required"
+      max_words: 350
+      guidance: "One action per problem, from the action list, with owner and expected effect; monitor when the evidence is weak."
+    - id: "provenance"
+      title: "Data and verification"
+      answers: "Which numbers are verified, and how fresh is the data?"
+      presence: "required"
+      max_words: 200
+      guidance: "Verified against an approved metric or certified query, data age, and anything unverified."
+  hierarchy: Lead first, then the action list and status. Problems and recommendations follow in the same order; data and verification close the report.
+  voice:
+    rules:
+      - Every number carries its unit and period.
+      - Never recommend an action that is not on the action list.
+  visuals: One chart per question. Status against target as bars or a table, trend for time. Show source, period and target; never a chart that only repeats one number.
+  checklist:
+    - Every number has a unit and a period.
+    - Every recommended action is on the action list.
+    - Each problem has a cause labelled as hypothesis, with evidence.
+    - Verified and unverified numbers are told apart.

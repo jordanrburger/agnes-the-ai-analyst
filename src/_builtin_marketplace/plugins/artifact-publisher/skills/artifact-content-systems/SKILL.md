@@ -34,6 +34,7 @@ and checker messages.
 |---|---|---|---|
 | `agnes/company-strategy@1` | Company strategy | State where the company is going over a planning horizon, what it chooses and declines, and how it will know the direction is working. | [references/company-strategy.md](references/company-strategy.md) |
 | `agnes/data-report@2` | Data report | Explain what the data supports and what should follow from it. | [references/data-report.md](references/data-report.md) |
+| `agnes/decision-report@1` | Decision report | Give an answer, not just numbers. | [references/decision-report.md](references/decision-report.md) |
 | `agnes/design-proposal@2` | Design proposal | Help reviewers decide whether and how to change a system. | [references/design-proposal.md](references/design-proposal.md) |
 | `agnes/e2e-test-plan@1` | End-to-end test plan | Plan the validation of complete user journeys so another tester can set up the same environment, run the same scenarios and reach the same verdict. | [references/e2e-test-plan.md](references/e2e-test-plan.md) |
 | `agnes/findings-report@2` | Findings report | Report reproducible findings within an explicit scope. | [references/findings-report.md](references/findings-report.md) |
