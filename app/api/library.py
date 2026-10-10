@@ -84,9 +84,7 @@ _ID_ONLY_DETAIL_KINDS = frozenset({"data_package"})
 #: handle a restricted principal itself, fail-closed — so they are exempt
 #: from the "withhold detail from an `AgentPrincipal`" rule below rather
 #: than losing their detail model. Today: `memory_domain`, whose payload
-#: filters items with `app.api.memory._can_view_item` (Devin Review on
-#: #2529, round 9) and treats a principal with no contributor identity as
-#: entitled to non-personal items only.
+#: filters items by the caller's corporate memory audience.
 _PRINCIPAL_SAFE_DETAIL_KINDS = frozenset({"memory_domain", "mcp_source"})
 
 #: The one wire message for every load_errors entry — deliberately generic

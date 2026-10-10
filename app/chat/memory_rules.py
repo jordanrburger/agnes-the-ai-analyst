@@ -55,8 +55,7 @@ def render_memory_rule_files(
     RBAC comes from ``app.api.memory.build_agent_bundle``, the same selection
     ``GET /api/memory/bundle`` answers with, so a sandbox can never receive an
     item the caller's own ``agnes pull`` would not: audience groups, domain
-    grants, the personal opt-out, ``distribution_mode`` and the token budget
-    are applied there, once.
+    grants and the token budget are applied there, once.
 
     ``principal`` is the session's effective identity
     (``app.chat.session_identity.content_principal``) when it NARROWS the
@@ -66,9 +65,9 @@ def render_memory_rule_files(
     can reach, which is text its declared scope exists to withhold. The tool
     seams enforce the narrower authority at call time either way; the file on
     disk is the part that has to be narrowed here, and only here.
-    ``build_agent_bundle`` already understands a principal — ``_effective_
-    groups`` and ``_caller_granted_memory_domains`` both branch on it — so this
-    passes it through rather than re-deriving anything.
+    ``build_agent_bundle`` already understands a principal (through
+    ``src.corporate_memory.delivery.audience_for``), so this passes it through
+    rather than re-deriving anything.
 
     Omit it for a plain solo session, where the caller's own grants ARE the
     answer (and for the workspace convergence, whose files belong to the user,
