@@ -45,7 +45,6 @@
         background var(--ds-motion-fast, 120ms) var(--ds-ease-standard, ease);
 }
 .ds-dropdown-btn:hover {
-    /* The wash over the button's own white, so it stays opaque on any parent. */
     background: linear-gradient(var(--ds-state-hover), var(--ds-state-hover)), var(--ds-surface);
 }
 .ds-dropdown-btn.is-open {

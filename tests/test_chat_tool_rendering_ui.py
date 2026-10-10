@@ -1526,17 +1526,6 @@ def test_a_step_sits_tighter_to_its_prose_than_two_messages_do():
     step = css[css.index(".cloud-chat-tool--step {") :]
     step = step[: step.index("}")]
     assert "padding: 0" in step
-    # Status has to live somewhere: with no edge to tint, it is the icon, which
-    # makes each of these a meaningful graphic owing 3:1 (WCAG 1.4.11). Success
-    # takes -ink because -line measured only 3.30:1 against the chat surface,
-    # and info takes -ink because paper's info-line is a pale sky border colour
-    # (1.7:1); danger measures 4.83 and stays on -line.
-    #
-    # Asserted on `.cloud-chat-tool.is-*`, NOT a `--step` variant. The two carry
-    # identical specificity (0,3,0), so a `--step` copy placed above this block
-    # is dead CSS that still reads as though it worked — which is exactly what
-    # shipped here once, and what the count assertion below now prevents.
-    # Whitespace-normalised: the rules are column-aligned in the sheet.
     flat = re.sub(r"\s+", " ", css)
     for state, token in (
         ("is-running", "--ds-accent-info-ink"),

@@ -216,5 +216,4 @@ from `@keboola/design` through the brand file.
 **Why:** The UI had 23 hand-written radii, cards in ten different corners, ~99
 hover colours and ~32 "selected" treatments; a state written once is a state
 that matches.
-**Source:** `app/web/static/css/design-tokens.css` (foundation scale),
-`tests/test_card_corner_token.py`, `tests/test_hover_state_token.py`
+**Source:** `app/web/static/css/design-tokens.css`; reviewed against `REVIEW.md` § 4 (paved paths)

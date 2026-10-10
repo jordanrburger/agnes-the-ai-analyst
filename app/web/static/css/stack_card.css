@@ -147,7 +147,6 @@
  * explain the page purpose. The slot sits between hero and tab strip
  * so it feels like part of the page chrome, not a banner. */
 .stack-curator-block {
-  /* The info vocabulary, not a private blue, so it follows the theme. */
   background: var(--ds-info-bg);
   border: 1px solid color-mix(in srgb, var(--ds-info-line) 45%, transparent);
   border-left: 3px solid var(--ds-info-line);

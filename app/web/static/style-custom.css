@@ -83,7 +83,6 @@
     --radius-sm: 6px;
     --radius-md: 8px;
     --radius-lg: 10px;
-    /* Legacy step, used only on cards: it follows the card corner (D21). */
     --radius-xl: var(--radius-lg);
     --radius-2xl: 16px;
     --radius-full: 9999px;
@@ -278,12 +277,6 @@ body:has(.container--app-screen) { overflow: hidden; }
 .container.container--app-screen > footer { display: none; }
 .container.container--app-screen > main { margin: 0; padding: 0; }
 
-/* ── Keyboard focus, one look ─────────────────────────────────────────────
-   The fallback for every focusable element no rule of its own styles: the
-   same outline the components use (`--ds-focus-outline`), instead of the
-   browser's default ring, which clipped on tabs and differed by browser.
-   `:where()` keeps it at zero specificity, so any component's own focus rule
-   still wins. */
 :where(a, button, summary, [role="tab"], [role="button"],
        input[type="checkbox"], input[type="radio"]):focus-visible {
     outline: var(--ds-focus-outline);
@@ -4733,7 +4726,7 @@ a.news-cta:hover { background: #0056A3; }
 .btn-secondary:hover,
 .btn-secondary-v2:hover,
 .modal-btn:not(.primary):not(.danger):hover {
-    background-color: linear-gradient(var(--ds-state-hover), var(--ds-state-hover)), var(--surface);
+    background: linear-gradient(var(--ds-state-hover), var(--ds-state-hover)), var(--surface);
 }
 
 .btn-ghost {
@@ -4943,7 +4936,6 @@ a.news-cta:hover { background: #0056A3; }
 
 .filter-pill.is-active,
 .filter-pill[aria-pressed="true"] {
-    /* A filled chip carries no outline of its own. */
     background: var(--ds-state-selected-bg);
     color: var(--ds-state-selected-ink);
     border-color: transparent;
@@ -5996,10 +5988,6 @@ textarea.form-textarea::placeholder { color: var(--text-muted); }
     background: var(--ds-surface);
     --dtw-pin-bg: var(--ds-surface);
 }
-/* The hovered row paints the shared hover wash; the pinned cell sits over
-   scrolling content, so it needs the same tint OPAQUE — a cell that guesses
-   its neighbour's tint shows the guess as a seam down the column's edge the
-   moment anyone hovers a row. */
 .data-table--pinned-actions tbody tr:hover td:last-child:not([colspan]) {
     background: var(--ds-state-hover-solid);
     --dtw-pin-bg: var(--ds-state-hover-solid);
@@ -6602,7 +6590,7 @@ details.section-card > summary {
     color: var(--ds-text-muted, #6b7280); font-size: 20px; line-height: 1;
     cursor: pointer; border-radius: 6px;
 }
-.modal-card__close:hover { background: var(--ds-state-hover)); }
+.modal-card__close:hover { background: var(--ds-state-hover); }
 
 /* Privacy content (_privacy_content.html) — shared by the bare /privacy
    page and the in-app popup (_privacy_modal.html). Lives here rather than

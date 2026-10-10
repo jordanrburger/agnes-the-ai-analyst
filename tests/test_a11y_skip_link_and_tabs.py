@@ -142,5 +142,4 @@ def test_primary_buttons_keep_a_visible_focus_ring():
     assert rule, ".btn-primary:focus-visible rule missing"
     assert "outline: var(--ds-focus-outline)" in rule.group(1)
     assert "outline: none" not in rule.group(1)
-    # Every .btn shows the same outline now, so the primary rule only has to agree.
     assert ".btn:focus-visible { outline: var(--ds-focus-outline);" in css

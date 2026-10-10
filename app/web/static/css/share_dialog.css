@@ -60,7 +60,8 @@
   display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 7px;
   font-size: 14px; color: var(--ds-text-primary); cursor: pointer;
 }
-.share-dialog__option:hover, .share-dialog__option.is-active { background: var(--ds-state-hover); }
+.share-dialog__option:hover { background: var(--ds-state-hover); }
+.share-dialog__option.is-active { background: var(--ds-state-pressed); }
 .share-dialog__option--none { cursor: default; font-size: 13px; color: var(--ds-text-muted); }
 .share-dialog__option--none:hover { background: none; }
 .share-dialog__option-text { display: flex; flex-direction: column; min-width: 0; }

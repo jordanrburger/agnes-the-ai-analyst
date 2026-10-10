@@ -415,10 +415,6 @@ a.cowork-plugin-row:hover { border-color: var(--ds-primary); background: var(--d
    collapsed rail still says where you are without a single word.
    `aria-current="location"` rides along with the class: the active entry of a
    navigation landmark should announce itself, not only look different. */
-/* 3px on --ds-border-strong, not 2px on --ds-border: the original sat at the
-   same weight and colour as a table hairline, which is exactly what it looked
-   like. This reads as a deliberate control at a glance while still being far
-   quieter than eight labels. */
 .hiw-toc-tick { display: block; flex: none; width: 14px; height: 3px; border-radius: 2px; background: var(--ds-border-strong, #cbd5e1); transition: width var(--ds-motion-fast, .16s) var(--ds-ease-standard, ease), background var(--ds-motion-fast, .16s) var(--ds-ease-standard, ease); }
 .hiw-toc a:hover { color: var(--ds-text-primary); }
 .hiw-toc a:hover .hiw-toc-tick { background: var(--ds-text-muted); width: 20px; }

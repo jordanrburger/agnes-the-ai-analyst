@@ -85,7 +85,6 @@
 }
 
 :is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .btn-secondary:hover {
-    /* The wash over the button's own white, so it stays opaque on any parent. */
     background: linear-gradient(var(--ds-state-hover), var(--ds-state-hover)), var(--ds-surface);
 }
 
@@ -199,7 +198,6 @@
 
 :is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .filter-pill.is-active,
 :is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .filter-pill.on {
-    /* Selected chip: the tint carries it, so no outline on the filled surface. */
     background: var(--ds-state-selected-bg);
     border-color: transparent;
     color: var(--ds-state-selected-ink);
@@ -374,8 +372,6 @@
 /* ── Stack tabs — light segmented control (prototype .segmented)
    instead of the dark hero-tinted bar. ───────────────────────────── */
 :is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .stack-tabs {
-    /* Segmented control: a tinted track (no outline, it is a filled surface)
-       with the selected option as a white chip lifted off it. */
     background: var(--ds-surface-sunken);
     border: 1px solid transparent;
     box-shadow: none;

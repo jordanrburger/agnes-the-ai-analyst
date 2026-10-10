@@ -2313,7 +2313,6 @@ html[data-ui-layout='rail'] .container .sidenav-page {
   background: var(--ds-state-hover);
 }
 .sidenav__item[aria-current='page'] {
-  /* Selected exactly like the rail beside it: the tint, no edge bar. */
   color: var(--ds-state-selected-ink);
   font-weight: 600;
   background: var(--ds-state-selected-bg);

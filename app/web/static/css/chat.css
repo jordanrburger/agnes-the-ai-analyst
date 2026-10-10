@@ -2054,15 +2054,6 @@ summary.cloud-chat-tool-head::-webkit-details-marker { display: none; }
   font-size: var(--text-base);
   line-height: 1;
 }
-/* The icon is the ONLY thing carrying a step's status now that a step draws no
-   status edge, so each of these is a meaningful graphic owing 3:1 (WCAG
-   1.4.11). Measured against the chat surface: danger-line 4.83:1 is
-   comfortable, but success-line came to 3.30:1 — clearing the floor by too
-   little for the state a reader sees most — so success takes -ink (7.13:1
-   light, 10.91:1 dark). Info takes -ink too: paper's info-line is now a pale
-   sky border colour (1.7:1), never a foreground. Only steps ever wear `is-done`; the approval
-   and question cards resolve out of `is-running` without it, so this is scoped
-   to the step by the state, not by a second selector. */
 .cloud-chat-tool.is-running .cloud-chat-tool-icon { color: var(--ds-accent-info-ink); }
 .cloud-chat-tool.is-done    .cloud-chat-tool-icon { color: var(--ds-accent-success-ink); }
 .cloud-chat-tool.is-error   .cloud-chat-tool-icon { color: var(--ds-accent-danger-line); }
@@ -2616,11 +2607,11 @@ summary.cloud-chat-tool-head::-webkit-details-marker { display: none; }
   gap: var(--space-2);
   border: 1px solid transparent;
 }
-.cloud-chat-slash-menu-results li:hover,
-.cloud-chat-slash-menu-results li.is-selected {
+.cloud-chat-slash-menu-results li:hover {
   background: var(--ds-state-hover);
-  border-color: var(--ds-accent-info-line);
-  color: var(--ds-accent-info-ink);
+}
+.cloud-chat-slash-menu-results li.is-selected {
+  background: var(--ds-state-pressed);
 }
 .cloud-chat-slash-menu-results .cloud-chat-slash-menu-name {
   flex: 0 0 auto;
@@ -6204,7 +6195,6 @@ html[data-ui-layout="rail"] .cloud-chat-agent-select {
   width: 21rem;
   max-width: calc(100vw - 32px);
   padding: 5px;
-  /* A floating menu: the xl step of the foundation radius scale. */
   border-radius: var(--ds-radius-xl);
   /* `--ds-border`, not `--ds-border-light`: this panel floats OVER content, and
      at 1.06:1 against the page its edge was hard to locate against the cards

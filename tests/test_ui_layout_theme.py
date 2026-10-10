@@ -1150,9 +1150,6 @@ class TestRailTwoZones:
         ):
             assert "background: var(--rail-hover-bg)" in block_for(selector), selector
 
-        # Active owns the accent; hover is neutral. Exactly one owner. Both read
-        # the shared state tokens (design-tokens.css foundation scale), so
-        # resolve one step through them before checking which owns the accent.
         tokens = web_client.get("/static/css/design-tokens.css").text
 
         def resolve(value):

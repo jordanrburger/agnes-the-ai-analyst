@@ -162,19 +162,6 @@ html[data-ui-layout="rail"] .rail {
        there, so the row the accent lands on most often is the one you most
        wanted coloured. */
     --rail-active-bg: var(--ds-state-selected-bg);
-    /* The hover fill, shared by every hoverable row in the rail — nav
-       destinations, conversation rows and Admin flyout links. Defined once
-       beside --rail-active-bg for the same reason: three rules, one value, no
-       drift.
-
-       NEUTRAL, because active owns the accent and a rail cannot spend it twice.
-       This carried `--ds-primary-light` for one pass; with active tinted the
-       same value, hovering any row made it read as selected. Hover only has to
-       be PERCEPTIBLE — the pointer is already on the row, so the user knows what
-       they are pointing at and colour tells them nothing new.
-
-       The shared state token (design-tokens.css, foundation scale): an ink
-       wash, so rail rows hover exactly like every other row in the product. */
     --rail-hover-bg: var(--ds-state-hover);
     --rail-peek-text-delay: .14s;
     --rail-peek-text-out: .1s;
@@ -774,8 +761,6 @@ html[data-ui-layout="rail"] .agnes-search-row {
     cursor: pointer;
 }
 html[data-ui-layout="rail"] .agnes-search-row[aria-selected="true"] {
-    /* The keyboard's only marker in the palette: the pressed step, a notch
-       stronger than hover, so the active option stays findable. */
     background: var(--ds-state-pressed);
 }
 html[data-ui-layout="rail"] .agnes-search-row[aria-selected="true"] .agnes-search-row-where,

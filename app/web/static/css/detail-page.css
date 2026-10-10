@@ -48,7 +48,7 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
     --rdet-gap-section: 40px;   /* between content sections */
     --rdet-gap-block: 24px;     /* between blocks inside a section */
     --rdet-gap-row: 8px;
-    --rdet-radius: var(--ds-radius-card);      /* the card corner (D21); tiles use 12px */
+    --rdet-radius: var(--ds-radius-card);
     --rdet-aside-w: 296px;
     --rdet-aside-top: calc(var(--app-header-height, 0px) + 24px);  /* sticky offset for the right rail, below any top chrome */
     --rdet-read: 68ch;          /* comfortable reading measure for prose */
@@ -1764,8 +1764,8 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
 
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels {
     /* The page's whole spacing and shape vocabulary, declared once. */
-    --rdp-radius: var(--ds-radius-card); /* panels are cards (D21) */
-    --rdp-radius-inner: var(--ds-radius-md); /* surfaces nested inside a panel */
+    --rdp-radius: var(--ds-radius-card);
+    --rdp-radius-inner: var(--ds-radius-md);
     --rdp-radius-tile: 9px;      /* icon tiles */
     --rdp-pad: 22px 24px;        /* panel padding */
     --rdp-gap: 16px;             /* between panels */
