@@ -38,7 +38,7 @@ invent its own. You can make this explicit:
 - "Is there a registered metric for churn? Show me its rules."
 
 You can browse the definitions yourself on the
-[Definitions](/semantic-layer) page — its [metrics](/semantic-layer?tab=all_metrics)
+[Definitions](/semantic-layer) page — its [metrics](/metric-catalog)
 and [glossary](/semantic-layer?tab=all_glossary) views list every metric and
 business term your organization has recorded. More in
 [Metrics, definitions and the glossary](/documentation/metrics-and-definitions).

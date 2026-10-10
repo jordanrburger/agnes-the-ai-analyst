@@ -11,7 +11,8 @@ from typing import Optional
 
 import typer
 
-from cli.client import api_get, api_post, api_patch
+from cli.client import api_get, api_post, api_patch, error_detail_object
+from cli.query_hints import volatile_count_lines
 
 memory_admin_app = typer.Typer(
     help="Corporate memory admin operations (requires admin role)",
@@ -568,6 +569,24 @@ def signals_list(
     typer.echo(f"Totals: {counts or 'none'}")
 
 
+_PROPOSAL_TARGETS = ("memory", "semantic_model")
+
+
+def _fail_volatile_count(resp) -> None:
+    detail = error_detail_object(resp)
+    if isinstance(detail, dict) and detail.get("error") == "volatile_count":
+        for line in volatile_count_lines(detail.get("counts") or []):
+            typer.echo(line, err=True)
+        raise typer.Exit(1)
+
+
+def _fail_verification_note(resp) -> None:
+    detail = error_detail_object(resp)
+    if isinstance(detail, dict) and detail.get("error") == "verification_note_required":
+        typer.echo("Approving this finding needs a note on how it was verified: pass --note.", err=True)
+        raise typer.Exit(1)
+
+
 def _echo_json(payload) -> None:
     typer.echo(_json.dumps(payload, indent=2, default=str))
 
@@ -577,11 +596,17 @@ def proposals_list(
     status: Optional[str] = typer.Option(None, "--status", help="unverified, verified, rejected or applied"),
     limit: int = typer.Option(50, "--limit", min=1, max=200),
     as_json: bool = typer.Option(False, "--json"),
+    target: Optional[str] = typer.Option(None, "--target", help="memory or semantic_model"),
 ):
     """List memory proposals."""
+    if target is not None and target not in _PROPOSAL_TARGETS:
+        typer.echo(f"Unknown target {target!r} — expected one of {', '.join(_PROPOSAL_TARGETS)}", err=True)
+        raise typer.Exit(2)
     params: dict = {"limit": limit}
     if status:
         params["status"] = status
+    if target:
+        params["target_kind"] = target
     resp = api_get("/api/memory/proposals", params=params)
     if resp.status_code != 200:
         _fail(resp, "list memory proposals")
@@ -590,9 +615,11 @@ def proposals_list(
         _echo_json(rows)
         return
     for row in rows:
+        semantic = row.get("semantic")
+        label = _plain_excerpt(semantic["address"] if semantic else row["title"])
         typer.echo(
             f"{row['id']}  {row['status']:<10}  {row['action']:<16}  "
-            f"users={row['support_distinct_users']}  {_plain_excerpt(row['title'])}"
+            f"users={row['support_distinct_users']}  {label}"
         )
 
 
@@ -614,6 +641,13 @@ def proposals_show(proposal_id: str, as_json: bool = typer.Option(False, "--json
     for evidence in row["evidence"]:
         origin = "/".join(_plain_excerpt(evidence.get(k)) for k in ("source", "thread_id") if evidence.get(k)) or "-"
         typer.echo(f'  - {origin}: "{_plain_excerpt(evidence["evidence_quote"])}"')
+    semantic = row.get("semantic")
+    if semantic:
+        typer.echo(f"Address: {_plain_excerpt(semantic['address'])}  ({_plain_excerpt(semantic['op'])})")
+        typer.echo(f"Source text:    {_plain_excerpt(semantic['base_text']) or '(empty)'}")
+        typer.echo(f"Effective text: {_plain_excerpt(semantic['current_text']) or '(empty)'}")
+        typer.echo(f"Proposed text:  {_plain_excerpt(semantic['new_text'])}")
+        typer.echo(f"Probe: {_plain_excerpt(semantic['probe_verdict'])}")
 
 
 def _decide(proposal_id: str, body: dict, yes: bool, verb: str) -> None:
@@ -621,10 +655,14 @@ def _decide(proposal_id: str, body: dict, yes: bool, verb: str) -> None:
         typer.confirm(f"{verb} memory proposal {proposal_id}?", abort=True)
     resp = api_patch(f"/api/memory/proposals/{proposal_id}", json=body)
     if resp.status_code != 200:
+        _fail_volatile_count(resp)
+        _fail_verification_note(resp)
         _fail(resp, f"{verb.lower()} memory proposal")
     result = resp.json()
     item = result.get("item")
-    typer.echo(f"{proposal_id}: {result['proposal']['status']}" + (f" -> {item['id']}" if item else ""))
+    annotation = result.get("annotation")
+    target = item or annotation
+    typer.echo(f"{proposal_id}: {result['proposal']['status']}" + (f" -> {target['id']}" if target else ""))
 
 
 @proposals_app.command("approve")
@@ -635,9 +673,12 @@ def proposals_approve(
     domain: list[str] = typer.Option([], "--domain", help="Domain id; repeat for several"),
     note: Optional[str] = typer.Option(None, "--note"),
     yes: bool = typer.Option(False, "--yes", "-y"),
+    text: Optional[str] = typer.Option(None, "--text", help="Edited text for a semantic proposal"),
 ):
     """Approve a memory proposal, optionally editing it first."""
     body: dict = {"decision": "approve"}
+    if text:
+        body["new_text"] = text
     if statement:
         body["statement"] = statement
     if title:
