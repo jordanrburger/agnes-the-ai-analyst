@@ -5438,7 +5438,7 @@ answers a typed `501 requires_postgres_backend`.
   queries whose tables the caller can read, and open requests for the same ask. Nothing the
   caller cannot read is searched. Offer these before filing.
 - `POST /api/certification-requests` (any signed-in caller, a person or an agent) takes
-  `question`, one of `metric_id`, `certified_query_id` or `proposed_metric_description`,
+  `question`, exactly one of `metric_id`, `certified_query_id` or `proposed_metric_description` (`422 single_target_required` otherwise),
   an optional `example_expected_value` (at most 500 characters) and an optional
   `occurrence` `{artifact_id, version_number?, query_name?, result_id?}`. The caller must be
   able to read the metric, the certified query and the artifact (404 otherwise). An open
@@ -5453,7 +5453,7 @@ answers a typed `501 requires_postgres_backend`.
 - `POST /api/admin/certification-requests/{request_id}/resolve` (admin, person credential)
   takes `resolution_kind` (`approved_metric` and `certified_query` with the `resolution_ref` of
   what answers it, `duplicate` with the open request it merges into, whose votes and
-  occurrences are carried over, or `declined`) and an optional `resolution_note`. The requester
+  occurrences are carried over; `409 duplicate_target_closed` if it is already resolved, or `declined`). `approved_metric` needs the metric's current approval to be `approved` (`409 metric_not_approved`) and `certified_query` a `certified` query (`409 certified_query_not_certified`) and an optional `resolution_note`. The requester
   and every voter are notified. `409 already_resolved` when it was closed already.
 
 Audited as `certification_request.file`, `.vote` and `.resolve`. The CLI is
