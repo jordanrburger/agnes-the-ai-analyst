@@ -21,6 +21,7 @@ export function metricsApi(api: ApiClient) {
               q: search.q,
               domain: search.domain,
               source: search.source,
+              model: search.model,
               owner: search.owner,
               state:
                 search.approval && search.approval !== 'attention' ? search.approval : undefined,

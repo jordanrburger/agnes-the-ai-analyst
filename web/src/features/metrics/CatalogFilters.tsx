@@ -56,6 +56,15 @@ export function CatalogFilters({ search, facets, governance, onChange }: Catalog
       </div>
       <div className="tw:w-56">
         <Select
+          aria-label="Filter by model"
+          sizing="medium"
+          items={items('All models', facets?.model, search.model)}
+          value={search.model ?? ANY}
+          onValueChange={(value) => onChange({ model: value === ANY ? undefined : String(value) })}
+        />
+      </div>
+      <div className="tw:w-56">
+        <Select
           aria-label="Filter by source"
           sizing="medium"
           items={items('All sources', facets?.source, search.source)}

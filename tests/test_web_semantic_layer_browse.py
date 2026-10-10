@@ -985,7 +985,7 @@ class TestFlatProjectionTabsFold:
         assert "ARR" in r.text
 
     def test_every_tab_offers_the_way_back_to_the_others(self, seeded_app):
-        for tab in ("models", "all_metrics", "all_glossary"):
+        for tab in ("models", "all_glossary"):
             body = self._get(seeded_app, f"/semantic-layer?tab={tab}").text
             # The strip is a segmented control now — buckets of one filtered
             # set — so the count rides its own badge instead of the label, and
@@ -994,10 +994,10 @@ class TestFlatProjectionTabsFold:
             assert ">All glossary<" in body, tab
             assert 'data-seg-count="all_metrics"' in body, tab
 
-    def test_the_metrics_tab_consumes_the_deep_links_q(self, seeded_app):
-        _seed_metric("arr")
-        body = self._get(seeded_app, "/semantic-layer?tab=all_metrics&q=arr").text
-        assert "URLSearchParams(window.location.search).get('q')" in body
+    def test_the_metrics_tab_redirects_to_the_metric_catalog_keeping_q(self, seeded_app):
+        r = self._get(seeded_app, "/semantic-layer?tab=all_metrics&q=arr&model=finance", follow_redirects=False)
+        assert r.status_code == 308
+        assert r.headers["location"] == "/metric-catalog?q=arr&model=finance"
 
     # ── RBAC — the SAME row predicate, never a wider one ──────────────────
     def test_the_metrics_tab_applies_the_flat_pages_own_row_filter(self, seeded_app):
@@ -1021,8 +1021,8 @@ class TestFlatProjectionTabsFold:
             sql="SELECT 1 FROM orders_tbl",
             table_name="orders_tbl",
         )
-        assert "Gated metric" not in self._get(seeded_app, "/semantic-layer?tab=all_metrics", "analyst_token").text
-        assert "Gated metric" in self._get(seeded_app, "/semantic-layer?tab=all_metrics").text
+        assert "Gated metric" not in self._get(seeded_app, "/semantic-layer", "analyst_token").text
+        assert "Gated metric" in self._get(seeded_app, "/semantic-layer").text
 
     def test_the_readable_model_sweep_runs_once_on_the_metrics_tab(self, seeded_app):
         """The memo from #1850: the model cards, the browse gate and the
@@ -1042,7 +1042,7 @@ class TestFlatProjectionTabsFold:
 
         semantic_models._can_read_model = counting
         try:
-            self._get(seeded_app, "/semantic-layer?tab=all_metrics")
+            self._get(seeded_app, "/semantic-layer")
         finally:
             semantic_models._can_read_model = real
         assert len(seen) == 2, f"expected one sweep over the two models, got {len(seen)}: {seen}"
@@ -1410,7 +1410,7 @@ class TestRegistryBackLink:
         self._seed_projected_metric()
         r = _object_api(seeded_app, f"{_SLUG}/objects/metric:revenue")
         assert r.status_code == 200, r.text
-        assert r.json()["registry_href"] == "/semantic-layer?tab=all_metrics&q=revenue"
+        assert r.json()["registry_href"] == f"/metric-catalog/manual/_/{_SLUG}/revenue"
 
     def test_no_back_link_when_the_metric_never_projected(self, seeded_app):
         _seed_model()

@@ -27,6 +27,7 @@ export interface CatalogSearch {
   q?: string
   domain?: string
   source?: string
+  model?: string
   owner?: Exclude<OwnerFacet, 'all'>
   approval?: Exclude<ApprovalFacet, 'all'>
 }
@@ -46,6 +47,8 @@ export interface MetricDefinition {
   source?: string
   time_column?: string
   filters?: string[]
+  sql_variants?: Record<string, string>
+  validation?: Record<string, unknown>
 }
 
 export function definitionOf(row: MetricRow): MetricDefinition {

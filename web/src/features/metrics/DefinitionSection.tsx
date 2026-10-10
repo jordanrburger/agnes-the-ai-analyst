@@ -51,6 +51,36 @@ export function DefinitionSection({ row }: { row: MetricRow }) {
           </pre>
         </>
       )}
+      {def.sql_variants && Object.keys(def.sql_variants).length > 0 && (
+        <>
+          <h4>Variants</h4>
+          {Object.entries(def.sql_variants).map(([variant, sql]) => (
+            <div key={variant} className="tw:flex tw:flex-col tw:gap-1">
+              <code>{variant}</code>
+              <pre className="tw:m-0 tw:max-h-96 tw:overflow-auto tw:whitespace-pre-wrap tw:break-all tw:rounded-md tw:bg-muted tw:p-3 tw:font-mono tw:text-xs">
+                {sql}
+              </pre>
+            </div>
+          ))}
+        </>
+      )}
+      {def.filters && def.filters.length > 0 && (
+        <>
+          <h4>Filters</h4>
+          <ul>
+            {def.filters.map((filter) => (
+              <li key={filter}>
+                <code>{filter}</code>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      {def.validation && Object.keys(def.validation).length > 0 && (
+        <p>
+          <strong>Validation:</strong> <code>{JSON.stringify(def.validation)}</code>
+        </p>
+      )}
     </div>
   )
 }

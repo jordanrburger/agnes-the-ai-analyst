@@ -22,6 +22,7 @@ function validateSearch(raw: Record<string, unknown>): CatalogSearch {
     ...(text(raw.q) && { q: text(raw.q) }),
     ...(text(raw.domain) && { domain: text(raw.domain) }),
     ...(text(raw.source) && { source: text(raw.source) }),
+    ...(text(raw.model) && { model: text(raw.model) }),
     ...(owner && { owner }),
     ...(approval && { approval }),
   }

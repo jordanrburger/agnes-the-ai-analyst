@@ -17,7 +17,7 @@ Open [Definitions](/semantic-layer). The page has three tabs:
 | **All metrics** | Every registered metric you can see, whichever model it came from. |
 | **All glossary** | Business terms and what they mean here, such as "active customer" or "churned account". |
 
-To go straight to a list, open [All metrics](/semantic-layer?tab=all_metrics) or [All glossary](/semantic-layer?tab=all_glossary). When a search finds nothing on the tab you are on, the page tells you which of the other tabs has matches.
+To go straight to a list, open [All metrics](/metric-catalog) or [All glossary](/semantic-layer?tab=all_glossary). When a search finds nothing on the tab you are on, the page tells you which of the other tabs has matches.
 
 ### Reading a metric
 
@@ -44,7 +44,7 @@ An approval also records a maximum age for a number, and whether an admin approv
 
 #### Approving a metric
 
-Open [Metrics](/metric-catalog) to browse every metric you can read. Search by name, synonym or id, and narrow the list by **Domain**, **Source**, **Owner** (All, Mine, Unassigned) and **Approval** (All, Needs attention, Approved, Lapsed, Not approved). **Needs attention** lists the metrics you own that are not approved or have lapsed; admins also see metrics with no owner and every lapsed one. The filters are kept in the address, so a shared link opens the same view. A metric's expanded detail on the Definitions page links to the same page with **Review approval**. An admin assigns the owner.
+Open [Metrics](/metric-catalog) to browse every metric you can read. Search by name, synonym or id, and narrow the list by **Domain**, **Source**, **Model**, **Owner** (All, Mine, Unassigned) and **Approval** (All, Needs attention, Approved, Lapsed, Not approved). **Needs attention** lists the metrics you own that are not approved or have lapsed; admins also see metrics with no owner and every lapsed one. The filters are kept in the address, so a shared link opens the same view. A metric's expanded detail on the Definitions page links to the same page with **Review approval**. An admin assigns the owner.
 
 Click a metric to open it. The **Definition** section shows what the metric is and which model declares it; the **Approval** section shows who approved it and when. Only the owner or an admin can approve it; everyone else sees the saved approval read-only. For the owner or an admin the section shows the contract the approval would certify next to the canonical SQL:
 
@@ -94,7 +94,7 @@ For problems that aren't about definitions, such as a query that fails or a feat
 
 ## Best practices
 
-- **Look before you calculate.** Check [All metrics](/semantic-layer?tab=all_metrics) before building a KPI from scratch. It probably already exists.
+- **Look before you calculate.** Check [All metrics](/metric-catalog) before building a KPI from scratch. It probably already exists.
 - **Use the agreed words.** If the glossary calls it an "active account", use that phrase. Synonyms are matched, but exact terms are clearest.
 - **Keep the period explicit.** "Q2 2026" is better than "last quarter". For an open period like "this year", the agent counts up to today unless you say otherwise.
 - **Read the Notes.** Caveats in a metric's notes, such as excluded segments or late-arriving data, often explain a surprising number.
