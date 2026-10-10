@@ -1,14 +1,3 @@
-"""PG-side tests for ``ResourceSourceTagsPgRepository``.
-
-PG-ONLY by construction (A3 PG-first ratchet — CLAUDE.md -> "Dual-backend
-discipline"): ``resource_source_tags`` landed after the DuckDB app-state
-backend was frozen, so there is no DuckDB sibling to parametrize against and
-no cross-engine contract test to write. Shaped after
-``tests/db_pg/test_mcp_sources_contract.py``'s PG half /
-``tests/db_pg/test_memory_domains_pg.py`` — alembic upgrade head, then drive
-the repository directly.
-"""
-
 from __future__ import annotations
 
 from pathlib import Path

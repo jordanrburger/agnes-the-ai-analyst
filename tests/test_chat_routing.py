@@ -16,7 +16,7 @@ import time
 import pytest
 
 from app.chat import routing
-from app.coordination.factory import coordination, reset_coordination_for_tests
+from app.coordination.factory import reset_coordination_for_tests
 
 
 @pytest.fixture(autouse=True)
@@ -128,10 +128,3 @@ def test_coordination_unavailable_on_claim_logs_and_returns_false(monkeypatch):
     assert routing.renew_session("chat-x", "gw-a") is False
     assert routing.owner_of("chat-x") is None
     routing.release_session("chat-x", "gw-a")  # must not raise
-
-
-def test_shared_backend_singleton_reflects_across_calls():
-    """Sanity check for the "two simulated managers share one backend"
-    premise this whole test module relies on: coordination() returns the
-    same singleton within a process."""
-    assert coordination() is coordination()

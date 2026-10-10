@@ -226,42 +226,23 @@ class TestFilteringByOutcome:
         _seed_facet("analyst", "bad-id", succeeded=False, failure_type="wrong_answer", category="debugging")
         _seed_session("f-3/unknown.jsonl", "unknown-id")
 
-    def test_failed_selects_only_the_failed_session(self, seeded_app_both):
+    @pytest.mark.parametrize(
+        ("params", "expected"),
+        [
+            pytest.param({"outcome": "failed"}, {"f-2/bad.jsonl"}, id="failed_selects_only_the_failed_session"),
+            pytest.param({"outcome": "succeeded"}, {"f-1/good.jsonl"}, id="succeeded_excludes_the_unanalyzed_one"),
+            pytest.param({"outcome": "unknown"}, {"f-3/unknown.jsonl"}, id="unanalyzed_is_selectable_in_its_own_right"),
+            pytest.param({"category": "debugging"}, {"f-2/bad.jsonl"}, id="category_narrows_to_that_kind_of_work"),
+        ],
+    )
+    def test_a_filter_selects_exactly(self, seeded_app_both, params, expected):
         if seeded_app_both["backend"] != "pg":
             pytest.skip("session_facets is Postgres-only")
         c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
         self._seed_three()
 
-        files = {r["session_file"] for r in _rows(c, token, outcome="failed")}
-        assert files == {"f-2/bad.jsonl"}
-
-    def test_succeeded_excludes_the_unanalyzed_one(self, seeded_app_both):
-        """Unknown is a third state, not a quiet success."""
-        if seeded_app_both["backend"] != "pg":
-            pytest.skip("session_facets is Postgres-only")
-        c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
-        self._seed_three()
-
-        files = {r["session_file"] for r in _rows(c, token, outcome="succeeded")}
-        assert files == {"f-1/good.jsonl"}
-
-    def test_unanalyzed_is_selectable_in_its_own_right(self, seeded_app_both):
-        if seeded_app_both["backend"] != "pg":
-            pytest.skip("session_facets is Postgres-only")
-        c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
-        self._seed_three()
-
-        files = {r["session_file"] for r in _rows(c, token, outcome="unknown")}
-        assert files == {"f-3/unknown.jsonl"}
-
-    def test_category_narrows_to_that_kind_of_work(self, seeded_app_both):
-        if seeded_app_both["backend"] != "pg":
-            pytest.skip("session_facets is Postgres-only")
-        c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
-        self._seed_three()
-
-        files = {r["session_file"] for r in _rows(c, token, category="debugging")}
-        assert files == {"f-2/bad.jsonl"}
+        files = {r["session_file"] for r in _rows(c, token, **params)}
+        assert files == expected
 
     def test_the_kpis_honour_the_same_filter(self, seeded_app_both):
         if seeded_app_both["backend"] != "pg":

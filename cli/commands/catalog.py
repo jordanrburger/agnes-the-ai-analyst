@@ -28,6 +28,14 @@ def catalog(
         "--show",
         help="Show details for a metric id — repeatable, so several metrics cost one command (implies --metrics).",
     ),
+    query: Optional[str] = typer.Option(
+        None, "--query", help="With --metrics: search names, synonyms, descriptions and exact ids."
+    ),
+    domain: Optional[str] = typer.Option(None, "--domain", help="With --metrics: only this domain."),
+    source: Optional[str] = typer.Option(None, "--source", help="With --metrics: only this source."),
+    owner: Optional[str] = typer.Option(None, "--owner", help="With --metrics: mine, unassigned or all."),
+    state: Optional[str] = typer.Option(None, "--state", help="With --metrics: approved, lapsed or none."),
+    attention: bool = typer.Option(False, "--attention", help="With --metrics: only metrics whose approval needs you."),
 ):
     """List tables visible to you (RBAC-filtered).
 
@@ -44,7 +52,15 @@ def catalog(
         if show:
             _show_metrics(show, as_json=json)
         else:
-            _list_metrics(as_json=json)
+            filters = {
+                "q": query,
+                "domain": domain,
+                "source": source,
+                "owner": owner,
+                "state": state,
+                "preset": "attention" if attention else None,
+            }
+            _list_metrics(as_json=json, filters={k: v for k, v in filters.items() if v})
         return
 
     try:
@@ -78,11 +94,13 @@ def catalog(
         )
 
 
-def _list_metrics(as_json: bool, category: Optional[str] = None) -> None:
+def _list_metrics(as_json: bool, category: Optional[str] = None, filters: Optional[dict] = None) -> None:
     """List metric definitions from the server."""
     params = {}
     if category:
         params["category"] = category
+    if filters:
+        params.update({"view": "summary", "include": "approval", **filters})
 
     resp = api_get("/api/metrics", params=params)
     if resp.status_code != 200:
@@ -113,7 +131,8 @@ def _list_metrics(as_json: bool, category: Optional[str] = None) -> None:
             display = m.get("display_name", name)
             unit = m.get("unit", "")
             unit_str = f" ({unit})" if unit else ""
-            typer.echo(f"  {name:30s} {display}{unit_str}")
+            state_str = f"  [{m['approval']['state']}]" if m.get("approval") else ""
+            typer.echo(f"  {name:30s} {display}{unit_str}{state_str}")
 
 
 def _show_metrics(metric_ids: list[str], as_json: bool) -> None:
@@ -209,6 +228,27 @@ def _echo_one_metric(metric_id: str, m: dict) -> None:
         for note in m["notes"]:
             typer.echo(f"  - {note}")
     _echo_constraints(m.get("validation"))
+    _echo_approval(m.get("approval"))
+
+
+def _echo_approval(approval) -> None:
+    if not isinstance(approval, dict):
+        return
+    state = approval.get("state", "none")
+    if state == "unavailable":
+        typer.echo("Approval:     unavailable on this instance")
+        return
+    line = f"Approval:     {state}"
+    if state in ("approved", "lapsed"):
+        line += f" by {approval.get('approved_by')} at {approval.get('approved_at')}, max age {approval.get('max_age_s')}s"
+        if approval.get("admin_override"):
+            line += " (admin override)"
+        if state == "lapsed":
+            line += " - the definition changed since; the number is not verified"
+    owner = approval.get("owner")
+    if owner:
+        line += f"; owner {owner.get('email') or owner.get('user_id')}"
+    typer.echo(line)
 
 
 def _echo_constraints(validation) -> None:

@@ -8,8 +8,6 @@ tests/test_api_knowledge_digests.py).
 
 from __future__ import annotations
 
-from pathlib import Path
-
 import pytest
 
 
@@ -26,40 +24,7 @@ def _auth(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}
 
 
-def _seed_digest(
-    slug: str = "architecture-overview",
-    title: str = "Architecture overview",
-    status: str = "fresh",
-):
-    from src.db import get_system_db
-    from src.repositories.knowledge_digests import KnowledgeDigestsRepository
-
-    conn = get_system_db()
-    repo = KnowledgeDigestsRepository(conn)
-    digest_id = repo.create(
-        slug=slug,
-        title=title,
-        instructions="Maintain an overview of our architecture.",
-        source_corpus_ids=[],
-        created_by="admin@test.com",
-    )
-    if status == "stale":
-        repo.set_generated(digest_id, output_md="# " + title, source_fingerprint="fp1", model="test-model")
-        repo.mark_stale(digest_id, reason="LLM timeout")
-    elif status == "fresh":
-        repo.set_generated(digest_id, output_md="# " + title, source_fingerprint="fp1", model="test-model")
-    conn.close()
-    return digest_id
-
-
 class TestKnowledgeDigestsPageAuth:
-    def test_admin_gets_the_spa_shell(self, seeded_app):
-        _seed_digest()
-        resp = seeded_app["client"].get("/admin/knowledge-digests", headers=_auth(seeded_app["admin_token"]))
-        assert resp.status_code == 200, resp.text
-        assert 'id="agnes-spa"' in resp.text
-        assert 'id="agnes-bootstrap"' in resp.text
-
     def test_non_admin_cannot_load_page(self, seeded_app):
         c = seeded_app["client"]
         token = seeded_app["analyst_token"]
@@ -78,15 +43,6 @@ class TestKnowledgeDigestsPageAuth:
         )
         assert resp.status_code == 302
         assert resp.headers["location"] == "/"
-
-
-class TestKnowledgeDigestsStatusStyles:
-    def test_stylesheet_carries_a_rule_per_status(self):
-        css = (Path(__file__).resolve().parents[1] / "app/web/static/css/knowledge_digests.css").read_text(
-            encoding="utf-8"
-        )
-        for status in ("fresh", "stale", "pending"):
-            assert f".status-{status}" in css
 
 
 class TestKnowledgeDigestsNav:

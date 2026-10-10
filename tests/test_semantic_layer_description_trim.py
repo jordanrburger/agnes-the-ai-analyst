@@ -17,6 +17,7 @@ sees no rows, and these tests fail.
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 import tempfile
 from pathlib import Path
@@ -185,10 +186,38 @@ def test_the_flag_only_protects_rows_that_carry_it():
 class TestTheServerComputesTheFlag:
     """The client half is inert without the server half."""
 
+<<<<<<< HEAD
     def test_the_template_emits_it_as_an_attribute(self):
         src = TEMPLATE.read_text(encoding="utf-8")
         assert 'data-desc-rich="1"' in src
+=======
+    def test_only_a_rich_metric_row_carries_the_flag(self, seeded_app):
+        from src.repositories import metric_repo
 
-    def test_the_function_reads_that_attribute(self):
-        fn = _extract_function("trimRedundantDescriptions")
-        assert "data-desc-rich" in fn
+        for metric_id, description in (
+            ("rich_metric", "See the [policy](https://example.com/policy)."),
+            ("plain_metric", "Total revenue for the period."),
+        ):
+            metric_repo().create(
+                id=metric_id,
+                name=metric_id,
+                display_name=metric_id,
+                category="revenue",
+                sql="SELECT 1",
+                description=description,
+            )
+>>>>>>> origin/main
+
+        resp = seeded_app["client"].get(
+            "/semantic-layer", headers={"Authorization": f"Bearer {seeded_app['admin_token']}"}
+        )
+
+        assert resp.status_code == 200, resp.text
+        rows = {
+            m.group(1): m.group(0)
+            for m in re.finditer(
+                r'<div class="sl-item" data-tab="all_metrics"[^>]*?data-name="([^"]*)"[^>]*>', resp.text
+            )
+        }
+        assert 'data-desc-rich="1"' in rows["rich_metric"]
+        assert "data-desc-rich" not in rows["plain_metric"]

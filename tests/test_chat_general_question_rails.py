@@ -185,9 +185,6 @@ def test_the_persona_rail_names_the_picture_channel_too():
 
 @pytest.mark.parametrize("heading", [GENERAL_HEADING, PICTURES_HEADING])
 def test_the_bundled_file_matches_the_sandbox_render(heading: str):
-    """Same guarantee as ``test_the_charts_sandbox_wording_does_not_drift``:
-    the two files share no source, so an edit to one forgotten in the other
-    would leave the two sandbox paths disagreeing with no failure anywhere."""
     bundled = _section(_read(WORKSPACE_CLAUDE_MD), heading)
     rendered = _section(_rendered_server_default_claude_md(is_sandbox=True), heading)
     assert bundled == rendered, (

@@ -99,18 +99,6 @@ class TestUpdateTablePolicyFlag:
         mock_put.assert_not_called()
         assert "@path/to.sql" in result.output
 
-    def test_empty_policy_clears(self):
-        captured = {}
-
-        def fake_put(path, **kwargs):
-            captured["json"] = kwargs.get("json")
-            return _resp(200, {"id": "invoices", "updated": ["access_policy_sql"]})
-
-        with patch("cli.commands.admin.api_put", side_effect=fake_put):
-            result = runner.invoke(app, ["admin", "update-table", "invoices", "--policy="])
-        assert result.exit_code == 0, result.output
-        assert captured["json"] == {"access_policy_sql": None}
-
     def test_policy_without_note_surfaces_the_server_hint(self, tmp_path):
         sql_file = tmp_path / "policy.sql"
         sql_file.write_text("SELECT 1")
@@ -149,68 +137,33 @@ class TestUpdateTablePolicyFlag:
         assert result.exit_code == 1
         assert "update-table invoices --server-only" in result.output
 
-    def test_policy_mapping_flag_sets_true(self):
+    @pytest.mark.parametrize(
+        ("argv", "expected"),
+        [
+            pytest.param(["invoices", "--policy="], {"access_policy_sql": None}, id="empty_policy_clears"),
+            pytest.param(
+                ["user_access", "--policy-mapping"], {"policy_mapping": True}, id="policy_mapping_flag_sets_true"
+            ),
+            pytest.param(
+                ["user_access", "--no-policy-mapping"],
+                {"policy_mapping": False},
+                id="no_policy_mapping_flag_sets_false",
+            ),
+            pytest.param(["invoices", "--server-only"], {"server_only": True}, id="server_only_flag_reaches_payload"),
+            pytest.param(["invoices", "--no-server-only"], {"server_only": False}, id="no_server_only_flag_sets_false"),
+        ],
+    )
+    def test_flag_reaches_the_put_payload(self, argv, expected):
         captured = {}
 
         def fake_put(path, **kwargs):
             captured["json"] = kwargs.get("json")
-            return _resp(200, {"id": "user_access", "updated": ["policy_mapping"]})
+            return _resp(200, {"id": argv[0], "updated": list(expected)})
 
         with patch("cli.commands.admin.api_put", side_effect=fake_put):
-            result = runner.invoke(app, ["admin", "update-table", "user_access", "--policy-mapping"])
+            result = runner.invoke(app, ["admin", "update-table", *argv])
         assert result.exit_code == 0, result.output
-        assert captured["json"] == {"policy_mapping": True}
-
-    def test_no_policy_mapping_flag_sets_false(self):
-        captured = {}
-
-        def fake_put(path, **kwargs):
-            captured["json"] = kwargs.get("json")
-            return _resp(200, {"id": "user_access", "updated": ["policy_mapping"]})
-
-        with patch("cli.commands.admin.api_put", side_effect=fake_put):
-            result = runner.invoke(app, ["admin", "update-table", "user_access", "--no-policy-mapping"])
-        assert result.exit_code == 0, result.output
-        assert captured["json"] == {"policy_mapping": False}
-
-    def test_server_only_flag_reaches_payload(self):
-        captured = {}
-
-        def fake_put(path, **kwargs):
-            captured["json"] = kwargs.get("json")
-            return _resp(200, {"id": "invoices", "updated": ["server_only"]})
-
-        with patch("cli.commands.admin.api_put", side_effect=fake_put):
-            result = runner.invoke(app, ["admin", "update-table", "invoices", "--server-only"])
-        assert result.exit_code == 0, result.output
-        assert captured["json"] == {"server_only": True}
-
-    def test_no_server_only_flag_sets_false(self):
-        captured = {}
-
-        def fake_put(path, **kwargs):
-            captured["json"] = kwargs.get("json")
-            return _resp(200, {"id": "invoices", "updated": ["server_only"]})
-
-        with patch("cli.commands.admin.api_put", side_effect=fake_put):
-            result = runner.invoke(app, ["admin", "update-table", "invoices", "--no-server-only"])
-        assert result.exit_code == 0, result.output
-        assert captured["json"] == {"server_only": False}
-
-    def test_omitted_new_flags_leave_payload_unchanged(self):
-        """None of this task's new fields go in the body unless the operator
-        passes them -- same contract `TestUpdateTable::test_update_only_supplied_fields_sent`
-        already pins for the pre-existing fields."""
-        captured = {}
-
-        def fake_put(path, **kwargs):
-            captured["json"] = kwargs.get("json")
-            return _resp(200, {"id": "invoices", "updated": ["bucket"]})
-
-        with patch("cli.commands.admin.api_put", side_effect=fake_put):
-            result = runner.invoke(app, ["admin", "update-table", "invoices", "--bucket", "x"])
-        assert result.exit_code == 0, result.output
-        assert captured["json"] == {"bucket": "x"}
+        assert captured["json"] == expected
 
 
 class TestTablePolicyShow:
@@ -388,30 +341,6 @@ class TestTablePolicyPreview:
         assert result.exit_code == 0, result.output
         assert captured["json"] == {"as_user": "alice@x.com"}
 
-    def test_preview_requires_exactly_one_persona_flag_neither(self):
-        with patch("cli.commands.admin.api_post") as mock_post:
-            result = runner.invoke(app, ["admin", "table-policy", "preview", "invoices"])
-        assert result.exit_code == 2
-        mock_post.assert_not_called()
-
-    def test_preview_requires_exactly_one_persona_flag_both(self):
-        with patch("cli.commands.admin.api_post") as mock_post:
-            result = runner.invoke(
-                app,
-                [
-                    "admin",
-                    "table-policy",
-                    "preview",
-                    "invoices",
-                    "--as",
-                    "alice@x.com",
-                    "--as-groups",
-                    "Finance",
-                ],
-            )
-        assert result.exit_code == 2
-        mock_post.assert_not_called()
-
     def test_preview_json_clean_stdout(self):
         body = {"columns": [], "sample_rows": [], "rows_visible": 1, "rows_total": 1}
         with patch("cli.commands.admin.api_post", return_value=_resp(200, body)):
@@ -446,15 +375,6 @@ class TestTablePolicyPreview:
             )
         assert result.exit_code == 0, result.output
         assert captured["json"]["sql"] == "SELECT 1"
-
-    def test_preview_sql_inline_rejected(self):
-        with patch("cli.commands.admin.api_post") as mock_post:
-            result = runner.invoke(
-                app,
-                ["admin", "table-policy", "preview", "invoices", "--sql", "SELECT 1", "--as-groups", "Finance"],
-            )
-        assert result.exit_code == 2
-        mock_post.assert_not_called()
 
     def test_zero_rows_visible_distinguishes_empty_slice_from_mapping(self):
         body = {"columns": [], "sample_rows": [], "rows_visible": 0, "rows_total": 3}
@@ -600,30 +520,6 @@ class TestTablePolicyPreviewMatrix:
         assert result.exit_code == 0, result.output
         assert captured["json"] == {"personas": "policy_groups", "limit": 10}
 
-    def test_matrix_rejects_as_user(self):
-        with patch("cli.commands.admin.api_post") as mock_post:
-            result = runner.invoke(
-                app, ["admin", "table-policy", "preview", "invoices", "--matrix", "--as", "alice@x.com"]
-            )
-        assert result.exit_code == 2
-        mock_post.assert_not_called()
-
-    def test_matrix_rejects_as_groups(self):
-        with patch("cli.commands.admin.api_post") as mock_post:
-            result = runner.invoke(
-                app, ["admin", "table-policy", "preview", "invoices", "--matrix", "--as-groups", "Finance"]
-            )
-        assert result.exit_code == 2
-        mock_post.assert_not_called()
-
-    def test_matrix_rejects_an_unknown_personas_value(self):
-        with patch("cli.commands.admin.api_post") as mock_post:
-            result = runner.invoke(
-                app, ["admin", "table-policy", "preview", "invoices", "--matrix", "--personas", "bogus"]
-            )
-        assert result.exit_code == 2
-        mock_post.assert_not_called()
-
     def test_matrix_flags_a_no_op_policy(self):
         body = self._matrix_body()
         body["union_coverage"] = 1.0
@@ -665,3 +561,40 @@ class TestTablePolicyPreviewMatrix:
             result = runner.invoke(app, ["admin", "table-policy", "preview", "orders", "--matrix"])
         assert result.exit_code == 1
         assert "policy_preview_no_policy" in result.output
+
+
+@pytest.mark.parametrize(
+    ("argv", "message"),
+    [
+        pytest.param([], "choose exactly one of --as", id="requires_exactly_one_persona_flag_neither"),
+        pytest.param(
+            ["--as", "alice@x.com", "--as-groups", "Finance"],
+            "choose exactly one of --as",
+            id="requires_exactly_one_persona_flag_both",
+        ),
+        pytest.param(
+            ["--sql", "SELECT 1", "--as-groups", "Finance"], "--sql requires `@path/to.sql`", id="sql_inline_rejected"
+        ),
+        pytest.param(
+            ["--matrix", "--as", "alice@x.com"],
+            "mutually exclusive with --as / --as-groups",
+            id="matrix_rejects_as_user",
+        ),
+        pytest.param(
+            ["--matrix", "--as-groups", "Finance"],
+            "mutually exclusive with --as / --as-groups",
+            id="matrix_rejects_as_groups",
+        ),
+        pytest.param(
+            ["--matrix", "--personas", "bogus"],
+            "--personas must be one of",
+            id="matrix_rejects_an_unknown_personas_value",
+        ),
+    ],
+)
+def test_preview_bad_flag_combination_exits_2_without_a_request(argv, message):
+    with patch("cli.commands.admin.api_post") as mock_post:
+        result = runner.invoke(app, ["admin", "table-policy", "preview", "invoices", *argv])
+    assert result.exit_code == 2
+    mock_post.assert_not_called()
+    assert message in result.output

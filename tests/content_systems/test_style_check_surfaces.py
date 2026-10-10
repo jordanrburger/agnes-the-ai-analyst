@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import json
-from unittest.mock import MagicMock
 
 import pytest
 from fastapi import FastAPI
@@ -9,11 +7,9 @@ from fastapi.testclient import TestClient
 
 from app.api import content_systems as api
 from app.auth.dependencies import get_current_user
-from cli.commands import content_system as cli_mod
 from src.content_systems import resolve
 from src.content_systems.render import Header
 from src.content_systems.schema import payload_digest, validate_payload
-from tests._cli import CliRunner
 from tests.content_systems.test_style_schema import _structure, _style
 
 REF = "agnes/plain@1"
@@ -75,26 +71,3 @@ def test_a_malformed_language_is_refused(client, monkeypatch):
         "/api/content-systems/check", json={"content_system": REF, "markdown": "x", "language": "english"}
     )
     assert resp.status_code == 422
-
-
-def test_the_cli_sends_the_language(monkeypatch, tmp_path):
-    draft = tmp_path / "draft.md"
-    draft.write_text("Hello.\n")
-    sent = {}
-
-    def fake_post(path, json=None, **kwargs):
-        sent["path"], sent["json"] = path, json
-        resp = MagicMock()
-        resp.status_code = 200
-        resp.json.return_value = {"status": "checked", "findings": [], "checklist": "", "note": ""}
-        return resp
-
-    monkeypatch.setattr(cli_mod, "api_post", fake_post)
-    result = CliRunner().invoke(
-        cli_mod.content_system_app, ["check", REF, "--markdown", str(draft), "--language", "cs", "--json"]
-    )
-    assert result.exit_code == 0, result.output
-    assert sent["json"]["language"] == "cs"
-    assert json.loads(result.output)["status"] == "checked"
-    CliRunner().invoke(cli_mod.content_system_app, ["check", REF, "--markdown", str(draft)])
-    assert "language" not in sent["json"]

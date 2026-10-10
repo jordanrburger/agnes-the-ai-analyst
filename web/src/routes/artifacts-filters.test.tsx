@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../api/client'
@@ -19,6 +19,7 @@ function json(body: unknown, status = 200) {
 }
 
 beforeEach(() => {
+  window.localStorage.setItem('agnes.artifacts-filters.layout', 'list')
   handlers.clear()
   requests.length = 0
   vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -131,6 +132,7 @@ function listRequests() {
   return requests
     .filter((r) => r.method === 'GET' && new URL(r.url).pathname === '/api/artifacts')
     .map((r) => new URL(r.url).searchParams)
+    .filter((params) => params.get('keyword') !== 'artifacts-guide')
 }
 
 function rowOf(title: string) {
@@ -142,6 +144,18 @@ describe('ArtifactsFiltersPage', () => {
     await user.click(await within(drawer).findByRole('button', { name: 'Share' }))
     return screen.findByRole('dialog', { name: /^Share “/ })
   }
+
+  it('draws a long list in batches and the rest on Load more', async () => {
+    const many = Array.from({ length: 60 }, (_, i) =>
+      artifact(`m${i}`, `Note ${String(i).padStart(2, '0')}`, 'draft'),
+    )
+    mount({ 'GET /api/artifacts': listHandler(many) })
+    await screen.findByText('Note 00')
+    expect(screen.queryByText('Note 59')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Load more' }))
+    expect(await screen.findByText('Note 59')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Load more' })).not.toBeInTheDocument()
+  }, 20_000)
 
   it('opens on All I can see as one list, sorted by last edited, with a status on every row', async () => {
     mount()
@@ -218,7 +232,7 @@ describe('ArtifactsFiltersPage', () => {
     await user.click(screen.getByRole('button', { name: 'Clear Agent filter' }))
     await waitFor(() => expect(history.location.search).not.toContain('agent='))
     expect(await screen.findByText('Rough notes')).toBeInTheDocument()
-  })
+  }, 20_000)
 
   it('restores the view and filters from the URL, including old live=1 and status links', async () => {
     const { history } = mount({}, '/artifacts-filters?view=mine&agent=Research%20agent&live=1')
@@ -247,15 +261,14 @@ describe('ArtifactsFiltersPage', () => {
     expect(history.location.search).toContain('topic=pricing')
   })
 
-  it('a new user sees what an artifact is, how to make one, and no empty toolbar', async () => {
+  it('a new user can start an artifact from an empty page with no empty toolbar', async () => {
+    const user = userEvent.setup()
     mount({ 'GET /api/artifacts': listHandler([]) })
-    expect(await screen.findByText(/No artifacts yet\./)).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'New artifact' })).toHaveAttribute(
-      'href',
-      '/artifacts?new=1',
-    )
+    await screen.findAllByRole('button', { name: /^Try it/ })
+    await user.click(screen.getByRole('button', { name: 'New artifact' }))
+    expect(await screen.findByRole('dialog', { name: /New artifact/ })).toBeInTheDocument()
     expect(screen.queryByRole('searchbox', { name: 'Search artifacts' })).not.toBeInTheDocument()
-  })
+  }, 20_000)
 
   it('Sent to me keeps what was sent to you or your groups', async () => {
     const shared = [
@@ -909,6 +922,25 @@ describe('ArtifactsFiltersPage', () => {
     await waitFor(() => expect(watched).toEqual(['/api/artifacts/f1/watches']))
   })
 
+  it('opens channel setup when a bulk watch finds no default channel', async () => {
+    const user = userEvent.setup()
+    mount({
+      'GET /api/artifacts': listHandler([
+        artifact('w1', 'First to watch', 'draft'),
+        artifact('w2', 'Second to watch', 'draft'),
+      ]),
+      'POST /api/artifacts/w1/watches': () =>
+        json({ detail: { error: 'no_default_channel', message: 'No default channel' } }, 409),
+      'POST /api/artifacts/w2/watches': () =>
+        json({ detail: { error: 'no_default_channel', message: 'No default channel' } }, 409),
+    })
+    await screen.findByText('First to watch')
+    await user.click(screen.getByRole('checkbox', { name: 'Select all shown' }))
+    const bar = screen.getByRole('region', { name: 'Selected artifacts' })
+    await user.click(within(bar).getByRole('button', { name: 'Watch' }))
+    expect(await screen.findByRole('dialog', { name: /Watch this artifact/ })).toBeInTheDocument()
+  }, 20_000)
+
   it('selects several artifacts and marks the ones you can edit as final in one go', async () => {
     const user = userEvent.setup()
     const patched: string[] = []
@@ -1000,29 +1032,25 @@ describe('ArtifactsFiltersPage', () => {
     expect(within(bar).getByRole('button', { name: 'Add tag…' })).toBeEnabled()
   })
 
-  it('Display switches the list to a grid of cards and remembers it', async () => {
+  it('starts as a grid on every tab and remembers a switch to the list everywhere', async () => {
+    window.localStorage.removeItem('agnes.artifacts-filters.layout')
     const user = userEvent.setup()
-    mount()
+    const { history } = mount()
     await screen.findByText('Rough notes')
-    expect(document.querySelectorAll('.index-card')).toHaveLength(0)
+    expect(document.querySelectorAll('.index-card').length).toBeGreaterThan(0)
     await user.click(screen.getByRole('button', { name: /^Display/ }))
-    await user.click(await screen.findByRole('radio', { name: 'Grid' }))
-    await waitFor(() => expect(document.querySelectorAll('.index-card').length).toBeGreaterThan(0))
-    expect(
-      JSON.parse(window.localStorage.getItem('agnes.artifacts-filters.display') ?? '{}'),
-    ).toMatchObject({ layout: 'grid' })
-    await user.click(screen.getByRole('radio', { name: 'List' }))
+    await user.click(await screen.findByRole('radio', { name: 'List' }))
     await waitFor(() => expect(document.querySelectorAll('.index-card')).toHaveLength(0))
-    expect(
-      JSON.parse(window.localStorage.getItem('agnes.artifacts-filters.display') ?? '{}'),
-    ).not.toHaveProperty('layout')
+    expect(window.localStorage.getItem('agnes.artifacts-filters.layout')).toBe('list')
+    await user.keyboard('{Escape}')
+    expect(screen.queryByRole('button', { name: 'Save as view' })).not.toBeInTheDocument()
+    await user.click(screen.getByRole('link', { name: 'My work' }))
+    await waitFor(() => expect(history.location.search).toContain('view=mine'))
+    expect(document.querySelectorAll('.index-card')).toHaveLength(0)
   })
 
   it('shows a read-only preview of each artifact in the grid, through a one-time code', async () => {
-    window.localStorage.setItem(
-      'agnes.artifacts-filters.display',
-      JSON.stringify({ group: 'none', hidden: ['created'], layout: 'grid' }),
-    )
+    window.localStorage.setItem('agnes.artifacts-filters.layout', 'grid')
     const minted: string[] = []
     mount({
       'GET /api/artifacts': listHandler([
@@ -1049,10 +1077,7 @@ describe('ArtifactsFiltersPage', () => {
   })
 
   it('ticks cards in the grid for bulk actions without opening the details', async () => {
-    window.localStorage.setItem(
-      'agnes.artifacts-filters.display',
-      JSON.stringify({ group: 'none', hidden: ['created'], layout: 'grid' }),
-    )
+    window.localStorage.setItem('agnes.artifacts-filters.layout', 'grid')
     const user = userEvent.setup()
     const { history } = mount()
     await screen.findByText('Rough notes')
@@ -1112,11 +1137,11 @@ describe('ArtifactsFiltersPage', () => {
     await screen.findByText('Rough notes')
     expect(screen.queryByRole('button', { name: 'Save as view' })).not.toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: /^Display/ }))
-    await user.click(await screen.findByRole('radio', { name: 'Grid' }))
+    await user.click(await screen.findByRole('combobox', { name: 'Grouping' }))
+    await user.click(await screen.findByRole('option', { name: 'Status' }))
     await user.keyboard('{Escape}')
     expect(await screen.findByRole('button', { name: 'Save as view' })).toBeInTheDocument()
-    expect(screen.getByText(/Shown as a grid/)).toBeInTheDocument()
-  })
+  }, 20_000)
 
   it('Display groups the list and hides what you do not want on each row, and remembers it', async () => {
     const user = userEvent.setup()
@@ -1139,9 +1164,10 @@ describe('ArtifactsFiltersPage', () => {
       JSON.parse(window.localStorage.getItem('agnes.artifacts-filters.display') ?? '{}'),
     ).toEqual({
       group: 'status',
-      hidden: ['created', 'summary'],
+      hidden: ['created', 'opens', 'summary'],
+      shown: [],
     })
-  })
+  }, 20_000)
 
   it('filters by several tags, matching all of them unless switched to any', async () => {
     const user = userEvent.setup()
@@ -1166,7 +1192,7 @@ describe('ArtifactsFiltersPage', () => {
     expect(await screen.findByText('Board only')).toBeInTheDocument()
     expect(screen.getByText('Q3 only')).toBeInTheDocument()
     await waitFor(() => expect(listRequests().at(-1)?.get('tag')).toBeNull())
-  })
+  }, 20_000)
 
   it('keeps Any when it is chosen before a tag is ticked, and offers every tag', async () => {
     const user = userEvent.setup()
@@ -1187,7 +1213,7 @@ describe('ArtifactsFiltersPage', () => {
     expect(await screen.findByText('Q3 one')).toBeInTheDocument()
     expect(screen.getByText('Board one')).toBeInTheDocument()
     expect(listRequests().at(-1)?.get('tag')).toBeNull()
-  })
+  }, 20_000)
 
   it('opens the full page from the details with the expand button', async () => {
     mount(

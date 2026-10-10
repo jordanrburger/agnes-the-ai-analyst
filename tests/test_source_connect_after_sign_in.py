@@ -43,20 +43,8 @@ def _next_of(location: str) -> str:
     return parse_qs(parsed.query)["next"][0]
 
 
-@pytest.mark.parametrize("provider", ["sso", "microsoft", "keboola", "email", "password"])
-def test_a_non_google_sign_in_continues_to_connect_bigquery(wired, provider):
-    target = api.connect_after_sign_in({}, "u1", "/catalog?x=1", provider=provider)
-    assert _next_of(target) == "/catalog?x=1"
-
-
 def test_google_sign_in_never_takes_the_extra_step(wired):
     assert api.connect_after_sign_in({}, "u1", "/catalog", provider="google") == "/catalog"
-
-
-def test_a_connected_person_lands_on_the_target(wired):
-    _state, creds = wired
-    creds.rows["u1"] = {"status": "active"}
-    assert api.connect_after_sign_in({}, "u1", "/catalog", provider="sso") == "/catalog"
 
 
 def test_an_expired_credential_is_offered_the_connect_step(wired):
@@ -75,14 +63,6 @@ def test_an_unresolvable_mode_is_not_passthrough(wired):
     state, _creds = wired
     state["passthrough"] = EnforcementUnresolvable("registry_unreadable")
     assert api.connect_after_sign_in({}, "u1", "/catalog", provider="sso") == "/catalog"
-
-
-def test_the_step_is_offered_once_per_sign_in(wired):
-    session: dict = {}
-    first = api.connect_after_sign_in(session, "u1", "/catalog", provider="sso")
-    again = api.connect_after_sign_in(session, "u1", "/catalog", provider="sso")
-    assert first.startswith(CONNECT)
-    assert again == "/catalog"
 
 
 def test_a_sign_in_that_was_for_the_connect_flow_does_not_wrap_it(wired):

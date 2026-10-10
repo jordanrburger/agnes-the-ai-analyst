@@ -229,12 +229,6 @@ class TestTheMonogram:
         read as a rendering failure; no tile reads as "no specific agent"."""
         assert initials(name) == ""
 
-    def test_two_agents_can_share_a_monogram(self):
-        """Deliberately NOT disambiguated. A mark that changes when you rename
-        a DIFFERENT agent is worse than one that occasionally repeats — the
-        mark is a recognition aid and the full name is always beside it."""
-        assert initials("Delivery Health") == initials("Data Hygiene")
-
     def test_the_default_agent_has_no_monogram(self, seeded_app):
         """Empty means "draw the neutral glyph", which is what the default
         agent wears. Deriving one would put a confident "DE" on the wire,

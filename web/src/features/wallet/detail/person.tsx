@@ -1,4 +1,3 @@
-import { Badge, Button } from '@keboola/design'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useMemo, useState } from 'react'
 import { ApiError } from '../../../api/errors'
@@ -7,6 +6,8 @@ import {
   IndexBody,
   type Column,
   type DetailSection,
+  type OverflowMenuItem,
+  type PageHeaderStatus,
   type QueryLike,
 } from '../../../patterns'
 import {
@@ -26,7 +27,7 @@ import { MANDATE_STATUS_TEXT } from '../mandates/columns'
 import { SpaLink } from '../purchases/SpaLink'
 import { validId } from '../purchases/search'
 import { ControlResultDialog } from '../shell/ControlResultDialog'
-import { MUTED } from '../shell/StatusBadge'
+import { MUTED, STATE_COLOR } from '../shell/StatusBadge'
 import { useInvalidateWallet } from '../shell/WalletHeaderActions'
 import { useWalletApi } from '../shell/useWalletOverview'
 import {
@@ -142,10 +143,8 @@ function Usage({
 }
 
 function Frozen({ allowance }: { allowance: Allowance }) {
-  if (!allowance.frozen) return <span>No</span>
   return (
     <span className="tw:flex tw:flex-col tw:items-start tw:gap-1">
-      <Badge color="blue-inverse">Frozen</Badge>
       <span className="tw:inline-flex tw:gap-1">
         <span className={MUTED}>by</span>
         <PersonName person={allowance.frozen_by} />
@@ -193,7 +192,9 @@ function AllowanceBody({ allowance }: { allowance: Allowance | null }) {
               />
             ),
           },
-          { label: 'Frozen', value: <Frozen allowance={allowance} /> },
+          ...(allowance.frozen
+            ? [{ label: 'Frozen', value: <Frozen allowance={allowance} /> }]
+            : []),
           { label: 'Set by', value: <PersonName person={allowance.set_by} /> },
           { label: 'Updated', value: utcText(allowance.updated_at) ?? 'Time not recorded' },
         ]}
@@ -260,14 +261,16 @@ function PersonMandates({ userId }: { userId: string }) {
   )
 }
 
-function FreezeAllowance({ allowance }: { allowance: Allowance }) {
+export function usePersonControls(record: PersonRecord | undefined, canControl: boolean) {
   const api = useWalletApi()
   const queryClient = useQueryClient()
   const invalidateWallet = useInvalidateWallet()
   const client = useMemo(() => allowancesApi(api), [api])
   const [open, setOpen] = useState(false)
   const [result, setResult] = useState<AllowanceControlResult | null>(null)
-  const userId = allowance.user.id
+  const person = record?.person
+  const allowance = record?.allowance ?? null
+  const userId = person?.id ?? ''
   const exposure = useQuery({
     queryKey: exposureKeys.get('user', userId),
     queryFn: () => exposureApi(api).get('user', userId),
@@ -288,22 +291,15 @@ function FreezeAllowance({ allowance }: { allowance: Allowance }) {
     setResult(null)
     freeze.reset()
   }
-  return (
-    <>
-      {allowance.frozen ? (
-        <p>
-          This allowance is frozen. Unfreeze it on{' '}
-          <SpaLink href="/wallet/allowances">Spending Allowances</SpaLink>.
-        </p>
-      ) : (
-        <>
-          <p>Stop new purchases funded by this person. Their other records stay as they are.</p>
-          <Button type="button" variant="danger" size="small" onClick={() => setOpen(true)}>
-            Freeze allowance
-          </Button>
-        </>
-      )}
-      {result ? (
+  const controllable = canControl && person && allowance && !person.deleted
+  const menu: OverflowMenuItem[] = !controllable
+    ? []
+    : allowance.frozen
+      ? [{ label: 'Unfreeze on Spending Allowances', href: '/wallet/allowances' }]
+      : [{ label: 'Freeze allowance', danger: true, onSelect: () => setOpen(true) }]
+  const dialogs =
+    person && (result || open) ? (
+      result ? (
         <ControlResultDialog
           title="Allowance frozen"
           before={allowanceControlState(result.before)}
@@ -317,7 +313,7 @@ function FreezeAllowance({ allowance }: { allowance: Allowance }) {
         <ContainmentDialog
           open={open}
           control="freeze_person"
-          scopeLabel={personLabel(allowance.user)}
+          scopeLabel={personLabel(person)}
           exposure={exposure.data}
           exposureError={exposure.isError ? errorText(exposure.error) : null}
           reasonRequired
@@ -326,9 +322,17 @@ function FreezeAllowance({ allowance }: { allowance: Allowance }) {
           onCancel={close}
           onConfirm={(reason) => freeze.mutate(reason)}
         />
-      )}
-    </>
-  )
+      )
+    ) : null
+  return { menu, dialogs }
+}
+
+export function personStatus(record: PersonRecord): PageHeaderStatus | undefined {
+  if (record.person.deleted) return { label: 'Deleted', color: 'gray-inverse' }
+  if (!record.allowance) return undefined
+  return record.allowance.frozen
+    ? { label: 'Frozen', color: STATE_COLOR.frozen }
+    : { label: 'Active', color: STATE_COLOR.active }
 }
 
 export function personSections(userId: string) {
@@ -343,38 +347,28 @@ export function personSections(userId: string) {
   ]
 }
 
-export function personAside(canControl: boolean) {
-  return (record: PersonRecord): DetailSection[] => {
-    const { person, allowance } = record
-    const sections: DetailSection[] = [
-      {
-        id: 'facts',
-        title: 'Person',
-        body: (
-          <FactList
-            facts={[
-              { label: 'Name', value: personLabel(person) },
-              { label: 'Email', value: person.email ?? 'Not recorded' },
-              {
-                label: 'User ID',
-                value: (
-                  <span className="tw:inline-flex tw:items-center tw:gap-2">
-                    <code>{person.id}</code>
-                    <CopyButton value={person.id} label={`Copy user ID ${person.id}`} />
-                  </span>
-                ),
-              },
-            ]}
-          />
-        ),
-      },
-    ]
-    if (canControl && allowance && !person.deleted)
-      sections.push({
-        id: 'controls',
-        title: 'Containment',
-        body: <FreezeAllowance allowance={allowance} />,
-      })
-    return sections
-  }
+export function personAside(record: PersonRecord): DetailSection[] {
+  const { person } = record
+  return [
+    {
+      id: 'facts',
+      title: 'Person',
+      body: (
+        <FactList
+          facts={[
+            ...(person.email ? [] : [{ label: 'Email', value: 'Not recorded' }]),
+            {
+              label: 'User ID',
+              value: (
+                <span className="tw:inline-flex tw:items-center tw:gap-2">
+                  <code>{person.id}</code>
+                  <CopyButton value={person.id} label={`Copy user ID ${person.id}`} />
+                </span>
+              ),
+            },
+          ]}
+        />
+      ),
+    },
+  ]
 }

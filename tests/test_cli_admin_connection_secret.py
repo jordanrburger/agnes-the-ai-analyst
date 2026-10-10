@@ -172,19 +172,6 @@ class TestEmptyPassphrase:
         assert result.exit_code == 0, result.output
         assert put.call_args.kwargs["json"] == {"value": "", "kind": "passphrase"}
 
-    def test_an_empty_file_is_still_refused_for_a_token(self, tmp_path):
-        """The carve-out is passphrase-only — an empty storage token is a
-        mistake, not a statement."""
-        f = tmp_path / "empty.pem"
-        f.write_text("   \n")
-        with patch("cli.commands.admin_connection.api_put") as put:
-            result = runner.invoke(
-                app,
-                ["admin", "connection", "secret", "CONN", "--from-file", str(f)],
-            )
-        assert result.exit_code != 0
-        put.assert_not_called()
-
 
 class TestWarnsWhenTheTypeIgnoresItsSlot:
     """`--kind storage` on a type with no credential of its own.

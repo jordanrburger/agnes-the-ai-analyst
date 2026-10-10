@@ -138,10 +138,8 @@ def test_leaves_other_tables_pending_flag_untouched(registry):
     assert registry.get("untouched")["semantic_draft_pending_at"] is not None
 
 
+@pytest.mark.parametrize("state_backend", ["pg"], indirect=True)
 def test_approve_clears_semantic_draft_pending_flag_on_pg(state_backend, seeded_app_both, monkeypatch):
-    if state_backend != "pg":
-        pytest.skip("PG-only")
-
     from src.repositories import table_registry_repo
 
     registry = table_registry_repo()
@@ -161,10 +159,8 @@ def test_approve_clears_semantic_draft_pending_flag_on_pg(state_backend, seeded_
     assert row["semantic_draft_pending_at"] is None
 
 
+@pytest.mark.parametrize("state_backend", ["pg"], indirect=True)
 def test_reject_also_clears_semantic_draft_pending_flag_on_pg(state_backend, seeded_app_both, monkeypatch):
-    if state_backend != "pg":
-        pytest.skip("PG-only")
-
     from src.repositories import table_registry_repo
 
     registry = table_registry_repo()

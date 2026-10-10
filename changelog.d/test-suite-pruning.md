@@ -1,0 +1,4 @@
+### Internal
+- Removed tests that could not fail or duplicated a kept test, each one proven by a production mutation that a surviving test catches. Near-identical tests are merged into parametrized tables, and weak assertions are replaced by behaviour assertions.
+- Deleted low-value tests per a reviewed manifest (copy, markup and mock-only tests); security, RBAC, audit, contract, migration, end-to-end and whole-surface tests were protected. Together with the pruning above, the test code shrinks by about 8% and 138 test files.
+- A ratchet (`tests/test_test_value_ratchet.py`) stops new tests that assert nothing, copy another test's body, repeat a test of the same file with only literals changed, grep one source file for a string, wait with a fixed sleep, start a process, or build their own app. Existing cases are frozen per file in `tests/test_value_ratchet_frozen.json` and the counts only shrink.

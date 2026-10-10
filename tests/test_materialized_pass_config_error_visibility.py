@@ -70,40 +70,41 @@ def _row(source_type, **extra):
     }
 
 
-def test_snowflake_not_configured_records_sync_state_error(monkeypatch, fake_state, tmp_path):
+@pytest.mark.parametrize(
+    ("source_type", "settings_resolver", "expected_message"),
+    [
+        pytest.param(
+            "snowflake",
+            "connectors.snowflake.settings.resolve_snowflake_settings",
+            "Snowflake not configured",
+            id="snowflake",
+        ),
+        pytest.param(
+            "databricks",
+            "connectors.databricks.semantic_layer.resolve_databricks_settings",
+            "Databricks not configured",
+            id="databricks",
+        ),
+    ],
+)
+def test_unconfigured_connector_records_sync_state_error(
+    monkeypatch, fake_state, tmp_path, source_type, settings_resolver, expected_message
+):
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
-    row = _row("snowflake")
+    row = _row(source_type)
     monkeypatch.setattr("app.api.sync.table_registry_repo", lambda: _fake_registry([row])(None))
     monkeypatch.setattr("app.api.sync.sync_state_repo", lambda: fake_state)
 
     from app.api.sync import _run_materialized_pass
 
-    with patch("connectors.snowflake.settings.resolve_snowflake_settings", return_value=None):
+    with patch(settings_resolver, return_value=None):
         summary = _run_materialized_pass(MagicMock(), MagicMock())
 
     assert len(summary["errors"]) == 1
-    assert summary["errors"][0]["table"] == "gold_snowflake"
+    assert summary["errors"][0]["table"] == f"gold_{source_type}"
     assert fake_state.set_error_calls, "sync_state.set_error must record the unconfigured-connector failure"
-    assert fake_state.set_error_calls[0][0] == "gold_snowflake"
-    assert "Snowflake not configured" in fake_state.set_error_calls[0][1]
-
-
-def test_databricks_not_configured_records_sync_state_error(monkeypatch, fake_state, tmp_path):
-    monkeypatch.setenv("DATA_DIR", str(tmp_path))
-    row = _row("databricks")
-    monkeypatch.setattr("app.api.sync.table_registry_repo", lambda: _fake_registry([row])(None))
-    monkeypatch.setattr("app.api.sync.sync_state_repo", lambda: fake_state)
-
-    from app.api.sync import _run_materialized_pass
-
-    with patch("connectors.databricks.semantic_layer.resolve_databricks_settings", return_value=None):
-        summary = _run_materialized_pass(MagicMock(), MagicMock())
-
-    assert len(summary["errors"]) == 1
-    assert summary["errors"][0]["table"] == "gold_databricks"
-    assert fake_state.set_error_calls, "sync_state.set_error must record the unconfigured-connector failure"
-    assert fake_state.set_error_calls[0][0] == "gold_databricks"
-    assert "Databricks not configured" in fake_state.set_error_calls[0][1]
+    assert fake_state.set_error_calls[0][0] == f"gold_{source_type}"
+    assert expected_message in fake_state.set_error_calls[0][1]
 
 
 def test_keboola_credential_error_records_sync_state_error(monkeypatch, fake_state, tmp_path):

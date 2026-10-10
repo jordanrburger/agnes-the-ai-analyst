@@ -692,7 +692,7 @@ def test_no_real_secret_in_sandbox_spawn_env():
         assert matches, f"expected a function named {func_name!r} in {path}"
         seg = ast.get_source_segment(src, matches[0])
         assert seg is not None
-        assert 'os.environ.get("ANTHROPIC_API_KEY"' not in seg or "dummy" in seg.lower(), (
+        assert 'os.environ.get("ANTHROPIC_API_KEY"' not in seg, (
             f"{path}:{func_name} must not forward the real ANTHROPIC_API_KEY into the sandbox env"
         )
         assert '"AGNES_TOKEN": token' not in seg, f"{path}:{func_name} must not inject the real AGNES_TOKEN"

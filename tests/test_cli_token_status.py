@@ -182,10 +182,11 @@ def test_nudge_marker_file_persists_last_nudge_date(monkeypatch, tmp_path):
 
 
 def test_nudge_never_raises_on_garbage_state(monkeypatch, tmp_path):
-    (tmp_path / "token_nudge_state.json").write_text("not json {", encoding="utf-8")
+    marker = tmp_path / "token_nudge_state.json"
+    marker.write_text("not json {", encoding="utf-8")
     monkeypatch.setattr(ts, "get_token", lambda: _make_token(exp=datetime.now(timezone.utc) + timedelta(days=1)))
-    # Must not raise despite the corrupt marker file.
-    ts.maybe_print_nudge()
+    assert ts.maybe_print_nudge() is True
+    assert json.loads(marker.read_text(encoding="utf-8")) == {"last_nudge_date": ts._today_utc()}
 
 
 # --- format_status_line (used by `agnes auth whoami` / `agnes update`) -------

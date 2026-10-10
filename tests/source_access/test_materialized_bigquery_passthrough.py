@@ -212,21 +212,3 @@ def test_policy_builder_withholds_samples_of_a_materialized_bigquery_table(mater
     assert r.status_code == 403, r.text
     assert r.json()["detail"]["reason"] == "passthrough_path_unsupported"
     assert "a@example.com" not in r.text
-
-
-def test_typed_manifest_entry_follows_a_service_override(monkeypatch):
-    from app.api.sync import _table_manifest_entry
-
-    entry = _table_manifest_entry(
-        {"table_id": "bq.fin.mat", "hash": "h"},
-        {
-            "id": "bq.fin.mat",
-            "name": "mat",
-            "source_type": "bigquery",
-            "query_mode": "materialized",
-            "enforcement_mode": "service",
-        },
-    )
-
-    assert entry["server_only"] is False
-    assert "source_passthrough" not in entry

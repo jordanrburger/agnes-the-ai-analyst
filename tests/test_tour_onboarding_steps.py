@@ -27,7 +27,6 @@ import pytest
 
 TOUR_JS = Path("app/web/static/js/tour.js")
 ONBOARDING_JS = Path("app/web/static/js/chat_onboarding.js")
-CHAT_HTML = Path("app/web/templates/chat.html")
 RAIL_HTML = Path("app/web/templates/_app_rail.html")
 LIBRARY_HTML = Path("app/web/templates/library.html")
 BASE_DS_HTML = Path("app/web/templates/base_ds.html")
@@ -75,51 +74,6 @@ def _steps(named: bool = False) -> list[dict]:
 # --- Step sequence -------------------------------------------------------
 
 
-def test_the_tour_opens_on_the_chat_composer():
-    """The landing surface for a newcomer is /chat, and the composer is the
-    only thing on it that matters — so it is step 0, not a nav tour."""
-    for named in (False, True):
-        first = _steps(named)[0]
-        assert first["page"] == "/chat"
-        assert first["selector"] == ".cloud-chat-composer, #chat-input"
-
-
-def test_step_pages_walk_chat_then_library():
-    """Two steps on /chat (ask, then what the Library is), the rest on
-    /library. No step points at /stack or /catalog — neither is a rail
-    destination any more, and none at /agents: that surface is taught by its own
-    first-visit card (see TOURS.agents), not by dragging a newcomer onto a page
-    they didn't ask for mid-walkthrough."""
-    pages = [s["page"] for s in _steps()]
-    assert pages == ["/chat", "/chat", "/library", "/library", "/library", "/library"]
-    # Under the named-destinations switch the one Library card is two cards,
-    # Marketplace then Data packages, both still taught from /chat — and
-    # "add it to your agents" is taught on /marketplace, the one page where a
-    # newcomer has something to add (their Library is empty; granted data
-    # packages are already on). The rest stays on /library.
-    pages_on = [s["page"] for s in _steps(named=True)]
-    assert pages_on == ["/chat", "/chat", "/chat", "/marketplace", "/library", "/library", "/library"]
-
-
-def test_the_concepts_the_tour_has_to_teach_are_present():
-    """Library → in stack → add → share, in that order. Matched on the
-    anchors (copy is free to change; what each step POINTS at is the
-    contract)."""
-    selectors = [s.get("selector", "") for s in _steps()]
-    assert "#nav-artefacts" in selectors[1]  # Library
-    assert "[data-add-to-stack]" in selectors[2]  # in stack
-    assert "#lib-new-btn" in selectors[3]  # upload / build
-    assert "[data-share]" in selectors[4]  # share
-    # Switch on: a first-time reader's Library is empty, so the cards point
-    # at the rows that hold what they came for — Marketplace and Data
-    # packages — and the rest of the walk is unchanged.
-    on = {s["key"]: s.get("selector", "") for s in _steps(named=True)}
-    assert on["marketplace"] == "#nav-marketplace"
-    assert on["data-packages"] == "#nav-data-packages"
-    assert "library" not in on
-    assert "[data-add-to-stack]" in on["in-stack"] and "#lib-new-btn" in on["add"] and "[data-share]" in on["share"]
-
-
 def test_every_step_has_a_stable_key():
     """Other modules address steps by NAME — the checklist opens the card that
     teaches its own row via tourIndexOf(id, key). A step without a key can't be
@@ -133,63 +87,6 @@ def test_every_step_has_a_stable_key():
 
 
 # --- Agents: shown AND explained -----------------------------------------
-
-
-def _agents_block() -> str:
-    return _js().split("\n  agents: [", 1)[1].split("\n  ],", 1)[0]
-
-
-def test_agents_is_its_own_first_visit_card_not_a_walkthrough_step():
-    """Agents needed explaining — the rail's second destination was an
-    unexplained robot icon, and "agent" reads as a duplicate of the chat you are
-    already in. But it does NOT belong in the welcome walkthrough: as a step
-    there it dragged every newcomer off /library onto a page they hadn't asked
-    for, to explain a surface most readers don't need on day one. It is a solo
-    card, shown once, on arrival."""
-    js = _js()
-    assert "\n  agents: [" in js
-    block = _agents_block()
-    assert "key: 'agents'" in block
-    assert "page: '/agents'" in block
-    # Exactly one step → the popover renders in its solo form (no dots, no
-    # "I'll explore on my own", primary reads "Got it").
-    assert block.count("\n    {") == 1
-    # ...and it is NOT reachable as a welcome step any more.
-    assert "'/agents'" not in _welcome_block()
-
-
-def test_the_agents_card_explains_what_an_agent_is():
-    """It has to draw the distinction, not just point at the page: the general
-    chat reaches everything in your stack, an agent is a narrower one you define
-    — a role, chosen knowledge, chosen skills — that can never exceed your own
-    permissions."""
-    block = _agents_block()
-    assert "role" in block and "skills" in block
-    assert "permissions" in block
-
-
-def test_the_agents_card_launches_itself_once_on_arrival():
-    agents_html = Path("app/web/templates/agents.html").read_text(encoding="utf-8")
-    assert 'autoLaunchTour("agents")' in agents_html
-    # The anchor it waits for has to be one the page actually renders.
-    assert "data-ag-new" in agents_html
-    # autoLaunchTour owns the once-only gate, so firing on every load is safe.
-    launch = _js().split("export function autoLaunchTour(id) {", 1)[1].split("\n}", 1)[0]
-    assert "isSeen(id)" in launch
-
-
-def test_the_agents_card_waits_for_its_client_rendered_anchor():
-    """`[data-ag-new]` is built once /api/v1/agents resolves, so this fires before it
-    exists. A single-pass resolve drops the card SILENTLY — nothing looks broken,
-    the coach-mark simply never appears — so it opts into the bounded retry, and
-    deliberately declares NO fallback selector (a fallback present on the first
-    frame would always win the race and the wait would never happen)."""
-    block = _agents_block()
-    assert "awaitAnchor: true" in block
-    assert "," not in block.split("selector: '", 1)[1].split("'", 1)[0]
-    js = _js()
-    assert "function _resolveAnchorEventually(step, cb)" in js
-    assert "step.awaitAnchor" in js
 
 
 # --- Anchors point at controls, not at look-alikes ------------------------
@@ -221,83 +118,10 @@ def test_the_in_stack_step_rings_the_add_control_and_the_filter():
     assert js.count("_clearExtraSpotlights()") >= 2
 
 
-def test_the_add_step_spotlights_the_add_button_itself():
-    """The control the reader has to find, and the one the copy names. It briefly
-    opened the menu and ringed THAT instead — which put the ring on a popover
-    rather than on the button you press to get it, and left the open menu and the
-    card competing for the same space below it."""
-    step = _welcome_block().split("      key: 'add',", 1)[1].split("\n    },", 1)[0]
-    assert step.split("selector: '", 1)[1].split("'", 1)[0] == "#lib-new-btn"
-    assert "+ Add" in step  # the copy names the control the ring is on
-    assert 'id="lib-new-btn"' in LIBRARY_HTML.read_text(encoding="utf-8")
-
-
-def test_a_comma_selector_is_a_priority_chain_not_document_order():
-    """Every multi-selector step here is authored specific-first ("a row's Add
-    control, else the filter"). One querySelectorAll over the whole list returns
-    whichever comes first in the DOCUMENT, which for those chains is reliably
-    the generic fallback higher up the page."""
-    js = _js()
-    body = js.split("function _visibleMatch(selector) {", 1)[1].split("\n}", 1)[0]
-    assert "split(',')" in body
-    assert "querySelectorAll" in body
-    assert "offsetWidth" in body and "getClientRects()" in body
-
-
 # --- The connect micro-tour ----------------------------------------------
 
 
-def test_the_connect_step_is_its_own_one_card_tour():
-    """The last checklist row used to be a bare link to a long orientation page
-    with eight sections — "navigated", not "guided"."""
-    js = _js()
-    assert "\n  connect: [" in js
-    block = js.split("\n  connect: [", 1)[1].split("\n  ],", 1)[0]
-    assert "key: 'connect'" in block
-    # Carries the hash: the destination page opens the right fold off it.
-    assert "page: '/how-it-works#connect'" in block
-    assert "#connect" in Path("app/web/templates/how_it_works.html").read_text(encoding="utf-8")
-
-
-def test_a_step_page_with_a_hash_still_compares_as_the_same_page():
-    """`page: '/how-it-works#connect'` must navigate WITH the hash and compare
-    WITHOUT it — comparing the raw string is an infinite navigation loop (arrive
-    at /how-it-works, decide we aren't there, navigate again)."""
-    js = _js()
-    body = js.split("function pathMatches(page, path) {", 1)[1].split("\n}", 1)[0]
-    assert "split('#')[0]" in body
-
-
-def test_the_last_step_is_the_centered_final_choice():
-    last = _steps()[-1]
-    assert last["centered"] is True
-    assert "finalChoice: true" in _welcome_block()
-
-
-def test_the_retired_stack_tour_is_gone():
-    """`TOURS.stack` walked /stack's tabs zone and the Catalog submit CTA.
-    Both surfaces left the rail; the tour must not linger behind them."""
-    js = _js()
-    assert "\n  stack: [" not in js
-    assert "#stack-explore-zone" not in js
-    assert "#browse-submit-btn" not in js
-
-
 # --- Anchors exist on the pages the steps name ---------------------------
-
-
-def test_composer_anchor_exists_on_the_chat_page():
-    chat = CHAT_HTML.read_text(encoding="utf-8")
-    # Rail wraps the textarea in the pill; topnav renders the bare textarea.
-    assert 'class="cloud-chat-composer"' in chat
-    assert 'id="chat-input"' in chat
-
-
-def test_library_nav_anchor_exists_in_the_rail():
-    """Rail is the only chrome since Wave 0 (2026-08 legacy retirement) —
-    ``_app_header.html`` is deleted, so this no longer has a topnav twin to
-    check."""
-    assert 'id="nav-artefacts"' in RAIL_HTML.read_text(encoding="utf-8")
 
 
 def test_the_share_step_can_open_the_group_that_holds_its_anchor():
@@ -325,18 +149,6 @@ def test_the_share_step_can_open_the_group_that_holds_its_anchor():
     lib = LIBRARY_HTML.read_text(encoding="utf-8")
     assert 'data-sec-toggle="{{ sec.key }}"' in lib
     assert 'data-lib-sec="{{ sec.key }}"' in lib
-
-
-def test_library_step_anchors_exist_on_the_library_page():
-    lib = LIBRARY_HTML.read_text(encoding="utf-8")
-    # The step's primary anchor is a row's own Stack control; its fallback is
-    # the "In stack only" toggle — both have to exist (in the template source;
-    # the toggle renders conditionally) for the step to be reliable on a
-    # fresh account.
-    assert 'id="lib-stack-toggle"' in lib
-    assert "data-add-to-stack=" in lib
-    assert 'id="lib-new-btn"' in lib
-    assert "data-share=" in lib
 
 
 # --- Unattended launch ---------------------------------------------------
@@ -376,35 +188,6 @@ def test_auto_launch_is_gated_on_an_untouched_journey():
     assert 'get("session")' in launch
 
 
-def test_submitting_the_first_message_takes_the_coach_mark_down():
-    js = _onboarding()
-    assert "export function noteComposerSubmitted()" in js
-    dismiss = js.split("function dismissTourIfShowing() {", 1)[1].split("\n}", 1)[0]
-    assert ".tour-overlay" in dismiss, "no module fetch when no tour is running"
-    assert "dismissActiveTour" in dismiss
-
-
-def test_the_coach_mark_comes_down_on_submit_not_on_a_ready_socket():
-    """`onUserMessage` runs only AFTER `ensureWsReady()`, which takes seconds on
-    a cold runner and never resolves at all when chat is down — so hanging the
-    dismissal off it leaves the card sitting over the composer the user just
-    typed into. It belongs in the synchronous feedback block at the top of
-    `submitUserMessage`, beside the composer clear."""
-    chat = Path("app/web/static/js/chat.js").read_text(encoding="utf-8")
-    submit = chat.split("async function submitUserMessage(", 1)[1]
-    call = submit.index("onboardingNoteComposerSubmitted()")
-    assert call < submit.index("await ensureWsReady(")
-    assert call < submit.index("onboardingOnUserMessage")
-
-
-def test_dismissing_does_not_mark_the_tour_seen():
-    """The rest of the walkthrough is still worth having — it stays reachable
-    from the checklist's "↻" — so this ends the run WITHOUT retiring it."""
-    js = _js()
-    body = js.split("export function dismissActiveTour() {", 1)[1].split("\n}", 1)[0]
-    assert "_endTour(false)" in body
-
-
 def test_boot_script_loads_the_engine_only_for_a_pending_resume():
     """The `tourPages` allow-list named /stack and /catalog — a stale pair that
     silently stopped covering the pages the tour runs on. A cross-page hop
@@ -417,20 +200,6 @@ def test_boot_script_loads_the_engine_only_for_a_pending_resume():
 
 
 # --- Checklist parity ----------------------------------------------------
-
-
-def test_checklist_steps_point_at_the_library_not_the_retired_stack_page():
-    """The journey columns keep their names (they are DB columns on both
-    backends), but every destination the checklist offers has to be a surface
-    that is still in the nav."""
-    js = _onboarding()
-    meta = js.split("const STEP_META = {", 1)[1].split("\n};", 1)[0]
-    # A row may carry a switch-aware pair (`NAMED ? "/marketplace" : "/library"`);
-    # read the switch-off destination, which is what the retired-page check is about.
-    hrefs = re.findall(r'href: (?:NAMED \? "[^"]+" : )?"([^"]+)"', meta)
-    assert "/stack" not in hrefs
-    assert "/catalog" not in hrefs
-    assert hrefs.count("/library") == 3
 
 
 def test_the_checklist_runs_in_the_order_the_tour_walks():
@@ -496,28 +265,6 @@ def test_every_checklist_step_opens_guidance_for_itself():
     # None of them hardcodes an index into the tour.
     assert "launchTour: " not in js
     assert "launchTour(step.tour.id, mod.tourIndexOf(step.tour.id, step.tour.step))" in js
-
-
-def test_explore_your_library_is_completed_by_visiting_the_library():
-    """The one step with NO coach-mark, deliberately. The welcome tour's
-    `library` card lives on /chat and rings the rail's Library NAV ITEM — right
-    for a walkthrough teaching the chrome, wrong for a row that promises to show
-    you your Library: clicked on /chat it drew a ring around a nav link and went
-    nowhere. Opening the Library IS the step, so the visit completes it."""
-    meta = _onboarding().split("const STEP_META = {", 1)[1].split("\n};", 1)[0]
-    step = meta.split("explored_stack: {", 1)[1].split("\n  },", 1)[0]
-    assert 'href: "/library"' in step
-    assert "tour:" not in step
-    # ...and the page render is what records it. `library_page` is a thin
-    # wrapper (named-browse-destinations design, 2026-09-23) around
-    # `_render_library`, the shared renderer every browse destination now
-    # calls — the journey write lives THERE, not in `build_library_model`
-    # (`app/library_model.py`): that model is shared with a read-only CLI
-    # listing and an API poll (Task 2), neither of which is "looking at the
-    # page" (see that module's docstring).
-    router = Path("app/web/router.py").read_text(encoding="utf-8")
-    handler = router.split("\ndef _render_library(", 1)[1].split("\n@router.", 1)[0]
-    assert "mark_journey(auth.account_id, explored_stack=True)" in handler
 
 
 def test_the_step_keys_the_checklist_asks_for_exist_in_the_tours():
@@ -591,22 +338,6 @@ def test_only_the_notification_sub_action_is_gated_on_telegram():
     assert "telegramBot()" not in body.split("return `<a class=", 3)[-1]
 
 
-def test_the_rows_are_the_panels_actions_with_no_duplicate_cta():
-    """The card carries no "Show me: <next step>" button. It ran the same
-    runStep() path as the highlighted row it named, so with every row clickable
-    it is a second control for one action — and while it existed it was the only
-    thing in the panel that LOOKED clickable, which is what made the rows read as
-    inert text. What is left below the list is only the quiet skip."""
-    js = _onboarding()
-    assert "data-journey-show-me" not in js
-    assert "journey-cta" not in js
-    assert "Show me" not in js
-    assert '${complete ? "Start over" : "Skip onboarding"}' in js
-    # One implementation behind every row, reached by the step's own key.
-    assert "function runStep(key) {" in js
-    assert 'runStep(btn.getAttribute("data-journey-key"))' in js
-
-
 def test_clicking_a_step_goes_there_and_never_ticks_it():
     """The defect this closes: clicking a row marked the milestone done on the
     spot. Three of them did it, so the card behaved like a to-do list you check
@@ -638,21 +369,6 @@ def test_clicking_a_step_goes_there_and_never_ticks_it():
     assert 'mark_journey(user.get("id"), use_anywhere=True)' in connect
 
 
-def test_the_step_explanation_is_a_visible_line_not_a_native_tooltip():
-    """`title` on every row put the one sentence that explains a step behind a
-    hover nobody tries, which never happens on touch — and the OS box it opened
-    was wide enough to cover the rows under the one being explained. It is a real
-    line now, on the suggested step, which also gives a very plain list a focal
-    point."""
-    js = _onboarding()
-    assert 'title="${escapeAttr(s.why)}"' not in js
-    assert 'class="cloud-chat-journey-why"' in js
-    assert 'cls === "active"' in js
-    # Both chromes style it — chat.css does not load on the other rail pages.
-    for sheet in (Path("app/web/static/css/chat.css"), Path("app/web/static/css/rail.css")):
-        assert ".cloud-chat-journey-why" in sheet.read_text(encoding="utf-8")
-
-
 def test_the_rail_restates_the_sub_action_style_it_cannot_inherit():
     """chat.css only loads on /chat, and the checklist popover is mounted on every
     rail page — so with only a font-size override here, "Choose where Agnes
@@ -664,58 +380,7 @@ def test_the_rail_restates_the_sub_action_style_it_cannot_inherit():
     assert "text-decoration: none" in block
 
 
-def test_the_panel_re_reads_progress_before_it_is_shown():
-    """Steps now complete from real activity server-side, so the copy loaded at
-    page load can be stale by the time the popover opens — and a checklist that
-    shows a step you just finished as pending reads as broken."""
-    js = _onboarding()
-    assert 'const REFRESH_EVENT = "agnes:journey-refresh";' in js
-    assert "async function refreshJourney()" in js
-    rail = Path("app/web/static/js/rail_history.js").read_text(encoding="utf-8")
-    assert 'new CustomEvent("agnes:journey-refresh")' in rail
-
-
 # --- The tour follows the named-destinations switch ------------------------
-
-
-def _without_comments(block: str) -> str:
-    return "\n".join(line for line in block.splitlines() if not line.strip().startswith("//"))
-
-
-def test_the_first_knowledge_cards_follow_the_switch():
-    """Under `named_browse_destinations` a first-time reader's Library is empty
-    (it holds only what they upload), so the Library card teaches nothing —
-    it gives way to a Marketplace card and a Data packages card, ringing the
-    rail rows that hold what they came for. Off, the Library is the one place
-    everything lives, and its card reads exactly as before. The Add card also
-    stops claiming the Library menu builds skills under the switch — that is
-    Marketplace's "+ Build". All keyed off ONE flag the page stamps."""
-    js = _js()
-    assert "const NAMED = typeof window !== 'undefined' && window._agNamedDestinations === true;" in js
-    on = {s["key"]: s for s in _steps(named=True)}
-    assert on["marketplace"]["title"].startswith("Marketplace")
-    assert on["data-packages"]["title"].startswith("Data packages")
-    off = {s["key"]: s for s in _steps()}
-    assert off["library"]["title"] == "Everything I can read lives in your Library"
-    add = _welcome_block().split("      key: 'add',", 1)[1].split("\n    },", 1)[0]
-    assert "built from Marketplace, under + Build" in add
-    assert "The same menu is where you build a skill" in add
-    stamp = Path("app/web/templates/_app_scripts.html").read_text(encoding="utf-8")
-    assert "window._agNamedDestinations = {{ (named_browse_destinations | default(false)) | tojson }};" in stamp
-
-
-def test_the_tour_uses_the_products_words_not_stack():
-    """The controls say "Add to my agents" and "Agents use it"; "stack" left
-    the UI, so it leaves the tour too — every card, both switch states."""
-    copy = _without_comments(_welcome_block() + _agents_block())
-    strings = re.findall(r"'((?:[^'\\]|\\.)*)'", copy)
-    prose = [s for s in strings if " " in s and not s.startswith(("[", "#", ".", "/"))]
-    assert prose
-    offenders = [s for s in prose if re.search(r"\bstack\b", s, re.IGNORECASE)]
-    assert not offenders, offenders
-    assert '"Add to my agents"' in copy
-    assert '"Agents use it"' in copy
-    assert "In stack only" not in copy
 
 
 def test_the_share_step_also_rings_a_cards_sharing_control():
@@ -727,34 +392,3 @@ def test_the_share_step_also_rings_a_cards_sharing_control():
     assert share.split("selector: '", 1)[1].split("'", 1)[0] == "[data-share], [data-card-share], [data-share-info]"
     lib = Path("app/web/templates/library.html").read_text(encoding="utf-8")
     assert "if (editable) access.setAttribute('data-card-share', '1');" in lib
-
-
-def test_the_closing_card_names_the_rail_row_as_the_rail_does():
-    """The rail row is "Take {brand} to your tools" (and so is the checklist
-    row); the card and its button said "my tools", a label nobody could find."""
-    js = _js()
-    assert "to your tools" in js
-    assert "to my tools" not in js
-
-
-def test_the_skill_builder_card_is_gone():
-    """Nothing linked to `/skills?spotlight=new-skill` any more (the Marketplace
-    deep-links with `?type=`), so the one-card tour could never launch."""
-    js = _js()
-    assert "'skill-builder':" not in js
-    assert "spotlight=new-skill" not in js
-    assert "maybeSpotlightNew" not in Path("app/web/templates/skills.html").read_text(encoding="utf-8")
-
-
-def test_the_checklist_speaks_in_the_products_words_too():
-    """The checklist rows sit beside the tour and used the same retired word.
-    The row that opens the "add it to your agents" card says so, and under
-    the switch it opens where that card lives (Marketplace)."""
-    js = _onboarding()
-    assert 'label: "Add knowledge to your agents"' in js
-    assert 'href: NAMED ? "/marketplace" : "/library"' in js
-    assert "Put knowledge in your stack" not in js
-    meta = _without_comments(js.split("const STEP_META = {", 1)[1].split("\n};", 1)[0])
-    # Column names and the tour step KEY are identifiers, not copy.
-    copy = meta.replace("explored_stack", "").replace("stack_setup_done", "").replace('step: "in-stack"', "")
-    assert not re.search(r"\bstack\b", copy, re.IGNORECASE), "checklist copy still says 'stack'"

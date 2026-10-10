@@ -42,9 +42,6 @@ def _extract_rule_body(css: str, selector: str) -> str:
 class TestCoworkDarkThemeTokens:
     """Structural CSS guard — no browser required."""
 
-    def test_template_exists(self):
-        assert TEMPLATE.exists(), f"Template not found: {TEMPLATE}"
-
     def test_cowork_skills_note_no_hardcoded_hex(self):
         source = _read_template()
         body = _extract_rule_body(source, ".cowork-skills-note")

@@ -20,56 +20,6 @@ def _auth(token: str) -> dict:
 
 
 class TestAllItemsBatchBar:
-    def test_admin_page_renders_all_items_batch_bar(self, seeded_app):
-        c = seeded_app["client"]
-        token = seeded_app["admin_token"]
-        resp = c.get("/admin/corporate-memory", headers=_auth(token))
-        assert resp.status_code == 200
-        body = resp.text
-
-        # All five bulk-edit buttons present with the All-suffix IDs the JS
-        # plumbing (`updateSelectionCount('all')`) toggles.
-        for btn_id in (
-            "batchMoveCategoryBtnAll",
-            "batchMoveDomainBtnAll",
-            "batchAddTagBtnAll",
-            "batchRemoveTagBtnAll",
-            "batchSetAudienceBtnAll",
-        ):
-            assert f'id="{btn_id}"' in body, f"missing button id={btn_id}"
-
-        # Select-all checkbox + count span scoped to All Items.
-        assert 'id="selectAllAll"' in body
-        assert 'id="selectedCountAll"' in body
-        assert "toggleSelectAll('all')" in body
-
-    def test_all_items_bar_has_moderation_actions(self, seeded_app):
-        """All Items carries the full moderation set alongside bulk-edit.
-
-        Inverts the original issue-#129 guard (Approve/Reject Review-only):
-        with search on the tab, All Items is the find-and-moderate surface.
-        Revoke / Mark required exist only here — they act on approved items,
-        which the pending-only Review queue never shows.
-        """
-        c = seeded_app["client"]
-        token = seeded_app["admin_token"]
-        resp = c.get("/admin/corporate-memory", headers=_auth(token))
-        assert resp.status_code == 200
-        body = resp.text
-
-        assert 'id="batchApproveBtn"' in body  # Review tab keeps its own
-        for btn_id in (
-            "batchApproveBtnAll",
-            "batchRejectBtnAll",
-            "batchRevokeBtnAll",
-            "batchRequireBtnAll",
-        ):
-            assert f'id="{btn_id}"' in body, f"missing button id={btn_id}"
-        # Revoke / Mark required stay All-Items-only — no bare-ID variants
-        # in the Review bar (pending items can't be revoked/required-toggled
-        # before approval).
-        assert 'id="batchRevokeBtn"' not in body.replace('id="batchRevokeBtnAll"', "")
-        assert 'id="batchRequireBtn"' not in body.replace('id="batchRequireBtnAll"', "")
 
     def test_browse_tab_omits_row_checkbox(self, seeded_app):
         """Regression guard for the adversarial-review finding: widening

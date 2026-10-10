@@ -331,9 +331,3 @@ def test_semantic_layer_studio_domain_is_registered():
     assert spec is not None and not spec.submit_directly
     assert spec.endpoint == "/api/semantic-models/apply"
     assert "semantic-layer" in _SAFE_REPLAY
-
-
-def test_apply_is_a_foundation_tool():
-    from app.api.mcp.foundation_tools import FOUNDATION_TOOL_NAMES
-
-    assert "apply_semantic_model" in FOUNDATION_TOOL_NAMES

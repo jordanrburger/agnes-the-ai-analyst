@@ -30,6 +30,9 @@ import pytest
 _REASON = "the support tracker was decommissioned"
 
 
+pytestmark = pytest.mark.parametrize("state_backend", ["pg"], indirect=True)
+
+
 def _auth(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}
 

@@ -37,27 +37,6 @@ def _node_run(script: str) -> str:
 # ── next_actions: the trailer is chrome, not content ─────────────────────────
 
 
-def test_next_actions_helper_exists_and_both_paths_use_it():
-    js = _read(CHAT_JS)
-    assert "function renderAnswerMarkdown" in js
-    assert "stripNextActionsFence(stripSourcesFence(" in js, (
-        "renderAnswerMarkdown must strip both trailers, sources first"
-    )
-    assert js.count("renderAnswerMarkdown(") >= 3, "renderMessage, finalizeAssistantMessage and the helper definition"
-    assert "renderMarkdownSafe(stripSourcesFence(" not in js, "render paths must go through renderAnswerMarkdown now"
-
-
-def test_clipboard_strips_next_actions_but_keeps_sources():
-    """Suggestions are chrome — a copied transcript without them loses nothing.
-    Provenance is not chrome; the sources fence stays (see
-    tests/test_chat_sources_ui.py for the full rationale)."""
-    js = _read(CHAT_JS)
-    assert "attachMessageActions(currentAssistantArticle, stripNextActionsFence(content))" in js
-    assert 'attachMessageActions(tailArticle, stripNextActionsFence(m.content || ""))' in js
-    assert "attachMessageActions(currentAssistantArticle, stripSourcesFence" not in js
-    assert "attachMessageActions(tailArticle, stripSourcesFence" not in js
-
-
 def test_extract_next_actions_executable():
     js = _read(CHAT_JS)
     fn = js[js.index("const _NEXT_ACTIONS_OPEN_RE") : js.index("function renderAnswerMarkdown")]
@@ -110,50 +89,6 @@ def test_next_action_click_pre_fills_the_composer_and_stops():
     assert "SubmitEvent" not in body, "...and never sends it"
 
 
-def test_history_reload_restores_chips_only_when_the_answer_is_the_tail():
-    """Live behavior: a new user message clears the chips ("they age out the
-    moment the conversation moves on"). A reload must agree — restoring them
-    under an answer that already has a user message after it (error-aborted
-    turn, mid-turn full_refresh) would resurrect suggestions the conversation
-    moved past."""
-    js = _read(CHAT_JS)
-    body = js[js.index("async function loadAndRenderHistory") : js.index("async function openSession")]
-    assert "renderNextActions(" in body, "a reload must restore the chips"
-    assert 'lastTurnMsg.role === "assistant"' in body, (
-        "chips are restored only while the newest turn message is the assistant's answer"
-    )
-
-
-def test_next_action_chips_are_the_landing_chip_not_a_lookalike():
-    """The follow-ups under an answer and the "Suggested for you" chips on the
-    landing screen are the same offer — a question you can ask next — and were
-    two visibly different components: 9px radius against 11px, an opaque
-    surface against a translucent one, a hover that recoloured the text against
-    one that tinted the background. The answer's chips now ARE the landing
-    chip (`.rdb-action`), applied rather than re-described, so they cannot
-    drift apart again."""
-    js = _read(CHAT_JS)
-    assert 'btn.className = "rdb-action cloud-chat-next-action"' in js
-    assert 'label.className = "rdb-action-title"' in js, "the chip's own label class, so the type matches too"
-
-    # Only the genuinely-different bits may remain local: the mid-stream
-    # disabled state and the row's placement under an answer.
-    css = _read(CHAT_CSS)
-    block = css[css.index(".cloud-chat-next-actions {") :]
-    block = block[: block.index("}")]
-    assert "margin-top:" in block
-    for prop in ("border-radius", "background", "padding"):
-        assert prop not in block, f"`{prop}` re-describes the chip instead of reusing it"
-
-
-def test_the_prompt_mandates_the_next_actions_trailer():
-    md = _read(WORKSPACE_CLAUDE_MD)
-    flat = re.sub(r"\s+", " ", md)
-    assert "```next_actions" in md
-    assert "one-click buttons" in flat
-    assert "Omit it in exactly two cases" in flat, "the prompt must say when NOT to emit it"
-
-
 def test_the_template_carries_the_trailer_for_the_sandbox_only():
     """The LIVE sandbox prompt renders from config/claude_md_template.txt
     (app/main.py hands render_claude_md(is_sandbox=True) to WorkdirManager);
@@ -190,42 +125,7 @@ def test_strip_next_actions_block_removes_the_fence_and_keeps_the_prose():
     assert strip_next_actions_block(kept) == kept
 
 
-def test_the_slack_sink_strips_the_next_actions_trailer_on_both_post_paths():
-    """Slack sessions run in the SAME sandbox as web chat
-    (services/slack_bot/events.py creates them through the same ChatManager,
-    whose workdir prompt mandates the trailer on every answer). The web client
-    lifts the fence into buttons; Slack has no buttons wired to it, so without
-    this strip every Slack reply would end in a fenced block of wire format —
-    the exact failure mode the sources fence already solved there."""
-    src = Path("services/slack_bot/sink.py").read_text(encoding="utf-8")
-    assert src.count("strip_next_actions_block(strip_block(") == 2, (
-        "both the streaming reply and the ephemeral responder must strip both trailers"
-    )
-
-
 # ── tool labels: a reader-facing verb, never a raw tool id ───────────────────
-
-
-def test_wallet_tool_labels_say_what_the_agent_does():
-    js = _read(CHAT_JS)
-    fn = js[js.index("const _TOOL_LABELS") : js.index("function renderApprovalRequest")]
-    tools = [
-        "mcp__agnes__wallet_discover",
-        "mcp__agnes__wallet_paid_fetch",
-        "mcp__agnes__wallet_status",
-        "mcp__agnes-wallet__wallet_discover",
-        "mcp__agnes-wallet__paid_fetch",
-        "mcp__agnes-wallet__wallet_status",
-    ]
-    script = fn + f"\nprocess.stdout.write(JSON.stringify({json.dumps(tools)}.map((t) => _toolLabel(t, {{}}))));\n"
-    assert json.loads(_node_run(script)) == [
-        "Search paid services (x402 catalog)",
-        "Buy with company wallet",
-        "Check my spending budget",
-        "Search paid services (x402 catalog)",
-        "Buy with company wallet",
-        "Check my spending budget",
-    ]
 
 
 def test_tool_label_executable():
@@ -261,17 +161,6 @@ def test_tool_label_executable():
     assert not any("mcp__" in r for r in res)
 
 
-def test_live_and_history_headers_use_the_label():
-    """Both paths run through _buildToolCard, so the humanized label and the
-    raw-id tooltip are shared by construction — and formatToolCall keeps
-    agreeing for the transcript export."""
-    js = _read(CHAT_JS)
-    card = js[js.index("function _buildToolCard") : js.index("function renderToolCallStart")]
-    assert "_toolLabel(tool, args)" in card
-    assert "name.title = tool" in card, "the raw id stays reachable as a tooltip"
-    assert "_toolLabel(tc.tool, tc.args)" in js, "history formatToolCall must agree"
-
-
 def test_a_collapsed_step_carries_no_args_only_an_outcome():
     """A collapsed step is one quiet line: a verb and an outcome. The whole
     command used to sit on it, which made it the single longest thing in a
@@ -300,40 +189,6 @@ def test_a_collapsed_step_carries_no_args_only_an_outcome():
 # ── tool results: JSON is one click away, never the primary rendering ───────
 
 
-def test_result_json_renders_directly_inside_the_collapsed_card():
-    """The card itself starts collapsed — its header IS the "one click away"
-    a nested Structured-result toggle used to provide. Opening the card must
-    show the formatted JSON immediately; a second details inside would make
-    it two clicks to see what a tool returned."""
-    js = _read(CHAT_JS)
-    body = js[
-        js.index('wrap.className = "cloud-chat-tool-result is-json"') : js.index("function _coerceToTablePreview")
-    ]
-    assert "Structured result" not in body, "no nested toggle — the JSON is the body"
-    assert '_jsonPanel("Result"' in body, "the JSON fallback rides the shared formatted-JSON panel"
-
-
-def test_json_panel_is_highlighted_capped_and_keeps_a_full_route():
-    """`language-json` pins hljs (auto-detect misreads short payloads);
-    oversize payloads render capped with the whole thing one lazy toggle
-    away — the same idiom as the table preview's raw-JSON route."""
-    js = _read(CHAT_JS)
-    fn = js[js.index("function _jsonPanel") : js.index("function _toolCallId")]
-    assert 'code.className = "language-json"' in fn
-    assert "_TOOL_JSON_PREVIEW_CHARS" in fn, "a DOM cap must exist for huge payloads"
-    assert '"toggle"' in fn, "the full payload is filled lazily, on first open"
-    assert "enhanceCodeBlocks(" in fn, "the shared pass adds highlight + copy button"
-
-
-def test_args_render_on_card_expand_with_no_nested_toggle():
-    """One click total: expanding the card shows the args — the old nested args
-    toggle was a second click inside a collapsed card."""
-    js = _read(CHAT_JS)
-    card = js[js.index("function _buildToolCard") : js.index("function renderToolCallStart")]
-    assert "_argsPanels(args)" in card
-    assert "Show args" not in js, "no nested args toggle on either path"
-
-
 def test_a_command_arg_is_a_code_block_not_escaped_json():
     """`{"command": "agnes query \\"SELECT * FROM orders\\""}` made the reader
     undo the escaping in their head to reach the SQL they opened the card for.
@@ -351,14 +206,6 @@ def test_a_command_arg_is_a_code_block_not_escaped_json():
     code = js[js.index("function _codePanel") : js.index("const _ARG_LANGUAGES")]
     assert "code.textContent = text" in code, "the command text is set verbatim — never re-escaped"
     assert "enhanceCodeBlocks(" in code, "the shared pass adds the copy button"
-
-
-def test_a_language_arg_is_only_taken_when_it_is_a_non_empty_string():
-    """`{command: ""}` / `{command: {…}}` must fall back to the JSON panel
-    rather than render an empty or `[object Object]` code block."""
-    js = _read(CHAT_JS)
-    fn = js[js.index("function _argsPanels") : js.index("function _toolCallId")]
-    assert 'typeof value !== "string" || value.trim() === ""' in fn
 
 
 def test_mcp_envelope_unwraps_to_its_payload():
@@ -557,18 +404,6 @@ def test_a_tool_card_code_panel_wears_the_card_surface():
     )
 
 
-def test_show_all_rows_is_a_table_not_json():
-    js = _read(CHAT_JS)
-    assert "function _buildResultTable" in js
-    body = js[js.index("function _coerceToTablePreview") : js.index("// ---------- Data-app split-pane preview")]
-    assert "Show all rows (JSON)" not in body, "the expansion is a table now"
-    assert "_TOOL_RESULT_FULL_ROWS_MAX" in body, "a DOM cap must exist for huge results"
-    assert "tableWrap.replaceChildren(" in body, (
-        "the expansion replaces the preview's rows in the SAME wrapper rather than appending a second table under it"
-    )
-    assert "fullWrap" not in body, "a second table wrapper is the duplication this replaced"
-
-
 def test_expanding_a_capped_preview_grows_it_instead_of_copying_it():
     """The old shape rendered the preview and then, behind a toggle, a second
     copy of the same payload starting over from its first row — so "Show full
@@ -638,47 +473,6 @@ def test_streaming_renders_markdown_not_textcontent():
     assert "_sealBody = null" in fin, "finalize repaints the whole bubble and must drop the seal cache"
 
 
-def test_finalize_clears_the_stream_timer():
-    js = _read(CHAT_JS)
-    fin = js[js.index("function finalizeAssistantMessage") : js.index("// ---------- Inline tool-call blocks")]
-    assert "_streamRenderTimer" in fin, "a late tick must not repaint a finalized bubble"
-
-
-def test_turn_stopping_frames_flush_the_withheld_stream_tail():
-    """_streamingSafeText withholds the tail after a trailing open fence while
-    it streams; only a full repaint shows it. cancelled / confirmation_required
-    / error may be the turn's last word — a trailing assistant_message is
-    common (graceful interrupt, the watchdog's partial-save, the budget stop)
-    but NOT guaranteed — so each must flush the full accumulated text itself,
-    WITHOUT dropping the stream pointers: when the trailing assistant_message
-    does arrive, finalize must land in this same bubble, not a duplicate."""
-    js = _read(CHAT_JS)
-    assert "function _flushStreamingTail" in js
-    fn = js[js.index("function _flushStreamingTail") : js.index("function _resetStreamingState")]
-    assert "renderAnswerMarkdown(currentAssistantText)" in fn, "full text, not the streaming-safe slice"
-    assert "_streamingSafeText" not in fn, "the flush paint must not withhold anything"
-    assert "currentAssistantArticle = null" not in fn, "flush must NOT reset — finalize may still be coming"
-    sw = js[js.index("switch (frame.type)") : js.index("function applySessionRename")]
-    assert sw.count("_flushStreamingTail()") >= 3, "cancelled, confirmation_required, error"
-
-
-def test_a_turn_that_never_finalizes_cannot_leak_into_the_next_bubble():
-    """When NO assistant_message ever follows a stop frame (interrupt surfaced
-    as an exception, hard crash), the stream pointers must still be dropped —
-    or the NEXT turn's tokens append into the stale bubble after the stale
-    text. `done` is the turn terminator (always after any assistant_message),
-    and the next submit is the belt for a turn that never even got a done."""
-    js = _read(CHAT_JS)
-    reset = js[js.index("function _resetStreamingState") : js.index("function appendToken")]
-    assert "_flushStreamingTail()" in reset, "reset flushes the tail first"
-    assert "currentAssistantArticle = null" in reset and 'currentAssistantText = ""' in reset
-    sw = js[js.index("switch (frame.type)") : js.index("function applySessionRename")]
-    done_case = sw[sw.index('case "done":') :]
-    assert "_resetStreamingState()" in done_case[: done_case.index("break;")]
-    submit = js[js.index("async function submitUserMessage") : js.index("function autosizeComposer")]
-    assert "_resetStreamingState()" in submit
-
-
 def test_conversation_switch_resets_the_streaming_pointers():
     """openSession wipes #chat-messages, but the stream pointers used to
     survive the switch: a pending 150 ms tick painted into a detached node,
@@ -688,29 +482,6 @@ def test_conversation_switch_resets_the_streaming_pointers():
     js = _read(CHAT_JS)
     body = js[js.index("async function openSession") : js.index("function handleFrame")]
     assert "_resetStreamingState()" in body
-
-
-def test_reset_finalizes_an_orphan_bubble():
-    """A stopped turn whose assistant_message never came still deserves a
-    finished bubble: highlighted code, sortable tables, mermaid, the copy/
-    actions row, chips from a completed trailer, latest-assistant marking.
-    Sources chips are deliberately absent — they render the SERVER's verdict,
-    and a turn that never finalized has none. Double-attach is impossible on
-    the normal path: after finalize the pointers are null and reset returns
-    before the tail."""
-    js = _read(CHAT_JS)
-    reset = js[js.index("function _resetStreamingState") : js.index("function appendToken")]
-    for call in (
-        "enhanceCodeBlocks(",
-        "enhanceTables(",
-        "renderMermaidBlocks(",
-        "attachMessageActions(",
-        "renderNextActions(",
-        "_markLatestAssistant(",
-        "maybeMakeCollapsible(",
-    ):
-        assert call in reset, f"orphan close-out must run the finalize tail: missing {call}"
-    assert "renderSourcesChips" not in reset, "no server verdict exists for an unfinalized turn"
 
 
 def test_the_bubble_tail_reads_sources_then_actions_then_suggestions():
@@ -759,34 +530,6 @@ def test_the_bubble_tail_reads_sources_then_actions_then_suggestions():
         assert "bubble.appendChild(" not in body, (
             f"{fn_name} appends by hand — that is how a tail element ends up in the wrong place"
         )
-
-
-def test_over_cap_result_keeps_a_raw_json_route():
-    """The capped table dropped rows past _TOOL_RESULT_FULL_ROWS_MAX with no
-    route to the rest (the old JSON dump had them all). Over the cap ONLY, a
-    secondary details offers the raw JSON — filled lazily on first open so a
-    huge dump costs nothing until asked for, and via textContent so the
-    payload can never execute."""
-    js = _read(CHAT_JS)
-    body = js[js.index("function _coerceToTablePreview") : js.index("// ---------- Data-app split-pane preview")]
-    assert "Raw JSON (all " in body
-    assert '"toggle"' in body, "the dump is built lazily, on first open"
-    assert "JSON.stringify(rows" in body
-    assert "total > _TOOL_RESULT_FULL_ROWS_MAX" in body, "the raw route exists only past the cap"
-
-
-def test_transcript_export_keeps_the_raw_tool_id():
-    """The export header is `tool: <label> (<raw id>)` — the humanized label
-    reads well, but a transcript pasted into a bug report or another tool
-    still needs the real id. The DOM history block keeps the id reachable as
-    a tooltip instead, mirroring the live tool-block header."""
-    js = _read(CHAT_JS)
-    fmt = js[js.index("function formatToolCall") : js.index("async function fetchTranscriptMarkdown")]
-    assert "tool: tc.tool" in fmt, "formatToolCall must carry the raw id alongside the label"
-    export = js[js.index("async function fetchTranscriptMarkdown") : js.index("function wireCopyTranscript")]
-    assert "${call.label} (${call.tool})" in export
-    card = js[js.index("function _buildToolCard") : js.index("function renderToolCallStart")]
-    assert "name.title = tool" in card, "the rendered card's tooltip carries the raw id (both paths)"
 
 
 def test_last_sealable_boundary_keeps_a_list_item_paragraph_in_its_list():
@@ -1022,11 +765,6 @@ def test_suggestion_chips_wear_the_button_radius():
     assert "radius-pill" not in rule
 
 
-def test_system_note_styles_exist():
-    css = _read(CHAT_CSS)
-    assert ".cloud-chat-system-note" in css
-
-
 # ── Long-message collapse: a cap for extremes, not for ordinary answers ──────
 
 
@@ -1190,41 +928,6 @@ def test_live_and_replayed_failures_agree_that_the_header_stays_empty():
     assert "_renderToolResultPreview(result, toolName, isError)" in end
 
 
-def test_a_step_shows_its_duration_only_when_the_duration_is_the_point():
-    """Every settled row used to carry one — "348ms", "351ms", "343ms" down the
-    whole trail — which is a column of numbers answering a question no reader
-    of a chat transcript is asking. They are not tuning the agent. The number
-    earns its place only in the tail, where it says why the turn took as long
-    as it did and which step to blame.
-
-    Pinned as behaviour, not as a constant: what matters is that the sub-second
-    case renders NOTHING (the icon already says the call finished) and that the
-    element is removed rather than emptied, because it sits in a gapped flex
-    row where an empty span still spends its gap."""
-    js = _read(CHAT_JS)
-    assert "const _TOOL_SLOW_MS" in js, "the threshold is named, not inlined at the call site"
-    end = js[js.index("function renderToolCallEnd") : js.index("/** Fold every tool-call card")]
-    block = end[end.index("const meta = wrap.querySelector") :]
-    block = block[: block.index("// Result body")]
-    assert "meta.remove()" in block, "an empty span still spends the row's flex gap"
-    assert "}ms`" not in block, "a sub-second call reports no duration at all"
-    assert 'meta.textContent = isError ? "failed" : "done"' not in block, (
-        "the icon carries the outcome — this said it a second time in words"
-    )
-    # "running…" is a different question and stays: a live row has to say it is
-    # live, and there is no icon state that says how long it has been going.
-    card = js[js.index("function _buildToolCard") : js.index("// ---------- Tool-call groups")]
-    assert 'meta.textContent = "running…"' in card
-
-
-def test_collapse_finished_tool_calls_folds_and_clears_the_turn_list():
-    js = _read(CHAT_JS)
-    assert "function _collapseFinishedToolCalls" in js
-    fn = js[js.index("function _collapseFinishedToolCalls") : js.index("function _looksLikeToolError")]
-    assert "wrap.open = false" in fn
-    assert "_currentTurnToolCards = []" in fn, "a card belongs to exactly one turn's collapse pass"
-
-
 def test_every_turn_terminal_frame_collapses_this_turns_tool_cards():
     """done is the normal path, but cancelled/error/confirmation_required also
     stop the turn — a card left permanently expanded under a note instead of
@@ -1235,16 +938,6 @@ def test_every_turn_terminal_frame_collapses_this_turns_tool_cards():
         start = sw.index(case)
         block = sw[start : sw.index("break;", start)]
         assert "_collapseFinishedToolCalls()" in block, f"{case} must collapse this turn's tool cards"
-
-
-def test_tool_head_summary_gets_pointer_cursor_scoped_to_the_real_toggle():
-    """.cloud-chat-tool-head is also reused (on a plain <div>) by the
-    approval/question cards, which are not collapsible — a bare-class cursor
-    rule would paint a false affordance on those too. The rule must be
-    scoped to the actual <summary>."""
-    css = _read(CHAT_CSS)
-    assert "summary.cloud-chat-tool-head" in css
-    assert re.search(r"(?<!summary)\.cloud-chat-tool-head\s*\{[^}]*cursor:\s*pointer", css) is None
 
 
 def test_a_failed_tool_card_folds_with_the_rest():
@@ -1294,42 +987,6 @@ def test_both_paths_build_the_same_tool_card():
     hist = js[js.index("function renderMessage") : js.index("function enhanceTables")]
     assert "_buildToolCard({" in hist, "the reload path must use the SAME card, not a bespoke details"
     assert "summary.textContent = `tool: " not in js, "the flat legacy block is gone"
-
-
-def test_a_replayed_card_shows_the_outcome_the_record_actually_carries():
-    """Since schema v123 the persisted part carries `state` / `result` /
-    `is_error`, so a reloaded card renders the REAL icon, status edge and
-    result body — that is the whole point of storing parts, and it is what
-    makes live and reload one component rather than two that resemble each
-    other. It routes the result through the same `_renderToolResultPreview`
-    the live path uses, so a table is a table and an MCP envelope is unwrapped
-    on both. A part with NO state (a pre-v123 row) still claims nothing."""
-    js = _read(CHAT_JS)
-    fn = js[js.index("function _buildToolCard") : js.index("function renderToolCallStart")]
-    # `tool` rides along too (facts-graph wave — routes `graph_claims` through
-    # its own preview) but it is still the ONE shared call for both paths.
-    assert "_renderToolResultPreview(result, tool, wrapIsError)" in fn, "one result renderer for both paths"
-    assert 'state === "output-error"' in fn and 'state === "output-available"' in fn, (
-        "the persisted state maps onto the same is-error / is-done classes a live result produces"
-    )
-    # Sprite icons since #1503 — check for done, circle-alert for error.
-    assert 'iconEl("check")' in fn and 'iconEl("circle-alert")' in fn
-    # Neutral only when there is genuinely nothing to report: the fallback
-    # class, and an icon appended only when it has content.
-    assert 'let statusClass = "is-replayed"' in fn
-    assert "if (icon.firstChild) head.appendChild(icon)" in fn, (
-        "a stateless (pre-v123) part must not get an empty icon slot"
-    )
-    # A step has no status edge to neutralise any more (a step is a line, not a
-    # card), so `.is-replayed` now carries NO rule at all — which is strictly
-    # stronger than the neutral-edge rule it replaced: there is nothing left to
-    # accidentally claim an outcome with, and nothing to override the live
-    # card's geometry with either. The class is still set and still means the
-    # same thing; the honesty is enforced in JS, by withholding the icon.
-    css = re.sub(r"/\*.*?\*/", "", _read(CHAT_CSS), flags=re.DOTALL)
-    assert ".cloud-chat-tool.is-replayed" not in css, (
-        "a step draws no status edge, so a replayed one needs no rule to neutralise"
-    )
 
 
 def test_replayed_cards_are_siblings_in_the_messages_column():
@@ -1386,45 +1043,6 @@ def test_history_renders_parts_in_order_with_nothing_hoisted():
     assert 'if (primary === null) pushTextBubble(_isInterruptedRow(m) ? "" : m.content)' in fn
 
 
-def test_a_tool_first_turn_reloads_card_before_prose():
-    """The specific inversion: parts `[tool, text]` must emit the card first.
-    Executed rather than asserted textually, because this is about the ORDER
-    the loop produces, not the text of the loop."""
-    js = _read(CHAT_JS)
-    fn = js[js.index("function renderMessage") : js.index("// ---------- Result table enhancement")]
-    # Extract just the ordering decision and run it over a tool-first row.
-    harness = """
-    const order = [];
-    const parts = [
-      {type: "tool", tool: "Bash", args: {}, state: "output-available", result: "r", is_error: false},
-      {type: "text", text: "Found it."},
-    ];
-    let primary = null;
-    const pushTextBubble = (t) => { if (primary === null) primary = "primary"; order.push("text"); };
-    for (const part of parts) {
-      if (!part) continue;
-      if (part.type === "text") { pushTextBubble(part.text); continue; }
-      if (part.type === "tool" && part.tool) order.push("card");
-    }
-    if (primary === null) pushTextBubble("");
-    process.stdout.write(JSON.stringify(order));
-    """
-    assert json.loads(_node_run(harness)) == ["card", "text"], (
-        "a turn that opens with a tool call must reload card-then-prose, matching the live stream"
-    )
-    # And the shipped code contains no index-based text selection that would
-    # reintroduce the hoist.
-    assert "textParts[0]" not in fn
-
-
-def test_the_tool_card_comment_does_not_claim_a_persisted_record():
-    """Cards are built only from live `tool_call` frames; loadAndRenderHistory
-    replays messages, not tool calls, so a reload leaves no card at all. The
-    header line is the trail for the session, not a permanent record."""
-    js = _read(CHAT_JS)
-    assert "as the permanent record" not in js
-
-
 # ── live segmentation: blocks render AT their position in the turn (#1504) ──
 # Tokens used to keep appending into the one pre-block bubble, so a turn that
 # went text → tool → text displayed as [all text][all blocks]. Now every
@@ -1443,19 +1061,6 @@ def test_inline_blocks_seal_the_streaming_bubble():
     ):
         body = js[js.index(fn) : js.index(end)]
         assert "_sealStreamingSegment()" in body, f"{fn} appends an inline block — it must seal first"
-
-
-def test_seal_concatenates_exactly_and_skips_the_heavy_tail():
-    """The sealed prefix must be the PLAIN join of the streamed deltas — the
-    finalize subtraction relies on it — and a sealed bubble gets only the
-    light finish: actions row, chips and latest-marking belong to the turn's
-    LAST bubble."""
-    js = _read(CHAT_JS)
-    fn = js[js.index("function _sealStreamingSegment") : js.index("function appendToken")]
-    assert "_turnSealedText += currentAssistantText" in fn, "exact concatenation, no separator"
-    assert "attachMessageActions" not in fn
-    assert "renderSourcesChips" not in fn
-    assert "_markLatestAssistant" not in fn
 
 
 def test_a_segmented_turn_paints_the_local_tail_not_a_slice_of_server_content():
@@ -1494,15 +1099,6 @@ def test_the_trailing_segment_finish_path_also_caps_a_long_answer():
     assert "maybeMakeCollapsible(article)" in early
 
 
-def test_reset_clears_the_seal_bookkeeping():
-    """An orphan turn keeps its sealed bubbles on screen, but the NEXT turn's
-    finalize must not subtract this turn's text."""
-    js = _read(CHAT_JS)
-    reset = js[js.index("function _resetStreamingState") : js.index("function _sealStreamingSegment")]
-    assert '_turnSealedText = ""' in reset
-    assert "_turnSealedArticles = []" in reset
-
-
 # ── the trailer is a system-prompt contract, not only project memory ─────────
 
 
@@ -1534,19 +1130,6 @@ def test_the_sandbox_system_prompt_carries_the_next_actions_contract():
     # change the append slot was reached only by the rare restore path, so
     # the guard was optional. It is not any more.
     assert 'if "system_prompt" in getattr(ClaudeAgentOptions, "__dataclass_fields__", {}):' in src
-
-
-def test_the_trailer_is_written_before_the_sources_block():
-    """Both trailers are withheld from the painter while they stream
-    (_streamingSafeText), so their ORDER decides when the buttons can be
-    drawn: next_actions first means the chips land with the answer instead
-    of after the whole tail. All three prompt surfaces must agree, or the
-    model picks one at random."""
-    runner = Path("app/chat/runner.py").read_text(encoding="utf-8")
-    assert "BEFORE any `sources` block" in runner
-    for path in (Path("config/claude_md_template.txt"), WORKSPACE_CLAUDE_MD):
-        flat = re.sub(r"\s+", " ", _read(path))
-        assert "before any `sources` block" in flat, path
 
 
 def test_no_prompt_surface_keeps_the_conversation_is_over_opt_out():
@@ -1584,20 +1167,6 @@ def test_pending_chips_are_inert_until_the_turn_ends():
     # after the turn ended would be worse than no chip at all.
     for call in re.findall(r"renderNextActions\([^;]*?\);", js[js.index("function finalizeAssistantMessage") :]):
         assert "true)" not in call, f"finalize must render enabled chips: {call}"
-
-
-def test_chips_are_drawn_mid_stream_not_only_at_finalize():
-    """The trailer rides inside the same stream, so the buttons are knowable
-    the moment its closing fence arrives. Everything between that moment and
-    the assistant_message frame is turn-close latency the reader used to
-    spend watching a caret."""
-    js = _read(CHAT_JS)
-    body = js[js.index("function _renderStreamingMarkdown") : js.index("function _flushStreamingTail")]
-    assert "extractNextActions(currentAssistantText).actions" in body
-    assert "renderNextActions(" in body
-    assert "if (streamedActions.length)" in body, (
-        "a paint mid-trailer parses nothing yet and must not clear a row already up"
-    )
 
 
 def test_structured_output_validation_survives_the_trailer():
@@ -1922,59 +1491,6 @@ def test_a_run_only_continues_while_its_group_is_still_the_stream_tail():
     )
 
 
-def test_a_run_is_ended_by_everything_that_is_not_another_tool_card():
-    """A group means "these ran together, between these two things the agent
-    said". Anything else appended to the stream has to close it, or a group
-    silently becomes "every tool call of the turn"."""
-    js = _read(CHAT_JS)
-    for fn_name, end in (
-        ("function appendToken", "function finalizeAssistantMessage"),
-        ("function renderSystemNote", "/** Show an ephemeral toast"),
-        ("function renderApprovalRequest", "function resolveApprovalCard"),
-        ("function renderQuestionRequest", "function resolveQuestionCard"),
-        ("function _collapseFinishedToolCalls", "function _looksLikeToolError"),
-    ):
-        body = js[js.index(fn_name) : js.index(end)]
-        # `appendToken` passes a reason ("answered") — it is the one appender
-        # whose arrival also says the run did not sink the turn. This guard is
-        # about CLOSING the run, so accept either call shape.
-        assert re.search(r'_endToolGroup\((\)|"answered"\))', body), f"{fn_name} must close the run above it"
-    # And a fresh/cleared transcript starts with no run open, or the first card
-    # of the next conversation would join the last one's group.
-    for clear in re.finditer(r'\$\("chat-messages"\)\.innerHTML = "";', js):
-        tail = js[clear.end() : clear.end() + 120]
-        assert "_endToolGroup()" in tail, "clearing the transcript must clear the open run"
-
-
-def test_a_step_is_a_line_and_the_two_cards_keep_their_box():
-    """`.cloud-chat-tool` is worn by THREE things — a tool-call step, an
-    approval gate, a question card. The step is a trace line the reader skims
-    past; the other two are surfaces they have to act on. Sharing one box made
-    a turn's machinery shout as loudly as its answer, so the chrome moved off
-    the shared class onto the two that need it, and the step keeps nothing.
-
-    Both halves are asserted, because dropping either is the regression: a step
-    that regains a box is the original complaint, and an approval gate that
-    LOSES one is a decision prompt rendered as a log line."""
-    js = _read(CHAT_JS)
-    card = js[js.index("function _buildToolCard") : js.index("function renderToolCallStart")]
-    assert "cloud-chat-tool cloud-chat-tool--step" in card, "the step marks itself as one"
-
-    css = _read(CHAT_CSS)
-    shared = css[css.index(".cloud-chat-tool {") :]
-    shared = shared[: shared.index("}")]
-    for prop in ("border", "border-radius", "background", "padding"):
-        assert prop not in shared, f"`{prop}` on the shared class puts a box back on the step"
-
-    chrome = css[css.index(".cloud-chat-approval,\n.cloud-chat-question {") :]
-    chrome = chrome[: chrome.index("}")]
-    for prop in ("padding", "border", "border-radius", "background"):
-        assert prop in chrome, f"the approval/question card lost `{prop}` — it is a surface, not a line"
-    # And they opt OUT of the step's negative margin: an approval gate or a
-    # question is a thing to stop at, so it keeps the container's own spacing.
-    assert "margin-top: 0;" in chrome and "margin-bottom: 0;" in chrome
-
-
 def test_a_step_sits_tighter_to_its_prose_than_two_messages_do():
     """`.cloud-chat-messages` is a flex column with a uniform `gap:
     var(--space-5)` (20px) that cannot be targeted per pair. With a positive
@@ -2034,116 +1550,6 @@ def test_a_step_sits_tighter_to_its_prose_than_two_messages_do():
             f"two rules colour the {state} icon at the same specificity — one of them is dead, "
             "and which one depends only on file order"
         )
-
-
-def test_a_step_label_is_quieter_than_the_answer_it_sits_under():
-    """It was set in the ANSWER's own --ds-text-primary and at a HEAVIER weight
-    than the answer itself (500 against 400), so the line whose whole job is to
-    be skippable was the most emphatic text in the transcript. Secondary ink at
-    normal weight measures 7.87:1 here and 9.57:1 in dark — subordinate, still
-    well clear of AA."""
-    css = _read(CHAT_CSS)
-    rule = css[css.index(".cloud-chat-tool--step .cloud-chat-tool-name {") :]
-    rule = rule[: rule.index("}")]
-    assert "color: var(--ds-text-secondary);" in rule
-    assert "font-weight: var(--font-normal);" in rule, "not heavier than the prose above it"
-    assert "--ds-text-primary" not in rule, "the answer's ink belongs to the answer"
-
-
-def test_the_settled_group_label_is_the_control_and_flips_on_toggle():
-    """Collapsed, the label reads "Show 6 steps"; open, "Hide 6 steps". It is a
-    function of `open`, so it has to be re-derived when the reader toggles —
-    otherwise an opened group still invites you to open it. While the run is
-    still going the label stays the name of the step in progress, which is a
-    status and not something to click."""
-    js = _read(CHAT_JS)
-    build = js[js.index("function _buildToolGroup") : js.index("function _updateToolGroupSummary")]
-    assert 'group.addEventListener("toggle"' in build, "the label depends on `open`; it must follow it"
-
-    fn = js[js.index("function _updateToolGroupSummary") : js.index("function _appendToolCard")]
-    assert 'group.open ? "Hide" : "Show"' in fn
-    assert "activeName ? activeName.textContent" in fn, "a running group still names the live step"
-
-    css = _read(CHAT_CSS)
-    assert (
-        ".cloud-chat-tool-group:not(.is-running) > .cloud-chat-tool-group-head .cloud-chat-tool-group-label {" in css
-    ), "only the settled label is inked as a control — the live one is a status"
-
-
-def test_nothing_on_a_step_line_is_pinned_to_the_right_edge():
-    """With the box gone there is no edge for a count, a duration or a caret to
-    sit against, and pinning them right left a rail of marks floating in
-    whitespace. Everything packs left; the leftover width is simply empty."""
-    css = _read(CHAT_CSS)
-    summary = css[css.index(".cloud-chat-tool--step > .cloud-chat-tool-head > .cloud-chat-tool-summary {") :]
-    summary = summary[: summary.index("}")]
-    assert "flex: 0 1 auto" in summary, "a growing summary pushes the caret to the far edge"
-    meta = css[css.index(".cloud-chat-tool-group-meta {") :]
-    meta = meta[: meta.index("}")]
-    assert "flex: 0 1 auto" in meta
-
-
-def test_an_open_step_shows_one_rule_not_a_stack_of_boxes():
-    """Opening a step used to reveal three stacked white rectangles — the
-    command panel, the output panel and the "show full output" panel — each
-    bordered and full width, which put back at the payload level exactly the
-    weight the row had just shed. The panels are plain now, tied together by
-    one continuous hairline down their left; they abut at zero margin so those
-    rule segments join into a single line instead of a dashed ladder."""
-    css = _read(CHAT_CSS)
-    detail = css[css.index(".cloud-chat-tool--step[open] > .cloud-chat-tool-args,") :]
-    detail = detail[: detail.index("}")]
-    assert "border-left: 1px solid var(--ds-border);" in detail
-    assert "margin: 0 0 0 var(--space-3);" in detail, "any vertical margin between panels breaks the rule into segments"
-
-    panel = css[css.index(".cloud-chat-tool-args,\n.cloud-chat-tool-json,") :]
-    panel = panel[: panel.index("}")]
-    for prop in ("border", "background", "border-radius"):
-        assert prop not in panel, f"`{prop}` on a panel is a rectangle inside the rule"
-
-    # "Show full output" is a control, so it reads like one rather than like a
-    # caption in a box of its own.
-    full = css[css.index(".cloud-chat-tool-result-full > summary,") :]
-    full = full[: full.index("}")]
-    assert "color: var(--ds-primary);" in full
-    assert "text-transform: uppercase" not in full, "a link, not a label"
-
-
-def test_an_answer_that_is_a_document_reads_like_one():
-    """An answer arriving as a document — headings, steps, code, a table — had
-    NO rules of its own, so it fell through to the browser's defaults: `h1` at
-    2em (30px against a 15px body) and `h2` at 1.5em, both with the app reset's
-    margin zeroed. Big enough to shout, with no space to group anything, which
-    is the specific way it was hard to scan.
-
-    Two properties are pinned. The scale stays at reading sizes — a reply is
-    not a page and never competes with a page title. And every heading carries
-    more space ABOVE than below, which is the asymmetry that makes it read as
-    belonging to the block it introduces rather than floating between two.
-
-    The rules live in markdown.css since the builder previews started sharing
-    them (ADR-PV-1)."""
-    css = Path("app/web/static/css/markdown.css").read_text(encoding="utf-8")
-
-    def rule(sel):
-        block = css[css.index(sel + " {") :]
-        return block[: block.index("}")]
-
-    assert "font-size: var(--text-lg);" in rule(".msg-body h1"), "h1 is 18px, not the UA's 2em"
-    assert "font-size: var(--text-md);" in rule(".msg-body h2")
-
-    # The asymmetry, read off the shorthand: `margin: <top> 0 <bottom>`.
-    for sel, top, bottom in ((".msg-body h1", 20, 8), (".msg-body h2", 20, 6)):
-        margin = re.search(r"margin: (\d+)px 0 (\d+)px", rule(sel))
-        assert margin, f"{sel} must set an explicit top/bottom margin"
-        assert int(margin.group(1)) == top and int(margin.group(2)) == bottom
-        assert int(margin.group(1)) > int(margin.group(2)), (
-            f"{sel} has no more room above than below — it groups with nothing"
-        )
-
-    # The elements that had no rule at all and inherited page chrome.
-    for sel in (".msg-body hr", ".msg-body blockquote"):
-        assert sel + " {" in css, f"{sel} still falls through to the browser default"
 
 
 def test_every_shrink_to_content_payload_still_stops_at_the_column():

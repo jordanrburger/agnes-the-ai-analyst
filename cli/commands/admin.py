@@ -21,6 +21,7 @@ from cli.commands.admin_group_source import admin_group_source_app
 from cli.commands.admin_issue import admin_issue_app
 from cli.commands.admin_jira import admin_jira_secret_app
 from cli.commands.admin_jobs import admin_jobs_app
+from cli.commands.admin_ai_key import admin_ai_key_app
 from cli.commands.admin_kai import admin_kai_app
 from cli.commands.admin_knowledge_packaging import packaging_app as admin_knowledge_packaging_app
 from cli.commands.admin_marketplace import admin_marketplace_app
@@ -80,6 +81,7 @@ admin_app.add_typer(
     help="Jira connector secrets: API token and webhook secret (write-only, vault-backed)",
 )
 admin_app.add_typer(admin_kai_app, name="kai", help="Kai agent engine settings: the E2B key and domain")
+admin_app.add_typer(admin_ai_key_app, name="ai-key", help="The AI features' key, kept in the server's vault")
 admin_app.add_typer(
     admin_support_secret_app,
     name="support-secret",

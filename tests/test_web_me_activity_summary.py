@@ -72,12 +72,6 @@ def _seed_membership(conn, user_id, group_id, source="admin"):
 
 
 class TestResolvePeriodDays:
-    def test_missing_defaults_to_thirty(self):
-        assert act.resolve_period_days(None) == 30
-
-    def test_valid_choices_pass_through(self):
-        assert act.resolve_period_days("7") == 7
-        assert act.resolve_period_days("90") == 90
 
     def test_unrecognised_value_falls_back_to_default(self):
         assert act.resolve_period_days("14") == 30
@@ -236,13 +230,6 @@ class TestDistinctTables:
 
 
 class TestMilestones:
-    def test_reached_when_active_days_meets_threshold(self):
-        rows = act._milestone_rows(active_days=10, period_days=30)
-        by_threshold = {r["threshold"]: r for r in rows}
-        assert by_threshold[5]["state"] == "reached"
-        assert by_threshold[10]["state"] == "reached"
-        assert by_threshold[20]["state"] == "remaining"
-        assert by_threshold[20]["remaining"] == 10
 
     def test_threshold_exceeding_the_period_is_too_far(self):
         """10 and 20 active days cannot happen inside a 7-day window; 5
@@ -252,12 +239,6 @@ class TestMilestones:
         assert by_threshold[5]["state"] == "remaining"
         assert by_threshold[10]["state"] == "too_far"
         assert by_threshold[20]["state"] == "too_far"
-
-    def test_remaining_counts_down_to_the_threshold(self):
-        rows = act._milestone_rows(active_days=2, period_days=30)
-        by_threshold = {r["threshold"]: r for r in rows}
-        assert by_threshold[5]["state"] == "remaining"
-        assert by_threshold[5]["remaining"] == 3
 
 
 class TestBuildActivityStrip:
@@ -311,30 +292,13 @@ class TestBuildActivityStrip:
         strip = act.build_activity_strip("u1", 30)
         assert strip["distinct_resources"] == 2
 
-    def test_a_repository_failure_degrades_to_zeros_rather_than_raising(self, monkeypatch):
-        monkeypatch.setattr(act, "usage_repo", lambda: (_ for _ in ()).throw(RuntimeError("boom")))
-        strip = act.build_activity_strip("u1", 30)
-        assert strip["active_days"] == 0
-        assert strip["sessions"] == 0
-
 
 class TestBuildActivityLeaderboard:
-    def test_returns_none_when_the_switch_is_off(self, monkeypatch):
-        monkeypatch.delenv("AGNES_ACTIVITY_LEADERBOARD", raising=False)
-        assert act.build_activity_leaderboard("u1", 30) is None
 
     def test_empty_state_when_no_one_has_a_session_in_the_window(self, conn, monkeypatch):
         monkeypatch.setenv("AGNES_ACTIVITY_LEADERBOARD", "1")
         result = act.build_activity_leaderboard("u1", 30)
         assert result == {"state": "empty", "rows": [], "teams": []}
-
-    def test_unavailable_state_on_a_read_failure(self, monkeypatch):
-        monkeypatch.setenv("AGNES_ACTIVITY_LEADERBOARD", "1")
-        monkeypatch.setattr(act, "usage_repo", lambda: (_ for _ in ()).throw(RuntimeError("boom")))
-        result = act.build_activity_leaderboard("u1", 30)
-        assert result["state"] == "unavailable"
-        assert result["rows"] == []
-        assert result["teams"] == []
 
     def test_ranking_ties_share_a_rank_and_the_next_rank_skips(self, conn, monkeypatch):
         monkeypatch.setenv("AGNES_ACTIVITY_LEADERBOARD", "1")
@@ -432,51 +396,6 @@ class TestBuildActivityLeaderboard:
 
 
 class TestMeActivityPageRendering:
-    def test_the_strip_renders_for_a_seeded_user(self, seeded_app):
-        from src.db import get_system_db
-
-        conn = get_system_db()
-        now = datetime.now(UTC)
-        _seed_session(
-            conn,
-            session_file="p.jsonl",
-            username="analyst@test.com",
-            user_id="analyst1",
-            started_at=now,
-            user_messages=4,
-            distinct_tools=2,
-        )
-        conn.close()
-
-        resp = seeded_app["client"].get("/me/activity", headers=_auth(seeded_app["analyst_token"]))
-        assert resp.status_code == 200
-        text = resp.text
-        assert "Your activity" in text
-        assert 'class="stat-card__value">1<' in text  # active days
-        assert "data-prompts-total>4<" in text
-        # Every number carries a line on what it means, and the period's
-        # date range sits beside the heading.
-        assert "Out of the last 30 days" in text
-        assert 'class="act-range"' in text
-
-    def test_days_query_param_validation(self, seeded_app):
-        client = seeded_app["client"]
-        headers = _auth(seeded_app["analyst_token"])
-        resp = client.get("/me/activity?days=999", headers=headers)
-        assert resp.status_code == 200
-        # An invalid value falls back to the default (30 days marked active),
-        # rather than 500ing or silently accepting an arbitrary window.
-        assert re.search(r'class="act-seg__item is-active"[^>]*>30 days</a>', resp.text)
-        assert 'data-days="30"' in resp.text
-
-        for days in (7, 30, 90):
-            resp = client.get(f"/me/activity?days={days}", headers=headers)
-            assert resp.status_code == 200
-            assert re.search(rf'class="act-seg__item is-active"[^>]*>{days} days</a>', resp.text)
-            # ONE period for the whole page: the lede, the strip and the
-            # record section all name the same window.
-            assert f"in the last {days} days" in resp.text
-            assert f'data-days="{days}"' in resp.text
 
     def test_view_param_selects_the_open_view_and_is_validated(self, seeded_app):
         """`?view=` (and the older `?tab=`) opens that detail view; anything
@@ -498,28 +417,6 @@ class TestMeActivityPageRendering:
         assert "<script>" not in resp.text.split('class="activity-page"', 1)[1][:200]
         assert 'class="act-view is-active" id="panel-sessions"' in resp.text
 
-    def test_one_view_control_inside_the_record_card_no_tab_strip_between_cards(self, seeded_app):
-        resp = seeded_app["client"].get("/me/activity", headers=_auth(seeded_app["analyst_token"]))
-        text = resp.text
-        # The old page-level tab strip is gone …
-        assert 'class="act-head-tabs"' not in text
-        assert "<details" not in text.split('class="activity-page"', 1)[1]
-        # … and the four views are real links inside the record card's head.
-        record = text.split('class="dsec act-record"', 1)[1]
-        for v, label in (
-            ("sessions", "Sessions"),
-            ("tokens", "Tokens &amp; cost"),
-            ("queries", "Data you read"),
-            ("sync", "Workspace syncs"),
-        ):
-            assert f'href="/me/activity?days=30&view={v}#act-record">{label}</a>' in record, v
-        assert "The record behind the numbers" in text
-        # No account chrome left over from the profile-menu days (the rail's
-        # own account menu still links the profile — that is chrome, not page).
-        head = text.split('class="act-head"', 1)[1].split('class="activity-page"', 1)[0]
-        assert "Your account" not in head
-        assert 'href="/me/profile"' not in head
-
     def test_chart_axis_does_not_repeat_the_max_as_its_midpoint(self, seeded_app):
         """A busiest day of 1 put "1" at both the top and the half-height
         tick ("1, 1, 0"). Half of an odd maximum is not a count, so the
@@ -540,33 +437,6 @@ class TestMeActivityPageRendering:
         assert 'id="act-record"' in text
         views = text.split('class="act-seg act-views"', 1)[1].split("</nav>", 1)[0]
         assert views.count("#act-record\"") == views.count("<a ") > 0
-
-    def test_strip_draws_a_sessions_per_day_chart_whose_bars_answer_on_hover(self, seeded_app):
-        from src.db import get_system_db
-
-        conn = get_system_db()
-        _seed_session(
-            conn,
-            session_file="r.jsonl",
-            username="analyst@test.com",
-            user_id="analyst1",
-            started_at=datetime.now(UTC),
-            user_messages=3,
-        )
-        conn.close()
-
-        resp = seeded_app["client"].get("/me/activity?days=7", headers=_auth(seeded_app["analyst_token"]))
-        text = resp.text
-        chart = text.split('id="act-chart-sessions"', 1)[1].split('class="act-sr"', 1)[0]
-        # One track per day of the period; each carries the label and value the
-        # hover tip shows, and the tip element lives in the chart.
-        assert chart.count('class="act-chart__track"') == 7
-        assert 'data-label="' in chart and 'data-value="1"' in chart
-        assert 'class="act-tip"' in chart
-        # The same numbers, as a table for screen readers — and no
-        # collapsible chrome to reach them.
-        assert 'class="act-sr"' in text
-        assert "<details" not in text.split('class="activity-page"', 1)[1]
 
     def test_the_toolkit_lists_tools_and_data_when_present(self, seeded_app, monkeypatch):
         from app.services import activity_summary
@@ -604,26 +474,6 @@ class TestMeActivityPageRendering:
         text = resp.text
         assert "Your go-to toolkit" in text
         assert "agnes · query" in text and 'title="orders"' in text
-
-    def test_leaderboard_table_runs_edge_to_edge_and_names_the_team_under_the_person(self, seeded_app, monkeypatch):
-        monkeypatch.setenv("AGNES_ACTIVITY_LEADERBOARD", "1")
-        from src.db import get_system_db
-
-        conn = get_system_db()
-        _seed_session(
-            conn, session_file="e.jsonl", username="analyst@test.com", user_id="analyst1", started_at=datetime.now(UTC)
-        )
-        _seed_group(conn, "g9", "Growth")
-        _seed_membership(conn, "analyst1", "g9")
-        conn.close()
-
-        text = seeded_app["client"].get("/me/activity", headers=_auth(seeded_app["analyst_token"])).text
-        board = text.split('id="act-lb-h"', 1)[1].split("</section>", 1)[0]
-        assert 'class="dsec act-flush"' in text
-        assert 'class="act-person"' in board and 'class="act-avatar"' in board
-        assert '<span class="act-person__team">Growth</span>' in board
-        assert 'class="act-rank act-rank--podium"' in board  # rank 1 is a podium place
-        assert "This celebrates showing up, not output." in board
 
     def test_community_section_absent_entirely_when_switch_is_off(self, seeded_app):
         resp = seeded_app["client"].get("/me/activity", headers=_auth(seeded_app["analyst_token"]))

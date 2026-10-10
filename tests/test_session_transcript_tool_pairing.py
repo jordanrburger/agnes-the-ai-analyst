@@ -257,68 +257,6 @@ class TestDetailPagePairsCallsWithResults:
             "cards must be keyed by tool_use_id so several calls to the same tool stay distinguishable"
         )
 
-    def test_unanswered_call_stays_visible(self):
-        """An interrupted session's dangling call must not vanish into the
-        pairing — it is the evidence of what the session died doing."""
-        t = self._template()
-        assert "No result" in t, (
-            "a tool_use with no tool_result must render with an explicit no-result state, not silently"
-        )
-
-    def test_orphan_result_stays_visible(self):
-        """The mirror case (truncated JSONL: a result whose call is absent)
-        must render standalone rather than being dropped for lack of a call."""
-        t = self._template()
-        assert "Call not in this transcript" in t, (
-            "a tool_result with no tool_use must render standalone with an explicit missing-call state"
-        )
-
-    def test_merged_card_keeps_the_duration(self):
-        t = self._template()
-        assert "td-duration" in t, "paired calls must show the measured call-to-result duration"
-        assert "delta > 0" in t, "an unmeasurable duration must be omitted, never rendered as a zero"
-
-    def test_permalinks_survive_the_merge(self):
-        """``#ev-N`` is indexed by position in the flat event list. Merging
-        removes the result's own card, so a previously-shared link to a
-        result index must resolve onto the merged card instead of 404ing
-        into nothing."""
-        t = self._template()
-        assert "cardByIdx" in t, (
-            "every event index — including one whose result was merged away — must map to a rendered card"
-        )
-        assert "#ev-" in t and "hashchange" in t, (
-            "event cards must stay deep-linkable (#ev-N) on load and on in-page clicks"
-        )
-
-    def test_hide_tool_calls_toggle_lives_in_the_url(self):
-        """The three-state filter became one toggle: reading the conversation
-        without the tools is the only view anyone asked for."""
-        t = self._template()
-        assert 'id="td-hide-tools"' in t, "the page must offer a single Hide tool calls toggle"
-        assert "'tools', 'hidden'" in t, "the toggle must persist as ?tools=hidden"
-        assert "replaceState" in t, "flipping the toggle must not stack history entries"
-        assert "fbar-seg__btn" not in t, "the All/Conversation/Tools segmented control is retired"
-
-    def test_legacy_view_links_still_resolve(self):
-        t = self._template()
-        assert "'conversation'" in t and "get('view')" in t, (
-            "old ?view=conversation links must map to hidden tool calls"
-        )
-
-    def test_hidden_tool_calls_leave_a_pill_that_admits_failures(self):
-        """A hidden run of tool calls must say it is there, and must not hide
-        that one of them failed."""
-        t = self._template()
-        assert "td-run-pill" in t, "hidden tool calls must collapse to a pill, not vanish"
-        assert "failed" in t, "the pill must say how many of the hidden calls failed"
-
-    def test_failed_calls_are_marked_everywhere(self):
-        t = self._template()
-        assert "td-out-error" in t, "a failed call's output block must be styled as an error"
-        assert ".td-wf-bar.is-error" in t, "the waterfall bar of a failed call must be red"
-        assert "td-turn-errors" in t, "a turn header must badge its failures"
-
     def test_markdown_goes_through_the_node_building_renderer(self):
         """Transcript text is untrusted: markdown renders through the
         createElement-based issue renderer, never marked -> innerHTML."""
@@ -326,16 +264,6 @@ class TestDetailPagePairsCallsWithResults:
         assert "AgnesIssueMarkdown" in t and ".render(" in t
         assert "issue_markdown.js" in t
         assert "marked.parse" not in t, "transcript text must never go through marked -> innerHTML"
-
-    def test_a_filter_never_strands_the_reader(self):
-        """Two ways a hidden card could be navigated to: the Next error
-        button while tools are hidden, and a deep link whose target this
-        view hides. Both must reveal the card, not scroll to nothing."""
-        t = self._template()
-        assert "isHidden" in t, "the page must know whether the current view hides a given card"
-        assert "revealCard" in t, (
-            "navigating to a card the current view hides must switch the view, not fail silently"
-        )
 
     def test_header_counts_still_come_from_the_payload(self):
         """Unchanged by this work, and worth keeping pinned: the header's

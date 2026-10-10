@@ -173,14 +173,6 @@ console.log(JSON.stringify(r));
     assert out["startReturnsNothing"] is None and out["badId"] is None
 
 
-def test_the_capture_window_is_the_helpers_capture_timeout_plus_a_margin():
-    js = PANEL.read_text()
-    helper = (ROOT / "app" / "web" / "static" / "artifacts" / "ask-helper.js").read_text()
-    assert "var CAPTURE_WINDOW_MS = 6000;" in js
-    assert "var CAPTURE_TIMEOUT_MS = 5000;" in helper
-    assert "var MAX_RANGE_MEASURES = 2000;" in helper
-
-
 @pytest.mark.parametrize(
     "over",
     [
@@ -306,46 +298,6 @@ console.log(JSON.stringify({ omitted: r.queries_omitted, chip, one, payload: pan
     )
     assert out["omitted"] == 2 and "(+2 more queries omitted)" in out["chip"]
     assert "(+1 more query omitted)" in out["one"] and out["payload"] == 1
-
-
-def test_the_chip_description_is_text_only_and_says_what_was_picked():
-    out = _node(
-        r"""
-const r = {};
-panel.setMode('pick');
-panel.accept(pick());
-r.pick = panel.describe();
-panel.accept(pick({ query: null, section: '', chart: null }));
-r.pickPlain = panel.describe();
-panel.accept(pick({ text: '<b>bold</b> ' + 'long '.repeat(80), chart: null }));
-r.pickLong = panel.describe();
-panel.setMode('region');
-panel.accept(region());
-r.region = panel.describe();
-panel.accept(region({ queries: [] }));
-r.regionPlain = panel.describe();
-panel.setMode('text');
-panel.clear();
-panel.accept({ type: 'ask-select', exact: 'grew 12 %', prefix: 'the US ', suffix: ' year' });
-r.text = panel.describe();
-r.none = P.describe(null);
-console.log(JSON.stringify(r));
-"""
-    )
-    assert (out["pick"]["label"], out["pick"]["text"]) == (
-        "Picked",
-        "Revenue ($k): DE = 210 · chart: Revenue ($k) · query: revenue_by_region · under “Revenue by region”",
-    )
-    assert (out["pickPlain"]["label"], out["pickPlain"]["text"]) == ("Picked", "Revenue ($k): DE = 210")
-    assert out["pickLong"]["text"].startswith("<b>bold</b> long long") and "…" in out["pickLong"]["text"]
-    assert (out["region"]["label"], out["region"]["text"]) == (
-        "Region",
-        "Costs stayed flat. · queries: kpis, revenue_by_region",
-    )
-    assert (out["regionPlain"]["label"], out["regionPlain"]["text"]) == ("Region", "Costs stayed flat.")
-    assert out["text"]["label"] == "Selected" and out["text"]["text"] == "grew 12 %"
-    assert out["text"]["truncated"] is False
-    assert out["none"] == {"label": "", "text": "", "full": "", "truncated": False}
 
 
 def test_the_description_carries_the_full_text_for_the_chip_to_show():

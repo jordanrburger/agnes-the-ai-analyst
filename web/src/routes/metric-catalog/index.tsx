@@ -1,0 +1,117 @@
+import { createFileRoute } from '@tanstack/react-router'
+import { useEffect, useMemo, useState } from 'react'
+import { useQuery } from '@tanstack/react-query'
+import { IndexPage } from '../../patterns'
+import { metricsApi } from '../../features/metrics/api'
+import { CatalogFilters } from '../../features/metrics/CatalogFilters'
+import { metricColumns } from '../../features/metrics/columns'
+import type { CatalogSearch, MetricRow } from '../../features/metrics/types'
+import { metricPath } from '../../features/metrics/url'
+
+const OWNERS = ['mine', 'unassigned'] as const
+const APPROVALS = ['attention', 'approved', 'lapsed', 'none'] as const
+
+function text(raw: unknown): string | undefined {
+  return typeof raw === 'string' && raw !== '' ? raw : undefined
+}
+
+function validateSearch(raw: Record<string, unknown>): CatalogSearch {
+  const owner = OWNERS.find((value) => value === raw.owner)
+  const approval = APPROVALS.find((value) => value === raw.approval)
+  return {
+    ...(text(raw.q) && { q: text(raw.q) }),
+    ...(text(raw.domain) && { domain: text(raw.domain) }),
+    ...(text(raw.source) && { source: text(raw.source) }),
+    ...(owner && { owner }),
+    ...(approval && { approval }),
+  }
+}
+
+export const Route = createFileRoute('/metric-catalog/')({
+  validateSearch,
+  component: MetricCatalogRoute,
+})
+
+function MetricCatalogRoute() {
+  const { api } = Route.useRouteContext()
+  const client = useMemo(() => metricsApi(api), [api])
+  const search = Route.useSearch()
+  const navigate = Route.useNavigate()
+  const [term, setTerm] = useState(search.q ?? '')
+
+  useEffect(() => {
+    setTerm(search.q ?? '')
+  }, [search.q])
+
+  useEffect(() => {
+    if (term === (search.q ?? '')) return
+    const timer = window.setTimeout(() => {
+      void navigate({
+        search: (prev) => ({ ...prev, q: term.trim() === '' ? undefined : term.trim() }),
+        replace: true,
+      })
+    }, 250)
+    return () => window.clearTimeout(timer)
+  }, [term, search.q, navigate])
+
+  const list = useQuery({
+    queryKey: ['metrics', 'list', search],
+    queryFn: () => client.list(search),
+  })
+
+  const change = (patch: CatalogSearch) => {
+    void navigate({ search: (prev) => ({ ...prev, ...patch }) })
+  }
+
+  const governance = list.data?.governance !== false
+
+  return (
+    <IndexPage
+      header={{
+        eyebrow: 'Semantic layer',
+        title: 'Metrics',
+        subtitle: 'Every metric you can read, who owns it and whether its calculation is approved.',
+      }}
+      search={{
+        label: 'Search metrics',
+        placeholder: 'Search by name, synonym or id',
+        value: term,
+        onChange: setTerm,
+        matches: () => true,
+      }}
+      filter={
+        <CatalogFilters
+          search={search}
+          facets={list.data?.facets}
+          governance={governance}
+          onChange={change}
+        />
+      }
+      query={{
+        data: list.data?.metrics,
+        isPending: list.isPending,
+        isError: list.isError,
+        error: list.error,
+      }}
+      body={{
+        columns: metricColumns(governance, (row: MetricRow) => {
+          void navigate({ to: metricPath(row.id) })
+        }),
+        rowKey: (row: MetricRow) => row.id,
+        onRowActivate: (row: MetricRow) => {
+          void navigate({ to: metricPath(row.id) })
+        },
+        messages: {
+          loading: 'Loading…',
+          empty:
+            Object.keys(search).length > 0 ? (
+              <p>No metrics match these filters.</p>
+            ) : (
+              <p>No metrics are registered yet.</p>
+            ),
+          failed: list.error ? 'Failed to load: ' + list.error.message : undefined,
+        },
+      }}
+    />
+  )
+}

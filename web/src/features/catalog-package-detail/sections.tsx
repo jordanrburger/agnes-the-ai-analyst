@@ -19,6 +19,7 @@ import {
   useNarrow,
 } from '../../patterns'
 import { ProseBlock } from '../../patterns/ProseView'
+import { StateView } from '../../patterns/StateView'
 import {
   exactDate,
   formatBytes,
@@ -156,7 +157,12 @@ function PackageTables({
     },
   ]
   if (tables.length === 0)
-    return <p className="tw:m-0 tw:text-muted-foreground">No tables in this package yet.</p>
+    return (
+      <StateView
+        state="empty"
+        message="No tables in this package yet. They appear here once an admin adds them."
+      />
+    )
   return (
     <TooltipProvider>
       <LongList
@@ -177,7 +183,7 @@ function PackageTables({
             tableClassName="ds-table"
             messages={{
               loading: null,
-              empty: 'No tables in this package yet.',
+              empty: 'No tables in this package yet. They appear here once an admin adds them.',
               nothingFound: 'No tables match your search.',
             }}
             view={narrow ? 'cards' : 'table'}
@@ -340,8 +346,12 @@ export function availabilityState(pkg: DataPackageDetail): {
   }
 }
 
+function showsAvailabilityNote(pkg: DataPackageDetail): boolean {
+  return !pkg.deliverable || pkg.effective_requirement === 'required'
+}
+
 export function AvailabilityNote({ pkg }: { pkg: DataPackageDetail }) {
-  if (pkg.deliverable && pkg.effective_requirement !== 'required') return null
+  if (!showsAvailabilityNote(pkg)) return null
   return <Note tone="neutral">{availabilityState(pkg).text}</Note>
 }
 
@@ -350,7 +360,7 @@ export function availabilityStatus(pkg: DataPackageDetail): PageHeaderStatus {
   return {
     label: availability.label,
     color: availability.status === 'success' ? 'green-inverse' : 'gray-inverse',
-    hint: availability.text,
+    hint: showsAvailabilityNote(pkg) ? undefined : availability.text,
   }
 }
 
@@ -359,7 +369,7 @@ export function headerFacts(pkg: DataPackageDetail): PageHeaderFact[] {
   const lastUpdated = latestSync(pkg.tables)
   const modes = queryModes(pkg.tables)
   return [
-    { label: 'Tables', value: String(pkg.tables.length) },
+    ...(pkg.tables.length > 0 ? [{ label: 'Tables', value: String(pkg.tables.length) }] : []),
     ...(totalSize ? [{ label: 'Size', value: totalSize }] : []),
     ...(lastUpdated
       ? [

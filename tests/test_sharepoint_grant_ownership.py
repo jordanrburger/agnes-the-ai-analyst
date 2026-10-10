@@ -23,6 +23,8 @@ writers apart, which is what `resource_grants.source` exists for.
 
 from __future__ import annotations
 
+import pytest
+
 from src.grant_sources import describe, resolve_source, section_for
 
 
@@ -103,16 +105,69 @@ class TestTheClassificationWorksOnBothBackends:
         assert resolve_source(None, None) is None
         assert section_for(resolve_source(None, None)) == "change_here"
 
-    def test_the_api_resolves_from_both_columns(self):
-        """The payload must not disagree with itself — a row whose section
-        says "not yours" while its source reads null is two halves of one
-        answer contradicting each other."""
-        from pathlib import Path
+    @pytest.mark.parametrize(
+        "source_column",
+        [pytest.param({"source": None}, id="postgres_unstamped"), pytest.param({}, id="duckdb_no_column")],
+    )
+    def test_the_api_resolves_from_both_columns(self, monkeypatch, tmp_path, source_column):
+        import asyncio
+        import dataclasses
 
-        src = Path("app/api/access.py").read_text(encoding="utf-8")
-        for field in ('"source"', '"managed_by"', '"section"'):
-            line = next(ln for ln in src.splitlines() if ln.strip().startswith(field + ":"))
-            assert "resolve_source" in line, f"{field} is not resolved from both columns"
+        import app.api.access as access_mod
+        from app.resource_types import ResourceType, enabled_resource_types
+
+        row = {
+            "id": "g-acl",
+            "group_id": "grp-1",
+            "resource_type": ResourceType.COLLECTION.value,
+            "resource_id": "col-1",
+            "requirement": "available",
+            "assigned_at": None,
+            "assigned_by": "system:sharepoint-acl-sync",
+            "scope": None,
+            "group_name": "D",
+            **source_column,
+        }
+
+        class _Grants:
+            def list_all(self, *a, **k):
+                return [row]
+
+            def count_for_group(self, gid):
+                return 1
+
+        class _Groups:
+            def list_all(self):
+                return [{"id": "grp-1", "name": "D", "is_system": False, "created_by": "a"}]
+
+            def get_by_name(self, name):
+                return None
+
+        class _Members:
+            def count_members(self, gid):
+                return 0
+
+            def list_members_for_group(self, gid):
+                return []
+
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        monkeypatch.setattr(access_mod, "resource_grants_repo", lambda: _Grants())
+        monkeypatch.setattr(access_mod, "user_groups_repo", lambda: _Groups())
+        monkeypatch.setattr(access_mod, "user_group_members_repo", lambda: _Members())
+        quiet = [dataclasses.replace(s, list_blocks=list) for s in enabled_resource_types()]
+        monkeypatch.setattr(access_mod, "enabled_resource_types", lambda: quiet, raising=False)
+        monkeypatch.setattr("app.resource_types.enabled_resource_types", lambda: quiet, raising=False)
+
+        payload = (
+            asyncio.get_event_loop_policy()
+            .new_event_loop()
+            .run_until_complete(access_mod.access_overview(user={"id": "admin1", "email": "admin@x"}))
+        )
+        grant = next(g for g in payload["grants"] if g["id"] == "g-acl")
+        assert grant["source"] == "sharepoint_acl_sync"
+        assert grant["managed_by"] == describe("sharepoint_acl_sync")
+        assert grant["managed_by"] is not None
+        assert grant["section"] == "set_elsewhere"
 
 
 class TestTheSyncStampsAndAdoptsItsOwnRows:
