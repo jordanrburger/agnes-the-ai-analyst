@@ -1,7 +1,7 @@
 """certification requests on semantic_feedback, with occurrences and votes
 
-Revision ID: 0257_certification_requests
-Revises: 0256_certified_queries
+Revision ID: 0263_certification_requests
+Revises: 0262_metric_filter_policy
 Create Date: 2026-10-10
 """
 
@@ -12,8 +12,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0257_certification_requests"
-down_revision: str | Sequence[str] | None = "0256_certified_queries"
+revision: str = "0263_certification_requests"
+down_revision: str | Sequence[str] | None = "0262_metric_filter_policy"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

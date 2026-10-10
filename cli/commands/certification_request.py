@@ -4,12 +4,16 @@ from typing import Any
 import typer
 
 from cli.api_paths import encode_segment
-from cli.client import api_get, api_post, error_detail
+from cli.client import api_get, api_post, error_detail, error_detail_object
 
 certification_request_app = typer.Typer(help="Ask for a metric or certified query to be certified")
 
 
 def _fail(resp) -> None:
+    detail = error_detail_object(resp)
+    if resp.status_code == 404 and isinstance(detail, dict) and detail.get("code") == "feature_disabled":
+        typer.echo("Error: metric governance is turned off on this instance.", err=True)
+        raise typer.Exit(1)
     typer.echo(f"Error ({resp.status_code}): {error_detail(resp)}", err=True)
     raise typer.Exit(1)
 

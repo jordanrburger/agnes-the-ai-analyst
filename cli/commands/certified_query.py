@@ -5,7 +5,7 @@ from typing import Any
 import typer
 
 from cli.api_paths import encode_segment
-from cli.client import api_delete, api_get, api_patch, api_post, api_put, error_detail
+from cli.client import api_delete, api_get, api_patch, api_post, api_put, error_detail, error_detail_object
 
 CERTIFY_TIMEOUT_S = 90.0
 
@@ -13,6 +13,10 @@ certified_query_app = typer.Typer(help="Certified queries: parameterised SELECTs
 
 
 def _fail(resp) -> None:
+    detail = error_detail_object(resp)
+    if resp.status_code == 404 and isinstance(detail, dict) and detail.get("code") == "feature_disabled":
+        typer.echo("Error: metric governance is turned off on this instance.", err=True)
+        raise typer.Exit(1)
     typer.echo(f"Error ({resp.status_code}): {error_detail(resp)}", err=True)
     raise typer.Exit(1)
 
@@ -104,6 +108,10 @@ def show_query(
     typer.echo(f"Owner:           {owner_ref.get('email') or 'none (an admin assigns one)'}")
     typer.echo(f"Definition hash: {data['definition_hash']}")
     typer.echo(f"Certification:   {cert['state']}" + (f" ({cert['reason']})" if cert.get("reason") else ""))
+    check = data.get("check")
+    if check:
+        reason = f" ({check['reason']})" if check.get("reason") else ""
+        typer.echo(f"Daily check:     {check['health']}{reason}, last run {check.get('last_check_at') or 'never'}")
     typer.echo("Parameters:")
     typer.echo(json_lib.dumps(data["parameters"], indent=2))
     typer.echo("SQL:")
@@ -144,8 +152,12 @@ def update_query(
     sql_file: Path | None = typer.Option(None, "--sql-file"),
     params_file: Path | None = typer.Option(None, "--params-file"),
     metric_id: str | None = typer.Option(None, "--metric-id"),
+    clear_metric_id: bool = typer.Option(False, "--clear-metric-id", help="Detach the query from its metric"),
 ):
     """Edit a certified query (owner or admin). A changed definition needs certifying again."""
+    if clear_metric_id and metric_id is not None:
+        typer.echo("Error: --metric-id and --clear-metric-id cannot be combined.", err=True)
+        raise typer.Exit(2)
     body: dict[str, Any] = {}
     if title is not None:
         body["title"] = title
@@ -157,6 +169,8 @@ def update_query(
         body["parameters"] = _read_json(params_file, "the parameters file")
     if metric_id is not None:
         body["metric_id"] = metric_id
+    if clear_metric_id:
+        body["metric_id"] = None
     if not body:
         typer.echo("Error: nothing to change.", err=True)
         raise typer.Exit(2)
@@ -212,6 +226,15 @@ def revoke_query(
     if resp.status_code != 200:
         _fail(resp)
     typer.echo(f"Revoked the certification of {query_id}.")
+
+
+@certified_query_app.command("check")
+def check_query(query_id: str = typer.Argument(..., help="Query id or slug")):
+    """Queue an immediate check of the query's certification (admin)."""
+    resp = api_post(f"/api/admin/certified-queries/{_ref(query_id)}/check")
+    if resp.status_code != 202:
+        _fail(resp)
+    typer.echo(f"Queued a check of {query_id}. Read the result with `agnes certified-query show {query_id}`.")
 
 
 @certified_query_app.command("owner")

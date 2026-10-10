@@ -320,3 +320,7 @@
 0256_semantic_annotations
 0257_artifact_verified_numbers
 0258_memory_explicit_capture
+0259_certified_queries
+0260_certified_query_usage
+0263_certification_requests
+0264_metric_reference_links

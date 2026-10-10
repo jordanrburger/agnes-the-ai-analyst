@@ -9315,6 +9315,50 @@
             ],
             "title": "Approved By Email"
           },
+          "certified_by_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Certified By Email"
+          },
+          "certified_query_slug": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Certified Query Slug"
+          },
+          "certified_query_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Certified Query Title"
+          },
+          "check_health": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Check Health"
+          },
           "checked_at": {
             "title": "Checked At",
             "type": "string"
@@ -9344,6 +9388,17 @@
           "kind": {
             "title": "Kind",
             "type": "string"
+          },
+          "last_check_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Check At"
           },
           "metric_id": {
             "anyOf": [
@@ -9415,6 +9470,17 @@
               }
             ],
             "title": "Approval Id"
+          },
+          "certification_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Certification Id"
           },
           "compiled_sql": {
             "anyOf": [
@@ -13800,6 +13866,93 @@
         "title": "CertifiedQueryCertifyBody",
         "type": "object"
       },
+      "CertifiedQueryCheckHealth": {
+        "properties": {
+          "health": {
+            "enum": [
+              "healthy",
+              "missing",
+              "lapsed"
+            ],
+            "title": "Health",
+            "type": "string"
+          },
+          "last_check_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Check At"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "enum": [
+                  "ok",
+                  "mismatch",
+                  "error"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          }
+        },
+        "required": [
+          "health"
+        ],
+        "title": "CertifiedQueryCheckHealth",
+        "type": "object"
+      },
+      "CertifiedQueryCheckQueued": {
+        "properties": {
+          "certification_id": {
+            "title": "Certification Id",
+            "type": "string"
+          },
+          "job_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Job Id"
+          },
+          "status": {
+            "const": "queued",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "certification_id"
+        ],
+        "title": "CertifiedQueryCheckQueued",
+        "type": "object"
+      },
       "CertifiedQueryCreateBody": {
         "properties": {
           "metric_id": {
@@ -13863,6 +14016,16 @@
           },
           "certification": {
             "$ref": "#/components/schemas/CertifiedQueryCertification"
+          },
+          "check": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CertifiedQueryCheckHealth"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "created_at": {
             "format": "date-time",
@@ -65091,6 +65254,71 @@
         "summary": "Resolve Certification Request",
         "tags": [
           "certification-requests"
+        ]
+      }
+    },
+    "/api/admin/certified-queries/{query_id}/check": {
+      "post": {
+        "description": "Queue an immediate check of a certified query's current certification (admin only).\n\nThe worker runs the reference parameters as the certification's owner and compares the\nresult with the stored expected result; read the outcome in `check` on the query detail.",
+        "operationId": "request_certified_query_check_api_admin_certified_queries__query_id__check_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "query_id",
+            "required": true,
+            "schema": {
+              "title": "Query Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CertifiedQueryCheckQueued"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Request Certified Query Check",
+        "tags": [
+          "certified-queries"
         ]
       }
     },

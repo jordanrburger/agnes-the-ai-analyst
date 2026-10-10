@@ -1,12 +1,13 @@
 import base64
 import re
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any, Literal
 
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
+from app.api.metric_approvals import require_metric_governance
 from app.api.metric_catalog_models import OwnerRef
 from app.auth.access import is_admin_session, require_admin
 from app.auth.dependencies import _get_db, get_current_user, require_person_credential
@@ -22,10 +23,11 @@ from src.repositories import (
 )
 from src.repositories.certified_queries_pg import DefinitionChanged, SlugTaken
 from src.semantic import certified_query as binder
+from src.semantic import certified_query_checks as checks
 from src.semantic import certified_result as results
 from src.semantic.certified_query import CertifiedQueryError
 
-router = APIRouter(tags=["certified-queries"])
+router = APIRouter(tags=["certified-queries"], dependencies=[Depends(require_metric_governance)])
 
 EXECUTION_TIMEOUT_S = 60
 SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,62}$")
@@ -112,10 +114,24 @@ class CertifiedQuerySummary(BaseModel):
     capabilities: CertifiedQueryCapabilities
 
 
+class CertifiedQueryCheckHealth(BaseModel):
+    health: Literal["healthy", "missing", "lapsed"]
+    reason: str | None = None
+    status: Literal["ok", "mismatch", "error"] | None = None
+    last_check_at: datetime | None = None
+
+
 class CertifiedQueryDetail(CertifiedQuerySummary):
     sql: str
     reference: CertifiedQueryReference | None = None
     linked_metric_ids: list[str] = Field(default_factory=list)
+    check: CertifiedQueryCheckHealth | None = None
+
+
+class CertifiedQueryCheckQueued(BaseModel):
+    status: Literal["queued"]
+    certification_id: str
+    job_id: str | None = None
 
 
 class CertifiedQueryList(BaseModel):
@@ -287,6 +303,11 @@ def _detail(query: dict[str, Any], user: Any, reach: _Reach) -> dict[str, Any]:
     body["sql"] = query["sql"]
     body["reference"] = None
     body["linked_metric_ids"] = _linked_metric_ids(query["id"], user, reach)
+    body["check"] = None
+    if cert is not None:
+        body["check"] = checks.evaluate_health(
+            query, cert, repo.get_check(cert["id"]), datetime.now(UTC)
+        ).as_dict()
     if cert is not None and can_see_reference(user, cert):
         body["reference"] = {
             "certification_id": cert["id"],
@@ -654,6 +675,27 @@ def revoke_certification(
         raise _coded(404, "no_active_certification", "the query has no certification to revoke")
     _audit(user, "certified_query.revoke", query["id"], certification_ids=revoked, reason_chars=len(body.reason))
     return _detail(query, user, reach)
+
+
+@router.post("/api/admin/certified-queries/{query_id}/check", response_model=CertifiedQueryCheckQueued, status_code=202)
+def request_certified_query_check(
+    query_id: str,
+    user: dict = Depends(_pg_ready_admin),
+):
+    """Queue an immediate check of a certified query's current certification (admin only).
+
+    The worker runs the reference parameters as the certification's owner and compares the
+    result with the stored expected result; read the outcome in `check` on the query detail.
+    """
+    query = _find(query_id)
+    if query is None:
+        raise _coded(404, "certified_query_not_found", "no such certified query")
+    cert = certified_queries_repo().newest_active_certifications([query["id"]]).get(query["id"])
+    if cert is None:
+        raise _coded(404, "no_active_certification", "the query has no certification to check")
+    job = checks.enqueue_check(cert["id"])
+    _audit(user, "certified_query.check_request", query["id"], certification_id=cert["id"])
+    return {"status": "queued", "certification_id": cert["id"], "job_id": job.get("id")}
 
 
 @router.put("/api/admin/certified-query-owners/{query_id}", response_model=CertifiedQuerySummary)

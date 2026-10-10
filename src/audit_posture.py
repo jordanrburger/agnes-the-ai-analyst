@@ -731,6 +731,7 @@ POSTURE: dict[str, str] = {
     "POST /api/certified-queries/{query_id}/certification/revoke": "certified_query.revoke",
     "PUT /api/admin/certified-query-owners/{query_id}": "certified_query.owner_assign",
     "DELETE /api/admin/certified-query-owners/{query_id}": "certified_query.owner_remove",
+    "POST /api/admin/certified-queries/{query_id}/check": "certified_query.check_request",
     "POST /api/metric-approvals/{metric_id:path}/revoke": "metric.revoke",
     "POST /api/admin/metrics": "metric_definition.upsert",
     "POST /api/admin/metrics/import": "metric_definition.import",
@@ -2628,6 +2629,7 @@ JOB_POSTURE: dict[str, str] = {
     # Expiry reminders (spec 2026-09-26 §1): content-free sends to the owner
     # (and Editors), URL webhooks and the chosen agent; no row of its own.
     "artifacts-expiry-reminders": "job.run",
+    "certified-queries-check": "job.run",
     # Workspace usage telemetry (spec 2026-09-26 §2): drains the outbox to the
     # admin-configured OTLP endpoint / queues the daily summary. Content-free.
     "artifacts-usage-telemetry-flush": "job.run",

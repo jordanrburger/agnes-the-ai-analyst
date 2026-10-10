@@ -91,7 +91,10 @@ def coerce_value(param_type: str, value: Any, name: str) -> Any:
     if param_type == "float":
         if isinstance(value, bool) or not isinstance(value, (int, float)):
             raise CertifiedQueryError("invalid_parameter_value", f"parameter '{name}' must be a number")
-        number = float(value)
+        try:
+            number = float(value)
+        except OverflowError:
+            raise CertifiedQueryError("invalid_parameter_value", f"parameter '{name}' must be finite") from None
         if not math.isfinite(number):
             raise CertifiedQueryError("invalid_parameter_value", f"parameter '{name}' must be finite")
         return number

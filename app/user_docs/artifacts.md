@@ -404,6 +404,13 @@ the document's author cannot change, who approved the metric, how old the data
 is and when it expires. An approved metric is needed to publish one; ask the
 metric's owner in the metric catalog.
 
+A query can also name a certified query by its slug, with fixed parameters.
+It needs a current certification to publish, and its number is marked
+*verified* only while that certification stands, its daily check passes and
+the artifact's data runs under the account the query was certified as. If the
+artifact runs as a different account, such as a service account, the number is
+shown as unverified.
+
 **Report components.** When an assistant builds a report for you, it can use
 ready-made elements for live numbers: a KPI card with a target, a table, a
 chart and a provenance block. A KPI shows two separate things. *On track*,

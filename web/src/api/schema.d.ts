@@ -2565,6 +2565,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/certified-queries/{query_id}/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Request Certified Query Check
+         * @description Queue an immediate check of a certified query's current certification (admin only).
+         *
+         *     The worker runs the reference parameters as the certification's owner and compares the
+         *     result with the stored expected result; read the outcome in `check` on the query detail.
+         */
+        post: operations["request_certified_query_check_api_admin_certified_queries__query_id__check_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/certified-query-owners/{query_id}": {
         parameters: {
             query?: never;
@@ -32808,6 +32831,14 @@ export interface components {
         ArtifactVerification: {
             /** Approved By Email */
             approved_by_email?: string | null;
+            /** Certified By Email */
+            certified_by_email?: string | null;
+            /** Certified Query Slug */
+            certified_query_slug?: string | null;
+            /** Certified Query Title */
+            certified_query_title?: string | null;
+            /** Check Health */
+            check_health?: string | null;
             /** Checked At */
             checked_at: string;
             /** Data As Of */
@@ -32816,6 +32847,8 @@ export interface components {
             expires_at?: string | null;
             /** Kind */
             kind: string;
+            /** Last Check At */
+            last_check_at?: string | null;
             /** Metric Id */
             metric_id?: string | null;
             /** Metric Name */
@@ -32834,6 +32867,8 @@ export interface components {
         ArtifactVerificationDetail: {
             /** Approval Id */
             approval_id?: string | null;
+            /** Certification Id */
+            certification_id?: string | null;
             /** Compiled Sql */
             compiled_sql?: string | null;
             /** Compiler Version */
@@ -34218,6 +34253,32 @@ export interface components {
                 [key: string]: unknown;
             } | null;
         };
+        /** CertifiedQueryCheckHealth */
+        CertifiedQueryCheckHealth: {
+            /**
+             * Health
+             * @enum {string}
+             */
+            health: "healthy" | "missing" | "lapsed";
+            /** Last Check At */
+            last_check_at?: string | null;
+            /** Reason */
+            reason?: string | null;
+            /** Status */
+            status?: ("ok" | "mismatch" | "error") | null;
+        };
+        /** CertifiedQueryCheckQueued */
+        CertifiedQueryCheckQueued: {
+            /** Certification Id */
+            certification_id: string;
+            /** Job Id */
+            job_id?: string | null;
+            /**
+             * Status
+             * @constant
+             */
+            status: "queued";
+        };
         /** CertifiedQueryCreateBody */
         CertifiedQueryCreateBody: {
             /** Metric Id */
@@ -34239,6 +34300,7 @@ export interface components {
         CertifiedQueryDetail: {
             capabilities: components["schemas"]["CertifiedQueryCapabilities"];
             certification: components["schemas"]["CertifiedQueryCertification"];
+            check?: components["schemas"]["CertifiedQueryCheckHealth"] | null;
             /**
              * Created At
              * Format: date-time
@@ -53928,6 +53990,53 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CertificationRequestAdmin"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    request_certified_query_check_api_admin_certified_queries__query_id__check_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                query_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CertifiedQueryCheckQueued"];
                 };
             };
             /** @description Not authenticated */

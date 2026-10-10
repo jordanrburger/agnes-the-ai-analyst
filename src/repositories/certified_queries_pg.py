@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from datetime import datetime
 from typing import Any
 from uuid import uuid4
 
@@ -277,3 +278,96 @@ class CertifiedQueriesPgRepository:
                 {"id": query_id, "by": revoked_by, "reason": reason},
             ).all()
         return [r[0] for r in rows]
+
+    def get_check(self, certification_id: str) -> dict[str, Any] | None:
+        return self.checks_for([certification_id]).get(certification_id)
+
+    def checks_for(self, certification_ids: list[str]) -> dict[str, dict[str, Any]]:
+        if not certification_ids:
+            return {}
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        "SELECT certification_id, last_check_at, status, detail FROM certified_query_checks "
+                        "WHERE certification_id = ANY(:ids)"
+                    ),
+                    {"ids": certification_ids},
+                )
+                .mappings()
+                .all()
+            )
+        return {r["certification_id"]: dict(r) for r in rows}
+
+    def in_use_query_ids(self) -> list[str]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT DISTINCT u.certified_query_id FROM artifact_certified_query_usage u "
+                    "JOIN certified_queries q ON q.id = u.certified_query_id AND q.deleted_at IS NULL "
+                    "ORDER BY u.certified_query_id"
+                )
+            ).all()
+        return [r[0] for r in rows]
+
+    def record_check(
+        self, certification_id: str, started_at: datetime, status: str, detail: dict[str, Any] | None
+    ) -> dict[str, Any]:
+        with self._engine.begin() as conn:
+            current = conn.execute(
+                sa.text(
+                    """
+                    SELECT c.certified_query_id
+                    FROM certified_query_certifications c
+                    JOIN certified_queries q ON q.id = c.certified_query_id AND q.deleted_at IS NULL
+                    WHERE c.id = :id
+                      AND c.revoked_at IS NULL
+                      AND c.definition_hash = q.definition_hash
+                      AND c.reference_owner_user_id = q.owner_user_id
+                      AND NOT EXISTS (
+                        SELECT 1 FROM certified_query_certifications newer
+                        WHERE newer.certified_query_id = c.certified_query_id
+                          AND newer.revoked_at IS NULL
+                          AND (newer.certified_at, newer.id) > (c.certified_at, c.id)
+                      )
+                    FOR UPDATE OF c
+                    """
+                ),
+                {"id": certification_id},
+            ).first()
+            if current is None:
+                return {"recorded": False, "reason": "not_current", "previous_status": None}
+            previous = (
+                conn.execute(
+                    sa.text(
+                        "SELECT last_check_at, status FROM certified_query_checks "
+                        "WHERE certification_id = :id FOR UPDATE"
+                    ),
+                    {"id": certification_id},
+                )
+                .mappings()
+                .first()
+            )
+            if previous is not None and previous["last_check_at"] >= started_at:
+                return {"recorded": False, "reason": "superseded", "previous_status": previous["status"]}
+            conn.execute(
+                sa.text(
+                    """
+                    INSERT INTO certified_query_checks (certification_id, last_check_at, status, detail)
+                    VALUES (:id, :at, :status, CAST(:detail AS JSONB))
+                    ON CONFLICT (certification_id) DO UPDATE
+                    SET last_check_at = EXCLUDED.last_check_at, status = EXCLUDED.status, detail = EXCLUDED.detail
+                    """
+                ),
+                {
+                    "id": certification_id,
+                    "at": started_at,
+                    "status": status,
+                    "detail": json.dumps(detail) if detail is not None else None,
+                },
+            )
+        return {
+            "recorded": True,
+            "reason": None,
+            "previous_status": previous["status"] if previous is not None else None,
+        }

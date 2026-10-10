@@ -7,6 +7,7 @@ import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
 
+from app.api.metric_approvals import require_metric_governance
 from app.api.certified_queries import STATE_UNCERTIFIED, _certification_block, _find, _Reach
 from app.api.metric_catalog import _load_governance, build_catalog, readable_metric, readable_metrics
 from app.artifacts import access as artifact_access
@@ -27,7 +28,7 @@ from src.repositories.certification_requests_pg import (
 from src.semantic.metric_approval import evaluate_approval
 
 logger = logging.getLogger(__name__)
-router = APIRouter(tags=["certification-requests"])
+router = APIRouter(tags=["certification-requests"], dependencies=[Depends(require_metric_governance)])
 
 RESOLUTION_KINDS = ("approved_metric", "certified_query", "duplicate", "declined")
 MAX_SUGGESTIONS = 10

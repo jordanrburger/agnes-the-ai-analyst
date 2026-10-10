@@ -79,3 +79,18 @@ class CertifiedQueryCheck(Base):
     __table_args__ = (
         CheckConstraint("status IN ('ok', 'mismatch', 'error')", name="ck_certified_query_checks_status"),
     )
+
+
+class ArtifactCertifiedQueryUsage(Base):
+    __tablename__ = "artifact_certified_query_usage"
+
+    artifact_id: Mapped[str] = mapped_column(String, ForeignKey("artifacts.id", ondelete="CASCADE"), primary_key=True)
+    query_name: Mapped[str] = mapped_column(String, primary_key=True)
+    certified_query_id: Mapped[str] = mapped_column(
+        String, ForeignKey("certified_queries.id", ondelete="CASCADE"), nullable=False
+    )
+    certification_id: Mapped[str] = mapped_column(
+        String, ForeignKey("certified_query_certifications.id", ondelete="CASCADE"), nullable=False
+    )
+
+    __table_args__ = (Index("ix_artifact_certified_query_usage_certified_query_id", "certified_query_id"),)
