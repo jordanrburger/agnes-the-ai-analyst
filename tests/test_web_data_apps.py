@@ -115,7 +115,7 @@ def _create_app_row(slug="myapp", owner_id="owner1", name="My App", state="stopp
 
 def test_list_page_requires_login(web_env):
     c = web_env["client"]
-    resp = c.get("/apps", follow_redirects=False)
+    resp = c.get("/_legacy/apps", follow_redirects=False)
     assert resp.status_code in (302, 307, 401, 403)
     if resp.status_code in (302, 307):
         assert "/login" in resp.headers.get("location", "")
@@ -123,7 +123,7 @@ def test_list_page_requires_login(web_env):
 
 def test_list_page_renders_for_authenticated_user(web_env):
     c = web_env["client"]
-    resp = c.get("/apps", headers=_auth(web_env["owner_pat"]))
+    resp = c.get("/_legacy/apps", headers=_auth(web_env["owner_pat"]))
     assert resp.status_code == 200
     assert "Data apps" in resp.text
 
@@ -131,7 +131,7 @@ def test_list_page_renders_for_authenticated_user(web_env):
 def test_list_page_shows_owned_app_row(web_env):
     _create_app_row(slug="myapp", owner_id="owner1", name="My App", state="running")
     c = web_env["client"]
-    resp = c.get("/apps", headers=_auth(web_env["owner_pat"]))
+    resp = c.get("/_legacy/apps", headers=_auth(web_env["owner_pat"]))
     assert resp.status_code == 200
     assert "myapp" in resp.text
     assert "My App" in resp.text
@@ -142,7 +142,7 @@ def test_list_page_shows_owned_app_row(web_env):
 def test_list_page_hides_apps_from_stranger(web_env):
     _create_app_row(slug="secretapp", owner_id="owner1", name="Secret")
     c = web_env["client"]
-    resp = c.get("/apps", headers=_auth(web_env["other_pat"]))
+    resp = c.get("/_legacy/apps", headers=_auth(web_env["other_pat"]))
     assert resp.status_code == 200
     assert "secretapp" not in resp.text
 
@@ -168,7 +168,7 @@ def test_list_page_hides_drafts(web_env):
         conn.close()
 
     c = web_env["client"]
-    resp = c.get("/apps", headers=_auth(web_env["owner_pat"]))
+    resp = c.get("/_legacy/apps", headers=_auth(web_env["owner_pat"]))
     assert resp.status_code == 200
     assert "parentapp" in resp.text
     assert "parentapp--init" not in resp.text
@@ -183,7 +183,7 @@ def test_list_page_disabled_shows_empty_state(web_env):
     instance_config._instance_config = None
 
     c = web_env["client"]
-    resp = c.get("/apps", headers=_auth(web_env["owner_pat"]))
+    resp = c.get("/_legacy/apps", headers=_auth(web_env["owner_pat"]))
     assert resp.status_code == 200
     assert "enable" in resp.text.lower()
     assert "data_apps" in resp.text or "instance config" in resp.text.lower()
@@ -409,7 +409,7 @@ def _create_linked_row(slug="kbc-sales", name="Sales", url="https://example.com/
 def test_list_page_shows_linked_row_with_external_open(web_env):
     c = web_env["client"]
     _create_linked_row()
-    resp = c.get("/apps", headers=_auth(web_env["admin_pat"]))
+    resp = c.get("/_legacy/apps", headers=_auth(web_env["admin_pat"]))
     assert resp.status_code == 200
     assert "kbc-sales" in resp.text
     assert "https://example.com/apps/sales" in resp.text  # Open → external URL
@@ -464,7 +464,7 @@ def test_list_page_hides_soft_deleted_linked_apps(web_env):
     _create_linked_row(slug="kbc-gone-abc123", name="Gone")
     _hide_linked_row("kbc-gone-abc123")
     c = web_env["client"]
-    resp = c.get("/apps", headers=_auth(web_env["admin_pat"]))
+    resp = c.get("/_legacy/apps", headers=_auth(web_env["admin_pat"]))
     assert resp.status_code == 200
     assert "kbc-gone-abc123" not in resp.text
 
