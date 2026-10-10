@@ -282,8 +282,8 @@ const RULES = [
     'Top right, like a detail page. Never in the toolbar.',
   ],
   [
-    'One primary in the header; several things to create become New with a menu',
-    'A page that creates more than one kind of thing shows one New button with a menu of the options. Other actions are the secondary action beside it; more go in the menu.',
+    'One header rule on every page: one secondary, the primary, then ⋯',
+    'At most two visible buttons: one secondary action, then the primary, then the ⋯ menu for the rest. A page that creates more than one kind of thing shows one New button with a menu of the options. The same rule holds on detail pages. The free-form header actions slot is frozen by header-actions-guard.test.ts.',
   ],
   [
     'Toolbar order',
@@ -317,7 +317,10 @@ const JOBS = [
     'Display',
     'How results look: layout, ordering, grouping, fields shown. One menu, right after Filter.',
   ],
-  ['Act', 'The page’s primary action, in the page header.'],
+  [
+    'Act',
+    'In the page header: at most one secondary action, the primary (one New menu when there are several things to create), then ⋯.',
+  ],
 ]
 
 function List({ items }: { items: string[][] }) {

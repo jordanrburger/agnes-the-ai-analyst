@@ -16,9 +16,12 @@ export interface PageHeaderMedia {
 export interface PageHeaderProps {
   eyebrow?: string
   title: string
+  count?: ReactNode // the record count beside a list title, e.g. "244" or "12 of 244"
+  help?: ReactNode // one icon button after the title that explains the page
   subtitle?: ReactNode // JSX, never an HTML string
   back?: { href: string; label: string }
-  actions?: ReactNode // the page's primary action(s), right-aligned
+  /** @deprecated Free-form actions. Use secondaryAction, primaryAction and menu; frozen by header-actions-guard.test.ts. */
+  actions?: ReactNode
   media?: PageHeaderMedia
   badges?: ReactNode
   kind?: KindTileProps['kind']
@@ -86,6 +89,8 @@ function HeaderMedia({ name, src, seed, shape = 'cover' }: PageHeaderMedia) {
 export function PageHeader({
   eyebrow,
   title,
+  count,
+  help,
   subtitle,
   back,
   actions,
@@ -127,14 +132,20 @@ export function PageHeader({
         {badges}
       </>
     ) : null
-  const heading = <h1 className="page-header__title">{title}</h1>
+  const heading = (
+    <h1 className="page-header__title">
+      {title}
+      {count !== undefined && count !== null && <span className="page-header__count">{count}</span>}
+    </h1>
+  )
   const text = (
     <>
       {eyebrow && <div className="page-header__eyebrow">{eyebrow}</div>}
-      {allBadges ? (
+      {allBadges || help ? (
         <div className="page-header__title-row">
           {heading}
-          <span className="page-header__badges">{allBadges}</span>
+          {help}
+          {allBadges && <span className="page-header__badges">{allBadges}</span>}
         </div>
       ) : (
         heading

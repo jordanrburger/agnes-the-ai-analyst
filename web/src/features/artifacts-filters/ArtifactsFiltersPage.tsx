@@ -14,6 +14,8 @@ import {
   FacetChips,
   FacetFilter,
   IndexBody,
+  PageHeader,
+  PrimaryActionButton,
   SidePanel,
   StateView,
   useFacetMenu,
@@ -22,7 +24,14 @@ import { appliedCount, applyFacets, type FacetSelection } from '../../patterns/f
 import { plural } from './format'
 import { T } from './styles'
 import type { ArtifactPatch, ArtifactRowData, FacetQuery } from './types'
-import { KEYS, WATCHES_PATH, artifactsFiltersApi, isNoDefaultChannel, type FiltersApi } from './api'
+import {
+  KEYS,
+  NEW_REPORT_PATH,
+  WATCHES_PATH,
+  artifactsFiltersApi,
+  isNoDefaultChannel,
+  type FiltersApi,
+} from './api'
 import { ArtifactDrawer } from './ArtifactDrawer'
 import {
   ArtifactCard,
@@ -1436,6 +1445,73 @@ export function ArtifactsFiltersPage({
       </div>
     ) : null
 
+  const headerSecondary = isDesignSystems ? (
+    offerStarters && (
+      <Button
+        type="button"
+        variant="outline"
+        size="small"
+        disabled={importExamples.isPending}
+        title="Ready-made systems such as executive report, technical documentation and academic paper. Adding them leaves the design systems you created untouched."
+        onClick={() => importExamples.mutate()}
+      >
+        {missingExamples > 0
+          ? `Add ${plural(missingExamples, 'starter design system')}`
+          : 'Add the starter design systems'}
+      </Button>
+    )
+  ) : isContentSystems ? (
+    isAdmin && (
+      <Button
+        type="button"
+        variant="outline"
+        size="small"
+        disabled={importWorkedExamples.isPending}
+        title="Publishes one example artifact per document type and a showcase of the writing styles. Examples someone changed are left alone."
+        onClick={() => importWorkedExamples.mutate()}
+      >
+        {importWorkedExamples.isPending ? 'Adding…' : 'Add worked examples'}
+      </Button>
+    )
+  ) : (
+    <Button asChild variant="outline" size="small">
+      <a href={WATCHES_PATH} title="Opens your watches and notification channels">
+        <Bell aria-hidden size={16} />
+        {narrow ? 'Watches' : 'My watches'}
+        <ArrowUpRight aria-hidden size={14} />
+      </a>
+    </Button>
+  )
+
+  const headerPrimary = isDesignSystems ? (
+    <Button type="button" variant="primary" size="small" onClick={openNewDesignSystem}>
+      New design system
+    </Button>
+  ) : isContentSystems ? (
+    <Button
+      type="button"
+      variant="primary"
+      size="small"
+      onClick={() => setAddContentSystemOpen(true)}
+    >
+      Add content system
+    </Button>
+  ) : (
+    !nothingAtAll &&
+    !editor && (
+      <PrimaryActionButton
+        size="small"
+        action={{
+          label: 'New',
+          menu: [
+            { label: 'New artifact', onClick: openNewArtifactDialog },
+            { label: 'New report', href: NEW_REPORT_PATH },
+          ],
+        }}
+      />
+    )
+  )
+
   const page = (
     <TooltipProvider>
       <div
@@ -1453,86 +1529,50 @@ export function ArtifactsFiltersPage({
           }}
         >
           <div className="tw:min-w-0" style={{ maxWidth: 'var(--width-wide)' }}>
-            <div
-              className={
-                narrow
-                  ? 'tw:mb-6 tw:flex tw:flex-col tw:gap-3'
-                  : 'tw:mb-6 tw:flex tw:items-start tw:justify-between tw:gap-3'
+            <PageHeader
+              title={placeTitle}
+              count={
+                (
+                  isDesignSystems
+                    ? designSystems.isSuccess
+                    : isContentSystems
+                      ? contentSystems.isSuccess
+                      : settled && !failed
+                )
+                  ? isDesignSystems
+                    ? search.q
+                      ? `${designSystemRows.length} of ${allDesignSystems.length}`
+                      : allDesignSystems.length
+                    : isContentSystems
+                      ? search.q
+                        ? `${contentSystemRows.length} of ${allContentSystems.length}`
+                        : allContentSystems.length
+                      : headingCount
+                  : undefined
               }
-            >
-              <div className="tw:min-w-0">
-                <div className="tw:flex tw:items-center tw:gap-1">
-                  <h1 className="page-title tw:flex tw:items-baseline tw:gap-2">
-                    {placeTitle}
-                    {(isDesignSystems
-                      ? designSystems.isSuccess
-                      : isContentSystems
-                        ? contentSystems.isSuccess
-                        : settled && !failed) && (
-                      <span
-                        className="tw:whitespace-nowrap tw:text-base tw:font-medium tw:tabular-nums"
-                        style={{ color: T.textMuted }}
-                      >
-                        {isDesignSystems
-                          ? search.q
-                            ? `${designSystemRows.length} of ${allDesignSystems.length}`
-                            : allDesignSystems.length
-                          : isContentSystems
-                            ? search.q
-                              ? `${contentSystemRows.length} of ${allContentSystems.length}`
-                              : allContentSystems.length
-                            : headingCount}
-                      </span>
-                    )}
-                  </h1>
-                  {isLibrary && <SystemsExplainerButton />}
-                  {!isLibrary && (
-                    <ArtifactExamplesButton
-                      narrow={narrow}
-                      guide={guide}
-                      host={instanceSettings?.host}
-                    />
-                  )}
-                </div>
-                <p
-                  className="page-lede tw:line-clamp-2"
+              help={
+                isLibrary ? (
+                  <SystemsExplainerButton />
+                ) : (
+                  <ArtifactExamplesButton
+                    narrow={narrow}
+                    guide={guide}
+                    host={instanceSettings?.host}
+                  />
+                )
+              }
+              subtitle={
+                <span
+                  className="tw:line-clamp-2"
                   title={activeView?.description}
                   style={{ overflowWrap: 'anywhere' }}
                 >
                   {placeLede}
-                </p>
-              </div>
-              {isDesignSystems ? (
-                <Button type="button" variant="primary" size="small" onClick={openNewDesignSystem}>
-                  New design system
-                </Button>
-              ) : isContentSystems ? (
-                <Button
-                  type="button"
-                  variant="primary"
-                  size="small"
-                  onClick={() => setAddContentSystemOpen(true)}
-                >
-                  Add content system
-                </Button>
-              ) : (
-                <span className="tw:flex tw:shrink-0 tw:items-center tw:gap-2">
-                  <Button asChild variant="outline" size="small">
-                    <a href={WATCHES_PATH} title="Opens your watches and notification channels">
-                      <Bell aria-hidden size={16} />
-                      {narrow ? 'Watches' : 'My watches'}
-                      <ArrowUpRight aria-hidden size={14} />
-                    </a>
-                  </Button>
-                  {!nothingAtAll && !editor && (
-                    <>
-                      <NewReportButton />
-                      <NewArtifactButton />
-                    </>
-                  )}
                 </span>
-              )}
-            </div>
+              }
+              secondaryAction={headerSecondary}
+              primaryAction={headerPrimary}
+            />
             {viewTabs}
             {isDesignSystems && (
               <>
@@ -1546,22 +1586,6 @@ export function ArtifactsFiltersPage({
                       onCommit={commitSearch}
                     />
                   </div>
-                  <span className="fbar__end tw:flex tw:items-center tw:gap-2">
-                    {offerStarters && (
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="small"
-                        disabled={importExamples.isPending}
-                        title="Ready-made systems such as executive report, technical documentation and academic paper. Adding them leaves the design systems you created untouched."
-                        onClick={() => importExamples.mutate()}
-                      >
-                        {missingExamples > 0
-                          ? `Add ${plural(missingExamples, 'starter design system')}`
-                          : 'Add the starter design systems'}
-                      </Button>
-                    )}
-                  </span>
                 </div>
                 <DesignSystemsList
                   rows={designSystemRows}
@@ -1589,20 +1613,6 @@ export function ArtifactsFiltersPage({
                       onCommit={commitSearch}
                     />
                   </div>
-                  <span className="fbar__end tw:flex tw:items-center tw:gap-2">
-                    {isAdmin && (
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="small"
-                        disabled={importWorkedExamples.isPending}
-                        title="Publishes one example artifact per document type and a showcase of the writing styles. Examples someone changed are left alone."
-                        onClick={() => importWorkedExamples.mutate()}
-                      >
-                        {importWorkedExamples.isPending ? 'Adding…' : 'Add worked examples'}
-                      </Button>
-                    )}
-                  </span>
                 </div>
                 <ContentSystemsList
                   rows={contentSystemRows}

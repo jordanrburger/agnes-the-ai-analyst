@@ -88,16 +88,17 @@ feature-specific filter bar or use a `Select` as a list filter:
 
 ### Actions, menus and dialogs
 
-| Need                                                  | Use                                                                                               |
-| ----------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
-| The page's main action                                | the archetype's `primaryAction`                                                                   |
-| Secondary and destructive actions on a record         | `DetailPage` header `secondaryAction` + `menu` (`OverflowMenu`); destructive items go in the menu |
-| A quiet button in a toolbar                           | `ToolbarButton`                                                                                   |
-| Confirm a destructive action                          | `ConfirmAction`; on a `FormPage`, its `danger` zone                                               |
-| A dialog with a form or several actions               | `DialogShell`                                                                                     |
-| Show the result of an action (a new token, a summary) | `ResultDialog`                                                                                    |
-| Edit or inspect a record beside the list              | `SidePanel`                                                                                       |
-| A multi-step flow                                     | `PanelSteps` (decision D12: grow it, no second stepper)                                           |
+| Need                                                  | Use                                                                                                                      |
+| ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| The page's main action                                | the archetype's `primaryAction`; several things to create become one `New` menu (`PrimaryActionButton` with `menu`)      |
+| Header actions on any page                            | at most one `secondaryAction`, then `primaryAction`, then the ⋯ `menu`; nothing else (the free `actions` slot is frozen) |
+| Secondary and destructive actions on a record         | `DetailPage` header `secondaryAction` + `menu` (`OverflowMenu`); destructive items go in the menu                        |
+| A quiet button in a toolbar                           | `ToolbarButton`                                                                                                          |
+| Confirm a destructive action                          | `ConfirmAction`; on a `FormPage`, its `danger` zone                                                                      |
+| A dialog with a form or several actions               | `DialogShell`                                                                                                            |
+| Show the result of an action (a new token, a summary) | `ResultDialog`                                                                                                           |
+| Edit or inspect a record beside the list              | `SidePanel`                                                                                                              |
+| A multi-step flow                                     | `PanelSteps` (decision D12: grow it, no second stepper)                                                                  |
 
 ### Status, notices and empty states
 
@@ -124,7 +125,8 @@ feature-specific filter bar or use a `Select` as a list filter:
 ## Inside other patterns, or not for pages yet
 
 - `PageHeader`: every archetype renders it from its `header` prop; a route
-  never places one itself.
+  never places one itself, except a page listed in `bespoke.json`. A list
+  title's record count goes in `count`, an explainer button in `help`.
 - `SideNavPage` / `SideNav`: rendered by the settings archetypes.
 - `DialogHost`: lets a dialog open inside a drawer or panel (`DialogShell`).
 - `FacetToggle`, `FilterTabs`: exported but not used by any page and not

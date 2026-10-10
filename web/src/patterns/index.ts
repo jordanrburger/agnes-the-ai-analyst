@@ -86,6 +86,7 @@ export {
 } from './IndexBody'
 export {
   IndexPage,
+  PrimaryActionButton,
   type IndexCards,
   type IndexPageProps,
   type IndexPageSections,

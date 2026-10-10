@@ -1,0 +1,9 @@
+{
+  "freeActions": [
+    "routes/admin/marketplaces.tsx",
+    "routes/admin/store/lint.tsx",
+    "routes/admin/store/submissions/index.tsx",
+    "routes/semantic-layer/$slug/index.tsx"
+  ],
+  "handBuiltTitle": []
+}

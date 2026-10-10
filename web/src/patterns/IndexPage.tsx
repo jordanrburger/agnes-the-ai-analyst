@@ -1,6 +1,6 @@
 import { Button, DropdownMenu, SearchInput, ToggleGroup } from '@keboola/design'
 import { ChevronDown, LayoutGrid, Menu } from '@keboola/design/icons'
-import { useState, type ReactNode } from 'react'
+import { useState, type ComponentProps, type ReactNode } from 'react'
 import { applyFacets, appliedCount, countText, type FacetSelection } from './facets'
 import {
   mergeFacets,
@@ -112,27 +112,43 @@ function deriveState<T>(query: QueryLike<T[]>, rows: T[], narrowed: boolean): Vi
   return 'ready'
 }
 
-function ActionButton({ action, variant }: { action: PageAction; variant: 'primary' | 'outline' }) {
+type ActionSize = ComponentProps<typeof Button>['size']
+
+function ActionButton({
+  action,
+  variant,
+  size,
+}: {
+  action: PageAction
+  variant: 'primary' | 'outline'
+  size?: ActionSize
+}) {
   if ('href' in action) {
     return (
-      <Button asChild variant={variant}>
+      <Button asChild variant={variant} size={size}>
         <a href={action.href}>{action.label}</a>
       </Button>
     )
   }
   return (
-    <Button type="button" variant={variant} onClick={action.onClick}>
+    <Button type="button" variant={variant} size={size} onClick={action.onClick}>
       {action.label}
     </Button>
   )
 }
 
-function PrimaryActionButton({ action }: { action: PrimaryAction }) {
-  if (!('menu' in action)) return <ActionButton action={action} variant="primary" />
+export function PrimaryActionButton({
+  action,
+  size,
+}: {
+  action: PrimaryAction
+  size?: ActionSize
+}) {
+  if (!('menu' in action)) return <ActionButton action={action} variant="primary" size={size} />
   return (
     <DropdownMenu>
       <DropdownMenu.Trigger asChild>
-        <Button type="button" variant="primary">
+        <Button type="button" variant="primary" size={size}>
           {action.label}
           <ChevronDown aria-hidden size={16} />
         </Button>

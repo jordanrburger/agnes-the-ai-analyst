@@ -107,9 +107,9 @@ A list splits its controls by job, one control per job, in this order:
 1. **Views** (`ViewTabs`, `IndexPage` `views`): which set of records. Stat cards, segmented controls and standalone Selects that pick records become view tabs, with counts.
 2. **Find**: the search box, then one Filter menu (`IndexPage` `facets`), with the applied chips, "Clear all" and an "N of M" count under it.
 3. **Display** (`DisplayMenu`, `IndexPage` `display`): how results look, never which records. Layout, Ordering (sort lives only here), Grouping, fields shown.
-4. **Act**: the primary action goes in the page header (`primaryAction`), never the toolbar.
+4. **Act**: in the page header, never the toolbar. The same header rule holds on every page type: at most one `secondaryAction`, then `primaryAction`, then the ⋯ `menu`. Several things to create become one `New` menu (`PrimaryActionButton` with `menu`). The free-form `PageHeader` `actions` slot and hand-built `h1.page-title` heads are frozen by `web/src/patterns/header-actions-guard.test.ts`; a list title's count goes in `PageHeader` `count`, an explainer button in `help`.
 
-Show only what the list needs; a short list may have only search. The list state (view, search, filters, ordering) lives in the URL. The legacy `IndexPage` `filter` slot and `ExclusiveFacetFilter` are frozen by `web/src/patterns/list-toolbar-guard.test.ts` and `list-toolbar-baseline.json` (it only shrinks). The full rules, with a live example, are the `Rules` story at `Patterns/ListToolbar`; the reasoning is D20 in `frontend-decisions.md`.
+Show only what the list needs; a short list may have only search. The list state (view, search, filters, ordering) lives in the URL. The legacy `IndexPage` `filter` slot and `ExclusiveFacetFilter` are frozen by `web/src/patterns/list-toolbar-guard.test.ts` and `list-toolbar-baseline.json` (it only shrinks). The full rules, with a live example, are the `Rules` story at `Patterns/ListToolbar`; the reasoning is D21 in `frontend-decisions.md`.
 
 ## A missing element is a pattern change
 
@@ -120,8 +120,8 @@ catalogue (`web/src/patterns/README.md`), never copied into a local, one-off
 component next to the route. The catalogue row is enforced by
 `web/src/patterns/catalogue-coverage.test.ts`, the story by
 `web/src/patterns/stories-coverage.test.ts` and published at
-<https://agnes-patterns.vercel.app> (`docs/frontend-spa.md` → *Patterns
-Storybook*). Changing an
+<https://agnes-patterns.vercel.app> (`docs/frontend-spa.md` → _Patterns
+Storybook_). Changing an
 existing archetype re-verifies every page already built on it in the same
 change, since every consumer shares the one implementation.
 
@@ -181,7 +181,7 @@ undo a gap, no wrapper `div` around `IndexBody` or `StateView`. A box inside a
 box, an oversized empty state or a default-blue link is a pattern defect —
 fix it in `web/src/patterns/patterns.css` so every page gets it.
 `web/gates/layout.spec.ts` (`pnpm --dir web gates:layout`) fails on all three
-on every React page (`docs/frontend-spa.md` → *Spacing and frames*).
+on every React page (`docs/frontend-spa.md` → _Spacing and frames_).
 
 ## Bespoke is rare
 

@@ -260,16 +260,18 @@ describe('ArtifactsFiltersPage', () => {
     expect(screen.queryByRole('searchbox', { name: 'Search artifacts' })).not.toBeInTheDocument()
   }, 20_000)
 
-  it('keeps New artifact next to the page title, not in the toolbar', async () => {
+  it('puts one New menu in the page header, with New artifact and New report', async () => {
+    const user = userEvent.setup()
     mount()
     const search = await screen.findByRole('searchbox', { name: 'Search artifacts' })
-    const button = screen.getByRole('button', { name: 'New artifact' })
+    const button = screen.getByRole('button', { name: 'New' })
     expect(search.closest('.fbar')).not.toContainElement(button)
-    expect(button.compareDocumentPosition(search) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-    expect(
-      screen.getByRole('heading', { level: 1 }).compareDocumentPosition(button) &
-        Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy()
+    expect(button.closest('.page-header')).not.toBeNull()
+    expect(screen.queryByRole('link', { name: 'New report' })).not.toBeInTheDocument()
+    await user.click(button)
+    expect(await screen.findByRole('menuitem', { name: 'New report' })).toBeInTheDocument()
+    await user.click(screen.getByRole('menuitem', { name: 'New artifact' }))
+    expect(await screen.findByRole('dialog', { name: /New artifact/ })).toBeInTheDocument()
   })
 
   it('Sent to me keeps what was sent to you or your groups', async () => {
