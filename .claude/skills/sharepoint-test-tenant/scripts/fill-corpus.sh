@@ -17,8 +17,7 @@ set -a
 source "$SECRETS_DIR/apps.env"
 set +a
 cfg="$CORPUS_DIR/config/targets/$TARGET.yaml"
-if [[ ! -f "$cfg" ]]; then
-  cat > "$cfg" <<YAML
+wanted=$(cat <<YAML
 # written by the Agnes sharepoint-test-tenant skill; no secrets, only paths to them
 tenant_id: $TENANT_ID
 sharepoint_host: $SP_HOST
@@ -31,7 +30,13 @@ loader:
   key_file: $SECRETS_DIR/sp-loader.key
   cert_file: $SECRETS_DIR/sp-loader.crt
 YAML
+)
+if [[ ! -f "$cfg" ]]; then
+  printf '%s\n' "$wanted" > "$cfg"
   echo "wrote $cfg"
+elif [[ "$(cat "$cfg")" != "$wanted" ]]; then
+  echo "$cfg was written for another tenant or key; pick a new TARGET or delete it" >&2
+  exit 1
 fi
 
 cd "$CORPUS_DIR" || exit 1

@@ -1,5 +1,6 @@
 # shellcheck shell=bash
 set -euo pipefail
+umask 077
 : "${TENANT_ID:?set TENANT_ID to the test tenant id (a GUID), never 'common'}"
 SECRETS_DIR="${SECRETS_DIR:-$HOME/.local/share/agnes-sharepoint/$TENANT_ID}"
 mkdir -p "$SECRETS_DIR" && chmod 700 "$SECRETS_DIR"

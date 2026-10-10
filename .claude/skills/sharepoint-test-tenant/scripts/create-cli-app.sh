@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 source "$(dirname "$0")/common.sh"
 
-AZURE_CLI_APP=04b07795-8ddb-461a-bbee-02f9e1bf7b46   # Microsoft's public client, bootstrap only
+AZURE_CLI_APP=04b07795-8ddb-461a-bbee-02f9e1bf7b46
 m365 cli config set --key autoOpenLinksInBrowser --value false
 m365 cli config set --key copyDeviceCodeToClipboard --value false
 m365 cli config set --key output --value json

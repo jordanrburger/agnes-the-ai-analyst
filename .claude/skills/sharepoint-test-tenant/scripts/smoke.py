@@ -1,13 +1,3 @@
-"""Step 6: prove both apps work and are separated.
-
-Usage (from the Agnes repo root; its venv has msal + httpx):
-  TENANT_ID=<guid> SP_HOST=<t>.sharepoint.com SP_SITE=<alias> .venv/bin/python .claude/skills/sharepoint-test-tenant/scripts/smoke.py
-
-The 403 alone proves nothing (missing consent, propagation, wrong drive all give 403);
-only a crawler 403 and a loader 201 on the SAME URL show the apps are really separated.
-Never prints a token or key.
-"""
-
 import os
 import sys
 import time

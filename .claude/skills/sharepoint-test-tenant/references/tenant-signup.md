@@ -40,7 +40,7 @@ use a Gmail dot variant instead (`t.omasfejfar@gmail.com` delivers to
 ## Sign-up (isolated browser)
 
 ```bash
-scripts/browser.sh "https://www.microsoft.com/en-us/microsoft-365/enterprise/e3"
+.claude/skills/sharepoint-test-tenant/scripts/browser.sh "https://www.microsoft.com/en-us/microsoft-365/enterprise/e3"
 ```
 
 1. "Try for free" → the E3 trial page. Change `country=us` in the signup URL to

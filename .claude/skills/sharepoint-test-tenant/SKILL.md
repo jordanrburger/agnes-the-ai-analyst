@@ -15,13 +15,21 @@ into Agnes's SharePoint connect wizard (`docs/sharepoint-extraction.md`).
 An existing tenant may already fit: ask the user before creating a new one. A new
 tenant costs a payment card, 30 days of trial, and **about five weeks to delete**.
 
+Run every command from the repository root with
+`S=.claude/skills/sharepoint-test-tenant/scripts` set; the commands below call
+the scripts as `$S/<script>`.
+
 ## Rules that are not optional
 
 1. **Never touch the production tenant.** Identify a tenant by its ID or
-   `*.onmicrosoft.com` domain, never by display name. Every script here calls
-   `require_tenant` and refuses to run against any other tenant; keep it that way.
+   `*.onmicrosoft.com` domain, never by display name. The scripts that drive the
+   m365 CLI (`create-cli-app.sh`, `setup-apps.sh`, `fill-corpus.sh`) call
+   `require_tenant` and refuse to run against any other tenant; keep it that way.
+   `smoke.py` asks the `TENANT_ID` authority for its tokens, so it cannot reach
+   another tenant. `browser.sh`, `cdp.py` and `genpass.py` call no Microsoft API;
+   the browser is kept apart by its own profile (rule 2).
 2. **Isolated browser only.** All portal work happens in the Chrome started by
-   `scripts/browser.sh` (own profile, CDP port 9333). The user's normal browser
+   `$S/browser.sh` (own profile, CDP port 9333). The user's normal browser
    has a production Microsoft session and admin pages can silently open *that*
    tenant. Do not use `m365 setup` or `--authType browser`: both open the
    default browser, and `m365 setup` also signs in against tenant `common`.
@@ -31,7 +39,7 @@ tenant costs a payment card, 30 days of trial, and **about five weeks to delete*
    Agreement (the "Next"/"Start trial" buttons that say so). Fill everything
    around them, then hand over.
 4. **Secrets never reach the terminal, the repo, or Slack.** Passwords are
-   generated with `scripts/genpass.py` into a 0600 env file and filled from it
+   generated with `$S/genpass.py` into a 0600 env file and filled from it
    inside the browser snippet; keys stay under `SECRETS_DIR`
    (default `~/.local/share/agnes-sharepoint/<tenant-id>/`). The user moves them
    to 1Password.
@@ -48,26 +56,46 @@ tenant costs a payment card, 30 days of trial, and **about five weeks to delete*
 |---|---|---|
 | 1 | Sign up for the trial | [references/tenant-signup.md](references/tenant-signup.md) (browser, with the user) |
 | 2 | Day one: stop auto-renewal, MFA, break-glass admin, domain check, reminder | same file, *Day one* |
-| 3 | Admin CLI | `npm i -g @pnp/cli-microsoft365`, then `TENANT_ID=… scripts/create-cli-app.sh` and the device-code login it prints |
-| 4 | Graph apps | `TENANT_ID=… scripts/setup-apps.sh` → `sp-loader` (`Sites.ReadWrite.All`) + `sp-crawler` (`Sites.Read.All`) |
+| 3 | Admin CLI | `npm i -g @pnp/cli-microsoft365`, then `TENANT_ID=… $S/create-cli-app.sh` and the device-code login it prints |
+| 4 | Graph apps | `TENANT_ID=… $S/setup-apps.sh` → `sp-loader` (`Sites.ReadWrite.All`) + `sp-crawler` (`Sites.Read.All`) |
 | 5 | Test site + smoke test | [references/verify.md](references/verify.md) |
-| 6 | Fill with the corpus | `TENANT_ID=… TARGET=… SP_HOST=… OWNER_UPN=… scripts/fill-corpus.sh` |
+| 6 | Fill with the corpus | `TENANT_ID=… TARGET=… SP_HOST=… OWNER_UPN=… $S/fill-corpus.sh` |
 | 7 | Connect Agnes | *Connecting Agnes* below |
 | 8 | Restricted folders (optional) | [references/permissions.md](references/permissions.md) |
 | 9 | Teardown | [references/teardown.md](references/teardown.md) |
 
 ## Scripts
 
-All of them source `scripts/common.sh`, which fails closed when the m365 CLI is
-signed into any tenant other than `TENANT_ID`.
+The m365 scripts source `common.sh`. It creates `SECRETS_DIR` (mode 0700),
+sets umask 077 so every file they write is private from the start, and provides
+`require_tenant`, which fails closed when the m365 CLI is signed into any tenant
+other than `TENANT_ID`.
 
 - `browser.sh [url]` launches a visible Chrome with its own profile
   (`M365_PROFILE`, default `~/.chrome-profiles/m365-test-tenant`) and CDP port
   (`M365_CDP_PORT`, default 9333). A fresh profile is the point: a browser that
   already holds a production Microsoft session can silently open the production
-  admin center. `cdp.py` runs a snippet from stdin against that browser's page.
+  admin center. If the port is already held by a Chrome with another profile, it
+  stops instead of reusing it.
+- `cdp.py` drives that Chrome. It reads an async Python snippet on stdin, with
+  `page` bound to the most recent non-internal tab (`page.context.pages` has all
+  of them); `return` a value to print it. It refuses to attach unless the CDP
+  port belongs to the `M365_PROFILE` Chrome. Never read back or print password
+  fields; fill secrets from a file inside the snippet.
+
+  ```bash
+  .venv/bin/python $S/cdp.py <<'PY'
+  await page.goto("https://admin.cloud.microsoft")
+  return (await page.inner_text("body"))[:800]
+  PY
+  ```
+- `genpass.py <file> <VAR_NAME> [length]` writes a random password (default 24
+  characters, at least 12, all four character classes) into a 0600 env file
+  without printing it. Other lines are kept; an existing `VAR_NAME` line is
+  replaced.
 - `create-cli-app.sh` creates the "CLI for M365" app registration the way
   `m365 setup` would, but pinned to the tenant and signed in with a device code.
+  The first sign-in uses Microsoft's public Azure CLI client ID only to bootstrap.
   It requests the full scope set of `m365 setup` minus Azure management and
   Dynamics, whose service principals do not exist in a fresh M365 tenant. Open
   `https://login.microsoft.com/device` in the isolated browser and sign in as the
@@ -80,6 +108,14 @@ signed into any tenant other than `TENANT_ID`.
   and private key concatenated, the format Agnes's connector reads.
 - `fill-corpus.sh` needs the m365 CLI signed in (it creates the sites) and
   `setup-apps.sh` done (the upload uses `sp-loader`). `CORPUS_DIR` is optional.
+  When `config/targets/<TARGET>.yaml` already exists with other values (another
+  tenant, host or loader key), it stops rather than upload with the old ones;
+  pick a new `TARGET` or delete the stale file.
+- `smoke.py` proves both apps work and are separated (see
+  [references/verify.md](references/verify.md); run it with the repo venv, which
+  has msal and httpx). A 403 alone proves nothing: missing consent, propagation
+  delay and a wrong drive all give 403. Only a crawler 403 and a loader 201 on
+  the same URL show the separation. It never prints a token or key.
 
 Record every non-secret ID as you go (tenant ID, domain, app IDs, thumbprints,
 order number, trial end date) in `SECRETS_DIR/tenant.md` and repeat them to the
@@ -87,7 +123,7 @@ user at the end.
 
 ## The corpus
 
-`scripts/fill-corpus.sh` clones (or fast-forwards) `keboola/agnes-sharepoint-corpus`
+`$S/fill-corpus.sh` clones (or fast-forwards) `keboola/agnes-sharepoint-corpus`
 to `~/dev/keboola/agnes-sharepoint-corpus`, writes `config/targets/<TARGET>.yaml`
 there (IDs and key *paths* only), and runs `make build sites upload verify`. The
 corpus is a fictional Czech manufacturer, Halvorsen Precision Components:
