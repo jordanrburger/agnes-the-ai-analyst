@@ -507,6 +507,11 @@ class ArtifactVerification(_Out):
     metric_id: str | None = None
     metric_name: str | None = None
     approved_by_email: str | None = None
+    certified_query_slug: str | None = None
+    certified_query_title: str | None = None
+    certified_by_email: str | None = None
+    check_health: str | None = None
+    last_check_at: str | None = None
     data_as_of: str | None = None
     expires_at: str | None = None
     checked_at: str
@@ -515,6 +520,7 @@ class ArtifactVerification(_Out):
 
 class ArtifactVerificationDetail(_Out):
     approval_id: str | None = None
+    certification_id: str | None = None
     definition_hash: str | None = None
     compiled_sql: str | None = None
     params_echo: dict[str, Any] | None = None

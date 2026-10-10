@@ -32665,6 +32665,14 @@ export interface components {
         ArtifactVerification: {
             /** Approved By Email */
             approved_by_email?: string | null;
+            /** Certified By Email */
+            certified_by_email?: string | null;
+            /** Certified Query Slug */
+            certified_query_slug?: string | null;
+            /** Certified Query Title */
+            certified_query_title?: string | null;
+            /** Check Health */
+            check_health?: string | null;
             /** Checked At */
             checked_at: string;
             /** Data As Of */
@@ -32673,6 +32681,8 @@ export interface components {
             expires_at?: string | null;
             /** Kind */
             kind: string;
+            /** Last Check At */
+            last_check_at?: string | null;
             /** Metric Id */
             metric_id?: string | null;
             /** Metric Name */
@@ -32691,6 +32701,8 @@ export interface components {
         ArtifactVerificationDetail: {
             /** Approval Id */
             approval_id?: string | null;
+            /** Certification Id */
+            certification_id?: string | null;
             /** Compiled Sql */
             compiled_sql?: string | null;
             /** Compiler Version */
