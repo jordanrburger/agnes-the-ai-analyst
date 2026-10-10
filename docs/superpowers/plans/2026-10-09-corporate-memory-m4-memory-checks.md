@@ -3476,7 +3476,7 @@ def test_drafted_proposals_are_queued_in_one_prioritised_job(pg_world):
     job = pg_world.job(out["job_id"])
     assert job["kind"] == "corporate-memory-check"
     assert job["priority"] > 0
-    assert job["payload"] == {"proposal_ids": sorted([first["id"], second["id"]])}
+    assert job["payload_json"] == {"proposal_ids": sorted([first["id"], second["id"]])}
 
 
 def test_a_repeat_request_reuses_the_queued_job_and_a_requeued_proposal_gets_a_new_one(pg_world):
@@ -3511,7 +3511,7 @@ def test_an_unreachable_database_returns_error_and_never_raises(overlay, monkeyp
 - It writes the overlay `{"enabled": True, "check_daily_budget_usd": 5}`.
 - It offers `drafted(n)`, which creates proposals through `improvement_proposals_repo().create`.
 - It offers `applied(n)` (create, then `review.decide` to approve) and `finish_unverified(id, reason)`. The latter uses `claim_for_evaluation`, then `open_evaluation` and `close_evaluation` with that reason, then `finish_evaluation`.
-- It offers `job(id)` and `jobs_of_kind(kind)`, both read through `jobs_repo()`.
+- It offers `job(id)` and `jobs_of_kind(kind)`, both read through `jobs_repo()`. `get` returns the decoded payload under `payload_json`.
 
 Selecting the backend through the URL is how the `tests/db_pg` fixtures already do it (`AGNES_DB_URL` + `db_pg.dispose()`). That makes the unreachable-database test a real failure at a real boundary, not a patched internal function.
 
