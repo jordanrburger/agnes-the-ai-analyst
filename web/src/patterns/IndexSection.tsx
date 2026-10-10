@@ -1,7 +1,8 @@
 import { SearchInput, Skeleton } from '@keboola/design'
 import type { ReactNode } from 'react'
-import { FacetChips, FacetFilter, useFacetMenu } from './FacetFilter'
-import { applyFacets, appliedCount, countText, type Facet, type FacetSelection } from './facets'
+import { useFacetMenu } from './FacetFilter'
+import { FacetChipRow, FacetMenuControl, type ListFacets } from './facetBar'
+import { applyFacets, appliedCount, countText } from './facets'
 import { IndexBody, type IndexBodyProps, type IndexGroup } from './IndexBody'
 import type { IndexSearch, QueryLike } from './IndexPage'
 import type { ViewState } from './StateView'
@@ -20,12 +21,7 @@ export interface IndexSectionProps<T> {
   query: QueryLike<T[]>
   search?: IndexSearch<T> | ServerSearch
   filter?: { control: ReactNode; active: boolean }
-  facets?: {
-    label: string
-    list: Facet<T>[]
-    selection: FacetSelection
-    onChange: (s: FacetSelection) => void
-  }
+  facets?: ListFacets<T>
   /** Filtered-count readout at the toolbar's end; `countText` from facets.ts. */
   count?: { noun: string } | { text: ReactNode }
   /** Toolbar group aria-label, e.g. "Search and filter data packages". */
@@ -124,16 +120,7 @@ export function IndexSection<T>({
                   </div>
                 )}
                 {filter?.control}
-                {facets && (
-                  <FacetFilter
-                    label={facets.label}
-                    facets={facets.list}
-                    rows={all}
-                    selection={facets.selection}
-                    onChange={facets.onChange}
-                    menu={menu}
-                  />
-                )}
+                {facets && <FacetMenuControl facets={facets} rows={all} menu={menu} />}
                 {toolbarExtra}
                 {count && (
                   <span className="fbar__end">
@@ -151,14 +138,7 @@ export function IndexSection<T>({
                   </span>
                 )}
               </div>
-              {facets && (
-                <FacetChips
-                  facets={facets.list}
-                  selection={facets.selection}
-                  onChange={facets.onChange}
-                  onEdit={menu.openAt}
-                />
-              )}
+              {facets && <FacetChipRow facets={facets} menu={menu} />}
             </>
           )}
           <IndexBody

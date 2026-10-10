@@ -1,10 +1,14 @@
 import { Button, SearchInput, ToggleGroup } from '@keboola/design'
 import { LayoutGrid, Menu } from '@keboola/design/icons'
 import { useState, type ReactNode } from 'react'
+import { applyFacets, appliedCount, countText } from './facets'
+import { FacetChipRow, FacetMenuControl, type ListFacets } from './facetBar'
+import { useFacetMenu } from './FacetFilter'
 import { IndexBody, type IndexBodyProps, type IndexView } from './IndexBody'
 import { usePaneHost } from './PaneHost'
 import { PageHeader, type PageHeaderProps } from './PageHeader'
 import type { ViewState } from './StateView'
+import { useNarrow } from './useNarrow'
 
 export interface QueryLike<T> {
   data?: T
@@ -30,6 +34,10 @@ interface IndexPageBase {
       sits under the Jinja twin's hero. Omitted (not merely empty) on a page
       below its section's lenses, e.g. a detail page. */
   tabs?: ReactNode
+  /** The view tab row (`ViewTabs`), between the section tabs and the toolbar. */
+  views?: ReactNode
+  /** The page's one primary action; rendered in the page header, never the toolbar. */
+  primaryAction?: PrimaryAction
   intro?: ReactNode
   /** A page-level strip above the list(s) — e.g. a `Note` warning. */
   notice?: ReactNode
@@ -56,7 +64,12 @@ export interface IndexPageSingle<T> {
   /** A control on the toolbar's leading side, after the search — e.g. an
       `ExclusiveFacetFilter` that picks which rows the query loads. */
   filter?: ReactNode
-  primaryAction?: PrimaryAction
+  /** The Filter menu (multi-select categories) in the toolbar, with the applied
+      chips and an "N of M" count under it. Same shape as `IndexSection`'s. */
+  facets?: ListFacets<T> & { noun?: string }
+  /** The Display menu (`DisplayMenu`) at the toolbar's right. Owns layout, so
+      the cards toggle does not render beside it. */
+  display?: ReactNode
   cards?: IndexCards<T>
   body: Omit<IndexBodyProps<T>, 'rows' | 'state' | 'view' | 'card'>
   sections?: never
@@ -69,18 +82,19 @@ export interface IndexPageSections {
   query?: never
   search?: never
   filter?: never
-  primaryAction?: never
+  facets?: never
+  display?: never
   cards?: never
   body?: never
 }
 
 export type IndexPageProps<T> = IndexPageBase & (IndexPageSingle<T> | IndexPageSections)
 
-function deriveState<T>(query: QueryLike<T[]>, rows: T[], term: string): ViewState | 'ready' {
+function deriveState<T>(query: QueryLike<T[]>, rows: T[], narrowed: boolean): ViewState | 'ready' {
   if (query.isPending) return 'loading'
   if (query.isError) return 'failed'
   if ((query.data ?? []).length === 0) return 'empty'
-  if (term.trim() !== '' && rows.length === 0) return 'nothing_found'
+  if (narrowed && rows.length === 0) return 'nothing_found'
   return 'ready'
 }
 
@@ -105,13 +119,20 @@ function PrimaryActionButton({ action }: { action: PrimaryAction }) {
     or the ready rows. Sections mode stacks titled `IndexSection`s under one
     header, for pages that inventory more than one kind of thing. */
 export function IndexPage<T>(props: IndexPageProps<T>) {
-  const { header, tabs, intro, notice, children } = props
+  const { header, tabs, views, primaryAction, intro, notice, children } = props
   const host = usePaneHost()
   return (
     <>
       <div className="index-page" data-in-pane={host ? '' : undefined}>
-        <PageHeader {...header} />
+        <PageHeader
+          {...header}
+          primaryAction={
+            header.primaryAction ??
+            (primaryAction ? <PrimaryActionButton action={primaryAction} /> : undefined)
+          }
+        />
         {tabs}
+        {views}
         {host ? null : intro}
         {notice}
         {/* The key, not its value: `sections={undefined}` (a page whose
@@ -178,8 +199,18 @@ function ViewSwitch({ view, onChange }: { view: IndexView; onChange: (v: IndexVi
   )
 }
 
-function SingleList<T>({ query, search, filter, primaryAction, cards, body }: IndexPageSingle<T>) {
+function SingleList<T>({
+  query,
+  search,
+  filter,
+  facets,
+  display,
+  cards,
+  body,
+}: IndexPageSingle<T>) {
   const host = usePaneHost()
+  const menu = useFacetMenu()
+  const narrow = useNarrow()
   const [view, setView] = useState<IndexView>(() =>
     cards
       ? host
@@ -191,15 +222,19 @@ function SingleList<T>({ query, search, filter, primaryAction, cards, body }: In
   )
   const all = query.data ?? []
   const term = search?.value ?? ''
-  const rows = search && term.trim() !== '' ? all.filter((row) => search.matches(row, term)) : all
-  const state = deriveState(query, rows, term)
+  const searched =
+    search && term.trim() !== '' ? all.filter((row) => search.matches(row, term)) : all
+  const rows = facets ? applyFacets(searched, facets.list, facets.selection) : searched
+  const narrowed = term.trim() !== '' || (facets ? appliedCount(facets.selection) > 0 : false)
+  const state = deriveState(query, rows, narrowed)
+  const showCards = !display && cards && cards.switchable !== false
   const chooseView = (next: IndexView) => {
     setView(next)
     writeView(cards?.storageKey, next)
   }
   return (
     <>
-      {(search || filter || primaryAction || (cards && cards.switchable !== false)) && (
+      {(search || filter || facets || display || showCards) && (
         <div className="index-toolbar">
           {search && (
             <SearchInput
@@ -215,18 +250,30 @@ function SingleList<T>({ query, search, filter, primaryAction, cards, body }: In
               onValueChange={search.onChange}
             />
           )}
+          {facets && (
+            <FacetMenuControl
+              facets={facets}
+              rows={all}
+              menu={menu}
+              trigger={narrow ? 'icon' : 'filter'}
+            />
+          )}
           {filter}
-          {/* The trailing group sits at the row's far end, as every legacy
-              index toolbar lays it out (`justify-content: space-between` in
-              `.mcp-toolbar`, `.kd-toolbar`; `margin-left: auto` on the
-              studio page's button). */}
-          {((cards && cards.switchable !== false) || primaryAction) && (
+          {(showCards || display) && (
             <div className="index-toolbar__end">
-              {cards && cards.switchable !== false && (
-                <ViewSwitch view={view} onChange={chooseView} />
-              )}
-              {primaryAction && <PrimaryActionButton action={primaryAction} />}
+              {showCards && <ViewSwitch view={view} onChange={chooseView} />}
+              {display}
             </div>
+          )}
+        </div>
+      )}
+      {facets && (narrowed || appliedCount(facets.selection) > 0) && (
+        <div className="tw:mb-3 tw:flex tw:flex-wrap tw:items-center tw:justify-between tw:gap-x-4 tw:gap-y-2">
+          <FacetChipRow facets={facets} menu={menu} />
+          {facets.noun && (
+            <span className="fbar__count" role="status" aria-live="polite">
+              {countText(rows.length, all.length, facets.noun)}
+            </span>
           )}
         </div>
       )}
