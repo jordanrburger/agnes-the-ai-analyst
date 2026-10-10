@@ -90,14 +90,15 @@ export function IndexSection<T>({
     filter?.active === true || (search !== undefined && !('matches' in search) && term !== '')
   const state = sectionState(query, rows, narrowed, narrowedOnServer)
   const showEmpty = state === 'empty' && empty !== undefined
-  const showToolbar = state === 'ready' || state === 'nothing_found'
+  const loading = state === 'loading'
+  const showToolbar = loading || state === 'ready' || state === 'nothing_found'
   const belowTable = state === 'nothing_found' && nothingFound !== undefined
 
   return (
     <section className={className ? `index-section ${className}` : 'index-section'}>
       <div className="apg-sechead">
         <h2 className="apg-sechead__title">{title}</h2>
-        {meta && <span className="apg-sechead__count">{meta}</span>}
+        {meta && !loading && <span className="apg-sechead__count">{meta}</span>}
         {actions && <span className="apg-sechead__end">{actions}</span>}
       </div>
       {showEmpty ? (
@@ -134,7 +135,7 @@ export function IndexSection<T>({
                   />
                 )}
                 {toolbarExtra}
-                {count && (
+                {count && !loading && (
                   <span className="fbar__end">
                     <span className="fbar__count" role="status" aria-live="polite">
                       {'text' in count

@@ -456,6 +456,6 @@ export function SettingsArea<T>({ query, loading, failed, ...rest }: SettingsAre
       </SettingsFrame>
     )
   if (query.isError || query.data === undefined)
-    return <SettingsFrame>{failed ?? loading}</SettingsFrame>
+    return <SettingsFrame>{failed ?? null}</SettingsFrame>
   return <SettingsAreaBody data={query.data} {...rest} />
 }

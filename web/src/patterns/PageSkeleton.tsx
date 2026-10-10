@@ -1,6 +1,7 @@
 import { Skeleton } from '@keboola/design'
 import type { ReactNode } from 'react'
 import { usePaneHost } from './PaneHost'
+import './patterns.css'
 
 export type PageSkeletonKind = 'page' | 'index' | 'detail' | 'form' | 'prose'
 
@@ -114,7 +115,6 @@ export function PageSkeleton({ kind = 'page', label = 'Loading…' }: PageSkelet
       data-in-pane={host ? '' : undefined}
       data-page-skeleton
       role="status"
-      aria-busy="true"
     >
       <span className="tw:sr-only">{label}</span>
       <div aria-hidden="true">

@@ -18,6 +18,7 @@ export function createAppRouter(bootstrap: Bootstrap, api: ApiClient, history?: 
     defaultPreload: false,
     defaultPendingComponent: PageSkeleton,
     defaultPendingMs: 0,
+    defaultPendingMinMs: 0,
     history,
   })
   const settle = router.subscribe('onResolved', () => {

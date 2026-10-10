@@ -115,19 +115,23 @@ the rule and only shrinks.
 
 ## Loading is the archetype's job
 
-A page's first load is a skeleton drawn by `PageSkeleton` (`web/src/patterns/`),
-never a spinner, a `DotsLoader` or a `StateView state="loading"` card. Pass the
+A page's or a list's first load is a skeleton drawn by `PageSkeleton`
+(`web/src/patterns/`), never a spinner, a `DotsLoader` or a
+`StateView state="loading"` card. A button's own busy state after a click is
+not a page load and keeps its spinner. Pass the
 archetype its query and a short `loading` string ("Loading package…"); the
 archetype draws the skeleton while `query.isPending` and the string is what a
 screen reader hears. `IndexPage` keeps its real header and toolbar and fills
 the table or card grid with skeleton rows; `DetailPage`, `FormPage`,
 `ProseView`, `SettingsOverview` and `SettingsArea` draw their own skeleton
-kind. Before the bundle runs, the SPA shell serves the same `PageSkeleton`,
+kind. While data is pending a page shows no counts or totals ("0 packages" reads
+as an empty list); `IndexSection` already holds back its `meta` and count. Before the bundle runs, the SPA shell serves the same `PageSkeleton`,
 rendered to HTML at build time, and the router shows it while a page's code
 loads, so a cold load goes skeleton → page with no blank frame. A part that
 loads after the page is shown (a panel, a section's own query) uses
 `PageSkeleton` or the design system's `Skeleton` in its slot, sized like the
-content it waits for.
+content it waits for. A screen that composes no archetype (the inbox) does
+the same with `PageSkeleton` or `Skeleton` shaped like its own layout.
 
 ## Spacing belongs to the pattern
 

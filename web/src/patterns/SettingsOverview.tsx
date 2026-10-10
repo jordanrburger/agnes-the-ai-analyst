@@ -282,6 +282,6 @@ export function SettingsOverview<T>({ query, loading, failed, ...rest }: Setting
       </SettingsFrame>
     )
   if (query.isError || query.data === undefined)
-    return <SettingsFrame>{failed ?? loading}</SettingsFrame>
+    return <SettingsFrame>{failed ?? null}</SettingsFrame>
   return <OverviewBody data={query.data} {...rest} />
 }

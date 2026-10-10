@@ -109,7 +109,7 @@ export function IndexPage<T>(props: IndexPageProps<T>) {
   const host = usePaneHost()
   return (
     <>
-      <div className="index-page">
+      <div className="index-page" data-in-pane={host ? '' : undefined}>
         <PageHeader {...header} />
         {tabs}
         {host ? null : intro}

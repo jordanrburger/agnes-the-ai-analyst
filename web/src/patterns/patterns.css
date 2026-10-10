@@ -3957,7 +3957,7 @@ a.prompt-list__item:is(:hover, :focus-visible) .prompt-list__go {
 }
 
 .page-skeleton:not([data-in-pane]),
-.index-page:has(.index-row-skeleton, .index-card--skeleton) {
+.index-page:not([data-in-pane]):has(.index-row-skeleton, .index-card--skeleton) {
   min-height: 100vh;
 }
 
