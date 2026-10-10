@@ -238,10 +238,10 @@ export function IndexBody<T>({
   const selectableKeys = selection
     ? visibleRows.filter((row) => selection.selectable?.(row) ?? true).map(rowKey)
     : []
-  const selectableSignature = selectableKeys.join('\u0000')
+  const selectableSignature = JSON.stringify(selectableKeys)
   useEffect(() => {
     if (!selection || state !== 'ready') return
-    const keep = new Set(selectableSignature === '' ? [] : selectableSignature.split('\u0000'))
+    const keep = new Set(JSON.parse(selectableSignature) as string[])
     const pruned = [...selection.selected].filter((key) => keep.has(key))
     if (pruned.length !== selection.selected.size) selection.onChange(new Set(pruned))
   }, [selectableSignature, selection, state])
