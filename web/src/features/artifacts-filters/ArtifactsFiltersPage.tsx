@@ -1170,7 +1170,7 @@ export function ArtifactsFiltersPage({
       onEdit={(view) => setEditor({ mode: 'edit', view })}
     />
   )
-  const filterButton = (trigger: 'filter' | 'add' = 'filter') => (
+  const filterButton = (trigger: 'filter' | 'add' | 'icon' = narrow ? 'icon' : 'filter') => (
     <FacetFilter
       label="Filter artifacts"
       facets={facets}
@@ -1524,7 +1524,7 @@ export function ArtifactsFiltersPage({
                       <ArrowUpRight aria-hidden size={14} />
                     </a>
                   </Button>
-                  {!nothingAtAll && (
+                  {!nothingAtAll && !editor && (
                     <>
                       <NewReportButton />
                       <NewArtifactButton />

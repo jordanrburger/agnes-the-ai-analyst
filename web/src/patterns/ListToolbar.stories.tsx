@@ -44,6 +44,7 @@ function ListToolbarExample() {
   const [term, setTerm] = useState('')
   const [selection, setSelection] = useState<FacetSelection>({})
   const [ordering, setOrdering] = useState('name')
+  const [layout, setLayout] = useState<'list' | 'grid'>('list')
   const inView = PACKAGES.filter((p) => view === 'all' || p.status === view)
   const sorted = [...inView].sort((a, b) =>
     ordering === 'owner' ? a.owner.localeCompare(b.owner) : a.name.localeCompare(b.name),
@@ -88,6 +89,7 @@ function ListToolbarExample() {
       }}
       display={
         <DisplayMenu
+          layout={{ value: layout, onChange: setLayout }}
           ordering={{
             items: [
               { value: 'name', label: 'Name' },
@@ -96,10 +98,18 @@ function ListToolbarExample() {
             value: ordering,
             onChange: setOrdering,
           }}
-          changed={ordering !== 'name'}
-          onReset={() => setOrdering('name')}
+          changed={ordering !== 'name' || layout !== 'list'}
+          onReset={() => {
+            setOrdering('name')
+            setLayout('list')
+          }}
         />
       }
+      cards={{
+        card: (r) => <strong>{r.name}</strong>,
+        view: layout === 'grid' ? 'cards' : 'table',
+        onViewChange: (v) => setLayout(v === 'cards' ? 'grid' : 'list'),
+      }}
       body={{ columns: COLUMNS, rowKey: (r) => r.id, messages: MESSAGES }}
     />
   )

@@ -92,7 +92,13 @@ function Tab({
   const current = active ? ('page' as const) : undefined
   if (!onOpen)
     return (
-      <AppLink href={href} className={className} aria-label={label} aria-current={current}>
+      <AppLink
+        href={href}
+        className={className}
+        aria-label={label}
+        title={label}
+        aria-current={current}
+      >
         {icon}
         {children}
       </AppLink>

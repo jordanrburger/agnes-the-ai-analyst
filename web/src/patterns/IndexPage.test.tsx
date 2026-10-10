@@ -234,6 +234,35 @@ describe('IndexPage — views, filter menu and display', () => {
   })
 })
 
+describe('IndexPage — controlled layout with a display menu', () => {
+  function Controlled() {
+    const [view, setView] = useState<'table' | 'cards'>('table')
+    return (
+      <IndexPage
+        {...baseProps({ isPending: false, isError: false, data: ROWS })}
+        display={
+          <button type="button" onClick={() => setView(view === 'table' ? 'cards' : 'table')}>
+            Layout
+          </button>
+        }
+        cards={{
+          card: (r: Row) => <strong>{r.name} card</strong>,
+          view,
+          onViewChange: setView,
+        }}
+      />
+    )
+  }
+
+  it('lets the display menu drive table and cards, with no toggle of its own', async () => {
+    render(<Controlled />)
+    expect(screen.queryByRole('radio', { name: 'Cards view' })).not.toBeInTheDocument()
+    expect(screen.queryByText('alpha card')).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Layout' }))
+    expect(screen.getByText('alpha card')).toBeInTheDocument()
+  })
+})
+
 describe('IndexPage — hosted in a pane', () => {
   const hosted = (ui: ReactElement) =>
     render(<PaneHostContext.Provider value={{ element: null }}>{ui}</PaneHostContext.Provider>)

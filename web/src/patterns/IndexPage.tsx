@@ -54,13 +54,14 @@ export interface IndexCards<T> {
       legacy twin was a card grid. Defaults to `'table'`. */
   defaultView?: IndexView
   switchable?: boolean
+  view?: IndexView
+  onViewChange?: (view: IndexView) => void
 }
 
 export interface IndexPageSingle<T> {
   query: QueryLike<T[]>
   search?: IndexSearch<T>
-  /** A control on the toolbar's leading side, after the search — e.g. an
-      `ExclusiveFacetFilter` that picks which rows the query loads. */
+  /** Legacy toolbar control after the search. New lists use `views` and `facets`. */
   filter?: ReactNode
   facets?: ListFacets<T> & { noun?: string }
   display?: ReactNode
@@ -108,8 +109,8 @@ function PrimaryActionButton({ action }: { action: PrimaryAction }) {
 }
 
 /** The index/list archetype. Single-list mode (the pilot,
-    `/admin/knowledge-digests`) is a header, an optional search-plus-primary-
-    action toolbar and one table body that renders one of the six view states
+    `/admin/knowledge-digests`) is a header carrying the primary action, an
+    optional views row and search, Filter and Display toolbar, and one table body that renders one of the six view states
     or the ready rows. Sections mode stacks titled `IndexSection`s under one
     header, for pages that inventory more than one kind of thing. */
 export function IndexPage<T>(props: IndexPageProps<T>) {
@@ -222,9 +223,12 @@ function SingleList<T>({
   const narrowed = term.trim() !== '' || (facets ? appliedCount(facets.selection) > 0 : false)
   const state = deriveState(query, rows, narrowed)
   const showCards = !display && cards && cards.switchable !== false
+  const controlled = cards?.view !== undefined
+  const shownView = cards?.view ?? view
   const chooseView = (next: IndexView) => {
-    setView(next)
+    if (!controlled) setView(next)
     writeView(cards?.storageKey, next)
+    cards?.onViewChange?.(next)
   }
   return (
     <>
@@ -255,7 +259,7 @@ function SingleList<T>({
           {filter}
           {(showCards || display) && (
             <div className="index-toolbar__end">
-              {showCards && <ViewSwitch view={view} onChange={chooseView} />}
+              {showCards && <ViewSwitch view={shownView} onChange={chooseView} />}
               {display}
             </div>
           )}
@@ -275,7 +279,7 @@ function SingleList<T>({
         {...body}
         rows={rows}
         state={state}
-        view={cards ? view : 'table'}
+        view={cards ? shownView : 'table'}
         card={cards?.card}
       />
     </>
