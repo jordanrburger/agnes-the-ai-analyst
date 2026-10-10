@@ -2295,20 +2295,23 @@ def register_foundation_tools(
             return r.json()
 
     @tool(read_only=True)
-    async def certified_queries_list(owner: str = "all", state: str = "all", limit: int = 100) -> dict:
+    async def certified_queries_list(
+        owner: str = "all", state: str = "all", limit: int = 100, cursor: str | None = None
+    ) -> dict:
         """List certified queries: parameterised SELECTs an owner has checked against a reference result.
 
         Each row carries the `question` it answers, its `parameters`, its
         `owner` and a `certification` block whose `state` is `certified` (the
         current definition and owner were checked against a reference
         result), `stale` (it was certified but the definition or the owner
-        changed since) or `uncertified`. Only queries whose every table you
+        changed since) or `uncertified`. The reply is `{data, has_more, next_cursor}`. Only queries whose every table you
         can read are listed. You cannot create or certify from here.
 
         Args:
             owner: ``all`` (default) or ``mine``.
             state: ``all`` (default), ``certified``, ``stale`` or ``uncertified``.
-            limit: Maximum rows, 1-500 (default 100).
+            limit: Page size, 1-500 (default 100).
+            cursor: ``next_cursor`` from a previous page while ``has_more`` is true.
 
         Mirrors ``GET /api/certified-queries`` and ``agnes certified-query list``.
         """
@@ -2316,7 +2319,7 @@ def register_foundation_tools(
             r = await c.get(
                 f"{base_url}/api/certified-queries",
                 headers=headers_fn(),
-                params={"owner": owner, "state": state, "limit": limit},
+                params={"owner": owner, "state": state, "limit": limit, **({"cursor": cursor} if cursor else {})},
                 timeout=30,
             )
             _raise_for_status_with_detail(r)

@@ -165,7 +165,19 @@ def test_tolerance_is_the_larger_of_absolute_and_relative():
     assert compare(_tab(["a"], [[0]]), _tab(["a"], [["0.01"]]), ordered=True, tolerance=tolerance).match
 
 
-@pytest.mark.parametrize("raw", [{"abs": -1}, {"rel": "NaN"}, {"abs": True}, {"other": 1}, "0.1"])
+@pytest.mark.parametrize(
+    "raw",
+    [
+        {"abs": -1},
+        {"rel": "NaN"},
+        {"abs": True},
+        {"other": 1},
+        "0.1",
+        {"abs": "1e1000000000"},
+        {"rel": "1e-1000000000"},
+        {"abs": "1" + "0" * 70},
+    ],
+)
 def test_tolerance_must_be_finite_and_not_negative(raw):
     assert _code(lambda: parse_tolerance(raw)) == "invalid_tolerance"
 

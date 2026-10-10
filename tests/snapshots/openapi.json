@@ -13175,21 +13175,32 @@
       },
       "CertifiedQueryList": {
         "properties": {
-          "count": {
-            "title": "Count",
-            "type": "integer"
-          },
-          "queries": {
+          "data": {
             "items": {
               "$ref": "#/components/schemas/CertifiedQuerySummary"
             },
-            "title": "Queries",
+            "title": "Data",
             "type": "array"
+          },
+          "has_more": {
+            "title": "Has More",
+            "type": "boolean"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
           }
         },
         "required": [
-          "queries",
-          "count"
+          "data",
+          "has_more"
         ],
         "title": "CertifiedQueryList",
         "type": "object"
@@ -97686,7 +97697,7 @@
     },
     "/api/certified-queries": {
       "get": {
-        "description": "List certified queries the caller can read, with their certification state.\n\nA query is listed only when the caller can read every table its SQL reads.\nMetadata only: the SQL and the reference result are on the detail route.",
+        "description": "List certified queries the caller can read, with their certification state.\n\nA query is listed only when the caller can read every table its SQL reads.\nMetadata only: the SQL and the reference result are on the detail route.\nPages follow `next_cursor` while `has_more` is true.",
         "operationId": "list_certified_queries_api_certified_queries_get",
         "parameters": [
           {
@@ -97729,6 +97740,23 @@
               "minimum": 1,
               "title": "Limit",
               "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
             }
           },
           {

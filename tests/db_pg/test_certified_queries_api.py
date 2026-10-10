@@ -58,7 +58,7 @@ def _owned(client, admin_token, owner="admin@test.com"):
 
 
 def test_owner_certifies_and_the_state_follows_the_definition(cq_env):
-    client, admin_token, _ = cq_env
+    client, admin_token, analyst_token = cq_env
     created = _create(client, admin_token)
     assert created.status_code == 201
     query = created.json()
@@ -95,6 +95,10 @@ def test_owner_certifies_and_the_state_follows_the_definition(cq_env):
     shown = client.get(f"/api/certified-queries/{query['slug']}", headers=_h(admin_token)).json()
     assert shown["certification"]["state"] == "stale"
     assert shown["certification"]["reason"] == "owner_changed"
+    assert shown["reference"] is not None
+    transferred = client.get(f"/api/certified-queries/{query['slug']}", headers=_h(analyst_token)).json()
+    assert transferred["capabilities"]["can_manage"] is True
+    assert transferred["reference"] is None
 
 
 def test_certification_runs_as_the_owner_not_the_admin(cq_env, monkeypatch):
@@ -197,10 +201,17 @@ def test_list_hides_queries_on_tables_the_caller_cannot_read(cq_env):
     visible = _create(client, admin_token, slug="open-values")
     assert visible.status_code == 201
 
-    admin_slugs = {q["slug"] for q in client.get("/api/certified-queries", headers=_h(admin_token)).json()["queries"]}
+    admin_slugs = {q["slug"] for q in client.get("/api/certified-queries", headers=_h(admin_token)).json()["data"]}
     assert admin_slugs == {"subs-amounts", "open-values"}
     analyst = client.get("/api/certified-queries", headers=_h(analyst_token)).json()
-    assert [q["slug"] for q in analyst["queries"]] == ["open-values"]
+    assert [q["slug"] for q in analyst["data"]] == ["open-values"]
+    first = client.get("/api/certified-queries", params={"limit": 1}, headers=_h(admin_token)).json()
+    assert first["has_more"] is True
+    second = client.get(
+        "/api/certified-queries", params={"limit": 1, "cursor": first["next_cursor"]}, headers=_h(admin_token)
+    ).json()
+    assert second["has_more"] is False
+    assert {first["data"][0]["slug"], second["data"][0]["slug"]} == {"subs-amounts", "open-values"}
     assert client.get(f"/api/certified-queries/{hidden.json()['id']}", headers=_h(analyst_token)).status_code == 404
     assert client.get("/api/certified-queries/open-values", headers=_h(analyst_token)).status_code == 200
 

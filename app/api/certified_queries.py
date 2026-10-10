@@ -1,3 +1,4 @@
+import base64
 import re
 from datetime import datetime
 from typing import Any, Literal
@@ -107,8 +108,9 @@ class CertifiedQueryDetail(CertifiedQuerySummary):
 
 
 class CertifiedQueryList(BaseModel):
-    queries: list[CertifiedQuerySummary]
-    count: int
+    data: list[CertifiedQuerySummary]
+    has_more: bool
+    next_cursor: str | None = None
 
 
 def _coded(status_code: int, code: str, message: str, **extra: Any) -> HTTPException:
@@ -192,6 +194,12 @@ def can_manage(user: Any, query: dict[str, Any]) -> bool:
     return query.get("owner_user_id") is not None and user.get("id") == query["owner_user_id"]
 
 
+def can_see_reference(user: Any, cert: dict[str, Any]) -> bool:
+    if isinstance(user, PRINCIPAL_TYPES) or not isinstance(user, dict):
+        return False
+    return is_admin_session(user) or user.get("id") == cert["reference_owner_user_id"]
+
+
 def _certification_block(
     query: dict[str, Any], cert: dict[str, Any] | None, emails: dict[str, str | None]
 ) -> dict[str, Any]:
@@ -259,7 +267,7 @@ def _detail(query: dict[str, Any], user: Any, reach: _Reach) -> dict[str, Any]:
     body = _summary(query, cert, emails, user)
     body["sql"] = query["sql"]
     body["reference"] = None
-    if cert is not None and can_manage(user, query):
+    if cert is not None and can_see_reference(user, cert):
         body["reference"] = {
             "certification_id": cert["id"],
             "params": cert["reference_params"],
@@ -361,11 +369,25 @@ def _audit(user: dict, action: str, query_id: str, **params: Any) -> None:
     )
 
 
+def _encode_cursor(query: dict[str, Any]) -> str:
+    raw = f"{query['created_at'].isoformat()}|{query['id']}"
+    return base64.urlsafe_b64encode(raw.encode()).decode()
+
+
+def _decode_cursor(cursor: str) -> tuple[datetime, str]:
+    try:
+        stamp, query_id = base64.urlsafe_b64decode(cursor.encode()).decode().split("|", 1)
+        return datetime.fromisoformat(stamp), query_id
+    except (ValueError, UnicodeError):
+        raise _coded(422, "invalid_cursor", "the cursor is not one this endpoint returned") from None
+
+
 @router.get("/api/certified-queries", response_model=CertifiedQueryList)
 def list_certified_queries(
     owner: Literal["all", "mine"] = Query("all"),
     state: Literal["all", "certified", "stale", "uncertified"] = Query("all"),
     limit: int = Query(100, ge=1, le=MAX_LIST),
+    cursor: str | None = Query(None, max_length=200),
     user: Any = Depends(_pg_ready_read),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
@@ -373,19 +395,30 @@ def list_certified_queries(
 
     A query is listed only when the caller can read every table its SQL reads.
     Metadata only: the SQL and the reference result are on the detail route.
+    Pages follow `next_cursor` while `has_more` is true.
     """
     reach = _Reach(user, conn)
     repo = certified_queries_repo()
-    rows = [q for q in repo.list_active() if reach.readable(q["sql"])]
+    after = _decode_cursor(cursor) if cursor else None
+    rows = sorted(repo.list_active(), key=lambda q: (q["created_at"], q["id"]))
+    if after is not None:
+        rows = [q for q in rows if (q["created_at"], q["id"]) > after]
+    rows = [q for q in rows if reach.readable(q["sql"])]
     if owner == "mine":
         rows = [q for q in rows if isinstance(user, dict) and q.get("owner_user_id") == user.get("id")]
     certs = repo.newest_active_certifications([q["id"] for q in rows])
     emails = _emails(rows, certs)
-    summaries = [_summary(q, certs.get(q["id"]), emails, user) for q in rows]
+    pairs = [(q, _summary(q, certs.get(q["id"]), emails, user)) for q in rows]
     if state != "all":
-        summaries = [s for s in summaries if s["certification"]["state"] == state]
-    summaries = summaries[:limit]
-    return {"queries": summaries, "count": len(summaries)}
+        pairs = [(q, s) for q, s in pairs if s["certification"]["state"] == state]
+    page = pairs[:limit]
+    has_more = len(pairs) > limit
+    last = page[-1][0] if page else None
+    return {
+        "data": [s for _, s in page],
+        "has_more": has_more,
+        "next_cursor": _encode_cursor(last) if has_more and last else None,
+    }
 
 
 @router.post("/api/certified-queries", response_model=CertifiedQueryDetail, status_code=201)

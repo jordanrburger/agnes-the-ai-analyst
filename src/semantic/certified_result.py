@@ -17,6 +17,7 @@ CELL_PREVIEW_CHARS = 100
 
 _NUMBER = re.compile(r"^[+-]?\d+(\.\d+)?([eE][+-]?\d+)?$")
 _MAX_NUMBER_CHARS = 64
+_MAX_TOLERANCE_EXPONENT = 30
 _PRECISION = 120
 
 
@@ -55,13 +56,18 @@ def parse_tolerance(raw: Any) -> Tolerance:
         value = raw.get(key, 0)
         if isinstance(value, bool) or not isinstance(value, (int, float, str, Decimal)):
             raise CertifiedQueryError("invalid_tolerance", f"tolerance.{key} must be a number")
+        text = str(value)
+        if len(text) > _MAX_NUMBER_CHARS:
+            raise CertifiedQueryError("invalid_tolerance", f"tolerance.{key} is too long")
         try:
-            number = Decimal(str(value)) if not isinstance(value, Decimal) else value
+            number = Decimal(text)
         except InvalidOperation:
             raise CertifiedQueryError("invalid_tolerance", f"tolerance.{key} must be a number") from None
         if not number.is_finite() or number < 0:
             raise CertifiedQueryError("invalid_tolerance", f"tolerance.{key} must be finite and not negative")
-        parts[key] = number
+        if number != 0 and abs(number.adjusted()) > _MAX_TOLERANCE_EXPONENT:
+            raise CertifiedQueryError("invalid_tolerance", f"tolerance.{key} is out of range")
+        parts[key] = number if number != 0 else Decimal(0)
     return Tolerance(parts["abs"], parts["rel"])
 
 

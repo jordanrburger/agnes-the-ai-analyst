@@ -7,6 +7,8 @@ import typer
 from cli.api_paths import encode_segment
 from cli.client import api_delete, api_get, api_patch, api_post, api_put, error_detail
 
+CERTIFY_TIMEOUT_S = 90.0
+
 certified_query_app = typer.Typer(help="Certified queries: parameterised SELECTs checked against a reference result")
 
 
@@ -39,24 +41,41 @@ def _ref(query_id: str) -> str:
 def list_queries(
     owner: str = typer.Option("all", "--owner", help="all (default) or mine"),
     state: str = typer.Option("all", "--state", help="all, certified, stale or uncertified"),
-    limit: int = typer.Option(100, "--limit", help="Maximum rows (1-500)"),
+    limit: int = typer.Option(100, "--limit", help="Page size (1-500)"),
+    cursor: str | None = typer.Option(None, "--cursor", help="Fetch one page from a previous next_cursor"),
     as_json: bool = typer.Option(False, "--json", help="Print the rows as JSON"),
 ):
-    """List certified queries you can read, with their certification state."""
-    resp = api_get("/api/certified-queries", params={"owner": owner, "state": state, "limit": limit})
-    if resp.status_code != 200:
-        _fail(resp)
-    data = resp.json()
+    """List certified queries you can read, with their certification state.
+
+    Without --cursor every page is fetched; with it, one page.
+    """
+    rows: list[dict[str, Any]] = []
+    page_cursor = cursor
+    while True:
+        params: dict[str, Any] = {"owner": owner, "state": state, "limit": limit}
+        if page_cursor:
+            params["cursor"] = page_cursor
+        resp = api_get("/api/certified-queries", params=params)
+        if resp.status_code != 200:
+            _fail(resp)
+        page = resp.json()
+        rows.extend(page["data"])
+        page_cursor = page.get("next_cursor")
+        if cursor is not None or not page["has_more"] or not page_cursor:
+            break
+    data = {"data": rows, "has_more": bool(page_cursor), "next_cursor": page_cursor}
     if as_json:
         typer.echo(json_lib.dumps(data, indent=2, default=str))
         return
-    for row in data["queries"]:
+    for row in rows:
         owner_ref = row.get("owner") or {}
         typer.echo(
             f"{row['slug']:32s} {row['certification']['state']:12s} "
             f"{owner_ref.get('email') or 'no owner':30s} {row['title']}"
         )
-    typer.echo(f"\n{data['count']} certified query(ies)")
+    typer.echo(f"\n{len(rows)} certified query(ies)")
+    if page_cursor:
+        typer.echo(f"More available: --cursor {page_cursor}")
 
 
 @certified_query_app.command("show")
@@ -170,7 +189,7 @@ def certify_query(
         "tolerance": reference.get("tolerance"),
         "expected_definition_hash": expected_hash,
     }
-    resp = api_put(f"/api/certified-queries/{_ref(query_id)}/certification", json=body)
+    resp = api_put(f"/api/certified-queries/{_ref(query_id)}/certification", json=body, timeout=CERTIFY_TIMEOUT_S)
     if resp.status_code != 200:
         _fail(resp)
     data = resp.json()

@@ -14308,6 +14308,7 @@ export interface paths {
          *
          *     A query is listed only when the caller can read every table its SQL reads.
          *     Metadata only: the SQL and the reference result are on the detail route.
+         *     Pages follow `next_cursor` while `has_more` is true.
          */
         get: operations["list_certified_queries_api_certified_queries_get"];
         put?: never;
@@ -33812,10 +33813,12 @@ export interface components {
         };
         /** CertifiedQueryList */
         CertifiedQueryList: {
-            /** Count */
-            count: number;
-            /** Queries */
-            queries: components["schemas"]["CertifiedQuerySummary"][];
+            /** Data */
+            data: components["schemas"]["CertifiedQuerySummary"][];
+            /** Has More */
+            has_more: boolean;
+            /** Next Cursor */
+            next_cursor?: string | null;
         };
         /** CertifiedQueryOwnerBody */
         CertifiedQueryOwnerBody: {
@@ -76726,6 +76729,7 @@ export interface operations {
                 owner?: "all" | "mine";
                 state?: "all" | "certified" | "stale" | "uncertified";
                 limit?: number;
+                cursor?: string | null;
             };
             header?: {
                 authorization?: string | null;
