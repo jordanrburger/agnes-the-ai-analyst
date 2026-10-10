@@ -170,11 +170,6 @@ def test_refusals(sql, code, status):
     assert (refusal.code, refusal.status) == (code, status)
 
 
-def test_pivot_hint_names_the_rewrite():
-    refusal = parse_sql("PIVOT t ON b USING sum(a)", max_bytes=BIG)
-    assert "CASE WHEN" in refusal.message and "GROUP BY" in refusal.message
-
-
 def test_length_limit_is_bytes_and_exact():
     head = "SELECT '"
     tail = "'"

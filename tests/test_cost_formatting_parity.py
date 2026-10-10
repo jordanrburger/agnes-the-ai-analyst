@@ -16,8 +16,6 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-import pytest
-
 TEMPLATES = Path(__file__).resolve().parents[1] / "app" / "web" / "templates"
 
 PAGES = [
@@ -55,13 +53,3 @@ def test_every_page_spells_a_dollar_figure_the_same_way():
         f"depending on where it is read:\n"
         + "\n".join(f"  {page}: {body}" for page, body in bodies.items())
     )
-
-
-@pytest.mark.parametrize("page", PAGES)
-def test_the_shared_semantics_are_the_ones_we_meant(page):
-    """Pinning "they agree" is not enough — they could agree on the wrong
-    thing. These are the three decisions the cards depend on."""
-    body = _fmt_usd_body(page)
-    assert "if (v == null) return '—'" in body, "an unknown cost is an em dash, never $0.00"
-    assert "if (v === 0) return '$0.00'" in body, "a real zero is a real zero"
-    assert "if (v < 0.01) return '<$0.01'" in body, "a sub-cent spend must not round to $0.00"

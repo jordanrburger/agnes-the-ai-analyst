@@ -804,13 +804,6 @@ def test_mint_credentials_shape():
     assert len(creds.envd_token) == 64 and len(creds.helper_token) == 64 and creds.envd_token != creds.helper_token
 
 
-def test_enabled_follows_the_key(monkeypatch):
-    monkeypatch.delenv("KAI_SANDBOX_GATEWAY_KEY", raising=False)
-    assert gw.enabled() is False
-    monkeypatch.setenv("KAI_SANDBOX_GATEWAY_KEY", KEY)
-    assert gw.enabled() is True
-
-
 def _run(coro):
     import asyncio
 

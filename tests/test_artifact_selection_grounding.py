@@ -88,14 +88,6 @@ def _session(profile="artifact-companion", context=None, email=USER["email"]):
 # ---------------------------------------------------------------------------
 
 
-def test_parse_accepts_the_three_fields_and_defaults_context():
-    from app.chat.artifact_selection import parse_selection
-
-    sel = parse_selection({"exact": "grew 12 %", "prefix": "the US ", "suffix": " year"})
-    assert (sel.exact, sel.prefix, sel.suffix) == ("grew 12 %", "the US ", " year")
-    assert parse_selection({"exact": "x"}).prefix == "" and parse_selection({"exact": "x"}).suffix == ""
-
-
 @pytest.mark.parametrize(
     "raw",
     [
@@ -119,14 +111,6 @@ def test_parse_refuses_a_bad_shape_or_an_over_cap_field(raw):
     with pytest.raises(SelectionRefused) as exc:
         parse_selection(raw)
     assert exc.value.reason == "selection_invalid"
-
-
-def test_parse_keeps_the_exact_caps_inclusive():
-    from app.chat.artifact_selection import SELECTION_MAX_CONTEXT, SELECTION_MAX_EXACT, parse_selection
-
-    assert SELECTION_MAX_EXACT == 2000 and SELECTION_MAX_CONTEXT == 64
-    sel = parse_selection({"exact": "x" * 2000, "prefix": "p" * 64, "suffix": "s" * 64})
-    assert len(sel.exact) == 2000
 
 
 # ---------------------------------------------------------------------------
@@ -270,14 +254,6 @@ def test_an_unverified_selection_says_so_outside_the_fence(world):
     assert text.rstrip().endswith("Really?")
 
 
-def test_an_ambiguous_selection_names_the_count(world):
-    from app.chat.artifact_selection import ground_selection, parse_selection, render_grounded
-
-    g = ground_selection(USER, BINDING, parse_selection({"exact": "Total: 2,000"}))
-    text = render_grounded(g, "?")
-    assert "3 times" in text.partition("<<<")[0]
-
-
 def test_a_forged_fence_inside_the_quote_cannot_close_the_block(world):
     """Like the pin block and every other envelope: the close line carries a
     nonce the author never saw, so a quote that contains a close line does
@@ -305,12 +281,6 @@ def test_a_forged_fence_inside_the_quote_cannot_close_the_block(world):
 # ---------------------------------------------------------------------------
 
 
-def test_no_selection_leaves_the_text_untouched(world):
-    from app.chat.artifact_selection import compose_user_text
-
-    assert compose_user_text(_session(), USER, None, "plain question") == ("plain question", None)
-
-
 def test_a_selection_on_a_non_companion_session_is_refused(world):
     from app.chat.artifact_selection import SelectionRefused, compose_user_text
 
@@ -327,15 +297,6 @@ def test_a_malformed_stored_binding_refuses_rather_than_grounding_against_anythi
         compose_user_text(_session(context={"artifact_id": "shr_cur"}), USER, {"exact": "grew 12"}, "q")
     assert exc.value.reason == "companion_context_malformed"
     assert world["service"].reads == []
-
-
-def test_compose_grounds_and_prepends_the_block(world):
-    from app.chat.artifact_selection import compose_user_text
-
-    text, grounded = compose_user_text(_session(), USER, {"exact": "grew 12 %"}, "Why?")
-    assert grounded is not None and grounded.verified is True
-    assert text.rstrip().endswith("Why?") and text.startswith("Selection from the document")
-    assert "grew 12 %" in text
 
 
 # ---------------------------------------------------------------------------

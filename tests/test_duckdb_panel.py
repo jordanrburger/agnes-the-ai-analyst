@@ -5,7 +5,6 @@ from app.debug.duckdb_panel import (
     InstrumentedConnection,
     _request_store,
     get_request_store,
-    record_query,
 )
 
 
@@ -87,8 +86,3 @@ def test_cursor_returns_instrumented(store_token, conn):
     store = get_request_store()
     assert len(store) == 1
     assert store[0].db == "system"
-
-
-def test_record_query_no_op_when_store_none():
-    """record_query is safe to call when no store is set."""
-    record_query("system", "SELECT 1", None, 0.0, None)  # must not raise

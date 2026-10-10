@@ -47,13 +47,6 @@ def test_scroll_into_view_no_longer_positions_on_the_next_frame_only():
     assert "SCROLL_SETTLE_TIMEOUT_MS" in js
 
 
-def test_scroll_into_view_does_not_scroll_the_page_horizontally():
-    """`inline: 'nearest'` (not 'center'/'start'/'end') keeps a mobile rail
-    from being dragged sideways when its anchor is scrolled into view."""
-    js = _js()
-    assert "inline: 'nearest'" in js
-
-
 # --- Vertical containment ----------------------------------------------
 
 

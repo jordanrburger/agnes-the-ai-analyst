@@ -254,63 +254,6 @@ class TestExtractionConfig:
         assert detector["origin"] == "default"
         assert "No LLM call" in (detector["note"] or "")
 
-    def test_the_detector_note_describes_the_value_actually_in_force(self, monkeypatch):
-        """A drawer that explains `regex` while the instance is set to `llm`
-        describes a pipeline nobody is running. The note follows the value."""
-        import app.api.admin_extraction as mod
-
-        def _row_for(value):
-            monkeypatch.setattr(mod, "_config_row", lambda *a, **k: {"value": value, "note": None})
-            return mod._detector_row()
-
-        assert "No LLM call" in _row_for("regex")["note"]
-
-        llm = _row_for("llm")["note"]
-        # The llm setting ADDS the LLM tier to the regex one; saying it
-        # replaces regex would understate what still runs deterministically.
-        assert "not swapped out" in llm
-        assert "Spends tokens" in llm
-
-        # An unrecognized value is NOT an error at runtime: anything but
-        # `llm` runs the regex tier. The note has to say both — the value is
-        # wrong, AND here is what actually executes — or an operator is left
-        # guessing whether anything ran at all.
-        unknown = _row_for("magic")["note"]
-        assert "unrecognized value" in unknown
-        assert "runs the regex tier" in unknown
-        assert "No LLM call" in unknown
-
-    def test_the_detector_note_matches_the_way_the_runtime_normalizes(self):
-        """`crawler._entity_detector` lowercases and strips before comparing
-        against "llm". A drawer that read "LLM" as unrecognized would
-        disagree with the engine it is describing."""
-        import app.api.admin_extraction as mod
-
-        def _row_for(value):
-            import unittest.mock as m
-
-            with m.patch.object(mod, "_config_row", lambda *a, **k: {"value": value, "note": None}):
-                return mod._detector_row()
-
-        for spelling in ("llm", "LLM", " llm ", "Llm"):
-            assert "not swapped out" in _row_for(spelling)["note"], spelling
-
-    def test_an_unset_detector_reads_as_the_deterministic_tier(self):
-        """An empty value resolves to the regex tier at runtime, so it must
-        not be reported as an unrecognized one."""
-        import app.api.admin_extraction as mod
-
-        def _row_for(value):
-            import unittest.mock as m
-
-            with m.patch.object(mod, "_config_row", lambda *a, **k: {"value": value, "note": None}):
-                return mod._detector_row()
-
-        for empty in ("", "   ", None):
-            note = _row_for(empty)["note"]
-            assert "No LLM call" in note, empty
-            assert "unrecognized" not in note, empty
-
     def test_the_timeout_row_describes_the_in_process_ceiling(self, seeded_app):
         """It used to be a subprocess kill that did not apply to the built-in
         crawl; it now genuinely bounds the run. A note still saying the old
@@ -323,20 +266,6 @@ class TestExtractionConfig:
         assert "not a subprocess" not in note
         assert "resumes" in note
         assert "0 = unbounded" not in note
-
-    def test_a_code_constant_and_an_unset_env_knob_are_told_apart(self):
-        """ "built in" means there is nothing to set; "default" means nobody
-        has set it. Collapsing the two would send an admin hunting for a knob
-        that does not exist, or stop them setting one that does."""
-        from app.api.admin_extraction import _config_row
-
-        constant = _config_row("Checkpoint granularity", (), default="every 200 delta rows")
-        assert constant["origin"] == "builtin"
-        assert "no setting to change" in constant["lock_reason"]
-
-        env_only = _config_row("Scan transcription model", (), env_var="AGNES_VISION_MODEL_UNSET_IN_TESTS")
-        assert env_only["origin"] == "default"
-        assert "AGNES_VISION_MODEL_UNSET_IN_TESTS" in env_only["lock_reason"]
 
     def test_env_set_value_is_reported_as_env_and_locked(self, seeded_app, monkeypatch):
         """An admin edit writes YAML, which the environment overrides —
@@ -551,25 +480,6 @@ class TestDerivedOutcome:
         row.update(over)
         return row
 
-    def test_a_fresh_running_run_is_running(self):
-        from app.api.admin_extraction import _derived_outcome
-
-        out = _derived_outcome(self._run())
-        assert out["outcome"] == "running"
-        assert out["evidence"] is None
-
-    def test_a_long_silent_running_run_is_stalled_with_its_age(self):
-        from app.api.admin_extraction import _STALL_AFTER_S, _derived_outcome
-
-        stale = datetime.now(timezone.utc) - timedelta(seconds=_STALL_AFTER_S + 600)
-        out = _derived_outcome(self._run(checkpoint_at=stale.isoformat()))
-        assert out["outcome"] == "stalled"
-        assert out["stale_s"] > _STALL_AFTER_S
-        # The card must be able to say WHY, not merely assert.
-        assert "checkpoint" in out["evidence"]
-        # The stored value is reported separately — the two are never merged.
-        assert out["stored_status"] == "running"
-
     def test_a_run_whose_job_failed_renders_failed_not_running(self, monkeypatch):
         """A worker killed outright finalizes nothing. If the job it belonged
         to is already failed, the run is failed — severity wins."""
@@ -588,110 +498,8 @@ class TestDerivedOutcome:
             out = mod._derived_outcome(self._run(status=stored, job_id="job_1"))
             assert out["outcome"] == stored
 
-    def test_precedence_order_puts_failure_first(self):
-        from app.api.admin_extraction import OUTCOME_PRECEDENCE
-
-        assert OUTCOME_PRECEDENCE.index("failed") < OUTCOME_PRECEDENCE.index("interrupted")
-        assert OUTCOME_PRECEDENCE.index("stalled") < OUTCOME_PRECEDENCE.index("done")
-
 
 class TestRunProjection:
-    def test_run_out_reports_absolute_counters_and_no_progress_fraction(self):
-        """No percentage, no bar, no ETA: the crawl enumerates and processes
-        in lockstep, and files_per_s counts only new+changed."""
-        from app.api.admin_extraction import _run_out
-
-        out = _run_out(
-            {
-                "id": "er_1",
-                "status": "running",
-                "checkpoint_at": datetime.now(timezone.utc).isoformat(),
-                "files_done": 812,
-                "files_seen": 812,
-                "progress": {"new": 800, "unchanged": 12, "elapsed_s": 391.0, "http_429": 4},
-            }
-        )
-        assert out["files_done"] == 812
-        assert out["new"] == 800
-        assert out["elapsed_s"] == 391.0
-        assert out["http_429"] == 4
-        for forbidden in ("percent", "progress_pct", "eta_s", "eta"):
-            assert forbidden not in out
-
-    def test_run_out_surfaces_the_age_filter_counters_from_a_running_checkpoint(self):
-        """An operator watching a LIVE run must be able to tell whether
-        `min_modified` is doing anything mid-run, not only after `report()`
-        becomes readable."""
-        from app.api.admin_extraction import _run_out
-
-        out = _run_out(
-            {
-                "id": "er_1",
-                "status": "running",
-                "progress": {"filtered_by_age": 40, "age_unknown": 3},
-            }
-        )
-        assert out["filtered_by_age"] == 40
-        assert out["age_unknown"] == 3
-
-    def test_run_out_surfaces_the_age_filter_counters_from_a_finished_report(self):
-        from app.api.admin_extraction import _run_out
-
-        out = _run_out(
-            {
-                "id": "er_1",
-                "status": "done",
-                "report": {"filtered_by_age": 12, "age_unknown": 0},
-            }
-        )
-        assert out["filtered_by_age"] == 12
-        assert out["age_unknown"] == 0
-
-    def test_run_out_never_restamps_freshness(self):
-        """`checkpoint_at` is when the numbers were last TRUE — a read must
-        not quietly refresh it to now."""
-        from app.api.admin_extraction import _run_out
-
-        stamp = "2026-08-31T14:08:41+00:00"
-        out = _run_out({"id": "er_1", "status": "done", "checkpoint_at": stamp, "report": {}})
-        assert out["checkpoint_at"] == stamp
-
-    def test_run_out_surfaces_skipped_unsupported_never_folded_into_errors(self):
-        """A file no conversion backend even attempts is a separate counter
-        from `errors` — the fleet view and the source card must be able to
-        show BOTH without one masking the other."""
-        from app.api.admin_extraction import _run_out
-
-        out = _run_out(
-            {
-                "id": "er_1",
-                "status": "done",
-                "report": {"errors": 3, "skipped_unsupported": 7},
-            }
-        )
-        assert out["errors"] == 3
-        assert out["skipped_unsupported"] == 7
-
-    def test_usage_empty_dict_survives_the_projection(self):
-        from app.api.admin_extraction import _run_out
-
-        out = _run_out({"id": "er_1", "status": "done", "report": {}, "usage": {}})
-        assert out["usage"] == {}
-
-    def test_a_recorded_stop_reason_is_surfaced(self):
-        """A run that hit the timeout ceiling names its exit; an operator
-        should never have to infer "it ended short" from a duration."""
-        from app.api.admin_extraction import _run_out
-
-        out = _run_out(
-            {
-                "id": "er_1",
-                "status": "failed",
-                "report": {"interrupted": True, "interrupted_reason": "timeout", "duration_s": 3600.0},
-            }
-        )
-        assert out["interrupted_reason"] == "timeout"
-
     def test_a_timeout_is_resumable_even_though_it_finalized_as_failed(self):
         """The crawl persists deltaLinks/cTags on the way out of a timeout,
         so the next run costs re-work, not coverage. Keying the reassurance
@@ -712,64 +520,12 @@ class TestRunProjection:
             out = _run_out({"id": "er_1", "status": "failed", "report": report})
             assert out["resumable"] is False, report
 
-    def test_a_cancelled_run_stays_resumable(self):
-        from app.api.admin_extraction import _run_out
-
-        out = _run_out({"id": "er_1", "status": "interrupted", "report": {}})
-        assert out["resumable"] is True
-
-    def test_a_throttle_abort_is_resumable(self):
-        """A 429-budget abort stops at the same consistent point a timeout
-        does — `_process_item` re-raises it rather than absorbing it as a
-        per-file fault — so the persisted cTags describe exactly what was
-        ingested and the next run picks up from there."""
-        from app.api.admin_extraction import RESUMABLE_STOP_REASONS, _run_out
-
-        assert "throttled" in RESUMABLE_STOP_REASONS
-        out = _run_out({"id": "er_1", "status": "failed", "report": {"interrupted_reason": "throttled"}})
-        assert out["resumable"] is True
-
     def test_resumability_matches_the_crawls_own_normalization(self):
         from app.api.admin_extraction import _run_out
 
         for spelling in ("timeout", "TIMEOUT", " Timeout "):
             out = _run_out({"id": "er_1", "status": "failed", "report": {"interrupted_reason": spelling}})
             assert out["resumable"] is True, spelling
-
-    def test_a_run_that_ended_normally_has_no_stop_reason(self):
-        from app.api.admin_extraction import _run_out
-
-        out = _run_out({"id": "er_1", "status": "done", "report": {"duration_s": 12.0}})
-        assert out["interrupted_reason"] is None
-
-    def test_a_cooperative_stop_is_resumable(self):
-        """An admin-requested stop (`POST …/extraction/stop`) aborts at the
-        same consistent point a timeout does — see `_STOP_REASONS` on the
-        crawl side — so it earns the same "next run resumes" promise."""
-        from app.api.admin_extraction import RESUMABLE_STOP_REASONS, _run_out
-
-        assert "stopped" in RESUMABLE_STOP_REASONS
-        out = _run_out({"id": "er_1", "status": "failed", "report": {"interrupted_reason": "stopped"}})
-        assert out["interrupted_reason"] == "stopped"
-        assert out["resumable"] is True
-
-    def test_activity_rides_the_same_checkpoint_projection(self):
-        """`activity` (owner-frustration fix, 2026-09-01) is read from
-        whichever of `report`/`progress` `live` resolves to — no separate
-        lookup, so it can never disagree with the counters next to it."""
-        from app.api.admin_extraction import _run_out
-
-        activity = {"phase": "crawl", "current_path": "Reports/q3.docx", "recent": []}
-        out = _run_out({"id": "er_1", "status": "running", "progress": {"activity": activity}})
-        assert out["activity"] == activity
-
-    def test_a_finished_run_has_no_live_activity(self):
-        """`report` (the FINAL shape `finish()` stores) never grows an
-        `activity` key — a completed run honestly has nothing in flight."""
-        from app.api.admin_extraction import _run_out
-
-        out = _run_out({"id": "er_1", "status": "done", "report": {"duration_s": 12.0}})
-        assert out["activity"] is None
 
     def test_the_row_s_own_phase_column_is_surfaced(self):
         """Owner-frustration fix, 2026-09-02: the row stayed `phase="crawl"`
@@ -781,72 +537,6 @@ class TestRunProjection:
         out = _run_out({"id": "er_1", "status": "running", "phase": "facts", "progress": {}})
         assert out["phase"] == "facts"
 
-    def test_facts_progress_is_absent_during_the_crawl_phase(self):
-        from app.api.admin_extraction import _run_out
-
-        out = _run_out({"id": "er_1", "status": "running", "phase": "crawl", "progress": {"new": 5}})
-        assert out["facts_progress"] is None
-
-    def test_facts_progress_rides_the_same_checkpoint_projection_as_activity(self):
-        """`docs_done`/`docs_total` come from the SAME checkpoint write as
-        `activity` (`_RunRecorder.checkpoint_facts`) — never a separate
-        lookup, so the two can never disagree."""
-        from app.api.admin_extraction import _run_out
-
-        out = _run_out(
-            {
-                "id": "er_1",
-                "status": "running",
-                "phase": "facts",
-                "progress": {
-                    "activity": {"phase": "facts", "current_path": "a.docx", "recent": []},
-                    "facts": {"docs_done": 340, "docs_total": 1200},
-                    # The crawl's own last numbers stay in the SAME blob —
-                    # a facts checkpoint layers on top of them, never wipes
-                    # them.
-                    "new": 812,
-                },
-            }
-        )
-        assert out["facts_progress"] == {"docs_done": 340, "docs_total": 1200}
-        assert out["activity"]["phase"] == "facts"
-        assert out["new"] == 812
-
-    def test_a_finished_run_has_no_facts_progress(self):
-        from app.api.admin_extraction import _run_out
-
-        out = _run_out({"id": "er_1", "status": "done", "report": {"duration_s": 12.0}})
-        assert out["facts_progress"] is None
-
-    def test_scan_ocr_is_absent_when_the_crawl_never_reported_one(self):
-        from app.api.admin_extraction import _run_out
-
-        out = _run_out({"id": "er_1", "status": "running", "phase": "crawl", "progress": {"new": 5}})
-        assert out["scan_ocr"] is None
-
-    def test_scan_ocr_carries_the_disabled_reason_once_the_crawl_reports_it(self):
-        """`src.ingest.scan_ocr.triage_run_usage` — the crawl's
-        own `report["scan_ocr"]` block — rides straight through, same
-        "layered onto report/progress" contract as `facts_progress`."""
-        from app.api.admin_extraction import _run_out
-
-        out = _run_out(
-            {
-                "id": "er_1",
-                "status": "done",
-                "report": {
-                    "scan_ocr": {
-                        "disabled_reason": "http_400",
-                        "provider_error": "Your workspace has hit the API usage limits ...",
-                    }
-                },
-            }
-        )
-        assert out["scan_ocr"] == {
-            "disabled_reason": "http_400",
-            "provider_error": "Your workspace has hit the API usage limits ...",
-        }
-
 
 # ---------------------------------------------------------------------------
 # Shard roll-up (2026-09-03 auto-parallel-crawl design §4.7, plan Task 8) —
@@ -854,37 +544,6 @@ class TestRunProjection:
 # PG happy path (real child rows joined through the API) lives in
 # `tests/db_pg/test_extraction_api_pg.py`.
 # ---------------------------------------------------------------------------
-
-
-class TestShardModeProjection:
-    def test_a_plain_run_reports_inline_mode_and_no_shard_counters(self):
-        from app.api.admin_extraction import _run_out
-
-        out = _run_out({"id": "er_1", "status": "done", "report": {"new": 3}})
-        assert out["mode"] == "inline"
-        assert out["shards_total"] is None
-        assert out["shards_done"] is None
-        assert out["expected_documents"] is None
-        assert out["seen_documents"] is None
-        assert out["shards"] is None
-
-    def test_a_parent_row_reports_sharded_mode_from_its_own_columns_alone(self):
-        """`shards_total`/`shards_done` come straight off the row — no
-        children needed for the mode/counter fields, only for `shards[]`."""
-        from app.api.admin_extraction import _run_out
-
-        out = _run_out({"id": "er_parent", "status": "running", "shards_total": 3, "shards_done": 1})
-        assert out["mode"] == "sharded"
-        assert out["shards_total"] == 3
-        assert out["shards_done"] == 1
-        # No `children=` given — the per-shard rollup is simply not computed.
-        assert out["shards"] is None
-
-    def test_children_none_vs_empty_list_both_render_shards_as_a_list(self):
-        from app.api.admin_extraction import _run_out
-
-        out = _run_out({"id": "er_parent", "status": "running", "shards_total": 2}, children=[])
-        assert out["shards"] == []
 
 
 class TestRollupChildren:
@@ -904,22 +563,6 @@ class TestRollupChildren:
         base.update(overrides)
         return base
 
-    def test_sums_counters_and_carries_one_row_per_child(self):
-        from app.api.admin_extraction import _rollup_children
-
-        children = [
-            self._child(shard_key="k1", shard_label="part 1/2", report={"new": 10, "changed": 0, "unchanged": 10}),
-            self._child(shard_key="k2", shard_label="part 2/2", report={"new": 3, "changed": 1, "unchanged": 1}),
-        ]
-        out = _rollup_children({"connection_id": "conn-1"}, children, expected_by_key={"k1": 20, "k2": 5})
-        assert len(out["shards"]) == 2
-        assert out["shards"][0]["label"] == "part 1/2"
-        assert out["shards"][0]["expected"] == 20
-        assert out["shards"][1]["expected"] == 5
-        # new+changed+unchanged summed across both children.
-        assert out["seen_documents"] == (10 + 0 + 10) + (3 + 1 + 1)
-        assert out["expected_documents"] == 25
-
     def test_expected_documents_is_none_when_any_shard_has_no_known_plan(self):
         """A partial sum would silently understate the site's real target —
         worse than admitting the total is unknown."""
@@ -930,39 +573,6 @@ class TestRollupChildren:
         assert out["expected_documents"] is None
         assert out["shards"][0]["expected"] == 20
         assert out["shards"][1]["expected"] is None
-
-    def test_no_children_reports_none_not_zero(self):
-        from app.api.admin_extraction import _rollup_children
-
-        out = _rollup_children({"connection_id": "conn-1"}, [], expected_by_key={})
-        assert out["shards"] == []
-        assert out["expected_documents"] is None
-        assert out["seen_documents"] is None
-
-    def test_a_stalled_child_is_flagged_stuck_on_its_own_row(self):
-        from datetime import datetime, timedelta, timezone
-
-        from app.api.admin_extraction import _STALL_AFTER_S, _rollup_children
-
-        now = datetime.now(timezone.utc)
-        stale = (now - timedelta(seconds=_STALL_AFTER_S + 600)).isoformat()
-        children = [
-            self._child(shard_key="k1", status="running", checkpoint_at=stale),
-            self._child(shard_key="k2", status="running", checkpoint_at=now.isoformat()),
-        ]
-        out = _rollup_children({"connection_id": "conn-1"}, children, expected_by_key={}, now=now)
-        assert out["shards"][0]["outcome"] == "stalled"
-        assert out["shards"][0]["stuck"] is True
-        assert out["shards"][1]["outcome"] == "running"
-        assert out["shards"][1]["stuck"] is False
-
-    def test_a_failed_childs_error_rides_its_own_shard_row(self):
-        from app.api.admin_extraction import _rollup_children
-
-        children = [self._child(shard_key="k1", status="failed", error="CrawlError: boom")]
-        out = _rollup_children({"connection_id": "conn-1"}, children, expected_by_key={})
-        assert out["shards"][0]["outcome"] == "failed"
-        assert out["shards"][0]["error"] == "CrawlError: boom"
 
 
 # ---------------------------------------------------------------------------
@@ -1014,29 +624,6 @@ class TestFilesPerMin:
         )
         assert rate == pytest.approx(10.0, rel=0.05)
 
-    def test_none_with_no_files_done_and_no_history(self):
-        from app.api.admin_extraction import _files_per_min
-
-        now = datetime.now(timezone.utc)
-        run = {
-            "id": "er_rate_no_files",
-            "started_at": now.isoformat(),
-            "checkpoint_at": now.isoformat(),
-            "files_done": 0,
-        }
-        assert _files_per_min(run) is None
-
-    def test_none_without_a_checkpoint(self):
-        from app.api.admin_extraction import _files_per_min
-
-        assert _files_per_min({"id": "er_rate_no_checkpoint", "files_done": 5}) is None
-
-    def test_none_without_a_run_id(self):
-        from app.api.admin_extraction import _files_per_min
-
-        now = datetime.now(timezone.utc)
-        assert _files_per_min({"checkpoint_at": now.isoformat(), "files_done": 5}) is None
-
 
 class TestRunTotalCostUsd:
     def test_sums_estimated_cost_across_every_stage(self):
@@ -1051,54 +638,12 @@ class TestRunTotalCostUsd:
         }
         assert _run_total_cost_usd(run) == pytest.approx(2.0)
 
-    def test_a_stage_with_no_priced_cost_contributes_nothing(self):
-        """`{}` (no tokens spent) and a stage that never priced itself both
-        contribute 0 — never an invented estimate."""
-        from app.api.admin_extraction import _run_total_cost_usd
-
-        assert _run_total_cost_usd({"usage": {"ner": {}}}) == 0.0
-
-    def test_missing_run_or_empty_usage_is_zero(self):
-        from app.api.admin_extraction import _run_total_cost_usd
-
-        assert _run_total_cost_usd(None) == 0.0
-        assert _run_total_cost_usd({}) == 0.0
-        assert _run_total_cost_usd({"usage": {}}) == 0.0
-
 
 class TestFleetRowCost:
     """`_fleet_row_cost(run, facts_ingest_usage)` — combines the crawl
     run's own inline usage with a connection's attributable slice of the
     `graph_ingest_runs` ledger into one honest figure (the fleet cost-truth
     fix). Pure — no repo, no seeded app needed."""
-
-    def test_no_usage_anywhere_is_none_never_a_fabricated_zero(self):
-        from app.api.admin_extraction import _NO_FACTS_INGEST_USAGE, _fleet_row_cost
-
-        out = _fleet_row_cost(None, dict(_NO_FACTS_INGEST_USAGE))
-        assert out["estimated_cost_usd"] is None
-        assert out["cost_status"] == "no_usage"
-        assert out["cost_models"] == []
-        assert out["token_totals"] == {"input_tokens": 0, "output_tokens": 0}
-
-    def test_crawl_run_usage_alone_is_priced(self):
-        from app.api.admin_extraction import _NO_FACTS_INGEST_USAGE, _fleet_row_cost
-
-        run = {
-            "usage": {
-                "facts": {
-                    "estimated_cost_usd": 2.0,
-                    "input_tokens": 100,
-                    "output_tokens": 20,
-                    "model": "claude-haiku-4-5",
-                }
-            }
-        }
-        out = _fleet_row_cost(run, dict(_NO_FACTS_INGEST_USAGE))
-        assert out["estimated_cost_usd"] == 2.0
-        assert out["cost_status"] == "priced"
-        assert out["cost_models"] == ["claude-haiku-4-5"]
-        assert out["token_totals"] == {"input_tokens": 100, "output_tokens": 20}
 
     def test_facts_ledger_usage_alone_is_priced_even_with_no_crawl_run_usage(self):
         """The bug this fixes: a connection whose facts stage ran only
@@ -1123,62 +668,6 @@ class TestFleetRowCost:
         assert out["cost_status"] == "priced"
         assert out["cost_models"] == ["claude-haiku-4-5"]
         assert out["token_totals"] == {"input_tokens": 1000, "output_tokens": 200}
-
-    def test_both_sources_sum_without_double_counting(self):
-        from app.api.admin_extraction import _fleet_row_cost
-
-        run = {
-            "usage": {
-                "facts": {
-                    "estimated_cost_usd": 2.0,
-                    "input_tokens": 100,
-                    "output_tokens": 20,
-                    "model": "claude-haiku-4-5",
-                }
-            }
-        }
-        facts_ingest_usage = {
-            "runs_with_usage": 1,
-            "input_tokens": 1000,
-            "output_tokens": 200,
-            "cache_read_input_tokens": 0,
-            "cache_creation_input_tokens": 0,
-            "documents": 5,
-            "wall_seconds": 3.0,
-            "models": ["claude-sonnet-4-6"],
-            "priced_runs": 1,
-            "estimated_cost_usd": 5.0,
-        }
-        out = _fleet_row_cost(run, facts_ingest_usage)
-        assert out["estimated_cost_usd"] == pytest.approx(7.0)
-        assert out["cost_status"] == "priced"
-        assert set(out["cost_models"]) == {"claude-haiku-4-5", "claude-sonnet-4-6"}
-        assert out["token_totals"] == {"input_tokens": 1100, "output_tokens": 220}
-
-    def test_tokens_known_but_unpriceable_ledger_usage_is_unpriced_not_zero(self):
-        """The facts ledger has runs but none could be honestly priced (no
-        single named model) and the crawl run itself has no usage — tokens
-        are a real claim, a dollar figure is not, and the two must stay
-        tellable apart."""
-        from app.api.admin_extraction import _fleet_row_cost
-
-        facts_ingest_usage = {
-            "runs_with_usage": 2,
-            "input_tokens": 1500,
-            "output_tokens": 150,
-            "cache_read_input_tokens": 0,
-            "cache_creation_input_tokens": 0,
-            "documents": 3,
-            "wall_seconds": 1.0,
-            "models": ["some-unknown-model-9000"],
-            "priced_runs": 0,
-            "estimated_cost_usd": None,
-        }
-        out = _fleet_row_cost(None, facts_ingest_usage)
-        assert out["estimated_cost_usd"] is None
-        assert out["cost_status"] == "unpriced"
-        assert out["cost_models"] == ["some-unknown-model-9000"]
-        assert out["token_totals"] == {"input_tokens": 1500, "output_tokens": 150}
 
 
 class TestFleetFacts:

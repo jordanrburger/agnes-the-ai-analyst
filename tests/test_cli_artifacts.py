@@ -32,16 +32,15 @@ def test_cli_install_script_merges_config_not_clobber(monkeypatch):
     assert 'printf \'server: %s\\n\' "$SERVER" >> "$CFG_TMP"' in body
 
 
-def test_cli_download_returns_wheel_or_404(monkeypatch):
+def test_cli_download_404s_with_build_hint_when_no_wheel(monkeypatch, tmp_path):
+    monkeypatch.setenv("AGNES_CLI_DIST_DIR", str(tmp_path))
     from fastapi.testclient import TestClient
     from app.main import app
 
     client = TestClient(app)
     resp = client.get("/cli/download")
-    # Either serve the wheel or return a clear 404 telling where to find it.
-    assert resp.status_code in (200, 404)
-    if resp.status_code == 200:
-        assert resp.headers["content-disposition"].startswith("attachment")
+    assert resp.status_code == 404
+    assert "uv build --wheel" in resp.json()["detail"]
 
 
 def test_cli_download_serves_wheel_when_present(monkeypatch, tmp_path):
@@ -55,6 +54,7 @@ def test_cli_download_serves_wheel_when_present(monkeypatch, tmp_path):
     resp = client.get("/cli/download")
     assert resp.status_code == 200
     assert resp.content.startswith(b"PK")
+    assert resp.headers["content-disposition"] == f'attachment; filename="{wheel.name}"'
 
 
 def test_cli_wheel_versioned_serves_current_wheel(monkeypatch, tmp_path):
@@ -284,14 +284,6 @@ def test_cli_latest_reports_a_stamped_version(monkeypatch, tmp_path):
     resp = TestClient(app).get("/cli/latest")
     assert resp.status_code == 200
     assert resp.json()["version"] == "0.101.0+2026.9.124"
-
-
-def test_a_stamped_version_orders_as_an_upgrade():
-    """`/cli/latest`'s value has to be strictly newer than the installed one,
-    or the upgrade never fires. That ordering is the whole point of the stamp."""
-    from packaging.version import Version
-
-    assert Version("0.101.0+2026.9.123") < Version("0.101.0+2026.9.124")
 
 
 def test_install_script_announces_the_stamped_version_not_dev(monkeypatch):

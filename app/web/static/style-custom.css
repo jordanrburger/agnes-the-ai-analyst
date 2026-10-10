@@ -269,7 +269,8 @@ body {
 /* Width modifiers — opt-in alternatives to the default page shell. */
 .container--narrow { max-width: var(--width-narrow); }   /* 800px — long-form reading, setup flows */
 .container--wide   { max-width: var(--width-wide); }     /* 1400px — admin index lists, marketplace grids */
-.container--full   { max-width: none; padding-left: var(--space-4); padding-right: var(--space-4); }
+.container--full   { --page-gutter: var(--space-8); max-width: none; padding-left: var(--page-gutter); padding-right: var(--page-gutter); }
+@media (max-width: 640px) { .container--full { --page-gutter: var(--space-4); } }
 
 body:has(.container--app-screen) { overflow: hidden; }
 .container.container--app-screen { max-width: none; padding: 0; }

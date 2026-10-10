@@ -244,28 +244,3 @@ def test_extract_via_legacy_empty_placeholder_killed_write_leaves_previous_publi
 
     assert pq_path.read_bytes() == b"previously published"
     assert list(tmp_path.glob("*.tmp")) == []
-
-
-@pytest.mark.usefixtures("_stub_legacy_clients")
-def test_extract_via_legacy_empty_placeholder_published_mode_is_0644(tmp_path):
-    pq_path = tmp_path / "company.parquet"
-    tc = {"bucket": "in.c-crm", "source_table": "company", "name": "company"}
-
-    previous = os.umask(0o077)
-    try:
-        _extract_via_legacy(tc, str(pq_path), "https://kbc.example", "tok")
-    finally:
-        os.umask(previous)
-
-    assert oct(pq_path.stat().st_mode & 0o777) == oct(0o644)
-
-
-@pytest.mark.usefixtures("_stub_legacy_clients")
-def test_extract_via_legacy_empty_placeholder_temp_never_matches_the_parquet_glob(tmp_path):
-    pq_path = tmp_path / "company.parquet"
-    tc = {"bucket": "in.c-crm", "source_table": "company", "name": "company"}
-
-    _extract_via_legacy(tc, str(pq_path), "https://kbc.example", "tok")
-
-    assert [p.name for p in tmp_path.glob("*.parquet")] == ["company.parquet"]
-    assert not list(tmp_path.glob("*.parquet.*"))

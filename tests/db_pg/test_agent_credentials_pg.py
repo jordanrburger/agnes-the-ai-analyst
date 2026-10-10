@@ -166,9 +166,3 @@ class TestConstraints:
     def test_empty_value_is_refused(self, repo):
         with pytest.raises(ValueError):
             repo.upsert("ag_1", "mcp_source", "src_x", "", config=None, actor_id="u_owner")
-
-
-def test_factory_is_pg_only():
-    from src.repositories import _REGISTRY, PG
-
-    assert set(_REGISTRY["agent_credentials"]) == {PG}

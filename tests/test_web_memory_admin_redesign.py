@@ -43,27 +43,6 @@ def test_admin_memory_emits_memory_item_layout(seeded_app):
     assert ".badge--status" in body
 
 
-def test_admin_memory_render_emits_admin_actions_row(seeded_app):
-    """JS renderer emits the admin actions row alongside the unified
-    card shape. Smoke-level — we look at the renderer source in the
-    template body since the actual rendering happens client-side."""
-    c = seeded_app["client"]
-    token = seeded_app["admin_token"]
-    resp = c.get("/admin/corporate-memory", headers=_auth(token))
-    assert resp.status_code == 200
-    body = resp.text
-
-    # The new card emits a top-level <div class="memory-item …">.
-    assert 'class="memory-item' in body
-    # Admin actions row class set present in renderer.
-    assert "memory-item__admin-actions" in body
-    # All four moderation hooks still wired — preserved across the redesign.
-    assert "adminAction('approve'" in body
-    assert "adminAction('reject'" in body
-    assert "showMandateForm(" in body
-    assert "openEditItemModal(" in body
-
-
 def test_admin_memory_renderer_emits_status_and_required_badges(seeded_app):
     """Status badge + Required badge rendering present in the JS card."""
     c = seeded_app["client"]

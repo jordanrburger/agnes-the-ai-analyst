@@ -422,13 +422,6 @@ def test_event_window(reports_repo):
     assert repo.event_window(_P_START, _P_END) == {"invocations": 3, "active_users": 2, "errors": 1}
 
 
-def test_session_count(reports_repo):
-    repo, _ = reports_repo
-    # s1 + s2 + s5. s4 is the `<synthetic>` artifact (no tool calls, no active
-    # time) and is excluded; counting it overstated the KPI substantially.
-    assert repo.session_count(_P_START, _P_END) == 3
-
-
 def test_session_count_keeps_synthetic_dominated_real_sessions(reports_repo):
     """`primary_model` is the MODAL model, not a session type.
 

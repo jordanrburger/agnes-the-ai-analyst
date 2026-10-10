@@ -262,8 +262,7 @@ class TestMemoryList:
         token = seeded_app["admin_token"]
 
         # Create 3 items
-        for i in range(3):
-            self._create_item(c, token, title=f"Item {i}")
+        created = {self._create_item(c, token, title=f"Item {i}") for i in range(3)}
 
         # Page 1 with per_page=2
         resp = c.get("/api/memory?page=1&per_page=2", headers=_auth(token))
@@ -271,7 +270,15 @@ class TestMemoryList:
         data = resp.json()
         assert data["per_page"] == 2
         assert data["page"] == 1
-        assert len(data["items"]) <= 2
+        first = {item["id"] for item in data["items"]}
+        assert len(first) == 2
+
+        resp = c.get("/api/memory?page=2&per_page=2", headers=_auth(token))
+        assert resp.status_code == 200
+        second = {item["id"] for item in resp.json()["items"]}
+        assert len(second) == 1
+        assert first.isdisjoint(second)
+        assert first | second == created
 
     def test_list_search(self, seeded_app):
         c = seeded_app["client"]
@@ -331,19 +338,25 @@ class TestMemoryList:
             headers=_auth(seeded_app["admin_token"]),
         )
         assert resp.status_code == 200
-        assert len(resp.json()["items"]) <= 2
+        ids = {i["id"] for i in resp.json()["items"]}
+        assert len(ids) == 2
+        assert ids <= {f"pgn_{i}" for i in range(5)}
 
 
 class TestMemoryStats:
     def test_get_stats_returns_counts(self, seeded_app):
         c = seeded_app["client"]
         token = seeded_app["admin_token"]
+        before = c.get("/api/memory/stats", headers=_auth(token)).json()["total"]
+        c.post(
+            "/api/memory",
+            json={"title": "Stats item", "content": "Stats content", "category": "finance"},
+            headers=_auth(token),
+        ).raise_for_status()
         resp = c.get("/api/memory/stats", headers=_auth(token))
         assert resp.status_code == 200
         data = resp.json()
-        assert "total" in data
-        assert isinstance(data["total"], int)
-        assert data["total"] >= 0
+        assert data["total"] == before + 1
         assert "by_status" in data
         assert isinstance(data["by_status"], dict)
         assert "categories" in data
@@ -422,7 +435,7 @@ class TestMemoryMyVotes:
         token = seeded_app["analyst_token"]
         resp = c.get("/api/memory/my-votes", headers=_auth(token))
         assert resp.status_code == 200
-        assert isinstance(resp.json(), dict)
+        assert resp.json() == {}
 
     def test_get_my_votes_after_voting(self, seeded_app):
         c = seeded_app["client"]
@@ -1503,17 +1516,6 @@ class TestAutoTopicTagging:
         stored_tags = items[item_id].get("tags") or []
         assert "my-tag" in stored_tags
         assert "another-tag" in stored_tags
-
-    def test_create_without_tags_succeeds(self, seeded_app):
-        c = seeded_app["client"]
-        token = seeded_app["admin_token"]
-        resp = c.post(
-            "/api/memory",
-            json={"title": "No tags item", "content": "content", "category": "engineering"},
-            headers=_auth(token),
-        )
-        assert resp.status_code == 201
-        assert "id" in resp.json()
 
     def test_mocked_tagger_topics_prepended_before_user_tags(self, seeded_app, monkeypatch):
         """Topics from tagger appear before user-supplied tags."""

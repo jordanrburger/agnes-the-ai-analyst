@@ -6,8 +6,14 @@ import { DetailPage } from '../../../patterns'
 import { StateView } from '../../../patterns/StateView'
 import { headerActions } from '../../../features/catalog-recipe-detail/HeaderActions'
 import { recipeDetailApi } from '../../../features/catalog-recipe-detail/api'
-import { mainSections } from '../../../features/catalog-recipe-detail/sections'
+import { mainSections, recipeFacts } from '../../../features/catalog-recipe-detail/sections'
 import type { RecipeDetail } from '../../../features/catalog-recipe-detail/types'
+
+const RECIPE_STATUS: Record<string, { label: string } | undefined> = {
+  draft: { label: 'Draft' },
+  poc: { label: 'Proof of concept' },
+  'coming-soon': { label: 'Coming soon' },
+}
 
 const FALLBACK_BACK = { href: '/library?section=recipe', label: 'All recipes' }
 
@@ -44,6 +50,8 @@ function CatalogRecipeDetailRoute() {
         title: recipe.title,
         subtitle: recipe.description || undefined,
         back,
+        status: RECIPE_STATUS[recipe.status],
+        facts: recipeFacts(recipe),
         ...headerActions({ recipeTitle: recipe.title, brand, sql: recipe.sql_template, canChat }),
       })}
       sections={(recipe) => mainSections(recipe, brand, canChat, api)}

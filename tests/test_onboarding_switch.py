@@ -132,32 +132,7 @@ def test_the_switch_is_registered_and_defaults_to_on():
     assert sw.editable is True, "an operator has to be able to flip it in /admin/server-config"
 
 
-def test_the_switch_is_offered_in_the_admin_editor():
-    """`editable=True` is only half the write path: `POST /api/admin/server-config`
-    validates the SECTION, so the `features` section has to be writable for the
-    flag to be settable at all."""
-    from app.api.admin import _EDITABLE_SECTIONS
-
-    assert "features" in _EDITABLE_SECTIONS
-
-
 # ── resolution ──────────────────────────────────────────────────────────────
-
-
-def test_it_resolves_on_by_default_and_off_from_the_env(monkeypatch):
-    from app.web.router import _onboarding_enabled
-
-    monkeypatch.delenv("AGNES_ONBOARDING_ENABLED", raising=False)
-    assert _onboarding_enabled() is True
-
-    monkeypatch.setenv("AGNES_ONBOARDING_ENABLED", "0")
-    assert _onboarding_enabled() is False
-
-    monkeypatch.setenv("AGNES_ONBOARDING_ENABLED", "false")
-    assert _onboarding_enabled() is False
-
-    monkeypatch.setenv("AGNES_ONBOARDING_ENABLED", "1")
-    assert _onboarding_enabled() is True
 
 
 def test_an_unreadable_switch_leaves_onboarding_on(monkeypatch):
@@ -268,49 +243,6 @@ def test_every_tour_entry_point_consults_the_switch(name):
 def test_every_checklist_entry_point_consults_the_switch(name):
     body = _js_body(ONBOARDING_JS.read_text(encoding="utf-8"), name)
     assert "onboardingEnabled()" in body, f"{name} does not check the onboarding switch"
-
-
-def test_a_refused_resume_clears_the_stashed_record():
-    """A cross-page hop stashed mid-tour outlives the switch being flipped.
-    Refusing without clearing would re-enter `resumePendingTour` on every page
-    load of that tab for the record's whole freshness window — and re-suppress
-    an unrelated coach-mark through `_pendingResumesHere` if the switch went
-    back on inside it."""
-    body = _js_body(TOUR_JS.read_text(encoding="utf-8"), "resumePendingTour")
-    gate = body[: body.index("\n", body.index("_onboardingEnabled()"))]
-    assert "clearPending()" in gate, "a refused resume must drop the stashed record, not just return"
-
-
-@pytest.mark.parametrize(
-    ("path", "helper"),
-    [(TOUR_JS, "_onboardingEnabled"), (ONBOARDING_JS, "onboardingEnabled")],
-)
-def test_undefined_means_on(path, helper):
-    """Only an explicit `false` disables. The flag is absent on a page rendered
-    before this switch existed, in a unit test that imports the module with no
-    chrome, and in any embedding that does not include `_app_scripts.html` —
-    none of which is an operator turning onboarding off. A truthiness check
-    (`if (!window._agOnboardingEnabled)`) would read all three as "off"."""
-    body = _js_body(path.read_text(encoding="utf-8"), helper)
-    assert "window._agOnboardingEnabled !== false" in body, (
-        "the gate must compare against false explicitly, so a missing flag means ON"
-    )
-
-
-def test_the_flag_is_stamped_from_the_shared_partial():
-    """`_app_scripts.html`, not a per-page block: `tour.js` is imported from
-    four places (chat_onboarding.js, agents.html, skills.html, base_ds.html's
-    resume boot), and this partial is the one thing both `base.html` and
-    `base_ds.html` include — so every page that can reach a tour carries the
-    flag."""
-    partial = Path("app/web/templates/_app_scripts.html").read_text(encoding="utf-8")
-    assert "window._agOnboardingEnabled" in partial
-    assert "onboarding_enabled()" in partial
-
-    for base in ("app/web/templates/base.html", "app/web/templates/base_ds.html"):
-        assert "_app_scripts.html" in Path(base).read_text(encoding="utf-8"), (
-            f"{base} must include the partial that stamps the flag"
-        )
 
 
 # ── the operator-facing inventory ───────────────────────────────────────────

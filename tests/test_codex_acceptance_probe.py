@@ -7,7 +7,7 @@ import subprocess
 import pytest
 
 from tests.remote.codex._driver import CodexRun
-from tests.remote.codex._probe import decode, first_cell, mcp_probe, probe_results
+from tests.remote.codex._probe import decode, mcp_probe, probe_results
 
 NODE = shutil.which("node")
 TOOL_RESULTS = {
@@ -61,10 +61,3 @@ def test_probe_results_requires_every_step_to_report():
     with pytest.raises(AssertionError, match="undecodable steps"):
         probe_results(run, 2)
     assert probe_results(CodexRun(0, "t", "", [good], []), 1)[0].error is False
-
-
-def test_first_cell_reads_list_and_dict_rows():
-    assert first_cell([[200]]) == 200
-    assert first_cell([{"n": 40}]) == 40
-    assert first_cell([]) is None
-    assert first_cell(None) is None

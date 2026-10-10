@@ -5,12 +5,7 @@ import { describe, expect, it } from 'vitest'
 
 const ROUTES = join(__dirname, '..', 'routes')
 
-const LEGACY: Record<string, string> = {
-  'admin/mcp-sources_.$source_id.tsx':
-    'React twin not live yet; its header moves to the slots when the page is cut over',
-  'admin/store/submissions/$submission_id.tsx':
-    'React twin not live yet; Delete moves into the menu when the page is cut over',
-}
+const LEGACY: Record<string, string> = {}
 
 function routeFiles(dir = ROUTES): string[] {
   return readdirSync(dir).flatMap((name) => {
@@ -85,7 +80,7 @@ describe('DetailPage header slots', () => {
   })
 
   it('the legacy list only shrinks', () => {
-    expect(Object.keys(LEGACY).length).toBeLessThanOrEqual(2)
+    expect(Object.keys(LEGACY).length).toBeLessThanOrEqual(0)
     const stale = Object.keys(LEGACY).filter((rel) => {
       const file = join(ROUTES, rel)
       try {

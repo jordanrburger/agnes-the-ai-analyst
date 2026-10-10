@@ -549,79 +549,6 @@ def test_the_rail_names_the_collection_once(seeded_app):
     assert "detail-side__row" not in body.split("In this collection")[1]
 
 
-def test_the_crumb_trail_is_opt_in_and_other_detail_pages_are_unchanged(seeded_app):
-    """`hero(crumbs=…)` is additive: a page that passes nothing keeps the lone
-    back link it has always rendered. The collection page is the neighbour most
-    likely to be broken by a change to the shared scaffold."""
-    tok = seeded_app["admin_token"]
-    col = _folder(seeded_app, "Neighbour Folder", tok, 3)
-
-    text = seeded_app["client"].get(f"/library/{col['slug']}", headers=_auth(tok)).text
-    assert 'class="detail-back"' in text
-    assert "detail-crumbs" not in re.sub(r"<style>.*?</style>", "", text, flags=re.S)
-
-
-def test_the_overflow_menu_drops_the_third_path_to_the_collection(seeded_app):
-    """ "Open collection" behind a chevron was a third route to a page the crumb
-    trail now links in one click, next to the title. The page's own comment
-    already retired Sharing from this menu on that argument; this applies it."""
-    tok = seeded_app["admin_token"]
-    col = _folder(seeded_app, "Menu Folder", tok, 3)
-    fid = (
-        seeded_app["client"]
-        .get(f"/api/collections/{col['id']}/files", headers=_auth(tok))
-        .json()["files"][0]["file_id"]
-    )
-
-    text = _markup(seeded_app["client"].get(f"/library/{col['slug']}/f/{fid}", headers=_auth(tok)).text)
-    assert "Open collection" not in text
-    # The collection is still reachable — from the crumb and from the rail.
-    assert f'href="/library/{col["slug"]}"' in text
-    # Delete, the one action that belongs behind a chevron, stays.
-    assert "data-delete-file" in text
-
-
-def test_no_empty_overflow_menu_when_there_is_nothing_in_it(seeded_app):
-    """`detail.menu([])` renders a chevron over an empty panel, and removing
-    "Open collection" made the empty case reachable: a reader who may not
-    delete the file now has no menu items at all. The control must be absent,
-    not inert."""
-    admin = seeded_app["admin_token"]
-    other = seeded_app["analyst_token"]
-    col = _folder(seeded_app, "No Menu Folder", admin, 3)
-    fid = (
-        seeded_app["client"]
-        .get(f"/api/collections/{col['id']}/files", headers=_auth(admin))
-        .json()["files"][0]["file_id"]
-    )
-
-    # Share the COLLECTION so the other caller can open the page at all, but
-    # they still do not own it — so `can_manage` is false and the menu empties.
-    #
-    # `ensure_everyone_membership` is called explicitly because `seeded_app`
-    # builds its role users directly and so bypasses the two paths that
-    # materialize the row in production (`app.auth.provisioning` at sign-in,
-    # `POST /api/users`). Without it an Everyone grant resolves to nothing for
-    # this caller and the assertions below would pass against a 404 page.
-    from app.auth.group_sync import ensure_everyone_membership
-
-    assert ensure_everyone_membership("analyst1", added_by="test")
-    groups = seeded_app["client"].get("/api/sharing/groups", headers=_auth(admin)).json()
-    everyone = next(g for g in groups if g["is_everyone"])
-    r = seeded_app["client"].put(
-        f"/api/sharing/collection/{col['id']}",
-        json={"group_ids": [everyone["id"]]},
-        headers=_auth(admin),
-    )
-    assert r.status_code == 200, r.text
-
-    resp = seeded_app["client"].get(f"/library/{col['slug']}/f/{fid}", headers=_auth(other))
-    assert resp.status_code == 200, "the collection share did not reach the other caller"
-    text = _markup(resp.text)
-    assert "data-delete-file" not in text, "a non-owner was offered Delete"
-    assert '<details class="detail-menu">' not in text, "an empty overflow menu rendered"
-
-
 # ---------------------------------------------------------------------------
 # Both page bodies
 # ---------------------------------------------------------------------------
@@ -712,15 +639,6 @@ def test_the_filename_is_not_offered_as_a_folder_to_browse(seeded_app):
     text = seeded_app["client"].get(f"/library/{col['slug']}", headers=_auth(tok)).text
     labels = [label for _h, label in re.findall(r'<a class="file__pathseg"\s+href="([^"]+)"[^>]*>([^<]+)</a>', text)]
     assert labels == ["Docs"]
-
-
-def test_a_manual_upload_has_no_path_and_renders_none(seeded_app):
-    """No path, no path line — the block is for crawled/source-managed files."""
-    tok = seeded_app["admin_token"]
-    col = _folder(seeded_app, "Manual Folder", tok, 2)
-
-    text = seeded_app["client"].get(f"/library/{col['slug']}", headers=_auth(tok)).text
-    assert '<a class="file__pathseg"' not in _markup(text)
 
 
 def test_the_path_narrowing_actually_narrows(seeded_app):

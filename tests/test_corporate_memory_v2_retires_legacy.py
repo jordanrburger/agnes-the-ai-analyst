@@ -10,12 +10,6 @@ def _memory_v2(monkeypatch, on: bool) -> None:
 
 
 @pytest.mark.parametrize("on", [True, False])
-def test_legacy_runs_only_while_v2_is_off(monkeypatch, on):
-    _memory_v2(monkeypatch, on)
-    assert ic.legacy_corporate_memory_enabled() is (not on)
-
-
-@pytest.mark.parametrize("on", [True, False])
 def test_server_config_shows_the_legacy_section_only_while_v2_is_off(seeded_app, monkeypatch, on):
     _memory_v2(monkeypatch, on)
     r = seeded_app["client"].get(

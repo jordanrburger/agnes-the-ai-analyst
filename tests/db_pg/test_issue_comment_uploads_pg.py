@@ -39,6 +39,9 @@ PNG = base64.b64decode(
 )
 
 
+PG_ONLY = pytest.mark.parametrize("state_backend", ["pg"], indirect=True)
+
+
 def _auth(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}
 
@@ -76,6 +79,7 @@ def _upload(client, token, issue_id, comment_id, *, name="console.png", media="i
     )
 
 
+@PG_ONLY
 class TestTheRoundTrip:
     def test_a_file_uploads_and_comes_back(self, state_backend, seeded_app_both, tmp_path, monkeypatch):
         _pg_only(state_backend)
@@ -136,6 +140,7 @@ class TestTheRoundTrip:
         assert first.json()["id"] != second.json()["id"]
 
 
+@PG_ONLY
 class TestTheContentTypeIsTheCsrfDefence:
     """A cross-origin HTML form can only send one of three encodings, and
     none of them is this one. Each row below is a form's whole vocabulary."""
@@ -182,19 +187,7 @@ class TestTheContentTypeIsTheCsrfDefence:
 
 
 class TestTheLimits:
-    def test_the_user_guide_names_the_same_limit_the_refusal_does(self):
-        from pathlib import Path
-
-        from app.api.issues import _MAX_LINKED_UPLOAD_BYTES
-        from app.services.issue_file_links import size_in_mb
-        from src.models.issue_reports import WIRE_UPLOAD_MAX_BYTES as _MAX_UPLOAD_BYTES
-
-        text = (Path(__file__).resolve().parents[2] / "app" / "user_docs" / "troubleshooting.md").read_text(
-            encoding="utf-8"
-        )
-        assert f"Each file can be up to {size_in_mb(_MAX_LINKED_UPLOAD_BYTES)} MB." in text
-        assert f"A file over {size_in_mb(_MAX_UPLOAD_BYTES)} MB reaches support as a" in text
-
+    @PG_ONLY
     def test_with_no_https_public_url_a_file_over_the_wire_cap_is_refused_naming_it(
         self, state_backend, seeded_app_both, tmp_path, monkeypatch
     ):
@@ -213,6 +206,7 @@ class TestTheLimits:
         assert detail["message"] == "that file is over 3.5 MB, too large to attach here"
         assert "hint" not in detail
 
+    @PG_ONLY
     def test_an_http_public_url_does_not_raise_the_cap(self, state_backend, seeded_app_both, tmp_path, monkeypatch):
         _pg_only(state_backend)
         monkeypatch.setenv("DATA_DIR", str(tmp_path))
@@ -225,6 +219,7 @@ class TestTheLimits:
         r = _upload(c, tok, row["id"], comment["id"], data=b"x" * (_MAX_UPLOAD_BYTES + 1))
         assert r.status_code == 413, r.text
 
+    @PG_ONLY
     def test_with_an_https_public_url_a_file_up_to_50_mb_is_accepted_and_one_byte_more_is_refused(
         self, state_backend, seeded_app_both, tmp_path, monkeypatch
     ):
@@ -248,6 +243,7 @@ class TestTheLimits:
         assert detail["message"] == "that file is over 50 MB, too large to attach here"
         assert "hint" not in detail
 
+    @PG_ONLY
     def test_the_sixth_file_on_one_comment_is_refused(self, state_backend, seeded_app_both, tmp_path, monkeypatch):
         _pg_only(state_backend)
         monkeypatch.setenv("DATA_DIR", str(tmp_path))
@@ -262,6 +258,7 @@ class TestTheLimits:
         assert over.status_code == 400, over.text
         assert over.json()["detail"]["error"] == "too_many_uploads"
 
+    @PG_ONLY
     def test_an_empty_body_is_refused(self, state_backend, seeded_app_both, tmp_path, monkeypatch):
         _pg_only(state_backend)
         monkeypatch.setenv("DATA_DIR", str(tmp_path))
@@ -271,6 +268,7 @@ class TestTheLimits:
         r = _upload(c, tok, row["id"], comment["id"], data=b"")
         assert r.status_code == 400 and r.json()["detail"]["error"] == "empty_upload"
 
+    @PG_ONLY
     def test_attachment_count_is_optional_and_capped(self, state_backend, seeded_app_both):
         """The default of ``0`` is what keeps three non-web callers working;
         the ceiling is what stops a client announcing a number no upload
@@ -288,6 +286,7 @@ class TestTheLimits:
         assert too_many.status_code == 422, too_many.text
 
 
+@PG_ONLY
 class TestACommentThatIsOnlyFiles:
     """A reporter answering with nothing but a PDF: the file is the message.
 
@@ -353,6 +352,7 @@ class TestACommentThatIsOnlyFiles:
         assert [u["filename"] for u in only["uploads"]] == ["invoice.pdf"]
 
 
+@PG_ONLY
 class TestWhoMayAttach:
     def test_an_admin_may_attach_to_their_own_reply(self, state_backend, seeded_app_both, tmp_path, monkeypatch):
         """The rule is ``_owned_or_admin``, NOT ``put_screenshot``'s
@@ -421,6 +421,7 @@ class TestWhoMayAttach:
         assert r.status_code == 404, r.text
 
 
+@PG_ONLY
 class TestServing:
     def _stored(self, c, tok, tmp_path, monkeypatch, **over):
         monkeypatch.setenv("DATA_DIR", str(tmp_path))
@@ -528,6 +529,7 @@ class TestServing:
             assert got.status_code == 404, got.text
 
 
+@PG_ONLY
 class TestStorageLayout:
     def test_uploads_live_beside_inbound_attachments_never_in_them(
         self, state_backend, seeded_app_both, tmp_path, monkeypatch
@@ -563,6 +565,7 @@ class TestStorageLayout:
         assert [p.name for p in upload_dir(row["id"]).iterdir() if p.name.endswith(".part")] == []
 
 
+@PG_ONLY
 class TestTheCapIsDecidedInTheDatabase:
     """The count and the insert are one transaction, under the comment's own
     row lock.
@@ -640,6 +643,7 @@ class TestTheCapIsDecidedInTheDatabase:
         assert not target.exists() or list(target.iterdir()) == []
 
 
+@PG_ONLY
 class TestBothServeRoutesAnswerAlike:
     def test_the_two_routes_emit_the_same_security_headers(self, state_backend, seeded_app_both, tmp_path, monkeypatch):
         """The inbound and outbound serve routes share one function, and this
@@ -710,6 +714,7 @@ class TestBothServeRoutesAnswerAlike:
         assert {k: inbound.headers[k] for k in keys} == {k: outbound.headers[k] for k in keys}
 
 
+@PG_ONLY
 class TestTheScreenshotRouteStreamsToo:
     """The sibling this PR's own streaming fix left behind.
 

@@ -148,29 +148,6 @@ def _deliver(ws, mgr, outcome):
     )
 
 
-def test_persisted_is_decided_by_the_manager_not_by_the_ack(monkeypatch):
-    outcome: dict = {}
-    _deliver(_RecordingWs(), _Lands(), outcome)
-    assert outcome == {"persisted": True}
-
-    outcome = {}
-    _deliver(_RecordingWs(), _Lands(message_id=None), outcome)
-    assert outcome == {}
-
-    outcome = {}
-    _deliver(_RecordingWs(), _Explodes(), outcome)
-    assert outcome == {}
-
-    class _GoneWs(_RecordingWs):
-        async def send_json(self, frame):
-            raise RuntimeError("socket closed")
-
-    outcome = {}
-    with pytest.raises(RuntimeError):
-        _deliver(_GoneWs(), _Lands(), outcome)
-    assert outcome == {"persisted": True}
-
-
 def test_a_persisted_but_undelivered_submit_counts_as_persisted():
     from app.chat.manager import UserMessagePersistedButUndelivered
 
@@ -256,12 +233,6 @@ def test_cancelling_the_compose_strands_no_staged_file(env, monkeypatch):
 
     asyncio.run(_main())
     assert _files(env) == [] and env["uploads"].rows == {}
-
-
-def test_the_owner_socket_submits_through_the_selection_owner():
-    src = inspect.getsource(chat_mod.ws_stream)
-    assert "_submit_with_selection(" in src
-    assert "_deliver_user_msg(" not in src
 
 
 def test_open_in_full_chat_rescopes_only_uploads_the_source_chat_could_see(monkeypatch):

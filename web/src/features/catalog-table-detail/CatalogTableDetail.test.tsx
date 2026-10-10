@@ -167,10 +167,11 @@ describe('CatalogTableDetail — Columns section', () => {
     expect(row.textContent).toContain('nullable')
   })
 
-  it('omits the Columns section when the table has none', async () => {
+  it('says when a table has no column details yet', async () => {
     mount(PATH, ok(table({ columns: [] })))
     await screen.findByRole('heading', { name: 'orders' })
-    expect(screen.queryByText('Columns')).not.toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Columns' })).toBeInTheDocument()
+    expect(screen.getByText(/No column details yet/)).toBeInTheDocument()
   })
 })
 
@@ -253,6 +254,35 @@ describe('CatalogTableDetail — At a glance', () => {
     await screen.findByRole('heading', { name: 'orders' })
     expect(screen.queryByText('Rows')).not.toBeInTheDocument()
     expect(screen.queryByText('Size')).not.toBeInTheDocument()
+  })
+})
+
+describe('CatalogTableDetail — Reference', () => {
+  function reference(): HTMLElement | null {
+    return document.getElementById('td-reference')
+  }
+
+  it('lists only the Identifier when the id differs from the name and the band has enough facts', async () => {
+    mount(PATH, ok(table()))
+    await screen.findByRole('heading', { name: 'orders' })
+    const ref = reference() as HTMLElement
+    expect(within(ref).getByText('Identifier')).toBeInTheDocument()
+    expect(within(ref).getByText('tbl1')).toBeInTheDocument()
+    expect(within(ref).queryByText('Query mode')).not.toBeInTheDocument()
+  })
+
+  it('also lists Query mode when the header band would have fewer than two facts', async () => {
+    mount(PATH, ok(table({ rows: null, size_bytes: null, last_sync: null })))
+    await screen.findByRole('heading', { name: 'orders' })
+    const ref = reference() as HTMLElement
+    expect(within(ref).getByText('Query mode')).toBeInTheDocument()
+    expect(within(ref).getByText('Identifier')).toBeInTheDocument()
+  })
+
+  it('omits the group when the id equals the name and the band has enough facts', async () => {
+    mount(PATH, ok(table({ id: 'orders' })))
+    await screen.findByRole('heading', { name: 'orders' })
+    expect(reference()).toBeNull()
   })
 })
 

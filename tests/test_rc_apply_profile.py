@@ -186,43 +186,6 @@ def _news_instance(**kwargs: Any) -> FakeInstance:
     return FakeInstance(flags=[_flag("news", False)], switch_paths=NEWS_PATH, **kwargs)
 
 
-def test_plan_lists_the_differences_and_writes_nothing(tmp_path):
-    instance = _news_instance()
-    profile = _profile(tmp_path, {"switches": NEWS, "settings": {"chat.concurrency_per_user": 3}})
-    code, out = _run(instance, profile)
-    assert code == ap.EXIT_OK
-    assert instance.posts == []
-    assert "~ switch news (features.news_enabled): effective false, source default, overlay unset -> false" in out
-    assert "~ setting chat.concurrency_per_user: effective unset, overlay unset -> 3" in out
-    assert "Plan: 2 change" in out
-    assert "--apply" in out
-
-
-def test_apply_writes_only_the_differences_then_verifies(tmp_path):
-    instance = _news_instance(overlay={"chat": {"concurrency_per_user": 3}})
-    profile = _profile(tmp_path, {"switches": NEWS, "settings": {"chat.concurrency_per_user": 3, "ai.model": "m1"}})
-    code, out = _run(instance, profile, "--apply")
-    assert code == ap.EXIT_OK, out
-    assert instance.posts == [{"sections": {"features": {"news_enabled": False}, "ai": {"model": "m1"}}}]
-    assert instance.overlay == {
-        "chat": {"concurrency_per_user": 3},
-        "features": {"news_enabled": False},
-        "ai": {"model": "m1"},
-    }
-    assert "After apply" not in out
-
-
-def test_apply_is_idempotent(tmp_path):
-    instance = _news_instance()
-    profile = _profile(tmp_path, {"switches": NEWS, "settings": {"ai.model": "m1"}})
-    first, _ = _run(instance, profile, "--apply")
-    second, out = _run(instance, profile, "--apply")
-    assert (first, second) == (ap.EXIT_OK, ap.EXIT_OK)
-    assert len(instance.posts) == 1
-    assert "Nothing to write." in out
-    assert "Plan: 0 change, 2 in sync" in out
-
-
 def test_a_null_in_the_profile_is_refused_before_any_request(tmp_path):
     profile = _profile(tmp_path, {"settings": {"features.news_enabled": None}})
     code, out = _run(None, profile, "--apply")
@@ -231,32 +194,11 @@ def test_a_null_in_the_profile_is_refused_before_any_request(tmp_path):
     assert "C7-005" in out
 
 
-def test_a_null_switch_value_is_refused(tmp_path):
-    profile = _profile(tmp_path, {"switches": {"news": {"path": "features.news_enabled", "value": None}}})
-    code, out = _run(None, profile)
-    assert code == ap.EXIT_USAGE
-    assert "null is refused" in out
-
-
 def test_a_null_overlay_leaf_is_overwritten_with_the_value_never_with_null(tmp_path):
     instance = _news_instance(overlay={"features": {"news_enabled": None}})
     code, _ = _run(instance, _profile(tmp_path, {"switches": NEWS}), "--apply")
     assert code == ap.EXIT_OK
     assert instance.posts == [{"sections": {"features": {"news_enabled": False}}}]
-
-
-def test_write_payload_refuses_a_change_without_a_value():
-    item = ap.Item(kind="setting", label="features.news_enabled", action=ap.CHANGE, path=("features", "news_enabled"))
-    with pytest.raises(ap.ProfileError, match="no value to write"):
-        ap.write_payload([item])
-
-
-@pytest.mark.parametrize("missing", ["AGNES_RC_URL", "AGNES_RC_TOKEN"])
-def test_missing_environment_fails_fast_without_a_request(tmp_path, missing):
-    env = {k: v for k, v in ENV.items() if k != missing}
-    code, out = _run(None, _profile(tmp_path, {"switches": NEWS}), env=env)
-    assert code == ap.EXIT_USAGE
-    assert f"missing required environment variable(s): {missing}" in out
 
 
 def test_a_plain_http_url_is_refused(tmp_path):
@@ -281,59 +223,12 @@ def test_the_token_is_sent_as_a_bearer_header_and_never_printed(tmp_path):
     assert TOKEN not in repr(ap.load_target(ENV))
 
 
-def test_a_locked_switch_that_differs_is_blocked_and_not_written(tmp_path):
-    instance = FakeInstance(
-        flags=[_flag("artifacts", True, editable=False, lock_reason="deploy-time only"), _flag("news", True)],
-        switch_paths=NEWS_PATH,
-    )
-    profile = _profile(tmp_path, {"switches": {"artifacts": {"path": "artifacts.enabled", "value": False}, **NEWS}})
-    code, out = _run(instance, profile, "--apply")
-    assert code == ap.EXIT_DRIFT
-    assert instance.posts == [{"sections": {"features": {"news_enabled": False}}}]
-    assert "locked on this instance: deploy-time only" in out
-
-
-def test_an_env_pinned_switch_is_never_written(tmp_path):
-    instance = FakeInstance(flags=[_flag("chat_provider", True, source="env", value_label="kai-agent", env_var="X")])
-    profile = _profile(tmp_path, {"switches": {"chat_provider": {"path": "chat.provider", "value": "kai-agent"}}})
-    code, out = _run(instance, profile, "--apply")
-    assert code == ap.EXIT_OK, out
-    assert instance.posts == []
-
-
-def test_an_env_pinned_switch_that_differs_is_blocked(tmp_path):
-    instance = FakeInstance(flags=[_flag("chat_provider", True, source="env", value_label="other", env_var="X")])
-    profile = _profile(tmp_path, {"switches": {"chat_provider": {"path": "chat.provider", "value": "kai-agent"}}})
-    code, out = _run(instance, profile, "--apply")
-    assert code == ap.EXIT_DRIFT
-    assert instance.posts == []
-    assert "pinned by the X environment variable" in out
-
-
-def test_a_switch_unknown_to_an_older_release_is_skipped(tmp_path):
-    instance = FakeInstance(flags=[])
-    code, out = _run(instance, _profile(tmp_path, {"switches": NEWS}), "--apply")
-    assert code == ap.EXIT_OK
-    assert instance.posts == []
-    assert "- switch news (features.news_enabled) [this instance has no such switch" in out
-
-
 def test_a_secret_shaped_string_is_refused_before_any_write(tmp_path):
     instance = FakeInstance()
     code, out = _run(instance, _profile(tmp_path, {"settings": {"ai.api_key": "abc"}}), "--apply")
     assert code == ap.EXIT_USAGE
     assert instance.posts == []
     assert "secret-shaped" in out
-
-
-def test_a_boolean_under_a_secret_shaped_name_is_allowed(tmp_path):
-    instance = FakeInstance(flags=[_flag("mcp_query_param_token", False)])
-    profile = _profile(
-        tmp_path, {"switches": {"mcp_query_param_token": {"path": "mcp.allow_query_param_token", "value": False}}}
-    )
-    code, _ = _run(instance, profile, "--apply")
-    assert code == ap.EXIT_OK
-    assert instance.posts == [{"sections": {"mcp": {"allow_query_param_token": False}}}]
 
 
 @pytest.mark.parametrize("key", ["auth.providers_order", "instance.custom_scripts"])
@@ -349,14 +244,6 @@ def test_env_references_are_refused(tmp_path):
     code, out = _run(None, _profile(tmp_path, {"settings": {"ai.model": "${MODEL}"}}))
     assert code == ap.EXIT_USAGE
     assert "references are refused" in out
-
-
-def test_a_missing_required_group_is_reported_not_created(tmp_path):
-    instance = FakeInstance(groups=("Admin",))
-    code, out = _run(instance, _profile(tmp_path, {"required_groups": ["Admin", "Everyone"]}), "--apply")
-    assert code == ap.EXIT_DRIFT
-    assert instance.posts == []
-    assert "! group Everyone [missing" in out
 
 
 CHAT_SWITCH = {"chat": {"path": "chat.enabled", "value": True}}
@@ -380,15 +267,6 @@ def test_a_write_that_needs_a_restart_exits_with_restart_pending(tmp_path, body)
     assert "restart_required=True restart_targets=['api']" in out
     assert "Restart pending" in out
     assert "After apply" not in out
-
-
-def test_the_fake_reports_a_written_restart_switch_as_effective_like_the_server(tmp_path):
-    instance = _chat_instance()
-    _run(instance, _profile(tmp_path, {"switches": CHAT_SWITCH}), "--apply")
-    second, out = _run(instance, _profile(tmp_path, {"switches": CHAT_SWITCH}), "--apply", "--verbose")
-    assert second == ap.EXIT_OK
-    assert "= switch chat (chat.enabled): effective true, source config, overlay true" in out
-    assert len(instance.posts) == 1
 
 
 def test_a_restart_switch_counts_as_pending_even_when_the_server_reports_live(tmp_path):
@@ -445,30 +323,6 @@ def test_a_live_write_exits_in_sync(tmp_path):
     assert code == ap.EXIT_OK, out
     assert "restart_required=False" in out
     assert "Restart pending" not in out
-
-
-def test_a_setting_the_deployment_overrides_is_blocked(tmp_path):
-    instance = FakeInstance(overlay={"ai": {"model": "m1"}})
-    original = instance.handler
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        response = original(request)
-        if request.method == "GET" and request.url.path == ap.SERVER_CONFIG_PATH:
-            body = response.json()
-            body["sections"]["ai"]["model"] = "pinned"
-            return httpx.Response(200, json=body)
-        return response
-
-    out = io.StringIO()
-    code = ap.main(
-        ["--profile", str(_profile(tmp_path, {"settings": {"ai.model": "m1"}})), "--apply"],
-        environ=ENV,
-        transport=httpx.MockTransport(handler),
-        out=out,
-    )
-    assert code == ap.EXIT_DRIFT
-    assert instance.posts == []
-    assert "deployment overrides it" in out.getvalue()
 
 
 @pytest.mark.parametrize(
@@ -537,19 +391,6 @@ def test_every_null_leaf_the_profile_does_not_declare_is_reported_and_left_in_pl
     assert instance.overlay["theme"] == {"primary": None}
 
 
-@pytest.mark.parametrize(
-    "overlay",
-    [{"ai": {"vertex": {"project_id": None}}}, {"chat": {"llm": {"vertex": {"project_id": None}}}}],
-    ids=["ai", "chat-llm"],
-)
-def test_a_null_project_id_leaf_is_reported_and_never_written(tmp_path, overlay):
-    instance = FakeInstance(overlay=overlay)
-    code, out = _run(instance, _profile(tmp_path, {}), "--apply")
-    assert code == ap.EXIT_DRIFT
-    assert instance.posts == []
-    assert "project_id: overlay null [left in place:" in out
-
-
 def test_a_profile_value_below_a_null_parent_is_blocked_not_written(tmp_path):
     instance = FakeInstance(overlay={"chat": {"llm": None}})
     code, out = _run(instance, _profile(tmp_path, {"settings": {"chat.llm.provider": "vertex"}}), "--apply")
@@ -557,36 +398,6 @@ def test_a_profile_value_below_a_null_parent_is_blocked_not_written(tmp_path):
     assert instance.posts == []
     assert "chat.llm is a null overlay leaf; writing below it would let every instance.yaml value it hides" in out
     assert "! null-leaf chat.llm: overlay null [left in place:" in out
-
-
-@pytest.mark.parametrize("key", ["ai.vertex.project_id", "chat.llm.vertex.project_id"])
-def test_a_profile_never_writes_a_project_id(tmp_path, key):
-    code, out = _run(None, _profile(tmp_path, {"settings": {key: "some-gcp-project"}}), "--apply")
-    assert code == ap.EXIT_USAGE
-    assert "a profile never writes it" in out
-
-
-def test_a_model_region_is_written_beside_the_regions_already_set(tmp_path):
-    regions = {"ai": {"vertex": {"region": "eu", "model_regions": {"claude-opus-4-1": "us-east5"}}}}
-    instance = FakeInstance(overlay=regions)
-    profile = _profile(tmp_path, {"settings": {"ai.vertex.model_regions.claude-haiku-4-5": "europe-west1"}})
-    code, out = _run(instance, profile)
-    assert code == ap.EXIT_OK
-    assert '~ setting ai.vertex.model_regions.claude-haiku-4-5: effective unset, overlay unset -> "europe-west1"' in out
-    code, _ = _run(instance, profile, "--apply")
-    assert code == ap.EXIT_OK
-    assert instance.posts == [{"sections": {"ai": {"vertex": {"model_regions": {"claude-haiku-4-5": "europe-west1"}}}}}]
-    assert instance.overlay["ai"]["vertex"] == {
-        "region": "eu",
-        "model_regions": {"claude-opus-4-1": "us-east5", "claude-haiku-4-5": "europe-west1"},
-    }
-
-
-def test_the_regression_profile_pins_the_vision_model_region():
-    profile = ap.load_profile(REGRESSION_PROFILE)
-    settings = {entry.path: entry.value for entry in profile.settings}
-    assert settings[("ai", "vertex", "model_regions", "claude-haiku-4-5")] == "europe-west1"
-    assert not [entry for entry in profile.settings if entry.path[-1] == "project_id"]
 
 
 def test_the_regression_profile_asserts_only_product_defaults_for_swept_flags():

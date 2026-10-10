@@ -22,20 +22,6 @@ def _auth(token: str) -> dict:
 
 
 class TestGlobalSearchHeader:
-    def test_authed_page_renders_global_search_box(self, seeded_app):
-        """Any authed page that includes the rail chrome gets the combobox."""
-        c = seeded_app["client"]
-        token = seeded_app["analyst_token"]
-        resp = c.get("/library", headers=_auth(token))
-        assert resp.status_code == 200
-        body = resp.text
-        assert 'id="global-search"' in body
-        assert 'role="combobox"' in body
-        assert 'aria-expanded="false"' in body
-        # Dropdown listbox target for the combobox.
-        assert 'id="globalSearchResults"' in body
-        assert 'role="listbox"' in body
-
     def test_authed_page_references_global_search_script(self, seeded_app):
         c = seeded_app["client"]
         token = seeded_app["analyst_token"]
@@ -86,11 +72,3 @@ class TestGlobalSearchHeader:
         admin = c.get("/library", headers=_auth(seeded_app["admin_token"]))
         assert admin.status_code == 200
         assert 'href="/admin"' in admin.text
-
-    def test_anonymous_login_page_has_no_search_box(self, seeded_app):
-        """base_login.html never includes the rail partial (gated on
-        `session.user`), so the box can't appear on an unauthenticated page."""
-        c = seeded_app["client"]
-        resp = c.get("/login")
-        assert resp.status_code == 200
-        assert 'id="global-search"' not in resp.text

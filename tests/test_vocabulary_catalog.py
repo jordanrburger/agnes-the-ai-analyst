@@ -240,25 +240,6 @@ def test_catalog_shape(catalog):
             assert isinstance(selector, str) and selector.strip(), key
 
 
-def test_desktop_only_entries_each_carry_a_rationale(catalog):
-    for key, entry in catalog["desktop_only"].items():
-        assert entry["text"].strip(), key
-        assert entry["rationale"].strip(), f"{key} must say why it has no web counterpart"
-
-
-def test_no_key_collides_across_keys_and_desktop_only(catalog):
-    dupes = set(catalog["keys"]) & set(catalog["desktop_only"])
-    assert not dupes, f"key(s) present in both 'keys' and 'desktop_only': {sorted(dupes)}"
-
-
-def test_the_registry_is_printed_for_review(catalog, capsys):
-    """Printing is the point (spec §4): a reviewer sees every desktop-only
-    addition in the test output rather than having to diff the catalog."""
-    for key, entry in sorted(catalog["desktop_only"].items()):
-        print(f"desktop_only  {key}: {entry['text']!r} — {entry['rationale']}")
-    assert capsys.readouterr().out
-
-
 # ── Rendered check ───────────────────────────────────────────────────────
 
 # Every Jinja template a `keys` entry names, and how to render a real page

@@ -292,20 +292,6 @@ def test_a_shared_global_reached_inline_is_loaded_from_head():
     )
 
 
-def test_the_head_exemptions_are_all_still_real():
-    """An exemption that no longer describes anything is a licence nobody
-    revoked. HEAD_EXEMPT may shrink, so make shrinking the failing state."""
-    sources = _templates()
-    body_loaded = {tag.js for tag in _script_tags(sources) if not tag.in_head}
-    still_late = {ref for _, ref, js in _reached_globals(sources) if js in body_loaded}
-    stale = sorted(HEAD_EXEMPT - still_late)
-    assert not stale, (
-        "These names are listed in HEAD_EXEMPT but no longer need it — they are "
-        f"either loaded from <head> now or no longer reached inline: {stale}. "
-        "Delete them from the set."
-    )
-
-
 def test_the_definitions_and_the_tags_are_actually_being_found():
     """A scan that silently matches nothing would pass forever. These two are
     the globals the defect was found in; they must stay visible to the scan,

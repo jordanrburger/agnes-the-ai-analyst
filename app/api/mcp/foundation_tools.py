@@ -1455,6 +1455,9 @@ _METRIC_INDEX_FIELDS: frozenset[str] = frozenset(
         "synonyms",
         "table_name",
         "tables",
+        "domain",
+        "model",
+        "approval",
     }
 )
 
@@ -2129,7 +2132,16 @@ def register_foundation_tools(
             return r.json()
 
     @tool(read_only=True)
-    async def metrics_list(category: str = "", offset: int = 0) -> dict:
+    async def metrics_list(
+        category: str = "",
+        offset: int = 0,
+        query: str = "",
+        domain: str = "",
+        source: str = "",
+        owner: str = "",
+        state: str = "",
+        attention: bool = False,
+    ) -> dict:
         """List the registered business metrics you can see (RBAC-filtered).
 
         The metric REGISTRY — canonical definitions an admin imported
@@ -2161,12 +2173,32 @@ def register_foundation_tools(
                       (default) lists every category.
             offset:   Where to resume, from a previous response's
                       ``metrics_next_offset``. Default 0, the first page.
+            query:    Optional search over names, synonyms, descriptions and
+                      exact ids.
+            domain:   Optional business domain filter.
+            source:   Optional source filter (e.g. ``manual``).
+            owner:    Optional ``mine``, ``unassigned`` or ``all``; adds each
+                      metric's ``approval`` block.
+            state:    Optional approval state, ``approved``, ``lapsed`` or
+                      ``none``; adds each metric's ``approval`` block.
+            attention: Only metrics whose approval needs the caller.
 
         Mirrors ``GET /api/metrics`` and ``agnes catalog --metrics``.
         """
-        params = {"category": category} if category else None
+        params = {"category": category} if category else {}
+        narrowing = {
+            "q": query,
+            "domain": domain,
+            "source": source,
+            "owner": owner,
+            "state": state,
+            "preset": "attention" if attention else "",
+        }
+        narrowing = {k: v for k, v in narrowing.items() if v}
+        if narrowing:
+            params.update({"view": "summary", "include": "approval", **narrowing})
         async with httpx.AsyncClient() as c:
-            r = await c.get(f"{base_url}/api/metrics", headers=headers_fn(), params=params, timeout=30)
+            r = await c.get(f"{base_url}/api/metrics", headers=headers_fn(), params=params or None, timeout=30)
             _raise_for_status_with_detail(r)
             payload = r.json()
         if not isinstance(payload, dict) or not isinstance(payload.get("metrics"), list):
@@ -2236,7 +2268,10 @@ def register_foundation_tools(
         This is the definition to ADAPT — never write your own calculation
         for a metric that is registered here. Carries `sql`, `description`,
         `grain`, `dimensions`, the tables it reads, `notes` (caveats, and any
-        pre-built breakdown variants) and `sql_variants`.
+        pre-built breakdown variants) and `sql_variants`. The `approval` block
+        says whether the number is verified: `state` is `approved` (an owner
+        or admin vouched for the current definition and `contract`), `lapsed`
+        (it was approved but the definition changed since) or `none`.
 
         Args:
             metric_id: The metric's id as `metrics_list` reports it, i.e.
@@ -4644,7 +4679,9 @@ def register_foundation_tools(
 
         Returns the ``GET /api/store/entities/{id}/status`` payload:
         ``{entity_id, name, type, visibility_status, version_no, submission,
-        hint}``.
+        hint}``. A blocked ``submission`` carries ``findings`` (severity, file,
+        message, fix_hint) and ``content_quality`` (verdict plus issues with a
+        rewrite hint) — what to fix before submitting an update.
         """
         async with httpx.AsyncClient() as c:
             r = await c.get(

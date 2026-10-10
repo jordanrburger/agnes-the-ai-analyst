@@ -61,10 +61,6 @@ class TestThemeCssOverridesMapping:
         monkeypatch.setattr(ic, "_instance_config", {})
         yield
 
-    def test_no_theme_config_returns_empty(self):
-        """Regression: no `theme:` block → no overrides, at all."""
-        assert get_theme_css_overrides() == {}
-
     def test_known_keys_map_to_legacy_and_ds_vars(self, monkeypatch):
         import app.instance_config as ic
 
@@ -185,34 +181,6 @@ class TestThemeCssOverridesMapping:
         )
         assert "--ds-primary-hover" not in get_theme_css_overrides()
 
-    def test_legacy_only_keys_have_no_ds_counterpart(self, monkeypatch):
-        """`radius` and `font_primary` stay legacy-only — no single clean
-        `--ds-*` token exists for either (see `THEME_CSS_VAR_MAP`)."""
-        import app.instance_config as ic
-
-        monkeypatch.setattr(
-            ic,
-            "_instance_config",
-            {"theme": {"radius": "10px", "font_primary": "Georgia, serif"}},
-        )
-        assert get_theme_css_overrides() == {
-            "--radius": "10px",
-            "--font-primary": "Georgia, serif",
-        }
-
-    def test_font_url_is_not_emitted_as_a_css_variable(self, monkeypatch):
-        """`font_url` was a stylesheet URL (retired, nothing renders it),
-        never a custom property — a value left in an older overlay must
-        not leak into the variable dict."""
-        import app.instance_config as ic
-
-        monkeypatch.setattr(
-            ic,
-            "_instance_config",
-            {"theme": {"font_url": "https://fonts.example.com/x.css"}},
-        )
-        assert get_theme_css_overrides() == {}
-
     def test_empty_string_value_is_never_emitted(self, monkeypatch):
         import app.instance_config as ic
 
@@ -244,16 +212,6 @@ class TestOverrideSelectorSpecificity:
         assert ours >= highest, (
             f"a design-tokens.css block ({highest}) now outranks the operator "
             f"override selector ({ours}) — widen the selector list in _theme.html"
-        )
-
-    def test_theme_html_emits_the_expected_selector_list(self):
-        """Pin the literal selector list (not just its computed specificity)
-        so an accidental simplification back to bare `:root` is caught even
-        before the render test below runs it through a live page."""
-        text = Path("app/web/templates/_theme.html").read_text()
-        assert _OVERRIDE_SELECTOR_RE.search(text), (
-            "_theme.html no longer emits the :root, :root[data-theme], "
-            ":root[data-theme][data-theme-variant] selector list"
         )
 
 

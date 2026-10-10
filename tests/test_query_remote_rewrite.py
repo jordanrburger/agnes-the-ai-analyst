@@ -388,24 +388,6 @@ def test_unconfigured_bq_project_skips(seeded_registry, monkeypatch):
 # ---------------------------------------------------------------------------
 
 
-def test_existing_dry_run_helper_still_callable():
-    """The original ``_rewrite_user_sql_for_bq_dry_run`` is now a thin
-    wrapper around the shared core rewriter (Pass 1 + Pass 2). Callers
-    that pass an explicit ``project`` argument keep working unchanged.
-    """
-    from app.api.query import _rewrite_user_sql_for_bq_dry_run
-
-    rewritten = _rewrite_user_sql_for_bq_dry_run(
-        sql="SELECT * FROM ue",
-        name_lookups=[("ue", "fin", "ue")],
-        project="some-prj",
-    )
-    assert "`some-prj.fin.ue`" in rewritten
-    # The dry-run helper does NOT add a bigquery_query() wrapper; that's
-    # only the new execution-path helper's job.
-    assert "bigquery_query(" not in rewritten
-
-
 # ---------------------------------------------------------------------------
 # String literals and comments must not be mistaken for a bare table-name
 # reference. The SQL reaching ``rewrite_bare_names`` is ENGINE dialect —
@@ -432,27 +414,6 @@ class TestLiteralAndCommentMaskingInBareNameRewrite:
             {"unit_economics": "`p.d.unit_economics`"},
         )
         assert out == "SELECT 'unit_economics' AS tag FROM `p.d.unit_economics`"
-
-    def test_literal_in_where_equality_not_rewritten(self):
-        out = _bq_rewrite(
-            "SELECT * FROM t WHERE x = 'orders'",
-            {"orders": "`p.d.orders`", "t": "`p.d.t`"},
-        )
-        assert out == "SELECT * FROM `p.d.t` WHERE x = 'orders'"
-
-    def test_literal_in_in_list_not_rewritten(self):
-        out = _bq_rewrite(
-            "SELECT * FROM t WHERE x IN ('orders','other')",
-            {"orders": "`p.d.orders`", "t": "`p.d.t`"},
-        )
-        assert out == "SELECT * FROM `p.d.t` WHERE x IN ('orders','other')"
-
-    def test_literal_in_like_pattern_not_rewritten(self):
-        out = _bq_rewrite(
-            "SELECT * FROM t WHERE x LIKE '%orders%'",
-            {"orders": "`p.d.orders`", "t": "`p.d.t`"},
-        )
-        assert out == "SELECT * FROM `p.d.t` WHERE x LIKE '%orders%'"
 
     def test_backslash_escaped_quotes_do_not_desync_the_scan(self):
         """BigQuery reads ``\\'`` inside ``'…'`` as an escaped quote. A

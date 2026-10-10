@@ -94,6 +94,10 @@ function text(raw: unknown): string | undefined {
   return typeof value === 'string' && value.trim() !== '' ? value.trim() : undefined
 }
 
+function topicOf(raw: unknown): string | undefined {
+  return text(raw)?.toLowerCase().split(/\s+/).join(' ')
+}
+
 function flag(raw: unknown): boolean {
   return raw === true || raw === 'true' || raw === '1' || raw === 1
 }
@@ -155,7 +159,9 @@ export function validateSearch(raw: Record<string, unknown>): FiltersSearch {
               : undefined
           : key === 'data' && flag(raw.live)
             ? LIVE_DATA
-            : undefined
+            : key === 'topic'
+              ? topicOf(raw.keyword)
+              : undefined
     if (legacy && !values.includes(legacy)) values.push(legacy)
     const joined = joinValues(values)
     if (joined) out[key] = joined
@@ -185,7 +191,7 @@ export function validateSearch(raw: Record<string, unknown>): FiltersSearch {
   return out
 }
 
-const LEGACY_KEYS = new Set(['made_by', 'live', 'tag'])
+const LEGACY_KEYS = new Set(['made_by', 'live', 'tag', 'keyword'])
 
 export function nextSearch(next: FiltersSearch): FiltersSearch {
   return validateSearch(
@@ -264,6 +270,9 @@ export function listQuery(search: FiltersSearch): ListQuery {
   if (search.watching) query.watching = true
   const tags = tagsOf(search)
   if (tags.length > 0 && search.tagmatch !== 'any') query.tag = tags[0]
+  const topics = splitValues(search.topic)
+  if (topics.length === 1 || (topics.length > 1 && search.topicmatch === 'all'))
+    query.keyword = topics[0]
   return query
 }
 

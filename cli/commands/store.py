@@ -352,6 +352,25 @@ _TERMINAL_SUBMISSION_STATUSES = {
 }
 
 
+def _print_review_findings(sub: dict) -> None:
+    findings = sub.get("findings") or []
+    if findings:
+        typer.echo("  findings:")
+    for f in findings:
+        where = f" {f['file']}:" if f.get("file") else ""
+        typer.echo(f"    [{f.get('severity') or '?'}]{where} {f.get('message') or f.get('category') or ''}")
+        if f.get("fix_hint"):
+            typer.echo(f"      fix: {f['fix_hint']}")
+    quality = sub.get("content_quality") or {}
+    if quality.get("verdict") in ("fail", "unknown"):
+        typer.echo(f"  content quality: {quality['verdict']}")
+        for issue in quality.get("issues") or []:
+            field = f" [{issue['field']}]" if issue.get("field") else ""
+            typer.echo(f"    {issue.get('file') or '<bundle>'}{field}: {issue.get('issue') or ''}")
+            if issue.get("hint"):
+                typer.echo(f"      fix: {issue['hint']}")
+
+
 def _print_status(body: dict) -> str:
     sub = body.get("submission") or {}
     status = sub.get("status") or body.get("visibility_status") or "unknown"
@@ -360,6 +379,7 @@ def _print_status(body: dict) -> str:
     typer.echo(f"  submission: {status}" + (f"  error: {sub['error']}" if sub.get("error") else ""))
     if sub.get("summary"):
         typer.echo(f"  summary: {sub['summary']}")
+    _print_review_findings(sub)
     if body.get("hint"):
         typer.echo(f"  hint: {body['hint']}")
     return status
