@@ -39,9 +39,6 @@ _ROLES = ("admin", "km_admin", "analyst", "viewer", "anonymous")
 _KNOWN_DIVERGENCES = {
     ("/admin/store/submissions/{submission_id}", role): "no /_legacy twin is registered for this route"
     for role in _ROLES
-} | {
-    ("/apps/detail/{slug}", role): "the SPA data_app lookup ignores access; the Jinja twin answers 403"
-    for role in ("km_admin", "analyst", "viewer")
 }
 
 
