@@ -4058,9 +4058,12 @@ in `src/artifacts/viewer_authors.py`.
   a new version authored by the **target owner**, never by the original
   author: the target owner must be an approved author, and the copied version
   needs a fresh security review before any viewer data reaches it. *Check:*
-  `tests/test_artifacts_invariants.py` guards the write path; which actor a
-  new caller passes to `_write_version` is a review item, since no structural
-  check can tell a target owner from a source author.
+  `tests/test_artifacts_invariants.py` guards the write path and freezes the
+  callers that pass an `actor` into `ArtifactsService.create` /
+  `set_data_settings` (`ACTOR_SITES`), so a new clone, import or hand-over
+  caller fails the test until its author reads this rule. Which actor such a
+  caller passes is still a review item, since no structural check can tell a
+  target owner from a source author.
 - **ART-3 — Viewer data is served only while the version's author is
   approved.** Checked against current group membership on every read
   (`version_author_approved`); removing someone from the group holds the data

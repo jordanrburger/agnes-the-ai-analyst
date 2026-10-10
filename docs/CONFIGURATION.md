@@ -149,6 +149,13 @@ once one exists.
 
 ---
 
+## Adding a configuration value or secret
+
+| Rule | Check |
+|---|---|
+| A setting the `artifacts:` resolver reads is declared in `app/api/admin.py` `_KNOWN_FIELDS` (and its `_ARTIFACTS_EDITABLE_*_KEYS` set), or listed in the test's `NOT_EDITABLE` allowlist with the reason it stays file-only | `tests/test_artifacts_config_editable.py` |
+| Other sections: declared in `_KNOWN_FIELDS`, read with `get_value(...)` inside the function that uses it | review only (`REVIEW.md` → Paved paths) |
+
 ## Config ownership map
 
 Every knob has exactly one process that writes it after an instance is up and

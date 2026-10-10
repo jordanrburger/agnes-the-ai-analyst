@@ -1,0 +1,226 @@
+from __future__ import annotations
+
+import ast
+from pathlib import Path
+
+import app.instance_config as instance_config
+from app.api import admin
+
+ROOT = Path(__file__).resolve().parents[1]
+INSTANCE_CONFIG = ROOT / "app" / "instance_config.py"
+READER_FILES = (
+    [INSTANCE_CONFIG]
+    + sorted((ROOT / "src" / "artifacts").glob("*.py"))
+    + sorted((ROOT / "app" / "api").glob("artifacts*.py"))
+)
+
+NOT_EDITABLE: dict[tuple[str, ...], str] = {
+    ("enabled",): "locked switch: turning the feature on needs a reader host and a bucket",
+    ("host",): "reader hostname is startup-owned and validated by validate_artifacts",
+    ("default_visibility",): "instance-wide sharing default not yet exposed in the admin panel",
+    ("reader_menu_default",): "reader-menu default not yet exposed in the admin panel",
+    ("upload_grace_seconds",): "upload grace window not yet exposed in the admin panel",
+    ("summaries", "llm_enabled"): "sends document text to the AI provider, deliberately not runtime-editable",
+    ("summaries", "suggest_per_minute"): "rate limit not yet exposed in the admin panel",
+    ("summaries", "suggest_timeout_seconds"): "model budget not yet exposed in the admin panel",
+    ("code_review", "enabled"): "security review switch, deliberately not runtime-editable",
+    ("code_review", "timeout_seconds"): "review tuning not yet exposed in the admin panel",
+    ("code_review", "max_input_chars"): "review tuning not yet exposed in the admin panel",
+    ("code_review", "chunk_chars"): "review tuning not yet exposed in the admin panel",
+    ("code_review", "rerun_limit"): "review tuning not yet exposed in the admin panel",
+    ("code_review", "rerun_window_seconds"): "review tuning not yet exposed in the admin panel",
+    ("code_review", "error_cooldown_seconds"): "review tuning not yet exposed in the admin panel",
+    ("object_store", "backend"): "storage backend is startup-owned",
+    ("object_store", "root"): "local store root is startup-owned",
+    ("object_store", "prefix"): "storage layout is startup-owned",
+    ("object_store", "bucket"): "bucket is startup-owned",
+    ("object_store", "access_key_env"): "legacy credential indirection, credentials live in the vault",
+    ("object_store", "secret_key_env"): "legacy credential indirection, credentials live in the vault",
+}
+
+NOT_EDITABLE_PREFIXES: dict[tuple[str, ...], str] = {
+    ("limits",): "size and rate caps not yet exposed; only limits.form_response_max_bytes is editable",
+    ("design_systems",): "design-system caps are not yet exposed in the admin panel",
+}
+
+
+def _str_args(call: ast.Call) -> tuple[str, ...] | None:
+    out = []
+    for arg in call.args:
+        if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
+            out.append(arg.value)
+        else:
+            break
+    return tuple(out)
+
+
+def _is_name(node: ast.AST, name: str) -> bool:
+    return isinstance(node, ast.Name) and node.id == name
+
+
+def _get_call_target(call: ast.AST) -> tuple[ast.AST, str] | None:
+    if not (
+        isinstance(call, ast.Call)
+        and isinstance(call.func, ast.Attribute)
+        and call.func.attr == "get"
+        and call.args
+        and isinstance(call.args[0], ast.Constant)
+        and isinstance(call.args[0].value, str)
+    ):
+        return None
+    receiver = call.func.value
+    if isinstance(receiver, ast.BoolOp):
+        receiver = receiver.values[0]
+    return receiver, call.args[0].value
+
+
+def _artifacts_config_paths(func: ast.FunctionDef) -> set[tuple[str, ...]]:
+    scope: dict[str, tuple[str, ...]] = {"raw": ()}
+    paths: set[tuple[str, ...]] = set()
+
+    def resolve(receiver: ast.AST) -> tuple[str, ...] | None:
+        if isinstance(receiver, ast.Name):
+            return scope.get(receiver.id)
+        target = _get_call_target(receiver)
+        if target is None:
+            return None
+        inner, key = target
+        base = resolve(inner)
+        return None if base is None else (*base, key)
+
+    for node in ast.walk(func):
+        if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
+            value = node.value.body if isinstance(node.value, ast.IfExp) else node.value
+            resolved = resolve(value)
+            if resolved is not None and resolved:
+                scope[node.targets[0].id] = resolved
+    for node in ast.walk(func):
+        target = _get_call_target(node)
+        if target is None:
+            continue
+        base = resolve(target[0])
+        if base is not None:
+            paths.add((*base, target[1]))
+    parents = {p[:i] for p in paths for i in range(1, len(p))}
+    return {p for p in paths if p not in parents}
+
+
+def _read_paths() -> set[tuple[str, ...]]:
+    paths: set[tuple[str, ...]] = set()
+    for file in READER_FILES:
+        tree = ast.parse(file.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.FunctionDef) and node.name == "artifacts_config" and file == INSTANCE_CONFIG:
+                paths |= _artifacts_config_paths(node)
+            if isinstance(node, ast.FunctionDef) and node.name == "artifacts_object_store_config":
+                for inner in ast.walk(node):
+                    if isinstance(inner, ast.Call) and _is_name(inner.func, "_v"):
+                        strs = _str_args(inner)
+                        if strs:
+                            paths.add(("object_store", strs[0]))
+            if not isinstance(node, ast.Call):
+                continue
+            func = node.func
+            if isinstance(func, ast.Name) and func.id == "_artifacts_section":
+                strs = _str_args(node)
+                if len(strs) >= 2:
+                    paths.add(strs)
+            if isinstance(func, ast.Name) and func.id == "get_value":
+                strs = _str_args(node)
+                if len(strs) >= 2 and strs[0] == "artifacts":
+                    paths.add(strs[1:])
+    for key in instance_config._ARTIFACTS_LIMIT_DEFAULTS:
+        paths.add(("limits", key))
+    for key in instance_config._ARTIFACTS_DS_LIMIT_DEFAULTS:
+        paths.add(("design_systems", key))
+    return paths
+
+
+def _declared_paths() -> set[tuple[str, ...]]:
+    out: set[tuple[str, ...]] = set()
+
+    def walk(prefix: tuple[str, ...], fields: dict) -> None:
+        for name, spec in fields.items():
+            if spec.get("kind") == "object" and "fields" in spec:
+                walk((*prefix, name), spec["fields"])
+            else:
+                out.add((*prefix, name))
+
+    walk((), admin._KNOWN_FIELDS["artifacts"])
+    return out
+
+
+def _allowlisted(path: tuple[str, ...]) -> bool:
+    if path in NOT_EDITABLE:
+        return True
+    return any(path[: len(prefix)] == prefix for prefix in NOT_EDITABLE_PREFIXES)
+
+
+def _undeclared(read: set[tuple[str, ...]], declared: set[tuple[str, ...]]) -> list[str]:
+    return sorted(".".join(p) for p in read if p not in declared and not _allowlisted(p))
+
+
+def _message(keys: list[str]) -> str:
+    return (
+        "artifacts settings read by the config resolver are not editable in /admin/server-config: "
+        + ", ".join(f"artifacts.{k}" for k in keys)
+        + ". Declare each in app/api/admin.py _KNOWN_FIELDS['artifacts'] and in the matching "
+        "_ARTIFACTS_EDITABLE_*_KEYS set (docs/CONFIGURATION.md), or add it to NOT_EDITABLE in "
+        "tests/test_artifacts_config_editable.py with the reason it must stay file-only."
+    )
+
+
+def test_every_artifacts_setting_the_resolver_reads_is_admin_editable() -> None:
+    undeclared = _undeclared(_read_paths(), _declared_paths())
+    assert not undeclared, _message(undeclared)
+
+
+def test_allowlist_has_no_stale_entries() -> None:
+    read = _read_paths()
+    declared = _declared_paths()
+    stale = sorted(".".join(p) for p in NOT_EDITABLE if p not in read or p in declared)
+    assert not stale, (
+        "NOT_EDITABLE lists keys that are no longer read or are now declared; remove them: " + ", ".join(stale)
+    )
+
+
+def test_declared_keys_are_accepted_by_the_save_validator() -> None:
+    sets = {
+        "code_review": admin._ARTIFACTS_EDITABLE_CODE_REVIEW_KEYS,
+        "status_bars": admin._ARTIFACTS_EDITABLE_STATUS_BARS_KEYS,
+        "expiry_reminders": admin._ARTIFACTS_EDITABLE_EXPIRY_REMINDERS_KEYS,
+        "usage_telemetry": admin._ARTIFACTS_EDITABLE_USAGE_TELEMETRY_KEYS,
+        "chat": admin._ARTIFACTS_EDITABLE_CHAT_KEYS,
+        "object_store": admin._ARTIFACTS_EDITABLE_OBJECT_STORE_KEYS,
+        "limits": admin._ARTIFACTS_EDITABLE_LIMITS_KEYS,
+    }
+    missing = []
+    for path in _declared_paths():
+        if path[0] not in admin._ARTIFACTS_EDITABLE_TOP_KEYS:
+            missing.append(".".join(path))
+        elif len(path) == 2 and path[1] not in sets[path[0]]:
+            missing.append(".".join(path))
+    assert not missing, (
+        "declared in _KNOWN_FIELDS['artifacts'] but refused by _validate_artifacts_section; add to the matching "
+        "_ARTIFACTS_EDITABLE_* set: " + ", ".join(missing)
+    )
+
+
+def test_planted_undeclared_key_is_caught() -> None:
+    planted = _read_paths() | {("status_bars", "planted_new_key")}
+    assert _undeclared(planted, _declared_paths()) == ["status_bars.planted_new_key"]
+    assert "artifacts.status_bars.planted_new_key" in _message(["status_bars.planted_new_key"])
+
+
+def test_resolver_scan_finds_the_known_paths() -> None:
+    read = _read_paths()
+    for expected in [
+        ("enabled",),
+        ("status_bars", "draft"),
+        ("usage_telemetry", "scope"),
+        ("chat", "selection_images"),
+        ("download_mode",),
+        ("object_store", "region"),
+        ("limits", "form_response_max_bytes"),
+    ]:
+        assert expected in read, f"scanner no longer sees artifacts.{'.'.join(expected)}"
