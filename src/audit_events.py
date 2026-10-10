@@ -1590,6 +1590,9 @@ CATALOG: dict[str, AuditEvent] = {
     "certified_query.owner_remove": AuditEvent(
         "certified_query.owner_remove", "mutation", "An admin removed the owner of a certified query."
     ),
+    "certified_query.check_request": AuditEvent(
+        "certified_query.check_request", "mutation", "An admin queued an immediate check of a certified query."
+    ),
     "metric_definition.delete": AuditEvent(
         "metric_definition.delete", "mutation", "A business metric definition was deleted."
     ),

@@ -1211,6 +1211,10 @@ _EXEMPT: dict[str, str] = {
         "admin assignment of a certified query's owner, reached by `agnes certified-query owner`; governance "
         "writes are never agent-callable, so there is no MCP tool"
     ),
+    "/api/admin/certified-queries/{query_id}/check": (
+        "an admin queues an immediate check of a certified query, reached by `agnes certified-query check`; "
+        "it spends the owner's query budget and is never agent-callable, so there is no MCP tool"
+    ),
     "/api/admin/store/submissions": (
         "listing exposes the moderation queue, including blocked content and reviewer findings; "
         "admins read it with `agnes admin store submissions list`, no MCP tool"

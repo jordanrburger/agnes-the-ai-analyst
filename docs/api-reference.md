@@ -5358,6 +5358,7 @@ credential-provisioning exemption in CONTRIBUTING.md.
 - /api/certified-queries/{query_id}/certification
 - /api/certified-queries/{query_id}/certification/revoke
 - /api/admin/certified-query-owners/{query_id}
+- /api/admin/certified-queries/{query_id}/check
 
 A certified query is a parameterised SELECT with the `question` it answers and an
 owner who has checked it against a reference result. `{query_id}` is the query's id
@@ -5415,8 +5416,23 @@ With an outermost ORDER BY the rows compare position by position; otherwise as a
 multiset that keeps duplicates. A tolerance above 0 on a result of several rows
 needs an outermost ORDER BY (`422 order_by_required`).
 
+Daily check. A certification of a query an artifact uses (rows in
+`artifact_certified_query_usage`, filled by the artifact integration) is re-run every day at
+02:30 UTC by the `certified-queries-check` job: the reference parameters run as the
+certification's owner, freshly resolved and active, with the same limits as certifying, and the
+result is compared with the stored expected result. The outcome (`ok`, `mismatch` or `error`,
+with a reason code and counts, never cell values) is recorded only while that certification is
+still the query's current one and only if the run started after the last recorded check, so an
+older job never overwrites a newer outcome. `GET /api/certified-queries/{query_id}` returns it as
+`check`: `health` is `healthy`, `missing` (no check yet) or `lapsed` with `reason` `mismatch`,
+`error`, `overdue` (last check older than 26 hours), `revoked` or `stale`; `status` and
+`last_check_at` are the last recorded check. The owner gets an inbox notification when the status
+changes to `mismatch` or `error` and when it recovers, not on repeats.
+`POST /api/admin/certified-queries/{query_id}/check` (admin) answers `202` after queueing an
+immediate check of the current certification (`404 no_active_certification` when there is none).
+
 Audited as `certified_query.create`, `.update`, `.delete`, `.certify`, `.revoke`,
-`.owner_assign` and `.owner_remove`; the audit rows hold ids and hashes, never SQL or
+`.owner_assign`, `.owner_remove` and `.check_request`; the audit rows hold ids and hashes, never SQL or
 results. The CLI is `agnes certified-query`; agents read through the MCP tools
 `certified_queries_list` and `certified_query_get` (the reference result is not returned).
 

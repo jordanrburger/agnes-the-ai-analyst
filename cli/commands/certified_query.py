@@ -98,6 +98,10 @@ def show_query(
     typer.echo(f"Owner:           {owner_ref.get('email') or 'none (an admin assigns one)'}")
     typer.echo(f"Definition hash: {data['definition_hash']}")
     typer.echo(f"Certification:   {cert['state']}" + (f" ({cert['reason']})" if cert.get("reason") else ""))
+    check = data.get("check")
+    if check:
+        reason = f" ({check['reason']})" if check.get("reason") else ""
+        typer.echo(f"Daily check:     {check['health']}{reason}, last run {check.get('last_check_at') or 'never'}")
     typer.echo("Parameters:")
     typer.echo(json_lib.dumps(data["parameters"], indent=2))
     typer.echo("SQL:")
@@ -206,6 +210,15 @@ def revoke_query(
     if resp.status_code != 200:
         _fail(resp)
     typer.echo(f"Revoked the certification of {query_id}.")
+
+
+@certified_query_app.command("check")
+def check_query(query_id: str = typer.Argument(..., help="Query id or slug")):
+    """Queue an immediate check of the query's certification (admin)."""
+    resp = api_post(f"/api/admin/certified-queries/{_ref(query_id)}/check")
+    if resp.status_code != 202:
+        _fail(resp)
+    typer.echo(f"Queued a check of {query_id}. Read the result with `agnes certified-query show {query_id}`.")
 
 
 @certified_query_app.command("owner")
