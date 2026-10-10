@@ -24,6 +24,15 @@ export const Route = createFileRoute('/certified-queries/')({
   component: CertifiedQueriesRoute,
 })
 
+function viewHref(search: QuerySearch, state: string): string {
+  const params = new URLSearchParams()
+  if (search.q) params.set('q', search.q)
+  if (search.owner) params.set('owner', search.owner)
+  if (state !== 'all') params.set('state', state)
+  const query = params.toString()
+  return query ? `${CERTIFIED_QUERIES_PATH}?${query}` : CERTIFIED_QUERIES_PATH
+}
+
 function CertifiedQueriesRoute() {
   const { api, bootstrap } = Route.useRouteContext()
   const client = useMemo(() => certifiedQueriesApi(api), [api])
@@ -80,10 +89,7 @@ function CertifiedQueriesRoute() {
           views={STATE_VIEWS.map((view) => ({
             id: view.id,
             label: view.label,
-            href:
-              view.id === 'all'
-                ? CERTIFIED_QUERIES_PATH
-                : `${CERTIFIED_QUERIES_PATH}?state=${view.id}`,
+            href: viewHref(search, view.id),
           }))}
           activeId={search.state ?? 'all'}
           onSelect={(id) => {
@@ -116,7 +122,7 @@ function CertifiedQueriesRoute() {
             }),
           })
         },
-        noun: 'certified query',
+        noun: list.hasNextPage ? undefined : 'certified query',
       }}
       query={{
         data: rows,
