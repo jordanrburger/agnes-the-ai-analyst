@@ -70,10 +70,53 @@ def test_skill_symlinks_resolve_to_the_claude_skill(kit):
 def test_hidden_skill_and_commands_are_explicit_only(kit):
     _apply(kit)
     for rel in (".claude/skills/hidden/agents/openai.yaml", ".agents/skills/review/agents/openai.yaml"):
-        text = (kit / rel).read_text()
-        assert sync.MARKER in text
-        assert "allow_implicit_invocation: false" in text
+        assert (kit / rel).read_text() == sync.OPENAI_YAML
+        assert rel in sync.recorded(kit)
     assert not (kit / ".claude" / "skills" / "alpha" / "agents").exists()
+
+
+def test_generated_files_carry_no_comments_and_are_recorded(kit):
+    _apply(kit)
+    files = [rel for rel, want in sync.build_outputs(kit).items() if want.kind == "file"]
+    assert set(sync.recorded(kit)) == set(files)
+    for rel in files:
+        assert not [line for line in (kit / rel).read_text().splitlines() if line.lstrip().startswith("#")], rel
+
+
+def test_a_generated_file_changed_by_hand_is_not_overwritten(kit, capsys):
+    _apply(kit)
+    _write(kit / ".codex" / "agents" / "rev.toml", "edited\n")
+    assert sync.main(["--repo", str(kit)]) == 2
+    assert "changed by hand" in capsys.readouterr().err
+    assert (kit / ".codex" / "agents" / "rev.toml").read_text() == "edited\n"
+
+
+def test_an_edited_output_of_a_removed_source_is_refused_and_stays_recorded(kit, capsys):
+    _apply(kit)
+    _write(kit / ".codex" / "agents" / "rev.toml", "edited\n")
+    (kit / ".claude" / "agents" / "rev.md").unlink()
+    assert sync.main(["--check", "--repo", str(kit)]) == 1
+    assert sync.main(["--repo", str(kit)]) == 2
+    assert "source in .claude/ is gone; remove it by hand" in capsys.readouterr().err
+    assert (kit / ".codex" / "agents" / "rev.toml").read_text() == "edited\n"
+    assert ".codex/agents/rev.toml" in sync.recorded(kit)
+
+
+def test_a_lost_manifest_is_rebuilt_from_unchanged_outputs(kit):
+    _apply(kit)
+    (kit / sync.MANIFEST).unlink()
+    _apply(kit)
+    assert set(sync.recorded(kit)) == {rel for rel, want in sync.build_outputs(kit).items() if want.kind == "file"}
+    assert sync.main(["--check", "--repo", str(kit)]) == 0
+
+
+def test_a_file_generated_before_the_manifest_is_adopted(kit):
+    _write(
+        kit / ".codex" / "agents" / "rev.toml", f'# {sync.LEGACY_MARKER} from .claude/agents/rev.md.\nname = "rev"\n'
+    )
+    _apply(kit)
+    assert not (kit / ".codex" / "agents" / "rev.toml").read_text().startswith("#")
+    assert sync.main(["--check", "--repo", str(kit)]) == 0
 
 
 def test_command_skill_points_to_the_command(kit):
@@ -147,6 +190,7 @@ def test_foreign_entries_are_left_alone(kit):
         ".agents/skills/review/agents/openai.yaml",
         ".agents/skills/front/SKILL.md",
         ".claude/skills/hidden/agents/openai.yaml",
+        ".codex/generated-files.txt",
     ],
 )
 def test_hand_written_file_with_a_generated_name_is_never_overwritten(kit, capsys, rel):

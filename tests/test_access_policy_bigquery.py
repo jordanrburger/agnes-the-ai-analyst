@@ -20,6 +20,7 @@ Three things, each a class below:
 from __future__ import annotations
 
 import pytest
+from tests.helpers.analytics_catalog import GateCatalog
 
 POLICY_SQL = (
     "SELECT * EXCLUDE (national_id), md5(email) AS email FROM invoices WHERE list_contains($user_groups, cost_center)"
@@ -365,7 +366,7 @@ class _RecordingStubAnalytics:
                 return []
 
             def fetchone(self):
-                return None
+                return ("memory",) if "current_database()" in sql.lower() else None
 
             def fetchmany(self, _n):
                 outer.fetchmany_calls.append(sql)
@@ -389,7 +390,7 @@ class TestFailClosedOnBigQueryExecutionFailure:
         self, policied_bq_invoices, stub_bq_for_endpoint, monkeypatch
     ):
         stub_analytics = _RecordingStubAnalytics()
-        monkeypatch.setattr("app.api.query.get_analytics_db_readonly", lambda: stub_analytics, raising=False)
+        monkeypatch.setattr("app.api.query.get_analytics_db_readonly", lambda: GateCatalog(stub_analytics), raising=False)
 
         def _raise(*a, **k):
             raise RuntimeError("BigQuery: access denied for policy-substituted query")
@@ -426,7 +427,7 @@ class TestFailClosedOnBigQueryExecutionFailure:
         `execute(request.sql)` -- or anything else -- is never called for
         the policied case, so it can never SUCCEED and leak rows either."""
         stub_analytics = _RecordingStubAnalytics()
-        monkeypatch.setattr("app.api.query.get_analytics_db_readonly", lambda: stub_analytics, raising=False)
+        monkeypatch.setattr("app.api.query.get_analytics_db_readonly", lambda: GateCatalog(stub_analytics), raising=False)
         monkeypatch.setattr(
             "app.api.query.run_bq_query_to_arrow",
             lambda *a, **k: (_ for _ in ()).throw(RuntimeError("bq down")),

@@ -4,6 +4,8 @@ import {
   PERSON_NOT_FOUND,
   personAside,
   personSections,
+  personStatus,
+  usePersonControls,
   usePersonRecord,
   type PersonRecord,
 } from '../../../features/wallet/detail/person'
@@ -21,6 +23,7 @@ function WalletPersonRoute() {
   const shell = useWalletShell('allowances')
   const canControl = shell.overview.data?.can_control === true
   const query = usePersonRecord(user_id)
+  const controls = usePersonControls(query.data, canControl)
 
   useEffect(() => {
     if (query.data)
@@ -31,19 +34,22 @@ function WalletPersonRoute() {
     <DetailPage<PersonRecord>
       query={query}
       header={(record) => ({
-        ...shell.header,
-        eyebrow: record.funding ? 'Funding User' : 'Person',
+        eyebrow: record.funding ? 'Funding user' : 'Person',
         title: personLabel(record.person),
+        subtitle: record.person.email ?? undefined,
+        status: personStatus(record),
+        menu: controls.menu,
         back: { href: '/wallet/allowances', label: 'Spending Allowances' },
       })}
       notes={() => shell.notice}
       sections={personSections(user_id)}
-      aside={personAside(canControl)}
-      loading={<StateView state="loading" message="Loading person…" />}
+      aside={personAside}
+      loading="Loading person…"
       failed={<StateView state="failed" message="Failed to load this person." />}
       notFound={<StateView state="not_found" message={PERSON_NOT_FOUND} />}
     >
       {shell.toasts}
+      {controls.dialogs}
     </DetailPage>
   )
 }

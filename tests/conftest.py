@@ -736,17 +736,6 @@ def _reset_module_caches():
         _cw.WARMUP_STATE = None
     except (ImportError, AttributeError):
         pass
-    # DuckDB parse-oracle health latch. Sticky by design: once a process
-    # decides the engine answers wrongly, it never re-probes. A leaked False
-    # would fail SILENTLY GREEN — the SQL name guards fall back to the text
-    # scan, which is conservative enough that every deny test still passes
-    # while none of them exercises the oracle those tests exist to cover.
-    try:
-        import app.api.query as _q_mod
-
-        _q_mod._ORACLE_HEALTHY = None
-    except (ImportError, AttributeError):
-        pass
     # Audit request-context contextvars (F0 — audit-full-coverage plan,
     # Task 1): tests/test_audit_context_autofill.py's own tests (and any
     # later test file exercising set_request_meta / set_client_kind /

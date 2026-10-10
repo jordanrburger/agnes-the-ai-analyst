@@ -12,7 +12,8 @@ import {
   type SubmissionsFilters,
 } from '../../../../features/store-submissions/types'
 
-const SUBTITLE = 'Plugin / skill / agent submissions awaiting review.'
+const SUBTITLE =
+  'Plugins, skills and agent templates awaiting review. Requests to share an agent are under Agents → Requests.'
 
 type SubmissionsSearch = Partial<SubmissionsFilters>
 
@@ -95,7 +96,7 @@ function StoreSubmissionsRoute() {
   return (
     <IndexPage
       header={{
-        eyebrow: 'Agent Experience',
+        eyebrow: 'Agent experience',
         title: 'Submissions',
         subtitle: SUBTITLE,
         actions: (

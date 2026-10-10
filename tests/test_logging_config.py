@@ -67,28 +67,19 @@ def test_log_level_default_dev(monkeypatch):
     assert logging.getLogger().level == logging.DEBUG
 
 
-def test_slug_explicit_short_name():
-    assert _derive_slug("scheduler") == "scheduler"
-
-
-def test_slug_strips_services_prefix():
-    assert _derive_slug("services.scheduler.__main__") == "scheduler"
-
-
-def test_slug_keeps_nested_module():
-    assert _derive_slug("services.corporate_memory.collector") == "corporate_memory.collector"
-
-
-def test_slug_strips_app_prefix():
-    assert _derive_slug("app.main") == "app"
-
-
-def test_slug_strips_connectors_prefix():
-    assert _derive_slug("connectors.jira.transform") == "jira.transform"
-
-
-def test_slug_explicit_app():
-    assert _derive_slug("app") == "app"
+@pytest.mark.parametrize(
+    ("service", "expected"),
+    [
+        pytest.param("scheduler", "scheduler", id="explicit_short_name"),
+        pytest.param("services.scheduler.__main__", "scheduler", id="strips_services_prefix"),
+        pytest.param("services.corporate_memory.collector", "corporate_memory.collector", id="keeps_nested_module"),
+        pytest.param("app.main", "app", id="strips_app_prefix"),
+        pytest.param("connectors.jira.transform", "jira.transform", id="strips_connectors_prefix"),
+        pytest.param("app", "app", id="explicit_app"),
+    ],
+)
+def test_derive_slug(service, expected):
+    assert _derive_slug(service) == expected
 
 
 def test_json_formatter_includes_replica_field():
@@ -352,38 +343,22 @@ def test_setup_logging_keeps_uvicorn_access_in_dev(monkeypatch):
     assert logging.getLogger("uvicorn.access").level == logging.INFO
 
 
+def _via(name):
+    return _derive_slug(name)
+
+
 def test_slug_none_falls_back_to_app():
-    # No service hint and the calling frame's __file__ won't sit under
-    # services/connectors/app — fallback returns "app" or the file stem.
-    result = _derive_slug(None)
-    assert isinstance(result, str)
-    assert result  # non-empty
-
-
-def test_slug_none_uses_frame_inspection_for_app_path(tmp_path, monkeypatch):
-    # Simulate a caller from a path that contains "app" in its parts by
-    # invoking _derive_slug from a helper module that lives under app/.
-    # We exercise the frame-inspection branch directly.
-    import app.logging_config as lc
-
-    # Wrap to ensure the call frame's __file__ is THIS test file (no
-    # services/connectors/app prefix on macOS path) -> falls through to p.stem.
-    result = lc._derive_slug(None)
-    assert result  # path stem or "app" — both are valid here
+    assert _via(None).endswith("test_logging_config")
 
 
 def test_slug_underscore_prefix_falls_back():
-    # "_private" should NOT be treated as a service name (starts with "_").
-    result = _derive_slug("_private")
-    assert isinstance(result, str)
-    assert result
+    assert _derive_slug("_private") != "_private"
+    assert _via("_private") == _via(None)
 
 
 def test_slug_main_dunder_falls_back():
-    # "__main__" alone is not a useful slug.
-    result = _derive_slug("__main__")
-    assert isinstance(result, str)
-    assert result
+    assert _derive_slug("__main__") != "__main__"
+    assert _via("__main__") == _via(None)
 
 
 # ---------------------------------------------------------------------------
@@ -447,3 +422,10 @@ def test_setup_logging_registers_oauth_callback_filter_on_access_logger():
     setup_logging("app")
     access_logger = logging.getLogger("uvicorn.access")
     assert any(isinstance(f, _OAuthCallbackQueryRedactFilter) for f in access_logger.filters)
+
+
+def test_oauth_callback_filter_strips_source_credential_callback_query():
+    rec = _access_record("/api/source-credentials/callback?code=SECRET-CODE&state=SIGNED-STATE")
+    assert _OAuthCallbackQueryRedactFilter().filter(rec) is True
+    assert rec.args[2] == "/api/source-credentials/callback"
+    assert "SECRET-CODE" not in rec.getMessage()

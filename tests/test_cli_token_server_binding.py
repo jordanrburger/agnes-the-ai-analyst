@@ -171,15 +171,33 @@ def test_saved_token_for_explicit_server(cfg):
     assert saved_token_for("https://two.example.com") is None
 
 
-def test_init_does_not_send_saved_token_to_another_server(cfg, monkeypatch):
-    """The `agnes init` fallback goes through `saved_token_for`, never raw token.json."""
-    import inspect
+def test_init_does_not_send_saved_token_to_another_server(cfg, monkeypatch, tmp_path):
+    import contextlib
 
     import cli.commands.init as init_mod
+    from cli.main import app
+    from tests._cli import CliRunner
 
-    src = inspect.getsource(init_mod)
-    assert "saved_token_for(server_url)" in src
-    assert '"token.json"' not in src
+    sent: list[str | None] = []
+
+    @contextlib.contextmanager
+    def _record_env(server_url, token):
+        sent.append(token)
+        raise RuntimeError("network reached")
+        yield
+
+    monkeypatch.setattr(init_mod, "_override_server_env", _record_env)
+    monkeypatch.setattr(init_mod, "probe_status", lambda server_url, token: sent.append(token))
+    monkeypatch.setattr(init_mod, "save_token", lambda token, **kw: sent.append(token))
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    result = CliRunner().invoke(
+        app,
+        ["init", "--server-url", "https://two.example.com", "--workspace", str(workspace)],
+    )
+    assert sent == []
+    assert result.exit_code == 1
+    assert "agnes auth login" in result.output
 
 
 def test_onboard_accepts_env_token_for_another_server(cfg, monkeypatch):

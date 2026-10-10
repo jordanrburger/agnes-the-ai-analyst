@@ -31,6 +31,8 @@ logger = logging.getLogger(__name__)
 #: can never drift onto two different directories.
 UPLOADS_DIRNAME = "uploads"
 
+AGENT_MEMORY_FILENAME = "agent-memory.md"
+
 #: Marker ``_sync_visible_uploads`` writes inside its own ``uploads/``, so a
 #: reader (``KaiEngineProvider._uploads_dir``) can tell "the server synced
 #: this directory just now" apart from "the agent's own writable session dir
@@ -45,14 +47,6 @@ UPLOADS_OBJECTS_DIRNAME = ".objects"
 UPLOAD_STORAGE_FLAT = "flat"
 UPLOAD_STORAGE_BY_ID = "by_id"
 
-#: Workspace entries ``prepare_session_dir`` symlinks into a session dir
-#: (``CLAUDE.local.md`` only when ``include_personal_override``). "scaffolds"
-#: carries the data-apps starter templates the agnes-data-apps-extras skill
-#: copies from (wave 3C) — without it the sandbox's /work has no scaffolds/
-#: and the skill's very first ``cp -R scaffolds/...`` step fails. Co-sessions
-#: deliberately get no workspace symlinks (see prepare_ephemeral_session_dir),
-#: so app scaffolding is a solo-session capability.
-#:
 #: ``uploads`` is what the user hands IN — a pasted screenshot, a CSV from the
 #: "+" menu. Without the link the endpoint's own hint ("available in your next
 #: chat sandbox session") was not true of any path the agent could name: the
@@ -98,6 +92,8 @@ _FEATURE_GATED_SKILLS = {
     "artifact-live-data": ("artifacts", "enabled", "AGNES_ARTIFACTS_ENABLED", False),
     "artifact-content-systems": ("artifacts", "enabled", "AGNES_ARTIFACTS_ENABLED", False),
     "artifact-publisher": ("artifacts", "enabled", "AGNES_ARTIFACTS_ENABLED", False),
+    "agent-wallet": ("wallet", "enabled", "", False),
+    "dataapp-development": ("data_apps", "enabled", "AGNES_DATA_APPS_ENABLED", False),
 }
 
 
@@ -814,6 +810,7 @@ class WorkdirManager:
         # an upload got no link — and then a file pasted mid-conversation
         # landed in a directory this session could not see.
         (ws / UPLOADS_DIRNAME).mkdir(parents=True, exist_ok=True)
+        (ws / ".claude" / AGENT_MEMORY_FILENAME).unlink(missing_ok=True)
         entries = [e for e in WORKSPACE_LINK_ENTRIES if e != "CLAUDE.local.md"]
         if include_personal_override:
             entries.append("CLAUDE.local.md")

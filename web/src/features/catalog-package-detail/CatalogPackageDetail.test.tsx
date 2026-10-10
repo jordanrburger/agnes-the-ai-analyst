@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../api/client'
 import type { Bootstrap } from '../../bootstrap'
@@ -75,6 +76,15 @@ function pkg(overrides: Partial<DataPackageDetail> = {}): DataPackageDetail {
   return { ...BASE_PACKAGE, ...overrides }
 }
 
+async function findTableLink(name: string) {
+  const tables = await waitFor(() => {
+    const el = document.getElementById('pkg-tables')
+    if (!el) throw new Error('tables section not rendered yet')
+    return el
+  })
+  return within(tables).getByRole('link', { name })
+}
+
 const ok =
   (p: DataPackageDetail): Handler =>
   () =>
@@ -112,11 +122,14 @@ function mount(
     ],
   }
   const router = createAppRouter(bootstrap, api, createMemoryHistory({ initialEntries: [path] }))
-  return render(
-    <QueryClientProvider client={queryClient}>
-      <RouterProvider router={router} />
-    </QueryClientProvider>,
-  )
+  return {
+    ...render(
+      <QueryClientProvider client={queryClient}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>,
+    ),
+    router,
+  }
 }
 
 describe('CatalogPackageDetail — loading and error states', () => {
@@ -168,7 +181,7 @@ describe('CatalogPackageDetail — header', () => {
     await screen.findByRole('heading', { name: 'Revenue Core' })
     const back = document.querySelector('.page-header__back')
     expect(back).toHaveAttribute('href', '/admin/data-packages/pkg1')
-    expect(back).toHaveTextContent('Back to Admin: Revenue Core')
+    expect(back).toHaveTextContent('Revenue Core in Admin')
   })
 
   it('ignores from=admin for a viewer who is not an admin', async () => {
@@ -190,6 +203,21 @@ describe('CatalogPackageDetail — header', () => {
     expect(seen).toBe('browse')
   })
 
+  it('re-reads the detail with the new source when only the source changes', async () => {
+    const seen: (string | null)[] = []
+    const { router } = mount(`${PATH}?source=browse`, (req) => {
+      seen.push(new URL(req.url).searchParams.get('source'))
+      return json(pkg())
+    })
+    await screen.findByRole('heading', { name: 'Revenue Core' })
+    await router.navigate({
+      to: '/catalog/p/$slug',
+      params: { slug: 'revenue-core' },
+      search: { source: 'library' },
+    })
+    await waitFor(() => expect(seen).toEqual(['browse', 'library']))
+  })
+
   it('links "Ask Agnes" to a pre-filled chat question naming the package', async () => {
     mount(PATH, ok(pkg()))
     const link = await screen.findByRole('link', { name: 'Ask Agnes' })
@@ -198,8 +226,8 @@ describe('CatalogPackageDetail — header', () => {
 
   it('hides "Ask Agnes" when the user cannot chat', async () => {
     mount(PATH, ok(pkg()), false, undefined, false)
-    await screen.findByRole('heading', { name: 'Revenue Core' })
-    expect(screen.queryByRole('link', { name: 'Ask Agnes' })).not.toBeInTheDocument()
+    await screen.findByText('What was MRR last month?')
+    expect(screen.queryByText('Ask Agnes')).not.toBeInTheDocument()
   })
 
   it('offers Download locally to an auto-member whose package is in the stack but not kept locally', async () => {
@@ -208,7 +236,7 @@ describe('CatalogPackageDetail — header', () => {
       ok(pkg({ effective_requirement: 'available', in_stack: true, materialized: false })),
     )
     expect(await screen.findByRole('button', { name: 'Download locally' })).toBeInTheDocument()
-    expect(screen.getByText('Not downloaded.')).toBeInTheDocument()
+    expect(screen.getByText('Not downloaded')).toBeInTheDocument()
   })
 })
 
@@ -220,8 +248,9 @@ describe('CatalogPackageDetail — availability and subscribe/unsubscribe', () =
     )
     await screen.findByRole('heading', { name: 'Revenue Core' })
     expect(screen.queryByRole('button', { name: 'Download locally' })).not.toBeInTheDocument()
-    expect(screen.getByText('Coming soon.')).toBeInTheDocument()
-    expect(screen.queryByText('Not downloaded.')).not.toBeInTheDocument()
+    expect(screen.getByText('Coming soon')).toBeInTheDocument()
+    expect(screen.getByText(/becomes available once an admin publishes it/)).toBeVisible()
+    expect(screen.queryByText('Not downloaded')).not.toBeInTheDocument()
   })
 
   it('shows no download button and an Automatic note when required', async () => {
@@ -229,7 +258,8 @@ describe('CatalogPackageDetail — availability and subscribe/unsubscribe', () =
     await screen.findByRole('heading', { name: 'Revenue Core' })
     expect(screen.queryByRole('button', { name: 'Download locally' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Remove local copy' })).not.toBeInTheDocument()
-    expect(screen.getByText('Automatic — always downloaded.')).toBeInTheDocument()
+    expect(screen.getByText('Automatic')).toBeInTheDocument()
+    expect(screen.getByText(/always keeps a local copy/)).toBeVisible()
   })
 
   it('offers Download locally when available and not in stack, and downloads on click', async () => {
@@ -262,43 +292,91 @@ describe('CatalogPackageDetail — availability and subscribe/unsubscribe', () =
   })
 })
 
-describe('CatalogPackageDetail — When to reach for it', () => {
-  it('renders when-to-use and when-not-to-use bullets', async () => {
+describe('CatalogPackageDetail — fit panels in About', () => {
+  it('shows what the package is and is not a fit for inside About this package', async () => {
     mount(PATH, ok(pkg()))
-    expect(await screen.findByText('Computing MRR')).toBeInTheDocument()
-    expect(screen.getByText('Ad-hoc marketing spend analysis')).toBeInTheDocument()
+    const about = (await screen.findByRole('heading', { name: 'About this package' })).closest(
+      'section',
+    ) as HTMLElement
+    expect(within(about).getByRole('region', { name: 'Good fit for' })).toHaveTextContent(
+      'Computing MRR',
+    )
+    expect(within(about).getByRole('region', { name: 'Not a fit for' })).toHaveTextContent(
+      'Ad-hoc marketing spend analysis',
+    )
   })
 
-  it('omits the section when both lists are empty', async () => {
-    mount(PATH, ok(pkg({ when_to_use: [], when_not_to_use: [] })))
+  it('keeps About for the fit panels when there is no description', async () => {
+    mount(PATH, ok(pkg({ long_description: null })))
+    expect(await screen.findByRole('heading', { name: 'About this package' })).toBeInTheDocument()
+    expect(screen.getByRole('region', { name: 'Good fit for' })).toBeInTheDocument()
+  })
+
+  it('omits About when there is neither a description nor fit lists', async () => {
+    mount(PATH, ok(pkg({ long_description: null, when_to_use: [], when_not_to_use: [] })))
     await screen.findByRole('heading', { name: 'Revenue Core' })
-    expect(screen.queryByText('When to reach for it')).not.toBeInTheDocument()
+    expect(screen.queryByText('About this package')).not.toBeInTheDocument()
   })
 })
 
 describe('CatalogPackageDetail — Tables in this package', () => {
   it('renders a table row with its name, query mode badge and description', async () => {
     mount(PATH, ok(pkg()))
-    const link = await screen.findByRole('link', { name: 'orders' })
+    const link = await findTableLink('orders')
     expect(link).toHaveAttribute('href', '/catalog/t/tbl1')
     const row = link.closest('tr') as HTMLElement
     expect(within(row).getByText('local')).toBeInTheDocument()
     expect(within(row).getByText('One row per order.')).toBeInTheDocument()
   })
 
-  it('expands a table row to show grain, platforms, partition, history, gotchas and sample questions', async () => {
-    mount(PATH, ok(pkg()))
-    const row = (await screen.findByText('orders')).closest('tr') as HTMLElement
-    expect(within(row).getByText('One row per order')).toBeInTheDocument()
-    expect(within(row).getByText('web · mobile')).toBeInTheDocument()
-    expect(within(row).getByText('order_date')).toBeInTheDocument()
-    expect(within(row).getByText('Full history since 2024.')).toBeInTheDocument()
-    expect(within(row).getByText('Key gotcha')).toBeInTheDocument()
-    expect(within(row).getByText('order_id is not unique before 2025.')).toBeInTheDocument()
-    expect(within(row).getByText('What were total sales last week?')).toBeInTheDocument()
+  it('shows rows and size as their own columns', async () => {
+    mount(PATH, ok(pkg({ tables: [{ ...BASE_PACKAGE.tables[0]!, rows: 125000 }] })))
+    const row = (await findTableLink('orders')).closest('tr') as HTMLElement
+    expect(within(row).getByText('125,000')).toBeInTheDocument()
+    expect(within(row).getByText('3.4 MB')).toBeInTheDocument()
   })
 
-  it('shows an empty-state line for a table with no extended documentation', async () => {
+  it('opens the table side panel when the row itself is clicked', async () => {
+    mount(PATH, ok(pkg()))
+    const row = (await findTableLink('orders')).closest('tr') as HTMLElement
+    fireEvent.click(within(row).getByText('One row per order.'))
+    expect(await screen.findByRole('dialog')).toHaveTextContent('One row per order')
+  })
+
+  it('flags a table with a key gotcha right in its row', async () => {
+    mount(PATH, ok(pkg()))
+    const row = (await findTableLink('orders')).closest('tr') as HTMLElement
+    expect(within(row).getByText('1 key gotcha')).toBeInTheDocument()
+  })
+
+  it('lists every key gotcha above the tables, named by its table', async () => {
+    mount(PATH, ok(pkg()))
+    const note = (await screen.findByText('Watch out for')).closest('div') as HTMLElement
+    expect(within(note).getByRole('link', { name: 'orders' })).toHaveAttribute(
+      'href',
+      '/catalog/t/tbl1',
+    )
+    expect(within(note).getByText(/order_id is not unique before 2025\./)).toBeInTheDocument()
+  })
+
+  it('opens a side panel with grain, platforms, partition, history, gotchas and sample questions', async () => {
+    mount(PATH, ok(pkg()))
+    fireEvent.click(await screen.findByLabelText('Details for orders'))
+    const panel = await screen.findByRole('dialog')
+    expect(within(panel).getByText('One row per order')).toBeInTheDocument()
+    expect(within(panel).getByText('web · mobile')).toBeInTheDocument()
+    expect(within(panel).getByText('order_date')).toBeInTheDocument()
+    expect(within(panel).getByText('Full history since 2024.')).toBeInTheDocument()
+    expect(within(panel).getByText(/Key gotcha:/)).toBeInTheDocument()
+    expect(within(panel).getByText('order_id is not unique before 2025.')).toBeInTheDocument()
+    expect(within(panel).getByText('What were total sales last week?')).toBeInTheDocument()
+    expect(within(panel).getByText('Open table page').closest('a')).toHaveAttribute(
+      'href',
+      '/catalog/t/tbl1',
+    )
+  })
+
+  it('shows a table with no sync and no extended documentation plainly', async () => {
     mount(
       PATH,
       ok(
@@ -324,14 +402,40 @@ describe('CatalogPackageDetail — Tables in this package', () => {
       ),
     )
     const row = (await screen.findByText('customers')).closest('tr') as HTMLElement
-    expect(
-      within(row).getByText('No extended documentation yet for this table.'),
-    ).toBeInTheDocument()
+    expect(within(row).getByText('Not synced')).toBeInTheDocument()
+    expect(within(row).queryByText(/key gotcha/)).not.toBeInTheDocument()
+    fireEvent.click(screen.getByLabelText('Details for customers'))
+    const panel = await screen.findByRole('dialog')
+    expect(within(panel).getByText('Query mode')).toBeInTheDocument()
+    expect(within(panel).queryByText('Key gotcha')).not.toBeInTheDocument()
   })
 
   it('renders an empty state when the package has no tables', async () => {
     mount(PATH, ok(pkg({ tables: [] })))
-    expect(await screen.findByText('No tables in this package yet.')).toBeInTheDocument()
+    expect(
+      await screen.findByText(
+        'No tables in this package yet. They appear here once an admin adds them.',
+      ),
+    ).toBeInTheDocument()
+  })
+
+  it('stacks each table as a card on a phone, with nothing hidden past the edge', async () => {
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: query === '(max-width: 767px)',
+      media: query,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }))
+    const { container } = mount(PATH, ok(pkg()))
+    const link = await findTableLink('orders')
+    expect(container.querySelector('table')).toBeNull()
+    const card = link.closest('.index-card') as HTMLElement
+    expect(within(card).getByText('local')).toBeInTheDocument()
+    expect(within(card).getByText('One row per order.')).toBeInTheDocument()
+    expect(within(card).getByText(/^3\.4 MB · Updated /)).toBeInTheDocument()
+    expect(within(card).getByText('1 key gotcha')).toBeInTheDocument()
+    fireEvent.click(within(card).getByRole('button', { name: 'Details for orders' }))
+    expect(await screen.findByRole('dialog')).toHaveTextContent('One row per order')
   })
 })
 
@@ -339,6 +443,26 @@ describe('CatalogPackageDetail — Example questions', () => {
   it('renders each example question', async () => {
     mount(PATH, ok(pkg()))
     expect(await screen.findByText('What was MRR last month?')).toBeInTheDocument()
+  })
+
+  it('links the question to a pre-filled chat when the user can chat', async () => {
+    mount(PATH, ok(pkg()))
+    const link = await screen.findByRole('link', { name: 'What was MRR last month?' })
+    expect(link).toHaveAttribute(
+      'href',
+      `/chat?q=${encodeURIComponent('What was MRR last month?')}`,
+    )
+  })
+
+  it('explains the copy fallback and offers a copy button when the user cannot chat', async () => {
+    mount(PATH, ok(pkg()), false, undefined, false)
+    expect(
+      await screen.findByText(
+        "Chat isn't turned on for your account. Copy a question and ask it in Claude Code.",
+      ),
+    ).toBeInTheDocument()
+    const row = screen.getByText('What was MRR last month?').closest('li') as HTMLElement
+    expect(within(row).getByRole('button')).toBeInTheDocument()
   })
 
   it('omits the section when there are none', async () => {
@@ -349,22 +473,21 @@ describe('CatalogPackageDetail — Example questions', () => {
 })
 
 describe('CatalogPackageDetail — aside facts and owner', () => {
-  it('renders the about prose, table count, size, category and query modes', async () => {
+  it('renders the about prose and the header fact strip: tables, size, category, query modes', async () => {
     mount(PATH, ok(pkg()))
     expect(
       await screen.findByText('The canonical revenue tables, refreshed nightly.'),
     ).toBeInTheDocument()
-    const facts = document.getElementById('pkg-facts') as HTMLElement
+    const facts = screen.getByLabelText('At a glance')
     expect(within(facts).getByText('1')).toBeInTheDocument()
-    expect(within(facts).getByText('3.2 MiB')).toBeInTheDocument()
+    expect(within(facts).getByText('3.4 MB')).toBeInTheDocument()
     expect(within(facts).getByText('Finance')).toBeInTheDocument()
     expect(within(facts).getByText('local')).toBeInTheDocument()
   })
 
-  it('renders the owner name and team', async () => {
+  it('renders the owner in the fact strip, focusable for the team hint', async () => {
     mount(PATH, ok(pkg()))
-    expect(await screen.findByText('Jamie Chen')).toBeInTheDocument()
-    expect(screen.getByText('Data Platform')).toBeInTheDocument()
+    expect(await screen.findByText('Jamie Chen')).toHaveAttribute('tabindex', '0')
   })
 
   it('omits the owner section when there is no owner', async () => {
@@ -375,15 +498,16 @@ describe('CatalogPackageDetail — aside facts and owner', () => {
 })
 
 describe('CatalogPackageDetail — admin-only manage link', () => {
-  it('shows a Manage this package link for an admin', async () => {
+  it('offers Manage in Admin from the header ⋯ menu for an admin', async () => {
     mount(PATH, ok(pkg()), true)
-    const link = await screen.findByRole('link', { name: 'Manage this package' })
+    await userEvent.click(await screen.findByLabelText('More actions for Revenue Core'))
+    const link = (await screen.findByText('Manage in Admin')).closest('a')
     expect(link).toHaveAttribute('href', '/admin/data-packages/pkg1')
   })
 
-  it('omits the manage link for a non-admin', async () => {
+  it('omits the manage action for a non-admin', async () => {
     mount(PATH, ok(pkg()), false)
-    await screen.findByRole('heading', { name: 'Revenue Core' })
-    expect(screen.queryByText('Manage this package')).not.toBeInTheDocument()
+    await screen.findByText('What was MRR last month?')
+    expect(screen.queryByLabelText('More actions for Revenue Core')).not.toBeInTheDocument()
   })
 })

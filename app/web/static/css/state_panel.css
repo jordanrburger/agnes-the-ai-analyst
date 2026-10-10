@@ -18,6 +18,7 @@
   background: var(--ds-surface);
   text-align: left;
 }
+.state-panel[hidden] { display: none; }
 .state-panel__icon {
   flex-shrink: 0; width: 22px; height: 22px;
   color: var(--ds-text-muted);
@@ -47,7 +48,7 @@
   color: var(--ds-text-primary);
   text-decoration: none; cursor: pointer;
 }
-.state-panel__cta:hover { background: var(--ds-surface-dim); text-decoration: none; }
+.state-panel__cta:hover { background: var(--ds-state-hover); text-decoration: none; }
 .state-panel__extra { margin-top: 12px; }
 
 /* Neutral (nothing_found / empty / undisclosed blocked) — no color beyond

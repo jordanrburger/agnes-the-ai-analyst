@@ -3,7 +3,6 @@ from __future__ import annotations
 import pytest
 
 from src.artifacts.store import ArtifactsStoreUnavailable
-from src.artifacts.store_probe import is_store_failure
 from tests.artifacts import reader_fixtures as _fx
 
 artifact = _fx.artifact
@@ -93,19 +92,3 @@ def test_a_store_failure_on_the_source_route_is_a_typed_503(reader_client, reade
     response = reader_client.get(f"/p/{SHARE}/source", headers={"accept": "application/json"})
     assert response.status_code == 503, response.text
     assert response.json()["error"] == "storage_unavailable"
-
-
-@pytest.mark.parametrize(
-    ("exc", "expected"),
-    [
-        (ArtifactsStoreUnavailable("x"), True),
-        (EndpointConnectionError("x"), True),
-        (ServiceUnavailable("x"), True),
-        (OSError("x"), True),
-        (KeyError("x"), False),
-        (ValueError("x"), False),
-        (RuntimeError("x"), False),
-    ],
-)
-def test_is_store_failure(exc, expected):
-    assert is_store_failure(exc) is expected

@@ -1,2 +1,0 @@
-### Fixed
-- A chat upload with the same file name as another chat's no longer replaces it. Each chat keeps its own `data.csv` under that name; uploading the same name again into the SAME chat still replaces that chat's file, and attaching a previous upload into a chat that already has a different file of that name is refused with `409`. Uploads are stored by id (`uploads/.objects/<id>/<name>`), `POST /api/chat/uploads` now returns the sandbox path `uploads/<name>` as `workspace_path`, and `chat_uploads` gains a `storage` column (migration `0184`).

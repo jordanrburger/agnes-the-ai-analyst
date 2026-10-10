@@ -1,0 +1,245 @@
+from __future__ import annotations
+
+import base64
+import binascii
+from datetime import datetime
+from typing import Any, Literal
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from pydantic import BaseModel
+
+from app.auth.dependencies import require_session_or_user_pat
+from app.middleware.frame_embedding import frame_url_for
+from app.notifications import NEEDS_YOU_KINDS, inbox_reason, needs_you
+
+Section = Literal["needs_you", "updates"]
+
+router = APIRouter(prefix="/api/notifications", tags=["notifications"])
+
+MAX_LIMIT = 200
+
+_caller = require_session_or_user_pat(allow_stack_surface=True)
+
+
+class NotificationItem(BaseModel):
+    id: str
+    kind: str
+    title: str
+    body: str | None = None
+    url: str | None = None
+    frame_url: str | None = None
+    reason: str
+    target_type: str | None = None
+    target_id: str | None = None
+    created_at: datetime
+    read_at: datetime | None = None
+    resolved_at: datetime | None = None
+    resolution: str | None = None
+    resolved_by_you: bool = False
+    needs_you: bool = False
+
+
+class NotificationList(BaseModel):
+    items: list[NotificationItem]
+    next_cursor: str | None = None
+
+
+class UnreadCount(BaseModel):
+    count: int
+    needs_you: int = 0
+    needs_you_new: int = 0
+    updates_unread: int = 0
+
+
+class MarkedRead(BaseModel):
+    id: str
+    read: bool
+
+
+class MarkedAllRead(BaseModel):
+    marked: int
+
+
+class DeletedCount(BaseModel):
+    deleted: int
+
+
+def _repo() -> Any:
+    from src.repositories import notifications_inbox_repo
+
+    return notifications_inbox_repo()
+
+
+def _encode_cursor(created_at: datetime, notification_id: str) -> str:
+    raw = f"{created_at.isoformat()}|{notification_id}".encode()
+    return base64.urlsafe_b64encode(raw).decode().rstrip("=")
+
+
+def _decode_cursor(cursor: str) -> tuple[datetime, str]:
+    try:
+        padded = cursor + "=" * (-len(cursor) % 4)
+        stamp, _, notification_id = base64.urlsafe_b64decode(padded.encode()).decode().partition("|")
+        created_at = datetime.fromisoformat(stamp)
+    except (ValueError, binascii.Error, UnicodeDecodeError):
+        raise HTTPException(status_code=400, detail="invalid_cursor")
+    if not notification_id or created_at.tzinfo is None:
+        raise HTTPException(status_code=400, detail="invalid_cursor")
+    return created_at, notification_id
+
+
+def _own_resolution(row: dict[str, Any], caller_id: str) -> tuple[str | None, bool]:
+    resolution = row.get("resolution")
+    if not resolution or row.get("resolved_by") != caller_id:
+        return resolution, False
+    verb, separator, _ = resolution.partition(" by ")
+    return (f"{verb} by you" if separator else resolution), True
+
+
+def _item(row: dict[str, Any], caller_id: str) -> NotificationItem:
+    resolution, by_you = _own_resolution(row, caller_id)
+    return NotificationItem(
+        id=row["id"],
+        kind=row["kind"],
+        title=row["title"],
+        body=row.get("body"),
+        url=row.get("url"),
+        frame_url=frame_url_for(row.get("url")),
+        reason=inbox_reason(row["kind"]),
+        target_type=row.get("target_type"),
+        target_id=row.get("target_id"),
+        created_at=row["created_at"],
+        read_at=row.get("read_at"),
+        resolved_at=row.get("resolved_at"),
+        resolution=resolution,
+        resolved_by_you=by_you,
+        needs_you=needs_you(row),
+    )
+
+
+@router.get("", response_model=NotificationList)
+def list_notifications(
+    unread: bool = Query(False, description="Only unread items"),
+    limit: int = Query(50, ge=1, le=MAX_LIMIT),
+    before: str | None = Query(None, description="Cursor from a previous page's next_cursor"),
+    section: Section | None = Query(
+        None, description="needs_you: work still waiting on you; updates: everything else. Omit for both."
+    ),
+    user: dict = Depends(_caller),
+    repo: Any = Depends(_repo),
+) -> NotificationList:
+    """Your notification inbox, most recent activity first.
+
+    Only your own items. Page with ``before=<next_cursor>``; ``next_cursor``
+    is null on the last page. Each item says why you got it (``reason``)
+    and, when there is one, where to act (``url``). ``resolved_at`` is set
+    once the work behind the item was handled, by you or someone else
+    (``resolution`` then reads "... by you" and ``resolved_by_you`` is true
+    when it was you); a
+    handled item no longer counts as unread, ``unread=true`` leaves it out,
+    and it sorts by when it was handled.
+    ``needs_you`` is true while the item asks you to do something that is not
+    done yet; reading it does not change that, only handling the work does.
+    """
+    cursor = _decode_cursor(before) if before else None
+    rows = repo.list_for_user(
+        user["id"],
+        unread_only=unread,
+        limit=limit,
+        before=cursor,
+        section=section,
+        needs_you_kinds=sorted(NEEDS_YOU_KINDS),
+    )
+    last = rows[-1] if len(rows) == limit else None
+    next_cursor = _encode_cursor(last["resolved_at"] or last["created_at"], last["id"]) if last else None
+    return NotificationList(items=[_item(r, user["id"]) for r in rows], next_cursor=next_cursor)
+
+
+@router.get("/unread-count", response_model=UnreadCount)
+def unread_count(user: dict = Depends(_caller), repo: Any = Depends(_repo)) -> UnreadCount:
+    """What the bell shows.
+
+    ``count`` is every unread, unhandled notification. ``needs_you`` is how
+    many items still wait on you, read or not, and ``needs_you_new`` how many
+    of those arrived or came back since you last called ``POST /seen``. ``updates_unread`` counts unread
+    items that ask nothing of you.
+    """
+    counts = repo.counts(user["id"], sorted(NEEDS_YOU_KINDS))
+    return UnreadCount(
+        count=counts["unread"],
+        needs_you=counts["needs_you"],
+        needs_you_new=counts["needs_you_new"],
+        updates_unread=counts["updates_unread"],
+    )
+
+
+@router.post("/seen", status_code=204, response_class=Response)
+def mark_inbox_seen(user: dict = Depends(_caller), repo: Any = Depends(_repo)) -> Response:
+    """Record that you have just looked at your Inbox.
+
+    Only the "new" badge on the bell moves: items stay unread and keep
+    waiting on you. An item that comes back after being handled counts as
+    new again.
+    """
+    repo.mark_seen(user["id"])
+    return Response(status_code=204)
+
+
+@router.post("/read-all", response_model=MarkedAllRead)
+def mark_all_read(
+    section: Section | None = Query(None, description="Only this section; omit for every notification"),
+    user: dict = Depends(_caller),
+    repo: Any = Depends(_repo),
+) -> MarkedAllRead:
+    """Mark every notification you had when you asked as read.
+
+    Items that arrive while this runs stay unread. With ``section=updates``
+    work that still waits on you is left alone; ``section=needs_you`` records
+    that you have looked at it without handling anything.
+    """
+    return MarkedAllRead(
+        marked=repo.mark_all_read(user["id"], section=section, needs_you_kinds=sorted(NEEDS_YOU_KINDS))
+    )
+
+
+@router.post("/{notification_id}/read", response_model=MarkedRead)
+def mark_read(notification_id: str, user: dict = Depends(_caller), repo: Any = Depends(_repo)) -> MarkedRead:
+    """Mark one of your notifications as read. Repeating it changes nothing."""
+    if not repo.mark_read(user["id"], notification_id):
+        raise HTTPException(status_code=404, detail="notification_not_found")
+    return MarkedRead(id=notification_id, read=True)
+
+
+@router.post("/{notification_id}/unread", response_model=MarkedRead)
+def mark_unread(notification_id: str, user: dict = Depends(_caller), repo: Any = Depends(_repo)) -> MarkedRead:
+    """Mark one of your notifications as unread again. Repeating it changes nothing."""
+    if not repo.mark_unread(user["id"], notification_id):
+        raise HTTPException(status_code=404, detail="notification_not_found")
+    return MarkedRead(id=notification_id, read=False)
+
+
+@router.delete("/{notification_id}", status_code=204, response_class=Response)
+def delete_notification(notification_id: str, user: dict = Depends(_caller), repo: Any = Depends(_repo)) -> Response:
+    """Delete one of your notifications.
+
+    Work that still waits on you cannot be deleted: it answers ``409`` until
+    the work is handled, after which the item is an update like any other.
+    """
+    outcome = repo.delete(user["id"], notification_id, sorted(NEEDS_YOU_KINDS))
+    if outcome == "not_found":
+        raise HTTPException(status_code=404, detail="notification_not_found")
+    if outcome == "needs_you":
+        raise HTTPException(status_code=409, detail="This still needs you, so it cannot be deleted until it is handled.")
+    return Response(status_code=204)
+
+
+@router.delete("", response_model=DeletedCount)
+def delete_read_updates(
+    section: Literal["updates"] = Query(..., description="Only updates can be deleted in bulk"),
+    read: bool = Query(..., description="Must be true: only read updates are deleted"),
+    user: dict = Depends(_caller),
+    repo: Any = Depends(_repo),
+) -> DeletedCount:
+    """Delete every update you have already read. Work that waits on you and unread updates are kept."""
+    if not read:
+        raise HTTPException(status_code=400, detail="Only read updates can be deleted in bulk: pass read=true.")
+    return DeletedCount(deleted=repo.delete_read_updates(user["id"], sorted(NEEDS_YOU_KINDS)))

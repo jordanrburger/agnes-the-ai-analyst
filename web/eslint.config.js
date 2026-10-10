@@ -15,6 +15,111 @@ const innerHtml = {
   message: 'Render JSX; untrusted HTML goes through the server-side sanitiser, never innerHTML.',
 }
 
+function colourResults(node) {
+  if (!node) return []
+  switch (node.type) {
+    case 'JSXExpressionContainer':
+    case 'TSAsExpression':
+    case 'TSSatisfiesExpression':
+    case 'TSNonNullExpression':
+      return colourResults(node.expression)
+    case 'ConditionalExpression':
+      return [...colourResults(node.consequent), ...colourResults(node.alternate)]
+    case 'LogicalExpression':
+      return [...colourResults(node.left), ...colourResults(node.right)]
+    case 'SequenceExpression':
+      return colourResults(node.expressions.at(-1))
+    default:
+      return [node]
+  }
+}
+
+function isGray(node) {
+  if (node.type === 'Literal') return node.value === 'gray'
+  return (
+    node.type === 'TemplateLiteral' &&
+    node.expressions.length === 0 &&
+    node.quasis[0]?.value.cooked === 'gray'
+  )
+}
+
+const noLowContrastBadge = {
+  meta: {
+    type: 'problem',
+    messages: {
+      gray: 'Badge color="gray" puts white text on #7c8594 (3.7:1, below WCAG AA 4.5:1); use "gray-inverse" for a neutral label, or "gray-darker" for a solid one.',
+    },
+  },
+  create(context) {
+    return {
+      "JSXOpeningElement[name.name='Badge'] > JSXAttribute[name.name='color']"(attribute) {
+        for (const node of colourResults(attribute.value)) {
+          if (isGray(node)) context.report({ node, messageId: 'gray' })
+        }
+      },
+    }
+  },
+}
+
+const LOADING_TEXT = /^\s*Loading\b/
+
+function enclosingElement(node) {
+  let el = node.parent
+  while (el && el.type !== 'JSXElement') el = el.parent
+  return el?.openingElement
+}
+
+function tagName(opening) {
+  const name = opening?.name
+  if (!name) return ''
+  return name.type === 'JSXMemberExpression' ? name.property.name : (name.name ?? '')
+}
+
+function screenReaderOnly(opening) {
+  return (opening?.attributes ?? []).some(
+    (a) =>
+      a.type === 'JSXAttribute' &&
+      a.name.name === 'className' &&
+      typeof a.value?.value === 'string' &&
+      a.value.value.includes('sr-only'),
+  )
+}
+
+function inAttribute(node) {
+  let el = node.parent
+  while (el && el.type !== 'JSXAttribute' && el.type !== 'JSXElement') el = el.parent
+  return el?.type === 'JSXAttribute'
+}
+
+const noLoadingText = {
+  meta: {
+    type: 'problem',
+    messages: {
+      text: 'A loading state is a skeleton, not text: pass the query to the archetype, or render <StateView state="loading" message="…" /> in the slot (.claude/rules/frontend-patterns.md, "Loading is the archetype\'s job"). A button\'s own busy label is fine.',
+    },
+  },
+  create(context) {
+    const check = (node, value) => {
+      if (!LOADING_TEXT.test(value)) return
+      const opening = enclosingElement(node)
+      if (/button/i.test(tagName(opening)) || screenReaderOnly(opening)) return
+      context.report({ node, messageId: 'text' })
+    }
+    return {
+      JSXText(node) {
+        check(node, node.value)
+      },
+      'JSXExpressionContainer Literal'(node) {
+        if (typeof node.value === 'string' && !inAttribute(node)) check(node, node.value)
+      },
+    }
+  },
+}
+
+const agnes = {
+  rules: { 'no-low-contrast-badge': noLowContrastBadge, 'no-loading-text': noLoadingText },
+}
+
 const designSystemInstead = {
   select: 'field.SelectField or MultiComboboxField',
   input: 'TextInput, field.CheckboxField or field.SwitchField',
@@ -39,7 +144,15 @@ const pageCss = ['ImportDeclaration', 'ImportExpression'].map((node) => ({
 const nativeElementFiles = Object.keys(baseline.native_elements)
 
 export default defineConfig([
-  { ignores: ['node_modules/', 'gates/output/', 'src/routeTree.gen.ts', 'src/api/schema.d.ts'] },
+  {
+    ignores: [
+      'node_modules/',
+      'gates/output/',
+      'storybook-static/',
+      'src/routeTree.gen.ts',
+      'src/api/schema.d.ts',
+    ],
+  },
   js.configs.recommended,
   ...tseslint.configs.recommended,
   {
@@ -71,12 +184,24 @@ export default defineConfig([
   },
   {
     files: ['src/routes/**/*.tsx', 'src/patterns/**/*.tsx', 'src/features/**/*.tsx'],
-    rules: { 'no-restricted-syntax': ['error', innerHtml] },
+    plugins: { agnes },
+    rules: {
+      'no-restricted-syntax': ['error', innerHtml],
+      'agnes/no-low-contrast-badge': 'error',
+    },
+  },
+  {
+    files: ['src/routes/**/*.tsx', 'src/features/**/*.tsx'],
+    ignores: ['**/*.test.tsx', '**/*.stories.tsx'],
+    plugins: { agnes },
+    rules: { 'agnes/no-loading-text': 'error' },
   },
   {
     files: ['src/routes/**/*.{ts,tsx}', 'src/features/**/*.{ts,tsx}'],
     ignores: ['**/*.test.{ts,tsx}', ...nativeElementFiles],
-    rules: { 'no-restricted-syntax': ['error', innerHtml, ...nativeElements, ...pageCss] },
+    rules: {
+      'no-restricted-syntax': ['error', innerHtml, ...nativeElements, ...pageCss],
+    },
   },
   {
     files: nativeElementFiles,

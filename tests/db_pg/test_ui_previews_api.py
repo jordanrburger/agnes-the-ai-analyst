@@ -2,16 +2,18 @@ from __future__ import annotations
 
 import pytest
 
+from app.api.ui_previews import PREVIEW_SWITCHES
 from app.auth.dependencies import get_current_user
 from app.auth.session_principal import AgentPrincipal
 from tests.db_pg.test_artifacts_api_pg import _auth, _skip_unless_pg
 
-KEY = "artifacts-list"
+KEY = "example-preview"
 
 
 @pytest.fixture
 def switch_on(monkeypatch):
     monkeypatch.setenv("AGNES_ARTIFACTS_ENABLED", "1")
+    monkeypatch.setitem(PREVIEW_SWITCHES, KEY, "example_preview")
     state = {"on": True}
     monkeypatch.setattr("app.api.ui_previews.switch_value", lambda name: state["on"])
     return state

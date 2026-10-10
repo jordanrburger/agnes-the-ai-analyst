@@ -22,7 +22,7 @@ from cli.client import api_get, api_post, error_detail, error_detail_object
 admin_process_app = typer.Typer(help="Restart Agnes's own processes (scheduler, worker, api, gateway)")
 
 _TARGETS = ("scheduler", "worker", "api", "gateway")
-_LANES = ("heavy", "light", "extraction")
+_LANES = ("heavy", "light", "extraction", "agent")
 
 _WHAT_RESTARTS = {
     "scheduler": "the scheduler (it re-reads every schedule when it starts)",
@@ -54,7 +54,7 @@ def _fail(resp) -> None:
 def restart(
     target: str = typer.Argument(..., help="scheduler | worker | api | gateway"),
     lane: str | None = typer.Option(
-        None, "--lane", help="Only with `worker`: restart only workers running this lane (heavy|light|extraction)."
+        None, "--lane", help="Only with `worker`: restart only workers running this lane (heavy|light|extraction|agent)."
     ),
     yes: bool = typer.Option(False, "--yes", "-y", help="Skip the confirmation prompt."),
     as_json: bool = typer.Option(False, "--json", help="Output as JSON"),

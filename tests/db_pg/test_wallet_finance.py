@@ -93,6 +93,7 @@ def _reserve(env, *, amount=USD, purpose="test", now=None, url="https://m.exampl
         },
         now=now or datetime.now(UTC),
         settings=SETTINGS,
+        expected_mandate_revision=None,
     )
     return row
 
@@ -245,7 +246,7 @@ def _access_purchase(env, body):
     cred, _ = wallet_access_repo().open_operation(
         adapter="apify",
         buying_agent_id="a1",
-        funding_user_id="owner1",
+        manager_user_id="owner1",
         idempotency_key=uuid.uuid4().hex,
         fingerprint=uuid.uuid4().hex,
         amount_atomic=USD,
@@ -273,6 +274,7 @@ def _access_purchase(env, body):
         now=datetime.now(UTC),
         settings=SETTINGS,
         access_operation_token=cred["operation_token"],
+        expected_mandate_revision=None,
     )
     env["repo"].record_send(
         row["id"],
@@ -760,9 +762,9 @@ def test_wallet_page_with_switch_on_and_no_wallet(env, monkeypatch, who):
 
 def test_admin_nav_links_the_wallet_page_only_when_reachable(env, monkeypatch):
     _wallet_switch(monkeypatch, False)
-    assert 'href="/wallet"' in env["client"].get("/admin/server-config", headers=env["admin"]).text
+    assert 'href="/wallet"' in env["client"].get("/admin/server-config/classic", headers=env["admin"]).text
     _drop_wallets(env)
-    assert 'href="/wallet"' not in env["client"].get("/admin/server-config", headers=env["admin"]).text
+    assert 'href="/wallet"' not in env["client"].get("/admin/server-config/classic", headers=env["admin"]).text
 
 
 def test_wallet_page_and_rail_hidden_on_the_duckdb_backend_even_with_the_switch_on(tmp_path, monkeypatch, pg_engine):

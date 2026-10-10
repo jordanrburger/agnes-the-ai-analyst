@@ -6,13 +6,18 @@ import sys
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-MIRRORS_PATH = REPO_ROOT / "web" / "mirrors.json"
+PAGES_DIR = REPO_ROOT / "web" / "pages"
 
 
-def load_registry(path: Path = MIRRORS_PATH) -> list[dict]:
+def load_registry(pages_dir: Path = PAGES_DIR) -> list[dict]:
+    if str(REPO_ROOT) not in sys.path:
+        sys.path.insert(0, str(REPO_ROOT))
     try:
-        return json.loads(path.read_text())["mirrors"]
-    except (OSError, ValueError, KeyError):
+        from app.web.page_registry import mirrors_document
+
+        data = mirrors_document(pages_dir)
+        return [*data["mirrors"], *data.get("staged", [])]
+    except (OSError, ValueError, KeyError, TypeError, ImportError):
         return []
 
 
@@ -39,6 +44,25 @@ def _heads(entry: dict) -> list[tuple[str, str, str]]:
     ]
 
 
+def _flipped_lines(m: dict, edited: str, kind: str) -> list[str]:
+    return [
+        f"frontend-mirror: {edited} is a {kind} of a page that currently has TWO heads.",
+        f"  {m['route']}  (React, flipped {m['flipped']})",
+        f"  {m['legacy_route']}  (Jinja twin)",
+        *(f"  jinja:  {p}" for p in m["heads"]["jinja"]),
+        *(f"  react:  {p}" for p in m["heads"]["react"]),
+    ]
+
+
+def _staged_lines(m: dict, edited: str, kind: str) -> list[str]:
+    return [
+        f"frontend-mirror: {edited} is a {kind} of a page whose React head is built but not live yet.",
+        f"  {m['route']}  (served by Jinja; the React head is staged, spa:false in its web/pages fragment)",
+        *(f"  jinja:  {p}" for p in m["heads"]["jinja"]),
+        *(f"  react:  {p}" for p in m["heads"]["react"]),
+    ]
+
+
 def notices_for(path: str, registry: list[dict] | None = None) -> list[str]:
     edited = _relative(path)
     out: list[str] = []
@@ -47,17 +71,19 @@ def notices_for(path: str, registry: list[dict] | None = None) -> list[str]:
         if hit is None:
             continue
         kind, _, note = hit
-        lines = [
-            f"frontend-mirror: {edited} is a {kind} of a page that currently has TWO heads.",
-            f"  {m['route']}  (React, flipped {m['flipped']})",
-            f"  {m['legacy_route']}  (Jinja twin)",
-            *(f"  jinja:  {p}" for p in m["heads"]["jinja"]),
-            *(f"  react:  {p}" for p in m["heads"]["react"]),
-        ]
+        flipped = "legacy_route" in m
+        lines = _flipped_lines(m, edited, kind) if flipped else _staged_lines(m, edited, kind)
         if note:
             lines.append(f"  why:    {note}")
-        lines.append(f'  verify: pnpm --dir web gates -- --grep "{m["route"]}"')
-        lines.append("  Change both heads, or say in the PR body why one side is deliberately different.")
+        if flipped:
+            lines.append(f'  verify: pnpm --dir web gates -- --grep "{m["route"]}"')
+            lines.append("  Change both heads, or say in the PR body why one side is deliberately different.")
+        else:
+            lines.append("  verify: flip spa:true in your working copy to render the React head (docs/frontend-spa.md)")
+            lines.append(
+                "  Change both heads, or say in the PR body that the React head is left behind;"
+                " the structural parity gate fails on the drift when the page flips."
+            )
         out.append("\n".join(lines))
     return out
 

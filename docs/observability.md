@@ -30,7 +30,7 @@ The semantic-layer auto-draft sweep runs up to three headless
 `semantic-model-builder` sessions as the semantic drafter every 55 minutes;
 those are Agnes talking to itself, not an analyst's conversation, so they are
 neither listed at `/admin/sessions` nor counted in its KPIs, users dropdown
-or usage rollups, and never reach the corporate-memory verification detector.
+or usage rollups.
 The transcript route answers a typed `chat_transcript_system_identity` for
 such a session instead of "not exported yet". The outcome of an auto-draft is
 the `authoring_suggestions` row it filed, reviewable at its own surface
@@ -688,8 +688,7 @@ when a reader sends a suggestion chip (props: `session_id`, `turn_id`, `text`,
 memory (props: `session_id`, `turn_id`, `text`, `source: memory`, `item_id`).
 The reader's own words are never recorded — only whether the chip text was
 edited before sending. Read them with `GET /api/admin/telemetry/next-actions`
-(`agnes admin telemetry next-actions`); the daily `next-action-mining` job turns
-the accepts into pending knowledge items. Both are Postgres-only (the signal
+(`agnes admin telemetry next-actions`). Both are Postgres-only (the signal
 keys on `turn_id`) and pruned by `retention.usage_events_days` like every
 usage event.
 
@@ -1405,7 +1404,7 @@ One record per session:
 | `messages_json` | `[{role, content, turn_id, created_at, parts}]` — complete, tool_use and tool_result blocks included, in order |
 | `tool_calls_json` | `[{turn_id, tool_name, input, output, is_error, started_at}]` |
 | `first_user_message`, `last_message_role`, `final_assistant_message_complete` | derived |
-| `last_run_status`, `has_error`, `error_types` | the session's `llm_calls` statuses and error frames, plus the transcript's own last word (`interrupted` when the turn was lost, `cancelled` when a person stopped it — the second is not an error) — a call is `ok`, `error` (the upstream refused or was unreachable) or `incomplete` (a stream that returned HTTP 200 but never reached its stop reason, i.e. a half-delivered answer), and `has_error` counts everything that is not `ok` |
+| `last_run_status`, `has_error`, `error_types` | the session's `llm_calls` statuses and error frames, plus the transcript's own last word (`interrupted` when the turn was lost, `cancelled` when a person stopped it — the second is not an error) — a call is `ok`, `error` (the upstream refused or was unreachable, or a streamed answer carried an in-band `event: error` frame, in which case `error_type` is the provider's own error type such as `overloaded_error`, `unknown` when it was not a short `[a-z_]` token, never the provider's message) or `incomplete` (a stream that returned HTTP 200 but never reached its stop reason, i.e. a half-delivered answer, whose `error_type` says who ended it: `stream_client_disconnect` when the client went away first, `stream_upstream_ended` when the upstream closed without finishing, `stream_incomplete` when that could not be told). Each cut stream also logs one content-free `broker: streamed completion cut` warning with the provider, model, bytes forwarded, that classification and the provider's error type, and `has_error` counts everything that is not `ok` |
 | `feedback_json` | `[{turn_id, user_id, verdict, comment, created_at, updated_at, source}]` — `source` is `user` (a person's thumb) or `external_outcome` (an agent run's reported outcome, `user_id="external:<run_id>:<kind>"`) |
 | `memory_writes_json` | `[{memory_id, turn_id, status, content_length}]` — the memory's own content is never included, only its length |
 | `content_mode` | `full` or `pseudonymized` — what this record's text went through |

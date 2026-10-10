@@ -131,6 +131,7 @@ class Claim(Base):
             sa.text("COALESCE(fact_id, edge_id)"),
             sa.text("corpus_file_id"),
             sa.text("quote_hash"),
+            sa.text("COALESCE(audience, '')"),
             unique=True,
         ),
     )
@@ -193,7 +194,15 @@ class IngestRun(Base):
     """
 
     __tablename__ = "graph_ingest_runs"
-    __table_args__ = (sa.Index("idx_graph_ingest_runs_created_at", "created_at"),)
+    __table_args__ = (
+        sa.Index("idx_graph_ingest_runs_created_at", "created_at"),
+        sa.Index(
+            "idx_graph_ingest_runs_corpus_ids_gin",
+            "corpus_ids",
+            postgresql_using="gin",
+            postgresql_ops={"corpus_ids": "jsonb_path_ops"},
+        ),
+    )
 
     id: Mapped[str] = mapped_column(String, primary_key=True)
     created_at: Mapped[datetime | None] = mapped_column(

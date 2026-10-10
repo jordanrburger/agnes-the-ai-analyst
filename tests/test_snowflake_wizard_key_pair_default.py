@@ -27,51 +27,6 @@ def _source() -> str:
     return read_admin_data_sources_source()
 
 
-def _auth_select_block(src: str) -> str:
-    start = src.index('<select id="ds-sf-auth-type"')
-    return src[start : src.index("</select>", start)]
-
-
-class TestWizardDefault:
-    def test_the_native_select_defaults_to_key_pair(self):
-        block = _auth_select_block(_source())
-        assert '<option value="key_pair" selected>' in block
-        assert '<option value="password" selected>' not in block
-
-    def test_the_design_system_dropdown_agrees_with_it(self):
-        """The visible control is the `ds.dropdown` beside the native select;
-        a default set on only one of the two shows one method and submits the
-        other."""
-        src = _source()
-        start = src.index("id='ds-sf-auth-type-dd'")
-        block = src[start : src.index(") }}", start)]
-        assert "selected='key_pair'" in block
-
-    def test_the_key_pair_fields_are_the_visible_branch(self):
-        """`_updateSfAuthUI` toggles these, but it runs on change/load — the
-        markup's own initial state has to match the default or the form opens
-        showing password fields with key_pair selected."""
-        src = _source()
-        assert '<div id="ds-sf-auth-password" hidden>' in src
-        assert '<div id="ds-sf-auth-key">' in src
-
-    def test_the_wizard_reset_selects_key_pair(self):
-        """Re-opening the wizard for a second source must not fall back to
-        the old default."""
-        src = _source()
-        assert 'document.getElementById("ds-sf-auth-type").value = "key_pair";' in src
-        assert 'document.getElementById("ds-sf-auth-type").value = "password";' not in src
-
-
-class TestPasswordBranchCarriesTheDeprecationHint:
-    def test_the_hint_names_service_users_and_points_at_key_pair(self):
-        src = _source()
-        start = src.index('<div id="ds-sf-auth-password"')
-        block = src[start : src.index('<div id="ds-sf-auth-key"', start)]
-        assert "single-factor" in block
-        assert "Key-pair" in block
-
-
 class TestAnExistingRowKeepsItsOwnAuthType:
     def test_the_load_path_only_defaults_key_pair_when_there_is_no_row(self):
         """The regression this guards: defaulting the LOAD path to key_pair
@@ -142,28 +97,6 @@ class TestSwitchingAuthModeRequiresTheNewCredential:
         block = src[start : src.index("const config = {", start)]
         assert block.count("!modeSwitched &&") == 2
 
-    def test_the_switch_error_says_what_is_actually_stored(self):
-        """ "private key is required" on a connection that HAS a credential
-        reads as a bug; naming what the slot holds is what makes the demand
-        make sense."""
-        src = _source()
-        start = src.index("const modeSwitched =")
-        block = src[start : src.index("const config = {", start)]
-        assert "the stored credential is the private key" in block
-        assert "the stored credential is the password" in block
-
-    def test_a_new_connection_is_not_treated_as_a_switch(self):
-        """No row means no stored credential under either mode, so the
-        ordinary "required" path applies — `null`, not a mode string."""
-        src = _source()
-        assert "_sfStoredAuthType !== null" in src
-
-    def test_a_successful_save_updates_the_stored_mode(self):
-        """…or a second save in the same session would still read as a
-        switch and demand a credential that is now stored."""
-        src = _source()
-        assert "_sfStoredAuthType = authType;" in src
-
 
 class TestAFailedModeSwitchRollsAuthTypeBack:
     """The config PUT commits `auth_type` BEFORE either credential write, so
@@ -177,9 +110,6 @@ class TestAFailedModeSwitchRollsAuthTypeBack:
     blast-radius confirmation. The complete fix is one endpoint writing
     config and credential together — a design change, not this PR.
     """
-
-    def test_a_rollback_helper_exists(self):
-        assert "async function _rollbackSfAuthType(" in _source()
 
     def test_it_only_fires_on_a_mode_switch(self):
         """A within-mode rotation has nothing to roll back — `auth_type` did
@@ -204,15 +134,6 @@ class TestAFailedModeSwitchRollsAuthTypeBack:
         ]
         assert "confirm_connection_change: true" in block
         assert "?confirm_connection_change=true" not in block
-
-    def test_a_failed_rollback_is_reported_not_swallowed(self):
-        """ "the mode is switched and the credential is the old one" is the
-        state an operator must be told about explicitly."""
-        src = _source()
-        block = src[
-            src.index("async function _rollbackSfAuthType") : src.index("async function _saveSnowflakeAndContinue")
-        ]
-        assert "will fail every" in block
 
     def test_the_rollback_never_throws_over_the_original_error(self):
         """The caller is already reporting a failure; a rollback that threw

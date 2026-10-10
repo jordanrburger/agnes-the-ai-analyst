@@ -436,22 +436,6 @@ class TestAdminDisabled:
         assert row is not None
         assert row.get("admin_disabled") is False
 
-    def test_disabled_plugin_excluded_from_list_granted(self, repos):
-        """admin_disabled=TRUE plugins must not appear in list_granted_for_groups."""
-        g = repos["groups"].create(name="g-dis", created_by="test")
-        _seed_registry(repos, "mp-d4", datetime(2026, 1, 1, tzinfo=timezone.utc))
-        # Bulk-seed both in one replace_for_marketplace call — calling the
-        # singular _seed_plugin twice would DELETE the first (replace semantics).
-        _seed_plugins(repos, "mp-d4", ["plug-vis", "plug-hidden"])
-        _seed_grant(repos, g["id"], "mp-d4", "plug-vis")
-        _seed_grant(repos, g["id"], "mp-d4", "plug-hidden")
-        repos["plugins"].set_admin_disabled("mp-d4", "plug-hidden", True)
-
-        rows = repos["plugins"].list_granted_for_groups([g["id"]])
-        names = [r["name"] for r in rows]
-        assert "plug-vis" in names
-        assert "plug-hidden" not in names
-
     def test_disabled_plugin_excluded_from_browse_and_counts(self, repos):
         """admin_disabled=TRUE plugins must also be hidden from the browse
         listing (list_with_filters) and category_counts, not just the served

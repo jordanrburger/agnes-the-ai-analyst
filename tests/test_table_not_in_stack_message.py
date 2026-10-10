@@ -51,14 +51,6 @@ def _expect_stack_message(detail: object, table_id: str) -> None:
 
 
 class TestTableNotInStackMessage:
-    def test_helper_message_contains_table_id_and_data_package(self):
-        """In-process helper — every API route should pipe through this
-        so the wording stays consistent."""
-        from src.rbac import table_not_in_stack_message
-        msg = table_not_in_stack_message("foo_table")
-        assert "foo_table" in msg
-        assert "Data Package" in msg
-        assert "agnes pull" in msg, "actionable next-step must mention `agnes pull`"
 
     def test_data_download_returns_stack_gated_403(self, seeded_app):
         _register_table(seeded_app["client"], seeded_app["admin_token"], "secret_data")

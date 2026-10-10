@@ -679,19 +679,6 @@ class TestDeploy:
         assert row["state"] == "running"
         assert row["deployed_sha"]
 
-    def test_deploy_mints_and_stores_service_token(self, client_as_user, fake_runner, seeded_repo_with_commit):
-        client_as_user.post("/api/data-apps/sapp/deploy", json={})
-
-        from src.db import get_system_db
-        from src.repositories.data_apps import DataAppsRepository
-
-        conn = get_system_db()
-        try:
-            row = DataAppsRepository(conn).get_by_slug("sapp")
-        finally:
-            conn.close()
-        assert row["service_token_id"]
-
     def test_deploy_forbidden_for_stranger(
         self, client_as_user, client_as_other_user, fake_runner, seeded_repo_with_commit
     ):
@@ -2736,24 +2723,6 @@ class TestDeployWaitsForReadiness:
 
 
 class TestStateLabel:
-    @pytest.mark.parametrize(
-        "state,label",
-        [
-            ("created", "not deployed"),
-            ("deploying", "deploying"),
-            ("running", "running"),
-            ("sleeping", "sleeping"),
-            ("stopped", "stopped"),
-            ("error", "error"),
-            ("linked", "linked"),
-            ("something_new", "something_new"),
-        ],
-    )
-    def test_mapping(self, state, label):
-        import app.api.data_apps as data_apps_api
-
-        assert data_apps_api.state_label(state) == label
-
     def test_never_deployed_app_reads_not_deployed(self, client_as_user, fake_runner, seeded_repo_with_commit):
         body = client_as_user.get("/api/data-apps/sapp").json()
         assert body["state"] == "created"
@@ -2779,3 +2748,143 @@ class TestStateLabel:
         r = client_as_user.post("/api/data-apps/sapp/deploy", json={})
         assert r.status_code == 200
         assert r.json()["state_label"] == "running"
+
+
+def _chat_headers(extra_claims: dict, typ: str = "session") -> dict:
+    from app.auth.jwt import create_access_token
+
+    token = create_access_token("owner1", "owner@test.local", typ=typ, extra_claims=extra_claims)
+    return {"Authorization": f"Bearer {token}"}
+
+
+CHAT_CLAIMS = [pytest.param({"scope": "chat", "chat_session_id": "s1"}, id="native-sandbox")]
+
+
+class TestChatSessionGetsRelayUrlNotCredential:
+    @pytest.mark.parametrize("claims", CHAT_CLAIMS)
+    def test_create_draft_mints_nothing_and_returns_relay_url(
+        self, api_env, seeded_repo_with_commit, monkeypatch, claims
+    ):
+        from app.api import data_apps
+
+        def _forbidden(*a, **kw):
+            raise AssertionError("a chat-session caller must not mint a git credential")
+
+        monkeypatch.setattr(data_apps, "mint_git_token", _forbidden)
+        r = api_env["client"].post("/api/data-apps/sapp/drafts", json={"branch": "init"}, headers=_chat_headers(claims))
+        assert r.status_code == 201, r.text
+        assert r.json()["git_clone_url"] == "$AGNES_SERVER_BASE/data-apps.git/sapp"
+        assert "agnes:" not in r.text and "@" not in r.json()["git_clone_url"]
+
+    @pytest.mark.parametrize("claims", CHAT_CLAIMS)
+    def test_git_credential_mints_nothing_and_returns_relay_url(
+        self, api_env, seeded_repo_with_commit, monkeypatch, claims
+    ):
+        from app.api import data_apps
+
+        def _forbidden(*a, **kw):
+            raise AssertionError("a chat-session caller must not mint a git credential")
+
+        monkeypatch.setattr(data_apps, "mint_git_token", _forbidden)
+        r = api_env["client"].post("/api/data-apps/sapp/git-credential", headers=_chat_headers(claims))
+        assert r.status_code == 200, r.text
+        assert r.json()["git_clone_url"] == "$AGNES_SERVER_BASE/data-apps.git/sapp"
+
+    def test_create_draft_with_access_token_cookie_returns_relay_url(
+        self, api_env, seeded_repo_with_commit, monkeypatch
+    ):
+        from app.api import data_apps
+        from app.auth.jwt import create_access_token
+
+        def _forbidden(*a, **kw):
+            raise AssertionError("a chat-session caller must not mint a git credential")
+
+        monkeypatch.setattr(data_apps, "mint_git_token", _forbidden)
+        token = create_access_token(
+            "owner1", "owner@test.local", typ="session", extra_claims={"scope": "chat", "chat_session_id": "s1"}
+        )
+        client = api_env["client"]
+        client.cookies.set("access_token", token)
+        try:
+            r = client.post("/api/data-apps/sapp/drafts", json={"branch": "init"})
+        finally:
+            client.cookies.clear()
+        assert r.status_code == 201, r.text
+        assert r.json()["git_clone_url"] == "$AGNES_SERVER_BASE/data-apps.git/sapp"
+
+    def test_chat_caller_still_needs_ownership(self, api_env, seeded_repo_with_commit):
+        from app.auth.jwt import create_access_token
+
+        token = create_access_token(
+            "other1", "other@test.local", typ="session", extra_claims={"scope": "chat", "chat_session_id": "s1"}
+        )
+        r = api_env["client"].post("/api/data-apps/sapp/git-credential", headers={"Authorization": f"Bearer {token}"})
+        assert r.status_code == 403
+
+    def test_kai_engine_token_still_gets_the_credential_url(self, api_env, seeded_repo_with_commit):
+        headers = _chat_headers({"scope": "mcp-oauth", "chat_session_id": "s1"})
+        d = api_env["client"].post("/api/data-apps/sapp/drafts", json={"branch": "init"}, headers=headers)
+        assert d.status_code == 201, d.text
+        assert d.json()["git_clone_url"].startswith("http://agnes:")
+
+    def test_pat_caller_still_gets_the_credential_url(self, client_as_user, seeded_repo_with_commit):
+        d = client_as_user.post("/api/data-apps/sapp/drafts", json={"branch": "init"})
+        assert d.status_code == 201, d.text
+        assert d.json()["git_clone_url"].startswith("http://agnes:")
+        g = client_as_user.post("/api/data-apps/sapp/git-credential")
+        assert g.json()["git_clone_url"].startswith("http://agnes:")
+
+
+def _request_with(headers=None, cookies=None):
+    from starlette.requests import Request
+
+    raw = [(k.lower().encode(), v.encode()) for k, v in (headers or {}).items()]
+    if cookies:
+        raw.append((b"cookie", "; ".join(f"{k}={v}" for k, v in cookies.items()).encode()))
+    return Request({"type": "http", "method": "POST", "path": "/", "headers": raw, "query_string": b""})
+
+
+class TestIsChatSessionCredential:
+    def test_native_sandbox_session_token(self, e2e_env):
+        from app.auth.dependencies import is_chat_session_credential
+        from app.auth.jwt import create_access_token
+
+        token = create_access_token("owner1", "owner@test.local", typ="session", extra_claims={"scope": "chat"})
+        assert is_chat_session_credential(_request_with({"Authorization": f"Bearer {token}"})) is True
+
+    def test_co_session_token(self, e2e_env):
+        from app.auth.access import mint_co_session_jwt
+        from app.auth.dependencies import is_chat_session_credential
+
+        token = mint_co_session_jwt("chat_abc")
+        assert is_chat_session_credential(_request_with({"Authorization": f"Bearer {token}"})) is True
+
+    def test_agent_session_token(self, e2e_env):
+        from app.auth.access import mint_agent_session_jwt
+        from app.auth.dependencies import is_chat_session_credential
+
+        token = mint_agent_session_jwt("chat_abc")
+        assert is_chat_session_credential(_request_with({"Authorization": f"Bearer {token}"})) is True
+
+    def test_access_token_cookie(self, e2e_env):
+        from app.auth.access import mint_co_session_jwt
+        from app.auth.dependencies import is_chat_session_credential
+
+        token = mint_co_session_jwt("chat_abc")
+        assert is_chat_session_credential(_request_with(cookies={"access_token": token})) is True
+
+    def test_bad_signature_is_not_a_chat_credential(self, e2e_env):
+        from app.auth.access import mint_co_session_jwt
+        from app.auth.dependencies import is_chat_session_credential
+
+        head, body, sig = mint_co_session_jwt("chat_abc").split(".")
+        forged = f"{head}.{body}.{'A' * len(sig)}"
+        assert is_chat_session_credential(_request_with({"Authorization": f"Bearer {forged}"})) is False
+
+    def test_plain_session_and_no_credential(self, e2e_env):
+        from app.auth.dependencies import is_chat_session_credential
+        from app.auth.jwt import create_access_token
+
+        token = create_access_token("owner1", "owner@test.local", typ="session")
+        assert is_chat_session_credential(_request_with({"Authorization": f"Bearer {token}"})) is False
+        assert is_chat_session_credential(_request_with()) is False

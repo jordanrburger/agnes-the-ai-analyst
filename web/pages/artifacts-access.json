@@ -1,0 +1,18 @@
+{
+  "path": "/artifacts-access",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Request access",
+    "chrome": "app",
+    "admin": false,
+    "legacy": false,
+    "private": true
+  },
+  "gate": {
+    "maxDiffRatio": 0.001,
+    "masks": []
+  }
+}

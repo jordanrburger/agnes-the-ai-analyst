@@ -4,8 +4,7 @@
 > with the cloud-hosted Agnes chat. The story is the spec; the 12 assertion
 > checkpoints (numbered) are what must pass before the v1 ship can flip
 > `chat.enabled: true` on a customer instance. The same checkpoints back the
-> automated test (`test_sarah_day_one.py`) and the manual runbook
-> (`MANUAL_RUNBOOK.md`).
+> manual runbook (`MANUAL_RUNBOOK.md`).
 
 **Cast:**
 - **Sarah** — new sales-ops analyst at the customer org. Doesn't have Claude Code installed. Has a corporate email and a Slack account.

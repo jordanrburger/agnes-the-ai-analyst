@@ -173,36 +173,6 @@ def test_materialized_pass_targeted_bypasses_due_check(system_db, stub_bq, tmp_p
     assert {"table": "orders_daily", "reason": "due_check"} not in summary["skipped"]
 
 
-def test_materialized_pass_untargeted_sweep_still_honors_due_check(system_db, stub_bq):
-    """Mirrors ``test_materialized_pass_skips_undue_rows`` but pins that an
-    untargeted sweep (``tables=None``, e.g. the scheduler's own tick) is
-    unaffected by the targeted-bypass change above."""
-    repo = TableRegistryRepository(system_db)
-    repo.register(
-        id="orders_daily",
-        name="orders_daily",
-        source_type="bigquery",
-        query_mode="materialized",
-        source_query="SELECT 1",
-        sync_schedule="daily 03:00",
-    )
-    state = SyncStateRepository(system_db)
-    state.update_sync(
-        table_id="orders_daily",
-        rows=1,
-        file_size_bytes=10,
-        hash="x",
-    )
-
-    from app.api import sync as sync_mod
-
-    with patch("app.api.sync._materialize_table") as mock_mat:
-        summary = sync_mod._run_materialized_pass(system_db, stub_bq, tables=None)
-
-    mock_mat.assert_not_called()
-    assert {"table": "orders_daily", "reason": "due_check"} in summary["skipped"]
-
-
 def test_materialized_pass_skips_non_materialized_rows(system_db, stub_bq):
     repo = TableRegistryRepository(system_db)
     repo.register(id="t1", name="t1", source_type="keboola", query_mode="local")
@@ -243,7 +213,7 @@ def test_materialized_pass_collects_errors_per_row(system_db, stub_bq, tmp_path)
 
     from app.api import sync as sync_mod
 
-    def _fake(table_id, sql, bq, output_dir, max_bytes, fetch_timeout_s=None):
+    def _fake(table_id, sql, bq, output_dir, max_bytes, fetch_timeout_s=None, lineage=None):
         if table_id == "bad":
             raise RuntimeError("simulated COPY failure")
         return {"rows": 1, "size_bytes": 100, "query_mode": "materialized"}
@@ -538,7 +508,7 @@ def test_materialized_pass_max_bytes_yaml_coercion(
 
     captured = {}
 
-    def _spy(table_id, sql, bq, output_dir, max_bytes, fetch_timeout_s=None):
+    def _spy(table_id, sql, bq, output_dir, max_bytes, fetch_timeout_s=None, lineage=None):
         captured["max_bytes"] = max_bytes
         return {"rows": 1, "size_bytes": 100, "query_mode": "materialized"}
 
@@ -592,7 +562,7 @@ def test_materialized_pass_keys_sync_state_by_id_not_name(
 
     captured = {}
 
-    def _spy(table_id, sql, bq, output_dir, max_bytes, fetch_timeout_s=None):
+    def _spy(table_id, sql, bq, output_dir, max_bytes, fetch_timeout_s=None, lineage=None):
         captured["table_id"] = table_id
         return {"rows": 1, "size_bytes": 100, "query_mode": "materialized"}
 
@@ -609,48 +579,3 @@ def test_materialized_pass_keys_sync_state_by_id_not_name(
     name_row = state.get_table_state("Orders_90d")
     assert id_row is not None, "sync_state should be keyed by the registry id"
     assert name_row is None, "sync_state should NOT be keyed by name when a registry row matches"
-
-
-def test_materialized_pass_zero_max_bytes_disables_guardrail(system_db, stub_bq, tmp_path, monkeypatch):
-    """`max_bytes_per_materialize: 0` in instance.yaml → None passed downstream
-    so materialize_query skips the dry-run entirely."""
-    repo = TableRegistryRepository(system_db)
-    repo.register(
-        id="big",
-        name="big",
-        source_type="bigquery",
-        query_mode="materialized",
-        source_query="SELECT 1",
-        sync_schedule="every 1m",
-    )
-
-    parquet_dir = tmp_path / "data" / "extracts" / "bigquery" / "data"
-    parquet_dir.mkdir(parents=True, exist_ok=True)
-    (parquet_dir / "big.parquet").write_bytes(b"PAR1" + b"\x00" * 16 + b"PAR1")
-
-    monkeypatch.setattr(
-        "app.api.sync.get_value",
-        lambda *args, **kwargs: 0 if args[-1] == "max_bytes_per_materialize" else "",
-        raising=False,
-    )
-
-    from app.api import sync as sync_mod
-
-    captured = {}
-
-    def _spy(**kwargs):
-        captured.update(kwargs)
-        return {"rows": 1, "size_bytes": 100, "query_mode": "materialized"}
-
-    # The function reads `get_value` via a local import in the body — patch
-    # the import target instead.
-    with (
-        patch(
-            "app.instance_config.get_value",
-            side_effect=lambda *args, **kw: 0 if args[-1] == "max_bytes_per_materialize" else kw.get("default", ""),
-        ),
-        patch("app.api.sync._materialize_table", side_effect=_spy),
-    ):
-        sync_mod._run_materialized_pass(system_db, stub_bq)
-
-    assert captured["max_bytes"] is None

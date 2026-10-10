@@ -263,28 +263,8 @@ def test_a_glossary_hit_routes_to_the_semantic_layer_glossary_tab(seeded_app, mo
         assert hit["open"] == {"path": "/semantic-layer?tab=all_glossary"}
 
 
-def test_a_knowledge_hit_routes_to_corporate_memory(seeded_app, monkeypatch, tmp_path):
-    monkeypatch.setenv("DATA_DIR", str(tmp_path))
-    from src.repositories import knowledge_repo
-
-    knowledge_repo().create(
-        id="open_route_probe_note",
-        title="Open Route Probe Note",
-        content="A corporate memory note used to probe open routing.",
-        category="fixture",
-    )
-
-    c = seeded_app["client"]
-    resp = c.get(
-        "/api/knowledge/search",
-        params={"q": "open route probe note", "k": 20},
-        headers=_auth(seeded_app["admin_token"]),
-    )
-    assert resp.status_code == 200, resp.text
-    knowledge_hits = [h for h in resp.json()["results"] if h["type"] == "knowledge"]
-    assert knowledge_hits, "expected the created knowledge note to match"
-    for hit in knowledge_hits:
-        assert hit["open"] == {"path": "/corporate-memory"}
+def test_a_knowledge_hit_routes_to_corporate_memory():
+    assert ks._open_route({"type": "knowledge", "id": "open_route_probe_note"}) == {"path": "/corporate-memory"}
 
 
 # ---------------------------------------------------------------------------

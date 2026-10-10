@@ -8,7 +8,7 @@ from typing import Any, Self
 
 from src.content_systems import starters
 from src.content_systems.render import Header
-from src.content_systems.schema import PayloadError, payload_digest, validate_payload
+from src.content_systems.schema import PayloadError, content_kind, payload_digest, validate_payload
 
 STARTER_REF_RE = re.compile(r"^agnes/(?P<slug>[a-z0-9][a-z0-9-]{1,39})@(?P<version>[1-9][0-9]{0,8})$")
 STORE_REF_RE = re.compile(r"^(?P<entity>[0-9a-f]{32})@(?P<version>[1-9][0-9]{0,8})$")
@@ -41,10 +41,15 @@ class ResolvedContentSystem:
     def title(self) -> str:
         return self.payload["skill"]["title"]
 
+    @property
+    def content_kind(self) -> str:
+        return content_kind(self.payload)
+
     def summary(self) -> dict:
         return {
             "ref": self.ref,
             "kind": self.kind,
+            "content_kind": self.content_kind,
             "title": self.title,
             "purpose": self.payload["purpose"],
             "when_to_use": self.payload.get("when_to_use"),
@@ -52,7 +57,8 @@ class ResolvedContentSystem:
             "provenance": self.header.provenance,
             "digest": self.digest,
             "sections": [
-                {"id": s["id"], "title": s["title"], "presence": s["presence"]} for s in self.payload["sections"]
+                {"id": s["id"], "title": s["title"], "presence": s["presence"]}
+                for s in self.payload.get("sections") or []
             ],
         }
 
@@ -238,7 +244,7 @@ def _visible_skills(viewer: str, granted: set[str]):
             return
 
 
-def list_available(viewer: str, *, limit: int = 50, offset: int = 0) -> list[dict]:
+def list_available(viewer: str, *, content_kind: str | None = None, limit: int = 50, offset: int = 0) -> list[dict]:
     from app.auth.access import granted_store_entity_ids
 
     items = [_starter(s.slug, s.version).summary() for s in starters.latest_versions()]
@@ -249,4 +255,6 @@ def list_available(viewer: str, *, limit: int = 50, offset: int = 0) -> list[dic
             items.append(_store(str(entity["id"]), live_version(entity) or 0, viewer).summary())
         except ContentSystemError:
             continue
+    if content_kind is not None:
+        items = [item for item in items if item["content_kind"] == content_kind]
     return items[offset : offset + limit]

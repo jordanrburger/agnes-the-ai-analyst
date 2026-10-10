@@ -44,21 +44,29 @@ from __future__ import annotations
 import asyncio
 import base64
 import contextlib
+import dataclasses
 import hashlib
 import json
 import logging
 import os
 import re
 import uuid
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
 from typing import Any, Literal
 
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
-from fastapi.responses import FileResponse
+from fastapi.responses import HTMLResponse, PlainTextResponse
 from pydantic import BaseModel, Field, field_validator
 
+from app.agent_run_access import (
+    run_provenance,
+    started_and_ran_as,
+    transcript_basis,
+    transcript_history,
+    transcript_scope,
+)
 from app.api.chat_session_files import (
     SessionFilesResponse,
     _attachment_headers,
@@ -67,7 +75,7 @@ from app.api.chat_session_files import (
     _download_media_type,
     _validate_rel_path,
     download_file_for_chat,
-    list_files_for_chat,
+    file_exists_for_chat,
 )
 from app.auth.access import (
     can_access,
@@ -75,31 +83,59 @@ from app.auth.access import (
     require_agent_profiles_enabled,
     require_wallet_spending_enabled,
 )
-from app.auth.dependencies import _get_db, get_current_user, require_human_credential, require_session_token
-from app.auth.pat_resolver import agent_id_from_request
+from app.auth.agent_file_link import file_link_expired, mint_file_link_token, verify_file_link_token
+from app.auth.dependencies import (
+    _get_db,
+    get_current_user,
+    refuse_driving_another_session,
+    require_human_credential,
+    require_session_token,
+)
+from app.auth.pat_resolver import agent_id_from_request, session_revoked
+from app.auth.public_url import shareable_origin
+from app.auth.session_binding import request_chat_session_id
 from app.auth.session_principal import PRINCIPAL_TYPES
+from app.chat import agent_jobs, agent_outcome
 from app.chat.agent_run_close import close_run_with_outcome_fallback, measured_cost_usd, reconcile_run_with_job
+from app.chat.agent_start_deadline import START_DEADLINE_ERROR_PREFIX
 from app.chat.agent_usage import agent_config_hash, usage_for_session
+from app.chat.conversation_link import ConversationLinks, viewer_email
 from app.chat.headless import run_one_shot
 from app.chat.manager import ConcurrencyCapHit, get_current_chat_manager
+from app.chat.session_files import OUTPUTS_PREFIX
+from app.chat.session_files import list_session_files as list_session_files_for_chat
 from app.chat.structured_output import EvaluatorUnavailable, schema_directive, validate_async
+from app.chat.toolset_snapshot import snapshot_for_chat
+from app.chat.types import validate_chat_session_id
+from app.cursor import check_limit, decode_id_cursor, encode_id_cursor, raise_invalid_cursor
+from app.file_response import DisconnectAwareFileResponse
 from app.logging_config import request_id_var
 from app.resource_types import ResourceType
 from app.services.agent_activity import owner_schedules
+from app.services.agent_attention_notify import resolve_if_settled, resolve_schedule_attention
+from app.worker.registry import job_max_attempts
+from src import transcript_parts
 from src.agent_runs import (
     RUN_STATUSES,
+    TERMINAL_STATUSES,
     TRIGGER_KINDS,
     asks_owner,
     cleared_by,
+    completion_verified,
+    end_reason,
     failure_attention_reason,
     fix_for,
     needs_attention,
+    public_end_detail,
     summarize_answer,
     unattended_denial_outcome,
     unattended_denied_tool,
 )
+from src.agent_tool_preflight import SNAPSHOT_KEYS, ToolsetOut, resolve_agent_toolset
 from src.audit_helpers import log_safe
+from src.notification_wording import person_name
 from src.repositories import (
+    RequiresPostgresBackend,
     agent_runs_repo,
     agents_repo,
     chat_message_feedback_repo,
@@ -107,9 +143,17 @@ from src.repositories import (
     idempotency_repo,
     jobs_repo,
     llm_usage_repo,
+    use_pg,
+    users_repo,
+    wallet_repo,
 )
+from src.repositories.agent_job_protocol_pg import UNKNOWN_OUTCOME_ERROR
 from src.repositories.agent_runs_pg import MAX_LIMIT as MAX_RUN_LIMIT
+from src.repositories.agent_runs_pg import RUN_CANCELLED, RunDispatchRefused
+from src.source_access import session_audience
+from src.source_access.session_origin import origin_for_request
 from src.wallet.mandates import MandateRefused, MandateSpec, check_mandate_request
+from src.wallet.units import atomic_to_usd
 
 logger = logging.getLogger(__name__)
 
@@ -131,6 +175,17 @@ JOB_KIND = "agent_response"
 #: prefix back off to surface a structured `{"code": "concurrency_cap", ...}`
 #: instead of a raw string for `GET /api/v1/jobs/{id}`.
 _CONCURRENCY_CAP_ERROR_PREFIX = "concurrency_cap: "
+
+
+def concurrency_cap_detail(exc: ConcurrencyCapHit) -> dict[str, Any]:
+    return {
+        "code": "concurrency_cap",
+        "hint": str(exc),
+        "open": exc.active,
+        "cap": exc.cap,
+        "sessions": list(exc.session_ids),
+    }
+
 
 #: Duplicated (not imported) from
 #: `app/worker/kinds.py::SCHEMA_VALIDATION_ERROR_PREFIX` — same rationale as
@@ -259,13 +314,45 @@ def require_agent_runtime_principal(
     return AgentRuntimePrincipal(user=user, agent=agent)
 
 
+def refuse_paused_agent(agent: dict | None, caller_id: Any = None) -> None:
+    from app.auth.run_identity import agent_owner_paused
+
+    if agent_owner_paused(agent, caller_id):
+        raise HTTPException(status_code=403, detail={"code": "agent_owner_deactivated"})
+
+
+def _is_agent_not_found(exc: HTTPException) -> bool:
+    return exc.status_code == 404 and isinstance(exc.detail, dict) and exc.detail.get("code") == "agent_not_found"
+
+
+def require_agent_creation_principal(
+    slug: str,
+    request: Request,
+    user: dict = Depends(get_current_user),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+) -> AgentRuntimePrincipal:
+    try:
+        principal = require_agent_runtime_principal(slug, request, user, conn)
+        refuse_paused_agent(principal.agent, (principal.user or {}).get("id"))
+        return principal
+    except HTTPException as exc:
+        if (
+            _is_agent_not_found(exc)
+            and not isinstance(user, PRINCIPAL_TYPES)
+            and agent_id_from_request(request) is None
+            and not can_access(user["id"], ResourceType.CHAT.value, "chat", conn)
+        ):
+            raise HTTPException(status_code=403, detail={"code": "chat_access_denied"}) from None
+        raise
+
+
 def require_agent_usage_principal(
     slug: str,
     request: Request,
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ) -> AgentRuntimePrincipal:
-    """Auth dependency for `GET /agents/{slug}/usage` ONLY (C2.4).
+    """Auth dependency for `GET /agents/{slug}/usage` and the run transcript (C2.4).
 
     Same owned-or-runnable chain as `require_agent_runtime_principal`,
     PLUS an admin READ fallback: an admin with no run grant on the agent
@@ -302,6 +389,11 @@ def require_agent_usage_principal(
         raise HTTPException(status_code=403, detail={"code": "chat_access_denied"})
 
     return AgentRuntimePrincipal(user=user, agent=agent)
+
+
+def _require_chat_access(user: dict) -> None:
+    if not can_access(user["id"], ResourceType.CHAT.value, "chat"):
+        raise HTTPException(status_code=403, detail={"code": "chat_access_denied"})
 
 
 def _job_payload_owner_id(job: dict) -> str | None:
@@ -368,21 +460,6 @@ def _job_session_id(job: dict) -> str | None:
     return None
 
 
-def _job_chat_sandbox_id(request: Request, chat_id: str) -> str | None:
-    """``sandbox_id`` of the chat session a job's run wrote to, or ``None``
-    when there is no session row yet (a race with session creation) or it
-    has not minted a sandbox yet. Ownership of the session is already
-    established by resolving ``chat_id`` off an owned job (see
-    ``_owned_job_or_404`` / ``_job_session_id``) — this is a plain lookup,
-    the same one ``_owned_session_and_row_or_404`` does for the web route.
-    """
-    repo = getattr(request.app.state, "chat_repo", None)
-    if repo is None:
-        return None
-    session = repo.get_session(chat_id)
-    return getattr(session, "sandbox_id", None) if session is not None else None
-
-
 def _serialize_error(raw_error: str | None) -> Any:
     """`jobs.error` is a plain string for every kind (see
     `src/repositories/jobs.py::fail`) — for `agent_response` specifically, a
@@ -407,6 +484,8 @@ def _serialize_error(raw_error: str | None) -> Any:
         _TURN_FAILED_ERROR_PREFIX,
         _EVALUATOR_UNAVAILABLE_ERROR_PREFIX,
         _MANDATE_REFUSED_ERROR_PREFIX,
+        START_DEADLINE_ERROR_PREFIX,
+        *(f"{code}: " for code in agent_outcome.CANCELLED_ERROR_CODES),
     ):
         if raw_error is not None and raw_error.startswith(prefix):
             try:
@@ -428,6 +507,7 @@ def _serialize_job(job: dict) -> dict:
         "status": _PUBLIC_STATUS_MAP.get(job["status"], job["status"]),
         "result": result,
         "error": _serialize_error(job.get("error")),
+        "session_id": _job_session_id(job),
         "created_at": _iso(job.get("created_at")),
         "finished_at": _iso(job.get("finished_at")),
     }
@@ -439,7 +519,7 @@ async def create_agent_response(
     body: AgentResponseRequest,
     request: Request,
     response: Response,
-    principal: AgentRuntimePrincipal = Depends(require_agent_runtime_principal),
+    principal: AgentRuntimePrincipal = Depends(require_agent_creation_principal),
 ) -> dict:
     """Audit wrapper around `_create_agent_response_impl` (F2b — audit-
     full-coverage plan, Task 4): writes one `agent.invoke` row right after
@@ -554,15 +634,6 @@ def _open_response_run(
     prompt: str,
     trigger_kind: str,
 ) -> str | None:
-    """Open an ``agent_runs`` row for a ``POST /responses`` call; return its id.
-
-    ``None`` on any failure, and the caller treats that as "no run to
-    record" rather than an error: ``agent_runs`` is Postgres-only (A3
-    ratchet), so on a DuckDB-backed instance the factory raises
-    ``RequiresPostgresBackend``. A caller paying for a real agent turn must
-    not get a 500 because the bookkeeping table is absent — the answer is
-    the product, the run row is only the record of it.
-    """
     run_id = f"run_{uuid.uuid4().hex[:16]}"
     try:
         agent_runs_repo().open_run(
@@ -574,10 +645,26 @@ def _open_response_run(
             triggered_by_user_id=user.get("id"),
             started_at=datetime.now(UTC),
         )
-        return run_id
-    except Exception:
-        logger.warning("agent %s: could not open an agent_runs row (non-fatal)", agent.get("id"), exc_info=True)
+    except RequiresPostgresBackend:
         return None
+    except Exception:
+        logger.warning("agent %s: could not open an agent_runs row", agent.get("id"), exc_info=True)
+        raise _run_record_unavailable() from None
+    return run_id
+
+
+def _run_record_unavailable(code: str = "run_record_unavailable") -> HTTPException:
+    return HTTPException(
+        status_code=503,
+        detail={"code": code, "message": "the run could not be recorded, so it was not started; retry"},
+    )
+
+
+def _bind_sync_run(run_id: str) -> Callable[[str, str], str]:
+    def bind(chat_id: str, turn_id: str) -> str:
+        return agent_runs_repo().bind_dispatch(run_id, chat_id, turn_id)
+
+    return bind
 
 
 @contextlib.contextmanager
@@ -656,15 +743,17 @@ def _close_sync_run(
     if terminal_status is not None:
         status, attention_reason = terminal_status, None
     attention_tool = unattended_denied_tool(run_result, status)
+    private = session_audience.is_private(run_result.get("chat_id"))
     _run_repo_best_effort(
         "close_run",
         close_run_with_outcome_fallback,
         agent_runs_repo().close_run,
         run_id,
         status,
-        summary=summarize_answer(run_result.get("answer")) if ok else None,
+        completion_verified=completion_verified(run_result.get("completion")),
+        summary=summarize_answer(run_result.get("answer")) if ok and not private else None,
         session_id=run_result.get("chat_id"),
-        outcome=outcome,
+        outcome=None if private else outcome,
         attention_reason=attention_reason,
         attention_tool=attention_tool,
         error_code=None if ok else str(result_body.get("code") or "response_not_returned"),
@@ -682,6 +771,39 @@ def _close_sync_run(
         # this sits on the request's success path.
         cost_usd=cost,
     )
+
+
+def _cancelled_sync_body(run_id: str, run_result: dict[str, Any], usage: dict[str, int]) -> dict[str, Any] | None:
+    try:
+        run = agent_runs_repo().get(run_id)
+    except Exception:
+        logger.warning("agent run %s: could not read its committed status", run_id, exc_info=True)
+        return None
+    if not run or run.get("status") != "cancelled" or run.get("cancel_requested_at") is None:
+        return None
+    code = agent_outcome.cancel_code_for(run.get("cancel_requested_by"))
+    return {
+        "code": code,
+        "message": agent_outcome.cancel_message(code),
+        "session_id": run_result.get("chat_id"),
+        "usage": usage,
+        "partial_answer": agent_outcome.first_answer(run_result.get("answer")),
+        "run_id": run_id,
+    }
+
+
+def _refused_sync_body(run_id: str | None, exc: RunDispatchRefused) -> dict[str, Any]:
+    code = RUN_CANCELLED
+    try:
+        run = agent_runs_repo().get(run_id) if run_id else None
+        if run:
+            code = agent_outcome.cancel_code_for(run.get("cancel_requested_by"))
+    except Exception:
+        logger.warning("agent run %s: could not read who cancelled it", run_id, exc_info=True)
+    body: dict[str, Any] = {"code": code, "message": agent_outcome.cancel_message(code), "partial_answer": None}
+    if run_id:
+        body["run_id"] = run_id
+    return body
 
 
 async def _create_agent_response_impl(
@@ -772,6 +894,8 @@ async def _create_agent_response_impl(
     # make the record stop matching the request that produced it. Nothing is
     # lost: the directive is derived from `response_format`.
     run_id = _open_response_run(agent, user, body.input, trigger_kind)
+    with _abandon_run_on_dispatch_failure(run_id):
+        origin = await asyncio.to_thread(origin_for_request, request, user)
 
     # Every exit from the dispatch below must leave the run row in a
     # state something can still act on. The explicit `_abandon_run`
@@ -781,8 +905,22 @@ async def _create_agent_response_impl(
     # would otherwise strand a `queued` run with no job id and no worker
     # able to ever close it. Re-abandoning an already-closed run is a
     # no-op: `close_run` is guarded on the row being non-terminal.
-    with _abandon_run_on_dispatch_failure(run_id):
-        if body.background:
+    durable = agent_jobs.durable_runs_enabled()
+    with _abandon_run_on_dispatch_failure(None if durable else run_id):
+        if durable:
+            status_code, result_body = await _durable_agent_response(
+                body,
+                user,
+                agent,
+                run_id,
+                effective_input,
+                origin,
+                timeout_s,
+                request_id,
+                response,
+                lambda accepted: _fulfil_idempotency(idem_key, user, agent, request_hash, accepted, 202),
+            )
+        elif body.background:
             fresh_payload = {
                 "mode": "fresh",
                 "owner_user_id": user["id"],
@@ -791,11 +929,17 @@ async def _create_agent_response_impl(
                 "prompt": effective_input,
                 "metadata": metadata,
                 "response_format": response_format,
+                "origin": origin,
             }
             if body.mandate is not None:
                 fresh_payload["mandate"] = body.mandate.model_dump()
                 fresh_payload["mandate_id"] = uuid.uuid4().hex
-            job = jobs_repo().enqueue(JOB_KIND, fresh_payload)
+            if run_id and use_pg():
+                job = agent_jobs.create_legacy_job(fresh_payload, run_id=run_id)
+            else:
+                job = jobs_repo().enqueue(
+                    JOB_KIND, fresh_payload, max_attempts=job_max_attempts(JOB_KIND, fresh_payload)
+                )
             status_code = 202
             result_body: dict = {"job_id": job["id"]}
             # `run_id` rides along whenever the row could be opened (Postgres
@@ -813,14 +957,19 @@ async def _create_agent_response_impl(
             # further.
             if run_id:
                 result_body["run_id"] = run_id
-                _bind_run_to_job(run_id, job["id"])
+                if not job.get("run_id"):
+                    _bind_run_to_job(run_id, job["id"])
         else:
             manager = get_current_chat_manager()
             if manager is None:
                 _abandon_run(run_id, "chat_disabled", "chat is not enabled on this process")
                 raise HTTPException(status_code=503, detail={"code": "chat_disabled"})
 
-            mandate_kwargs = {"mandate": body.mandate} if body.mandate is not None else {}
+            mandate_kwargs: dict[str, Any] = {"mandate": body.mandate} if body.mandate is not None else {}
+            if run_id:
+                mandate_kwargs["bind_run"] = _bind_sync_run(run_id)
+                mandate_kwargs["run_id"] = run_id
+            refused: RunDispatchRefused | None = None
             try:
                 run_result = await run_one_shot(
                     manager,
@@ -829,35 +978,46 @@ async def _create_agent_response_impl(
                     prompt=effective_input,
                     timeout_s=timeout_s,
                     owner_user_id=user["id"],
+                    origin=origin,
                     **mandate_kwargs,
                 )
             except MandateRefused as exc:
                 _abandon_run(run_id, "mandate_refused", str(exc))
                 raise _mandate_refusal(exc) from None
+            except RunDispatchRefused as exc:
+                _abandon_run(run_id, exc.code, str(exc))
+                if exc.code != RUN_CANCELLED:
+                    raise _run_record_unavailable(exc.code) from None
+                refused = exc
             except ConcurrencyCapHit as exc:
                 _abandon_run(run_id, "concurrency_cap", str(exc))
                 # Mirrors `app/api/chat.py::create_session`'s 429 for the same
                 # underlying condition — this router's own `detail.code`
                 # envelope shape (every other error here uses `code`, not
                 # `chat.py`'s `kind`).
-                raise HTTPException(status_code=429, detail={"code": "concurrency_cap", "hint": str(exc)}) from exc
+                raise HTTPException(status_code=429, detail=concurrency_cap_detail(exc)) from exc
 
-            if run_result["timed_out"] and not run_result["answer"]:
+            if refused is not None:
+                status_code = 409
+                result_body = _refused_sync_body(run_id, refused)
+            elif run_result["timed_out"] and not (run_result["answer"] and run_result.get("turn_ended")):
                 # Genuine timeout with nothing usable collected yet. The turn
                 # keeps running server-side — this only bounds the WAIT.
                 # Degrade to a background job that resumes waiting on the SAME
                 # chat_id (no re-send of the prompt).
+                continue_payload = {
+                    "mode": "continue",
+                    "owner_user_id": user["id"],
+                    "owner_email": user["email"],
+                    "agent_id": agent["id"],
+                    "chat_id": run_result["chat_id"],
+                    "metadata": metadata,
+                    "response_format": response_format,
+                }
+                if run_result.get("turn_id"):
+                    continue_payload["expected_turn_id"] = run_result["turn_id"]
                 job = jobs_repo().enqueue(
-                    JOB_KIND,
-                    {
-                        "mode": "continue",
-                        "owner_user_id": user["id"],
-                        "owner_email": user["email"],
-                        "agent_id": agent["id"],
-                        "chat_id": run_result["chat_id"],
-                        "metadata": metadata,
-                        "response_format": response_format,
-                    },
+                    JOB_KIND, continue_payload, max_attempts=job_max_attempts(JOB_KIND, continue_payload)
                 )
                 status_code = 202
                 result_body = {"job_id": job["id"]}
@@ -917,42 +1077,17 @@ async def _create_agent_response_impl(
                             terminal_status="cancelled",
                         )
                     raise
-                turn_error = run_result.get("error")
-                if isinstance(turn_error, dict) and not run_result["answer"]:
-                    # The turn ended on an `error` frame with nothing answered
-                    # (the engine refused it, the runner crashed, a budget cap):
-                    # a failure, exactly as the background path records it
-                    # (app/chat/agent_run_close.py) — never a 200 with an
-                    # empty answer. 502: the upstream turn failed, not the call.
-                    status_code = 502
-                    result_body = {
-                        "code": str(turn_error.get("kind") or "turn_failed"),
-                        "message": str(turn_error.get("message") or turn_error.get("kind") or "turn_failed"),
-                        "session_id": run_result["chat_id"],
-                        "usage": usage,
-                    }
-                elif evaluator_fault is not None:
-                    # 503: the service could not check the answer just now, so nothing is wrong
-                    # with the request. The paid answer comes back with the failure, as it does
-                    # with a 422, and the caller may retry.
-                    status_code = 503
-                    result_body = {
-                        "code": "evaluator_unavailable",
-                        "message": f"the answer could not be checked against the schema: {evaluator_fault}",
-                        "session_id": run_result["chat_id"],
-                        "usage": usage,
-                        "raw_answer": run_result["answer"],
-                    }
-                    response.headers["Retry-After"] = str(_EVALUATOR_RETRY_AFTER_S)
-                elif response_format is not None and not ok:
-                    status_code = 422
-                    result_body = {
-                        "code": "schema_validation_failed",
-                        "message": validation_error,
-                        "session_id": run_result["chat_id"],
-                        "usage": usage,
-                        "raw_answer": run_result["answer"],
-                    }
+                outcome = agent_outcome.classify(
+                    run_result,
+                    usage,
+                    response_format,
+                    agent_outcome.AnswerCheck(ok, parsed, validation_error, evaluator_fault),
+                )
+                status_code = agent_outcome.http_status(outcome)
+                if outcome.failure is not None:
+                    result_body = agent_outcome.failure_body(outcome)
+                    if status_code == 503:
+                        response.headers["Retry-After"] = str(_EVALUATOR_RETRY_AFTER_S)
                 else:
                     result_body = {
                         "answer": run_result["answer"],
@@ -964,7 +1099,10 @@ async def _create_agent_response_impl(
                     }
                     if response_format is not None:
                         result_body["parsed"] = parsed
-                    status_code = 200
+                    result_body.update(
+                        await asyncio.to_thread(snapshot_for_chat, run_result["chat_id"], agent, user["id"], "api")
+                        or {}
+                    )
 
                 # A SYNC turn that finished here is never seen by the worker, so
                 # this is the only place its run can be closed. A 422 closes the
@@ -996,22 +1134,146 @@ async def _create_agent_response_impl(
                         result_body,
                         outcome=parsed if persist_outcome else None,
                     )
+                    cancelled_body = _cancelled_sync_body(run_id, run_result, usage)
+                    if cancelled_body is not None:
+                        status_code, result_body = 409, cancelled_body
 
     response.status_code = status_code
 
-    if idem_key:
-        idempotency_repo().fulfill(
-            idem_key,
-            user["id"],
-            agent["id"],
-            request_hash,
-            json.dumps(result_body),
-            status_code,
-            # A 503 is a service fault, not the request's answer: replayed briefly, not for the day.
-            ttl_s=_SERVICE_FAULT_REPLAY_TTL_S if status_code == 503 else _idempotency_ttl_s(),
-        )
+    _fulfil_idempotency(idem_key, user, agent, request_hash, result_body, status_code)
 
     return result_body
+
+
+def _fulfil_idempotency(
+    idem_key: str | None, user: dict, agent: dict, request_hash: str, result_body: dict, status_code: int
+) -> None:
+    if not idem_key:
+        return
+    idempotency_repo().fulfill(
+        idem_key,
+        user["id"],
+        agent["id"],
+        request_hash,
+        json.dumps(result_body),
+        status_code,
+        ttl_s=_SERVICE_FAULT_REPLAY_TTL_S if status_code == 503 else _idempotency_ttl_s(),
+    )
+
+
+async def _outlast_cancellation(future: asyncio.Future) -> Any:
+    while not future.done():
+        with contextlib.suppress(asyncio.CancelledError):
+            await asyncio.wait({future})
+    if future.cancelled() or future.exception() is not None:
+        return None
+    return future.result()
+
+
+def _accept_despite_cancellation(fulfil_accepted: Callable[[dict], None], accepted: dict) -> None:
+    try:
+        fulfil_accepted(accepted)
+    except Exception:
+        logger.warning(
+            "agent job %s: could not record the accepted response of a cancelled request", accepted, exc_info=True
+        )
+
+
+async def _durable_agent_response(
+    body: AgentResponseRequest,
+    user: dict,
+    agent: dict,
+    run_id: str | None,
+    effective_input: str,
+    origin: str | None,
+    timeout_s: int,
+    request_id: str,
+    response: Response,
+    fulfil_accepted: Callable[[dict], None],
+) -> tuple[int, dict]:
+    payload: dict[str, Any] = {
+        "mode": "fresh",
+        "owner_user_id": user["id"],
+        "owner_email": user["email"],
+        "agent_id": agent["id"],
+        "prompt": effective_input,
+        "metadata": body.metadata or {},
+        "response_format": body.response_format,
+        "origin": origin,
+    }
+    if body.mandate is not None:
+        payload["mandate"] = body.mandate.model_dump()
+        payload["mandate_id"] = uuid.uuid4().hex
+    create = asyncio.ensure_future(asyncio.to_thread(agent_jobs.create_job, payload, run_id=run_id))
+    cancelled: asyncio.CancelledError | None = None
+    with _abandon_run_on_dispatch_failure(run_id):
+        try:
+            job = await asyncio.shield(create)
+        except asyncio.CancelledError as exc:
+            job = await _outlast_cancellation(create)
+            if job is None:
+                raise
+            cancelled = exc
+    accepted: dict = {"job_id": job["id"]}
+    if run_id:
+        accepted["run_id"] = job.get("run_id") or run_id
+    if cancelled is not None:
+        _accept_despite_cancellation(fulfil_accepted, accepted)
+        raise cancelled
+    if body.background:
+        return 202, accepted
+    loop = asyncio.get_running_loop()
+    try:
+        finished = await agent_jobs.wait_for_terminal(job["id"], loop.time() + timeout_s)
+    except asyncio.CancelledError:
+        _accept_despite_cancellation(fulfil_accepted, accepted)
+        raise
+    if finished is None:
+        return 202, accepted
+    return _durable_sync_response(finished, agent, request_id, body.response_format, response)
+
+
+def _durable_sync_response(
+    job: dict, agent: dict, request_id: str, response_format: Any, response: Response
+) -> tuple[int, dict]:
+    if job["status"] == "done":
+        result = (job.get("payload_json") or {}).get("result") or {}
+        body = {
+            "answer": result.get("answer"),
+            "session_id": result.get("session_id"),
+            "response_id": uuid.uuid4().hex,
+            "usage": result.get("usage") or {},
+            "agent_config_hash": agent_config_hash(agent),
+            "request_id": request_id,
+        }
+        if response_format is not None:
+            body["parsed"] = result.get("parsed")
+        body.update({key: result[key] for key in SNAPSHOT_KEYS if key in result})
+        return 200, body
+    error = str(job.get("error") or "")
+    cancelled = agent_outcome.parse_cancelled_error(error)
+    if cancelled is not None:
+        return 409, agent_outcome.cancelled_response_body(cancelled)
+    if error.startswith(_CONCURRENCY_CAP_ERROR_PREFIX):
+        raise HTTPException(
+            status_code=429,
+            detail={"code": "concurrency_cap", "hint": error[len(_CONCURRENCY_CAP_ERROR_PREFIX) :]},
+        )
+    serialized = _serialize_error(error)
+    if isinstance(serialized, dict) and error.startswith(_MANDATE_REFUSED_ERROR_PREFIX):
+        raise HTTPException(
+            status_code=int(serialized.get("status") or 422),
+            detail={"code": serialized.get("code"), "message": serialized.get("message")},
+        )
+    if isinstance(serialized, dict):
+        if error.startswith(_SCHEMA_VALIDATION_ERROR_PREFIX):
+            return 422, serialized
+        if error.startswith(_EVALUATOR_UNAVAILABLE_ERROR_PREFIX):
+            response.headers["Retry-After"] = str(_EVALUATOR_RETRY_AFTER_S)
+            return 503, serialized
+        return 502, serialized
+    code = "outcome_unknown" if error == UNKNOWN_OUTCOME_ERROR else "job_failed"
+    return 502, {"code": code, "message": error}
 
 
 def _raise_for_existing_idempotency_row(row: dict, request_hash: str) -> None:
@@ -1131,6 +1393,62 @@ async def get_agent_usage(
     }
 
 
+@dataclasses.dataclass(frozen=True)
+class AgentToolsInspection:
+    agent: dict[str, Any]
+    person_id: str
+    viewer: Literal["owner", "person"]
+    authority: Any = None
+
+
+def require_agent_self_inspection_principal(
+    slug: str,
+    request: Request,
+    user: dict = Depends(get_current_user),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+) -> AgentToolsInspection:
+    from app.api.mcp_policy import caller_authority
+    from app.auth.session_principal import AgentPrincipal
+
+    if isinstance(user, AgentPrincipal):
+        agent = agents_repo().get_by_id(user.agent_id)
+        if agent is None or agent.get("deleted_at") is not None:
+            raise HTTPException(status_code=404, detail={"code": "agent_not_found"})
+        if slug not in (user.agent_id, agent.get("slug")):
+            raise HTTPException(status_code=403, detail={"code": "agent_self_only"})
+        person_id = str(user.caller_user_id or user.owner_user_id)
+        viewer = "owner" if person_id == str(agent.get("owner_user_id")) else "person"
+        return AgentToolsInspection(agent=agent, person_id=person_id, viewer=viewer, authority=caller_authority(user))
+    principal = require_agent_runtime_principal(slug, request, user, conn)
+    viewer = "owner" if str(user["id"]) == str(principal.agent.get("owner_user_id")) else "person"
+    return AgentToolsInspection(agent=principal.agent, person_id=str(user["id"]), viewer=viewer)
+
+
+@router.get("/agents/{slug}/tools", response_model=ToolsetOut)
+def get_agent_tools(
+    slug: str,
+    surface: Literal["interactive", "api"] = "interactive",
+    inspection: AgentToolsInspection = Depends(require_agent_self_inspection_principal),
+) -> ToolsetOut:
+    """The passthrough tools this agent has for YOU, each with a reason when one is missing.
+
+    Evaluated for the caller's own identity the way a run starts, without
+    starting one: no session, token or upstream call is made and no rate-limit
+    allowance is used. `check` is `ok`, `failed` (could not be checked; never
+    read it as an empty list) or `not_supported` (this instance's engine is not
+    checked yet). Reasons are fixed codes with fixed text, never URLs or
+    policy details. `surface` decides how an approval-gated tool reads: on
+    `api` a tool that needs approval and has none is `limited`.
+    """
+    return resolve_agent_toolset(
+        inspection.agent,
+        evaluated_user_id=inspection.person_id,
+        surface=surface,
+        viewer=inspection.viewer,
+        authority=inspection.authority,
+    )
+
+
 # ── agent runs ─────────────────────────────────────────────────────────
 #
 # Reads over `agent_runs` (wave 1 of the agent-operations-surface design).
@@ -1147,7 +1465,60 @@ async def get_agent_usage(
 # needs me" spans an owner's agents rather than belonging to any one of them.
 
 
-def _serialize_run(row: dict[str, Any]) -> dict[str, Any]:
+async def _conversation_links(user: Any, rows: list[dict[str, Any]]) -> ConversationLinks:
+    return await asyncio.to_thread(
+        ConversationLinks.resolve, viewer_email(user), [row.get("session_id") for row in rows]
+    )
+
+
+_WEB_CANCELLABLE_STATUSES = frozenset({"queued", "running"})
+
+
+@dataclasses.dataclass(frozen=True)
+class RunViewer:
+    user_id: str
+    is_admin: bool
+    cancel_enabled: bool
+    agent_credential: bool = False
+    principals: dict[str, str | None] = dataclasses.field(default_factory=dict)
+
+
+def run_viewer(user: dict[str, Any], is_admin: bool, request: Request | None = None) -> RunViewer:
+    from app.switches import switch_value
+
+    agent_credential = isinstance(user, PRINCIPAL_TYPES) or agent_id_from_request(request) is not None
+    return RunViewer(
+        user_id=user["id"],
+        is_admin=is_admin,
+        cancel_enabled=bool(switch_value(AGENT_RUN_CANCEL_SWITCH)),
+        agent_credential=agent_credential,
+    )
+
+
+def run_cancel_status(row: dict[str, Any]) -> str | None:
+    if row.get("cancel_requested_at") is None:
+        return None
+    return "stopped" if row.get("cancel_confirmed_at") is not None else "requested"
+
+
+def run_can_cancel(row: dict[str, Any], viewer: RunViewer | None) -> bool:
+    if viewer is None or not viewer.cancel_enabled or viewer.agent_credential:
+        return False
+    if row.get("trigger_kind") == "chat" or row.get("cancel_requested_at") is not None:
+        return False
+    if row.get("status") not in _WEB_CANCELLABLE_STATUSES:
+        return False
+    if viewer.is_admin:
+        return True
+    principal_id = None
+    if row.get("session_id"):
+        principal_id = run_provenance(row, {"owner_user_id": row.get("owner_user_id")}, viewer.principals).principal_id
+    return _cancel_basis(row, viewer.user_id, False, principal_id) is not None
+
+
+def _serialize_run(
+    row: dict[str, Any], links: ConversationLinks | None = None, viewer: RunViewer | None = None
+) -> dict[str, Any]:
     """Public shape of one run.
 
     `needs_attention` is computed here rather than stored — see
@@ -1168,6 +1539,7 @@ def _serialize_run(row: dict[str, Any]) -> dict[str, Any]:
         "attention_reason": row.get("attention_reason"),
         "summary": row.get("summary"),
         "session_id": row.get("session_id"),
+        "url": links.url_for(row.get("session_id")) if links is not None else None,
         "job_id": row.get("job_id"),
         "error_code": row.get("error_code"),
         "error_message": row.get("error_message"),
@@ -1187,7 +1559,44 @@ def _serialize_run(row: dict[str, Any]) -> dict[str, Any]:
         "cleared_by": cleared_by(row),
         # The one next step for a failed or waiting run (`src.agent_runs.fix_for`).
         "fix": fix_for(row),
+        "end_reason": end_reason(row),
+        "compactions": row.get("compactions"),
+        "end_detail": public_end_detail(row.get("end_detail")),
+        "cancel_status": run_cancel_status(row),
+        "can_cancel": run_can_cancel(row, viewer),
+        "content_withheld": False,
     }
+
+
+_WITHHELD_RUN_FIELDS = (
+    "trigger_ref",
+    "triggered_by_user_id",
+    "attention_reason",
+    "summary",
+    "session_id",
+    "job_id",
+    "error_message",
+    "cost_usd",
+    "cleared_by",
+    "fix",
+    "url",
+    "end_reason",
+    "compactions",
+    "end_detail",
+)
+
+
+def _withhold_content(serialized: dict[str, Any]) -> dict[str, Any]:
+    return {
+        **serialized,
+        **dict.fromkeys(_WITHHELD_RUN_FIELDS),
+        "usage": dict.fromkeys(("input", "output", "cache_read", "cache_creation")),
+        "content_withheld": True,
+    }
+
+
+def _caller_sees_all_runs(principal: AgentRuntimePrincipal, conn: duckdb.DuckDBPyConnection) -> bool:
+    return principal.agent["owner_user_id"] == principal.user["id"] or is_user_admin(principal.user["id"], conn)
 
 
 def _encode_cursor(row: dict[str, Any]) -> str:
@@ -1236,6 +1645,41 @@ class RunUsageOut(BaseModel):
     cache_creation: int | None = None
 
 
+EndReasonName = Literal[
+    "not_started",
+    "waiting_for_input",
+    "cancelled",
+    "timed_out",
+    "budget_exhausted",
+    "max_turns",
+    "context_exhausted",
+    "error",
+    "output_truncated",
+    "refused",
+    "interrupted",
+    "background_wait",
+    "completed",
+    "unknown",
+]
+
+
+class AgentRunEndDetailOut(BaseModel):
+    """What the engine reported when the turn ended. Only closed vocabularies and
+    counts; never message text, tool names or error strings."""
+
+    engine: Literal["claude-code", "kai-agent"] | None = None
+    local_cause: str | None = None
+    result_subtype: str | None = None
+    stop_reason: str | None = None
+    terminal_reason: str | None = None
+    num_turns: int | None = None
+    is_error: bool | None = None
+    api_error_status: int | None = None
+    context_exhausted: bool = False
+    background_tasks_pending: int | None = None
+    compactions_complete: bool = False
+
+
 class AgentRunOut(BaseModel):
     """Public shape of one run — mirrors :func:`_serialize_run`."""
 
@@ -1250,6 +1694,7 @@ class AgentRunOut(BaseModel):
     attention_reason: str | None = None
     summary: str | None = None
     session_id: str | None = None
+    url: str | None = None
     job_id: str | None = None
     error_code: str | None = None
     error_message: str | None = None
@@ -1261,6 +1706,12 @@ class AgentRunOut(BaseModel):
     acknowledged_at: str | None = None
     cleared_by: Literal["person", "later_success"] | None = None
     fix: RunFixOut | None = None
+    end_reason: EndReasonName | None = None
+    compactions: int | None = None
+    end_detail: AgentRunEndDetailOut | None = None
+    cancel_status: Literal["requested", "stopped"] | None = None
+    can_cancel: bool = False
+    content_withheld: bool = False
 
 
 class AgentRunListOut(BaseModel):
@@ -1287,9 +1738,18 @@ async def list_agent_runs(
     trigger_ref: str | None = None,
     limit: int = 50,
     cursor: str | None = None,
+    *,
+    request: Request,
     principal: AgentRuntimePrincipal = Depends(require_agent_runtime_principal),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ) -> dict:
     """This agent's runs, newest first — every trigger in one list.
+
+    A person the agent is shared with sees what a run said (its prompt,
+    summary, errors and usage) only for runs they started themselves; for
+    everyone else's runs the row says only that the run happened, its status
+    and its timestamps (`content_withheld: true`). The agent's owner and an
+    Admin see every run in full.
 
     One list rather than a page per trigger kind, because "how did it go" is
     the same question whatever started the run; `trigger_kind` is a filter,
@@ -1331,8 +1791,17 @@ async def list_agent_runs(
     )
     has_more = len(rows) > page_size
     rows = rows[:page_size]
+    links = await _conversation_links(principal.user, rows)
+    sees_all = _caller_sees_all_runs(principal, conn)
+    cache: dict[str, str | None] = {}
+    viewer = run_viewer(principal.user, is_user_admin(principal.user["id"], conn), request)
     return {
-        "data": [_serialize_run(r) for r in rows],
+        "data": [
+            _serialize_run(r, links, viewer)
+            if sees_all or started_and_ran_as(r, principal.agent, principal.user["id"], cache)
+            else _withhold_content(_serialize_run(r, links, viewer))
+            for r in rows
+        ],
         "has_more": has_more,
         # Only meaningful when `has_more`; None once the list is exhausted so
         # a caller paging on a non-null cursor terminates.
@@ -1344,16 +1813,218 @@ async def list_agent_runs(
 async def get_agent_run(
     slug: str,
     run_id: str,
+    request: Request,
     principal: AgentRuntimePrincipal = Depends(require_agent_runtime_principal),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ) -> dict:
     """One run, including the prompt it was given.
 
     The prompt is on the detail read only, never in the list: a runs table
     shows what happened, and repeating every prompt inline would make the
-    list both wide and expensive.
+    list both wide and expensive. A person the agent is shared with gets the
+    prompt, summary and outcome only for a run they started themselves; for
+    anyone else's run they are `null` and `content_withheld` is true.
     """
     row = _load_own_run(principal.agent, run_id)
-    return {**_serialize_run(row), "prompt": row.get("prompt"), "outcome": row.get("outcome_json")}
+    links = await _conversation_links(principal.user, [row])
+    viewer = run_viewer(principal.user, is_user_admin(principal.user["id"], conn), request)
+    if not _caller_sees_all_runs(principal, conn) and not started_and_ran_as(
+        row, principal.agent, principal.user["id"], {}
+    ):
+        return {**_withhold_content(_serialize_run(row, links, viewer)), "prompt": None, "outcome": None}
+    return {**_serialize_run(row, links, viewer), "prompt": row.get("prompt"), "outcome": row.get("outcome_json")}
+
+
+TRANSCRIPT_DEFAULT_PAGE_SIZE = 50
+TRANSCRIPT_MAX_PAGE_SIZE = 200
+RUN_TRANSCRIPT_FORBIDDEN = "run_transcript_forbidden"
+_RUN_TRANSCRIPT_FORBIDDEN_MESSAGE = (
+    "Only the agent owner (for runs under the owner's own permissions), the person who started the run, "
+    "or an Admin can read its transcript."
+)
+
+
+class RunTranscriptMessageOut(BaseModel):
+    id: str
+    role: str
+    created_at: str | None = None
+    parts: list[dict[str, Any]]
+    parts_omitted: int = 0
+
+
+class RunTranscriptPurchaseOut(BaseModel):
+    id: str
+    state: str
+    amount_atomic: int
+    amount_usd: str
+    network: str | None = None
+    merchant_origin: str | None = None
+    reserved_at: str | None = None
+    resolved_at: str | None = None
+    refusal: str | None = None
+
+
+class AgentRunTranscriptOut(BaseModel):
+    """Body of `GET /api/v1/agents/{slug}/runs/{run_id}/transcript`."""
+
+    run_id: str
+    status: str
+    session_id: str | None = None
+    turn_id: str | None = None
+    complete: bool
+    scope: Literal["turn", "unavailable"]
+    history: Literal["exact", "ambiguous", "missing"]
+    messages: list[RunTranscriptMessageOut]
+    messages_truncated: bool = False
+    next_cursor: str | None = None
+    purchases: list[RunTranscriptPurchaseOut]
+    purchases_truncated: bool = False
+    unattributed_purchases: int = 0
+
+
+def _iso(value: Any) -> str | None:
+    return value.isoformat() if isinstance(value, datetime) else (str(value) if value is not None else None)
+
+
+def _transcript_messages(
+    run: dict[str, Any], scope: str, after_id: str | None, page_size: int
+) -> tuple[list[dict[str, Any]], bool, str | None]:
+    session_id = run.get("session_id")
+    if scope == "unavailable" or not session_id:
+        return [], False, None
+    repo = chat_message_repo()
+    if after_id is not None and not repo.turn_has_message(session_id, run["turn_id"], after_id):
+        raise_invalid_cursor()
+    rows = repo.list_messages_for_turn(session_id, run["turn_id"], after_id=after_id, limit=page_size + 1)
+    more = len(rows) > page_size
+    budget = transcript_parts.PAGE_CHAR_BUDGET
+    out: list[dict[str, Any]] = []
+    used = 0
+    cut = False
+    for row in rows[:page_size]:
+        message = transcript_parts.transcript_message(
+            {
+                "id": row.id,
+                "role": row.role,
+                "created_at": _iso(row.created_at),
+                "content": row.content,
+                "parts": row.parts,
+                "tool_calls": row.tool_calls,
+            }
+        )
+        size = transcript_parts.serialized_size(message)
+        if out and used + size > budget:
+            cut = True
+            break
+        if not out and size > budget:
+            message = transcript_parts.fit_message(message, budget)
+            size = transcript_parts.serialized_size(message)
+        out.append(message)
+        used += size
+    next_cursor = encode_id_cursor(out[-1]["id"], scope=run["id"]) if out and (cut or more) else None
+    return out, cut, next_cursor
+
+
+def _transcript_purchases(run: dict[str, Any], scope: str) -> tuple[list[dict[str, Any]], bool, int]:
+    session_id = run.get("session_id")
+    if scope == "unavailable" or not session_id:
+        return [], False, 0
+    cap = transcript_parts.MAX_PURCHASES
+    repo = wallet_repo()
+    rows = repo.purchases_for_turn(session_id, run["turn_id"], limit=cap + 1)
+    unattributed = repo.count_unattributed_purchases(session_id)
+    purchases = [
+        {
+            "id": r["id"],
+            "state": r["state"],
+            "amount_atomic": int(r["amount_atomic"]),
+            "amount_usd": atomic_to_usd(int(r["amount_atomic"])),
+            "network": r.get("network"),
+            "merchant_origin": r.get("merchant_origin"),
+            "reserved_at": _iso(r.get("reserved_at")),
+            "resolved_at": _iso(r.get("resolved_at")),
+            "refusal": r.get("refusal"),
+        }
+        for r in rows[:cap]
+    ]
+    return purchases, len(rows) > cap, unattributed
+
+
+@router.get("/agents/{slug}/runs/{run_id}/transcript", response_model=AgentRunTranscriptOut)
+async def get_agent_run_transcript(
+    slug: str,
+    run_id: str,
+    cursor: str | None = None,
+    limit: int | None = None,
+    principal: AgentRuntimePrincipal = Depends(require_agent_usage_principal),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+) -> dict:
+    """What one run said and did: its messages, the tool calls with their
+    results, and the purchases it made.
+
+    Readable by the person who started the run (when the run ran as them),
+    by the agent's owner for runs that ran under the owner's own permissions,
+    and by an Admin; anyone else who may run the agent gets
+    `403 run_transcript_forbidden`. Still requires the right to run the agent
+    (or Admin) and chat access. Header values that look like credentials are
+    masked; nothing else in arguments or results is. Paged by `cursor`;
+    purchases come on the first page only.
+    """
+    check_limit(limit, TRANSCRIPT_MAX_PAGE_SIZE)
+    if limit is not None and limit < 1:
+        raise HTTPException(
+            status_code=400,
+            detail={"error": "invalid_query", "message": f"limit must be between 1 and {TRANSCRIPT_MAX_PAGE_SIZE}"},
+        )
+    run = _load_own_run(principal.agent, run_id)
+    user = principal.user
+    provenance = run_provenance(run, principal.agent)
+    basis = transcript_basis(provenance, user["id"], is_user_admin(user["id"], conn))
+    audit_params = {"agent_id": principal.agent["id"], "run_id": run_id, "session_id": run.get("session_id")}
+    if basis is None or session_audience.hidden_under_view_as(provenance.session, user):
+        log_safe(
+            user_id=user["id"],
+            action="agent_run.transcript_denied",
+            resource=f"agent_run:{run_id}",
+            params=audit_params,
+            result="denied",
+        )
+        raise HTTPException(
+            status_code=403, detail={"code": RUN_TRANSCRIPT_FORBIDDEN, "message": _RUN_TRANSCRIPT_FORBIDDEN_MESSAGE}
+        )
+    try:
+        after_id = decode_id_cursor(cursor, scope=run_id)
+    except ValueError:
+        raise_invalid_cursor()
+    scope = transcript_scope(run)
+    messages, messages_truncated, next_cursor = _transcript_messages(
+        run, scope, after_id, limit or TRANSCRIPT_DEFAULT_PAGE_SIZE
+    )
+    purchases, purchases_truncated, unattributed = (
+        _transcript_purchases(run, scope) if after_id is None else ([], False, 0)
+    )
+    log_safe(
+        user_id=user["id"],
+        action="agent_run.transcript_view",
+        resource=f"agent_run:{run_id}",
+        params={**audit_params, "basis": basis, "scope": scope},
+        result="success",
+    )
+    return {
+        "run_id": run_id,
+        "status": run["status"],
+        "session_id": run.get("session_id"),
+        "turn_id": run.get("turn_id"),
+        "complete": run["status"] in TERMINAL_STATUSES,
+        "scope": scope,
+        "history": transcript_history(provenance, scope),
+        "messages": messages,
+        "messages_truncated": messages_truncated,
+        "next_cursor": next_cursor,
+        "purchases": purchases,
+        "purchases_truncated": purchases_truncated,
+        "unattributed_purchases": unattributed,
+    }
 
 
 @router.post("/agents/{slug}/runs/{run_id}/acknowledge", response_model=AgentRunOut)
@@ -1367,10 +2038,29 @@ async def acknowledge_agent_run(
     Does NOT change `status`: acknowledging is about the reader, not about
     rewriting what the run did, so a failed run stays failed and simply
     stops asking. Idempotent — a second call is not a second event.
+
+    Owner only: the owner's session or PAT, or this agent's own agent PAT. A
+    run asks its owner, so only its owner may say it has been seen; a grantee
+    who may RUN a shared agent, admin included, may not silence the owner's
+    notice. One they started themselves is `403 agent_run_acknowledge_owner_only`;
+    anyone else's run is a `404 run_not_found`.
     """
     row = _load_own_run(principal.agent, run_id)
-    agent_runs_repo().acknowledge(row["id"], principal.user["id"])
-    return _serialize_run(_load_own_run(principal.agent, run_id))
+    if principal.agent.get("owner_user_id") != principal.user["id"]:
+        if row.get("triggered_by_user_id") != principal.user["id"]:
+            raise HTTPException(status_code=404, detail={"code": "run_not_found"})
+        raise HTTPException(status_code=403, detail={"code": "agent_run_acknowledge_owner_only"})
+    repo = agent_runs_repo()
+    repo.acknowledge(row["id"], principal.user["id"])
+    if row.get("trigger_kind") == "schedule":
+        resolve_if_settled(
+            row.get("trigger_ref"),
+            principal.user["id"],
+            f"Dismissed by {person_name(principal.user)}",
+            by_user_id=str(principal.user["id"]),
+        )
+    acknowledged = _load_own_run(principal.agent, run_id)
+    return _serialize_run(acknowledged, await _conversation_links(principal.user, [acknowledged]))
 
 
 class ScheduleRunOut(BaseModel):
@@ -1668,7 +2358,7 @@ async def record_agent_run_outcome(
 
     updated = _load_own_run(agent, run_id)
     return {
-        **_serialize_run(updated),
+        **_serialize_run(updated, await _conversation_links(principal.user, [updated])),
         "outcome": updated.get("outcome_json"),
         "feedback_id": feedback["id"],
         "turn_id": turn_id,
@@ -1690,7 +2380,8 @@ async def list_agent_run_attention(
         raise HTTPException(status_code=403, detail={"code": "session_required"})
     repo = agent_runs_repo()
     rows = repo.list_attention_for_owner(user["id"], limit=limit)
-    return {"count": repo.count_attention_for_owner(user["id"]), "data": [_serialize_run(r) for r in rows]}
+    links = await _conversation_links(user, rows)
+    return {"count": repo.count_attention_for_owner(user["id"]), "data": [_serialize_run(r, links) for r in rows]}
 
 
 class AttentionAcknowledgeRequest(BaseModel):
@@ -1731,7 +2422,186 @@ async def acknowledge_agent_run_attention(
     repo = agent_runs_repo()
     schedule_id = body.schedule_id if body else None
     acknowledged = repo.acknowledge_attention_for_owner(user["id"], user["id"], trigger_ref=schedule_id)
+    resolve_schedule_attention(
+        schedule_id, f"Dismissed by {person_name(user)}", owner_id=user["id"], by_user_id=str(user["id"])
+    )
     return {"acknowledged": acknowledged, "count": repo.count_attention_for_owner(user["id"])}
+
+
+AGENT_RUN_CANCEL_SWITCH = "agent_run_cancel"
+RUN_NOT_FOUND = "run_not_found"
+RUN_ALREADY_FINISHED = "run_already_finished"
+RUN_IS_CHAT_TURN = "run_is_chat_turn"
+_CANCEL_STATUS = {"stopped": 200, "already_cancelled": 200, "requested": 202}
+
+
+class AgentRunCancelRunOut(BaseModel):
+    id: str
+    status: str
+    session_id: str | None = None
+    dispatched: bool
+    confirmed: bool
+    completion_verified: bool
+
+
+class AgentRunExposureOut(BaseModel):
+    count: int
+    amount_usd: str | None = None
+
+
+class AgentRunPaymentsOut(BaseModel):
+    paid: AgentRunExposureOut
+    remaining_exposure: AgentRunExposureOut
+    reserved: AgentRunExposureOut
+    refused: int
+    amounts_visible: bool
+
+
+class AgentRunCancelOut(BaseModel):
+    """Body of `POST /api/v1/agent-runs/{run_id}/cancel`."""
+
+    state: Literal["stopped", "requested", "already_cancelled"]
+    run: AgentRunCancelRunOut
+    payments: AgentRunPaymentsOut
+
+
+def _cancel_basis(
+    run: dict[str, Any], caller_id: str, caller_is_admin: bool, session_principal_id: str | None = None
+) -> str | None:
+    ran_as_caller = not run.get("session_id") or session_principal_id == caller_id
+    starter = run.get("triggered_by_user_id") or None
+    if ran_as_caller and starter is not None and starter == caller_id:
+        return "starter"
+    if ran_as_caller and run.get("owner_user_id") == caller_id and starter in (None, caller_id):
+        return "owner"
+    if caller_is_admin:
+        return "admin"
+    return None
+
+
+def _session_principal_id(run: dict[str, Any]) -> str | None:
+    if not run.get("session_id"):
+        return None
+    return run_provenance(run, {"owner_user_id": run.get("owner_user_id")}).principal_id
+
+
+def _run_payments(run: dict[str, Any], caller_id: str, caller_is_admin: bool) -> dict[str, Any]:
+    rows: list[dict[str, Any]] = []
+    if run.get("session_id") and run.get("turn_id"):
+        rows = wallet_repo().turn_exposure(run["session_id"], run["turn_id"])
+    visible = caller_is_admin or all(r["funding_user_id"] == caller_id for r in rows)
+
+    def bucket(state: str) -> dict[str, Any]:
+        picked = [r for r in rows if r["state"] == state]
+        amount = sum(r["amount_atomic"] for r in picked)
+        return {
+            "count": sum(r["count"] for r in picked),
+            "amount_usd": atomic_to_usd(amount) if visible else None,
+        }
+
+    return {
+        "paid": bucket("settled"),
+        "remaining_exposure": bucket("signed"),
+        "reserved": bucket("reserved"),
+        "refused": sum(r["count"] for r in rows if r["state"] in ("refused", "released")),
+        "amounts_visible": visible,
+    }
+
+
+def _cancel_run_block(decision: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "id": decision["run_id"],
+        "status": decision.get("status"),
+        "session_id": decision.get("session_id"),
+        "dispatched": bool(decision.get("dispatched")),
+        "confirmed": bool(decision.get("confirmed")),
+        "completion_verified": bool(decision.get("completion_verified")),
+    }
+
+
+def _cancel_not_found() -> HTTPException:
+    return HTTPException(status_code=404, detail={"code": RUN_NOT_FOUND})
+
+
+@router.post(
+    "/agent-runs/{run_id}/cancel",
+    response_model=AgentRunCancelOut,
+    responses={202: {"model": AgentRunCancelOut, "description": "Stop requested, not yet confirmed"}},
+)
+async def cancel_agent_run(
+    run_id: str,
+    request: Request,
+    response: Response,
+    user: dict = Depends(get_current_user),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+) -> dict:
+    """Request a stop of one agent run, by its id.
+
+    Allowed for the person who started the run, the agent's owner for runs
+    under the owner's own permissions, and an Admin. Anyone else, and any
+    agent credential, gets a uniform `404 run_not_found`. `200 stopped` means
+    the run was never handed to a runner and is closed; `202 requested` means
+    it was dispatched and a stop was signalled, confirmed only on evidence (it
+    may stay `requested` on a provider that cannot verify termination);
+    `200 already_cancelled` is a repeat after confirmation. A run that already
+    finished on its own verified end of turn answers `409 run_already_finished`;
+    a chat turn answers `409 run_is_chat_turn` (use Stop in the conversation).
+    `payments` lists what the run's turn bought: `paid` (settled),
+    `remaining_exposure` (signed, not yet settled), `reserved` and `refused`;
+    amounts are shown to the person who funded them and to an Admin, counts
+    to everyone else. `409 feature_disabled` while the `agent_run_cancel`
+    switch is off; `501` on a DuckDB app-state instance.
+    """
+    runs = agent_runs_repo()
+    from app.switches import switch_value
+
+    if not switch_value(AGENT_RUN_CANCEL_SWITCH):
+        raise HTTPException(status_code=409, detail={"code": "feature_disabled", "feature": AGENT_RUN_CANCEL_SWITCH})
+    audit = {"run_id": run_id}
+    if isinstance(user, PRINCIPAL_TYPES) or agent_id_from_request(request) is not None:
+        log_safe(user_id=None, action="agent_run.cancel", resource=f"agent_run:{run_id}", params=audit, result="denied")
+        raise _cancel_not_found()
+    run = await asyncio.to_thread(runs.get, run_id)
+    caller_is_admin = await asyncio.to_thread(is_user_admin, user["id"], conn)
+    principal_id = await asyncio.to_thread(_session_principal_id, run) if run else None
+    basis = _cancel_basis(run, user["id"], caller_is_admin, principal_id) if run else None
+    if run is None or basis is None:
+        log_safe(
+            user_id=user["id"], action="agent_run.cancel", resource=f"agent_run:{run_id}", params=audit, result="denied"
+        )
+        raise _cancel_not_found()
+    audit = {"run_id": run_id, "agent_id": run.get("agent_id"), "basis": basis}
+    if run.get("trigger_kind") == "chat":
+        log_safe(
+            user_id=user["id"],
+            action="agent_run.cancel",
+            resource=f"agent_run:{run_id}",
+            params={**audit, "state": RUN_IS_CHAT_TURN},
+            result="denied",
+        )
+        raise HTTPException(status_code=409, detail={"code": RUN_IS_CHAT_TURN})
+    from app.chat import agent_run_cancel
+
+    decision = await asyncio.to_thread(agent_run_cancel.request_cancel, run_id, user["id"])
+    state = decision["state"]
+    log_safe(
+        user_id=user["id"],
+        action="agent_run.cancel",
+        resource=f"agent_run:{run_id}",
+        params={**audit, "state": state},
+        result="success" if state in _CANCEL_STATUS else "denied",
+    )
+    if state == "finished":
+        raise HTTPException(
+            status_code=409,
+            detail={"code": RUN_ALREADY_FINISHED, "run": _cancel_run_block(decision)},
+        )
+    if state not in _CANCEL_STATUS:
+        raise _cancel_not_found()
+    refreshed = await asyncio.to_thread(runs.get, run_id) or run
+    payments = await asyncio.to_thread(_run_payments, refreshed, user["id"], caller_is_admin)
+    response.status_code = _CANCEL_STATUS[state]
+    return {"state": state, "run": _cancel_run_block(decision), "payments": payments}
 
 
 @router.get("/jobs/{job_id}")
@@ -1799,13 +2669,11 @@ async def list_agent_job_files(
         raise HTTPException(status_code=404, detail={"code": "job_not_found"})
 
     job = _owned_job_or_404(job_id, request, user)
+    _require_chat_access(user)
     chat_id = _job_session_id(job)
     if chat_id is None:
         return SessionFilesResponse(files=[], truncated=False)
-
-    cfg = _chat_config(request)
-    sandbox_id = _job_chat_sandbox_id(request, chat_id)
-    return await list_files_for_chat(user, chat_id, cfg, sandbox_id=sandbox_id)
+    return await _list_session_files(request, user, chat_id)
 
 
 @router.get(
@@ -1846,6 +2714,7 @@ async def download_agent_job_file(
         raise HTTPException(status_code=404, detail={"code": "job_not_found"})
 
     job = _owned_job_or_404(job_id, request, user)
+    _require_chat_access(user)
     rel = _validate_rel_path(path)
     chat_id = _job_session_id(job)
     if chat_id is None:
@@ -1858,12 +2727,304 @@ async def download_agent_job_file(
         params={"path": rel},
     )
 
+    return await _serve_session_file(request, user, chat_id, rel)
+
+
+_FILE_NOT_FOUND_HINT = (
+    "The file is not in the session workspace or among its harvested copies. A file larger than "
+    "chat.agent_api_artifact_max_bytes (25 MiB by default), or beyond chat.agent_api_artifact_max_files "
+    "(20 by default) per run, is not kept once the sandbox ends."
+)
+
+
+def _file_not_found() -> HTTPException:
+    return HTTPException(status_code=404, detail={"code": "file_not_found", "hint": _FILE_NOT_FOUND_HINT})
+
+
+class SessionFileLinkRequest(BaseModel):
+    path: str = Field(..., description="Session-relative file path, as returned by the files listing.")
+
+
+class SessionFileLinkResponse(BaseModel):
+    url: str
+    expires_at: str
+
+
+async def _list_session_files(
+    request: Request, user: dict, chat_id: str, *, live: bool = True, include_delegated: bool = True
+) -> SessionFilesResponse:
+    return await list_session_files_for_chat(
+        getattr(request.app.state, "chat_repo", None),
+        _chat_config(request),
+        user,
+        chat_id,
+        live=live,
+        include_delegated=include_delegated,
+    )
+
+
+async def _serve_session_file(
+    request: Request, user: dict, chat_id: str, rel: str, within_outputs: bool = False
+) -> Response:
     upload = await asyncio.to_thread(_chat_upload_file, user["email"], chat_id, rel)
     if upload is not None:
-        return FileResponse(
+        return DisconnectAwareFileResponse(
             path=str(upload),
             media_type=_download_media_type(upload.name),
             headers=_attachment_headers(upload.name),
         )
     cfg = _chat_config(request)
-    return await download_file_for_chat(user, chat_id, rel, cfg)
+    return await download_file_for_chat(user, chat_id, rel, cfg, within_outputs)
+
+
+def _session_not_found() -> HTTPException:
+    return HTTPException(status_code=404, detail={"code": "session_not_found"})
+
+
+def _owned_chat_session_or_404(session_id: str, request: Request, user: dict, *, mint: bool = False) -> Any:
+    if isinstance(user, PRINCIPAL_TYPES) or not isinstance(user, dict) or not user.get("email"):
+        raise _session_not_found()
+    _require_chat_access(user)
+    try:
+        validate_chat_session_id(session_id)
+    except ValueError:
+        raise _session_not_found() from None
+    repo = getattr(request.app.state, "chat_repo", None)
+    if repo is None:
+        raise _session_not_found()
+    session = repo.get_session(session_id)
+    if session is None or session.user_email != user["email"]:
+        raise _session_not_found()
+    if mint and getattr(session, "delegated_from", None) != request_chat_session_id(request, user):
+        refuse_driving_another_session(request, user, session_id)
+    if session_audience.hidden_under_view_as(session, user):
+        raise _session_not_found()
+    pat_agent_id = agent_id_from_request(request)
+    if pat_agent_id is not None and not _agent_pat_reaches(repo, session, pat_agent_id):
+        raise _session_not_found()
+    return session
+
+
+def _agent_pat_reaches(repo: Any, session: Any, pat_agent_id: str) -> bool:
+    if pat_agent_id == getattr(session, "agent_id", None):
+        return True
+    parent_id = getattr(session, "delegated_from", None)
+    if not parent_id:
+        return False
+    parent = repo.get_session(parent_id)
+    return (
+        parent is not None
+        and getattr(parent, "user_email", None) == session.user_email
+        and getattr(parent, "agent_id", None) == pat_agent_id
+    )
+
+
+@router.get("/sessions/{session_id}/files", response_model=SessionFilesResponse)
+async def list_agent_session_files(
+    session_id: str,
+    request: Request,
+    live: bool = Query(
+        True,
+        description="false skips the live engine sandbox call and lists only files already harvested or uploaded.",
+    ),
+    user: dict = Depends(get_current_user),
+) -> SessionFilesResponse:
+    """List the files an agent session produced.
+
+    The key a SYNCHRONOUS `agent_ask` / `POST /api/v1/agents/{slug}/responses`
+    answer hands back is its `session_id` (a `200` carries no `job_id`), so
+    this is the route that reaches a quick answer's files; the job-keyed
+    `GET /api/v1/jobs/{job_id}/files` serves the same listing for a
+    background run. Same two sources and the same `SessionFilesResponse` shape.
+    Owner-only: 404 uniformly for an unknown session, someone else's session,
+    and (agent-PAT caller) a session of a different agent. Exempt from audit
+    (`exempt:self`) like the job listing: filenames and sizes only.
+
+    Files of sessions this one delegated to (`delegate_to_agent`) are listed
+    too, each entry carrying the `session_id` it lives in; download or link
+    such a file with that id. An entry of the session itself has no
+    `session_id`. Delegated sessions are discoverable on the Postgres backend
+    only.
+    """
+    _owned_chat_session_or_404(session_id, request, user)
+    return await _list_session_files(request, user, session_id, live=live)
+
+
+@router.get(
+    "/sessions/{session_id}/files/download",
+    response_class=Response,
+    responses={200: {"content": {"application/octet-stream": {"schema": {"type": "string", "format": "binary"}}}}},
+)
+async def download_agent_session_file(
+    session_id: str,
+    request: Request,
+    path: str = Query(
+        ..., description="Session-relative file path, as returned by GET /api/v1/sessions/{session_id}/files."
+    ),
+    user: dict = Depends(get_current_user),
+) -> Response:
+    """Download one file an agent session produced.
+
+    Same owner scoping as `list_agent_session_files` and the same serving
+    posture as the job download: attachment + nosniff, from the live sandbox
+    when it still has the file, from the harvested copy otherwise; 404 for
+    anything that does not resolve. Self-audited (`agent.session_file_download`)
+    because the MCP tool self-calls it over a PAT, where a same-request
+    `token.first_use_new_ip` row would make the middleware skip the declared
+    action.
+    """
+    _owned_chat_session_or_404(session_id, request, user)
+    rel = _validate_rel_path(path)
+    log_safe(
+        user_id=user.get("id"),
+        action="agent.session_file_download",
+        resource=f"/api/v1/sessions/{{session_id}}/files/download session_id={session_id}",
+        params={"path": rel},
+    )
+    try:
+        return await _serve_session_file(request, user, session_id, rel)
+    except HTTPException as exc:
+        if exc.status_code == 404:
+            raise _file_not_found() from None
+        raise
+
+
+@router.post("/sessions/{session_id}/files/link", response_model=SessionFileLinkResponse)
+async def create_agent_session_file_link(
+    session_id: str,
+    body: SessionFileLinkRequest,
+    request: Request,
+    user: dict = Depends(get_current_user),
+) -> SessionFileLinkResponse:
+    """Mint a short-lived signed link a browser can open without a token.
+
+    Owner-only, same scoping as the files listing. Only a deliverable can be
+    linked: the file must exist under `outputs/`, so a workspace file the
+    agent did not produce answers the same `404` as a missing one.
+    The link is `GET /api/v1/files/shared/{token}` on the instance's public
+    URL (`PUBLIC_URL` / `server.public_url` / `AGNES_BASE_URL` / `SERVER_URL`
+    when it is an absolute http(s) origin; the request's own host is never
+    used, and `409 public_url_not_pinned` is returned when no such origin is
+    configured). The token is signed with
+    the server key, carries only the owner, session and path, expires after
+    `agent_runtime.file_link_ttl_s` seconds (default 600, clamped 60-86400),
+    and is re-checked against the live session on every use. The audit row
+    records the path, never the token.
+    """
+    _owned_chat_session_or_404(session_id, request, user, mint=True)
+    rel = _validate_rel_path(body.path)
+    if not rel.startswith(OUTPUTS_PREFIX) or not await file_exists_for_chat(
+        user, session_id, rel, _chat_config(request), within_outputs=True
+    ):
+        raise _file_not_found()
+    origin = shareable_origin()
+    if origin is None:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "public_url_not_pinned",
+                "message": "This instance has no public URL pinned, so a link a remote client can open cannot be built.",
+                "hint": "Ask an admin to set server.public_url in /admin/server-config.",
+            },
+        )
+    token, expires_at = mint_file_link_token(user_id=user["id"], email=user["email"], session_id=session_id, path=rel)
+    log_safe(
+        user_id=user.get("id"),
+        action="agent.session_file_link",
+        resource=f"/api/v1/sessions/{{session_id}}/files/link session_id={session_id}",
+        params={"path": rel},
+    )
+    return SessionFileLinkResponse(
+        url=f"{origin}/api/v1/files/shared/{token}",
+        expires_at=expires_at.isoformat(),
+    )
+
+
+_SHARED_LINK_HEADERS = {
+    "Cache-Control": "no-store",
+    "Referrer-Policy": "no-referrer",
+    "X-Robots-Tag": "noindex",
+}
+
+_LINK_EXPIRED_TEXT = "This link has expired. Ask the agent or Agnes for a new one."
+
+_LINK_EXPIRED_HTML = (
+    '<!doctype html><html lang="en"><head><meta charset="utf-8">'
+    '<meta name="viewport" content="width=device-width, initial-scale=1">'
+    '<meta name="robots" content="noindex"><title>Link expired</title></head>'
+    "<body><h1>Link expired</h1><p>This download link has expired. "
+    "Ask the agent or Agnes for a new one.</p></body></html>"
+)
+
+
+def _link_not_found() -> HTTPException:
+    return HTTPException(status_code=404, detail={"code": "link_not_found"}, headers=_SHARED_LINK_HEADERS)
+
+
+def _link_expired_response(request: Request) -> Response:
+    accept = request.headers.get("accept", "")
+    if "text/html" in accept:
+        return HTMLResponse(_LINK_EXPIRED_HTML, status_code=410, headers=_SHARED_LINK_HEADERS)
+    return PlainTextResponse(_LINK_EXPIRED_TEXT, status_code=410, headers=_SHARED_LINK_HEADERS)
+
+
+@router.get(
+    "/files/shared/{token}",
+    response_class=Response,
+    responses={
+        200: {"content": {"application/octet-stream": {"schema": {"type": "string", "format": "binary"}}}},
+        410: {"content": {"text/html": {"schema": {"type": "string"}}, "text/plain": {"schema": {"type": "string"}}}},
+    },
+)
+async def download_shared_agent_file(token: str, request: Request) -> Response:
+    """Serve a file through a signed link from `POST /api/v1/sessions/{session_id}/files/link`.
+
+    Carries no credential header by design: the link itself is the
+    credential. A wrong, tampered or other-typed token, a session that is no
+    longer the minting user's, and a path that no longer resolves all answer
+    the same uniform 404. The one exception is a token whose signature is
+    valid but whose lifetime has run out: it answers `410` with a short fixed
+    page (HTML when the client accepts it, plain text otherwise) telling the
+    reader to ask for a new link, and nothing else. Every response carries
+    `Cache-Control: no-store`, `Referrer-Policy: no-referrer` and
+    `X-Robots-Tag: noindex`. Read-only: nothing is mutated, so no CSRF token
+    applies. Self-audited (`agent.session_file_shared_download`) as the
+    minting user; the token never enters the audit row.
+    """
+    claims = verify_file_link_token(token)
+    if claims is None:
+        if file_link_expired(token):
+            return _link_expired_response(request)
+        raise _link_not_found()
+    try:
+        rel = _validate_rel_path(claims["path"])
+        validate_chat_session_id(claims["sid"])
+    except (HTTPException, ValueError):
+        raise _link_not_found() from None
+    if not rel.startswith(OUTPUTS_PREFIX):
+        raise _link_not_found()
+    owner = users_repo().get_by_id(claims["sub"])
+    if owner is None or not bool(owner.get("active", True)) or owner.get("email") != claims["email"]:
+        raise _link_not_found()
+    if session_revoked(owner, claims.get("iat")):
+        raise _link_not_found()
+    if not can_access(owner["id"], ResourceType.CHAT.value, "chat"):
+        raise _link_not_found()
+    repo = getattr(request.app.state, "chat_repo", None)
+    session = repo.get_session(claims["sid"]) if repo is not None else None
+    if session is None or session.user_email != owner["email"]:
+        raise _link_not_found()
+    if not await file_exists_for_chat(owner, claims["sid"], rel, _chat_config(request), within_outputs=True):
+        raise _link_not_found()
+    log_safe(
+        user_id=owner["id"],
+        action="agent.session_file_shared_download",
+        resource=f"/api/v1/files/shared session_id={claims['sid']}",
+        params={"path": rel, "via": "signed_link"},
+    )
+    try:
+        served = await _serve_session_file(request, owner, claims["sid"], rel, within_outputs=True)
+    except HTTPException:
+        raise _link_not_found() from None
+    served.headers.update(_SHARED_LINK_HEADERS)
+    return served

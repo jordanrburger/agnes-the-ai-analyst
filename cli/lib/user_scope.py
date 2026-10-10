@@ -166,7 +166,11 @@ def _load_user_settings() -> dict | None:
 
 
 def _write_user_settings(cfg: dict) -> None:
-    _atomic_write(user_settings_path(), json.dumps(cfg, indent=2) + "\n")
+    path = user_settings_path()
+    mode = path.stat().st_mode & 0o777 if path.exists() else None
+    _atomic_write(path, json.dumps(cfg, indent=2) + "\n")
+    if mode is not None:
+        os.chmod(path, mode)
 
 
 def global_update_hook_cmd(profile: str) -> str:

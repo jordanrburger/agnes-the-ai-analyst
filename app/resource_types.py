@@ -49,6 +49,7 @@ class ResourceType(StrEnum):
     SEMANTIC_MODEL = "semantic_model"
     MEMORY_DOMAIN = "memory_domain"
     MEMORY_ITEM = "memory_item"
+    MEMORY_DOMAIN_CURATION = "memory_domain_curation"
     RECIPE = "recipe"
     CHAT = "chat"
     SLACK_CHANNEL = "slack_channel"
@@ -471,30 +472,42 @@ def _memory_domain_blocks() -> list[Block]:
     ]
 
 
+def _memory_domain_curation_blocks() -> list[Block]:
+    from src.repositories import memory_domains_repo
+
+    rows = memory_domains_repo().list(limit=_GRANT_PROJECTION_LIMIT)
+    if not rows:
+        return []
+    return [
+        {
+            "id": "memory_domain_curation",
+            "name": "Memory domain curation",
+            "items": [
+                {
+                    "resource_id": r["id"],
+                    "name": f"Curate {r['name']}",
+                    "category": "memory_domain_curation",
+                    "description": "Decide memory proposals and retire items in this domain.",
+                    "slug": r.get("slug"),
+                }
+                for r in rows
+            ],
+        }
+    ]
+
+
 # ---------------------------------------------------------------------------
 # Memory item projection — per-group item-level Required override (v49)
 # ---------------------------------------------------------------------------
 
 
 def _memory_item_blocks() -> list[Block]:
-    """Project ``knowledge_items`` into the (block → items) shape for the
-    rare per-item grant override.
+    """Project the active ``memory_items`` into the (block → items) shape for
+    a per-group grant on a single memory item. Empty while corporate memory
+    is off or on the DuckDB backend."""
+    from src.corporate_memory.domain_items import active_items
 
-    Default Required tier for a memory item is driven by
-    ``knowledge_items.is_required`` (the global flag). This resource type
-    exists for the per-group override: a group can be granted MEMORY_ITEM
-    on a specific item with ``requirement='required'`` (force-include) or
-    ``'available'`` (force-exclude — counter-acts the global flag for that
-    group). Surfaced as a flat list of approved or pending non-personal
-    items so admins can pick.
-    """
-    from src.repositories import knowledge_repo
-
-    rows = knowledge_repo().list_items(
-        statuses=["approved", "pending"],
-        exclude_personal=True,
-        limit=1000,
-    )
+    rows = active_items()
     if not rows:
         return []
     rows = sorted(rows, key=lambda r: r.get("title") or r["id"])
@@ -814,10 +827,7 @@ def _agent_blocks() -> list[Block]:
 
     Agents are assistants a user composes in the Agent builder (v103). One
     synthetic block ``"Agents"`` holds all live (non-soft-deleted) agents; the
-    ``resource_id`` is ``agents.id``. Unlike most resource types, agent grants
-    are usually written by the OWNER through the Library's Share action rather
-    than by an admin here — this projection exists so an admin can still see
-    and correct them.
+    ``resource_id`` is ``agents.id``.
     """
     from src.repositories import agents_repo
 
@@ -1281,6 +1291,20 @@ RESOURCE_TYPES: dict[ResourceType, ResourceTypeSpec] = {
         id_format="<knowledge_item_id>",
         list_blocks=_memory_item_blocks,
     ),
+    ResourceType.MEMORY_DOMAIN_CURATION: ResourceTypeSpec(
+        key=ResourceType.MEMORY_DOMAIN_CURATION,
+        family=ResourceFamily.KNOWLEDGE,
+        display_name="Memory domain curation",
+        description=(
+            "Who may decide corporate-memory proposals and retire items in a domain without "
+            "being an admin. The holder reads every proposal and item touching the domain, "
+            "including other users' verbatim conversation quotes and user and thread ids in "
+            "proposal evidence, and items whose audience is a group they are not in. With no "
+            "grant only admins decide."
+        ),
+        id_format="<memory_domain_id>",
+        list_blocks=_memory_domain_curation_blocks,
+    ),
     ResourceType.RECIPE: ResourceTypeSpec(
         key=ResourceType.RECIPE,
         family=ResourceFamily.KNOWLEDGE,
@@ -1391,8 +1415,9 @@ RESOURCE_TYPES: dict[ResourceType, ResourceTypeSpec] = {
         display_name="Agents",
         description=(
             "An assistant composed in the Agent builder. Grant a group access "
-            "so its members can use the agent. Owners normally write these "
-            "grants themselves via the Library's Share action."
+            "so its members can use the agent, on its owner's access. Owners "
+            "share their own agents from the Agents page; each new group waits "
+            "for an admin's approval on Content → Agents."
         ),
         id_format="<agent_id>",
         list_blocks=_agent_blocks,

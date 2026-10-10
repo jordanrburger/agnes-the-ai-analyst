@@ -74,6 +74,13 @@ export const SAY = {
     "This run reached its run budget, so the agent was stopped. " +
     "The agent's owner can raise the run budget in the agent's execution settings.",
   rateLimited: "You're sending messages too quickly. Wait a moment and try again.",
+  turnPaused:
+    "This answer was paused to prevent runaway spend: it was using an unusually large amount of AI in one go. " +
+    "Any background tasks it had started were stopped. " +
+    'Send "continue" to pick up where it left off.',
+  turnPausedWithAction:
+    "This answer was paused to prevent runaway spend: it was using an unusually large amount of AI in one go. " +
+    "Any background tasks it had started were stopped. Continue picks up where it left off.",
   noAccess: "You don't have access to do that.",
   // The OTHER 403. An admin viewing Agnes as a colleague (app/auth/view_as.py)
   // is refused every write by the read-only middleware — the colleague's
@@ -228,7 +235,7 @@ export function refusalCopy(refusal, fallback) {
 // widening this one to any 5xx would repaint those red-for-a-reason
 // messages too, not just a failed connection ATTEMPT.
 const _TRANSIENT_RE =
-  /(^|\D)429(\D|$)|rate.?limit|resource_exhausted|quota|concurrency_cap|budget|server_restarting|restarting|timeout|timed out|max_session_tokens|cannot reach|econnrefused|connection refused|operation was aborted|enotfound|getaddrinfo|network is unreachable|socket hang up|delivery_failed/i;
+  /(^|\D)429(\D|$)|turn_paused|rate.?limit|resource_exhausted|quota|concurrency_cap|job_session_busy|budget|server_restarting|restarting|timeout|timed out|max_session_tokens|cannot reach|econnrefused|connection refused|operation was aborted|enotfound|getaddrinfo|network is unreachable|socket hang up|delivery_failed/i;
 // The reader's own next step, or somebody's: a smaller file, a different
 // type, fewer attachments, a grant to ask for, a setting an admin has not
 // filled in yet. A caution, not a fault — `not_configured` in particular is
@@ -311,6 +318,10 @@ export function chatErrorCopy(raw, kind, opts) {
      authored copy, not engine output or user text, so it is shown verbatim —
      unless a Continue control is on screen, which is the one case whose
      wording belongs with the control (NO_ANSWER_STOP_WITH_ACTION). */
+  if (/^turn_paused$/i.test(k)) {
+    if (opts && opts.canResume) return SAY.turnPausedWithAction;
+    return msg || SAY.turnPaused;
+  }
   if (/human_input_timeout/i.test(k)) {
     if (opts && opts.canResume) return NO_ANSWER_STOP_WITH_ACTION;
     return msg || `No answer provided, so ${BRAND} stopped here. ` +
@@ -330,6 +341,9 @@ export function chatErrorCopy(raw, kind, opts) {
      is shown verbatim — the generic fallback would frame a refused
      attachment as the engine breaking. */
   if (/^artifact/i.test(k) && msg) {
+    return msg;
+  }
+  if (/^job_session_busy$/i.test(k) && msg) {
     return msg;
   }
   if (/^rate_limited$/i.test(k)) {

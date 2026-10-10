@@ -69,33 +69,10 @@ def test_render_accepts_objects_and_strings():
     assert "btn.dataset.source" in render and "btn.dataset.itemId" in render
 
 
-def test_the_memory_chip_is_fetched_after_finalize_and_after_a_reload_and_fails_silently():
-    js = _js()
-    fn = _code_only(_fn(js, "_loadMemoryFollowUp", "function renderNextActions"))
-    assert "/next-actions/memory" in fn
-    assert ".catch(" in fn or "catch (" in fn, "a suggestion that could not be fetched was never promised"
-    assert "lastAssistantArticle" in fn, "the chip belongs only under the conversation's tail"
-    assert 'source: "memory"' in fn and "badge:" in fn
-    assert "showToast" not in fn and "setStatus" not in fn, "never a visible error"
-    finalize = (
-        _fn(js, "finalizeAssistantMessage", "function _publishComposerHeight")
-        if "function _publishComposerHeight" in js[js.index("function finalizeAssistantMessage") :]
-        else js[js.index("function finalizeAssistantMessage") :]
-    )
-    assert "_loadMemoryFollowUp(" in finalize[:4000]
-    history = js[js.index("const lastTurnMsg = [...history]") : js.index("const lastTurnMsg = [...history]") + 1200]
-    assert "_loadMemoryFollowUp(" in history
-
-
 def test_the_badge_is_text_content_only():
     render = _code_only(_fn(_js(), "renderNextActions", "function _clearNextActions"))
     assert "b.textContent = badge" in render
     assert "innerHTML" not in render
-
-
-def test_the_memory_chip_takes_the_third_slot_never_a_fourth():
-    fn = _code_only(_fn(_js(), "_loadMemoryFollowUp", "function renderNextActions"))
-    assert "slice(0, Math.max(0, _NEXT_ACTIONS_MAX - 1))" in fn, "three model chips + memory must not render four"
 
 
 def test_programmatic_composer_replacements_drop_the_seed():
@@ -103,7 +80,8 @@ def test_programmatic_composer_replacements_drop_the_seed():
     without an `input` event; each goes through `_setComposerText`, which
     drops the chip seed so the recalled prompt is not recorded as an accept."""
     js = _js()
-    helper = _code_only(js[js.index("function _setComposerText") : js.index("async function _loadMemoryFollowUp")])
+    start = js.index("function _setComposerText")
+    helper = _code_only(js[start : js.index("\n}\n", start)])
     assert "ta.value = value" in helper and "_composerSeed = null" in helper
     keydown = js[js.index('$("chat-input").addEventListener("keydown"') :]
     keydown = keydown[: keydown.index('$("chat-input").addEventListener("input"')]

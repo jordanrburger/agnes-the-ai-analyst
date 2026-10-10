@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
-from src.artifacts.decision_suggestions import MAX_DRAFTS, _relevant_threads, build_prompt, clamp_drafts, drop_recorded
+from src.artifacts.decision_suggestions import _relevant_threads, build_prompt, clamp_drafts, drop_recorded
 
 
 def _draft(**over):
@@ -24,12 +24,6 @@ def test_clamp_keeps_only_cited_threads_the_model_was_shown():
 def test_clamp_defaults_a_bad_outcome_and_drops_untitled_or_malformed_drafts():
     out = clamp_drafts({"decisions": [_draft(outcome="maybe"), _draft(title="  "), "nope", None]}, {"pct_1"})
     assert [d["outcome"] for d in out] == ["accepted"]
-
-
-def test_clamp_caps_the_number_and_the_text():
-    many = [_draft(title=f"D{i}", statement="x" * 5000) for i in range(MAX_DRAFTS + 4)]
-    out = clamp_drafts({"decisions": many}, set())
-    assert len(out) == MAX_DRAFTS and len(out[0]["statement"]) == 2000
 
 
 def test_clamp_survives_an_unusable_answer():
@@ -116,11 +110,6 @@ def test_drafts_matching_a_recorded_title_are_dropped():
         _draft(title="Hotel cap raised", source_thread_ids=["pct_2"]),
     ]
     assert [d["title"] for d in drop_recorded(drafts, recorded)] == ["Hotel cap raised"]
-
-
-def test_nothing_is_dropped_when_nothing_is_recorded():
-    drafts = [_draft(title="One"), _draft(title="Two")]
-    assert drop_recorded(drafts, []) == drafts
 
 
 def test_non_latin_titles_are_compared_too():

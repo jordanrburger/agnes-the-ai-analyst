@@ -10,8 +10,6 @@ name: Devin clean verdict approves org members' PRs
 #
 #   author is an org member AND Devin's latest verdict is clean -> approve
 #   ... or its latest verdict listed issues, every Devin review thread is
-#       resolved and the branch has moved past the reviewed commit  -> approve
-#   ... or its latest verdict listed issues, every Devin review thread is
 #       resolved and Devin ANALYSED the current head without posting
 #       a single issue at it (a rebased branch, see below)          -> approve
 #   Devin's latest verdict lists issues still open                  -> dismiss ours
@@ -25,23 +23,6 @@ name: Devin clean verdict approves org members' PRs
 # thread whose resolution could vouch for them; they need a fresh clean verdict
 # or a human approval.
 #
-# The third line exists because "moved past" is proven by GitHub's compare
-# status being "ahead", and a REBASE (the normal way to clear a conflict with
-# `main`) makes the head "diverged" from the reviewed commit even though every
-# fix is still in it — while Devin, having already reviewed that diff, posts
-# nothing for the new head (#2397 sat green, conflict-free and fully resolved
-# with no path to approval). Devin's own commit status on the head is the
-# witness then: it analysed exactly this head, and it reports findings by
-# posting a review AT that head — the review lands seconds BEFORE the status
-# flips to success — so a success status a couple of minutes old with no issue
-# review at the head means Devin had nothing new to say about it. Only a status
-# CREATED BY Devin's app counts (any write-access account can post a status
-# under any context name, so the context alone would let an author vouch for
-# themselves). A head Devin never analysed (no status) still proves nothing and
-# stays open.
-#
-# It is a POLLER, on purpose. It runs only from the default branch — on a
-# schedule and on manual dispatch — and never from a pull request's ref.
 # A `pull_request_review`-triggered version would execute the PR's own copy
 # of this file with a write token, so any same-repository author could edit
 # the gate and approve themselves (Devin finding, CWE-829). Polling also
@@ -64,12 +45,6 @@ name: Devin clean verdict approves org members' PRs
 # with a separate identity because GitHub will not let an account approve its
 # own pull request.
 #
-# The approval persists across later pushes, like a human's under this
-# ruleset, and falls to a later Devin review that lists issues (including the
-# "N security issues" headline Devin posts when the org setting hides the
-# findings from GitHub); leave the ruleset's "dismiss stale reviews on push"
-# OFF. Every decision is logged per PR, so a run that does nothing says why.
-#
 # Safety: nothing is checked out; the step only calls the GitHub API.
 #
 # Who may hold the approving credential is the whole game. `workflow_dispatch`
@@ -90,6 +65,9 @@ name: Devin clean verdict approves org members' PRs
 on:
   schedule:
     - cron: "*/10 * * * *"
+  pull_request_target:
+    types: [synchronize]
+    branches: [main]
   workflow_dispatch:
     inputs:
       pr:
@@ -99,7 +77,6 @@ on:
 
 permissions:
   pull-requests: write
-  contents: read   # compare API ("is the head ahead of the reviewed commit?")
   statuses: read   # commit statuses ("did Devin analyse this head?") — without it the lookup 403s
 
 concurrency:
@@ -109,7 +86,7 @@ concurrency:
   # dismiss, then the poll approves — stale approval). Serializing costs a
   # dispatch at most one poll's runtime (well under a minute); correctness of
   # the gate is worth that.
-  group: devin-clean-approves
+  group: ${{ github.event_name == 'pull_request_target' && format('devin-clean-approves-pr-{0}', github.event.pull_request.number) || 'devin-clean-approves' }}
   cancel-in-progress: false
 
 jobs:
@@ -133,7 +110,7 @@ jobs:
           REPO: ${{ github.repository }}
           REF: ${{ github.ref }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
-          ONLY_PR: ${{ inputs.pr }}
+          ONLY_PR: ${{ inputs.pr || github.event.pull_request.number }}
         run: |
           set -euo pipefail
           owner=${REPO%/*}; name=${REPO#*/}
@@ -194,6 +171,7 @@ jobs:
 
           verdict_still_holds() {
             local latest
+            [ "$(gh api "repos/$REPO/pulls/$1" --jq '.head.sha')" = "$head" ] || return 1
             latest=$(gh api --paginate "repos/$REPO/pulls/$1/reviews?per_page=100" --jq '.[] | @json' \
               | jq -cs --arg re "$verdict_re" '[.[]
                   | select(.user.login == "devin-ai-integration[bot]")
@@ -238,20 +216,40 @@ jobs:
                 | select(.state == "APPROVED" and (.user.login == $me or .user.login == "github-actions[bot]")) | .id] | last // ""')
             headline=$(printf '%s' "$verdict" | grep -oE 'Devin Review: No Issues Found|found [0-9]+ (new )?potential issues?|Devin Review: [0-9]+ security issues?' | head -1 || true)
 
+            status_err=$(mktemp)
+            if ! statuses_json=$(GH_TOKEN="$ACTIONS_TOKEN" gh api --paginate "repos/$REPO/commits/$head/statuses?per_page=100" --jq '.[] | @json' 2>"$status_err"); then
+              echo "#$n: commit status lookup for ${head:0:9} failed, ignoring any partial pages: $(tr '\n' ' ' < "$status_err")"
+              statuses_json=""
+            fi
+            rm -f "$status_err"
+            analysed_at=$(printf '%s\n' "$statuses_json" \
+              | jq -rs '[.[] | select(.context == "Devin Review"
+                                  and .creator.type == "Bot"
+                                  and (.creator.login | IN("devin-ai-integration[bot]", "devin-ai-integration")))]
+                       | sort_by(.updated_at) | last // {} | if .state == "success" then .updated_at else "" end' || true)
+            age=0
+            if [ -n "$analysed_at" ]; then age=$(( $(date -u +%s) - $(date -u -d "$analysed_at" +%s) )); fi
+            if [ -z "$analysed_at" ] || [ "$age" -lt 120 ]; then
+              ours_commit=$(printf '%s\n' "$reviews" | jq -rs --arg id "$ours" '[.[] | select((.id | tostring) == $id) | .commit_id] | last // ""')
+              live_head=""
+              if [ -n "$ours" ]; then live_head=$(gh api "repos/$REPO/pulls/$n" --jq '.head.sha' 2>/dev/null || true); fi
+              if [[ "$live_head" =~ ^[0-9a-f]{40}$ ]] && [ "$live_head" != "$head" ]; then
+                echo "#$n: head moved past ${head:0:9} during this run; the next run decides"
+              elif [ -n "$ours" ] && { [ "$ours_commit" != "$head" ] || printf '%s' "$verdict" | grep -Eq "$issues_re"; }; then
+                gh api -X PUT "repos/$REPO/pulls/$n/reviews/$ours/dismissals" \
+                  -f message="Dismissed: Devin has not analysed the head ${head:0:9} clean yet. It re-approves once Devin has." >/dev/null
+                echo "#$n: Devin has not analysed head ${head:0:9} clean (status: ${analysed_at:-none}); dismissed our approval $ours"
+              else
+                echo "#$n: Devin has not analysed head ${head:0:9} yet (status: ${analysed_at:-none}); nothing to do"
+              fi
+              continue
+            fi
+
             if printf '%s' "$verdict" | grep -Eq 'found [1-9][0-9]* (new )?potential issue' \
                && [ -n "$verdict_sha" ]; then
-              # "Moved past" means the head DESCENDS from the reviewed commit (compare
-              # status "ahead"). A rewound or rewritten branch ("behind", "diverged", or
-              # a commit GitHub no longer knows) proves nothing and keeps the findings open.
-              if [ "$verdict_sha" = "$head" ]; then
-                relation="identical"
-              else
-                relation=$(GH_TOKEN="$ACTIONS_TOKEN" gh api "repos/$REPO/compare/$verdict_sha...$head" --jq '.status' 2>/dev/null || true)
-                case "$relation" in ahead|behind|identical|diverged) ;; *) relation="unknown" ;; esac
-              fi
-              witness="head moved on"
+              witness="head re-analysed clean"
               open_threads=""   # per-PR; never inherit the previous PR's verdict
-              if [ "$relation" = "identical" ]; then
+              if [ "$verdict_sha" = "$head" ]; then
                 claimed=$(printf '%s' "$headline" | grep -oE '[0-9]+' | head -1)
                 answered=""
                 if [[ "$verdict_id" =~ ^[0-9]+$ ]]; then
@@ -273,47 +271,11 @@ jobs:
                   echo "#$n: Devin said \"$headline\" at the head ${head:0:9}; ${answered:-no} resolved thread(s) of that review answer its $claimed finding(s) — findings stay open"
                   open_threads="n/a"
                 fi
-              elif [ "$relation" != "ahead" ]; then
-                # Not provably moved past (a rebase makes the head "diverged" although
-                # every fix is still in it). Fall back to Devin's own analysis of THIS
-                # head: a "Devin Review" success status at least two minutes old and no
-                # Devin review listing issues at this exact commit (Devin posts the
-                # review before it flips the status, so the age guard closes that gap).
-                # The status must have been CREATED BY Devin's app — anyone with write
-                # access can post a status under any context name, so a status is only
-                # a witness when its creator is the Devin bot (the combined `/status`
-                # endpoint omits `creator`; the list endpoint carries it). The newest
-                # Devin-created status for the context decides: a later `pending`
-                # (re-analysis in flight) supersedes an earlier `success`. The list is
-                # every status EVENT on the commit, newest first, paginated — so all
-                # pages are read (one page could hide Devin's event behind a hundred
-                # newer ones from other workflows), like the reviews above.
-                # The lookup's failure must be VISIBLE (a missing `statuses: read` made
-                # it silently read as "Devin never analysed this head" once) and it must
-                # fail CLOSED: `gh api --paginate` streams each page as it completes, so
-                # a failure on a later page leaves earlier events in the output — an
-                # older `success` could then outvote a newer `pending` the failed page
-                # held. Any non-zero exit therefore discards everything it returned.
-                status_err=$(mktemp)
-                if ! statuses_json=$(GH_TOKEN="$ACTIONS_TOKEN" gh api --paginate "repos/$REPO/commits/$head/statuses?per_page=100" --jq '.[] | @json' 2>"$status_err"); then
-                  echo "#$n: commit status lookup for ${head:0:9} failed, ignoring any partial pages: $(tr '\n' ' ' < "$status_err")"
-                  statuses_json=""
-                fi
-                rm -f "$status_err"
-                analysed_at=$(printf '%s\n' "$statuses_json" \
-                  | jq -rs '[.[] | select(.context == "Devin Review"
-                                      and .creator.type == "Bot"
-                                      and (.creator.login | IN("devin-ai-integration[bot]", "devin-ai-integration")))]
-                           | sort_by(.updated_at) | last // {} | if .state == "success" then .updated_at else "" end' || true)
+              else
                 issues_at_head=$(printf '%s\n' "$reviews" | jq -rs --arg re "$issues_re" --arg head "$head" '[.[]
                     | select(.user.login == "devin-ai-integration[bot]" and .commit_id == $head and ((.body // "") | test($re)))] | length')
-                age=0
-                if [ -n "$analysed_at" ]; then age=$(( $(date -u +%s) - $(date -u -d "$analysed_at" +%s) )); fi
-                if [ -n "$analysed_at" ] && [ "$age" -ge 120 ] && [ "$issues_at_head" = "0" ]; then
-                  echo "#$n: head ${head:0:9} is '$relation' relative to Devin's reviewed ${verdict_sha:0:9}, but Devin analysed this head ($analysed_at) and listed no issue at it"
-                  witness="head re-analysed clean"
-                else
-                  echo "#$n: Devin said \"$headline\" at ${verdict_sha:0:9}; head ${head:0:9} is '$relation' relative to it, not ahead, and Devin has not analysed it clean (status: ${analysed_at:-none}, issue reviews at head: $issues_at_head) — findings stay open"
+                if [ "$issues_at_head" != "0" ]; then
+                  echo "#$n: Devin listed issues at head ${head:0:9} — findings stay open"
                   open_threads="n/a"
                 fi
               fi
@@ -354,7 +316,7 @@ jobs:
                 echo "#$n: Devin's latest verdict changed while this run decided; the next poll decides again"
                 continue
               fi
-              approval=$(gh api -X POST "repos/$REPO/pulls/$n/reviews" -f event=APPROVE -f body="Approved for an organization member's pull request on Devin's verdict \"$headline\" (PR head ${head:0:9}; see .github/workflows/devin-clean-approves.yml). Dismissed again if a later Devin review lists issues." --jq '.id')
+              approval=$(gh api -X POST "repos/$REPO/pulls/$n/reviews" -f event=APPROVE -f commit_id="$head" -f body="Approved for an organization member's pull request on Devin's verdict \"$headline\" (PR head ${head:0:9}; see .github/workflows/devin-clean-approves.yml). Dismissed again if a later Devin review lists issues." --jq '.id')
               if ! verdict_still_holds "$n"; then
                 dismissed=""
                 for attempt in 1 2 3; do

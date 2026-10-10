@@ -189,7 +189,7 @@ def _agnes_app(monkeypatch, *, bound=True, can_chat=True):
         list_live=lambda: [], create_session=create_session, attach=attach,
         wait_until_live=wait_until_live,
         send_user_message=send_user_message,
-        _config=SimpleNamespace(concurrency_per_user=3),
+        config=SimpleNamespace(concurrency_per_user=3),
         _created=created, _attached=attached, _sent=sent,
     )
     app = SimpleNamespace(state=SimpleNamespace(
@@ -340,7 +340,7 @@ def test_agnes_status_reports_count_and_cap(monkeypatch):
     app, cmds = _agnes_app(monkeypatch)
     mgr = app.state.chat_manager
     mgr.active_count_for_user = lambda email: 2
-    mgr._config = __import__("types").SimpleNamespace(concurrency_per_user=3)
+    mgr.config = __import__("types").SimpleNamespace(concurrency_per_user=3)
     eph: list = []
     async def fake_eph(url, text, blocks=None): eph.append((url, text))
     monkeypatch.setattr(cmds, "send_ephemeral", fake_eph)
@@ -489,11 +489,19 @@ def test_run_logged_swallows_and_posts_ephemeral(monkeypatch):
 def test_run_logged_no_response_url_still_swallows(monkeypatch):
     from services.slack_bot import commands as cmds
 
+    sent: list[tuple[str, str]] = []
+
+    async def fake_send(url, text, blocks=None):
+        sent.append((url, text))
+
+    monkeypatch.setattr(cmds, "send_ephemeral", fake_send)
+
     async def _boom():
         raise RuntimeError("kaboom")
 
     # No response_url → nothing posted, but still no raise.
     asyncio.run(cmds._run_logged(_boom(), response_url=None))
+    assert sent == []
 
 
 def test_ephemeral_command_sink_forwards_error(monkeypatch):

@@ -224,7 +224,7 @@ def load_instance_config(*, strict: bool = False) -> dict:
     Resolution:
     1. Static base: ``CONFIG_DIR/instance.yaml`` via ``config.loader``
        (the source of truth for sections the editor doesn't expose —
-       ``datasets``, ``corporate_memory``, etc.).
+       ``datasets``, etc.).
     2. Overlay patch: ``DATA_DIR/state/instance.yaml`` (written by
        ``/api/admin/configure`` and ``/api/admin/server-config``;
        contains only the sections those endpoints accept).
@@ -756,6 +756,19 @@ def get_public_url() -> str:
     return _pinned_public_origin()
 
 
+def absolute_http_origin(raw: str | None) -> str:
+    from urllib.parse import urlsplit
+
+    value = (raw or "").strip().rstrip("/")
+    try:
+        parts = urlsplit(value)
+    except ValueError:
+        return ""
+    if parts.scheme in ("http", "https") and parts.netloc:
+        return value
+    return ""
+
+
 def _pinned_public_origin() -> str:
     """``AGNES_BASE_URL`` / ``SERVER_URL`` when it is an absolute http(s) URL, else ``""``.
 
@@ -765,18 +778,9 @@ def _pinned_public_origin() -> str:
     scheme could hand them a transport the host does not serve. Unset is what
     they already handle, loudly where it matters (``HandoffUnavailable``).
     """
-    from urllib.parse import urlsplit
-
     from app.auth.public_url import pinned_public_base_url
 
-    pinned = (pinned_public_base_url() or "").strip().rstrip("/")
-    try:
-        parts = urlsplit(pinned)
-    except ValueError:
-        return ""
-    if parts.scheme in ("http", "https") and parts.netloc:
-        return pinned
-    return ""
+    return absolute_http_origin(pinned_public_base_url())
 
 
 def get_gws_oauth_credentials() -> dict:
@@ -1198,9 +1202,8 @@ def get_contribute_skill_enabled() -> bool:
     nav entry are exposed.
 
     **Off by default** since the admin cleanup — the Library's skill builder is
-    the supported path. Both POST handlers read this gate too, not just the GET:
-    a stale external button must get a redirect home rather than silently
-    publish into the contributed marketplace.
+    the supported path. While it is off the page redirects home, so a stale
+    external button cannot open a publish form.
 
     Resolution: env var > ``features.contribute_skill_enabled`` YAML > False.
     """
@@ -2484,10 +2487,6 @@ def get_auth_config() -> dict:
     return get_value("auth", default={})
 
 
-def get_corporate_memory_config() -> dict:
-    return get_value("corporate_memory", default={})
-
-
 # Defaults backfilled when the feature is enabled via the AGNES_DATA_APPS_ENABLED
 # env override but instance.yaml carries no ``data_apps:`` block — mirror
 # config/instance.yaml.example so downstream spec-builders (which read
@@ -2697,6 +2696,10 @@ def get_mcp_connector_ui_enabled() -> bool:
     ``/admin/server-config`` inventory panel.
     """
     return feature_enabled("mcp", "connector_ui_enabled", env_var="AGNES_MCP_CONNECTOR_UI_ENABLED", default=True)
+
+
+def get_metric_governance_enabled() -> bool:
+    return feature_enabled("features", "metric_governance_enabled", default=False)
 
 
 def get_mcp_source_url_runtime_enforce() -> bool:
@@ -3217,6 +3220,9 @@ _ARTIFACTS_LIMIT_DEFAULTS: dict[str, int] = {
     "query_timeout_s": 60,
     "max_result_bytes": 5242880,
     "max_refreshes_per_day": 500,
+    "max_filtered_runs_per_hour": 60,
+    "max_filtered_runs_per_identity_per_hour": 300,
+    "max_filtered_cache_bytes_per_artifact": 33554432,
     # Floor under the author-set cadence: a document that could refresh every
     # second would turn every reader's tab into a query generator.
     "min_refresh_interval_s": 60,
@@ -3259,6 +3265,14 @@ def _artifacts_section(*path: str, default=None):
 def _artifacts_env(name: str) -> str | None:
     """``AGNES_ARTIFACTS_<name>`` from the environment."""
     return os.environ.get(f"AGNES_ARTIFACTS_{name}")
+
+
+ARTIFACTS_EXTERNAL_ACCESS_ENV = "AGNES_ARTIFACTS_EXTERNAL_ACCESS"
+
+
+def artifacts_external_access_pin() -> str | None:
+    value = _artifacts_env("EXTERNAL_ACCESS")
+    return value if value in ("allow", "deny") else None
 
 
 def _positive_int(value: Any, default: int) -> int:
@@ -3380,12 +3394,14 @@ def artifacts_config() -> dict:
     env_host = _artifacts_env("HOST")
     if env_host is not None:
         cfg["host"] = env_host.strip().lower().rstrip(".")
-    env_ext = _artifacts_env("EXTERNAL_ACCESS")
-    if env_ext in ("allow", "deny"):
+    env_ext = artifacts_external_access_pin()
+    if env_ext is not None:
         cfg["external_access"] = env_ext
     if cfg["external_access"] not in ("allow", "deny"):
         cfg["external_access"] = "allow"
     if cfg["default_visibility"] not in ("instance", "public"):
+        cfg["default_visibility"] = "instance"
+    if cfg["external_access"] == "deny":
         cfg["default_visibility"] = "instance"
     return cfg
 
@@ -3635,6 +3651,17 @@ def warn_retired_sharepoint_flags() -> list[str]:
     return warned
 
 
+def warn_retired_bigquery_enforcement_mode() -> bool:
+    if get_value("data_source", "bigquery", "enforcement_mode", default=None) is None:
+        return False
+    _warn_once(
+        "retired_bigquery_enforcement_mode",
+        "data_source.bigquery.enforcement_mode is set in instance.yaml but is no longer read; BigQuery "
+        "enforcement is set on each BigQuery source connection and per table. Set it there and remove this key.",
+    )
+    return True
+
+
 _REJECTED_EXPORT_ENDPOINTS: set[str] = set()
 
 
@@ -3852,10 +3879,28 @@ def get_session_analysis_config() -> dict | None:
     }
 
 
+APPROVAL_POLICIES = ("review", "auto")
+MEMORY_MIN_DISTINCT_USERS_BOUNDS = (2, 1, 50)
+
+
 def get_memory_config() -> dict | None:
+    from app.switches import switch_value
+
     if not feature_enabled("corporate_memory_v2", "enabled", default=False):
         return None
-    return {"enabled": True}
+    policy = get_value("corporate_memory_v2", "approval_policy", default="review")
+    default, lo, hi = MEMORY_MIN_DISTINCT_USERS_BOUNDS
+    return {
+        "enabled": True,
+        "approval_policy": policy if policy in APPROVAL_POLICIES else "review",
+        "min_distinct_users": _clamped_int(
+            get_value("corporate_memory_v2", "min_distinct_users", default=default),
+            default=default,
+            lo=lo,
+            hi=hi,
+        ),
+        "trust_upstream_approval": bool(switch_value("memory_trust_upstream_approval")),
+    }
 
 
 #: (default, lo, hi) per clustering knob. Mirrors SESSION_ANALYSIS_BOUNDS

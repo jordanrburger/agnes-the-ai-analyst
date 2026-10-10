@@ -124,6 +124,14 @@ tunnelled `HOST_BROKER_MCP_URL` is what puts `mcp__host__whoami` in the
 agent's tool list — a quick check that the MCP leg works. Confirm the wiring in the startup log:
 `ChatManager started (provider=kai-agent, engine=http://127.0.0.1:3000, ...)`.
 
+`AGNES_MCP_INTERNAL_URL` is the origin Agnes calls for its own MCP self-calls,
+and it defaults to `http://localhost:8000`. When another Agnes holds port 8000
+on the machine, those calls reach the wrong instance and fail with `401`. Set
+it to this dev server's own origin, for example
+`AGNES_MCP_INTERNAL_URL=http://127.0.0.1:8001` when it listens on 8001. Set it in
+the process environment of the `uvicorn` command above, before the server
+starts: the MCP routes read it at import, and it is not an `instance.yaml` key.
+
 Running this from a second worktree against a Postgres the main checkout also
 uses? Check that the two agree on `migrations/` first
 (`git diff --name-only <main-checkout-HEAD> HEAD -- migrations/` is empty) —
@@ -137,10 +145,30 @@ checkout's `config/`.
   every visitor in as an admin, and ngrok publishes it at a public URL for as
   long as it runs. Keep sessions short and stop the tunnel first when you are
   done.
-- **`whoami` exists only on this provider.** The HTTP foundation MCP tools
-  are served to the kai-agent provider; the docker provider's stdio tool set
-  is frozen (#1707, decision 8). A tool missing under `provider: docker` is
-  not a configuration problem.
+- **Chat settings come from the writable overlay, not from `CONFIG_DIR`.**
+  The chat settings that `load_chat_config` resolves — the provider, the
+  engine URL, `enabled` and the memory limits among them — are read from
+  `${STATE_DIR:-$DATA_DIR/state}/instance.yaml`, the overlay
+  `/admin/server-config` writes, and never from the static
+  `config/instance.yaml` that `CONFIG_DIR` points at. A `chat:` block edited in
+  the static file, or in the main checkout's `config/` when `CONFIG_DIR` points
+  there from a worktree, changes none of them. The exception is
+  `chat.concurrency_per_user`, which is read at session creation from the
+  merged static and overlay configuration. Use the process environment shown
+  above (`AGNES_CHAT_*`, which wins over both files), or write the overlay.
+- **A worktree shares the main checkout's overlay unless you separate it.**
+  `scripts/dev/worktree-link-shared.sh` links `data/` back to the main
+  checkout, so with the default `STATE_DIR` both use the same
+  `data/state/instance.yaml`, and a chat setting written in one changes the
+  other. Give the worktree its own `STATE_DIR` (or `DATA_DIR`) before writing
+  its overlay.
+- **The two providers name the HTTP foundation tools differently.** Here they
+  are `mcp__host__<tool>` (`whoami`, …); under `provider: docker` the same
+  surface is the `agnes-foundation` server, `mcp__agnes-foundation__<tool>`,
+  next to the stdio `agnes` server whose tool set stays frozen (#1707,
+  decision 8; [ADR 0012](adr/0012-native-sandbox-foundation-mcp.md)). On the
+  docker provider `admin_*` tools answer `403 Admin access required` even for
+  an admin.
 
 ## Teardown
 
@@ -148,3 +176,16 @@ checkout's `config/`.
 2. Stop the engine; `pnpm db:down` if you want its Postgres gone too.
 3. Stop the Agnes server started with the kai-agent env and start your normal
    one again.
+4. Sandboxes the engine left running on E2B: the key is the **team** key, so
+   `e2b sandbox list` shows every developer's `kai-agent` sandboxes, and a
+   kill filtered by template takes theirs down with yours. The engine stamps
+   each sandbox with `userId`, `projectId` and `chatId` (the Metadata column
+   of the listing). The engine pauses idle sandboxes and the listing shows
+   only running ones by default, so ask for both states. List yours, check
+   that every row's `projectId` is this stack's (`agnes` in the setup above),
+   and kill those ids one by one — never pipe a listing into `kill`:
+
+   ```bash
+   e2b sandbox list -s running,paused -m userId=<your-email>
+   e2b sandbox kill <sandbox-id>
+   ```

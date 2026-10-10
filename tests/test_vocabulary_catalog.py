@@ -240,25 +240,6 @@ def test_catalog_shape(catalog):
             assert isinstance(selector, str) and selector.strip(), key
 
 
-def test_desktop_only_entries_each_carry_a_rationale(catalog):
-    for key, entry in catalog["desktop_only"].items():
-        assert entry["text"].strip(), key
-        assert entry["rationale"].strip(), f"{key} must say why it has no web counterpart"
-
-
-def test_no_key_collides_across_keys_and_desktop_only(catalog):
-    dupes = set(catalog["keys"]) & set(catalog["desktop_only"])
-    assert not dupes, f"key(s) present in both 'keys' and 'desktop_only': {sorted(dupes)}"
-
-
-def test_the_registry_is_printed_for_review(catalog, capsys):
-    """Printing is the point (spec §4): a reviewer sees every desktop-only
-    addition in the test output rather than having to diff the catalog."""
-    for key, entry in sorted(catalog["desktop_only"].items()):
-        print(f"desktop_only  {key}: {entry['text']!r} — {entry['rationale']}")
-    assert capsys.readouterr().out
-
-
 # ── Rendered check ───────────────────────────────────────────────────────
 
 # Every Jinja template a `keys` entry names, and how to render a real page
@@ -271,7 +252,6 @@ _JINJA_FILES = {
     "app/web/templates/agents.html",
     "app/web/templates/chats.html",
     "app/web/templates/activity_center.html",
-    "app/web/templates/catalog_package_detail.html",
     "app/web/templates/marketplace_plugin_detail.html",
 }
 
@@ -282,19 +262,6 @@ def _auth(token: str) -> dict:
 
 def _enable_chat(app):
     app.state.chat_config = SimpleNamespace(enabled=True)
-
-
-def _make_package_slug(client, admin_headers) -> str:
-    """A real data package the admin can open directly (god-mode bypasses
-    the grant check), so `/catalog/p/{slug}` renders the full detail page."""
-    slug = "vocabulary-catalog-subject"
-    resp = client.post(
-        "/api/admin/data-packages",
-        headers=admin_headers,
-        json={"name": "Vocabulary catalog subject", "slug": slug},
-    )
-    assert resp.status_code in (201, 409), resp.text
-    return slug
 
 
 def _seed_library_rows(client, admin_headers, everyone_group_id: str) -> None:
@@ -516,11 +483,6 @@ def rendered(tmp_path, monkeypatch, seeded_app):
     assert r.status_code == 200, r.text
     _add("app/web/templates/activity_center.html", r.text)
 
-    slug = _make_package_slug(client, admin)
-    r = client.get(f"/catalog/p/{slug}", headers=admin)
-    assert r.status_code == 200, r.text
-    _add("app/web/templates/catalog_package_detail.html", r.text)
-
     r = client.get("/marketplace/curated/vocab-test/does-not-exist", headers=admin)
     assert r.status_code == 200, r.text
     _add("app/web/templates/marketplace_plugin_detail.html", r.text)
@@ -738,7 +700,7 @@ def _js_source_for(file: str, repo_root: Path) -> list[str]:
     `js: true` claim."""
     source_path = repo_root / file
     text = source_path.read_text(encoding="utf-8", errors="replace")
-    if file.endswith(".js"):
+    if file.endswith((".js", ".ts", ".tsx")):
         return [text]
     return _SCRIPT_BLOCK_RE.findall(text)
 

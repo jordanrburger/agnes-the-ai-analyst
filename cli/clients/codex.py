@@ -5,6 +5,7 @@ import os
 import shlex
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 from cli.lib.marketplace import clone_dir, marketplace_name
@@ -51,9 +52,21 @@ def _config_path() -> Path:
     return CODEX_HOME() / "config.toml"
 
 
+def _app_bundled_codex() -> list[Path]:
+    if sys.platform != "darwin":
+        return []
+    bundle = Path("ChatGPT.app") / "Contents" / "Resources" / "codex"
+    return [Path("/Applications") / bundle, Path.home() / "Applications" / bundle]
+
+
 def _codex_cmd() -> list[str] | None:
     found = shutil.which("codex")
-    return [found] if found else None
+    if found:
+        return [found]
+    for candidate in _app_bundled_codex():
+        if candidate.is_file() and os.access(candidate, os.X_OK):
+            return [str(candidate)]
+    return None
 
 
 def _run(args: list[str], *, timeout: float = _PLUGIN_TIMEOUT_S) -> subprocess.CompletedProcess | None:
@@ -401,6 +414,10 @@ def _server_is_ours(entry: dict) -> bool:
     return isinstance(helper, str) and helper.endswith(f" {HEADERS_SUBCOMMAND}")
 
 
+def _is_plain_connector(entry: dict, url: str) -> bool:
+    return set(entry) == {"url"} and entry.get("url") == url
+
+
 def _write_mcp_table(required: bool) -> None:
     _toml.replace_table(_config_path(), MCP_TABLE, _mcp_body(required=required))
 
@@ -499,7 +516,7 @@ def _converge_mcp_server(*, force: bool) -> ArtifactState:
         entry = _toml.table(path, MCP_SERVER_TABLE)
     except _toml.TomlEditError as exc:
         return ArtifactState("codex", "mcp_server", "unknown", f"cannot parse {path}: {exc} — left untouched")
-    if entry is not None and not _server_is_ours(entry) and not force:
+    if entry is not None and not _server_is_ours(entry) and not _is_plain_connector(entry, url) and not force:
         return ArtifactState(
             "codex",
             "mcp_server",
@@ -555,7 +572,7 @@ class Codex:
 
     @staticmethod
     def _not_detected() -> ArtifactState:
-        return ArtifactState("codex", "client", "missing", "codex not detected on PATH")
+        return ArtifactState("codex", "client", "missing", "codex not found on PATH or in the ChatGPT app")
 
     def _manifest(self) -> dict[str, str] | None:
         from cli.commands import refresh_marketplace
@@ -658,6 +675,11 @@ class Codex:
             rows.append(access)
             if access.state == "error":
                 errors.append(f"cli_access: {access.detail}")
+
+        marker = _codex_workspace.remove_root_marker(_config_path())
+        rows.append(marker)
+        if marker.state == "error":
+            errors.append(f"project-root-markers: {marker.detail}")
 
         rows.extend(self._remove_plugins(errors))
         return Report(rows=rows, errors=errors)

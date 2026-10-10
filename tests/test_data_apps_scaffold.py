@@ -1,6 +1,6 @@
 """Contract tests for the baked nodejs-dashboard scaffold.
 
-The scaffold under app/initial_workspace_default/scaffolds/nodejs-dashboard/
+The scaffold under src/_builtin_marketplace/plugins/data-app-builder/skills/agnes-data-apps-extras/scaffolds/nodejs-dashboard/
 is `cp -R`'d by the agnes-data-apps-extras skill into a managed data-app repo.
 It must satisfy the upstream data-app-python-js runtime contract
 (keboola-config/, nginx :8888 fronting the app on :3000, POST / health,
@@ -9,7 +9,7 @@ uv/supervisord) and stay dependency-free of any @keboola/design package.
 
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1] / "app" / "initial_workspace_default" / "scaffolds" / "nodejs-dashboard"
+ROOT = Path(__file__).resolve().parents[1] / "src" / "_builtin_marketplace" / "plugins" / "data-app-builder" / "skills" / "agnes-data-apps-extras" / "scaffolds" / "nodejs-dashboard"
 
 
 def test_scaffold_has_runtime_contract():

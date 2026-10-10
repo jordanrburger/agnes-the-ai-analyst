@@ -133,29 +133,23 @@ def _patch_safe_url(
 # --- _is_safe_url --------------------------------------------------------
 
 
-def test_is_safe_url_rejects_non_http():
-    ok, reason = _is_safe_url("ftp://example.com/x")
-    assert not ok and "unsupported_scheme" in reason
+@pytest.mark.parametrize(
+    ("url", "reason_code"),
+    [
+        pytest.param("ftp://example.com/x", "unsupported_scheme", id="non-http"),
+        pytest.param("http://127.0.0.1/x", "blocked_range", id="loopback"),
+        pytest.param("http://169.254.169.254/latest/meta-data/", "blocked_range", id="link-local-metadata"),
+        pytest.param("https:///", "missing_host", id="missing-host"),
+    ],
+)
+def test_is_safe_url_rejects(url, reason_code):
+    ok, reason = _is_safe_url(url)
+    assert not ok and reason_code in reason
 
 
 def test_is_safe_url_rejects_file_scheme():
     ok, reason = _is_safe_url("file:///etc/passwd")
     assert not ok
-
-
-def test_is_safe_url_rejects_loopback():
-    ok, reason = _is_safe_url("http://127.0.0.1/x")
-    assert not ok and "blocked_range" in reason
-
-
-def test_is_safe_url_rejects_link_local_metadata():
-    ok, reason = _is_safe_url("http://169.254.169.254/latest/meta-data/")
-    assert not ok and "blocked_range" in reason
-
-
-def test_is_safe_url_rejects_missing_host():
-    ok, reason = _is_safe_url("https:///")
-    assert not ok and "missing_host" in reason
 
 
 # --- SSRF redirect re-validation (#1 fix) ---------------------------------

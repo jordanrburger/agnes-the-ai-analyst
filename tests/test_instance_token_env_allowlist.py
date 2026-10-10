@@ -239,6 +239,40 @@ class TestEndpointsNeverEgressAnOffAllowlistSecret:
         assert resp.status_code == 400, resp.text
         assert "is not set" in resp.json()["detail"]["hint"]
 
+    @pytest.mark.parametrize(
+        ("failure_location", "expected_status"),
+        [("constructor_value", 400), ("constructor_error", 502), ("bucket_list", 502)],
+    )
+    def test_test_connection_redacts_token_from_upstream_hint(
+        self, seeded_app, keboola_configured, monkeypatch, failure_location, expected_status
+    ):
+        from types import SimpleNamespace
+
+        from requests import HTTPError
+
+        keboola_configured("KEBOOLA_STORAGE_TOKEN")
+        monkeypatch.setenv("KEBOOLA_STORAGE_TOKEN", "fake-token")
+
+        class FakeKeboolaClient:
+            def __init__(self, token, url):
+                if failure_location == "constructor_value":
+                    raise ValueError("invalid fake-token")
+                if failure_location == "constructor_error":
+                    raise RuntimeError("failed fake-token")
+                self.client = SimpleNamespace(
+                    buckets=SimpleNamespace(list=lambda: (_ for _ in ()).throw(HTTPError("echo fake-token")))
+                )
+
+        monkeypatch.setattr("connectors.keboola.client.KeboolaClient", FakeKeboolaClient)
+        response = seeded_app["client"].post(
+            "/api/admin/keboola/test-connection",
+            headers=_auth(seeded_app["admin_token"]),
+        )
+
+        assert response.status_code == expected_status
+        assert "fake-token" not in response.text
+        assert "<redacted-storage-token>" in response.json()["detail"]["hint"]
+
     def test_the_derived_keboola_card_is_not_credentialed_by_an_off_allowlist_name(
         self, keboola_configured, no_ambient_keboola_token
     ):

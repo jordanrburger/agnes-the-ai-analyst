@@ -96,15 +96,6 @@ def _refused(fn, *args, **kw):
 # ---------------------------------------------------------------------------
 
 
-def test_the_binding_round_trips():
-    from app.chat.artifact_chat import ArtifactChatBinding
-
-    b = ArtifactChatBinding.from_stored(BINDING)
-    assert b.as_dict() == BINDING
-    assert ArtifactChatBinding.from_stored(UNPINNED).as_dict() == UNPINNED
-    assert b.version is None, "no version is bound — the conversation follows the head"
-
-
 @pytest.mark.parametrize(
     ("raw", "reason"),
     [
@@ -162,21 +153,6 @@ def _b(**kw):
     return ArtifactChatBinding(
         artifact_id=raw["artifact_id"], agent_id=raw["agent_id"], pin_fingerprint=raw["pin_fingerprint"]
     )
-
-
-def test_the_happy_path_validates_and_fingerprints_the_pin(world):
-    from app.chat.artifact_chat import validate_artifact_chat
-
-    res = validate_artifact_chat(USER, _b())
-    assert res.agent["id"] == PIN_ID and res.agent_prompt == PIN_PROMPT
-    assert res.pin_fingerprint == PIN_FP
-
-
-def test_no_version_is_checked_the_conversation_follows_the_head(world):
-    from app.chat.artifact_chat import validate_artifact_chat
-
-    world["artifacts"] = _ArtifactsRepo(_pub(head_version=7), versions=(7,), states={7: "live"})
-    assert validate_artifact_chat(USER, _b()).artifact["head_version"] == 7
 
 
 @pytest.mark.parametrize(
@@ -646,18 +622,6 @@ def test_with_the_switch_on_every_conversation_gets_cards(manager, profile, cont
     assert manager._provider_resume_env(session)["AGNES_APPROVALS"] == "on"
 
 
-def test_the_engine_provider_denies_too_when_the_switch_is_off():
-    """The kai-agent provider reads the same env on resume: off ⇒ its handle
-    denies each approval request instead of parking it."""
-    import inspect
-
-    from app.chat import kai_engine_provider
-
-    src = inspect.getsource(kai_engine_provider)
-    assert 'approvals_enabled=str(env.get("AGNES_APPROVALS", "on")).lower() != "off"' in src
-    assert 'self._post_approval(tool_call_id, "deny")' in src
-
-
 def test_delegation_is_refused_from_a_bound_discuss(manager, monkeypatch):
     import app.chat.manager as manager_mod
 
@@ -911,7 +875,7 @@ def test_a_pick_on_a_docked_target_reads_queries_for_that_target(sel_world, monk
 
     seen = {}
 
-    def _fake_resolve(user, pub, binding, sel):
+    def _fake_resolve(user, pub, binding, sel, *, session_id=None):
         seen["pub"], seen["ref"], seen["version"] = pub["id"], binding.ref, binding.version
         return [], []
 

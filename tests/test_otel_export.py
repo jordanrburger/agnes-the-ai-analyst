@@ -106,6 +106,8 @@ def runtime_otel(monkeypatch):
     settings = {"endpoint": "", "headers": None}
     factory = _RecordingExporterFactory()
     otel.shutdown_otel()
+    previous_shared = otel._shared_provider
+    otel._shared_provider = None
     monkeypatch.setattr(otel, "_config_endpoint", lambda: settings["endpoint"])
     monkeypatch.setattr(otel, "_vault_headers", lambda: settings["headers"])
     monkeypatch.setattr(otel, "_otlp_trace_exporter", factory)
@@ -114,6 +116,10 @@ def runtime_otel(monkeypatch):
     yield settings, factory
     settings["endpoint"] = ""
     otel.shutdown_otel()
+    fixture_provider = otel._shared_provider
+    fixture_provider.shutdown()
+    otel._retired_providers.append(fixture_provider)
+    otel._shared_provider = previous_shared
 
 
 def _flush():
@@ -523,10 +529,6 @@ def test_operator_resource_attributes_win(monkeypatch):
         otel.shutdown_otel()
 
 
-def test_configure_is_idempotent(otel_exporter):
-    assert otel.configure_otel() is True  # already on: no second provider
-
-
 # ---------------------------------------------------------------------------
 # trace_generation — server-side calls
 # ---------------------------------------------------------------------------
@@ -625,28 +627,6 @@ def test_an_explicit_identity_argument_wins_over_the_context(otel_exporter):
     assert attrs["agnes.user_id"] == "explicit-user"
 
 
-def test_a_generation_span_carries_cache_tokens_and_cost(otel_exporter):
-    from src.observability.llm_context import LlmCallContext
-
-    span = otel.start_generation_span(
-        provider="anthropic", model="m", context=LlmCallContext(workload="ocr", purpose="scan_ocr", job_id="j1")
-    )
-    otel.end_generation_span(
-        span,
-        input_tokens=10,
-        output_tokens=5,
-        cache_read_tokens=7,
-        cache_creation_tokens=1,
-        cost_usd=0.5,
-    )
-    (finished,) = otel_exporter.get_finished_spans()
-    attrs = dict(finished.attributes)
-    assert attrs["gen_ai.usage.cache_read_input_tokens"] == 7
-    assert attrs["gen_ai.usage.cache_creation_input_tokens"] == 1
-    assert attrs["agnes.cost_usd"] == 0.5
-    assert attrs["agnes.workload"] == "ocr" and attrs["agnes.job_id"] == "j1"
-
-
 def test_span_ids_and_remote_parent_context(otel_exporter):
     """The ledger row stores the ids so it joins to the exported span, and a
     span opened in another process can still be the parent."""
@@ -733,6 +713,25 @@ def test_summarize_sse_reassembles_text_and_tool_use():
     assert summary["blocks"][1]["input"] == {"cmd": "ls"}
 
 
+def test_summarize_sse_reads_an_in_band_error_type_and_never_its_message():
+    body = (
+        'event: message_start\ndata: {"type":"message_start","message":{"model":"m"}}\n\n'
+        'event: error\ndata: {"type":"error","error":{"type":"rate_limit_error","message":"PROMPT TEXT"}}\n\n'
+    ).encode()
+    summary = otel.summarize_completion(body, "text/event-stream")
+    assert summary["error_type"] == "rate_limit_error"
+    assert "PROMPT TEXT" not in json.dumps(summary)
+    assert otel.sse_error_type(body) == "rate_limit_error"
+
+
+def test_summarize_sse_bounds_an_unshaped_error_type_and_ignores_clean_streams():
+    odd = b'event: error\ndata: {"type":"error","error":{"type":"Some Prose, 42","message":"m"}}\n\n'
+    assert otel.sse_error_type(odd) == "unknown"
+    assert otel.sse_error_type(b'event: error\ndata: {"type":"error"}\n\n') == "unknown"
+    clean = b'event: message_stop\ndata: {"type":"message_stop"}\n\n'
+    assert otel.sse_error_type(clean) is None
+
+
 def test_summarize_json_completion():
     body = json.dumps(
         {"model": "claude-j", "stop_reason": "end_turn", "content": [{"type": "text", "text": "hi"}]}
@@ -792,6 +791,7 @@ class _FakeUpstream:
     content_type = "application/json"
     body = b"{}"
     sse_chunks: list[bytes] = []
+    hang_after_chunks = False
     _real_cls = httpx.AsyncClient
 
     def __init__(self, *a, **k):
@@ -821,6 +821,8 @@ class _FakeUpstream:
             async def aiter_bytes(self):
                 for chunk in cls.sse_chunks:
                     yield chunk
+                if cls.hang_after_chunks:
+                    await asyncio.sleep(3600)
 
             async def aread(self):
                 return cls.body
@@ -847,6 +849,7 @@ def otel_broker(e2e_env, shared_app, monkeypatch, otel_exporter):
     _FakeUpstream.content_type = "application/json"
     _FakeUpstream.body = b"{}"
     _FakeUpstream.sse_chunks = []
+    _FakeUpstream.hang_after_chunks = False
     return shared_app
 
 

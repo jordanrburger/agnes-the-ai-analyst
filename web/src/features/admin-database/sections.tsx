@@ -1,4 +1,4 @@
-import { Badge, Button, ButtonGroup } from '@keboola/design'
+import { Badge, Button } from '@keboola/design'
 import { FactList, type DetailSection, type Fact } from '../../patterns'
 import { JobPanel } from './JobPanel'
 import {
@@ -8,6 +8,7 @@ import {
   transitionLabel,
 } from './transitions'
 import type { DbJobStatus, DbState } from './types'
+import { StateView } from '../../patterns/StateView'
 
 function statusFacts(state: DbState): Fact[] {
   const facts: Fact[] = [
@@ -62,14 +63,14 @@ export function migrateSection(state: DbState, ctx: MigrateSectionContext): Deta
           onDismiss={ctx.onDismiss}
         />
       ) : (
-        <p>Loading migration status…</p>
+        <StateView state="loading" message="Loading migration status…" />
       )
     ) : !hasTransitions ? (
       <p>
         No transitions available from <code>{state.backend}</code> — this is a terminal state.
       </p>
     ) : (
-      <ButtonGroup space="small">
+      <div className="tw:flex tw:flex-wrap tw:gap-3">
         {state.allowed_transitions.map((target) => (
           <Button
             key={target}
@@ -86,7 +87,7 @@ export function migrateSection(state: DbState, ctx: MigrateSectionContext): Deta
             {transitionLabel(state.backend, target)}
           </Button>
         ))}
-      </ButtonGroup>
+      </div>
     ),
   }
 }

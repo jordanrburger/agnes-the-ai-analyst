@@ -43,26 +43,19 @@ def mcp_env(e2e_env, monkeypatch):
     return call_tool
 
 
-def test_fact_search_flag_off_raises_404(mcp_env, monkeypatch):
+@pytest.mark.parametrize(
+    ("tool", "kwargs"),
+    [
+        pytest.param("graph_search", {}, id="search"),
+        pytest.param("graph_neighbors", {"subject_id": "f_1"}, id="neighbors"),
+        pytest.param("graph_claims", {"subject_id": "f_1"}, id="claims"),
+        pytest.param("graph_edges", {"edge_type": "owned_by"}, id="edges"),
+    ],
+)
+def test_graph_tool_flag_off_raises_404(mcp_env, monkeypatch, tool, kwargs):
     monkeypatch.setenv("AGNES_GRAPH_ENABLED", "0")
     with pytest.raises(HTTPException) as excinfo:
-        mcp_env("graph_search", "irrelevant-token")
-    assert excinfo.value.status_code == 404
-    assert excinfo.value.detail == "facts_disabled"
-
-
-def test_fact_neighbors_flag_off_raises_404(mcp_env, monkeypatch):
-    monkeypatch.setenv("AGNES_GRAPH_ENABLED", "0")
-    with pytest.raises(HTTPException) as excinfo:
-        mcp_env("graph_neighbors", "irrelevant-token", subject_id="f_1")
-    assert excinfo.value.status_code == 404
-    assert excinfo.value.detail == "facts_disabled"
-
-
-def test_fact_claims_flag_off_raises_404(mcp_env, monkeypatch):
-    monkeypatch.setenv("AGNES_GRAPH_ENABLED", "0")
-    with pytest.raises(HTTPException) as excinfo:
-        mcp_env("graph_claims", "irrelevant-token", subject_id="f_1")
+        mcp_env(tool, "irrelevant-token", **kwargs)
     assert excinfo.value.status_code == 404
     assert excinfo.value.detail == "facts_disabled"
 
@@ -82,15 +75,5 @@ def test_facts_disabled_is_checked_before_authentication(mcp_env, monkeypatch):
     monkeypatch.setenv("AGNES_GRAPH_ENABLED", "0")
     with pytest.raises(HTTPException) as excinfo:
         mcp_env("graph_claims", "", subject_id="f_1")
-    assert excinfo.value.status_code == 404
-    assert excinfo.value.detail == "facts_disabled"
-
-
-def test_fact_edges_flag_off_raises_404(mcp_env, monkeypatch):
-    """The relationship-shaped read (TCRD-295) sits behind the same
-    router-level-equivalent gate as its four siblings."""
-    monkeypatch.setenv("AGNES_GRAPH_ENABLED", "0")
-    with pytest.raises(HTTPException) as excinfo:
-        mcp_env("graph_edges", "irrelevant-token", edge_type="owned_by")
     assert excinfo.value.status_code == 404
     assert excinfo.value.detail == "facts_disabled"

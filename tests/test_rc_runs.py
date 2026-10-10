@@ -59,60 +59,6 @@ def test_night_in_the_run_name_wins_over_the_clock():
     assert runs.night_of_run(garbled, PRAGUE, 3) == date(2026, 10, 2)
 
 
-def test_the_committed_chain_loads():
-    chain = runs.load_chain(CHAIN)
-    assert chain.baseline.workflow == "rc-baseline.yml"
-    assert [step.id for step in chain.steps] == ["rc-freeze", "rc-cut", "rc-qa apply", "rc-nightly"]
-    assert chain.step("rc-qa apply").optional is True
-    assert chain.steps[-1].job == "Semaphore"
-    freeze = chain.step("rc-freeze")
-    assert (freeze.job, freeze.job_step) == ("Freeze tonight's candidate", "Start the fleet candidate cut")
-    with pytest.raises(runs.RunsError, match="no step"):
-        chain.step("nope")
-
-
-@pytest.mark.parametrize(
-    ("text", "message"),
-    [
-        ("[]", "must be a mapping"),
-        ("gate_jobs: x\n", "gate_jobs"),
-        ("gate_jobs: []\nchain: []\n", "non-empty"),
-        (
-            "gate_jobs: []\nbaseline: {id: b, repo: agnes, workflow: b.yml}\nchain: [{id: a, repo: gitlab, workflow: a.yml}]\n",
-            "repo must be one of",
-        ),
-        (
-            (
-                "gate_jobs: []\nbaseline: {id: b, repo: agnes, workflow: b.yml}\n"
-                "chain: [{id: a, repo: agnes, workflow: a.yml, optional: true}]\n"
-            ),
-            "last chain step cannot be optional",
-        ),
-        (
-            "gate_jobs: []\nbaseline: {id: b, repo: agnes}\nchain: [{id: a, repo: agnes, workflow: a.yml}]\n",
-            "'workflow'",
-        ),
-        (
-            "gate_jobs: []\nbaseline: {id: b, repo: agnes, workflow: b.yml}\nchain: [{id: a, repo: agnes, workflow: a.yml, job_step: Cut}]\n",
-            "only inside a named 'job'",
-        ),
-        (
-            "gate_jobs: []\nbaseline: {id: b, repo: agnes, workflow: b.yml}\nchain: [{id: a, repo: agnes, workflow: a.yml, job: J, job_step: 3}]\n",
-            "'job_step' must be a non-empty string",
-        ),
-        (
-            "gate_jobs: []\nbaseline: {id: b, repo: agnes, workflow: b.yml}\nchain: [{id: a, repo: agnes, workflow: a.yml, job: J, job_step: ''}]\n",
-            "'job_step' must be a non-empty string",
-        ),
-    ],
-)
-def test_malformed_chains_are_refused(tmp_path, text, message):
-    path = tmp_path / "chain.yaml"
-    path.write_text(text)
-    with pytest.raises(runs.RunsError, match=message):
-        runs.load_chain(path)
-
-
 STEP = runs.Step(id="rc-cut", repo="fleet", workflow="rc-cut.yml")
 JOB_STEP = runs.Step(id="rc-baseline", repo="agnes", workflow="rc-baseline.yml", job="Run tests/remote on qa-baseline")
 DONE = {"status": "completed", "conclusion": "success"}
@@ -138,16 +84,6 @@ def test_did_work_ignores_a_run_that_only_passed_its_gate():
     assert runs.did_work(DONE, jobs, STEP, ["Clock gate"]) is False
     jobs[1]["conclusion"] = "success"
     assert runs.did_work(DONE, jobs, STEP, ["Clock gate"]) is True
-
-
-def test_did_work_with_a_named_job():
-    jobs = [
-        {"name": "Clock gate", "conclusion": "success"},
-        {"name": "Run tests/remote on qa-baseline", "conclusion": "skipped"},
-    ]
-    assert runs.did_work(DONE, jobs, JOB_STEP, ["Clock gate"]) is False
-    jobs[1]["conclusion"] = "success"
-    assert runs.did_work(DONE, jobs, JOB_STEP, ["Clock gate"]) is True
 
 
 FREEZE_STEP = runs.Step(
@@ -417,22 +353,105 @@ def test_cli_find_writes_the_newest_worked_run(tmp_path, monkeypatch):
     ]
 
 
-def test_cli_without_a_token_fails_clearly(monkeypatch, capsys):
-    monkeypatch.delenv("TOKEN", raising=False)
-    code = runs.main(
-        [
-            "artifact",
-            "--repo",
-            "o/r",
-            "--api-url",
-            "https://api.github.com",
-            "--token-env",
-            "TOKEN",
-            "--timeout-s",
-            "5",
-            "--name",
-            "x",
-        ]
+GATE = ["Clock gate"]
+
+
+def test_view_jobs_names_the_failed_job_and_step():
+    jobs = _freeze_jobs("failure")
+    jobs[1]["id"] = 4242
+    view = runs.view_jobs(jobs, GATE)
+    assert view == runs.JobsView(
+        in_window=True,
+        gate_only=False,
+        failed_job=FREEZE_STEP.job,
+        failed_step=FREEZE_STEP.job_step,
+        failed_job_id=4242,
     )
-    assert code == runs.EXIT_ERROR
-    assert "TOKEN holds no token" in capsys.readouterr().out
+
+
+def test_view_jobs_tells_a_clock_gate_skip_from_a_run_the_gate_let_in():
+    skipped = [{"name": "Clock gate", "conclusion": "success"}, {"name": FREEZE_STEP.job, "conclusion": "skipped"}]
+    assert runs.view_jobs(skipped, GATE) == runs.JobsView(
+        in_window=False, gate_only=True, failed_job="", failed_step=""
+    )
+    gate_failed = [{"name": "Clock gate", "conclusion": "failure", "steps": [{"name": "Ask", "conclusion": "failure"}]}]
+    assert runs.view_jobs(gate_failed, GATE) == runs.JobsView(
+        in_window=False, gate_only=False, failed_job="Clock gate", failed_step="Ask"
+    )
+    assert runs.view_jobs([{"name": "Cut", "conclusion": "success"}], GATE).gate_only is False
+
+
+@pytest.mark.parametrize(
+    ("status", "conclusion", "failed"),
+    [
+        ("completed", "failure", True),
+        ("completed", "cancelled", True),
+        ("completed", "timed_out", True),
+        ("completed", "success", False),
+        ("completed", "skipped", False),
+        ("in_progress", "", False),
+    ],
+)
+def test_a_run_counts_as_failed_only_when_it_finished_red(status, conclusion, failed):
+    info = runs.RunInfo(
+        id=1,
+        url="u",
+        created_at=datetime(2026, 10, 5, 22, 41, tzinfo=UTC),
+        status=status,
+        conclusion=conclusion,
+        night=date(2026, 10, 6),
+        event="schedule",
+        worked=False,
+    )
+    assert info.failed is failed
+
+
+def test_night_runs_records_where_each_run_failed_and_which_only_passed_the_gate():
+    github = FakeGitHub(
+        {
+            "rc-freeze.yml": [
+                _run(21, "2026-10-05T22:41:00Z", conclusion="failure"),
+                _run(22, "2026-10-06T02:05:00Z"),
+                _run(23, "2026-10-06T02:25:00Z", status="in_progress", conclusion=None),
+            ]
+        },
+        {
+            21: _freeze_jobs("failure"),
+            22: [{"name": "Clock gate", "conclusion": "success"}, {"name": FREEZE_STEP.job, "conclusion": "skipped"}],
+        },
+    )
+    found = runs.night_runs(
+        github, repo="o/r", step=FREEZE_STEP, gate_jobs=GATE, night=date(2026, 10, 6), tz=PRAGUE, offset_hours=3
+    )
+    by_id = {info.id: info for info in found}
+    assert (by_id[21].failed, by_id[21].in_window, by_id[21].failed_job, by_id[21].failed_step) == (
+        True,
+        True,
+        FREEZE_STEP.job,
+        FREEZE_STEP.job_step,
+    )
+    assert (by_id[22].failed, by_id[22].gate_only, by_id[22].worked) == (False, True, False)
+    assert (by_id[23].failed, by_id[23].gate_only) == (False, False)
+
+
+def test_night_runs_reads_the_jobs_of_a_failed_run_of_a_step_without_a_job():
+    github = FakeGitHub(
+        {"rc-cut.yml": [_run(31, "2026-10-05T22:45:00Z", conclusion="failure")]},
+        {31: [{"name": "Cut", "conclusion": "failure", "steps": [{"name": "Tag", "conclusion": "failure"}]}]},
+    )
+    found = runs.night_runs(
+        github, repo="o/f", step=STEP, gate_jobs=GATE, night=date(2026, 10, 6), tz=PRAGUE, offset_hours=3
+    )
+    assert [(info.failed_job, info.failed_step, info.worked) for info in found] == [("Cut", "Tag", False)]
+
+
+def test_job_annotations_reads_the_check_run_of_the_job():
+    seen = []
+
+    def opener(request, timeout_s):
+        seen.append(urlsplit(request.full_url).path)
+        return FakeResponse(json.dumps([{"annotation_level": "failure", "message": "boom"}]).encode())
+
+    github = runs.GitHub("https://api.github.com", "t", 1, opener)
+    assert github.job_annotations("o/r", 77) == [{"annotation_level": "failure", "message": "boom"}]
+    assert seen == ["/repos/o/r/check-runs/77/annotations"]

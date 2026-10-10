@@ -107,6 +107,7 @@ class Artifact(Base):
     form_responses: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
     design_system_ref: Mapped[str | None] = mapped_column(String, nullable=True)
     content_system_ref: Mapped[str | None] = mapped_column(String, nullable=True)
+    writing_style_ref: Mapped[str | None] = mapped_column(String, nullable=True)
     # -- wave 2: live data, readership (migration 0154_artifacts_live_data) --
     # ``data_mode`` is the switch the whole live-data feature hangs off; it
     # defaults to 'none' so every pre-existing artifact stays exactly as
@@ -166,6 +167,9 @@ class Artifact(Base):
     # Validated by ``ArtifactsService.update_settings``, offered as one-click
     # chips on the Ask page and in a Discuss conversation.
     chat_suggested_questions: Mapped[list[str] | None] = mapped_column(JSONB, nullable=True)
+    cover_key: Mapped[str | None] = mapped_column(Text, nullable=True)
+    cover_sha256: Mapped[str | None] = mapped_column(String, nullable=True)
+    cover_updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
     )
@@ -205,6 +209,8 @@ class ArtifactVersion(Base):
     design_system_ref_state: Mapped[str | None] = mapped_column(String, nullable=True)
     content_system_ref: Mapped[str | None] = mapped_column(String, nullable=True)
     content_system_digest: Mapped[str | None] = mapped_column(String, nullable=True)
+    writing_style_ref: Mapped[str | None] = mapped_column(String, nullable=True)
+    writing_style_digest: Mapped[str | None] = mapped_column(String, nullable=True)
     # -- wave 2 -- the ``queries.json`` that travels with this version's
     # content. Queries are immutable with the version they were published
     # with; ``queries_hash`` is what a data token is bound to, so promoting
@@ -212,6 +218,7 @@ class ArtifactVersion(Base):
     # old one without any extra bookkeeping.
     queries_key: Mapped[str | None] = mapped_column(Text, nullable=True)
     queries_hash: Mapped[str | None] = mapped_column(String, nullable=True)
+    queries_metrics: Mapped[list[Any] | None] = mapped_column(JSONB, nullable=True)
     # -- wave 3 (migration ``0152``) -- a summary and keywords per version,
     # used for search and shown for the head version in the list and on the
     # detail page. Bounds and normalization live in
@@ -236,6 +243,8 @@ class ArtifactVersion(Base):
     # many re-runs since ``code_review_rerun_window_at`` (admins are not counted).
     code_review_reruns: Mapped[int | None] = mapped_column(Integer, nullable=True)
     code_review_rerun_window_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    cover_key: Mapped[str | None] = mapped_column(Text, nullable=True)
+    cover_sha256: Mapped[str | None] = mapped_column(String, nullable=True)
     reserved_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
     )
@@ -254,6 +263,10 @@ class ArtifactVersion(Base):
         CheckConstraint(
             "(content_system_ref IS NULL) = (content_system_digest IS NULL)",
             name="ck_artifact_versions_content_system_pinned",
+        ),
+        CheckConstraint(
+            "(writing_style_ref IS NULL) = (writing_style_digest IS NULL)",
+            name="ck_artifact_versions_writing_style_pinned",
         ),
     )
 
@@ -473,6 +486,20 @@ class ArtifactDataSnapshot(Base):
     #: and ``refreshed_by`` equals its current backing account, so a change
     #: of what produces the data retires it in the same write.
     data_generation: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
+    source_bases: Mapped[list[Any] | None] = mapped_column(JSONB, nullable=True)
+    result_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    evidence: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+
+
+class ArtifactMetricUsage(Base):
+    __tablename__ = "artifact_metric_usage"
+
+    artifact_id: Mapped[str] = mapped_column(String, ForeignKey("artifacts.id", ondelete="CASCADE"), primary_key=True)
+    query_name: Mapped[str] = mapped_column(String, primary_key=True)
+    metric_id: Mapped[str] = mapped_column(String, nullable=False)
+    approval_id: Mapped[str] = mapped_column(String, nullable=False)
+
+    __table_args__ = (Index("ix_artifact_metric_usage_metric_id", "metric_id"),)
 
 
 class ArtifactRead(Base):

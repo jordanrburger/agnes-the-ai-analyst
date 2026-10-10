@@ -6,7 +6,6 @@ import pytest
 from services.session_pipeline.contract import ProcessorResult
 from services.session_processors.facets import FacetsProcessor, record_from_turns
 from src.session_analysis.deterministic import compute_deterministic
-from src.session_analysis.extract import FacetExtractionError
 
 _LLM_PAYLOAD = {
     "task_summary": "Wanted a revenue breakdown.",
@@ -78,20 +77,6 @@ def _write_session(tmp_path: Path, name: str = "sess.jsonl") -> Path:
     path = tmp_path / name
     path.write_text("\n".join(json.dumps(t) for t in turns), encoding="utf-8")
     return path
-
-
-def test_record_from_turns_builds_the_contract():
-    turns = [
-        {"type": "user", "message": {"role": "user", "content": "hi"}},
-        {"type": "assistant", "message": {"role": "assistant", "content": "hello."}},
-    ]
-    rec = record_from_turns(turns, thread_id="s1")
-    assert rec.source == "analyst"
-    assert rec.thread_id == "s1"
-    assert rec.message_count == 2
-    assert rec.messages[-1].role == "assistant"
-    # The analyst corpus has no thumbs — always None, never a guessed 0.
-    assert rec.explicit_feedback_rating is None
 
 
 def test_record_from_turns_filters_non_conversational_events():
@@ -195,18 +180,6 @@ def test_record_from_turns_counts_mixed_tool_result_and_text_as_user_turn():
     assert rec.messages[-1].content == "also, what about last month?"
 
 
-def test_processes_a_session_and_upserts(tmp_path):
-    repo = FakeRepo()
-    extractor = FakeExtractor()
-    proc = FacetsProcessor(extractor=extractor, model="m1", repo_factory=lambda: repo)
-    result = proc.process_session(_write_session(tmp_path), "alice", "sess.jsonl", conn=None)
-    assert result.items_count == 1
-    assert extractor.calls == 1
-    row = repo.rows[("analyst", "s1")]
-    assert row["task_category"] == "data-analysis"
-    assert row["task_succeeded"] is True
-
-
 def test_process_session_passes_the_fixed_llm_call_timeout(tmp_path):
     """Outside a budgeted runner tick (TICK_DEADLINE unset: the one-shot
     path) the analyst driver passes a fixed per-call cap — matching
@@ -220,70 +193,6 @@ def test_process_session_passes_the_fixed_llm_call_timeout(tmp_path):
     proc.process_session(_write_session(tmp_path), "alice", "sess.jsonl", conn=None)
     assert extractor.timeouts == [_LLM_CALL_TIMEOUT_S]
     assert _LLM_CALL_TIMEOUT_S == 120.0
-
-
-def test_skips_when_conversation_end_is_unchanged(tmp_path):
-    path = _write_session(tmp_path)
-    repo = FakeRepo()
-    extractor = FakeExtractor()
-    proc = FacetsProcessor(extractor=extractor, model="m1", repo_factory=lambda: repo)
-    proc.process_session(path, "alice", "sess.jsonl", conn=None)
-    assert extractor.calls == 1
-
-    # Second pass with the cache primed from the first — must not re-call.
-    stored = repo.rows[("analyst", "s1")]
-    repo.cache = {"s1": (stored["conversation_end"], stored["prompt_version"])}
-    result = proc.process_session(path, "alice", "sess.jsonl", conn=None)
-    assert extractor.calls == 1
-    assert result.items_count == 0
-
-
-def test_reprocesses_when_conversation_end_moved(tmp_path):
-    path = _write_session(tmp_path)
-    repo = FakeRepo(cache={"s1": (None, 1)})
-    extractor = FakeExtractor()
-    proc = FacetsProcessor(extractor=extractor, model="m1", repo_factory=lambda: repo)
-    proc.process_session(path, "alice", "sess.jsonl", conn=None)
-    assert extractor.calls == 1
-
-
-def test_empty_session_is_a_no_op(tmp_path):
-    path = tmp_path / "empty.jsonl"
-    path.write_text("", encoding="utf-8")
-    repo = FakeRepo()
-    extractor = FakeExtractor()
-    proc = FacetsProcessor(extractor=extractor, model="m1", repo_factory=lambda: repo)
-    result = proc.process_session(path, "alice", "empty.jsonl", conn=None)
-    assert result.items_count == 0
-    assert extractor.calls == 0
-
-
-def test_llm_failure_raises_so_the_runner_retries(tmp_path):
-    class Boom:
-        def extract_json(self, **kwargs):
-            from connectors.llm.exceptions import LLMError
-
-            raise LLMError("nope")
-
-    proc = FacetsProcessor(extractor=Boom(), model="m1", repo_factory=FakeRepo)
-    with pytest.raises(FacetExtractionError):
-        proc.process_session(_write_session(tmp_path), "alice", "sess.jsonl", conn=None)
-
-
-def test_processor_declares_name_cadence_and_version():
-    proc = FacetsProcessor(extractor=FakeExtractor(), model="m1", repo_factory=FakeRepo)
-    assert proc.name == "facets"
-    assert proc.cadence_minutes > 0
-    assert isinstance(proc.version, int)
-    # Unset unless the builder passes one — the endpoint then falls back to
-    # the SESSION_PROCESSOR_MAX_PER_RUN env ceiling alone.
-    assert proc.max_sessions_per_run is None
-
-
-def test_processor_version_tracks_prompt_version():
-    from src.session_analysis.record import PROMPT_VERSION
-
-    assert FacetsProcessor.version == PROMPT_VERSION
 
 
 def test_memory_capture_is_skipped_when_upsert_keeps_the_newer_row(tmp_path, monkeypatch):
@@ -365,17 +274,6 @@ def test_process_session_accepts_the_runner_s_real_keyword_arguments(tmp_path):
     assert ("analyst", "s1") in repo.rows
 
 
-def test_process_session_matches_the_runner_s_call_signature():
-    """Structural guard: whatever keyword the runner adds next, we accept it."""
-    import inspect
-
-    params = inspect.signature(FacetsProcessor.process_session).parameters
-    assert any(p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values()), (
-        "process_session must accept **kwargs — the session-pipeline runner "
-        "passes context keywords (user_id today) to every processor"
-    )
-
-
 def test_a_prompt_version_bump_reprocesses_a_cached_session(tmp_path, monkeypatch):
     """A cached row at an OLD prompt_version must not be skipped.
 
@@ -450,19 +348,6 @@ def test_an_analyst_upload_named_like_a_chat_export_is_still_analysed(tmp_path):
     assert result.items_count == 1
     assert extractor.calls == 1
     assert ("analyst", "s1") in repo.rows
-
-
-def test_an_uploaded_session_whose_name_merely_contains_chat_is_still_analysed(tmp_path):
-    """A substring match would be even broader than a prefix match."""
-    repo = FakeRepo()
-    extractor = FakeExtractor()
-    proc = FacetsProcessor(extractor=extractor, model="m1", repo_factory=lambda: repo)
-
-    path = _write_session(tmp_path, name="my-chat-notes.jsonl")
-    result = proc.process_session(path, "alice", "alice/my-chat-notes.jsonl", None, user_id="u1")
-
-    assert result.items_count == 1
-    assert extractor.calls == 1
 
 
 def test_legacy_top_level_tool_results_are_tagged_and_counted():

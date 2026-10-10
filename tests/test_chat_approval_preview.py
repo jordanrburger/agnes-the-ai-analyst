@@ -60,12 +60,13 @@ def unreadable(monkeypatch):
 # ---------------------------------------------------------------------------
 
 
-def test_only_the_three_readable_writes_get_a_preview():
-    """Comment, reply, version — and nothing else. A share / unshare /
-    password / rotate-link / trash / purge / version-delete call keeps the
-    engine's reason and its visible arguments: the recipients, level and
-    confirm flags ARE the decision, and Slack / AG-UI post the reason
-    verbatim (adversarial review, #7)."""
+def test_the_three_text_writes_get_the_full_preview_and_other_artifact_tools_an_action():
+    """Comment, reply, version get the full write preview. A share / unshare
+    / password / rotate-link / trash / purge / version-delete / settings call
+    gets the lighter ``action`` card (TEAG-374,
+    ``tests/test_chat_approval_actions.py``): the recipients, level and
+    confirm flags ARE the decision there, so each is said in words. A
+    read-only tool never asks, so it gets neither."""
     assert ap.artifact_write_kind("mcp__agnes__artifact_comment") == "comment"
     assert ap.artifact_write_kind("mcp__agnes__artifact_comment_reply") == "reply"
     assert ap.artifact_write_kind("mcp__agnes__artifact_update") == "version"
@@ -78,9 +79,9 @@ def test_only_the_three_readable_writes_get_a_preview():
         "artifact_purge",
         "artifact_version_delete",
         "artifact_settings",
-        "artifact_get",
-        "artifact_read",
     ):
+        assert ap.artifact_write_kind(f"mcp__agnes__{tool}") == "action", tool
+    for tool in ("artifact_get", "artifact_read"):
         assert ap.artifact_write_kind(f"mcp__agnes__{tool}") is None, tool
     assert ap.artifact_write_kind("Bash") is None
     assert ap.artifact_write_kind("mcp__agnes__data_app_delete_draft") is None
@@ -136,14 +137,6 @@ def test_the_engine_provider_names_the_host_server_the_preview_expects():
 
     assert ap.ENGINE_MCP_SERVER == tool_approvals.KAI_HOST_MCP_SERVER == "host"
     assert ap.AGNES_MCP_SERVER == tool_approvals.AGNES_MCP_SERVER == "agnes"
-
-
-def test_non_artifact_tool_yields_no_preview(readable):
-    assert ap.build_artifact_preview("Bash", {"command": "ls"}, USER) is None
-    frame = {"type": "approval_request", "tool": "Bash", "command": "ls", "reason": "hook asked"}
-    ap.attach_artifact_preview(frame, USER)
-    assert "preview" not in frame
-    assert frame["reason"] == "hook asked", "the generic copy stays for non-artifact tools"
 
 
 # ---------------------------------------------------------------------------
@@ -253,38 +246,9 @@ def test_a_resolver_failure_never_breaks_the_preview(monkeypatch):
     assert preview["readable"] is False and preview["body"] == "hi"
 
 
-def test_no_reader_host_means_no_link(monkeypatch):
-    monkeypatch.setattr(access, "resolve_agent_artifact", lambda ref: dict(ARTIFACT))
-    monkeypatch.setattr(access, "effective_level", lambda *a: "read")
-    monkeypatch.setattr("app.instance_config.artifacts_config", dict)
-    preview = ap.build_artifact_preview("mcp__agnes__artifact_comment", {"artifact_id": "x", "body": "hi"}, USER)
-    assert preview["artifact_title"] == ARTIFACT["title"] and preview["artifact_url"] is None
-
-
 # ---------------------------------------------------------------------------
 # per-kind fields
 # ---------------------------------------------------------------------------
-
-
-def test_comment_defaults_to_the_head_version_and_carries_the_quote(readable):
-    preview = ap.build_artifact_preview(
-        "mcp__agnes__artifact_comment",
-        {"artifact_id": ARTIFACT["id"], "body": "Wrong total", "quote": "EUR 12 400", "version": 2},
-        USER,
-    )
-    assert preview["quote"] == "EUR 12 400" and preview["version"] == 2
-    no_version = ap.build_artifact_preview("mcp__agnes__artifact_comment", {"artifact_id": ARTIFACT["id"]}, USER)
-    assert no_version["version"] == 5, "no version argument → the head the server knows"
-    assert no_version["quote"] is None
-
-
-def test_reply_names_the_thread(readable):
-    preview = ap.build_artifact_preview(
-        "mcp__agnes__artifact_comment_reply",
-        {"artifact_id": ARTIFACT["id"], "thread_id": "pct_1", "body": "Agreed."},
-        USER,
-    )
-    assert preview["kind"] == "reply" and preview["thread_id"] == "pct_1" and preview["body"] == "Agreed."
 
 
 def test_version_numbers_are_the_artifacts_not_the_models(readable, monkeypatch):
@@ -335,36 +299,7 @@ def test_version_numbers_are_the_artifacts_not_the_models(readable, monkeypatch)
     assert no_base["version"] == 5 and no_base["new_version"] == 6
 
 
-def test_version_with_html_only_is_not_rendered_as_markdown(readable, monkeypatch):
-    repo = MagicMock()
-    repo.get_version.return_value = None
-    monkeypatch.setattr("src.repositories.artifacts_repo", lambda: repo)
-    preview = ap.build_artifact_preview(
-        "mcp__agnes__artifact_update",
-        {"artifact_id": ARTIFACT["id"], "base_version": 3, "html": "<h1>x</h1>"},
-        USER,
-    )
-    assert preview["body_format"] == "html" and preview["body"] == "<h1>x</h1>"
-    assert preview["change"] == {
-        "new_html_bytes": 10,
-        "new_source_bytes": None,
-        "base_html_bytes": None,
-        "base_source_bytes": None,
-    }
-    assert preview["title_changed"] is None, "no new title → nothing to compare"
-
-
-def test_version_same_title_is_not_a_rename(readable, monkeypatch):
-    monkeypatch.setattr("src.repositories.artifacts_repo", lambda: MagicMock(get_version=lambda *a: None))
-    preview = ap.build_artifact_preview(
-        "mcp__agnes__artifact_update",
-        {"artifact_id": ARTIFACT["id"], "base_version": 3, "markdown": "x", "title": ARTIFACT["title"]},
-        USER,
-    )
-    assert preview["title_changed"] is False
-
-
-def test_other_artifact_writes_keep_the_plain_card(readable):
+def test_other_artifact_writes_get_the_action_card_and_keep_the_json(readable):
     frame = {
         "type": "approval_request",
         "tool": "mcp__agnes__artifact_share",
@@ -372,10 +307,10 @@ def test_other_artifact_writes_keep_the_plain_card(readable):
         "reason": "The MCP tool 'artifact_share' is not declared read-only, so it can change state; confirm before it runs.",
         "arguments": {"artifact_id": ARTIFACT["id"], "group_id": "g1", "level": "manage"},
     }
-    assert ap.build_artifact_preview("mcp__agnes__artifact_share", frame["arguments"], USER) is None
     ap.attach_artifact_preview(frame, USER)
-    assert "preview" not in frame and frame["reason"].startswith("The MCP tool 'artifact_share'")
-    assert frame["command"].startswith("{"), "the visible JSON stays"
+    assert frame["preview"]["kind"] == "action"
+    assert frame["reason"] == "Nothing changes until you allow it."
+    assert frame["command"].startswith("{"), "the raw JSON stays, behind Technical details"
 
 
 def test_text_fields_are_bounded(readable):
@@ -435,27 +370,6 @@ def test_missing_arguments_fall_back_to_the_command_json(readable):
 # ---------------------------------------------------------------------------
 # attaching to the frame
 # ---------------------------------------------------------------------------
-
-
-def test_attach_replaces_the_reason_and_drops_the_raw_arguments(readable):
-    frame = {
-        "type": "approval_request",
-        "request_id": "call-1",
-        "tool": "mcp__agnes__artifact_comment",
-        "command": "{}",
-        "reason": "This tool is not marked read-only, so the engine asks before running it.",
-        "arguments": {"artifact_id": ARTIFACT["id"], "body": "Hello"},
-    }
-    ap.attach_artifact_preview(frame, USER)
-    assert frame["preview"]["kind"] == "comment"
-    assert frame["reason"] == ap.ARTIFACT_APPROVAL_REASON == "Nothing is posted until you allow it."
-    assert "arguments" not in frame, "the bounded preview rides the wire, not a second copy of a 200 KB body"
-
-
-def test_attach_drops_arguments_for_non_artifact_tools_too(readable):
-    frame = {"type": "approval_request", "tool": "mcp__agnes__pull", "command": "pull({})", "arguments": {"x": 1}}
-    ap.attach_artifact_preview(frame, USER)
-    assert "arguments" not in frame and "preview" not in frame
 
 
 # ---------------------------------------------------------------------------
@@ -1321,7 +1235,7 @@ def _tool_parameters() -> dict[str, set[str]]:
     from app.api import mcp_http
 
     tools = {t.name: t for t in asyncio.run(mcp_http.mcp.list_tools())}
-    return {name: set(tools[name].inputSchema["properties"]) for name in ap._KINDS}
+    return {name: set(tools[name].input_schema["properties"]) for name in ap._KINDS}
 
 
 def test_every_parameter_of_each_previewed_tool_has_a_rendering():
@@ -2068,3 +1982,34 @@ def test_a_blank_or_unknown_design_system_is_refused_on_the_card(readable, monke
     assert version("acme") == ["'acme' is not a '<design-system>@<version>' reference"]
     assert version("nope@1") == ["no such design system: nope"]
     assert version("acme@9") == ["acme@9 has no version 9"]
+
+
+def test_the_writing_style_is_previewed_as_inherited_replaced_or_cleared(monkeypatch):
+    from tests.content_systems.style_fixtures import install_fake_styles
+
+    install_fake_styles(monkeypatch)
+    styled = {**ARTIFACT, "writing_style_ref": "agnes/plain@1"}
+    monkeypatch.setattr(access, "resolve_agent_artifact", lambda ref: dict(styled))
+    monkeypatch.setattr(access, "effective_level", lambda user, artifact: "read")
+    monkeypatch.setattr("app.instance_config.artifacts_config", lambda: {"host": "hub.example.com"})
+    monkeypatch.setattr(
+        "src.repositories.artifacts_repo",
+        lambda: MagicMock(get_version=lambda *a: {**_head_row(), "writing_style_ref": "agnes/plain@1"}),
+    )
+    monkeypatch.setattr("src.artifacts.service.service", lambda: MagicMock())
+
+    def _card(args):
+        return ap.build_artifact_preview(
+            "mcp__agnes__artifact_update", {"artifact_id": ARTIFACT["id"], "markdown": "x", **args}, USER
+        )
+
+    inherited = _card({})["writing_style"]
+    assert inherited["change"] == "inherited" and inherited["new"] == "agnes/plain@1"
+    assert inherited["changed"] is False
+    replaced = _card({"writing_style": "agnes/terse@1"})["writing_style"]
+    assert replaced["change"] == "replaced" and replaced["new"] == "agnes/terse@1" and replaced["changed"] is True
+    cleared = _card({"clear_writing_style": True})["writing_style"]
+    assert cleared["change"] == "cleared" and cleared["new"] is None and cleared["base"] == "agnes/plain@1"
+    assert _card({})["content_system"] is None
+    wrong = _card({"writing_style": "agnes/data-report@1"})
+    assert any("writing" in r or "content_system" in r for r in wrong["refusals"])

@@ -55,7 +55,7 @@
 .aic-sec-desc { font-size: 13px; color: var(--ds-text-secondary); margin: 4px 0 0; line-height: 1.5; }
 
 /* Card primitive — hairline border, no shadow, soft radius */
-.aic-card { background: var(--ds-surface); border: 1px solid var(--ds-border); border-radius: 14px; padding: 24px; }
+.aic-card { background: var(--ds-surface); border: 1px solid var(--ds-border); border-radius: var(--ds-radius-card); padding: 24px; }
 /* Stacked cards need a gutter — two adjacent cards (the #reference pair,
    the CLI-install + tutorial pair) otherwise render border-to-border and
    read as one mis-drawn box. */
@@ -87,7 +87,7 @@
    a second step everyone owed after the connector. The tabs ARE the card
    header. `#cli` stays a real id (on the CLI panel) so every inbound deep
    link keeps working — the script opens the matching tab first. */
-.aic-modecard { border: 1px solid var(--ds-border); border-radius: 14px; background: var(--ds-surface); overflow: hidden; }
+.aic-modecard { border: 1px solid var(--ds-border); border-radius: var(--ds-radius-card); background: var(--ds-surface); overflow: hidden; }
 .aic-mode-tabs { display: flex; border-bottom: 1px solid var(--ds-border); background: var(--ds-surface-dim); }
 .aic-mode-tab { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 13px 16px; border: 0; background: transparent; cursor: pointer; color: var(--ds-text-secondary); transition: background var(--ds-motion-fast, .12s) var(--ds-ease-standard, ease), color var(--ds-motion-fast, .12s) var(--ds-ease-standard, ease); }
 .aic-mode-tab + .aic-mode-tab { border-left: 1px solid var(--ds-border); }
@@ -98,7 +98,7 @@
 .aic-mode-tab.is-active .aic-mode-tab-label { color: #fff; }
 .aic-mode-tab.is-active .aic-mode-tab-sub { color: rgba(255,255,255,.82); }
 .aic-mode-tab:focus-visible { outline: 2px solid var(--ds-primary); outline-offset: -2px; }
-.aic-mode-panel { display: none; flex-direction: column; gap: 24px; padding: 24px; scroll-margin-top: 24px; }
+.aic-mode-panel { display: none; flex-direction: column; gap: 24px; padding: 24px; scroll-margin-top: calc(var(--app-header-height, 0px) + 24px); }
 .aic-mode-panel.is-active { display: flex; }
 /* Inside the tabbed card the card owns the border, so inner sections sit
    flat; the beginner tutorial keeps its own frame — it is a collapsed
@@ -303,14 +303,14 @@ details[open] > summary .aic-chev { transform: rotate(180deg); }
 .cowork-skills-note { background: var(--ds-surface-dim); border: 1px solid var(--ds-border); border-radius: var(--radius-lg, 12px); padding: 14px 16px; font-size: var(--text-sm); color: var(--ds-text-secondary); line-height: var(--leading-normal); margin-bottom: 18px; }
 .cowork-skills-note strong { color: var(--ds-text-primary); }
 .cowork-tools-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 14px; }
-.cowork-tool-card { background: var(--ds-surface-dim); border: 1px solid var(--ds-border); border-radius: var(--radius-lg, 12px); padding: 14px 16px; }
+.cowork-tool-card { background: var(--ds-surface-dim); border: 1px solid var(--ds-border); border-radius: var(--ds-radius-card); padding: 14px 16px; }
 .cowork-tool-card.is-passthrough { border-color: var(--ds-accent-info-line); background: var(--ds-accent-info-bg); }
 .cowork-tool-card .tool-name { font-family: var(--ds-font-mono, monospace); font-size: var(--text-sm); font-weight: 600; color: var(--ds-primary); margin-bottom: 4px; }
 .cowork-tool-card.is-passthrough .tool-name { color: var(--ds-accent-info-ink); }
 .cowork-tool-card .tool-desc { font-size: var(--text-xs); color: var(--ds-text-secondary); line-height: var(--leading-normal); margin: 0; }
 .cowork-tool-card .tool-source { margin-top: 8px; font-size: 11px; color: var(--ds-text-muted); }
 .cowork-skills-list { display: flex; flex-direction: column; gap: 8px; }
-.cowork-skill-card { background: var(--ds-surface-dim); border: 1px solid var(--ds-border); border-radius: var(--radius-lg, 12px); padding: 14px 16px; display: flex; gap: 16px; align-items: flex-start; }
+.cowork-skill-card { background: var(--ds-surface-dim); border: 1px solid var(--ds-border); border-radius: var(--ds-radius-card); padding: 14px 16px; display: flex; gap: 16px; align-items: flex-start; }
 .cowork-skill-inv { flex-shrink: 0; font-family: var(--ds-font-mono, monospace); font-size: 11.5px; font-weight: 600; color: var(--ds-accent-success-ink); background: var(--ds-accent-success-bg); border-radius: var(--radius-md, 8px); padding: 2px 7px; white-space: nowrap; margin-top: 2px; }
 .cowork-skill-inv.no-inv { color: var(--ds-accent-warn-ink); background: var(--ds-accent-warn-bg); }
 .cowork-skill-body .skill-name { font-size: var(--text-sm); font-weight: 600; color: var(--ds-text-primary); margin: 0 0 2px; }
@@ -415,11 +415,7 @@ a.cowork-plugin-row:hover { border-color: var(--ds-primary); background: var(--d
    collapsed rail still says where you are without a single word.
    `aria-current="location"` rides along with the class: the active entry of a
    navigation landmark should announce itself, not only look different. */
-/* 3px on --ds-text-disabled, not 2px on --ds-border: the original sat at the
-   same weight and colour as a table hairline, which is exactly what it looked
-   like. This reads as a deliberate control at a glance while still being far
-   quieter than eight labels. */
-.hiw-toc-tick { display: block; flex: none; width: 14px; height: 3px; border-radius: 2px; background: var(--ds-text-disabled, #cbd5e1); transition: width var(--ds-motion-fast, .16s) var(--ds-ease-standard, ease), background var(--ds-motion-fast, .16s) var(--ds-ease-standard, ease); }
+.hiw-toc-tick { display: block; flex: none; width: 14px; height: 3px; border-radius: 2px; background: var(--ds-border-strong, #cbd5e1); transition: width var(--ds-motion-fast, .16s) var(--ds-ease-standard, ease), background var(--ds-motion-fast, .16s) var(--ds-ease-standard, ease); }
 .hiw-toc a:hover { color: var(--ds-text-primary); }
 .hiw-toc a:hover .hiw-toc-tick { background: var(--ds-text-muted); width: 20px; }
 .hiw-toc a.is-active { color: var(--ds-primary); font-weight: 600; }
@@ -447,7 +443,7 @@ a.cowork-plugin-row:hover { border-color: var(--ds-primary); background: var(--d
 /* ── Section furniture ───────────────────────────────────────────── */
 /* scroll-margin so an anchored jump doesn't tuck the heading under the
    sticky TOC bar in the stacked layout below. */
-.hiw-sec { scroll-margin-top: 24px; }
+.hiw-sec { scroll-margin-top: calc(var(--app-header-height, 0px) + 24px); }
 .hiw-sec > h2, .hiw-fold > summary h2 { font-size: 23px; line-height: 1.15; letter-spacing: -.021em; font-weight: 800; color: var(--ds-text-primary); margin: 0 0 10px; }
 .hiw-lede { font-size: 14.5px; line-height: 1.6; color: var(--ds-text-secondary); margin: 0 0 18px; max-width: 62ch; }
 
@@ -553,7 +549,7 @@ a.cowork-plugin-row:hover { border-color: var(--ds-primary); background: var(--d
   /* Labels are the whole point once it is a horizontal bar: unwind every
      collapsed-state rule rather than depending on hover to make the bar
      legible (there is no hover on touch). */
-  .hiw-toc { position: sticky; top: 0; z-index: 20; height: auto; margin-bottom: 26px; }
+  .hiw-toc { position: sticky; top: var(--app-header-height, 0px); z-index: 20; height: auto; margin-bottom: 26px; }
   .hiw-toc-inner { position: static; background: var(--ds-surface); border-color: var(--ds-border); border-radius: 10px; padding: 10px 13px; box-shadow: none; }
   .hiw-toc-h, .hiw-toc-foot { display: none; }
   .hiw-toc ol { flex-direction: row; flex-wrap: wrap; gap: 4px; }
@@ -561,7 +557,15 @@ a.cowork-plugin-row:hover { border-color: var(--ds-primary); background: var(--d
   .hiw-toc a.is-active { background: var(--ds-primary-light); }
   .hiw-toc-tick { display: none; }
   .hiw-toc-label, .hiw-toc:hover .hiw-toc-label { max-width: none; opacity: 1; }
-  .hiw-sec { scroll-margin-top: 62px; }
+  .hiw-sec { scroll-margin-top: calc(var(--app-header-height, 0px) + 62px); }
+}
+@media (max-width: 560px) {
+  .hiw-toc { position: static; }
+  .hiw-toc-inner { padding: 6px; }
+  .hiw-toc ol { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; overscroll-behavior-x: contain; padding: 0; border-right: 0; }
+  .hiw-toc ol::-webkit-scrollbar { display: none; }
+  .hiw-toc li { flex: 0 0 auto; }
+  .hiw-toc a { white-space: nowrap; min-height: 32px; }
 }
 @media (max-width: 900px) {
   .aic-hero, .aic-help-grid { grid-template-columns: 1fr; }
@@ -1562,6 +1566,14 @@ Thanks!</pre>
     try { return document.querySelector(a.getAttribute('href')); } catch (e) { return null; }
   });
   if (tocLinks.length) {
+    function revealTocLink(a) {
+      var strip = a.closest('ol');
+      if (!strip) return;
+      var s = strip.getBoundingClientRect();
+      var r = a.getBoundingClientRect();
+      if (r.right > s.right) strip.scrollLeft += r.right - s.right;
+      else if (r.left < s.left) strip.scrollLeft -= s.left - r.left;
+    }
     function spy() {
       // Last section whose top has passed the reading line wins. Scanning
       // top-down (rather than picking the first still-below) keeps the
@@ -1580,7 +1592,7 @@ Thanks!</pre>
         // The current entry of a nav landmark should announce itself, not just
         // look different. `location` (not `page`) — these are sections of the
         // page the reader is already on.
-        if (on) { a.setAttribute('aria-current', 'location'); }
+        if (on) { a.setAttribute('aria-current', 'location'); revealTocLink(a); }
         else { a.removeAttribute('aria-current'); }
         // Mark the tick itself — see `.hiw-toc-tick.is-on`.
         var tick = a.querySelector('.hiw-toc-tick');

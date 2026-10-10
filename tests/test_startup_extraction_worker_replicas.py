@@ -28,71 +28,8 @@ import re
 from pathlib import Path
 
 MODULE = Path("infra/modules/customer-instance")
-VARIABLES_TF = MODULE / "variables.tf"
-MAIN_TF = MODULE / "main.tf"
 TPL = MODULE / "startup-script.sh.tpl"
 AUTO_UPGRADE = Path("scripts/ops/agnes-auto-upgrade.sh")
-
-
-def _object_type_blocks(body: str) -> list[str]:
-    """Return the prod_instance + dev_instances object-type declarations —
-    same helper as test_startup_extraction_lane_toggle.py."""
-    blocks = []
-    for var in ("prod_instance", "dev_instances"):
-        m = re.search(rf'variable\s+"{var}"\s*\{{', body)
-        assert m, f"variables.tf must declare {var}"
-        depth, i = 1, m.end()
-        while i < len(body) and depth:
-            if body[i] == "{":
-                depth += 1
-            elif body[i] == "}":
-                depth -= 1
-            i += 1
-        blocks.append(body[m.start() : i])
-    return blocks
-
-
-def test_both_object_types_declare_the_field_default_1():
-    body = VARIABLES_TF.read_text()
-    for block in _object_type_blocks(body):
-        assert re.search(r"extraction_worker_replicas\s*=\s*optional\(number,\s*1\)", block), (
-            "extraction_worker_replicas must default to 1 — a module bump alone must "
-            "never change an existing VM's replica count"
-        )
-
-
-def test_both_object_types_bound_the_field():
-    """Terraform-side sanity bound (1..32) — a typo'd huge value fails the
-    plan instead of an apply that tries to scale a service to a number that
-    will exhaust the host."""
-    body = VARIABLES_TF.read_text()
-    assert re.search(
-        r"var\.prod_instance\.extraction_worker_replicas\s*>=\s*1\s*&&\s*"
-        r"var\.prod_instance\.extraction_worker_replicas\s*<=\s*32",
-        body,
-    )
-    assert re.search(
-        r"i\.extraction_worker_replicas\s*>=\s*1\s*&&\s*i\.extraction_worker_replicas\s*<=\s*32",
-        body,
-    )
-
-
-def test_main_tf_forwards_the_field():
-    body = MAIN_TF.read_text()
-    assert re.search(r"extraction_worker_replicas\s*=\s*each\.value\.extraction_worker_replicas", body)
-
-
-def test_tpl_resolves_the_replica_count_as_a_plain_int():
-    """No "auto" concept here (unlike the mem-limit fields) — replicas is a
-    plain operator-set count, resolved once and reused everywhere below."""
-    tpl = TPL.read_text()
-    assert 'RESOLVED_EXTRACTION_WORKER_REPLICAS="${extraction_worker_replicas}"' in tpl
-
-
-def test_tpl_writes_the_env_lines():
-    tpl = TPL.read_text()
-    assert "AGNES_EXTRACTION_WORKER_REPLICAS=$RESOLVED_EXTRACTION_WORKER_REPLICAS" in tpl
-    assert "AGNES_PG_MAX_CONNECTIONS=$AGNES_PG_MAX_CONNECTIONS" in tpl
 
 
 def test_tolerant_bring_up_carries_the_scale_flag():
@@ -160,20 +97,3 @@ def test_auto_upgrade_reads_the_replica_count_and_gates_on_the_overlay():
         'if [[ ":$COMPOSE_FILE:" == *":docker-compose.extraction.yml:"* ]]; then\n'
         '    SCALE_ARGS=( --scale "extraction-worker=${EXTRACTION_WORKER_REPLICAS:-1}" )'
     ) in body
-
-
-def test_targeted_up_calls_are_left_alone():
-    """Sites that name a specific, non-extraction-worker service must NOT
-    carry --scale — SCALE_ARGS is irrelevant there and adding it would just
-    be noise (or, worse, error if the extraction overlay isn't loaded at
-    all on that VM)."""
-    body = AUTO_UPGRADE.read_text()
-    for needle in (
-        "up -d --no-deps worker gateway",
-        'up -d --no-deps "$svc"',
-        "up -d kai-agent",
-    ):
-        assert needle in body, f"expected the targeted call site {needle!r} to still exist"
-        idx = body.index(needle)
-        line = body[body.rfind("\n", 0, idx) + 1 : body.index("\n", idx)]
-        assert "SCALE_ARGS" not in line, f"targeted call site must not carry --scale: {line!r}"

@@ -1,5 +1,13 @@
-import { Table } from '@keboola/design'
-import { useEffect, useRef, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react'
+import { Checkbox, Table } from '@keboola/design'
+import {
+  useEffect,
+  useRef,
+  useState,
+  type MouseEvent as ReactMouseEvent,
+  type ReactNode,
+} from 'react'
+import { GroupHeadRow, GroupToggle, type GroupHeadProps } from './groupToggle'
+import { SkeletonCards, SkeletonRows } from './PageSkeleton'
 import { StateView, type ViewState } from './StateView'
 
 /* app/web/static/js/table_scroll_cue.js binds every `.data-table-wrap` it can
@@ -36,6 +44,13 @@ export type ActionsColumn = Pick<Column<unknown>, 'className' | 'headClassName' 
 
 export type IndexView = 'table' | 'cards'
 
+export interface RowSelection<T> {
+  selected: ReadonlySet<string>
+  onChange: (next: ReadonlySet<string>) => void
+  label: (row: T) => string
+  selectable?: (row: T) => boolean
+}
+
 export interface IndexBodyProps<T> {
   columns: Column<T>[]
   rows: T[] | undefined
@@ -53,6 +68,7 @@ export interface IndexBodyProps<T> {
   /** Classes for one record's `<tr>` or card `<article>`, e.g. a revoked
       token's tint. Added to the pattern's own class, never replacing it. */
   rowClassName?: (row: T) => string | undefined
+  selectedKey?: string | null
   pinnedActions?: boolean
   tableClassName?: 'data-table' | 'ds-table'
   /** Page classes added to the table's, e.g. `adp-table`. */
@@ -65,6 +81,17 @@ export interface IndexBodyProps<T> {
   view?: IndexView
   card?: (row: T) => ReactNode
   onRowActivate?: (row: T) => void
+  groups?: IndexGroup<T>[]
+  selection?: RowSelection<T>
+  groupHead?: GroupHeadProps
+}
+
+export interface IndexGroup<T> {
+  key: string
+  label: ReactNode
+  /** Replaces the row count beside the label ("3 requests"). */
+  countLabel?: ReactNode
+  rows: T[]
 }
 
 const ROW_ACTIVATE_EXEMPT_SELECTOR = [
@@ -153,6 +180,7 @@ export function IndexBody<T>({
   messages,
   rowActions,
   rowClassName,
+  selectedKey,
   pinnedActions,
   tableClassName = 'data-table',
   tableExtraClassName,
@@ -161,50 +189,178 @@ export function IndexBody<T>({
   view = 'table',
   card,
   onRowActivate,
+  groups,
+  selection,
+  groupHead,
 }: IndexBodyProps<T>) {
   const rowActivation = useRowActivation(onRowActivate)
+  const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set())
+  const toggleGroup = (key: string) =>
+    setCollapsed((prev) => {
+      const next = new Set(prev)
+      if (next.has(key)) next.delete(key)
+      else next.add(key)
+      return next
+    })
   useEffect(() => {
     window.AgnesTableScrollCue?.scan()
   }, [view])
-  const colSpan = columns.length + (rowActions ? 1 : 0)
+  const colSpan = columns.length + (rowActions ? 1 : 0) + (selection ? 1 : 0)
+  const visibleRows = groups
+    ? groups.filter((g) => !collapsed.has(g.key)).flatMap((g) => g.rows)
+    : (rows ?? [])
+  const selectableKeys = selection
+    ? visibleRows.filter((row) => selection.selectable?.(row) ?? true).map(rowKey)
+    : []
+  const selectableSignature = JSON.stringify(selectableKeys)
+  useEffect(() => {
+    if (!selection || state !== 'ready') return
+    const keep = new Set(JSON.parse(selectableSignature) as string[])
+    const pruned = [...selection.selected].filter((key) => keep.has(key))
+    if (pruned.length !== selection.selected.size) selection.onChange(new Set(pruned))
+  }, [selectableSignature, selection, state])
+  const checkedCount = selection
+    ? selectableKeys.filter((key) => selection.selected.has(key)).length
+    : 0
+  const headChecked =
+    checkedCount === 0
+      ? false
+      : checkedCount === selectableKeys.length
+        ? true
+        : ('indeterminate' as const)
+  const toggleAll = () => {
+    if (!selection) return
+    const next = new Set(selection.selected)
+    if (headChecked === true) selectableKeys.forEach((key) => next.delete(key))
+    else selectableKeys.forEach((key) => next.add(key))
+    selection.onChange(next)
+  }
+  const toggleRow = (key: string) => {
+    if (!selection) return
+    const next = new Set(selection.selected)
+    if (next.has(key)) next.delete(key)
+    else next.add(key)
+    selection.onChange(next)
+  }
   const messageKey = state === 'ready' ? undefined : MESSAGE_BY_STATE[state]
   const message = messageKey ? messages[messageKey] : undefined
+  const renderCard = (row: T, keyPrefix = '') => (
+    <article
+      className={[
+        'index-card',
+        onRowActivate && 'index-card--activatable',
+        selectedKey === rowKey(row) && 'is-selected',
+        selection?.selected.has(rowKey(row)) && 'is-checked',
+        rowClassName?.(row),
+      ]
+        .filter(Boolean)
+        .join(' ')}
+      key={keyPrefix + rowKey(row)}
+      {...rowActivation(row)}
+    >
+      {selection && (selection.selectable?.(row) ?? true) && (
+        <span className="index-select__box index-card__select" data-row-actions>
+          <Checkbox
+            checked={selection.selected.has(rowKey(row))}
+            aria-label={selection.label(row)}
+            onCheckedChange={() => toggleRow(rowKey(row))}
+          />
+        </span>
+      )}
+      <div className="index-card__body">{card?.(row)}</div>
+      {rowActions && (
+        <div className="index-card__actions" data-row-actions>
+          {rowActions(row)}
+        </div>
+      )}
+    </article>
+  )
+  const renderRow = (row: T, keyPrefix = '') => (
+    <Table.Row
+      key={keyPrefix + rowKey(row)}
+      className={
+        [
+          onRowActivate && 'index-row--activatable',
+          selectedKey === rowKey(row) && 'is-selected',
+          selection?.selected.has(rowKey(row)) && 'is-checked',
+          rowClassName?.(row),
+        ]
+          .filter(Boolean)
+          .join(' ') || undefined
+      }
+      {...rowActivation(row)}
+    >
+      {selection && (
+        <Table.Cell className="index-select">
+          {(selection.selectable?.(row) ?? true) && (
+            <span className="index-select__box">
+              <Checkbox
+                checked={selection.selected.has(rowKey(row))}
+                aria-label={selection.label(row)}
+                onCheckedChange={() => toggleRow(rowKey(row))}
+              />
+            </span>
+          )}
+        </Table.Cell>
+      )}
+      {columns.map((col) => (
+        <Table.Cell key={col.id} className={col.className}>
+          {col.cell(row)}
+        </Table.Cell>
+      ))}
+      {rowActions && (
+        <Table.Cell className={actionsColumn?.className ?? 'num'} data-row-actions>
+          {rowActions(row)}
+        </Table.Cell>
+      )}
+    </Table.Row>
+  )
   if (view === 'cards' && card) {
     // `footer` follows the grid exactly as it follows the table: after the
     // state message or the rows, in every state.
     return (
       <>
-        {state !== 'ready' ? (
+        {state === 'loading' ? (
+          <SkeletonCards label={message} />
+        ) : state !== 'ready' ? (
           message !== undefined && <StateView state={state} message={message} />
-        ) : (
-          <div className="index-cards">
-            {(rows ?? []).map((row) => (
-              <article
-                className={[
-                  'index-card',
-                  onRowActivate && 'index-card--activatable',
-                  rowClassName?.(row),
-                ]
-                  .filter(Boolean)
-                  .join(' ')}
-                key={rowKey(row)}
-                {...rowActivation(row)}
+        ) : groups ? (
+          groups.map((group) => {
+            const open = !collapsed.has(group.key)
+            return (
+              <section
+                className={open ? 'fbar-cardsec' : 'fbar-cardsec is-collapsed'}
+                key={group.key}
               >
-                <div className="index-card__body">{card(row)}</div>
-                {rowActions && (
-                  <div className="index-card__actions" data-row-actions>
-                    {rowActions(row)}
+                <div className="fbar-cardsec__head">
+                  <GroupToggle
+                    label={group.label}
+                    count={group.rows.length}
+                    countLabel={group.countLabel}
+                    open={open}
+                    onToggle={() => toggleGroup(group.key)}
+                  />
+                </div>
+                {open && (
+                  <div className="index-cards">
+                    {group.rows.map((row) => renderCard(row, `${group.key}:`))}
                   </div>
                 )}
-              </article>
-            ))}
-          </div>
+              </section>
+            )
+          })
+        ) : (
+          <div className="index-cards">{(rows ?? []).map((row) => renderCard(row))}</div>
         )}
         {footer}
       </>
     )
   }
-  const cols = [...columns.map((c) => c.col), ...(rowActions ? [actionsColumn?.col] : [])]
+  const cols = [
+    ...(selection ? [{ className: 'index-select-col' }] : []),
+    ...columns.map((c) => c.col),
+    ...(rowActions ? [actionsColumn?.col] : []),
+  ]
   const classes = [
     tableClassName,
     tableExtraClassName,
@@ -234,7 +390,21 @@ export function IndexBody<T>({
             a new one on a new element. The body keeps the DS `Table.*`
             leaves, which carry no such finding. */}
         <thead>
+          {groupHead && <GroupHeadRow colSpan={colSpan} {...groupHead} />}
           <tr>
+            {selection && (
+              <th className="index-select">
+                {selectableKeys.length > 0 && (
+                  <span className="index-select__box">
+                    <Checkbox
+                      checked={headChecked}
+                      aria-label="Select all shown"
+                      onCheckedChange={toggleAll}
+                    />
+                  </span>
+                )}
+              </th>
+            )}
             {columns.map((col) => (
               <th key={col.id} className={col.headClassName} title={col.headTitle}>
                 {col.header}
@@ -244,33 +414,35 @@ export function IndexBody<T>({
           </tr>
         </thead>
         <Table.Body>
-          {state !== 'ready' && message !== undefined && (
+          {state === 'loading' && <SkeletonRows columns={colSpan} label={message} />}
+          {state !== 'ready' && state !== 'loading' && message !== undefined && (
             <StateView state={state} message={message} asRow={{ colSpan }} />
           )}
-          {state === 'ready' &&
-            (rows ?? []).map((row) => (
-              <Table.Row
-                key={rowKey(row)}
-                className={
-                  [onRowActivate && 'index-row--activatable', rowClassName?.(row)]
-                    .filter(Boolean)
-                    .join(' ') || undefined
-                }
-                {...rowActivation(row)}
-              >
-                {columns.map((col) => (
-                  <Table.Cell key={col.id} className={col.className}>
-                    {col.cell(row)}
-                  </Table.Cell>
-                ))}
-                {rowActions && (
-                  <Table.Cell className={actionsColumn?.className ?? 'num'} data-row-actions>
-                    {rowActions(row)}
-                  </Table.Cell>
-                )}
-              </Table.Row>
-            ))}
+          {state === 'ready' && !groups && (rows ?? []).map((row) => renderRow(row))}
         </Table.Body>
+        {state === 'ready' &&
+          groups?.map((group) => {
+            const open = !collapsed.has(group.key)
+            return (
+              <Table.Body
+                key={group.key}
+                className={open ? 'fbar-group' : 'fbar-group is-collapsed'}
+              >
+                <tr className="fbar-grouprow">
+                  <td colSpan={colSpan}>
+                    <GroupToggle
+                      label={group.label}
+                      count={group.rows.length}
+                      countLabel={group.countLabel}
+                      open={open}
+                      onToggle={() => toggleGroup(group.key)}
+                    />
+                  </td>
+                </tr>
+                {open && group.rows.map((row) => renderRow(row, `${group.key}:`))}
+              </Table.Body>
+            )
+          })}
       </table>
       {footer}
     </div>

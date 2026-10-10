@@ -63,7 +63,7 @@ def test_bigquery_rebuild_from_registry_reads_pg_table_registry(pg_engine, monke
 
     from connectors.bigquery import extractor as bq
 
-    monkeypatch.setattr(bq, "_resolve_bq_project_id", lambda: "proj")
+    monkeypatch.setattr(bq, "_resolve_bq_extract_projects", lambda: ("proj", "proj"))
     fake_init = MagicMock(return_value={"tables_registered": 1, "errors": []})
     monkeypatch.setattr(bq, "init_extract", fake_init)
 
@@ -106,7 +106,7 @@ def test_bigquery_rebuild_from_registry_ignores_stale_duckdb_conn_on_pg(pg_engin
 
     from connectors.bigquery import extractor as bq
 
-    monkeypatch.setattr(bq, "_resolve_bq_project_id", lambda: "proj")
+    monkeypatch.setattr(bq, "_resolve_bq_extract_projects", lambda: ("proj", "proj"))
     fake_init = MagicMock(return_value={"tables_registered": 1, "errors": []})
     monkeypatch.setattr(bq, "init_extract", fake_init)
 

@@ -14,7 +14,7 @@
         hard-coded to 30 days and the logs were unbounded, so "30d" meant
         three different things on one page.
      2. "Your activity" is a set of panels a non-technical reader came for:
-        four numbers with a line each on what they mean, the habit strip,
+        five numbers with a line each on what they mean, the habit strip,
         a rhythm chart whose bars answer on hover, the tools and data the
         sessions reached for, prompts, and what the sessions cost. The
         community panels sit right after because they answer the same
@@ -47,24 +47,25 @@
 .act-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin: 2px 0 0; }
 .act-head .page-lede { max-width: 62ch; }
 
-/* ONE segmented control, used twice: the period (head) and the detail views
-   (record card). Same anatomy so the reader learns it once. */
-.act-seg { display: inline-flex; gap: 4px; flex-wrap: wrap; }
-.act-seg__item {
-    padding: 5px 12px; border-radius: 999px; font-size: 12.5px; font-weight: 600;
-    border: 1px solid var(--ds-border); color: var(--ds-text-secondary);
-    text-decoration: none; background: var(--ds-surface); white-space: nowrap;
-    transition: background 0.15s, border-color 0.15s, color 0.15s;
+.act-seg {
+    display: inline-flex; gap: 2px; flex-wrap: wrap; padding: 3px;
+    background: var(--ds-surface-sunken); border-radius: var(--ds-radius-lg);
 }
-.act-seg__item:hover { border-color: var(--ds-primary); color: var(--ds-primary); }
+.act-seg__item {
+    padding: 4px 12px; border-radius: var(--ds-radius-sm); font-size: 12.5px; font-weight: 600;
+    color: var(--ds-text-secondary); text-decoration: none; background: transparent; white-space: nowrap;
+    transition: background 0.15s, color 0.15s;
+}
+.act-seg__item:hover { background: var(--ds-state-hover); color: var(--ds-text-primary); }
 .act-seg__item.is-active {
-    background: var(--ds-primary); border-color: var(--ds-primary); color: var(--ds-text-inverse);
+    background: var(--ds-surface-raised); color: var(--ds-text-primary); box-shadow: var(--ds-shadow-sm);
 }
 .act-period { margin-top: 4px; flex-shrink: 0; }
 
 .activity-page { display: flex; flex-direction: column; gap: 16px; }
 .activity-page .dsec { margin: 0; }
 .act-tablewrap { overflow-x: auto; }
+.activity-page .data-table th { color: var(--ds-text-secondary); }
 .act-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 
 /* Section headings between panel groups — a rank below the page title,
@@ -79,10 +80,8 @@
 .act-grid--even { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
 @media (max-width: 960px) { .act-grid, .act-grid--even { grid-template-columns: 1fr; } }
 
-/* ── Your activity: four numbers, each with a line on what it means ── */
-.act-metrics { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
-@media (max-width: 720px) { .act-metrics { grid-template-columns: repeat(2, 1fr); } }
-.act-metric { gap: 6px; padding: 16px 18px; }
+.act-metrics { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; }
+.act-metric { min-width: 0; gap: 6px; padding: 16px 18px; }
 .act-metric__top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .act-metric__ico {
     width: 28px; height: 28px; border-radius: 8px; display: grid; place-items: center; flex-shrink: 0;
@@ -124,7 +123,7 @@
    grow into that height instead of leaving a blank shelf under the chart. */
 .act-grid > .dsec { display: flex; flex-direction: column; }
 .act-grid > .dsec > .dsec-body { flex: 1; display: flex; flex-direction: column; }
-.act-chart { position: relative; flex: 1; display: grid; grid-template-columns: 26px minmax(0, 1fr); grid-template-rows: minmax(150px, 1fr) auto; gap: 0 8px; margin-top: 6px; }
+.act-chart { position: relative; flex: 1; display: grid; grid-template-columns: 40px minmax(0, 1fr); grid-template-rows: minmax(150px, 1fr) auto; gap: 0 8px; margin-top: 6px; }
 .act-chart__y { display: flex; flex-direction: column; justify-content: space-between; font-size: 11px; color: var(--ds-text-muted); text-align: right; font-variant-numeric: tabular-nums; }
 .act-chart__y span { line-height: 1; transform: translateY(-1px); }
 .act-chart__bars { display: flex; align-items: flex-end; gap: 3px; height: 100%; min-height: 150px; border-bottom: 1px solid var(--ds-border); }
@@ -147,6 +146,17 @@
 }
 .act-tip.is-on { opacity: 1; }
 .act-tip strong { font-weight: 650; }
+
+.act-rhythm-controls { margin: 0 0 12px; padding: 3px; border: 0; width: fit-content; }
+.act-rhythm-controls .act-seg__item { color: var(--ds-text-secondary); }
+.act-rhythm-controls label { cursor: pointer; display: inline-flex; }
+.act-rhythm-controls input:checked + span { background: var(--ds-surface-raised); color: var(--ds-text-primary); box-shadow: var(--ds-shadow-sm); }
+.act-rhythm-controls input:focus-visible + span { outline: 2px solid var(--ds-primary); outline-offset: 3px; }
+.act-rhythm-panel, .act-rhythm-panel > [data-state="ready"] { flex: 1; display: flex; flex-direction: column; }
+.act-rhythm-panel[hidden], .act-rhythm-panel > [hidden] { display: none; }
+@media (max-width: 1100px) { .act-metrics { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-width: 720px) { .act-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 380px) { .act-metrics { grid-template-columns: minmax(0, 1fr); } }
 
 /* ── Your go-to toolkit ── */
 .act-uses + .act-uses { margin-top: 18px; }
@@ -173,9 +183,9 @@
 .act-tok-total .act-tok-cost strong { display: inline; font-size: 15px; }
 .act-kinds { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
 .act-kind { padding: 8px 10px; border-radius: 8px; background: var(--ds-surface-sunken); border: 1px solid var(--ds-border); }
-.act-kind span { display: block; font-size: 11px; color: var(--ds-text-muted); text-transform: uppercase; letter-spacing: 0.04em; }
+.act-kind span { display: block; font-size: 11px; color: var(--ds-text-secondary); text-transform: uppercase; letter-spacing: 0.04em; }
 .act-kind strong { font-size: 14px; font-weight: 600; color: var(--ds-text-primary); font-variant-numeric: tabular-nums; }
-.act-more { display: inline-flex; align-items: center; gap: 4px; margin-top: 12px; font-size: 12.5px; font-weight: 600; color: var(--ds-primary); text-decoration: none; }
+.act-more { display: inline-flex; align-items: center; gap: 4px; margin-top: 12px; font-size: 12.5px; font-weight: 600; color: var(--ds-primary-dark); text-decoration: none; }
 .act-more:hover { text-decoration: underline; }
 .act-more svg { width: 13px; height: 13px; }
 
@@ -236,7 +246,7 @@
    its own head. ── */
 .act-record .dsec-head { align-items: center; flex-wrap: wrap; gap: 10px 14px; }
 .act-record .dsec-body { padding-top: 14px; }
-.act-record .act-seg { flex: 1 1 auto; }
+.act-record .act-seg { flex: 0 1 auto; }
 .act-record .act-record-label { font-size: 12.5px; font-weight: 600; color: var(--ds-text-muted); margin: 0; flex: 0 0 auto; }
 .act-view { display: none; }
 .act-view.is-active { display: block; }
@@ -270,15 +280,20 @@
 }
 .dl-link:hover { background: var(--ds-border-light); border-color: var(--ds-primary); color: var(--ds-primary); }
 .act-method { margin: 2px 0 0; font-size: 12px; color: var(--ds-text-muted); }
+.act-download-error { margin: 10px 0 0; padding: 8px 12px; border: 1px solid var(--ds-accent-danger-line); border-radius: 6px; background: var(--ds-accent-danger-bg); color: var(--ds-accent-danger-ink); font-size: 13px; }
 </style>
+<noscript>
+  <style>
+    .act-rhythm-controls, #act-rhythm-description, #act-rhythm-tokens,
+    #act-tokens-kpi [data-token-value], #act-tokens-kpi [data-token-note],
+    .dsec[aria-labelledby="act-rhythm-h"] .act-chart__legend { display: none; }
+    #act-rhythm-sessions[hidden] { display: flex; }
+  </style>
+</noscript>
 {% endblock %}
 
-{# One bar per day of the period. `key` picks the series ("sessions" or
-   "prompts"); each track carries its own label + value so the hover tip and
-   the screen-reader table read the same numbers. Server-drawn, so it never
-   waits on a fetch. #}
-{% macro day_bars(series, key, unit, uid, short=False) %}
-{% set _max = (series | map(attribute=key) | max) or 1 %}
+{% macro day_bars(series, key, unit, uid, short=False, pending=False) %}
+{% set _max = 1 if pending else ((series | map(attribute=key) | max) or 1) %}
 {% set _n = series | length %}
 <div class="act-chart{% if short %} act-chart--short{% endif %}{% if _n > 31 %} act-chart--dense{% endif %}" id="act-chart-{{ uid }}" data-unit="{{ unit }}">
   {# The middle tick sits at exactly half height, so it is labelled only when
@@ -286,8 +301,8 @@
   <div class="act-chart__y" aria-hidden="true"><span>{{ _max }}</span><span>{% if _max is divisibleby 2 %}{{ (_max // 2) | int }}{% endif %}</span><span>0</span></div>
   <div class="act-chart__bars" role="img" aria-label="{{ unit | capitalize }} per day over the last {{ _n }} days; daily numbers are in the table that follows.">
     {% for d in series %}
-    {% set _v = d[key] %}
-    <div class="act-chart__track" data-label="{{ d.label }}" data-value="{{ _v }}">
+    {% set _v = 0 if pending else d[key] %}
+    <div class="act-chart__track" data-day="{{ d.day }}" data-label="{{ d.label }}" data-value="{{ _v }}">
       <div class="act-chart__bar{% if not _v %} is-zero{% endif %}" style="height: {{ ((_v / _max * 100) | round(1)) if _v else 0 }}%"></div>
     </div>
     {% endfor %}
@@ -298,7 +313,7 @@
 <table class="act-sr">
   <caption>Daily {{ unit }} for the selected period</caption>
   <thead><tr><th scope="col">Day</th><th scope="col">{{ unit | capitalize }}</th></tr></thead>
-  <tbody>{% for d in series %}<tr><td>{{ d.day }}</td><td>{{ d[key] }}</td></tr>{% endfor %}</tbody>
+  <tbody>{% for d in series %}<tr><td>{{ d.day }}</td><td>{{ 0 if pending else d[key] }}</td></tr>{% endfor %}</tbody>
 </table>
 {% endmacro %}
 
@@ -347,7 +362,7 @@
 {# `.activity-page` is the JS root; `data-days` / `data-view` are what the
    scripts below read, so the page and its fetches always agree on the period
    and the open view. #}
-<div class="activity-page" data-days="{{ period_days }}" data-view="{{ activity_view }}">
+<div class="activity-page" data-days="{{ period_days }}" data-view="{{ activity_view }}" data-end-day="{{ activity_strip.daily[-1].day }}">
 
   {# ── 1. Your activity ─────────────────────────────────────────────── #}
   <div class="act-sec-head">
@@ -359,6 +374,12 @@
   </div>
 
   <div class="act-metrics">
+    <div class="stat-card act-metric" id="act-tokens-kpi" aria-live="polite">
+      <div class="act-metric__top"><span class="stat-card__label">Tokens</span><span class="act-metric__ico">{{ ico.icon('layers', 15) }}</span></div>
+      <div class="stat-card__value" data-token-value>…</div>
+      <p class="act-metric__note" data-token-note>Loading token usage…</p>
+      <noscript><div class="stat-card__value">—</div><p class="act-metric__note">Enable JavaScript for token usage</p></noscript>
+    </div>
     <div class="stat-card act-metric">
       <div class="act-metric__top"><span class="stat-card__label">Active days</span><span class="act-metric__ico act-metric__ico--warm">{{ ico.icon('sparkle', 15) }}</span></div>
       <div class="stat-card__value">{{ activity_strip.active_days }}</div>
@@ -398,19 +419,38 @@
     </div>
   </section>
 
-  {% if activity_strip.sessions %}
   <div class="act-grid">
     <section class="dsec" aria-labelledby="act-rhythm-h">
       <div class="dsec-head">
         <span class="dsec-ico">{{ ico.icon('data', 14) }}</span>
         <div class="dsec-grow">
           <h3 id="act-rhythm-h">Your rhythm</h3>
-          <div class="dsec-sub">Sessions over time. Point at a day for its number.</div>
+          <div class="dsec-sub" id="act-rhythm-description">Tokens over time. Includes input, output, cache read and cache write.</div>
         </div>
-        <span class="act-chart__legend"><i></i>Sessions</span>
+        <span class="act-chart__legend"><i></i><span id="act-rhythm-legend">Tokens</span></span>
       </div>
       <div class="dsec-body">
-        {% if activity_strip.daily %}{{ day_bars(activity_strip.daily, 'sessions', 'sessions', 'sessions') }}{% endif %}
+        <noscript>
+          <p class="act-empty-line">Daily sessions are shown below. Enable JavaScript for token usage and metric selection.</p>
+        </noscript>
+        <fieldset class="act-seg act-rhythm-controls" aria-describedby="act-rhythm-description">
+          <legend class="act-sr">Your rhythm metric</legend>
+          {% for metric in ['sessions', 'tokens', 'prompts'] %}
+          <label><input class="act-sr" type="radio" name="activity-rhythm" value="{{ metric }}" aria-controls="act-rhythm-{{ metric }}"{% if metric == 'tokens' %} checked{% endif %}><span class="act-seg__item">{{ metric | capitalize }}</span></label>
+          {% endfor %}
+        </fieldset>
+        <div class="act-rhythm-panel" id="act-rhythm-sessions" hidden>
+          {% if activity_strip.daily_available %}{{ day_bars(activity_strip.daily, 'sessions', 'sessions', 'sessions') }}
+          {% else %}<p class="stats-error">Sessions data unavailable. Try reloading the page.</p>{% endif %}
+        </div>
+        <div class="act-rhythm-panel" id="act-rhythm-tokens" aria-live="polite" aria-busy="true">
+          <div class="stats-loading" data-state="loading">Loading token usage…</div>
+          <div data-state="ready" hidden>{{ day_bars(activity_strip.daily, 'tokens', 'tokens', 'rhythm-tokens', pending=True) }}</div>
+        </div>
+        <div class="act-rhythm-panel" id="act-rhythm-prompts" hidden>
+          {% if activity_strip.daily_available %}{{ day_bars(activity_strip.daily, 'prompts', 'prompts', 'rhythm-prompts') }}
+          {% else %}<p class="stats-error">Prompts data unavailable. Try reloading the page.</p>{% endif %}
+        </div>
       </div>
     </section>
 
@@ -444,7 +484,7 @@
           <div><strong>{{ activity_strip.prompts.prompted_sessions }}</strong><span>Prompted sessions</span></div>
           <div><strong>{{ activity_strip.prompts.per_session if activity_strip.prompts.per_session is not none else '–' }}</strong><span>Prompts per session</span></div>
         </div>
-        {% if activity_strip.daily and activity_strip.prompts.total %}{{ day_bars(activity_strip.daily, 'prompts', 'prompts', 'prompts', short=True) }}{% endif %}
+        {% if activity_strip.daily_available and activity_strip.prompts.total %}{{ day_bars(activity_strip.daily, 'prompts', 'prompts', 'prompts', short=True) }}{% endif %}
         <p class="act-def">A prompt is a message you typed, counted apart from tool activity and model calls. The average uses sessions that contain a prompt.</p>
       </div>
     </section>
@@ -475,7 +515,7 @@
       </div>
     </section>
   </div>
-  {% else %}
+  {% if not activity_strip.sessions %}
   <section class="dsec">
     <div class="dsec-body" style="padding-top: 18px;">
       {% if activity_strip.pending_sessions %}
@@ -566,8 +606,8 @@
           {% for team in activity_leaderboard.teams | sort(attribute="avg_active_days", reverse=True) %}
           <div class="act-team">
             <div class="act-team__top">
-              <span class="act-team__av act-team__av--{{ loop.index0 % 4 }}" aria-hidden="true">{{ (team.name.split(' ')[:2] | map('first') | join('')) | upper }}</span>
-              <span class="act-team__name"><strong>{{ team.name }}</strong><span>{{ team.members }} {{ 'member' if team.members == 1 else 'members' }}</span></span>
+              <span class="act-team__av act-team__av--{{ loop.index0 % 4 }}" aria-hidden="true">{{ team.initials }}</span>
+              <span class="act-team__name"><strong title="{{ team.name }}">{{ team.display_name }}</strong><span>{{ team.members }} {{ 'member' if team.members == 1 else 'members' }}</span></span>
               <span class="act-team__avg">{{ team.avg_active_days }}<small>days</small></span>
             </div>
             <div class="act-team__bar" aria-hidden="true"><span style="width: {{ ((team.avg_active_days / _top) * 100) | round(0) | int if _top else 0 }}%"></span></div>
@@ -628,6 +668,7 @@
               <tbody data-rows></tbody>
             </table>
           </div>
+          <p class="act-download-error" data-download-error role="alert" hidden></p>
           <p class="act-legend"><strong>Waiting</strong> means the session is on the server but has not been read yet (it runs every 15 minutes). <strong>0 facts</strong> after processing is normal for sessions that were mostly tool calls or coding.</p>
           <div class="stats-paginate">
             {{ ds.button('‹ Newer', variant='secondary', size='sm', type='button', attrs='data-action="prev"') }}
@@ -745,6 +786,7 @@
     const root = document.querySelector('.activity-page');
     if (!root) return;
     const DAYS = root.dataset.days || '30';
+    document.getElementById('act-tokens-kpi').setAttribute('aria-busy', 'true');
 
     function fmtNum(n) {
         if (n == null) return '—';
@@ -788,9 +830,14 @@
         return d.innerHTML;
     }
 
-    async function fetchJSON(url) {
+    async function fetchJSON(url, expectedDay) {
         const r = await fetch(url, { credentials: 'same-origin' });
         if (!r.ok) throw new Error('HTTP ' + r.status);
+        const responseDate = expectedDay && r.headers.get('Date');
+        if (responseDate && new Date(responseDate).toISOString().slice(0, 10) !== expectedDay) {
+            window.location.reload();
+            throw new Error('The date range changed. Reload the page.');
+        }
         return r.json();
     }
 
@@ -904,15 +951,121 @@
         loadSessions();
     });
 
-    // ── Tokens & cost ───────────────────────────────────────────────────
-    //    One fetch feeds two places: the summary panel up in "Your activity"
-    //    (total + cost + the four kinds) and the full breakdown view in the
-    //    record card.
+    function sessionDownloadError(status, change) {
+        if (change) {
+            const who = change.email || change.accountId;
+            return `You are now acting as ${who}, not as the account this page was opened for, so this session cannot be downloaded here. Reload the page, or exit view-as, to download your own sessions.`;
+        }
+        if (status === 404) return 'This session is no longer on the server, so there is nothing to download. Reload the page to refresh the list.';
+        if (status === 401) return 'Your sign-in has expired. Reload the page to sign in again.';
+        return `The download failed${status ? ` (HTTP ${status})` : ''}. Try again in a minute.`;
+    }
+
+    async function downloadSession(link) {
+        const errorEl = document.querySelector('#panel-sessions [data-download-error]');
+        errorEl.hidden = true;
+        errorEl.textContent = '';
+        const href = link.getAttribute('href');
+        let status = 0;
+        try {
+            const resp = await fetch(href, { credentials: 'same-origin', cache: 'no-store' });
+            status = resp.redirected ? 401 : resp.status;
+            if (resp.ok && !resp.redirected) {
+                const url = URL.createObjectURL(await resp.blob());
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = href.split('/').pop();
+                document.body.appendChild(a);
+                a.click();
+                a.remove();
+                setTimeout(() => URL.revokeObjectURL(url), 10000);
+                return;
+            }
+        } catch (_) {}
+        const change = window.AgnesIdentityWatch ? await window.AgnesIdentityWatch.check(true) : null;
+        errorEl.textContent = sessionDownloadError(status, change);
+        errorEl.hidden = false;
+    }
+
+    document.querySelector('#panel-sessions [data-rows]').addEventListener('click', (ev) => {
+        const link = ev.target.closest('a.dl-link');
+        if (!link) return;
+        ev.preventDefault();
+        downloadSession(link);
+    });
+
+    const rhythmMetrics = ['sessions', 'tokens', 'prompts'];
+    function rhythmFromUrl() {
+        const value = new URL(window.location.href).searchParams.get('rhythm');
+        return rhythmMetrics.includes(value) ? value : 'tokens';
+    }
+    function viewFromUrl() {
+        const params = new URL(window.location.href).searchParams;
+        const raw = (params.get('view') || params.get('tab') || '').trim().toLowerCase();
+        const aliases = { token: 'tokens', data: 'queries', syncs: 'sync' };
+        const name = Object.hasOwn(aliases, raw) ? aliases[raw] : raw;
+        return Object.hasOwn(loaders, name) ? name : 'sessions';
+    }
+    function syncActivityLinks(view) {
+        document.querySelectorAll('.act-period a, .act-views [data-view], [data-open-view]').forEach((a) => {
+            const url = new URL(a.getAttribute('href'), window.location.origin);
+            url.searchParams.set('rhythm', rhythmFromUrl());
+            if (a.closest('.act-period')) url.searchParams.set('view', view);
+            a.setAttribute('href', url.pathname + url.search + url.hash);
+        });
+    }
+    function activateRhythm(metric, pushUrl) {
+        if (pushUrl) {
+            const url = new URL(window.location.href);
+            url.searchParams.set('rhythm', metric);
+            history.pushState(null, '', url);
+        }
+        document.querySelectorAll('[name="activity-rhythm"]').forEach((input) => {
+            input.checked = input.value === metric;
+            document.getElementById('act-rhythm-' + input.value).hidden = input.value !== metric;
+        });
+        document.getElementById('act-rhythm-legend').textContent = metric[0].toUpperCase() + metric.slice(1);
+        const descriptions = {
+            sessions: 'Sessions over time. Point at a day for its number.',
+            tokens: 'Tokens over time. Includes input, output, cache read and cache write.',
+            prompts: 'Prompts over time. Questions and instructions you sent to an agent.',
+        };
+        document.getElementById('act-rhythm-description').textContent = descriptions[metric];
+        syncActivityLinks(document.querySelector('.act-views .is-active').dataset.view);
+    }
+    document.querySelectorAll('[name="activity-rhythm"]').forEach((input) => {
+        input.addEventListener('change', () => { if (input.checked) activateRhythm(input.value, true); });
+    });
+    function fillTokenRhythm(data) {
+        const panel = document.getElementById('act-rhythm-tokens');
+        const daily = new Map(data.daily.map((day) => [day.day, day.total]));
+        const tracks = [...panel.querySelectorAll('.act-chart__track')];
+        const values = tracks.map((track) => daily.get(track.dataset.day) || 0);
+        const max = Math.max(...values, 1);
+        const ticks = panel.querySelectorAll('.act-chart__y span');
+        ticks[0].textContent = fmtNum(max);
+        ticks[1].textContent = max % 2 === 0 ? fmtNum(max / 2) : '';
+        const rows = panel.querySelectorAll('tbody tr');
+        tracks.forEach((track, i) => {
+            const value = values[i];
+            track.setAttribute('data-value', String(value));
+            const bar = track.querySelector('.act-chart__bar');
+            bar.style.height = (value / max * 100) + '%';
+            bar.classList.toggle('is-zero', value === 0);
+            rows[i].children[1].textContent = String(value);
+        });
+        panel.setAttribute('aria-busy', 'false');
+        setReady(panel);
+    }
+
     function fillTokenSummary(data) {
         const sum = document.getElementById('act-tokens-summary');
-        if (!sum) return;
         const t = data.totals || {};
         const total = (t.input || 0) + (t.output || 0) + (t.cache_read || 0) + (t.cache_creation || 0);
+        const kpi = document.getElementById('act-tokens-kpi');
+        kpi.querySelector('[data-token-value]').textContent = fmtNum(total);
+        kpi.querySelector('[data-token-note]').textContent = 'Input, output and cache tokens';
+        kpi.setAttribute('aria-busy', 'false');
         const put = (key, text) => { const el = sum.querySelector(`[data-tok-sum="${key}"]`); if (el) el.textContent = text; };
         put('total', fmtNum(total));
         put('cost', fmtCost(t));
@@ -923,8 +1076,9 @@
     async function loadTokens() {
         const panel = document.getElementById('panel-tokens');
         try {
-            const data = await fetchJSON(`/api/me/stats/tokens?days=${DAYS}`);
+            const data = await fetchJSON(`/api/me/stats/tokens?days=${DAYS}`, root.dataset.endDay);
             fillTokenSummary(data);
+            fillTokenRhythm(data);
             for (const key of ['input', 'output', 'cache_read', 'cache_creation']) {
                 panel.querySelector(`[data-tok-total="${key}"]`).textContent = fmtNum(data.totals[key]);
             }
@@ -997,6 +1151,13 @@
             setError(panel, 'Could not load token data: ' + e.message);
             const sum = document.getElementById('act-tokens-summary');
             if (sum) setError(sum, 'Could not load token data.');
+            const kpi = document.getElementById('act-tokens-kpi');
+            kpi.querySelector('[data-token-value]').textContent = '—';
+            kpi.querySelector('[data-token-note]').textContent = 'Token usage unavailable';
+            kpi.setAttribute('aria-busy', 'false');
+            const rhythm = document.getElementById('act-rhythm-tokens');
+            rhythm.setAttribute('aria-busy', 'false');
+            setError(rhythm, 'Token usage unavailable. Try reloading the page.');
         }
     }
 
@@ -1107,13 +1268,8 @@
             // not replaceState, and `popstate` below re-opens the view the
             // restored URL names. Replacing the entry made Back leave the page.
             history.pushState({ view: name }, '', url);
-            // The period links keep the reader's view when the range changes.
-            document.querySelectorAll('.act-period a').forEach((a) => {
-                const u = new URL(a.getAttribute('href'), window.location.origin);
-                u.searchParams.set('view', name);
-                a.setAttribute('href', u.pathname + u.search);
-            });
         }
+        syncActivityLinks(name);
         ensureLoaded(name);
     }
 
@@ -1139,6 +1295,7 @@
 
     const initial = root.dataset.view;
     activate(initial && loaders[initial] ? initial : 'sessions', false);
+    activateRhythm(rhythmFromUrl(), false);
 
     // A new period is a full page load (every block is server-drawn for it),
     // and a reader who changed it from half-way down the page used to land
@@ -1157,17 +1314,12 @@
         }
     } catch (_) { /* storage off — the page opens at the top, as before */ }
 
-    // Back / Forward: open the view the restored URL names, without writing
-    // another history entry. The first entry carries no state, so it falls
-    // back to the URL's own `?view=` and then to the server-rendered default.
-    window.addEventListener('popstate', (ev) => {
-        const fromState = ev.state && ev.state.view;
-        const fromUrl = new URL(window.location.href).searchParams.get('view');
-        const name = fromState || fromUrl || initial;
-        activate(name && loaders[name] ? name : 'sessions', false);
+    window.addEventListener('popstate', () => {
+        activate(viewFromUrl(), false);
+        activateRhythm(rhythmFromUrl(), false);
     });
     // The summary panel needs the token read whichever view is open.
-    if (document.getElementById('act-tokens-summary')) ensureLoaded('tokens');
+    ensureLoaded('tokens');
 })();
 </script>
 {% endblock %}

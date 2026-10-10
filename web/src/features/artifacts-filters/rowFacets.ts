@@ -1,0 +1,118 @@
+import type { Facet, FacetMatch } from '../../patterns/facets'
+import type { ArtifactRowData } from './types'
+import { accessShort, ownerName } from './columns'
+import { DRAFT, FINAL, LIVE_DATA, STATIC_DATA, YOU, type FacetKey, type Place } from './state'
+
+const DAY_MS = 86_400_000
+
+export const EDITED = ['Today', 'Last 7 days', 'Last 30 days', 'Older than 30 days'] as const
+
+function startOfDay(date: Date): number {
+  return new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime()
+}
+
+export function editedBuckets(iso: string | null | undefined, now: Date): string[] {
+  if (!iso) return []
+  const at = new Date(iso).getTime()
+  if (Number.isNaN(at)) return []
+  const age = now.getTime() - at
+  const out: string[] = []
+  if (at >= startOfDay(now)) out.push('Today')
+  if (age <= 7 * DAY_MS) out.push('Last 7 days')
+  if (age <= 30 * DAY_MS) out.push('Last 30 days')
+  else out.push('Older than 30 days')
+  return out
+}
+
+const ACCESS = ['Private', 'Selected', 'Everyone', 'Public link'] as const
+const COMMENTS = ['Has open comments', 'No open comments'] as const
+
+export type RowFacet = Facet<ArtifactRowData> & { key: FacetKey }
+
+export interface TagMatch {
+  match: FacetMatch
+  onMatchChange: (match: FacetMatch) => void
+  topicMatch?: FacetMatch
+  onTopicMatchChange?: (match: FacetMatch) => void
+}
+
+export function rowFacets(
+  me: string | null,
+  place: Place,
+  tagMatch?: TagMatch,
+  now = new Date(),
+): RowFacet[] {
+  const facets: RowFacet[] = [
+    {
+      key: 'tags',
+      label: 'Tags',
+      values: (row) => row.my_tags ?? [],
+      multi: true,
+      match: tagMatch?.match ?? 'all',
+      onMatchChange: tagMatch?.onMatchChange,
+      matchLabel: 'Show artifacts with',
+    },
+    {
+      key: 'state',
+      label: 'Status',
+      values: (row) => (row.status === 'final' ? [FINAL] : row.status === 'draft' ? [DRAFT] : []),
+      order: [DRAFT, FINAL],
+      options: [DRAFT, FINAL],
+    },
+    {
+      key: 'data',
+      label: 'Data',
+      values: (row) => [row.data_mode && row.data_mode !== 'none' ? LIVE_DATA : STATIC_DATA],
+      order: [LIVE_DATA, STATIC_DATA],
+      options: [LIVE_DATA, STATIC_DATA],
+    },
+    {
+      key: 'owner',
+      label: 'Owner',
+      values: (row) => [ownerName(row, me)],
+      order: [YOU],
+    },
+    {
+      key: 'agent',
+      label: 'Agent',
+      values: (row) => (row.created_by_agent_name ? [row.created_by_agent_name] : []),
+    },
+    {
+      key: 'topic',
+      label: 'Topic',
+      values: (row) => row.all_topics ?? [],
+      multi: true,
+      match: tagMatch?.topicMatch ?? 'any',
+      onMatchChange: tagMatch?.onTopicMatchChange,
+      matchLabel: 'Show artifacts with',
+    },
+    {
+      key: 'access',
+      label: 'Access',
+      values: (row) => {
+        const label = accessShort(row)
+        return label ? [label] : []
+      },
+      order: ACCESS,
+      options: ACCESS,
+    },
+    {
+      key: 'edited',
+      label: 'Edited',
+      values: (row) => editedBuckets(row.updated_at, now),
+      order: EDITED,
+      options: EDITED,
+      single: true,
+    },
+    {
+      key: 'comments',
+      label: 'Comments',
+      values: (row) => [(row.open_comments ?? 0) > 0 ? 'Has open comments' : 'No open comments'],
+      order: COMMENTS,
+      options: COMMENTS,
+    },
+  ]
+  return facets.filter(
+    (f) => !(place === 'mine' && f.key === 'owner') && !(place === 'trash' && f.key === 'state'),
+  )
+}

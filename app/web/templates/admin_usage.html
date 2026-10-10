@@ -1,7 +1,7 @@
 {% extends "base_admin_page.html" %}
 {% block title %}Telemetry — Admin{% endblock %}
 
-{% set page_hero_eyebrow = "Activity Center" %}
+{% set page_hero_eyebrow = "Activity center" %}
 {% set page_hero_title = "Telemetry" %}
 {% set page_hero_plain = True %}
 {% set page_hero_subtitle = "Claude Code tool / skill / agent / slash-command invocations across users." %}
@@ -15,7 +15,7 @@
    nav link cold). #}
 <style>
 .obs-page { font: 14px/1.5 var(--font-sans, system-ui); color: var(--text-primary, #111827); }
-.obs-topbar { display: flex; align-items: flex-start; justify-content: space-between; gap: 24px;
+.obs-topbar { display: flex; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; gap: 24px;
   padding: 12px 0 20px; border-bottom: 1px solid var(--border, #e5e7eb); margin-bottom: 16px; }
 .obs-topbar-left { flex: 1; min-width: 0; }
 .obs-subtitle { margin: 0 0 10px; color: var(--text-secondary, #6b7280); font-size: 13px; max-width: 720px; }
@@ -57,10 +57,9 @@
 .obs-table-wrap { border: 1px solid var(--border, #e5e7eb); border-radius: 8px;
   overflow: hidden; background: var(--surface, #fff); }
 .obs-table { width: 100%; border-collapse: collapse; font-size: 13px; }
-.obs-table thead th { text-align: left; padding: 10px 12px; background: var(--border-light, #f3f4f6);
-  border-bottom: 1px solid var(--border, #e5e7eb); font-weight: 600;
-  color: var(--text-secondary, #6b7280); font-size: 11px;
-  text-transform: uppercase; letter-spacing: 0.4px; white-space: nowrap; }
+.obs-table thead th { text-align: left; padding: 10px 12px; background: var(--ds-surface);
+  border-bottom: 1px solid var(--border, #e5e7eb); font-weight: 500;
+  color: var(--text-secondary, #6b7280); font-size: 12px; white-space: nowrap; }
 .obs-table thead th button { background: none; border: 0; padding: 0; font: inherit; color: inherit;
   cursor: pointer; display: inline-flex; align-items: center; gap: 4px;
   text-transform: inherit; letter-spacing: inherit; }

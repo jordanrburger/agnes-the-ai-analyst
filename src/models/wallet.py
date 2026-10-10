@@ -45,6 +45,9 @@ class Wallet(Base):
     status_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     scan_checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     scan_cursor_time: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    scan_failure: Mapped[str | None] = mapped_column(String, nullable=True)
+    scan_failed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    scan_failure_detail: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = _ts()
     updated_at: Mapped[datetime] = _ts()
 
@@ -94,6 +97,7 @@ class SpendingMandate(Base):
     revoked_by: Mapped[str | None] = mapped_column(String, nullable=True)
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     revoke_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    revision: Mapped[int] = mapped_column(Integer, server_default=text("1"), nullable=False)
     created_at: Mapped[datetime] = _ts()
     updated_at: Mapped[datetime] = _ts()
 
@@ -110,6 +114,24 @@ class SpendingMandate(Base):
         ),
         Index("ix_spending_mandates_agent", "agent_id", "status"),
         Index("ix_spending_mandates_funder", "funding_user_id", "status"),
+    )
+
+
+class SpendingMandateSpender(Base):
+    __tablename__ = "spending_mandate_spenders"
+
+    mandate_id: Mapped[str] = mapped_column(String, primary_key=True)
+    principal_type: Mapped[str] = mapped_column(String, primary_key=True)
+    principal_id: Mapped[str] = mapped_column(String, primary_key=True)
+    added_by: Mapped[str] = mapped_column(String, nullable=False)
+    added_at: Mapped[datetime] = _ts()
+
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["mandate_id"], ["spending_mandates.id"], name="fk_mandate_spenders_mandate", ondelete="CASCADE"
+        ),
+        CheckConstraint("principal_type IN ('user', 'group')", name="ck_mandate_spenders_type"),
+        Index("ix_mandate_spenders_principal", "principal_type", "principal_id"),
     )
 
 
@@ -149,6 +171,7 @@ class WalletPurchase(Base):
     mandate_id: Mapped[str] = mapped_column(String, nullable=False)
     merchant_id: Mapped[str | None] = mapped_column(String, nullable=True)
     funding_user_id: Mapped[str] = mapped_column(String, nullable=False)
+    spent_by_user_id: Mapped[str] = mapped_column(String, nullable=False)
     agent_id: Mapped[str] = mapped_column(String, nullable=False)
     session_id: Mapped[str | None] = mapped_column(String, nullable=True)
     turn_id: Mapped[str | None] = mapped_column(String, nullable=True)
@@ -210,13 +233,14 @@ class WalletPurchase(Base):
         ),
         UniqueConstraint("nonce", name="uq_wallet_purchases_nonce"),
         UniqueConstraint("access_credential_id", name="uq_wallet_purchases_access_credential"),
-        UniqueConstraint("funding_user_id", "idempotency_key", name="uq_wallet_purchases_idempotency"),
+        UniqueConstraint("spent_by_user_id", "idempotency_key", name="uq_wallet_purchases_idempotency"),
         Index("ix_wallet_purchases_mandate_state", "mandate_id", "state"),
         Index("ix_wallet_purchases_user_reserved", "funding_user_id", "reserved_at"),
         Index("ix_wallet_purchases_merchant_reserved", "merchant_id", "reserved_at"),
         Index("ix_wallet_purchases_state_reserved", "state", "reserved_at"),
         Index("ix_wallet_purchases_reserved_id", text("reserved_at DESC"), text("id DESC")),
         Index("ix_wallet_purchases_amount_id", text("amount_atomic DESC"), text("id DESC")),
+        Index("ix_wallet_purchases_session_turn", "session_id", "turn_id"),
     )
 
 

@@ -506,111 +506,6 @@ class TestTableRegistrySyncBehavioral:
 
 
 # ---------------------------------------------------------------------------
-# Cluster 3: Memory (Knowledge items)
-# ---------------------------------------------------------------------------
-
-
-class TestMemoryBehavioral:
-    """Memory create/delete mutations land in the correct backend."""
-
-    COVERED_ROUTES = {
-        "POST /api/memory",
-        "POST /api/memory/admin/reject",
-        "PATCH /api/memory/admin/{item_id}",
-    }
-
-    def test_create_knowledge_item_persists_to_active_backend(self, seeded_app_both):
-        """POST /api/memory → 201; knowledge_repo().get_by_id confirms row. [+neg-duck]"""
-        s = seeded_app_both
-        backend = s["backend"]
-        client = s["client"]
-
-        r = client.post(
-            "/api/memory",
-            json={
-                "title": "Behavioral memory item",
-                "content": "This is the content of the behavioral memory item used in tests.",
-                "category": "process",
-            },
-            headers=_admin_headers(s),
-        )
-        assert r.status_code == 201, r.text
-        item_id = r.json()["id"]
-
-        from src.repositories import knowledge_repo
-
-        assert_only_in_active_backend(
-            repo_read=lambda: knowledge_repo().get_by_id(item_id),
-            backend=backend,
-            duckdb_probe=lambda: _duck_probe("knowledge_items", "id", item_id),
-        )
-
-    def test_delete_knowledge_item_removes(self, seeded_app_both):
-        """POST create → admin action removes / archives item from active backend."""
-        s = seeded_app_both
-        client = s["client"]
-
-        # Create item
-        r = client.post(
-            "/api/memory",
-            json={
-                "title": "To be removed",
-                "content": "This item will be rejected/revoked in the test flow.",
-                "category": "process",
-            },
-            headers=_admin_headers(s),
-        )
-        assert r.status_code == 201, r.text
-        item_id = r.json()["id"]
-
-        # Use admin reject endpoint; item_id is a query param, not in the JSON body.
-        rr = client.post(
-            f"/api/memory/admin/reject?item_id={item_id}",
-            json={},
-            headers=_admin_headers(s),
-        )
-        assert rr.status_code in (200, 204), rr.text
-
-        from src.repositories import knowledge_repo
-
-        item = knowledge_repo().get_by_id(item_id)
-        # After reject the item still exists but with rejected status
-        assert item is not None
-        assert item.get("status") == "rejected"
-
-    def test_update_knowledge_item_persists(self, seeded_app_both):
-        """PATCH /api/memory/admin/{item_id} → updated content reflects in repo."""
-        s = seeded_app_both
-        client = s["client"]
-
-        r = client.post(
-            "/api/memory",
-            json={
-                "title": "Item to update",
-                "content": "Original content before update.",
-                "category": "process",
-            },
-            headers=_admin_headers(s),
-        )
-        assert r.status_code == 201, r.text
-        item_id = r.json()["id"]
-
-        new_title = "Updated title for behavioral test"
-        rp = client.patch(
-            f"/api/memory/admin/{item_id}",
-            json={"title": new_title},
-            headers=_admin_headers(s),
-        )
-        assert rp.status_code == 200, rp.text
-
-        from src.repositories import knowledge_repo
-
-        updated = knowledge_repo().get_by_id(item_id)
-        assert updated is not None
-        assert updated.get("title") == new_title, f"Expected title {new_title!r}, got {updated.get('title')!r}"
-
-
-# ---------------------------------------------------------------------------
 # Cluster 4: Store (entities, submissions, install/uninstall)
 # ---------------------------------------------------------------------------
 
@@ -1304,10 +1199,6 @@ class TestToolProjectionMapBehavioral:
     that were sitting right there.
     """
 
-    COVERED_ROUTES = {
-        "PUT /api/admin/mcp-tools/{tool_id}/projection-map",
-    }
-
     @staticmethod
     def _register_tool(client, headers):
         src = client.post(
@@ -1394,10 +1285,6 @@ class TestToolProjectionMapBehavioral:
 
 
 class TestToolUpdateSourceIdBehavioral:
-    COVERED_ROUTES = {
-        "PUT /api/admin/mcp-tools/{tool_id}",
-    }
-
     @pytest.mark.parametrize("bad", ["", "   ", None])
     def test_blank_or_null_source_id_is_rejected(self, seeded_app_both, bad):
         s = seeded_app_both
@@ -1460,14 +1347,6 @@ class TestToolUpdateSourceIdBehavioral:
 
 
 class TestFactsReadSurfaceSmoke:
-    COVERED_ROUTES = {
-        "POST /api/graph/search",
-        "POST /api/graph/neighbors",
-        "POST /api/graph/edges",
-        "GET /api/graph/{subject_id}/claims",
-        "GET /api/graph/facets",
-    }
-
     def test_flag_off_404s_every_read_route(self, seeded_app_both):
         """graph.enabled defaults off — the whole router disappears, on
         either backend."""
@@ -1754,10 +1633,6 @@ class TestFactsGraphCountsSmoke:
     non-blocking proof.
     """
 
-    COVERED_ROUTES = {
-        "GET /api/admin/sharepoint/connections/{connection_id}/facts-graph-counts",
-    }
-
     def _connection(self, cid="sp-graph-counts-smoke", scopes=None):
         from src.repositories import source_connections_repo
 
@@ -1852,10 +1727,6 @@ class TestFactsResetNoClaimsSmoke:
     proves the HTTP wiring, the 401/404 shape, and the PG-only fail-clean
     shape.
     """
-
-    COVERED_ROUTES = {
-        "POST /api/admin/sharepoint/connections/{connection_id}/facts/reset-no-claims",
-    }
 
     def _connection(self, cid="sp-facts-reset-smoke"):
         from src.repositories import source_connections_repo
@@ -1991,13 +1862,6 @@ class TestFactsResetNoClaimsSmoke:
 
 
 class TestFactsWriteSurfaceSmoke:
-    COVERED_ROUTES = {
-        "POST /api/graph/ingest",
-        "PUT /api/graph/corrections/{subject_kind}/{subject_id}",
-        "DELETE /api/graph/corrections/{subject_kind}/{subject_id}",
-        "GET /api/graph/corrections",
-    }
-
     def test_flag_off_404s_all_four_routes(self, seeded_app_both):
         s = seeded_app_both
         client, headers = s["client"], _admin_headers(s)

@@ -19,7 +19,7 @@ from src.sql_ident import quote_ident
 from tests.remote import _corpus
 from tests.remote._admin import delete_action
 from tests.remote._client import RemoteClient, brief, json_or_none
-from tests.remote._config import VOLUME_HEAVY, RemoteConfig, get_config
+from tests.remote._config import RemoteConfig, get_config
 from tests.remote._content_collections import create_collection
 from tests.remote._seed import GROUP_A, TERMINAL_FILE_STATUSES, Seeder, SeedError
 
@@ -32,13 +32,8 @@ HEAVY_SIZES = ("m",)
 METRIC_SIZE = "s"
 SAMPLE_FORMAT = "csv"
 FILE_LIST_LIMIT = 200
-MEMORY_LIST_PAGE = 100
 GRANTED_PERSONA = "analyst_a"
 PACKAGE_RESOURCE = "data_package"
-
-
-def sample_sizes() -> tuple[str, ...]:
-    return STANDARD_SIZES + (HEAVY_SIZES if get_config().volume == VOLUME_HEAVY else ())
 
 
 def agnes_entries(kind: str | None = None) -> list[dict]:
@@ -170,54 +165,12 @@ def _memory_entry() -> dict:
     return found[0]
 
 
-def memory_facts() -> dict:
-    return yaml.safe_load(_corpus.corpus_path(_memory_entry()["path"]).read_text(encoding="utf-8"))
-
-
-def memory_domain_slug(prefix: str, slug: str) -> str:
-    return f"{prefix}{slug}"
-
-
-def memory_category(prefix: str, category: str) -> str:
-    return f"{prefix}{category}"
-
-
 def memory_domains(prefix: str) -> list[dict]:
+    domains = yaml.safe_load(_corpus.corpus_path(_memory_entry()["path"]).read_text(encoding="utf-8"))["domains"]
     return [
-        {
-            "slug": memory_domain_slug(prefix, d["slug"]),
-            "name": f"{prefix}{d['name']}",
-            "description": d.get("description"),
-        }
-        for d in memory_facts()["domains"]
+        {"slug": f"{prefix}{d['slug']}", "name": f"{prefix}{d['name']}", "description": d.get("description")}
+        for d in domains
     ]
-
-
-def memory_items(prefix: str) -> list[dict]:
-    return [
-        {
-            "key": item["key"],
-            "title": f"{prefix}{item['title']}",
-            "content": item["content"],
-            "category": memory_category(prefix, item["category"]),
-            "domain": memory_domain_slug(prefix, item["domain"]),
-            "tags": list(item.get("tags") or []),
-            "entities": list(item.get("entities") or []),
-        }
-        for item in memory_facts()["items"]
-    ]
-
-
-def memory_near_duplicates() -> dict[str, str]:
-    return {pair["duplicate"]: pair["original"] for pair in memory_facts()["near_duplicates"]}
-
-
-def memory_contradictions() -> list[tuple[str, str]]:
-    return [(pair["a"], pair["b"]) for pair in memory_facts()["contradictions"]]
-
-
-def memory_request(item: dict) -> dict:
-    return {k: item[k] for k in ("title", "content", "category", "tags", "domain", "entities")}
 
 
 def run_tag(cfg: RemoteConfig) -> str:
@@ -561,18 +514,3 @@ def wait_for_catalog(client: RemoteClient, table_ids: set[str], *, timeout_s: fl
         if table_ids <= listed or time.monotonic() > deadline:
             return listed & table_ids
         time.sleep(interval_s)
-
-
-def memory_list(client: RemoteClient, **params: Any) -> list[dict]:
-    items: list[dict] = []
-    page = 1
-    while True:
-        response = client.get("/api/memory", params={**params, "page": page, "per_page": MEMORY_LIST_PAGE})
-        if response.status_code != 200:
-            raise SeedError(f"list memory: {brief(response)}")
-        body = json_or_none(response) or {}
-        batch = [i for i in body.get("items") or [] if isinstance(i, dict)]
-        items += batch
-        if page >= int(body.get("total_pages") or 1) or not batch:
-            return items
-        page += 1

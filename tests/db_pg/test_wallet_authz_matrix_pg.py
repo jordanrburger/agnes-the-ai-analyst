@@ -137,6 +137,7 @@ def env(tmp_path, monkeypatch, pg_engine):
         },
         now=datetime.now(UTC),
         settings=ReservationSettings(duplicate_window_s=600, max_purchase_atomic=10 * USD, reserved_lease_s=60),
+        expected_mandate_revision=None,
     )
     repo.enqueue_notice("matrix", "wallet.low_balance", {"grant": "wallet"}, {"balance_atomic": USD})
     with pg_engine.begin() as conn:
@@ -275,7 +276,7 @@ def test_access_usage_reads_for_finance_readers(env):
     cred, _ = wallet_access_repo().open_operation(
         adapter="apify",
         buying_agent_id="ag_other",
-        funding_user_id="plain1",
+        manager_user_id="plain1",
         idempotency_key=uuid.uuid4().hex,
         fingerprint="f",
         amount_atomic=USD,

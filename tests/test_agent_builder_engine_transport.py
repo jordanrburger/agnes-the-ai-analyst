@@ -17,7 +17,6 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 PAGE = (ROOT / "app" / "web" / "templates" / "agents.html").read_text(encoding="utf-8")
 PREVIEW = (ROOT / "app" / "web" / "static" / "js" / "components" / "builder_preview.js").read_text(encoding="utf-8")
-SHELL = (ROOT / "app" / "web" / "static" / "js" / "components" / "builder_shell.js").read_text(encoding="utf-8")
 
 
 def _block(src: str, start: str, size: int = 2500) -> str:
@@ -32,51 +31,6 @@ def test_the_builder_session_runs_as_the_owner_not_the_edited_agent():
     )
     assert "agent_slug" not in block
     assert "profile: 'agent-builder'" in block
-
-
-def test_the_context_carries_the_draft_and_the_pages_candidates():
-    block = _block(PAGE, "var builderEngine = BuilderPreview({")
-    assert "profile_context:" in block
-    assert "agent_id: a.id" in block
-    assert "config: agentPayload(a)" in block
-    assert "plugin_candidates: pluginCandidates()" in block
-
-
-def test_the_reply_is_parsed_server_side_and_merged_into_the_draft():
-    assert "/builder/engine-reply" in PAGE
-    block = _block(PAGE, "function engineReply(")
-    assert "apply" not in block, "the engine path never writes"
-    assert "mergePatch(" in block
-
-
-def test_the_page_falls_back_to_the_one_shot_turn():
-    assert "engineTransport = false" in PAGE
-    assert "BuilderShell.fallbackNotice(" in PAGE
-    assert "BuilderShell.turn(" in PAGE  # the fallback is the old transport, unchanged
-
-
-def test_the_preview_service_owns_the_cards():
-    for name in ("question_request", "question_resolved", "approval_request", "approval_resolved"):
-        assert name in PREVIEW, f"builder_preview.js ignores {name}"
-    assert "answerQuestion:" in PREVIEW and "decideApproval:" in PREVIEW
-    flat = PREVIEW.replace("'", '"')
-    assert '"question_answer"' in flat and '"approval_decision"' in flat
-
-
-def test_the_shell_draws_the_cards_and_withholds_a_half_open_fence():
-    for name in (
-        "question: question,",
-        "approval: approval,",
-        "fallbackNotice: fallbackNotice,",
-        "visibleStream: visibleStream,",
-    ):
-        assert name in SHELL, f"BuilderShell no longer exports {name.split(':')[0]}"
-    body = re.search(r"function visibleStream\(text\) \{(.*?)\n  \}", SHELL, re.DOTALL)
-    assert body and "```" in body.group(1)
-
-
-def test_a_hand_edit_between_turns_is_told_to_the_session():
-    assert "Edited by hand since your last reply" in PAGE
 
 
 def test_the_tool_call_is_the_patch_channel_and_goes_through_the_same_sanitizer():

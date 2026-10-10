@@ -39,6 +39,9 @@
     flex-direction: column; align-items: flex-end; align-self: flex-start;
     gap: 10px; width: auto; max-width: none;
   }
+  @media (max-width: 560px) {
+    .plugin-detail .detail-hero__actions { align-items: flex-start; }
+  }
   .plugin-detail .tagline {
     font-size: 14.5px; line-height: 1.55;
     color: rgba(255, 255, 255, 0.92); margin: 6px 0 0;
@@ -326,7 +329,7 @@
     .plugin-detail .use-cases-grid { grid-template-columns: 1fr; }
   }
   .plugin-detail .use-case-card {
-    border: 1px solid var(--border); border-radius: 10px;
+    border: 1px solid var(--border); border-radius: var(--ds-radius-card);
     padding: 14px 16px;
     background: var(--surface-alt);
     display: flex; flex-direction: column; gap: 8px;
@@ -530,7 +533,7 @@
   .plugin-detail .inner-card {
     display: flex; flex-direction: column;
     background: var(--card-bg); border: 1px solid var(--border);
-    border-radius: 10px; overflow: hidden; cursor: pointer;
+    border-radius: var(--ds-radius-card); overflow: hidden; cursor: pointer;
     transition: all 0.15s ease; text-decoration: none; color: inherit;
   }
   .plugin-detail .inner-card:hover {
@@ -640,8 +643,7 @@
   .plugin-detail .substruct table { width: 100%; border-collapse: collapse; font-size: 13px; }
   .plugin-detail .substruct th {
     text-align: left;
-    font-size: 11px; font-weight: 600; color: var(--text-secondary);
-    text-transform: uppercase; letter-spacing: 0.5px;
+    font-size: 12px; font-weight: 500; color: var(--ds-text-muted);
     padding: 8px 10px; border-bottom: 1px solid var(--border);
   }
   .plugin-detail .substruct td {
@@ -731,7 +733,7 @@
   {% if entity and (is_owner or is_admin) %}
     {{ detail.store_menu(entity, is_owner=is_owner, is_admin=is_admin,
                          edit_in_flight=edit_in_flight, own_private=own_private,
-                         before=_cowork) }}
+                         owner_may_withdraw=owner_may_withdraw, before=_cowork) }}
   {% else %}
     {{ detail.menu(_cowork) }}
   {% endif %}
@@ -1327,57 +1329,42 @@
   }
   renderInstallState(!!d.installed);
 
-  // ── Cowork export link ────────────────────────────────────────────
-  // Curated plugins map cleanly to a served prefixed_name
-  // (<marketplace_id>-<plugin_name>); store-type plugins use store-<id>.
-  // Skill/agent flea entities are folded into the shared "flea" bundle
-  // and have no standalone per-plugin zip, so the button stays hidden
-  // for them. The endpoint 404s anything not in the caller's grant set.
-  (function wireCowork() {
-    const btn = document.getElementById('cowork-btn');
-    if (!btn) return;
-    let prefixed = null;
-    if (source === 'curated' && marketplaceId && pluginName) {
-      prefixed = `${marketplaceId}-${pluginName}`;
-    } else if (d.prefixed_name) {
-      prefixed = d.prefixed_name;
-    } else if (source === 'flea' && d.type === 'plugin' && entityId) {
-      prefixed = `store-${entityId}`;
+  const coworkBtn = document.getElementById('cowork-btn');
+  const coworkItem = document.getElementById('cowork-menu-item');
+  let coworkName = null;
+  if (coworkItem) {
+    coworkItem.addEventListener('click', () => {
+      if (!coworkName) return;
+      const a = document.createElement('a');
+      a.href = `/marketplace/cowork/${encodeURIComponent(coworkName)}.zip`;
+      a.download = `${coworkName}.zip`;
+      a.click();
+    });
+  }
+  function renderCowork(prefixed) {
+    if (!coworkBtn) return;
+    coworkName = prefixed || null;
+    if (coworkName) {
+      coworkBtn.href = `/marketplace/cowork/${encodeURIComponent(coworkName)}.zip`;
+      coworkBtn.setAttribute('download', `${coworkName}.zip`);
+      coworkBtn.hidden = coworkBtn.dataset.menuMirrored === '1';
+    } else {
+      coworkBtn.hidden = true;
+      coworkBtn.removeAttribute('href');
     }
-    if (!prefixed) {
-      // No standalone zip for this bundle. Cowork may be the menu's ONLY
-      // item (a curated plugin the caller neither owns nor administers), and
-      // a "⋮" that opens onto nothing is worse than no "⋮" — so the trigger
-      // goes with its last item.
-      const menu = document.querySelector('.detail-menu');
-      if (menu && ![...menu.querySelectorAll('.detail-menu__item')].some(i => !i.hidden)) {
-        menu.hidden = true;
-      }
-      return;
+    if (coworkItem) coworkItem.hidden = !coworkName;
+    const menu = document.querySelector('.detail-menu');
+    if (menu) menu.hidden = ![...menu.querySelectorAll('.detail-menu__item')].some(i => !i.hidden);
+  }
+  renderCowork(d.prefixed_name);
+  async function refreshCowork() {
+    try {
+      const r = await fetch(apiURL);
+      if (r.ok) renderCowork((await r.json()).prefixed_name);
+    } catch (e) {
+      renderCowork(null);
     }
-    const href = `/marketplace/cowork/${encodeURIComponent(prefixed)}.zip`;
-    const filename = `${prefixed}.zip`;
-    // Pin the saved filename client-side so a cached 304 (no
-    // Content-Disposition) can't reuse a stale download name.
-    btn.href = href;
-    btn.setAttribute('download', filename);
-    // Under the redesign Cowork is a secondary path, so it lives in the
-    // header's overflow menu rather than as a second prominent button. The
-    // menu item is a <button> the shared `menu()` macro emitted, so it is
-    // wired to the same URL here instead of being a second <a> to maintain.
-    const item = document.getElementById('cowork-menu-item');
-    if (item) {
-      item.hidden = false;
-      item.addEventListener('click', () => {
-        const a = document.createElement('a');
-        a.href = href;
-        a.download = filename;
-        a.click();
-      });
-    }
-    // The header button stays hidden wherever the menu mirrors it.
-    btn.hidden = btn.dataset.menuMirrored === '1';
-  })();
+  }
 
   // v32+ quarantine: when the entity is non-approved (only owner +
   // admin land here in that state — gated server-side), disable the
@@ -1463,6 +1450,7 @@
     const r = await fetch(installURL, { method: 'POST' });
     if (!r.ok) { await alertModal('Add failed (' + r.status + ')'); return; }
     renderInstallState(true);
+    refreshCowork();
     setHintTitle('added');
     showHint();
   });
@@ -1471,6 +1459,7 @@
     const r = await fetch(installURL, { method: 'DELETE' });
     if (!r.ok) { await alertModal('Remove failed (' + r.status + ')'); return; }
     renderInstallState(false);
+    refreshCowork();
     setHintTitle('removed');
     showHint();
   });
@@ -1495,7 +1484,7 @@
         await alertModal((opts.hard ? 'Hard delete' : 'Archive') + ' failed (' + r.status + ')');
         return;
       }
-      window.location = '/marketplace?tab=flea';
+      if (window.AgnesNav) window.AgnesNav.go('/marketplace?tab=flea'); else window.location = '/marketplace?tab=flea';
     });
   }
   bindDelete('owner-archive-btn', {

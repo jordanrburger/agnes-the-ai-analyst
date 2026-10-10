@@ -18,3 +18,4 @@ export type IssueQueueStatus = 'active' | 'resolved' | 'all'
 
 export type IssueDetail = components['schemas']['IssueDetail']
 export type IssueComment = components['schemas']['IssueComment']
+export type IssueCommentUpload = components['schemas']['IssueCommentUpload']

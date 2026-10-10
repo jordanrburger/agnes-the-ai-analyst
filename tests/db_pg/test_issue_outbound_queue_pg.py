@@ -35,6 +35,8 @@ from tests.db_pg._issue_helpers import file_report as _file
 from tests.db_pg._issue_helpers import ids as _ids
 from tests.db_pg._issue_helpers import repo as _repo
 
+pytestmark = pytest.mark.parametrize("state_backend", ["pg"], indirect=True)
+
 
 def _auth(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}

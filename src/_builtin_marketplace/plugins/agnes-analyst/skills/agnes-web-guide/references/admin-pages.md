@@ -72,6 +72,10 @@ who receives it:
   how much of the owner's access it reaches, which groups can use it and
   whether agent tokens are still live for it. Flags agents whose owner has
   left; an admin can revoke an agent's tokens or delete it from here.
+  The Requests tab (`/admin/agents/requests`) lists agent share requests
+  waiting for a decision (Approve, or Decline with an optional reason); items
+  leave it once decided. An agent with a waiting request shows a "Share
+  pending" chip that leads there.
 - `/admin/store/lint` — advisory quality findings on published skills (body
   size, weak trigger phrasing, likely duplicates). Never blocks publication.
   No sidebar row — reached from the Submissions queue's toolbar.
@@ -81,7 +85,13 @@ who receives it:
   Postgres app-state backend (issue reports are a Postgres-only table
   pair) — no sidebar row and the page redirects home on a DuckDB-backed
   instance.
-- `/admin/corporate-memory` — corporate-memory domains and their content; a knowledge item's **Follow-ups** field (`prompt @ table:id, metric:id`) holds the prompts the chat offers as a memory chip under answers that cite those sources.
+- `/admin/corporate-memory` — the memory-domains admin: create, edit, share,
+  delete and restore the domains that group corporate memory items. It does
+  not show or review the items themselves: proposals are reviewed with
+  `agnes admin memory proposals list|show|approve|reject` and items retired
+  with `agnes admin memory items list|show|retire` (or the matching
+  `/api/memory/proposals*` and `/api/memory/items*` routes); there is no web
+  review page yet.
 
 Four pages in this section are **hidden by default** — they redirect home and
 have no sidebar row unless the instance turned them back on, so do not send
@@ -132,8 +142,9 @@ anyone to one without checking `/admin/server-config` first. Each is one flag
   funding, and each person's own notice email setting). Send the user
   straight to the section or record they need.
 - `/admin/mcp-sources` — external MCP servers offered to users, and
-  per-tool grants. "+ Add MCP source" walks the connection, reads the server's
-  tool list, and grants it in one pass. A saved source with `auth_method=oauth`
+  per-tool grants. "+ Connect an MCP server" opens a catalog of popular
+  servers, connects the one picked, reads its tool list, and grants it in one
+  pass; a server that is not listed is added by URL from the catalog's footer. A saved source with `auth_method=oauth`
   needs one more step on its own detail page before any analyst can connect
   their own account: an admin registers the OAuth client there (auto-discovery
   or manual entry for a server without dynamic client registration).

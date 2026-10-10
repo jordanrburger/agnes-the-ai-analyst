@@ -1,0 +1,158 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { cleanup, render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { createApiClient } from '../../api/client'
+import { WatchChannelDialog } from './WatchChannelDialog'
+
+type Handler = (req: Request) => Response | Promise<Response>
+const handlers = new Map<string, Handler>()
+const requests: { method: string; path: string; body: unknown }[] = []
+
+function json(body: unknown, status = 200) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/json' },
+  })
+}
+
+beforeEach(() => {
+  handlers.clear()
+  requests.length = 0
+  vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+    const req = new Request(input, init)
+    const url = new URL(req.url)
+    const text = await req.clone().text()
+    requests.push({ method: req.method, path: url.pathname, body: text ? JSON.parse(text) : null })
+    const handler = handlers.get(`${req.method} ${url.pathname}`)
+    if (!handler) return json({ detail: `unhandled ${req.method} ${req.url}` }, 500)
+    return handler(req)
+  })
+})
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+})
+
+const SURFACES = {
+  surfaces: { agnes: true, telegram: false, slack: true },
+  surface_status: { agnes: 'ready', telegram: 'not_linked', slack: 'not_configured' },
+  agent_runs_available: true,
+  max_channels: 20,
+}
+
+function channelsResponse(data: unknown[] = [], defaultId: string | null = null) {
+  return json({ data, default_channel_id: defaultId, ...SURFACES })
+}
+
+function mount(overrides: Record<string, Handler> = {}) {
+  handlers.set('GET /api/me/artifact-watch-channels', () => channelsResponse())
+  handlers.set('GET /api/v1/agents', () => json({ data: [], has_more: false }))
+  handlers.set('POST /api/artifacts/a1/watches', () =>
+    json(
+      { id: 'w1', artifact_id: 'a1', channel_id: 'ch-new', events: ['version', 'comment'] },
+      201,
+    ),
+  )
+  handlers.set('PATCH /api/me/artifact-watch-channels/ch-new', () => json({ id: 'ch-new' }))
+  for (const [key, handler] of Object.entries(overrides)) handlers.set(key, handler)
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  })
+  const onWatched = vi.fn()
+  const onOpenChange = vi.fn()
+  render(
+    <QueryClientProvider client={queryClient}>
+      <WatchChannelDialog
+        open
+        onOpenChange={onOpenChange}
+        client={createApiClient('csrf-test', 'http://localhost')}
+        artifact={{ id: 'a1', title: 'Quarterly review' }}
+        onWatched={onWatched}
+      />
+    </QueryClientProvider>,
+  )
+  return { onWatched, onOpenChange }
+}
+
+const sent = (method: string, path: string) =>
+  requests.filter((r) => r.method === method && r.path === path)
+
+const EXISTING = {
+  id: 'ch-1',
+  name: 'Ops hook',
+  target_kind: 'url',
+  url: 'https://example.com/h',
+  digest_minutes: 60,
+}
+
+describe('WatchChannelDialog', () => {
+  it('creates a URL channel, watches through it and makes it the default', async () => {
+    const user = userEvent.setup()
+    const { onWatched } = mount({
+      'POST /api/me/artifact-watch-channels': () =>
+        json({ id: 'ch-new', name: 'My URL', target_kind: 'url', secret: 'whsec_abc123' }, 201),
+    })
+    await user.click(await screen.findByRole('radio', { name: /A URL/ }))
+    await user.type(
+      screen.getByRole('textbox', { name: 'Receiver URL' }),
+      'https://example.com/hooks/agnes',
+    )
+    await user.click(screen.getByRole('button', { name: 'Watch this artifact' }))
+    await waitFor(() =>
+      expect(onWatched).toHaveBeenCalledWith('ch-new', true, ['version', 'comment']),
+    )
+    expect(sent('POST', '/api/me/artifact-watch-channels')[0]?.body).toMatchObject({
+      target_kind: 'url',
+      url: 'https://example.com/hooks/agnes',
+    })
+    expect(sent('POST', '/api/artifacts/a1/watches')[0]?.body).toEqual({
+      channel: 'ch-new',
+      events: ['version', 'comment'],
+    })
+    expect(sent('PATCH', '/api/me/artifact-watch-channels/ch-new')[0]?.body).toEqual({
+      is_default: true,
+    })
+  })
+
+  it('reuses an existing channel without creating one', async () => {
+    const user = userEvent.setup()
+    const { onWatched } = mount({
+      'GET /api/me/artifact-watch-channels': () => channelsResponse([EXISTING]),
+      'PATCH /api/me/artifact-watch-channels/ch-1': () => json({ id: 'ch-1' }),
+    })
+    await user.click(await screen.findByRole('checkbox', { name: /New comment/ }))
+    await user.click(screen.getByRole('button', { name: 'Watch this artifact' }))
+    await waitFor(() => expect(onWatched).toHaveBeenCalledWith('ch-1', true, ['version']))
+    expect(sent('POST', '/api/me/artifact-watch-channels')).toHaveLength(0)
+    expect(sent('POST', '/api/artifacts/a1/watches')[0]?.body).toEqual({
+      channel: 'ch-1',
+      events: ['version'],
+    })
+  })
+
+  it('reports nothing as watched when the server refuses the watch', async () => {
+    const user = userEvent.setup()
+    const { onWatched } = mount({
+      'GET /api/me/artifact-watch-channels': () => channelsResponse([EXISTING], 'ch-1'),
+      'POST /api/artifacts/a1/watches': () =>
+        json({ detail: { error: 'watch_exists', message: 'Already watched' } }, 409),
+    })
+    await user.click(await screen.findByRole('button', { name: 'Watch this artifact' }))
+    await waitFor(() => expect(sent('POST', '/api/artifacts/a1/watches')).toHaveLength(1))
+    expect(onWatched).not.toHaveBeenCalled()
+    expect(sent('PATCH', '/api/me/artifact-watch-channels/ch-1')).toHaveLength(0)
+  })
+
+  it('says so when the channel could not be made the default', async () => {
+    const user = userEvent.setup()
+    const { onWatched } = mount({
+      'GET /api/me/artifact-watch-channels': () => channelsResponse([EXISTING]),
+      'PATCH /api/me/artifact-watch-channels/ch-1': () => json({ detail: 'boom' }, 500),
+    })
+    await user.click(await screen.findByRole('button', { name: 'Watch this artifact' }))
+    await waitFor(() =>
+      expect(onWatched).toHaveBeenCalledWith('ch-1', false, ['version', 'comment']),
+    )
+  })
+})

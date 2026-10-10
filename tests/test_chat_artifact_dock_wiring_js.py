@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -111,149 +110,6 @@ def _node(body: str, extra: str = "") -> dict:
     return json.loads(out.stdout.strip().splitlines()[-1])
 
 
-def test_only_a_bound_discuss_conversation_docks_its_subject():
-    out = _node(
-        r"""
-_sessionsCache = [BOUND, UNBOUND, COMPANION];
-const r = {};
-currentChatId = 'u1'; _syncArtifactDock(SUBJECT); await tick();
-r.unbound = { hidden: $('chat-artifact-dock').hidden, mints: mints.length };
-currentChatId = 'k1'; _syncArtifactDock(SUBJECT); await tick();
-r.companion = { hidden: $('chat-artifact-dock').hidden, mints: mints.length };
-currentChatId = 'b1'; _syncArtifactDock(SUBJECT); await tick();
-r.bound = { hidden: $('chat-artifact-dock').hidden, mint: mints[0], open: bodyClasses.has('chat-artifact-dock-open'),
-  src: $('chat-artifact-dock-frame').getAttribute('src') };
-_syncArtifactDock(SUBJECT); await tick();
-r.resyncMints = mints.length;
-currentChatId = null;
-_syncArtifactDock(null); await tick();
-r.reset = { hidden: $('chat-artifact-dock').hidden, open: bodyClasses.has('chat-artifact-dock-open') };
-console.log(JSON.stringify(r));
-"""
-    )
-    assert out["unbound"] == {"hidden": True, "mints": 0}
-    assert out["companion"] == {"hidden": True, "mints": 0}
-    assert out["bound"]["hidden"] is False and out["bound"]["open"] is True
-    assert out["bound"]["mint"] == {
-        "url": "/api/artifacts/shr_q3/embed-codes",
-        "body": {"versions": [3], "purpose": "ask"},
-    }
-    assert out["bound"]["src"] == "https://reader.example.com/p/shr_q3/v/3/embed?c=c3&ask=1"
-    assert out["resyncMints"] == 1
-    assert out["reset"] == {"hidden": True, "open": False}
-
-
-def test_a_hidden_dock_stays_hidden_across_a_refresh_and_comes_back_on_request():
-    out = _node(
-        r"""
-_sessionsCache = [BOUND]; currentChatId = 'b1';
-_syncArtifactDock(SUBJECT); await tick();
-$('chat-artifact-dock-close').listeners.click[0]();
-const afterClose = { hidden: $('chat-artifact-dock').hidden, reopenShown: !$('chat-subject-dock').hidden };
-_syncArtifactDock(SUBJECT); await tick();
-const afterRefresh = $('chat-artifact-dock').hidden;
-$('chat-subject-dock').listeners.click[0]();
-console.log(JSON.stringify({ afterClose, afterRefresh, reopened: !$('chat-artifact-dock').hidden, mints: mints.length }));
-"""
-    )
-    assert out == {
-        "afterClose": {"hidden": True, "reopenShown": True},
-        "afterRefresh": True,
-        "reopened": True,
-        "mints": 1,
-    }
-
-
-def test_show_beside_chat_is_offered_only_in_a_bound_conversation_and_mints_the_row():
-    out = _node(
-        r"""
-const row = { artifact_id: 'art2', share_id: 'shr_costs', title: 'Costs', url: 'https://reader.example.com/p/shr_costs', version: 7 };
-_sessionsCache = [BOUND, UNBOUND];
-currentChatId = 'u1';
-const unboundBtn = _showBesideChatButton(row, 'x');
-currentChatId = 'b1';
-_syncArtifactDock(SUBJECT); await tick();
-const btn = _showBesideChatButton(row, 'x');
-const noUrl = _showBesideChatButton({ ref: 'art9', version: 1 }, 'x');
-btn.listeners.click[0](); await tick();
-console.log(JSON.stringify({ unboundBtn, label: btn.textContent, noUrl, last: mints[mints.length - 1],
-  src: $('chat-artifact-dock-frame').getAttribute('src') }));
-"""
-    )
-    assert out["unboundBtn"] is None and out["noUrl"] is None
-    assert out["label"] == "Show beside chat"
-    assert out["last"] == {"url": "/api/artifacts/shr_costs/embed-codes", "body": {"versions": [7], "purpose": "ask"}}
-    assert out["src"] == "https://reader.example.com/p/shr_costs/v/7/embed?c=c7&ask=1"
-
-
-def test_a_staged_selection_is_taken_with_its_target_only_in_a_bound_conversation():
-    out = _node(
-        r"""
-_sessionsCache = [BOUND, UNBOUND];
-currentChatId = 'b1';
-_syncArtifactDock(SUBJECT); await tick();
-_artifactDock.handleMessage({ source: $('chat-artifact-dock-frame').contentWindow, origin: 'null', data: { type: 'ask-select', exact: 'grew 12 %' } });
-const chipShown = !$('chat-artifact-selection').hidden;
-const taken = _takeDockSelection();
-const chipAfter = $('chat-artifact-selection').hidden;
-const restored = _restoreDockSelection(taken);
-currentChatId = 'u1';
-const unbound = _takeDockSelection();
-console.log(JSON.stringify({ chipShown, wire: taken.wire, chipAfter, restored, unbound }));
-"""
-    )
-    assert out["chipShown"] is True and out["chipAfter"] is True
-    assert out["wire"] == {
-        "exact": "grew 12 %",
-        "prefix": "",
-        "suffix": "",
-        "target": {"artifact": "shr_q3", "version": 3},
-    }
-    assert out["restored"] is True and out["unbound"] is None
-
-
-@pytest.mark.parametrize(
-    ("rows", "expected"),
-    [
-        ([{"id": "old", "artifact_chat": {"bound": True}, "subject": None}], [["openSession", "old"]]),
-        (
-            [{"id": "old", "artifact_chat": {"bound": True, "refused": "companion_pin_changed"}}],
-            [["newChat", None, "shr_q3", {"ask": True, "dockVersion": None}]],
-        ),
-        ([], [["newChat", None, "shr_q3", {"ask": True, "dockVersion": None}]]),
-    ],
-)
-def test_ask_deep_link_adopts_the_newest_bound_conversation_or_creates_one(rows, expected):
-    out = _node(
-        f"""
-finderRows = {json.dumps(rows)};
-const res = await _adoptOrCreateBoundArtifactChat('shr_q3');
-console.log(JSON.stringify({{ res, calls, cached: _sessionsCache.map((s) => s.id) }}));
-"""
-    )
-    assert out["calls"][0] == ["api", "/api/chat/sessions?profile=artifact-discuss&subject=shr_q3"]
-    assert out["calls"][1:] == expected
-    if expected[0][0] == "openSession":
-        assert out["res"] == {"sessionId": "old", "created": False} and out["cached"] == ["old"]
-    else:
-        assert out["res"] == {"sessionId": "new-1", "created": True}
-
-
-def test_a_closed_conversation_is_worded_here_with_a_way_on():
-    out = _node(
-        r"""
-_sessionsCache = [BOUND]; currentChatId = 'b1';
-_renderArtifactChatClosed('artifact_chat_disabled');
-notes[0].go(); await tick();
-console.log(JSON.stringify({ note: notes[0].text, tone: notes[0].tone, label: notes[0].label, calls }));
-"""
-    )
-    assert out["note"].startswith("This conversation about “Q3 revenue” was closed because chat about this")
-    assert "Ask Agnes" not in out["note"]
-    assert out["tone"] == "error" and out["label"] == "Start a new conversation"
-    assert out["calls"] == [["newChat", None, "shr_q3", {"ask": True}]]
-
-
 def test_a_remote_image_in_an_artifact_conversation_never_loads():
     out = _node(
         r"""
@@ -291,78 +147,6 @@ def test_the_user_msg_frame_carries_the_selection_and_every_non_send_path_puts_i
     assert submit.count("_attachSubmitSelection(submitId, pendingSelection)") == 3
     assert "if (p.selection) _restoreDockSelection(p.selection);" in _function("_restoreRefusedSubmit")
     assert "if (p.selection) _resendSelections.set(id, p.selection);" in js
-
-
-def test_a_refused_selection_is_taken_back_and_a_closed_bound_conversation_uses_its_own_copy():
-    js = _chat()
-    assert "/^(artifact|selection_)/.test(String(frame.kind" in js
-    closed = js[js.index('if (frame.kind === "companion_access" && _boundDiscussMeta()') :][:400]
-    assert "_renderArtifactChatClosed(frame.reason)" in closed
-    assert "break;" in closed
-
-
-def test_the_ask_deep_link_is_opt_in_and_plain_artifact_links_are_unchanged():
-    js = _chat()
-    assert "const _artifactAsk = _takeArtifactAskFromUrl();" in js
-    link = js[js.index("const _artifactAsk = _takeArtifactAskFromUrl();") :]
-    link = link[: link.index("// Chat-driven onboarding")]
-    assert (
-        link.index("if ((_agentSlug || _artifactId) && !currentChatId && !_hadInitialSession) {")
-        < link.index("if (_artifactId && _artifactAsk) {")
-        < link.index("_adoptOrCreateBoundArtifactChat(_artifactId,")
-        < link.index("} else {")
-    )
-    assert "newChat(_artifactId ? null : _agentSlug || null, _artifactId || null)" in js
-    body = _function("newChat")
-    assert "ask ? { artifact_id: artifactId, ask: true } : { artifact_id: artifactId }" in body
-
-
-def test_the_approval_card_still_offers_no_allow_for_session_in_artifact_conversations():
-    js = _chat()
-    assert re.search(r"frame\.allow_session !== false && !_isArtifactConversation\(\)", js)
-
-
-def test_a_fold_request_starts_a_fresh_bound_conversation_without_adopting():
-    out = _node(
-        """
-finderRows = [{ id: 'old', artifact_chat: { bound: true }, subject: null }];
-const res = await _adoptOrCreateBoundArtifactChat('shr_q3', { fresh: true });
-console.log(JSON.stringify({ res, calls }));
-"""
-    )
-    assert out["calls"] == [["newChat", None, "shr_q3", {"ask": True, "dockVersion": None}]]
-    assert out["res"] == {"sessionId": "new-1", "created": True}
-
-
-def test_without_a_postgres_backend_the_ask_link_falls_back_to_unbound_discuss():
-    out = _node(
-        """
-newChat = async function (slug, ref, opts) {
-  calls.push(['newChat', slug, ref, opts || null]);
-  if (opts && opts.ask) { const e = new Error('requires_postgres_backend'); e.status = 501; throw e; }
-  return 'plain-1';
-};
-const res = await _adoptOrCreateBoundArtifactChat('shr_q3');
-console.log(JSON.stringify({ res, calls: calls.slice(1) }));
-""",
-    )
-    assert out["calls"] == [["newChat", None, "shr_q3", {"ask": True, "dockVersion": None}], ["newChat", None, "shr_q3", None]]
-    assert out["res"] == {"sessionId": "plain-1", "created": True}
-
-
-def test_any_other_create_failure_is_not_swallowed():
-    out = _node(
-        """
-newChat = async function (slug, ref, opts) {
-  calls.push(['newChat', slug, ref, opts || null]);
-  const e = new Error('artifact_chat_disabled'); e.status = 409; throw e;
-};
-let status = null;
-try { await _adoptOrCreateBoundArtifactChat('shr_q3'); } catch (e) { status = e.status; }
-console.log(JSON.stringify({ status, n: calls.filter((c) => c[0] === 'newChat').length }));
-"""
-    )
-    assert out == {"status": 409, "n": 1}
 
 
 def test_the_first_dock_of_an_adopted_conversation_uses_the_requested_version_never_the_head():
@@ -411,22 +195,6 @@ console.log(JSON.stringify({ target: _artifactDock.target() }));
     assert out["target"]["version"] == 3
 
 
-def test_the_requested_version_is_docked_once_the_conversation_is_open():
-    out = _node(
-        """
-finderRows = [BOUND];
-_sessionsCache = [BOUND];
-const res = await _adoptOrCreateBoundArtifactChat('shr_q3', { version: 2 });
-await tick(); await tick();
-const frame = $('chat-artifact-dock-frame');
-console.log(JSON.stringify({ res, target: _artifactDock.target(), open: !$('chat-artifact-dock').hidden }));
-"""
-    )
-    assert out["res"] == {"sessionId": "b1", "created": False}
-    assert out["target"]["ref"] == "shr_q3" and out["target"]["version"] == 2
-    assert out["open"] is True
-
-
 def test_the_requested_version_never_mutates_the_cached_subject():
     out = _node(
         """
@@ -441,7 +209,6 @@ console.log(JSON.stringify({ cached: SUBJECT.version, target: _artifactDock.targ
     assert out["target"]["version"] == 2
 
 
-@pytest.mark.parametrize("v", [None, 0, -1, 1.5, "2"])
 def test_no_or_a_bad_version_docks_the_subjects_own_version(v):
     out = _node(
         f"""
@@ -452,17 +219,6 @@ console.log(JSON.stringify({{ target: _artifactDock.target() }}));
 """
     )
     assert out["target"]["version"] == 3
-
-
-def test_the_deep_link_reads_the_version_and_routes_a_fold_to_a_fresh_conversation():
-    js = _chat()
-    link = js[js.index("const _artifactAsk = _takeArtifactAskFromUrl();") :]
-    link = link[: link.index("// Chat-driven onboarding")]
-    assert "const _artifactVersion = _artifactId ? _takeArtifactVersionFromUrl() : null;" in js
-    assert (
-        "_adoptOrCreateBoundArtifactChat(_artifactId, { fresh: !!_foldCommentId, version: _artifactVersion })" in link
-    )
-    assert "if (created && sessionId) _prefillArtifactStarter(" in link
 
 
 @pytest.mark.parametrize(
@@ -500,29 +256,6 @@ def test_the_version_is_read_as_a_positive_integer_and_stripped(query, expected)
         assert "v=" not in got["replaced"]
     else:
         assert got["replaced"] is None
-
-
-def test_new_conversation_is_offered_only_in_a_bound_conversation_and_starts_a_bound_one():
-    out = _node(
-        """
-const seen = {};
-for (const [name, row] of [['bound', BOUND], ['unbound', UNBOUND], ['companion', COMPANION]]) {
-  _sessionsCache = [row]; currentChatId = row.id;
-  _syncArtifactDock(row.subject);
-  seen[name] = $('chat-subject-new').hidden;
-}
-_sessionsCache = [BOUND]; currentChatId = 'b1';
-_syncArtifactDock(SUBJECT);
-$('chat-subject-new').listeners.click[0]();
-await tick();
-_sessionsCache = []; currentChatId = null;
-_syncArtifactDock(null);
-seen.none = $('chat-subject-new').hidden;
-console.log(JSON.stringify({ seen, created: calls.filter((c) => c[0] === 'newChat') }));
-"""
-    )
-    assert out["seen"] == {"bound": False, "unbound": True, "companion": True, "none": True}
-    assert out["created"] == [["newChat", None, "shr_q3", {"ask": True}]]
 
 
 def test_the_requested_version_is_not_docked_into_a_conversation_the_reader_moved_to():

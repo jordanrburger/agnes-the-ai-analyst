@@ -23,7 +23,7 @@
 .sq-chip:hover,
 .sq-chip:focus-visible {
   border-color: var(--ds-primary);
-  background: var(--ds-primary-light);
+  background: var(--ds-state-hover);
   color: var(--ds-primary);
   outline: none;
 }

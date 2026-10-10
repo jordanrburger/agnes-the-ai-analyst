@@ -169,6 +169,49 @@ class TestListUploads:
         assert resp.json() == []
 
 
+class TestListConversionStatus:
+    def test_a_row_carries_its_conversion_status(self, data_dir, repo, monkeypatch):
+        converted = repo.record_upload(owner_email=TEST_USER["email"], chat_id="chat-1", filename="old.doc")
+        repo.record_upload(owner_email=TEST_USER["email"], chat_id="chat-1", filename="plain.csv")
+        _write_upload(data_dir, TEST_USER["email"], "old.doc")
+        _write_upload(data_dir, TEST_USER["email"], "plain.csv")
+        app, repos_module = _make_app(data_dir=data_dir, repo=repo, sessions={})
+        client = _client(app, monkeypatch, repos_module, repo)
+        asked = []
+
+        def _statuses(owner_email, upload_ids):
+            asked.append(owner_email)
+            return {converted.id: "pending"}
+
+        monkeypatch.setattr(
+            repos_module,
+            "chat_upload_conversions_repo",
+            lambda: SimpleNamespace(statuses=_statuses, pending_rows=lambda owner_email: []),
+        )
+
+        rows = {row["filename"]: row for row in client.get("/api/chat/uploads").json()}
+
+        assert rows["old.doc"]["conversion"] == "pending"
+        assert rows["plain.csv"]["conversion"] is None
+        assert set(asked) == {TEST_USER["email"]}
+
+    def test_an_unavailable_conversion_table_does_not_break_the_list(self, data_dir, repo, monkeypatch):
+        repo.record_upload(owner_email=TEST_USER["email"], chat_id="chat-1", filename="old.doc")
+        _write_upload(data_dir, TEST_USER["email"], "old.doc")
+        app, repos_module = _make_app(data_dir=data_dir, repo=repo, sessions={})
+        client = _client(app, monkeypatch, repos_module, repo)
+
+        def _raise():
+            raise RuntimeError("down")
+
+        monkeypatch.setattr(repos_module, "chat_upload_conversions_repo", _raise)
+
+        resp = client.get("/api/chat/uploads")
+
+        assert resp.status_code == 200
+        assert resp.json()[0]["conversion"] is None
+
+
 class TestAttach:
     def test_attach_widens_visibility(self, data_dir, repo, monkeypatch):
         row = repo.record_upload(owner_email=TEST_USER["email"], chat_id="chat-1", filename="deck.pptx")

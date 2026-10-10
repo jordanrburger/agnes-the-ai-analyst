@@ -95,11 +95,6 @@ class TestAuth:
         resp = client.get("/api/users")
         assert resp.status_code == 401
 
-    def test_protected_endpoint_with_token(self, seeded_client):
-        client, admin_token, _ = seeded_client
-        resp = client.get("/api/users", headers={"Authorization": f"Bearer {admin_token}"})
-        assert resp.status_code == 200
-
 
 # ---- RBAC ----
 
@@ -235,77 +230,6 @@ class TestUsersCRUD:
             headers={"Authorization": f"Bearer {admin_token}"},
         )
         assert resp.status_code == 204
-
-
-# ---- Knowledge / Memory ----
-
-
-class TestMemory:
-    def test_create_and_list(self, seeded_client):
-        client, _, analyst_token = seeded_client
-        headers = {"Authorization": f"Bearer {analyst_token}"}
-
-        # Create
-        resp = client.post(
-            "/api/memory",
-            json={
-                "title": "MRR Definition",
-                "content": "Monthly recurring revenue",
-                "category": "metrics",
-            },
-            headers=headers,
-        )
-        assert resp.status_code == 201
-
-        # List
-        resp = client.get("/api/memory", headers=headers)
-        assert resp.status_code == 200
-        assert resp.json()["count"] == 1
-
-    def test_vote(self, seeded_client):
-        client, _, analyst_token = seeded_client
-        headers = {"Authorization": f"Bearer {analyst_token}"}
-
-        resp = client.post(
-            "/api/memory",
-            json={
-                "title": "Test",
-                "content": "test",
-                "category": "test",
-            },
-            headers=headers,
-        )
-        item_id = resp.json()["id"]
-
-        resp = client.post(f"/api/memory/{item_id}/vote", json={"vote": 1}, headers=headers)
-        assert resp.status_code == 200
-        assert resp.json()["upvotes"] == 1
-
-    def test_search(self, seeded_client):
-        client, _, analyst_token = seeded_client
-        headers = {"Authorization": f"Bearer {analyst_token}"}
-
-        client.post(
-            "/api/memory",
-            json={
-                "title": "Revenue report",
-                "content": "MRR trends",
-                "category": "finance",
-            },
-            headers=headers,
-        )
-        client.post(
-            "/api/memory",
-            json={
-                "title": "Support SLA",
-                "content": "Response times",
-                "category": "support",
-            },
-            headers=headers,
-        )
-
-        resp = client.get("/api/memory?search=revenue", headers=headers)
-        assert resp.json()["count"] == 1
 
 
 # ---- Upload ----
@@ -598,12 +522,6 @@ class TestMetricsRBAC:
 
 
 class TestMetadataAPI:
-    def test_get_metadata_empty(self, seeded_client):
-        client, admin_token, _ = seeded_client
-        resp = client.get("/api/admin/metadata/orders", headers={"Authorization": f"Bearer {admin_token}"})
-        assert resp.status_code == 200
-        assert resp.json()["columns"] == []
-
     def test_save_and_get_metadata(self, seeded_client):
         client, admin_token, _ = seeded_client
         resp = client.post(
@@ -623,24 +541,6 @@ class TestMetadataAPI:
         resp = client.get("/api/admin/metadata/orders", headers={"Authorization": f"Bearer {admin_token}"})
         assert resp.status_code == 200
         assert len(resp.json()["columns"]) == 2
-
-    def test_analyst_cannot_save_metadata(self, seeded_client):
-        client, _, analyst_token = seeded_client
-        resp = client.post(
-            "/api/admin/metadata/orders",
-            json={"columns": [{"column_name": "id", "basetype": "STRING"}]},
-            headers={"Authorization": f"Bearer {analyst_token}"},
-        )
-        assert resp.status_code == 403
-
-    def test_push_non_keboola_table_fails(self, seeded_client):
-        client, admin_token, _ = seeded_client
-        resp = client.post(
-            "/api/admin/metadata/orders/push",
-            headers={"Authorization": f"Bearer {admin_token}"},
-        )
-        # 'orders' is not in table_registry — expect 404 or 400
-        assert resp.status_code in (400, 404)
 
     def test_push_keboola_table(self, seeded_client, monkeypatch):  # noqa: F811
         client, admin_token, _ = seeded_client

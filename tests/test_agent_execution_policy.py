@@ -305,3 +305,78 @@ class TestRunnerEnv:
 
     def test_unset_limits_leave_the_instance_defaults_alone(self):
         assert runner_env_overrides({"max_turns": None, "tool_timeout_s": None, "run_budget_usd": 2.0}) == {}
+
+
+class TestEgressRefusalGuidance:
+    def test_an_empty_ceiling_is_named_as_the_operator_setting(self):
+        with pytest.raises(ProfileValidationError) as exc:
+            validate_profile({"egress_allow": ["api.example.com"]}, ExecutionPolicy())
+        assert exc.value.code == "egress_host_not_allowed"
+        assert "agents.execution.allowed_egress_hosts" in exc.value.message
+        assert "is empty" in exc.value.message
+        assert "instance.yaml" in exc.value.message
+        assert "not editable in /admin/server-config" in exc.value.message
+
+    def test_a_non_empty_ceiling_is_listed_and_not_called_empty(self):
+        policy = ExecutionPolicy(allowed_egress_hosts=("github.com", "*.github.com"))
+        with pytest.raises(ProfileValidationError) as exc:
+            validate_profile({"egress_allow": ["api.example.com"]}, policy)
+        assert exc.value.code == "egress_host_not_allowed"
+        assert "is empty" not in exc.value.message
+        assert "github.com, *.github.com" in exc.value.message
+        assert "instance.yaml" in exc.value.message
+        assert "requested" in exc.value.message
+
+
+class TestEgressPatternWarnings:
+    @pytest.mark.parametrize(
+        "pattern",
+        [
+            "10.0.0.1",
+            "127.0.0.1.nip.io",
+            "10-0-0-1.sslip.io",
+            "*.10-0-0-1.sslip.io",
+            "https://github.com",
+            "github.com:443",
+            "localhost",
+            "example.com.",
+        ],
+    )
+    def test_a_suspicious_operator_entry_is_warned_about(self, pattern):
+        warnings = ExecutionPolicy(allowed_egress_hosts=(pattern,)).egress_warnings()
+        assert len(warnings) == 1
+        assert pattern in warnings[0]
+
+    @pytest.mark.parametrize(
+        "pattern", ["*", "api-*.example.com", "[a-z].example.com", "?.example.com", "*.sslip.io", "github.com"]
+    )
+    def test_an_ordinary_entry_raises_no_warning(self, pattern):
+        assert ExecutionPolicy(allowed_egress_hosts=(pattern,)).egress_warnings() == []
+
+    def test_warnings_are_exposed_in_the_policy_payload(self):
+        policy = policy_from_config({"allowed_egress_hosts": ["10.0.0.1", "api.example.com"]})
+        assert len(policy.to_dict()["egress_warnings"]) == 1
+
+    def test_no_entry_is_dropped_and_matching_is_unchanged(self):
+        raw = ["*", "api-*.example.com", "[a-z].example.com", "*.sslip.io", "10.0.0.1"]
+        policy = policy_from_config({"allowed_egress_hosts": raw})
+        assert policy.allowed_egress_hosts == tuple(raw)
+        assert validate_profile({"egress_allow": ["anything.org"]}, policy)["egress_allow"] == ["anything.org"]
+        only = policy_from_config({"allowed_egress_hosts": ["api-*.example.com"]})
+        assert validate_profile({"egress_allow": ["api-x.example.com"]}, only)["egress_allow"] == ["api-x.example.com"]
+        with pytest.raises(ProfileValidationError):
+            validate_profile({"egress_allow": ["web.example.com"]}, only)
+        sslip = policy_from_config({"allowed_egress_hosts": ["*.sslip.io"]})
+        assert validate_profile({"egress_allow": ["foo.sslip.io"]}, sslip)["egress_allow"] == ["foo.sslip.io"]
+
+    def test_get_execution_policy_logs_each_distinct_warning_once(self, monkeypatch, caplog):
+        import app.agent_execution_policy as module
+
+        monkeypatch.setattr(module, "_LOGGED_EGRESS_WARNINGS", set())
+        monkeypatch.setattr(
+            "app.instance_config.get_agent_execution_config", lambda: {"allowed_egress_hosts": ["10.0.0.1"]}
+        )
+        with caplog.at_level("WARNING", logger="app.agent_execution_policy"):
+            module.get_execution_policy()
+            module.get_execution_policy()
+        assert len([r for r in caplog.records if "10.0.0.1" in r.getMessage()]) == 1

@@ -1,11 +1,17 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
+import { detailBackFor } from '../../../bootstrap'
 import { DetailPage } from '../../../patterns'
 import { StateView } from '../../../patterns/StateView'
 import { tableDetailApi } from '../../../features/catalog-table-detail/api'
-import { asideSections, mainSections } from '../../../features/catalog-table-detail/sections'
-import { HeaderActions } from '../../../features/catalog-table-detail/HeaderActions'
+import {
+  asideSections,
+  headerFacts,
+  KeyGotchas,
+  mainSections,
+} from '../../../features/catalog-table-detail/sections'
+import { headerActions } from '../../../features/catalog-table-detail/HeaderActions'
 import { SamplePreviewModal } from '../../../features/catalog-table-detail/SamplePreviewModal'
 import type { CatalogTableDetail } from '../../../features/catalog-table-detail/types'
 
@@ -13,12 +19,18 @@ export const Route = createFileRoute('/catalog/t/$table_id')({
   component: CatalogTableDetailRoute,
 })
 
+const ALL_DATA = { href: '/catalog?kind=data', label: 'All data' }
+
 function CatalogTableDetailRoute() {
   const { table_id } = Route.useParams()
   const { api, bootstrap } = Route.useRouteContext()
   const client = tableDetailApi(api)
   const [previewOpen, setPreviewOpen] = useState(false)
   const canChat = bootstrap.user.can_chat === true
+  const [search, setSearch] = useState({ tableId: table_id, term: '' })
+  const columnSearch = search.tableId === table_id ? search.term : ''
+  const setColumnSearch = (term: string) => setSearch({ tableId: table_id, term })
+  const brand = bootstrap.instance.brand_short || bootstrap.instance.brand || 'Agnes'
 
   const query = useQuery({
     queryKey: ['catalog-table-detail', table_id],
@@ -35,25 +47,31 @@ function CatalogTableDetailRoute() {
     <DetailPage<CatalogTableDetail>
       query={query}
       header={(table) => ({
+        eyebrow: 'Table',
+        kind: 'table',
+        facts: headerFacts(table),
         title: table.name,
         subtitle: table.description || undefined,
-        back: table.parent_packages[0]
-          ? {
-              href: `/catalog/p/${encodeURIComponent(table.parent_packages[0].slug)}`,
-              label: table.parent_packages[0].name,
-            }
-          : { href: '/catalog?kind=data', label: 'All data' },
-        actions: (
-          <HeaderActions
-            tableName={table.name}
-            canChat={canChat}
-            onPreview={() => setPreviewOpen(true)}
-          />
-        ),
+        back:
+          bootstrap.chat_return ??
+          (table.parent_packages[0]
+            ? {
+                href: `/catalog/p/${encodeURIComponent(table.parent_packages[0].slug)}`,
+                label: table.parent_packages[0].name,
+              }
+            : (detailBackFor(bootstrap, `/catalog/t/${table_id}`) ?? ALL_DATA)),
+        ...headerActions({
+          tableName: table.name,
+          brand,
+          canChat,
+          onPreview: () => setPreviewOpen(true),
+        }),
       })}
-      sections={(t) => mainSections(t, canChat)}
+      variant="showcase"
+      notes={(t) => <KeyGotchas table={t} />}
+      sections={(t) => mainSections(t, canChat, { term: columnSearch, setTerm: setColumnSearch })}
       aside={asideSections}
-      loading={<StateView state="loading" message="Loading table…" />}
+      loading="Loading table…"
       failed={<StateView state="failed" message="Failed to load this table." />}
       notFound={<StateView state="not_found" message="This table no longer exists." />}
     >

@@ -87,9 +87,22 @@ def _print(body: dict[str, Any]) -> None:
             typer.echo(line)
         typer.echo(f"{'updated:':<18}{profile.get('updated_at') or '-'} by {profile.get('updated_by') or '-'}")
     templates = ", ".join(policy.get("allowed_templates") or []) or "(none)"
-    hosts = ", ".join(policy.get("allowed_egress_hosts") or []) or "(none)"
+    allowed_hosts = policy.get("allowed_egress_hosts") or []
     typer.echo(f"allowed templates: {templates}")
-    typer.echo(f"allowed egress:    {hosts}")
+    if allowed_hosts:
+        typer.echo(f"allowed egress:    {', '.join(allowed_hosts)}")
+        typer.echo(
+            "                   (instance ceiling agents.execution.allowed_egress_hosts, set by the operator in "
+            "instance.yaml; an agent may only request hosts it admits)"
+        )
+    else:
+        typer.echo("allowed egress:    (none)")
+        typer.echo(
+            "                   (the instance ceiling agents.execution.allowed_egress_hosts is empty; the operator "
+            "sets it in instance.yaml, not editable in /admin/server-config today)"
+        )
+    for warning in policy.get("egress_warnings") or []:
+        typer.echo(f"warning: {warning}")
 
 
 @profile_app.command("show")
@@ -121,7 +134,10 @@ def profile_set(
     as_json: bool = typer.Option(False, "--json"),
 ):
     """Set (merge) an agent's execution profile. Values above the instance's
-    ceilings are refused by the server with a named error."""
+    ceilings are refused by the server with a named error.
+
+    Needs an interactive (web) sign-in; the server refuses personal access tokens.
+    """
     given = {
         "sandbox_template": template,
         "egress_allow": list(egress_host) if egress_host else None,

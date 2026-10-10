@@ -143,9 +143,9 @@ uv pip install ".[dev,server,extraction,session-analysis]"
 # Run FastAPI locally with hot reload
 uvicorn app.main:app --reload
 
-# Run the test suite. Locally, run a lane — the full suite is CI's job.
-pytest tests/ connectors/ --lane fast -n auto -q     # ~3 min pre-push gate
-pytest tests/ connectors/ -v                         # everything, ~12 min
+# Run the tests your diff touches. Broader suites are CI's job, and a broad
+# local run stops before collection unless you pass --broad-local.
+pytest tests/ connectors/ --lane impacted -n auto -q
 ```
 
 ## Project Structure
@@ -209,7 +209,7 @@ Key entry points:
 ## Contributing
 
 1. Fork the repository and create a feature branch.
-2. Run `pytest tests/ connectors/ --lane fast -n auto -q` before opening a pull request — CI runs the full suite on the push. See [CONTRIBUTING.md](CONTRIBUTING.md) for the lanes.
+2. Run `pytest tests/ connectors/ --lane impacted -n auto -q` before opening a pull request — CI runs the impacted tests on the PR and the full suite in the merge queue. See [CONTRIBUTING.md](CONTRIBUTING.md) for the lanes.
 3. Keep commits focused and messages concise.
 4. Open a pull request against `main` with a clear description of the change.
 

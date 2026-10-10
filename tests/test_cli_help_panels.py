@@ -60,9 +60,3 @@ def test_every_visible_top_level_command_has_an_allowed_panel():
         "top-level commands must declare rich_help_panel from the allowed "
         f"set {sorted(_ALLOWED_PANELS)} in cli/main.py: {missing}"
     )
-
-
-def test_hidden_self_update_alias_stays_hidden():
-    aliases = [g for g in app.registered_groups if g.name == "self-update"]
-    assert len(aliases) == 1
-    assert _is_hidden_group(aliases[0])

@@ -21,6 +21,7 @@ import html
 import logging
 
 from src.artifacts.grants import GrantDiff
+from src.notification_wording import person_name, row_body, thing_name
 
 logger = logging.getLogger(__name__)
 
@@ -102,7 +103,7 @@ def _chat_linked(user_id: str) -> bool | None:
     return telegram or slack
 
 
-def send_user_chat(user_id: str, text: str) -> str:
+def send_user_chat(user_id: str, text: str, *, unfurl: bool = True, slack_text: str | None = None) -> str:
     """``text`` to the user's linked Telegram, else their linked Slack.
 
     Returns ``sent``, ``not_linked`` (neither surface linked — not a
@@ -112,7 +113,12 @@ def send_user_chat(user_id: str, text: str) -> str:
 
     for sender in (send_telegram, send_slack):
         try:
-            if sender(user_id, text):
+            if sender is send_slack:
+                body = text if slack_text is None else slack_text
+                sent = sender(user_id, body, unfurl=False) if not unfurl else sender(user_id, body)
+            else:
+                sent = sender(user_id, text)
+            if sent:
                 return "sent"
         except Exception:
             logger.warning("artifact-notify: chat delivery failed for %s", user_id, exc_info=True)
@@ -152,8 +158,46 @@ def _notify_one(user_id: str, level: str, *, artifact: dict, sharer: dict, url: 
     sharer_name = _sharer_name(sharer)
     text = _plain_text(sharer_name, title, role, url)
 
+    _publish(
+        user_id,
+        artifact,
+        stamp=_grant_stamp(artifact["id"], user_id, level),
+        title=thing_name(title, "Untitled"),
+        body=row_body("Shared with you", person_name(sharer), role[:1].upper() + role[1:]),
+        url=url,
+    )
     _send_email(user, sharer_name=sharer_name, title=title, role=role, url=url)
     _send_chat(user_id, text)
+
+
+def _grant_stamp(artifact_id: str, user_id: str, level: str) -> str:
+    from src.repositories import artifacts_repo
+
+    for grant in artifacts_repo().user_grants_for(artifact_id):
+        if grant.get("user_id") == user_id:
+            assigned = grant.get("assigned_at")
+            return f"{level}:{assigned.isoformat() if hasattr(assigned, 'isoformat') else assigned}"
+    return level
+
+
+def _publish(user_id: str, artifact: dict, *, stamp: str, title: str, body: str, url: str | None) -> None:
+    from app.notifications import publish_notification
+
+    try:
+        publish_notification(
+            user_id,
+            {
+                "kind": "artifact_share",
+                "title": title,
+                "body": body,
+                "url": url or f"/artifacts/{artifact['id']}",
+                "event_key": f"artifact_share:{artifact['id']}:{stamp}",
+                "target_type": "artifact",
+                "target_id": artifact["id"],
+            },
+        )
+    except Exception:
+        logger.warning("share-notify: inbox notice failed for %s on %s", user_id, artifact.get("id"), exc_info=True)
 
 
 def notify_new_grantees(artifact: dict, diff: GrantDiff | None, *, sharer: dict) -> None:

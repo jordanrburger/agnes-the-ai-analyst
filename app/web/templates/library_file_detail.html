@@ -365,7 +365,7 @@
           '<select id="lfd-pub-visibility">' +
           '<option value="">Instance default</option>' +
           '<option value="instance">Instance — everyone signed in (per sharing)</option>' +
-          '<option value="public">Public — anyone with the link</option>' +
+          {% if artifact_public_links is not false %}'<option value="public">Public — anyone with the link</option>' +{% endif %}
           '</select>' +
           '<label for="lfd-pub-design-system">Design system</label>' +
           '<select id="lfd-pub-design-system"><option value="">None</option></select>';
