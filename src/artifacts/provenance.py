@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import hashlib
+import json
 from collections.abc import Callable, Iterable
 from datetime import UTC, datetime
 from typing import Any
@@ -12,6 +14,23 @@ def _aware(value: Any) -> datetime | None:
     if not isinstance(value, datetime):
         return None
     return value if value.tzinfo else value.replace(tzinfo=UTC)
+
+
+def table_files(row: dict[str, Any]) -> list[list[Any]] | None:
+    from app.utils import resolve_local_layout_target
+
+    try:
+        target = resolve_local_layout_target(str(row.get("name") or row.get("id")), row.get("source_type"))
+        if target is None:
+            return None
+        paths = [target] if target.is_file() else sorted(target.rglob("*.parquet"))
+        files = []
+        for path in paths:
+            stat = path.stat()
+            files.append([str(path), stat.st_ino, stat.st_size, stat.st_mtime_ns])
+    except OSError:
+        return None
+    return files or None
 
 
 def _unresolved(table_id: str, reason: str) -> dict[str, Any]:
@@ -49,7 +68,12 @@ def read_versions(
         if not version or as_of is None:
             found[table_id] = _unresolved(table_id, PROVENANCE_UNKNOWN)
             continue
-        found[table_id] = {"table_id": table_id, "version": str(version), "as_of": as_of.isoformat()}
+        files = table_files(row)
+        if not files or max(f[3] for f in files) > int(as_of.timestamp() * 1_000_000_000):
+            found[table_id] = _unresolved(table_id, PROVENANCE_UNKNOWN)
+            continue
+        digest = hashlib.sha256(json.dumps(files).encode("utf-8")).hexdigest()
+        found[table_id] = {"table_id": table_id, "version": str(version), "as_of": as_of.isoformat(), "files": digest}
     return found
 
 
@@ -61,7 +85,11 @@ def pinned_through_run(before: dict[str, dict[str, Any]], after: dict[str, dict[
             out.append(first)
         elif second is None or "unverified" in second:
             out.append(second or _unresolved(table_id, PROVENANCE_UNKNOWN))
-        elif (first["version"], first["as_of"]) != (second["version"], second["as_of"]):
+        elif (first["version"], first["as_of"], first["files"]) != (
+            second["version"],
+            second["as_of"],
+            second["files"],
+        ):
             out.append(_unresolved(table_id, PROVENANCE_UNKNOWN))
         else:
             out.append(first)

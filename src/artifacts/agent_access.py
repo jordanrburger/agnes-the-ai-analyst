@@ -334,7 +334,10 @@ def read_query(
     )
     if mode == "shared":
         result["verification_detail"] = live.verification_detail(
-            artifact, name, viewer if isinstance(viewer, dict) else None
+            artifact,
+            name,
+            viewer if isinstance(viewer, dict) else None,
+            result["verification"].get("result_id"),
         )
     if "stale_seconds" in snapshot:
         result["stale_seconds"] = snapshot["stale_seconds"]

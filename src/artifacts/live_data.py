@@ -889,12 +889,16 @@ class LiveDataService:
             checked.append(self._lapsed_write(query, reason, message))
         return checked
 
-    def verification_detail(self, artifact: dict, name: str, user: dict | None) -> dict | None:
+    def verification_detail(
+        self, artifact: dict, name: str, user: dict | None, result_id: str | None
+    ) -> dict | None:
         manifest = self.manifest(artifact)
         query = manifest.get(name)
         if query is None or query.metric is None or user is None:
             return None
         row = self._current_rows(artifact, manifest).get(name)
+        if not result_id or (row or {}).get("result_id") != result_id:
+            return None
         detail = verified_metrics.detail((row or {}).get("evidence"))
         if detail is None:
             return None

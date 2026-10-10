@@ -421,7 +421,7 @@ def _change(built: Any, head_row: dict | None) -> dict | None:
 _QUERY_FIELDS = ("sql", "description", "max_rows", "metric", "dimensions", "filters", "time_range", "grain")
 
 
-def _bundle_queries(doc: Any) -> tuple[list[dict] | None, list[dict]]:
+def _bundle_queries(doc: Any, *, trusted: bool = False) -> tuple[list[dict] | None, list[dict]]:
     """``(queries, invalid)`` from a ``queries.json`` document or a submitted
     ``queries`` list — the queries EXACTLY as the bundle validator
     (``src.artifacts.queries._shape``) publishes them (``Query.as_dict()``:
@@ -435,7 +435,7 @@ def _bundle_queries(doc: Any) -> tuple[list[dict] | None, list[dict]]:
     if doc is None:
         return None, []
     try:
-        manifest, findings = _shape(doc, collect=True)
+        manifest, findings = _shape(doc, collect=True, trusted=trusted)
     except InvalidQueries:
         return None, []
     invalid = [{"name": f.get("name"), "error": str(f.get("error"))} for f in findings]
@@ -473,7 +473,7 @@ def _head_queries(row: dict | None) -> list[dict] | None:
         data = service().store.get_bytes(key)
         if data is None:
             return None
-        return _bundle_queries(json.loads(data.decode("utf-8", "replace")))[0]
+        return _bundle_queries(json.loads(data.decode("utf-8", "replace")), trusted=True)[0]
     except Exception:
         logger.debug("artifact approval preview: head queries unreadable", exc_info=True)
         return None

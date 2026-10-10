@@ -3289,7 +3289,9 @@ def _numbers_item(live: Any, ctx: ReaderContext, query: Any) -> dict:
     origin = main_origin()
     if metric_id and origin:
         item["metric_href"] = f"{origin}/metric-catalog/{quote(str(metric_id), safe='/')}"
-    item["detail"] = live.verification_detail(artifact, query.name, ctx.user)
+    item["detail"] = live.verification_detail(
+        artifact, query.name, ctx.user, item["verification"].get("result_id")
+    )
     return item
 
 

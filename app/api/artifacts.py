@@ -1527,7 +1527,10 @@ def get_data(ctx: Any = Depends(_require_read), svc: Any = Depends(_service)) ->
     for name, snapshot in snapshots.items():
         if snapshot is not None:
             snapshot["verification_detail"] = live.verification_detail(
-                pub, name, user if isinstance(user, dict) else None
+                pub,
+                name,
+                user if isinstance(user, dict) else None,
+                (snapshot.get("verification") or {}).get("result_id"),
             )
     return {**manifest, "snapshots": snapshots}
 

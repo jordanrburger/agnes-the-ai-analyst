@@ -91,6 +91,7 @@ def catalog(repos, monkeypatch):
 def sync_states(monkeypatch):
     states = SyncStates()
     monkeypatch.setattr("src.repositories.sync_state_repo", lambda: states, raising=False)
+    monkeypatch.setattr("src.artifacts.provenance.table_files", lambda row: [["subs.parquet", 1, 10, 0]])
     return states
 
 
@@ -288,10 +289,13 @@ def test_a_remote_table_is_never_verified(svc, repos, metrics, live, catalog):
     assert (verification["status"], verification["reason"]) == ("unverified", "remote_table")
 
 
-def test_the_inspection_page_needs_a_session_and_ignores_a_data_token(reader_client):
+def test_the_inspection_page_needs_a_session_and_ignores_a_data_token(reader_client, monkeypatch):
+    from app.api import artifacts_reader
     from app.artifacts.reader_auth import mint_data_token
     from tests.artifacts import reader_fixtures as fx
 
+    overrides = reader_client.app.dependency_overrides
+    monkeypatch.setitem(overrides, artifacts_reader.live_data_dependency, lambda: None)
     assert reader_client.get("/p/sharE1/numbers").status_code == 403
     token = mint_data_token(
         fx.make_artifact(),

@@ -864,7 +864,13 @@ bundle) compiles the SQL:
   version, the approver, and per dependency table the data version read
   (`sync_state.hash`, the parquet content hash the sync wrote) with its
   `last_sync` time. That identity is read before and after the run; if it moved
-  the table is `provenance_unknown`. A `remote` table is `remote_table`.
+  the table is `provenance_unknown`. The parquet files the view reads
+  (resolved with `app.utils.resolve_local_layout_target`) are also stat'ed
+  before and after the run (inode, size, mtime); they must be identical and
+  no newer than the row's `last_sync`, because the sync records the state only
+  after it publishes the file. A sync that replaced the file before recording
+  it, or files that cannot be resolved, make the table `provenance_unknown`.
+  A `remote` table is `remote_table`.
   `data_as_of` is the oldest consumed timestamp. A viewer-mode metric entry
   runs but is never verified.
 - **Serialisation.** Approve, revoke and metric delete take a Postgres
