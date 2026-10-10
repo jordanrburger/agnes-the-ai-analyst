@@ -76,6 +76,7 @@ What this means:
 | E2 | Site group members through SharePoint REST, app-only | Graph-only apps get `401`. The SharePoint-API app reads the groups and members. Each member carries `AadObjectId.NameId`, which is the Entra object id (checked). 312 `SharingLinks.*` groups and the Limited Access groups answer `403` (members only), but they never appear as `siteGroup` in `/permissions`, so they do not make ACL sets partial. | ✅ (consent needed) |
 | E8 | Directory reads for membership snapshots | `transitiveMemberOf`, `ownedObjects`, `accountEnabled` and group `transitiveMembers` answer `403` for every app with only `Sites.*`, and `200` for the app that also has `GroupMember.Read.All` and `User.Read.All`. Which of the two is strictly needed was not isolated. | ✅ (consent needed) |
 
+| E11 | A custom permission level without "Open Items" (View Items, Open, View Pages, Browse User Information) given to `p-none` on a fixture file | Graph `/permissions` reports the role as **`restrictedView`**, not `read`; `p-none` can read the item's metadata (`200`) but not its content (`403`). The site's role definitions are readable app-only through SharePoint REST. | ✅ (mapper: only `read`, `write`, `owner` grant) |
 | E10 | A site group set to "only members can view membership", granted Read on a fixture file next to the three site groups | `/permissions` lists it as an ordinary `siteGroup` entry; SharePoint REST answers `403` for its members; its member `p-none` opens the file. | ⚠ see below |
 
 What this means:

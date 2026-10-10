@@ -924,10 +924,11 @@ Settled by the v6 validation (2026-10-10, production-shaped library, validation 
 
 Still open:
 
-- **Custom permission levels.** Graph reports them as `read` even when they lack Open Items, and app-only
-  `RoleDefinitionBindings` is refused with read-only consent. Whether full control can read them decides whether §3.2's
-  "only roles that allow opening count" is enforceable; if not, a custom level is treated as unmapped (`partial`,
-  hidden).
+- **Custom permission levels.** PR #3319 saw Graph report a custom level as `read` even when it lacked Open Items.
+  v6 (validation E11): a level built from View Items, Open, View Pages and Browse User Information, without Open
+  Items, is reported as `restrictedView`, and the user cannot download the file. Which other combinations Graph
+  flattens to `read` is still open; the site's role definitions are readable app-only, so the build flags any site
+  that defines a level without Open Items (implementation plan §1).
 - **Site groups with hidden membership** (v6: measured, E10): such a group appears as an ordinary `siteGroup` entry
   and its members answer `403` through SharePoint REST with read-only consent. Whether a SharePoint-API full-control
   app can read them is not tested (no such app exists on the tenant); N9 makes the question less important.

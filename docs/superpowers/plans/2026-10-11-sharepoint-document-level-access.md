@@ -46,8 +46,10 @@ Not verified, and where the plan checks it:
   read-only, before the switch.
 - Webhook latency at this scale is verified (32–34 s for edits, file, folder and site-group changes, both consents),
   but not how often Microsoft drops one: PR #3319 saw one missed revoke, so slice 5 keeps a 5-minute backstop.
-- Custom permission levels: not present on mirror-a; Graph reports them as `read` (PR #3319), so a level without
-  "Open Items" would over-grant, and read-only consent cannot read which level an entry uses. Slice 2 reads each
+- Custom permission levels: a level without "Open Items" built from View Items, Open, View Pages and Browse User
+  Information appears as `restrictedView` and grants no download (validation E11), so the mapper's "only `read`,
+  `write`, `owner` grant" rule handles it. PR #3319 saw another custom level reported as `read`, and read-only
+  consent cannot read which level an entry uses. Slice 2 reads each
   site's role definitions (`_api/web/roledefinitions`); a site that defines a level without "Open Items" is flagged
   on the connection page and its SharePoint content stays hidden until an admin confirms the level is not used for
   documents (fail closed). Hidden-membership site groups are measured (validation E10).
