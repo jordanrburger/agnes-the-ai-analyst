@@ -78,6 +78,7 @@ PRICES: dict[str, ModelPrice] = {
     # pricing (matching Sonnet 4.6) applies from 2026-09-01.
     "claude-sonnet-5": ModelPrice(3.0, 15.0),
     "claude-sonnet-4-6": ModelPrice(3.0, 15.0),
+    "claude-haiku-5-5": ModelPrice(0.10, 0.50),
     "claude-haiku-4-5": ModelPrice(1.0, 5.0),
 }
 
