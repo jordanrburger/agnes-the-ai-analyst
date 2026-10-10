@@ -375,9 +375,8 @@
     var body = node("tbody");
     shown.forEach(function (row) {
       var tr = node("tr");
-      if (keyIndex >= 0 && row[keyIndex] !== null && row[keyIndex] !== undefined) {
-        tr.setAttribute("data-agnes-key", String(row[keyIndex]).slice(0, 200));
-      }
+      var rowKey = keyIndex >= 0 && row[keyIndex] !== null && row[keyIndex] !== undefined ? String(row[keyIndex]) : "";
+      if (rowKey && rowKey.length <= 200) { tr.setAttribute("data-agnes-key", rowKey); }
       indexes.forEach(function (index, i) {
         var raw = index >= 0 ? row[index] : null;
         var text = raw === null || raw === undefined ? "" : numeric[i] ? formatNumber(toNumber(raw), "number", "") : String(raw);
