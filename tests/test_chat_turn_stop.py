@@ -1112,15 +1112,10 @@ def test_an_orphan_recovery_releases_the_harvest_barrier_it_closed(tmp_path, dur
     assert asyncio.run(run()) == (True, False, False)
 
 
-def test_an_exhausted_unconfirmed_stop_is_cleaned_up_only_after_a_verified_bounded_teardown(tmp_path, durable):
+def test_an_exhausted_stop_makes_the_reaper_drop_only_the_local_entry_with_no_provider_calls(tmp_path, durable):
     provider = VerifyingProvider()
     mgr = _manager(tmp_path, provider)
     fake = durable(mgr._repo)
-
-    async def drain():
-        tasks = list(mgr._stop_cleanup_tasks.values())
-        if tasks:
-            await asyncio.gather(*tasks)
 
     async def run():
         session, _ws, live = await _open(mgr)
@@ -1128,30 +1123,64 @@ def test_an_exhausted_unconfirmed_stop_is_cleaned_up_only_after_a_verified_bound
         fake.request_stop(session.id, "t1", "u")
         provider.verify_results = [None]
         failed = await mgr.stop_turn_teardown(session.id, "", turn_id="t1")
+        kills = {"n": 0}
+        original_kill = live.handle.kill
+
+        async def counting_kill():
+            kills["n"] += 1
+            await original_kill()
+
+        live.handle.kill = counting_kill
         fake.turn(session.id, "t1").update(exec_state="ended", outcome="failed", evidence="unverified")
         await mgr._reap_once()
-        retrying = (session.id in mgr._live, live.cancel_teardown_pending, list(mgr._stop_cleanup_tasks))
+        retrying = (session.id in mgr._live, live.cancel_teardown_pending)
         fake.turn(session.id, "t1")["stop_signal_attempts"] = 99
-        provider.verify_results = [None]
+        destroyed_before = list(provider.destroyed)
+        verified_before = list(provider.verified)
         await mgr._reap_once()
-        await drain()
-        unverified = (
+        snapshot = (
+            failed,
+            retrying,
             session.id in mgr._live,
-            live.cancel_teardown_pending,
+            kills["n"],
+            list(provider.destroyed) == destroyed_before,
+            list(provider.verified) == verified_before,
             mgr._repo.get_session(session.id).sandbox_id,
         )
-        live.stop_cleanup_next_at = 0.0
-        await mgr._reap_once()
-        await drain()
-        verified = (session.id in mgr._live, mgr._repo.get_session(session.id).sandbox_id)
         await _stop(mgr, provider)
-        return failed, retrying, unverified, verified
+        return snapshot
 
-    failed, retrying, unverified, verified = asyncio.run(run())
+    failed, retrying, still_hosted, kills, destroy_unchanged, verify_unchanged, sandbox_ref = asyncio.run(run())
     assert failed is False
-    assert retrying == (True, True, [])
-    assert unverified == (True, True, "fake-sbx-0")
-    assert verified == (False, None)
+    assert retrying == (True, True)
+    assert still_hosted is False and kills == 0
+    assert destroy_unchanged is True and verify_unchanged is True
+    assert sandbox_ref == "fake-sbx-0"
+
+
+def test_a_verified_stop_makes_exactly_one_provider_destroy_and_no_second_handle_kill(tmp_path, durable):
+    provider = VerifyingProvider()
+    mgr = _manager(tmp_path, provider)
+    fake = durable(mgr._repo)
+
+    async def run():
+        session, _ws, live = await _open(mgr)
+        await mgr.send_user_message(session.id, "q1", sender_email="u@x", turn_id="t1")
+        fake.request_stop(session.id, "t1", "u")
+        kills = {"n": 0}
+        original_kill = live.handle.kill
+
+        async def counting_kill():
+            kills["n"] += 1
+            await original_kill()
+
+        live.handle.kill = counting_kill
+        recovered = await mgr.stop_turn_teardown(session.id, "", turn_id="t1")
+        snapshot = (recovered, list(provider.destroyed), kills["n"], session.id in mgr._live)
+        await _stop(mgr, provider)
+        return snapshot
+
+    assert asyncio.run(run()) == (True, ["fake-sbx-0"], 1, False)
 
 
 def test_a_refused_stop_does_not_reopen_a_harvest_barrier_closed_by_someone_else(tmp_path, durable):
