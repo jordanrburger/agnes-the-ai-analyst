@@ -260,6 +260,18 @@ describe('ArtifactsFiltersPage', () => {
     expect(screen.queryByRole('searchbox', { name: 'Search artifacts' })).not.toBeInTheDocument()
   }, 20_000)
 
+  it('keeps New artifact next to the page title, not in the toolbar', async () => {
+    mount()
+    const search = await screen.findByRole('searchbox', { name: 'Search artifacts' })
+    const button = screen.getByRole('button', { name: 'New artifact' })
+    expect(search.closest('.fbar')).not.toContainElement(button)
+    expect(button.compareDocumentPosition(search) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(
+      screen.getByRole('heading', { level: 1 }).compareDocumentPosition(button) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy()
+  })
+
   it('Sent to me keeps what was sent to you or your groups', async () => {
     const shared = [
       artifact('s1', 'Team plan', 'draft', {

@@ -1,17 +1,5 @@
-import {
-  Button,
-  ButtonInline,
-  Popover,
-  Select,
-  Checkbox,
-  Separator,
-  ToggleGroup,
-  Tooltip,
-  type SelectItem,
-} from '@keboola/design'
-import { LayoutGrid, Rows3, SlidersHorizontal } from '@keboola/design/icons'
 import { useState } from 'react'
-import { T } from './styles'
+import { DisplayMenu } from '../../patterns'
 import type { ArtifactRowData } from './types'
 import { accessShort, ownerName } from './columns'
 import { SORT_LABELS, YOU, defaultSort, sortOf, type FiltersSearch, type Sort } from './state'
@@ -76,8 +64,6 @@ export const GROUP_LABELS = Object.fromEntries(GROUPINGS.map((g) => [g.value, g.
   Grouping,
   string
 >
-
-const GROUP_ITEMS: SelectItem[] = GROUPINGS.map((g) => ({ value: g.value, label: g.label }))
 
 const STORAGE_KEY = 'agnes.artifacts-filters.display'
 
@@ -264,7 +250,7 @@ function sortsFor(search: FiltersSearch): Sort[] {
     : ['updated', 'created', 'title', 'opens']
 }
 
-export function DisplayMenu({
+export function ArtifactDisplayMenu({
   prefs,
   layout,
   search,
@@ -283,142 +269,48 @@ export function DisplayMenu({
 }) {
   const sort = sortOf(search)
   const sortChanged = sort !== defaultSort(search)
-  const changed = !isDefaultDisplay(prefs) || sortChanged
-  const sortItems: SelectItem[] = sortsFor(search).map((value) => ({
-    value,
-    label: SORT_LABELS[value],
-  }))
-  const toggle = (property: Property, on: boolean) =>
-    onChange({
-      ...prefs,
-      hidden: on
-        ? prefs.hidden.filter((p) => p !== property)
-        : [...prefs.hidden.filter((p) => p !== property), property],
-    })
-  const trigger = (
-    <Popover.Trigger asChild>
-      <Button
-        type="button"
-        variant="invisible"
-        size="small"
-        aria-label={compact ? `Display${changed ? ' (changed)' : ''}` : undefined}
-      >
-        <SlidersHorizontal aria-hidden size={16} />
-        {compact ? null : 'Display'}
-        {changed && !compact && <span className="tw:sr-only">(changed)</span>}
-        {changed && (
-          <span
-            aria-hidden
-            className="tw:inline-block tw:size-1.5 tw:rounded-full"
-            style={{ background: T.primary }}
-          />
-        )}
-      </Button>
-    </Popover.Trigger>
-  )
   return (
-    <Popover>
-      {compact ? (
-        <Tooltip tooltip={changed ? 'Display (changed)' : 'Display'} triggerAsChild>
-          {trigger}
-        </Tooltip>
-      ) : (
-        trigger
-      )}
-      <Popover.Content align="end" collisionPadding={16} className="tw:w-80 tw:p-4">
-        <div className="tw:flex tw:flex-col tw:gap-4">
-          <div className="tw:flex tw:items-center tw:justify-between tw:gap-3">
-            <span id="display-layout" className="tw:text-sm" style={{ color: T.textSecondary }}>
-              Layout
-            </span>
-            <ToggleGroup
-              type="single"
-              size="small"
-              aria-labelledby="display-layout"
-              value={layout}
-              onValueChange={(next) => {
-                if (next === 'grid' || next === 'list') onLayout(next)
-              }}
-            >
-              <ToggleGroup.Item value="list" aria-label="List">
-                <Rows3 aria-hidden size={14} />
-                List
-              </ToggleGroup.Item>
-              <ToggleGroup.Item value="grid" aria-label="Grid">
-                <LayoutGrid aria-hidden size={14} />
-                Grid
-              </ToggleGroup.Item>
-            </ToggleGroup>
-          </div>
-          <div className="tw:flex tw:items-center tw:justify-between tw:gap-3">
-            <span id="display-ordering" className="tw:text-sm" style={{ color: T.textSecondary }}>
-              Ordering
-            </span>
-            <span className="tw:w-40">
-              <Select
-                aria-labelledby="display-ordering"
-                sizing="small"
-                items={sortItems}
-                value={sort}
-                onValueChange={(next) => {
-                  const picked = sortsFor(search).find((value) => value === next)
-                  if (picked) onPatch({ sort: picked })
-                }}
-              />
-            </span>
-          </div>
-          <div className="tw:flex tw:items-center tw:justify-between tw:gap-3">
-            <span id="display-grouping" className="tw:text-sm" style={{ color: T.textSecondary }}>
-              Grouping
-            </span>
-            <span className="tw:w-40">
-              <Select
-                aria-labelledby="display-grouping"
-                sizing="small"
-                items={GROUP_ITEMS}
-                value={prefs.group}
-                onValueChange={(next) => {
-                  const group = GROUPINGS.find((g) => g.value === next)?.value
-                  if (group) onChange({ ...prefs, group })
-                }}
-              />
-            </span>
-          </div>
-          <Separator orientation="horizontal" />
-          <div className="tw:flex tw:flex-col tw:gap-2">
-            <span id="display-properties" className="tw:text-sm" style={{ color: T.textSecondary }}>
-              Show on each artifact
-            </span>
-            <div
-              role="group"
-              aria-labelledby="display-properties"
-              className="tw:grid tw:grid-cols-2 tw:gap-x-3 tw:gap-y-2"
-            >
-              {PROPERTIES.map((property) => (
-                <Checkbox
-                  key={property}
-                  checked={shows(prefs, property)}
-                  tooltip={PROPERTY_HINTS[property]}
-                  onCheckedChange={(on) => toggle(property, on === true)}
-                >
-                  {PROPERTY_LABELS[property]}
-                </Checkbox>
-              ))}
-            </div>
-          </div>
-          <span>
-            <ButtonInline
-              disabled={!changed}
-              onClick={() => {
-                onChange(DEFAULT_DISPLAY)
-                if (sortChanged) onPatch({ sort: undefined })
-              }}
-            >
-              Reset to default
-            </ButtonInline>
-          </span>
-        </div>
-      </Popover.Content>
-    </Popover>
+    <DisplayMenu
+      layout={{ value: layout, onChange: onLayout }}
+      ordering={{
+        items: sortsFor(search).map((value) => ({ value, label: SORT_LABELS[value] })),
+        value: sort,
+        onChange: (next) => {
+          const picked = sortsFor(search).find((value) => value === next)
+          if (picked) onPatch({ sort: picked })
+        },
+      }}
+      grouping={{
+        items: GROUPINGS,
+        value: prefs.group,
+        onChange: (next) => {
+          const group = GROUPINGS.find((g) => g.value === next)?.value
+          if (group) onChange({ ...prefs, group })
+        },
+      }}
+      fields={{
+        label: 'Show on each artifact',
+        items: PROPERTIES.map((key) => ({
+          key,
+          label: PROPERTY_LABELS[key],
+          hint: PROPERTY_HINTS[key],
+        })),
+        shown: PROPERTIES.filter((p) => shows(prefs, p)),
+        onChange: (shown) =>
+          onChange({
+            ...prefs,
+            hidden: [
+              ...prefs.hidden.filter((p) => !shown.includes(p)),
+              ...PROPERTIES.filter((p) => !shown.includes(p) && !prefs.hidden.includes(p)),
+            ],
+          }),
+      }}
+      changed={!isDefaultDisplay(prefs) || sortChanged}
+      onReset={() => {
+        onChange(DEFAULT_DISPLAY)
+        if (sortChanged) onPatch({ sort: undefined })
+      }}
+      compact={compact}
+    />
   )
 }

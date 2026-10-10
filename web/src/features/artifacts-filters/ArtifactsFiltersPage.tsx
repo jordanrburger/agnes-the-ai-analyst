@@ -42,7 +42,7 @@ import {
 } from './DesignSystems'
 import {
   DEFAULT_DISPLAY,
-  DisplayMenu,
+  ArtifactDisplayMenu,
   GROUP_LABELS,
   groupRows,
   isDefaultDisplay,
@@ -71,7 +71,7 @@ import { watchChannelApi } from './watchChannelApi'
 import type { TagCount } from './TagsField'
 import {
   ViewBar,
-  ViewTabs,
+  ArtifactViewTabs,
   hasViewChanges,
   sameDisplay,
   sameSearch,
@@ -1145,7 +1145,7 @@ export function ArtifactsFiltersPage({
     onSearch({ ...activeView.search, v: activeView.id, q: search.q, sel: search.sel })
   }
   const viewTabs = (
-    <ViewTabs
+    <ArtifactViewTabs
       places={placeTabs}
       utilities={['design-systems', 'content-systems', 'trash']}
       activePlace={place}
@@ -1183,7 +1183,7 @@ export function ArtifactsFiltersPage({
     />
   )
   const displayMenu = (compact: boolean) => (
-    <DisplayMenu
+    <ArtifactDisplayMenu
       prefs={display}
       layout={layout}
       onLayout={setLayout}
@@ -1503,27 +1503,18 @@ export function ArtifactsFiltersPage({
                 </p>
               </div>
               {isDesignSystems ? (
-                narrow && (
-                  <Button
-                    type="button"
-                    variant="primary"
-                    size="small"
-                    onClick={openNewDesignSystem}
-                  >
-                    New design system
-                  </Button>
-                )
+                <Button type="button" variant="primary" size="small" onClick={openNewDesignSystem}>
+                  New design system
+                </Button>
               ) : isContentSystems ? (
-                narrow && (
-                  <Button
-                    type="button"
-                    variant="primary"
-                    size="small"
-                    onClick={() => setAddContentSystemOpen(true)}
-                  >
-                    Add content system
-                  </Button>
-                )
+                <Button
+                  type="button"
+                  variant="primary"
+                  size="small"
+                  onClick={() => setAddContentSystemOpen(true)}
+                >
+                  Add content system
+                </Button>
               ) : (
                 <span className="tw:flex tw:shrink-0 tw:items-center tw:gap-2">
                   <Button asChild variant="outline" size="small">
@@ -1533,7 +1524,7 @@ export function ArtifactsFiltersPage({
                       <ArrowUpRight aria-hidden size={14} />
                     </a>
                   </Button>
-                  {narrow && !nothingAtAll && (
+                  {!nothingAtAll && (
                     <>
                       <NewReportButton />
                       <NewArtifactButton />
@@ -1568,16 +1559,6 @@ export function ArtifactsFiltersPage({
                         {missingExamples > 0
                           ? `Add ${plural(missingExamples, 'starter design system')}`
                           : 'Add the starter design systems'}
-                      </Button>
-                    )}
-                    {!narrow && (
-                      <Button
-                        type="button"
-                        variant="primary"
-                        size="small"
-                        onClick={openNewDesignSystem}
-                      >
-                        New design system
                       </Button>
                     )}
                   </span>
@@ -1621,16 +1602,6 @@ export function ArtifactsFiltersPage({
                         {importWorkedExamples.isPending ? 'Adding…' : 'Add worked examples'}
                       </Button>
                     )}
-                    {!narrow && (
-                      <Button
-                        type="button"
-                        variant="primary"
-                        size="small"
-                        onClick={() => setAddContentSystemOpen(true)}
-                      >
-                        Add content system
-                      </Button>
-                    )}
                   </span>
                 </div>
                 <ContentSystemsList
@@ -1671,12 +1642,6 @@ export function ArtifactsFiltersPage({
                     {filterButton()}
                     <span className="fbar__end tw:flex tw:items-center tw:gap-2">
                       {displayMenu(docked || narrow)}
-                      {!narrow && (
-                        <>
-                          <NewReportButton />
-                          <NewArtifactButton />
-                        </>
-                      )}
                     </span>
                   </div>
                 )}
