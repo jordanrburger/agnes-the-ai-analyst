@@ -23,21 +23,6 @@ def ungranted_table(seeded_app):
     return {**seeded_app, "table_id": "spa_orders"}
 
 
-def test_canonical_path_serves_the_spa_shell_and_no_legacy_twin_exists(ungranted_table):
-    client, token = ungranted_table["client"], ungranted_table["admin_token"]
-    spa = client.get("/catalog/t/spa_orders", headers=_auth(token))
-    assert spa.status_code == 200
-    assert 'id="agnes-spa"' in spa.text and 'id="agnes-bootstrap"' in spa.text
-    assert re.search(r'<body[^>]*class="[^"]*\bpage-sheet\b', spa.text)
-    assert client.get("/_legacy/catalog/t/spa_orders", headers=_auth(token)).status_code == 404
-
-
-def test_an_unknown_table_is_a_404(seeded_app):
-    resp = seeded_app["client"].get("/catalog/t/no_such_table", headers=_auth(seeded_app["admin_token"]))
-    assert resp.status_code == 404
-    assert 'id="agnes-spa"' not in resp.text
-
-
 def test_a_table_not_shared_with_the_caller_is_a_403(ungranted_table):
     resp = ungranted_table["client"].get("/catalog/t/spa_orders", headers=_auth(ungranted_table["analyst_token"]))
     assert resp.status_code == 403

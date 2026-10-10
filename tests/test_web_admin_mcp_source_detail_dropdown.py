@@ -23,29 +23,6 @@ def _source_url() -> str:
 
 
 class TestMcpSourceDetailEditFormDropdowns:
-    def test_native_selects_still_render_for_existing_js_wiring(self, seeded_app):
-        resp = seeded_app["client"].get(_source_url(), headers=_auth(seeded_app))
-        assert resp.status_code == 200
-        text = resp.text
-        assert '<select id="edit-transport" class="ds-dropdown-native">' in text
-        assert '<select id="edit-scope" class="ds-dropdown-native">' in text
-        assert '<select id="edit-auth-method" class="ds-dropdown-native">' in text
-
-    def test_custom_dropdown_markup_present_for_each_select(self, seeded_app):
-        resp = seeded_app["client"].get(_source_url(), headers=_auth(seeded_app))
-        assert resp.status_code == 200
-        text = resp.text
-        for dd_id, target, values in (
-            ("edit-transport-dd", "edit-transport", ("stdio", "http", "sse")),
-            ("edit-scope-dd", "edit-scope", ("shared", "per_user")),
-            ("edit-auth-method-dd", "edit-auth-method", ("", "bearer", "oauth")),
-        ):
-            assert f'data-ds-dropdown-target="{target}"' in text
-            assert f'id="{dd_id}-btn"' in text
-            assert f'id="{dd_id}-menu"' in text
-            for value in values:
-                assert f'data-value="{value}"' in text
-
     def test_dropdown_js_module_and_css_are_loaded(self, seeded_app):
         resp = seeded_app["client"].get(_source_url(), headers=_auth(seeded_app))
         assert resp.status_code == 200

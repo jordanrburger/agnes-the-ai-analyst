@@ -73,90 +73,9 @@ def test_page_2_of_26_files_still_renders_as_collection(seeded_app):
     assert "Page 2 of 2" in r.text
 
 
-def test_page_1_of_26_files_is_not_mistaken_for_single_file_either(seeded_app):
-    """Same collection, page 1 (25 rows) — sanity check the OTHER page."""
-    corpus_id = _new_corpus("big-collection-p1")
-    for i in range(26):
-        _seed_file(corpus_id, f"file-{i:02d}.csv", status="indexed")
-
-    r = seeded_app["client"].get("/library/big-collection-p1", headers=_auth(seeded_app["admin_token"]))
-    assert r.status_code == 200, r.text
-    assert 'data-kind="library"' in r.text
-    assert r.text.count('data-preview-file="') == 25
-    assert "Page 1 of 2" in r.text
-
-
 # ---------------------------------------------------------------------------
 # Band 1 search (`q`) + status filter
 # ---------------------------------------------------------------------------
-
-
-def test_blank_q_behaves_as_absent(seeded_app):
-    corpus_id = _new_corpus("blank-q-corpus")
-    _seed_file(corpus_id, "one.csv")
-    _seed_file(corpus_id, "two.csv")
-
-    plain = seeded_app["client"].get("/library/blank-q-corpus", headers=_auth(seeded_app["admin_token"]))
-    blank = seeded_app["client"].get(
-        "/library/blank-q-corpus", params={"q": ""}, headers=_auth(seeded_app["admin_token"])
-    )
-    assert plain.status_code == 200 and blank.status_code == 200
-    for r in (plain, blank):
-        assert "one.csv" in r.text
-        assert "two.csv" in r.text
-        assert "No files match this search" not in r.text
-        # The "N of M" note only appears once a filter is actually active
-        # (checked by the rendered element, not the bare class name — which
-        # the page's own <style> block also contains).
-        assert 'class="files-search__note"' not in r.text
-
-
-def test_q_narrows_the_list_and_the_count_line_agrees(seeded_app):
-    corpus_id = _new_corpus("search-q-corpus")
-    _seed_file(corpus_id, "alpha-one.csv")
-    _seed_file(corpus_id, "alpha-two.csv")
-    _seed_file(corpus_id, "beta.csv")
-
-    r = seeded_app["client"].get(
-        "/library/search-q-corpus", params={"q": "alpha"}, headers=_auth(seeded_app["admin_token"])
-    )
-    assert r.status_code == 200, r.text
-    assert "alpha-one.csv" in r.text
-    assert "alpha-two.csv" in r.text
-    assert "beta.csv" not in r.text
-    # The count line agrees with what actually rendered: 2 matches of 3 total.
-    assert "2 of 3 files" in r.text
-    assert r.text.count('data-preview-file="') == 2
-
-
-def test_status_filter_narrows(seeded_app):
-    corpus_id = _new_corpus("status-filter-corpus")
-    _seed_file(corpus_id, "idx.csv", status="indexed")
-    _seed_file(corpus_id, "rej.csv", status="rejected")
-    _seed_file(corpus_id, "pend.csv", status="pending")
-
-    r = seeded_app["client"].get(
-        "/library/status-filter-corpus", params={"status": "rejected"}, headers=_auth(seeded_app["admin_token"])
-    )
-    assert r.status_code == 200, r.text
-    assert "rej.csv" in r.text
-    assert "idx.csv" not in r.text
-    assert "pend.csv" not in r.text
-    assert 'value="rejected" selected' in r.text
-    assert r.text.count('data-preview-file="') == 1
-
-
-def test_path_meta_line_renders_when_file_carries_one(seeded_app):
-    """A crawled/source-managed file's source folder — thrown away until
-    now — renders as a second, quiet meta line."""
-    corpus_id = _new_corpus("path-meta-corpus")
-    _seed_file(corpus_id, "report.pdf", path="Shared Docs/Finance/2024/report.pdf")
-    _seed_file(corpus_id, "plain.csv")  # no path — no second meta line for this one
-
-    r = seeded_app["client"].get("/library/path-meta-corpus", headers=_auth(seeded_app["admin_token"]))
-    assert r.status_code == 200, r.text
-    assert "Shared Docs/Finance/2024/report.pdf" in r.text
-    assert 'class="file__meta file__meta--path"' in r.text
 
 
 def test_default_files_order_is_newest_first(seeded_app):

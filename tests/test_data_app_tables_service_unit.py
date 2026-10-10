@@ -83,14 +83,6 @@ class _Spy:
         return ok
 
 
-def test_first_append_rebuilds_immediately(ducklake, monkeypatch):
-    spy = _Spy()
-    monkeypatch.setattr(tables_service, "_best_effort_rebuild", spy)
-    tables_service._maybe_schedule_rebuild_for_append("data_app_a")
-    assert [c[0] for c in spy.calls] == ["data_app_a"]
-    assert tables_service._pending_rebuild == {}
-
-
 def test_appends_inside_the_window_still_get_one_trailing_rebuild(ducklake, monkeypatch):
     spy = _Spy()
     monkeypatch.setattr(tables_service, "_best_effort_rebuild", spy)

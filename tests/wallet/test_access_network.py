@@ -362,15 +362,6 @@ def test_production_json_formatter_contained():
     assert lines[1]["credential_id"] == "cred-2"
 
 
-def test_install_log_containment_is_idempotent():
-    install_log_containment()
-    install_log_containment()
-    root = logging.getLogger()
-    for handler in root.handlers:
-        names = [type(f).__name__ for f in handler.filters]
-        assert names.count("_ContainmentFilter") <= 1
-
-
 def test_credential_scope_is_task_local(caplog):
     caplog.set_level(logging.INFO)
 

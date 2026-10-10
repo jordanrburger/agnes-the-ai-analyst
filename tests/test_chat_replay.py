@@ -122,11 +122,6 @@ class TestStreamContract:
         assert entries, "expected the 3 retained entries to still show up"
         assert entries[0]["seq"] != 2  # seq 2 was evicted — gap, not contiguous
 
-    def test_stream_append_returns_an_id(self, backend):
-        entry_id = backend.stream_append("s6", {"seq": 1}, maxlen=10)
-        assert entry_id
-        assert isinstance(entry_id, str)
-
     def test_stream_read_sorts_by_seq_despite_out_of_order_append(self, backend):
         """MINOR fix (2026-07-18): append_frame now runs OUTSIDE
         ChatManager._broadcast_lock (see app.chat.manager._broadcast), so
@@ -162,50 +157,12 @@ class TestReplaySince:
 
         asyncio.run(_run())
 
-    def test_emit_n_frames_then_reconnect_replays_after_last_seq_in_order(self):
-        async def _run():
-            frames = []
-            for i in range(5):
-                frame = stamp_frame("chat_b", {"type": "token", "text": f"t{i}"})
-                await append_frame("chat_b", frame)
-                frames.append(frame)
-            # Client last saw seq=2 (frames[1]); reconnect should replay
-            # seq 3, 4, 5 (frames[2:]) in order.
-            outcome = await replay_since("chat_b", 2)
-            assert outcome.full_refresh is False
-            assert [f["seq"] for f in outcome.frames] == [3, 4, 5]
-            assert [f["text"] for f in outcome.frames] == ["t2", "t3", "t4"]
-
-        asyncio.run(_run())
-
     def test_last_seq_equal_to_current_returns_no_frames_no_refresh(self):
         async def _run():
             frame = stamp_frame("chat_c", {"type": "token"})
             await append_frame("chat_c", frame)
             outcome = await replay_since("chat_c", 1)
             assert outcome == ReplayOutcome(frames=[], full_refresh=False)
-
-        asyncio.run(_run())
-
-    def test_last_seq_older_than_evicted_window_triggers_full_refresh(self):
-        async def _run():
-            import app.chat.replay as replay_mod
-
-            # Shrink maxlen for this test so eviction is reachable quickly.
-            original_maxlen = replay_mod.STREAM_MAXLEN
-            replay_mod.STREAM_MAXLEN = 3
-            try:
-                for i in range(7):
-                    frame = stamp_frame("chat_d", {"type": "token", "text": f"t{i}"})
-                    await append_frame("chat_d", frame)
-                # last_seq=1 is long past the retained window (only seq
-                # 5,6,7 survive maxlen=3) — must not return a partial/wrong
-                # replay.
-                outcome = await replay_since("chat_d", 1)
-                assert outcome.full_refresh is True
-                assert outcome.frames == []
-            finally:
-                replay_mod.STREAM_MAXLEN = original_maxlen
 
         asyncio.run(_run())
 

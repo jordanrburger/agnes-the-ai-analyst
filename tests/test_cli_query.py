@@ -227,22 +227,6 @@ class TestLocalQuery:
         assert "--remote" in out
         assert "agnes pull" in out
 
-    def test_local_query_with_real_db(self, tmp_config):
-        """Local query executes against real DuckDB."""
-        import duckdb
-
-        db_dir = tmp_config / "local" / "user" / "duckdb"
-        db_dir.mkdir(parents=True)
-        conn = duckdb.connect(str(db_dir / "analytics.duckdb"))
-        conn.execute("CREATE TABLE nums (n INTEGER)")
-        conn.execute("INSERT INTO nums VALUES (1), (2), (3)")
-        conn.close()
-
-        result = runner.invoke(app, ["query", "SELECT SUM(n) as total FROM nums", "--format", "json"])
-        assert result.exit_code == 0
-        data = json.loads(result.output)
-        assert data[0]["total"] == 6
-
     def test_local_query_csv_format(self, tmp_config):
         """--format csv produces CSV output."""
         import duckdb

@@ -69,8 +69,14 @@ def test_env_var_and_config_key_name_the_same_knob():
     # a retired key and its replacement both "belong to" the current env var
     retired_to_current = {tuple(old): tuple(new) for new, old in LEGACY_CONFIG_KEYS.items()}
 
+    found = list(_iter_resolver_calls())
+    assert len(found) > 20, f"expected many env_var-carrying resolver calls, found {len(found)}"
+    assert any(env == "AGNES_GRAPH_ENABLED" for *_rest, env in found), (
+        "the graph switch should be among the scanned callsites"
+    )
+
     offenders: list[str] = []
-    for rel, lineno, keys, env_var in _iter_resolver_calls():
+    for rel, lineno, keys, env_var in found:
         if env_var in _ENV_VAR_EXEMPTIONS:
             continue
         current = retired_to_current.get(tuple(keys))
@@ -91,16 +97,6 @@ def test_env_var_and_config_key_name_the_same_knob():
         + "\n\nPass the CURRENT config path with the current env var, through "
         "`feature_enabled_with_legacy` / `get_value_with_legacy` so the "
         "retired spelling is still honoured."
-    )
-
-
-def test_the_guard_can_actually_see_the_shape_it_pins():
-    """Meta: the AST walk finds real resolver calls, so a green run means
-    'no offenders', never 'nothing was scanned'."""
-    found = list(_iter_resolver_calls())
-    assert len(found) > 20, f"expected many env_var-carrying resolver calls, found {len(found)}"
-    assert any(env == "AGNES_GRAPH_ENABLED" for *_rest, env in found), (
-        "the graph switch should be among the scanned callsites"
     )
 
 

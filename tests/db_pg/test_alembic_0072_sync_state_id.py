@@ -138,7 +138,8 @@ def test_0071_is_idempotent(pg_engine):
         _insert_sync_state(conn, table_id="Orders Daily")
 
     command.upgrade(cfg, _THIS)
-    command.upgrade(cfg, _THIS)  # re-run must not raise or change anything
+    command.stamp(cfg, "0071_chat_message_parts_v123")
+    command.upgrade(cfg, _THIS)
 
     with pg_engine.connect() as conn:
         assert _sync_state_ids(conn) == {"orders_daily"}

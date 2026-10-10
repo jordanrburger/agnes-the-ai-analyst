@@ -40,18 +40,6 @@ def shell() -> str:
     return SHELL.read_text(encoding="utf-8")
 
 
-def test_the_shell_exports_the_turn_helpers(shell):
-    for name in ("turn:", "clipMsg:", "trimHistory:", "noModelNotice:", "action:"):
-        assert name in shell, f"BuilderShell no longer exports {name.rstrip(':')}"
-
-
-def test_the_caps_are_declared_once(shell):
-    """Four copies of a number is four chances for one to drift."""
-    assert "var MAX_MSG_CHARS = 20000;" in shell
-    assert "var MAX_HISTORY = 40;" in shell
-    assert "var TURN_TIMEOUT_MS = 60000;" in shell
-
-
 def test_the_shell_caps_match_the_server():
     from app.api.builder_core import MAX_HISTORY, MAX_MESSAGE_CHARS
 

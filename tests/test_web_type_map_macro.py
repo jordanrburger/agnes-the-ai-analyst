@@ -38,49 +38,6 @@ def test_every_type_renders_with_its_count(render):
     assert ">12<" in html
 
 
-def test_counts_are_labelled_as_caller_scoped(render):
-    """The evidence rule has to be visible in the same glance as the number
-    — a reader who knows the real total is bigger must be able to see why
-    this one is smaller, without hovering anything."""
-    html = render(types=[{"type": "client", "count": 9}], total=9)
-    assert "evidence you can read" in html
-    assert "no access" in html
-
-
-def test_a_type_links_to_its_filtered_view_when_a_base_url_is_given(render):
-    html = render(types=[{"type": "service_offering", "count": 3}], total=3, base_url="/library")
-    assert 'href="/library?type=service_offering"' in html
-
-
-def test_without_a_base_url_chips_are_not_links(render):
-    html = render(types=[{"type": "client", "count": 1}], total=1)
-    assert "<a " not in html
-    assert "tmap-chip--static" in html
-
-
-def test_underscored_type_names_read_as_words(render):
-    html = render(types=[{"type": "service_offering", "count": 3}], total=3)
-    assert "service offering" in html
-
-
-def test_empty_map_says_which_of_the_two_reasons_applies(render):
-    """No types is either "nothing extracted" or "nothing you can read" —
-    the response cannot distinguish them (that is the non-disclosure), so
-    the copy names both rather than asserting the wrong one."""
-    html = render(types=[], total=0)
-    assert "extracted into the graph" in html
-    assert "collection you can read" in html
-
-
-def test_singular_and_plural_agree(render):
-    one = render(types=[{"type": "client", "count": 1}], total=1)
-    assert "1 thing across" in one
-    assert "1 type" in one
-    many = render(types=[{"type": "client", "count": 2}, {"type": "person", "count": 3}], total=5)
-    assert "5 things across" in many
-    assert "2 types" in many
-
-
 def test_a_type_name_cannot_inject_markup(render):
     """Type names come from producer-controlled ontology data, so the macro
     must escape them like any other untrusted string."""

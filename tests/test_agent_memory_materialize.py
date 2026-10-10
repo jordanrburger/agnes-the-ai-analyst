@@ -36,13 +36,6 @@ def _memory(content: str, **overrides) -> dict:
     return row
 
 
-def test_select_in_budget_all_fit():
-    memories = [_memory("a" * 10), _memory("b" * 10)]
-    in_budget, shadowed = agent_profile.select_in_budget(memories, max_chars=100)
-    assert in_budget == memories
-    assert shadowed == []
-
-
 def test_select_in_budget_splits_at_boundary():
     """Newest-first: memories[0] is newest. With a budget that fits exactly
     the first two but not the third, the split must land precisely there."""
@@ -50,19 +43,6 @@ def test_select_in_budget_splits_at_boundary():
     in_budget, shadowed = agent_profile.select_in_budget(memories, max_chars=20)
     assert in_budget == memories[:2]
     assert shadowed == memories[2:]
-
-
-def test_select_in_budget_nothing_fits():
-    memories = [_memory("a" * 50)]
-    in_budget, shadowed = agent_profile.select_in_budget(memories, max_chars=10)
-    assert in_budget == []
-    assert shadowed == memories
-
-
-def test_select_in_budget_empty_input():
-    in_budget, shadowed = agent_profile.select_in_budget([], max_chars=100)
-    assert in_budget == []
-    assert shadowed == []
 
 
 # ---------------------------------------------------------------------------

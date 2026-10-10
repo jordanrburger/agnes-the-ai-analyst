@@ -14,6 +14,7 @@ from src.repositories.knowledge import KnowledgeRepository
 def _fresh_db(tmp_path, monkeypatch):
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
     import src.db as db_module
+
     db_module._system_db_conn = None
     db_module._system_db_path = None
     return db_module.get_system_db()
@@ -25,37 +26,23 @@ def _fresh_db(tmp_path, monkeypatch):
 
 
 class TestSchemaV17:
-    def test_fresh_install_has_relations_table(self, tmp_path, monkeypatch):
-        conn = _fresh_db(tmp_path, monkeypatch)
-        tables = {
-            row[0] for row in conn.execute(
-                "SELECT table_name FROM information_schema.tables WHERE table_schema = 'main'"
-            ).fetchall()
-        }
-        assert "knowledge_item_relations" in tables
-        conn.close()
-
-    def test_schema_version_at_target(self, tmp_path, monkeypatch):
-        """Fresh install lands at the current SCHEMA_VERSION target. Not
-        pinned to v17 — the relations table was introduced there but the
-        schema has moved on (v18 dropped stranded google memberships)."""
-        conn = _fresh_db(tmp_path, monkeypatch)
-        from src.db import SCHEMA_VERSION, get_schema_version
-        assert get_schema_version(conn) == SCHEMA_VERSION
-        assert SCHEMA_VERSION >= 17, "knowledge_item_relations was added at v17"
-        conn.close()
-
     def test_relations_table_columns(self, tmp_path, monkeypatch):
         conn = _fresh_db(tmp_path, monkeypatch)
         cols = {
-            row[0] for row in conn.execute(
-                "SELECT column_name FROM information_schema.columns "
-                "WHERE table_name = 'knowledge_item_relations'"
+            row[0]
+            for row in conn.execute(
+                "SELECT column_name FROM information_schema.columns WHERE table_name = 'knowledge_item_relations'"
             ).fetchall()
         }
         expected = {
-            "item_a_id", "item_b_id", "relation_type", "score",
-            "resolved", "resolved_by", "resolved_at", "resolution",
+            "item_a_id",
+            "item_b_id",
+            "relation_type",
+            "score",
+            "resolved",
+            "resolved_by",
+            "resolved_at",
+            "resolution",
             "created_at",
         }
         assert expected.issubset(cols), f"missing: {expected - cols}"
@@ -156,8 +143,10 @@ class TestFindDuplicateCandidatesByEntities:
         repo = KnowledgeRepository(conn)
         self._seed(repo, "kv_old", ["A", "B", "C"])
         cands = repo.find_duplicate_candidates_by_entities(
-            new_item_id="kv_new", entities=["A", "X", "Y"],
-            domain="finance", min_overlap=2,
+            new_item_id="kv_new",
+            entities=["A", "X", "Y"],
+            domain="finance",
+            min_overlap=2,
         )
         assert cands == []
         conn.close()
@@ -168,8 +157,10 @@ class TestFindDuplicateCandidatesByEntities:
         self._seed(repo, "kv_old", ["A", "B", "C"])
         # 2 shared entities (A, B); union = {A,B,C,X} → Jaccard = 2/4 = 0.5
         cands = repo.find_duplicate_candidates_by_entities(
-            new_item_id="kv_new", entities=["A", "B", "X"],
-            domain="finance", min_overlap=2,
+            new_item_id="kv_new",
+            entities=["A", "B", "X"],
+            domain="finance",
+            min_overlap=2,
         )
         assert len(cands) == 1
         assert cands[0]["overlap_count"] == 2
@@ -180,13 +171,20 @@ class TestFindDuplicateCandidatesByEntities:
         conn = _fresh_db(tmp_path, monkeypatch)
         repo = KnowledgeRepository(conn)
         repo.create(
-            id="kv_personal", title="t", content="c", category="x",
-            entities=["A", "B", "C"], domain="finance",
-            status="approved", is_personal=True,
+            id="kv_personal",
+            title="t",
+            content="c",
+            category="x",
+            entities=["A", "B", "C"],
+            domain="finance",
+            status="approved",
+            is_personal=True,
         )
         cands = repo.find_duplicate_candidates_by_entities(
-            new_item_id="kv_new", entities=["A", "B", "X"],
-            domain="finance", min_overlap=2,
+            new_item_id="kv_new",
+            entities=["A", "B", "X"],
+            domain="finance",
+            min_overlap=2,
         )
         assert cands == []
         conn.close()
@@ -196,8 +194,10 @@ class TestFindDuplicateCandidatesByEntities:
         repo = KnowledgeRepository(conn)
         self._seed(repo, "kv_self", ["A", "B", "C"])
         cands = repo.find_duplicate_candidates_by_entities(
-            new_item_id="kv_self", entities=["A", "B"],
-            domain="finance", min_overlap=2,
+            new_item_id="kv_self",
+            entities=["A", "B"],
+            domain="finance",
+            min_overlap=2,
         )
         assert cands == []
         conn.close()
@@ -206,8 +206,10 @@ class TestFindDuplicateCandidatesByEntities:
         conn = _fresh_db(tmp_path, monkeypatch)
         repo = KnowledgeRepository(conn)
         cands = repo.find_duplicate_candidates_by_entities(
-            new_item_id="kv_new", entities=["A", "B"],
-            domain=None, min_overlap=2,
+            new_item_id="kv_new",
+            entities=["A", "B"],
+            domain=None,
+            min_overlap=2,
         )
         assert cands == []
         conn.close()
@@ -217,8 +219,10 @@ class TestFindDuplicateCandidatesByEntities:
         repo = KnowledgeRepository(conn)
         self._seed(repo, "kv_old", ["A", "B", "C"], domain="product")
         cands = repo.find_duplicate_candidates_by_entities(
-            new_item_id="kv_new", entities=["A", "B"],
-            domain="finance", min_overlap=2,
+            new_item_id="kv_new",
+            entities=["A", "B"],
+            domain="finance",
+            min_overlap=2,
         )
         assert cands == []
         conn.close()

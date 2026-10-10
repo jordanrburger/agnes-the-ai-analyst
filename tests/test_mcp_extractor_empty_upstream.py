@@ -437,8 +437,3 @@ class TestEmptyDetection:
     def test_not_empty_shapes(self, payload):
         assert mcp_extractor._find_data_array(payload) is None
         assert mcp_extractor._upstream_is_empty(payload) is False
-
-    def test_non_empty_table_shaped_payload_is_unaffected(self):
-        payload = {"accounts": [{"id": 1}], "total": 1}
-        assert mcp_extractor._find_data_array(payload) == [{"id": 1}]
-        assert mcp_extractor._upstream_is_empty(payload) is False

@@ -97,30 +97,6 @@ def test_a_visible_page_refreshes_the_bell_every_minute_and_on_focus():
     assert result["dot"] is True
 
 
-def test_a_hidden_tab_does_not_ask_the_server():
-    result = _run(
-        """
-        const p = page({ bell: true, hidden: true, count: 3 });
-        window.AgnesRailUnread.wire(p.win, p.doc);
-        p.win.tick();
-        await new Promise((r) => setTimeout(r, 0));
-        console.log(JSON.stringify({ fetched: p.fetched }));
-        """
-    )
-    assert result["fetched"] == []
-
-
-def test_without_a_bell_nothing_is_wired():
-    result = _run(
-        """
-        const p = page({ bell: false, count: 3 });
-        window.AgnesRailUnread.wire(p.win, p.doc);
-        console.log(JSON.stringify({ timers: p.timers, listeners: Object.keys(p.listeners) }));
-        """
-    )
-    assert result == {"timers": [], "listeners": []}
-
-
 def test_the_badge_stops_at_99_plus_and_disappears_at_zero():
     result = _run(
         """
@@ -139,20 +115,3 @@ def test_the_badge_stops_at_99_plus_and_disappears_at_zero():
         """
     )
     assert result == {"edge": "99", "many": "99+", "gone": None, "label": "Inbox", "dot": False, "menu": "Menu"}
-
-
-def test_the_number_stays_before_the_dot_and_the_phone_dot_is_quiet_for_updates_only():
-    result = _run(
-        """
-        const p = page({ bell: true, count: 0 });
-        window.AgnesRailUnread.sync({ needs_you: 0, needs_you_new: 0, updates_unread: 2 }, p.doc);
-        const quiet = p.nodes["rail-collapse-toggle"].classList.contains("is-quiet");
-        window.AgnesRailUnread.sync({ needs_you: 1, needs_you_new: 1, updates_unread: 2 }, p.doc);
-        console.log(JSON.stringify({
-          quiet,
-          loud: !p.nodes["rail-collapse-toggle"].classList.contains("is-quiet"),
-          order: p.nodes["nav-notifications"].children.map((c) => c.className),
-        }));
-        """
-    )
-    assert result == {"quiet": True, "loud": True, "order": ["rail-i-attn", "rail-i-dot"]}

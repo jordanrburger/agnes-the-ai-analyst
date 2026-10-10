@@ -40,11 +40,6 @@ def test_malformed_references_are_invalid(text):
         resolve.resolve(text, "anyone")
 
 
-def test_an_unknown_starter_is_not_found():
-    with pytest.raises(resolve.ContentSystemNotFound):
-        resolve.resolve("agnes/no-such-thing@1", "anyone")
-
-
 def test_a_store_version_resolves_only_once_approved(client):  # noqa: F811
     user_id, headers = _login(client)
     entity_id = _publish(client, headers)

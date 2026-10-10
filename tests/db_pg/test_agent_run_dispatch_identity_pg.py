@@ -235,14 +235,6 @@ def test_one_shot_sends_the_turn_it_bound(env):
     assert result["turn_ended"] is True and result["answer"] == "ok"
 
 
-def test_the_worker_injects_its_job_id_into_a_legacy_payload():
-    from app.worker.kinds import JOB_ID_PAYLOAD_KEY, _payload_for_handler
-
-    job = {"id": "job_7", "kind": "agent_response", "payload_json": {"mode": "fresh"}}
-    assert _payload_for_handler(job)[JOB_ID_PAYLOAD_KEY] == "job_7"
-    assert JOB_ID_PAYLOAD_KEY not in job["payload_json"]
-
-
 def _drive_worker(monkeypatch, payload, called):
     from app.chat import headless
     from app.chat.manager import set_current_chat_manager

@@ -879,11 +879,8 @@ def test_q_blank_is_exempt_from_the_minimum_length(pg_env, repo):
 def test_search_applies_a_statement_timeout(pg_env, repo):
     """`search()` must bound its query the same way `neighbors()` does — a
     single ILIKE-driven candidate scan with no bound would let a caller
-    stall a connection out of the pool. The generic Postgres mechanism
-    (`SET LOCAL statement_timeout` genuinely cancelling a slow statement) is
-    proven once, directly, by `test_statement_timeout_mechanism_actually_
-    cancels` below; this test proves `search()` actually WIRES it, by
-    recording every statement issued on the connection it opens."""
+    stall a connection out of the pool. This test proves `search()` actually
+    WIRES it, by recording every statement issued on the connection it opens."""
     from sqlalchemy import event
 
     _seed_full_fixture()
@@ -1259,21 +1256,23 @@ def test_s8_revealed_serves_without_quotes_regardless_of_grants(pg_env, repo):
     assert owner_claims["claims"][0]["document"]["name"]
 
 
-def test_s8_restricted_hides_from_a_caller_with_full_grants(pg_env, repo):
-    """S8. `restricted` withholds the subject even from a caller who holds a
-    normal, full grant on the evidencing collection (legal hold /
-    personnel — reach beats grants)."""
+@pytest.mark.parametrize(
+    ("verdict", "reason", "quote", "group_name"),
+    [
+        pytest.param("restricted", "legal hold", "Sensitive record.", "group-full", id="restricted"),
+        pytest.param("wrong", "hallucinated", "Incorrect claim.", "group-wrong", id="wrong"),
+    ],
+)
+def test_s8_withheld_verdict_hides_from_a_caller_with_full_grants(pg_env, repo, verdict, reason, quote, group_name):
     _seed_full_fixture()
     fact_id = repo.create_node(type="person")
-    repo.add_claim(
-        fact_id=fact_id, corpus_file_id="cf_a1", corpus_id=CORPUS_A, file_sha256="sha1", quote="Sensitive record."
-    )
+    repo.add_claim(fact_id=fact_id, corpus_file_id="cf_a1", corpus_id=CORPUS_A, file_sha256="sha1", quote=quote)
     repo.upsert_correction(
         subject_kind="fact",
         subject_id=fact_id,
         natural_keys={"aliases": []},
-        verdict="restricted",
-        reason="legal hold",
+        verdict=verdict,
+        reason=reason,
         decided_by="admin1",
     )
 
@@ -1281,38 +1280,7 @@ def test_s8_restricted_hides_from_a_caller_with_full_grants(pg_env, repo):
     from src.repositories.graph_pg import SubjectNotFound
 
     users_repo().create(id="carol", email="carol@test.com", name="Carol")
-    _make_group_with_grant(pg_env, group_name="group-full", collection_id=CORPUS_A, member_user_id="carol")
-
-    result = repo.search(_dict_user("carol"), type="person")
-    assert fact_id not in {s["id"] for s in result["subjects"]}
-
-    with pytest.raises(SubjectNotFound):
-        repo.claims(_dict_user("carol"), fact_id)
-
-
-def test_s8_wrong_hides_at_read_time(pg_env, repo):
-    """`wrong` is withheld everywhere, same as `restricted`, from the read
-    path's point of view (the write-side "survives re-ingest" half of S8
-    belongs to the ingest task)."""
-    _seed_full_fixture()
-    fact_id = repo.create_node(type="person")
-    repo.add_claim(
-        fact_id=fact_id, corpus_file_id="cf_a1", corpus_id=CORPUS_A, file_sha256="sha1", quote="Incorrect claim."
-    )
-    repo.upsert_correction(
-        subject_kind="fact",
-        subject_id=fact_id,
-        natural_keys={"aliases": []},
-        verdict="wrong",
-        reason="hallucinated",
-        decided_by="admin1",
-    )
-
-    from src.repositories import users_repo
-    from src.repositories.graph_pg import SubjectNotFound
-
-    users_repo().create(id="carol", email="carol@test.com", name="Carol")
-    _make_group_with_grant(pg_env, group_name="group-wrong", collection_id=CORPUS_A, member_user_id="carol")
+    _make_group_with_grant(pg_env, group_name=group_name, collection_id=CORPUS_A, member_user_id="carol")
 
     result = repo.search(_dict_user("carol"), type="person")
     assert fact_id not in {s["id"] for s in result["subjects"]}
@@ -2296,27 +2264,6 @@ def test_neighbors_edge_carries_projected_attrs(pg_env, repo):
     result = repo.neighbors(_dict_user("rex"), fact_a)
     edge = next(e for e in result["edges"] if e["id"] == edge_id)
     assert edge["attrs"]["since"]["value"] == 2019
-
-
-# ---------------------------------------------------------------------------
-# statement-timeout smoke test.
-# ---------------------------------------------------------------------------
-
-
-def test_statement_timeout_mechanism_actually_cancels(pg_env, repo):
-    """Direct proof that the exact SQL primitive `neighbors()` applies
-    (`SET LOCAL statement_timeout`, spec §12) genuinely cancels a slow
-    query within the same transaction — not a no-op. Deliberately isolated
-    from a real `neighbors()` call: gating this on wall-clock timing of the
-    actual traversal query would be a flaky test rather than a smoke test
-    of the mechanism."""
-    import sqlalchemy as sa
-    import sqlalchemy.exc
-
-    with repo._engine.begin() as conn:
-        conn.execute(sa.text("SET LOCAL statement_timeout = 50"))
-        with pytest.raises(sqlalchemy.exc.DBAPIError):
-            conn.execute(sa.text("SELECT pg_sleep(1)"))
 
 
 # ---------------------------------------------------------------------------

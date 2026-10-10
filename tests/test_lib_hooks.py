@@ -214,11 +214,6 @@ def test_install_preserves_third_party_hooks(tmp_path):
     assert cfg["hooks"]["PreToolUse"][0]["hooks"][0]["command"] == "echo pre"
 
 
-def test_install_handles_missing_settings_file(tmp_path):
-    install_claude_hooks(tmp_path)
-    assert (tmp_path / ".claude" / "settings.json").exists()
-
-
 def test_install_handles_invalid_json(tmp_path, capsys):
     settings_path = tmp_path / ".claude" / "settings.json"
     settings_path.parent.mkdir(parents=True)

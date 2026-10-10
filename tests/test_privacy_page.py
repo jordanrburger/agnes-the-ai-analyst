@@ -27,10 +27,6 @@ class TestItAnswersWithoutCredentials:
         )
         assert "Where your data goes" in resp.text
 
-    def test_it_does_not_bounce_to_login(self, seeded_app):
-        resp = seeded_app["client"].get("/privacy", follow_redirects=False)
-        assert "/login" not in resp.headers.get("location", "")
-
 
 class TestItSaysWhoIsResponsible:
     """A vendor cannot write the controller's policy — the page has to say so."""

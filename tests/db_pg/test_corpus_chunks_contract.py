@@ -271,8 +271,9 @@ def test_delete_for_file_removes_chunks(repo):
 
 
 def test_delete_for_file_missing_is_noop(repo):
-    # Should not raise
+    repo.add_many([{"corpus_id": CORPUS_ID, "file_id": FILE_ID, "ordinal": 0, "text": "kept"}])
     repo.delete_for_file("cf_nonexistent")
+    assert [c["text"] for c in repo.list_for_file(FILE_ID)] == ["kept"]
 
 
 def test_add_many_empty_list_returns_zero(repo):

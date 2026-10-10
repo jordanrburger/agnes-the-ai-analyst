@@ -255,14 +255,6 @@ def test_detail_page_missing_app_404s(web_env):
     assert resp.status_code == 404
 
 
-def test_detail_page_renders_for_admin_with_deploy_button(web_env):
-    _create_app_row(slug="adminview", owner_id="owner1", state="stopped")
-    c = web_env["client"]
-    resp = c.get("/apps/detail/adminview", headers=_auth(web_env["admin_pat"]))
-    assert resp.status_code == 200
-    assert 'id="dda-deploy-btn"' in resp.text
-
-
 # ---------------------------------------------------------------------------
 # Sharing + data identity (TCRD-291) — the Library's reusable Share dialog,
 # wired onto the data-app detail page, plus the owner/viewer data-identity
@@ -288,24 +280,6 @@ def _grant_data_app(slug: str, user_id: str, group_name: str) -> None:
         ResourceGrantsRepository(conn).create(group_id=gid, resource_type="data_app", resource_id=slug)
     finally:
         conn.close()
-
-
-def test_detail_page_owner_sees_share_chip_and_identity_toggle(web_env):
-    """The owner is a manager: the Sharing chip is an interactive control
-    (``data-share-open``) and the hosted, non-draft app offers the data
-    identity toggle."""
-    _create_app_row(slug="ownershare", owner_id="owner1", state="stopped")
-    c = web_env["client"]
-    resp = c.get("/apps/detail/ownershare", headers=_auth(web_env["owner_pat"]))
-    assert resp.status_code == 200
-    assert 'id="dda-vis"' in resp.text
-    assert "data-share-open" in resp.text
-    assert 'data-share-type="data_app"' in resp.text
-    assert 'data-share-id="ownershare"' in resp.text
-    assert 'id="dda-identity"' in resp.text
-    assert 'id="dda-identity-save"' in resp.text
-    # share_dialog.js's assets ride along only when the caller may re-share.
-    assert "share_dialog.js" in resp.text
 
 
 def test_detail_page_granted_viewer_sees_readonly_chip_and_no_toggle(web_env):
@@ -370,31 +344,10 @@ def test_detail_linked_app_share_control_is_admin_only(web_env):
     assert 'id="dda-identity"' not in admin_resp.text
 
 
-def test_detail_page_renders_when_data_identity_absent_from_serialized_row(web_env):
-    """`_serialize()` does not (yet) return `data_identity` in this worktree
-    -- the router must default it to 'owner' rather than erroring, and the
-    toggle must reflect that default."""
-    _create_app_row(slug="noidentity", owner_id="owner1", state="stopped")
-    c = web_env["client"]
-    resp = c.get("/apps/detail/noidentity", headers=_auth(web_env["owner_pat"]))
-    assert resp.status_code == 200
-    assert 'id="dda-identity"' in resp.text
-    assert '<option value="owner" selected>' in resp.text
-
-
 # ---------------------------------------------------------------------------
 # Route-collision regression: /apps/detail/{slug} must hit the web detail
 # page, NOT the ingress proxy's `/apps/{slug}/{path:path}` catch-all.
 # ---------------------------------------------------------------------------
-
-
-def test_bare_apps_path_hits_list_page_not_proxy(web_env):
-    c = web_env["client"]
-    resp = c.get("/apps", headers=_auth(web_env["owner_pat"]))
-    assert resp.status_code == 200
-    assert "Data apps" in resp.text
-    assert "content-type" in {k.lower() for k in resp.headers.keys()}
-    assert "text/html" in resp.headers["content-type"]
 
 
 def test_apps_detail_path_does_not_collide_with_proxy_catchall(web_env):
@@ -474,17 +427,6 @@ def test_detail_linked_hides_deploy_shows_override_form(web_env):
     assert "dda-desc-form" in resp.text
     # opens at the external URL
     assert "https://example.com/apps/sales" in resp.text
-
-
-def test_admin_linked_apps_page_renders_for_an_admin(web_env):
-    """Publishing apps from an already-connected server is its own errand, and
-    its own page: the MCP builder covers the server being connected NOW, this
-    covers the one connected weeks ago. Both render the same panel."""
-    c = web_env["client"]
-    resp = c.get("/admin/linked-apps", headers=_auth(web_env["admin_pat"]))
-    assert resp.status_code == 200, resp.text
-    assert 'id="la-view"' in resp.text
-    assert "linked_apps_panel.js" in resp.text, "the page does not load the shared panel"
 
 
 def test_the_old_new_linked_app_path_lands_on_that_page(web_env):

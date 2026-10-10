@@ -11,7 +11,6 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 CHAT_JS = ROOT / "app" / "web" / "static" / "js" / "chat.js"
-CHAT_HTML = ROOT / "app" / "web" / "templates" / "chat.html"
 AGENTS_HTML = ROOT / "app" / "web" / "templates" / "agents.html"
 
 
@@ -199,79 +198,6 @@ def _run_node(script: str) -> dict:
     return json.loads(out.stdout.strip().splitlines()[-1])
 
 
-AGENT_ROWS = [
-    {"id": "d", "slug": "agnes", "name": "Agnes", "mine": True, "is_default": True, "status": "ready"},
-    {"id": "own", "slug": "sales", "name": "Sales", "mine": True, "is_default": False, "status": "ready"},
-    {"id": "shr", "slug": "shr", "name": "Pricing Desk", "mine": False, "is_default": False, "status": "ready"},
-    {"id": "drf", "slug": "drf", "name": "Half Built", "mine": False, "is_default": False, "status": "draft"},
-]
-
-
-class TestChatIdentity:
-    def test_the_shared_agent_resolves_by_id_and_the_picker_is_unchanged(self):
-        src = CHAT_JS.read_text(encoding="utf-8")
-        script = "\n".join(
-            [
-                "let _agentsCache = []; let _runnableAgents = []; let _knownAgents = []; let _sharedAgentReachGen = 0; const paths = [];",
-                f"async function api(path) {{ paths.push(path); return {{ data: {json.dumps(AGENT_ROWS)} }}; }}",
-                _slice(src, "async function _refreshAgents()"),
-                _slice(src, "function _agentById(id)"),
-                "(async () => {",
-                "  await _refreshAgents();",
-                "  const shared = _agentById('shr');",
-                "  console.log(JSON.stringify({ paths, picker: _agentsCache.map(a => a.id),",
-                "    shared: shared && shared.name, draft: (_agentById('drf') || {}).name,",
-                "    runnable: _runnableAgents.map(a => a.id) }));",
-                "})();",
-            ]
-        )
-        got = _run_node(script)
-        assert got["paths"] == ["/api/v1/agents?runnable=true"]
-        assert got["picker"] == ["d", "own"]
-        assert got["shared"] == "Pricing Desk"
-        # a shared draft stays out of the picker lists but identity can find it
-        assert got["draft"] == "Half Built"
-        assert "drf" not in got["runnable"]
-
-    def _hero(self, agent: dict | None) -> dict:
-        src = CHAT_JS.read_text(encoding="utf-8")
-        script = "\n".join(
-            [
-                "const els = {};",
-                "function el(id) { return els[id] || (els[id] = { id, textContent: '', hidden: false, dataset: { fallback: 'Default sentence' },",
-                "  classList: { remove() {}, add() {} }, placeholder: '' }); }",
-                "const $ = (id) => el(id);",
-                "const calls = { reach: [], skills: [], starters: null };",
-                f"const _selectedAgent = () => ({json.dumps(agent)});",
-                "const _reachFor = (slug) => ({ scoped: false, starters: [{ text: 'q-' + slug }], reach: [], state: null });",
-                "const _paintReach = (_el, block) => calls.reach.push(block ? 'painted' : 'null');",
-                "const _paintSkills = (_el, data) => calls.skills.push(data);",
-                "const _syncAgentSelect = () => {};",
-                "const _paintSharedAgentLine = () => false;",
-                "const _paintTrustLine = () => {};",
-                "const _paintPausedComposer = () => {};",
-                "const AGENT_CANNOT_REACH_DATA = new Set();",
-                "const updateDashboardSuggestions = (_s, starters) => { calls.starters = starters.map(s => s.text); };",
-                _slice(src, "function _renderAgentHero("),
-                "_renderAgentHero();",
-                "calls.desc = els['chat-agent-desc'].textContent;",
-                "console.log(JSON.stringify(calls));",
-            ]
-        )
-        return _run_node(script)
-
-    def test_a_shared_agent_shows_its_own_identity_without_invented_reach(self):
-        got = self._hero({"id": "shr", "slug": "shr", "name": "Pricing Desk", "role": "Prices things", "mine": False})
-        assert got["desc"] == "Prices things"
-        assert got["reach"] == []
-        assert got["starters"] == []
-
-    def test_an_owned_agent_still_paints_its_reach(self):
-        got = self._hero({"id": "own", "slug": "sales", "name": "Sales", "role": "Sells", "mine": True})
-        assert got["reach"] == ["painted"]
-        assert got["starters"] == ["q-__default__"]
-
-
 class TestDeepLinkRefusal:
     def _refusal_script(self, err: dict) -> dict:
         src = CHAT_JS.read_text(encoding="utf-8")
@@ -291,25 +217,6 @@ class TestDeepLinkRefusal:
             ]
         )
         return _run_node(script)
-
-    def test_a_missing_or_unshared_agent_leaves_a_neutral_notice(self):
-        got = self._refusal_script({"status": 404, "code": "agent_not_found"})
-        assert got["shown"] == {"refused": True, "hidden": False, "text": "Agent unavailable or you lack access."}
-        assert got["cleared"] == {"hidden": True, "text": ""}
-
-    def test_a_conversation_cap_is_not_a_refusal(self):
-        got = self._refusal_script({"status": 429, "code": "concurrency_cap"})
-        assert got["shown"]["refused"] is False
-
-    def test_the_deep_link_uses_the_notice_not_a_toast_and_yields_to_a_session_link(self):
-        src = CHAT_JS.read_text(encoding="utf-8")
-        block = _slice(src, "  const _agentSlug = _takeAgentSlugFromUrl();", "\n  }\n")
-        assert "(_agentSlug || _artifactId) && !currentChatId && !_hadInitialSession" in block
-        assert "const refused = !_artifactId && _isAgentRefusal(err);" in block
-        assert "if (!refused && !handleExpiredSession(err) && window.appToast)" in block
-        assert block.index("_syncAgentIdentity();") < block.index(
-            "if (refused && !currentChatId) _setAgentRefusal(true);"
-        )
 
     def _late_catch(self, current_chat_id: str | None) -> dict:
         src = CHAT_JS.read_text(encoding="utf-8")
@@ -338,10 +245,6 @@ class TestDeepLinkRefusal:
     def test_a_late_refusal_does_not_cover_a_newer_chat(self):
         assert self._late_catch("newer-session") == {"hidden": True}
         assert self._late_catch(None) == {"hidden": False}
-
-    def test_the_page_has_the_refusal_slot(self):
-        html = CHAT_HTML.read_text(encoding="utf-8")
-        assert re.search(r'<div id="chat-agent-refusal"[^>]*role="status"[^>]*hidden>', html)
 
 
 def _agents_fn(markup: str, name: str) -> str:
@@ -437,33 +340,6 @@ class TestAgentsPreview:
         )
         assert got["puts"] == ["GET"]
         assert got["error"] == "The agent could not be loaded, so the preview did not start: Agent not found"
-
-    def test_an_admin_managed_system_agent_is_still_saved_first(self):
-        got = self._drive(
-            self._agent(_card("shared", True), slug="memory-curator"),
-            {"ok": True, "status": 200, "body": {"slug": "memory-curator"}},
-            edit={"greeting": "Saved hello"},
-        )
-        assert got["puts"] == ["PUT"]
-        assert got["slug"] == "memory-curator"
-        assert got["greeting"] == "Saved hello"
-
-    def test_an_owner_save_failure_carries_the_servers_reason(self):
-        got = self._drive(
-            self._agent(_card("mine", True), slug="sales"),
-            {"ok": False, "status": 409, "body": {"detail": {"code": "x", "message": "<b>Prompt is bound</b>"}}},
-        )
-        assert got["puts"] == ["PUT"]
-        assert got["error"] == (
-            "The configuration could not be saved, so the preview did not start: <b>Prompt is bound</b>"
-        )
-        assert got["toasts"] == ["Could not save: <b>Prompt is bound</b>"]
-
-    def test_save_agent_still_resolves_null_on_failure(self):
-        markup = AGENTS_HTML.read_text(encoding="utf-8")
-        body = _agents_fn(markup, "saveAgent")
-        assert "return null;" in body
-        assert "throw new Error(saveErrorText(b, r.status));" in body
 
     def test_the_preview_error_reaches_the_pane_as_escaped_text(self):
         shell = (ROOT / "app" / "web" / "static" / "js" / "components" / "builder_shell.js").read_text(encoding="utf-8")

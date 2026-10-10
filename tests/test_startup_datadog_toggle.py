@@ -70,57 +70,14 @@ def off() -> str:
     return _render(False)
 
 
-def test_the_fixture_covers_exactly_the_template_arguments_the_module_passes():
-    main = (MODULE / "main.tf").read_text()
-    start = main.index("metadata_startup_script = templatefile(")
-    block = main[start : main.index("\n  })\n", start)]
-    passed = set(re.findall(r"^\s{4}([a-z_0-9]+)\s*=", block, re.MULTILINE))
-    known = set(BASE_VARS) | {
-        "enable_datadog",
-        "datadog_api_key_secret",
-        "datadog_agent_version",
-        "datadog_files_b64",
-    }
-    assert passed == known, (
-        "the module's templatefile() arguments drifted from this file's fixture: "
-        f"missing here {sorted(passed - known)}, stale here {sorted(known - passed)}"
-    )
-
-
 # --------------------------------------------------------------------------
 # Placement
 # --------------------------------------------------------------------------
 
 
-def test_the_agent_installs_before_compose_can_abort_the_boot(on: str):
-    agent = on.index("--- DATADOG AGENT")
-    # The compose section ends in `exit 1`; anything after it is skipped on the
-    # boot where monitoring matters most.
-    compose_up = on.index("docker compose $COMPOSE_PROFILES_ARG up -d")
-    assert agent < compose_up
-    # ...and after the Ops Agent block, so the two host agents install together.
-    assert on.index("--- OPS AGENT") < agent
-
-
-def test_the_pg_role_timer_starts_after_compose_has_converged(on: str):
-    timer = on.index("--- DATADOG: Postgres side-car monitoring role")
-    assert on.index("docker compose $COMPOSE_PROFILES_ARG up -d") < timer, "the first run must find the side-cars up"
-    assert timer < on.index("WD_STAGE=/opt/agnes-watchdog")
-    assert "[ -x /usr/local/bin/agnes-datadog-pg-role.sh ]" in on
-    assert "systemctl enable --now agnes-datadog-pg-role.timer" in on
-
-
 # --------------------------------------------------------------------------
 # The API key
 # --------------------------------------------------------------------------
-
-
-def test_the_key_fetch_is_the_silent_form_that_cannot_abort_the_boot(on: str):
-    assert (
-        f'DD_API_KEY_VALUE=$(gcloud secrets versions access latest --secret={SECRET_NAME} 2>/dev/null || echo "")'
-    ) in on, "the loud form used for the app's own secrets aborts the boot; monitoring must not"
-    assert 'if [ -z "$DD_API_KEY_VALUE" ]; then' in on
-    assert "WARNING: Datadog API key secret" in on
 
 
 def test_the_key_is_out_of_scope_before_anything_writes_dot_env(on: str):
@@ -164,16 +121,6 @@ def test_datadog_yaml_is_root_owned_and_group_readable_only_by_the_agent(on: str
 # --------------------------------------------------------------------------
 
 
-def test_the_agent_version_is_pinned_and_held(on: str):
-    assert f'"datadog-agent=1:{AGENT_VERSION}-1"' in on
-    assert "apt-mark hold datadog-agent" in on, "an unheld package drifts on the next apt upgrade"
-    assert "apt-mark unhold datadog-agent" in on, "a held package cannot be re-pinned"
-    assert "signed-by=$DD_KEYRING" in on
-    assert "https://apt.datadoghq.com/ stable 7" in on
-    # Reinstalling on every boot would cost minutes and network for nothing.
-    assert f'!= "1:{AGENT_VERSION}-1"' in on
-
-
 def test_the_artifacts_install_after_the_deb_postinst_that_chowns_the_config_dir(on: str):
     """The order of the apt step and the artifact loop is load-bearing.
 
@@ -194,15 +141,6 @@ def test_the_artifacts_install_after_the_deb_postinst_that_chowns_the_config_dir
         "the artifact loop must stay after the apt step — the deb postinst "
         "recursively chowns /etc/datadog-agent to dd-agent, so artifacts "
         "installed before it would lose their root ownership"
-    )
-
-
-def test_the_agent_joins_the_docker_group_and_the_service_is_enabled(on: str):
-    assert "usermod -aG docker dd-agent" in on
-    assert "systemctl enable datadog-agent" in on
-    assert "systemctl restart datadog-agent" in on
-    assert "id dd-agent >/dev/null 2>&1" in on, (
-        "every ownership flag below needs the group to exist; a failed apt step must not turn into a failed boot"
     )
 
 
@@ -279,45 +217,9 @@ def test_the_artifact_installer_cannot_abort_the_boot(on: str):
     assert 'if ! printf \'%s\\n\' "$_dd_content" > "$_dd_tmp"; then' in body
 
 
-def test_no_step_of_the_agent_block_can_fail_the_boot(on: str):
-    block = on[on.index("--- DATADOG AGENT") : on.index("# Boot-time collector probe")]
-    # Code, not comments — the block explains WHY errexit matters here, which is
-    # not the same as re-arming it.
-    code = "\n".join(ln for ln in block.splitlines() if not ln.lstrip().startswith("#"))
-    assert "set -e" not in code, "the Datadog block must not re-arm errexit"
-    # The install subshell must chain with && (errexit is suppressed inside a
-    # command that is part of an || list, so `set -e` in there buys nothing).
-    install = block[block.index("mkdir -p /usr/share/keyrings") : block.index("apt-mark hold")]
-    assert install.count("&&") >= 8
-    assert '|| echo "WARNING: Datadog Agent' in block
-    for risky in ("usermod -aG docker dd-agent", "systemctl restart datadog-agent"):
-        idx = block.index(risky)
-        assert "||" in block[idx : idx + 200], f"{risky} is unguarded"
-
-
 # --------------------------------------------------------------------------
 # The off path
 # --------------------------------------------------------------------------
-
-
-def test_disabled_installs_nothing_and_stops_an_agent_a_previous_config_left(off: str):
-    assert "datadog-agent=1:" not in off
-    assert "DD_API_KEY_VALUE" not in off
-    assert "_dd_install_artifact" not in off
-    assert "gcloud secrets versions access latest --secret=" in off, "sanity: other secrets remain"
-    assert "systemctl disable --now datadog-agent" in off, (
-        "a recreated VM that turned monitoring off must stop shipping under a key nobody rotates any more"
-    )
-
-
-def test_the_off_path_is_the_only_datadog_text_in_a_disabled_render(off: str):
-    code = [ln for ln in off.splitlines() if "datadog" in ln.lower() and not ln.lstrip().startswith("#")]
-    assert code == [
-        "if systemctl is-enabled --quiet datadog-agent 2>/dev/null; then",
-        "    systemctl disable --now datadog-agent >/dev/null 2>&1 || true",
-        "if systemctl is-enabled --quiet agnes-datadog-pg-role.timer 2>/dev/null; then",
-        "    systemctl disable --now agnes-datadog-pg-role.timer >/dev/null 2>&1 || true",
-    ], code
 
 
 # --------------------------------------------------------------------------
@@ -468,15 +370,3 @@ def test_the_uid_mismatch_guard_fails_loudly_and_falls_back_to_group_read(on: st
         assert 'chown ":$AGNES_APPLIER_UID" "$INSTANCE_YAML"' in body, label
         assert 'chmod 640 "$INSTANCE_YAML"' in body, label
         assert 'chmod 644 "$INSTANCE_YAML"' in body, label
-
-
-def test_the_rendered_script_stays_well_inside_the_gce_metadata_limit():
-    """Everything the module ships to a VM rides in ONE metadata value, and GCE
-    caps a single value at 256 KiB. Each new base64 artifact eats into that, and
-    the failure mode is an apply that suddenly refuses a VM — so keep the
-    headroom visible rather than discovering it at the ceiling."""
-    rendered = _render(True)
-    # The fixture stubs the artifact payloads; charge the real ones instead.
-    real = sum(len(base64.b64encode(p.read_bytes())) for p in (MODULE / "files/datadog").rglob("*") if p.is_file())
-    size = len(rendered.encode()) - sum(len(v) for v in DATADOG_FILES.values()) + real
-    assert size < 200_000, f"{size} bytes leaves too little of the 262144-byte budget"

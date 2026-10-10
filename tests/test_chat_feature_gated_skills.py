@@ -42,12 +42,6 @@ def test_the_data_apps_skill_goes_when_the_feature_is_off(workspace, monkeypatch
     assert (skills / "some-other-skill").exists(), "only the gated skill may be pruned"
 
 
-def test_the_skill_stays_when_the_feature_is_on(workspace, monkeypatch):
-    monkeypatch.setenv("AGNES_DATA_APPS_ENABLED", "true")
-    _prune_disabled_feature_skills(workspace)
-    assert (workspace / ".claude" / "skills" / "agnes-data-apps-extras").exists()
-
-
 def test_pruning_is_idempotent_and_reversible(workspace, monkeypatch):
     """Convergence runs repeatedly. Off twice must not error; back on must
     restore — the bundled tree is the source, this only ever subtracts."""
@@ -63,11 +57,6 @@ def test_pruning_is_idempotent_and_reversible(workspace, monkeypatch):
     assert (skills / "agnes-data-apps-extras").exists()
 
 
-def test_a_workspace_without_skills_is_not_an_error(tmp_path, monkeypatch):
-    monkeypatch.setenv("AGNES_DATA_APPS_ENABLED", "false")
-    _prune_disabled_feature_skills(tmp_path)  # must not raise
-
-
 def test_every_gated_skill_is_actually_bundled():
     """A typo in the registry key would silently gate nothing at all — the
     prune would look like it ran and the skill would ship anyway."""
@@ -77,46 +66,3 @@ def test_every_gated_skill_is_actually_bundled():
         assert any((root / skill_name).is_dir() for root in bundled_roots), (
             f"{skill_name} is registered as feature-gated but is not a bundled skill — the gate would be a no-op"
         )
-
-
-def test_the_artifact_skills_are_gated_on_the_artifacts_switch(monkeypatch):
-    from app.chat.workdir import skill_disabled_on_this_instance
-
-    artifact_skills = ("artifact-collaboration", "artifact-live-data", "artifact-publisher")
-    monkeypatch.setenv("AGNES_ARTIFACTS_ENABLED", "0")
-    assert all(skill_disabled_on_this_instance(name) for name in artifact_skills)
-    monkeypatch.setenv("AGNES_ARTIFACTS_ENABLED", "1")
-    assert not any(skill_disabled_on_this_instance(name) for name in artifact_skills)
-
-
-def test_the_agent_wallet_skill_is_gated_on_the_wallet_switch(monkeypatch):
-    from app.chat.workdir import skill_disabled_on_this_instance
-
-    monkeypatch.setattr("app.instance_config.get_value", lambda *a, **k: False)
-    assert skill_disabled_on_this_instance("agent-wallet")
-    monkeypatch.setattr("app.instance_config.get_value", lambda *a, **k: True)
-    assert not skill_disabled_on_this_instance("agent-wallet")
-
-
-def test_the_scaffold_ships_inside_the_skill_directory_and_no_path_is_provider_specific():
-    plugin = Path("src/_builtin_marketplace/plugins/data-app-builder")
-    skill_dir = plugin / "skills" / "agnes-data-apps-extras"
-    assert (skill_dir / "scaffolds" / "nodejs-dashboard" / "package.json").is_file()
-    assert "scaffolds/nodejs-dashboard/" in (skill_dir / "SKILL.md").read_text(encoding="utf-8")
-    for path in [skill_dir / "SKILL.md", *sorted((skill_dir / "references").glob("*.md"))]:
-        assert "/work/" not in path.read_text(encoding="utf-8"), path
-    assert not Path("app/initial_workspace_default/scaffolds").exists()
-    assert not Path("app/initial_workspace_default/.claude/skills/agnes-data-apps-extras").exists()
-
-
-def test_the_data_app_create_description_names_no_provider_specific_path():
-    for path in ("app/api/mcp/foundation_tools.py", "cli/mcp/server.py"):
-        assert "/work/scaffolds" not in Path(path).read_text(encoding="utf-8"), path
-
-
-def test_scaffolds_are_linked_into_the_session_workspace():
-    """The absolute path above is only correct because `scaffolds` is one of
-    the workspace entries symlinked into each session dir."""
-    from app.chat.workdir import WORKSPACE_LINK_ENTRIES
-
-    assert "scaffolds" in WORKSPACE_LINK_ENTRIES

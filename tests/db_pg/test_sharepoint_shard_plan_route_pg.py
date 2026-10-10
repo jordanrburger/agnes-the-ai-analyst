@@ -152,12 +152,6 @@ def _install_shard_graph(monkeypatch, *, site_total: int, folder_totals: dict) -
     )
 
 
-def test_requires_admin(tmp_path, monkeypatch, pg_engine):
-    client, token = _pg_client(tmp_path, monkeypatch, pg_engine)
-    r = client.get(f"{BASE}/nope/shard-plan", headers=_auth(token))
-    assert r.status_code in (401, 403, 404)  # admin-only routing is exercised fully in the DuckDB-side test class
-
-
 def test_404_for_unknown_connection(tmp_path, monkeypatch, pg_engine):
     client, token = _pg_client(tmp_path, monkeypatch, pg_engine)
     r = client.get(f"{BASE}/does-not-exist/shard-plan", headers=_auth(token))

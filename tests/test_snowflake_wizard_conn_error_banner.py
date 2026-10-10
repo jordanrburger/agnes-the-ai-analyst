@@ -1,19 +1,3 @@
-"""#1616: the Snowflake add-data wizard's step 2 rendered a broken
-connection's 502 `detail` as a bare line of body text — no icon/banner
-styling, and the rest of the step (Reload tables, manual table-entry rows,
-"Continue with selected tables") stayed fully interactive even though
-nothing past step 1 can succeed until the credential is fixed. The only way
-out was to notice the buried sentence and manually re-open step 1.
-
-Verified against `app/web/templates/admin_data_sources.html` — the same
-template-level-assertion style already used by
-`tests/test_keboola_wizard_mode_and_sync_trigger.py` and
-`tests/test_snowflake_discovery.py::test_the_snowflake_picker_prepares_its_status_lines_before_registering`.
-There is no JS/template test runner in this repo (no jest/playwright config),
-so these assertions pin behaviour at the source-text level rather than by
-executing the script.
-"""
-
 from __future__ import annotations
 
 

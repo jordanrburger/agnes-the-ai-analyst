@@ -30,13 +30,10 @@ from pathlib import Path
 
 import pytest
 
-pytestmark = [
-    pytest.mark.docker,
-    pytest.mark.skipif(
-        not os.environ.get("AGNES_CADDY_VALIDATE"),
-        reason="set AGNES_CADDY_VALIDATE=1 to run (needs Docker + the caddy image)",
-    ),
-]
+_needs_caddy = pytest.mark.skipif(
+    not os.environ.get("AGNES_CADDY_VALIDATE"),
+    reason="set AGNES_CADDY_VALIDATE=1 to run (needs Docker + the caddy image)",
+)
 
 REPO = Path(__file__).resolve().parents[1]
 TPL = REPO / "infra/modules/customer-instance/startup-script.sh.tpl"
@@ -84,6 +81,8 @@ def _validate(path: Path) -> subprocess.CompletedProcess:
     )
 
 
+@pytest.mark.docker
+@_needs_caddy
 def test_generated_caddyfile_parses(tmp_path):
     merged = _build_caddyfile(tmp_path)
     text = merged.read_text()
@@ -95,6 +94,8 @@ def test_generated_caddyfile_parses(tmp_path):
     assert r.returncode == 0, f"caddy validate failed:\n{r.stdout}\n{r.stderr}"
 
 
+@pytest.mark.docker
+@_needs_caddy
 def test_running_the_block_twice_is_idempotent(tmp_path):
     """The startup script runs on EVERY boot. A second global options block is
     a file Caddy will not parse — so the guard has to hold, and the result has

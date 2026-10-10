@@ -24,7 +24,6 @@ from app.auth.access import require_admin
 from app.auth.dependencies import get_current_user
 from app.chat.persistence import ChatRepository
 from app.chat.types import Surface
-from tests._system_db import migrated_system_db
 
 
 ADMIN_USER = {"id": "admin1", "email": "admin@test.com", "is_admin": True}
@@ -177,9 +176,10 @@ def test_soft_delete_does_not_purge_chat(tmp_path: Path, monkeypatch):
     assert rows == 1
 
 
-def test_purge_user_chat_data_no_sessions(tmp_path: Path):
+def test_purge_user_chat_data_no_sessions(tmp_path: Path, monkeypatch):
     """_purge_user_chat_data is idempotent when user has no chat data."""
-    conn = migrated_system_db()
+    conn = _sysdb(tmp_path, monkeypatch)
+    monkeypatch.setenv("SESSION_DATA_DIR", str(tmp_path / "sysdb" / "user_sessions"))
 
     bundled = tmp_path / "bundled"
     bundled.mkdir(parents=True, exist_ok=True)
@@ -191,6 +191,15 @@ def test_purge_user_chat_data_no_sessions(tmp_path: Path):
 
     # Should not raise
     _purge_user_chat_data(conn, mock_request, "nobody@example.com", actor_id="admin1")
+
+    row = conn.execute(
+        "SELECT params FROM audit_log WHERE action = 'user.hard_delete_chat_data' AND resource = ?",
+        ["user:nobody@example.com"],
+    ).fetchone()
+    params = row[0] if isinstance(row[0], dict) else json.loads(row[0])
+    assert params["chat_sessions_purged"] == 0
+    assert params["workdir_files_purged"] == 0
+    assert params["failed"] == []
 
 
 def test_hard_delete_removes_uploaded_and_exported_transcripts(tmp_path: Path, monkeypatch):

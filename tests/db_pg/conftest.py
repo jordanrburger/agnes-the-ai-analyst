@@ -556,22 +556,6 @@ def _shared_app_client_cls():
 
 @pytest.fixture
 def seeded_app_both(state_backend, tmp_path, monkeypatch, _shared_seeded_app):
-    """Backend-parametrized TestClient with seeded admin + analyst users.
-
-    Drop-in for tests that want to verify endpoint behaviour identically
-    against DuckDB and Postgres. Returns the same dict shape as the
-    legacy ``seeded_app`` fixture (client + token strings + env), with
-    one extra key ``backend`` for diagnostic assertions.
-
-    - The app is the session-shared one (``_shared_seeded_app``); the backend,
-      DATA_DIR, seed and TestClient are per test.
-    - The client cannot be entered as a context manager (no lifespan), and the
-      ``/uploads`` mount points at the DATA_DIR of whichever test built the app
-      (``tests/test_shared_app_uploads_binding.py``); use ``seeded_app_both_fresh``
-      for either.
-    - Teardown restores ``app.state`` and clears ``dependency_overrides``, as
-      ``seeded_app`` does.
-    """
     result = _seed_both(state_backend, tmp_path, monkeypatch)
     app, pristine_state = _shared_seeded_app
     yield {"client": _client_for(app, _shared_app_client_cls()), **result}

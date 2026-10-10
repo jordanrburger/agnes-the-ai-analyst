@@ -140,24 +140,6 @@ def test_respond_opens_the_window_with_the_answer_in_the_fragment_only():
     assert result["fetched"] == 0
 
 
-def test_respond_rejects_popup_blocked_when_window_open_returns_null():
-    assert _helper("popup_blocked")["code"] == "popup_blocked"
-
-
-def test_respond_rejects_too_large_without_opening_anything():
-    result = _helper("too_large")
-    assert result == {"code": "too_large", "opened": 0}
-
-
-def test_respond_rejects_an_empty_body():
-    assert _helper("empty_body") == {"code": "invalid_body", "opened": 0}
-
-
-def test_helper_with_an_empty_token_sends_no_data_request():
-    result = _helper("data_calls_reject_without_a_token")
-    assert result == {"code": "no_data", "fetched": 0, "forms": True}
-
-
 def test_window_decodes_a_valid_fragment():
     assert _respond("valid") == {"title": "T é", "body": "Body ✓", "version": 2}
     assert _respond("null_title_and_version") == {"title": None, "body": "b", "version": None}

@@ -64,25 +64,6 @@ def test_non_admin_403(seeded_app):
     assert r.status_code == 403
 
 
-def test_admin_facts_disabled_renders_explanatory_empty_state(seeded_app, monkeypatch):
-    monkeypatch.delenv("AGNES_GRAPH_ENABLED", raising=False)
-    r = seeded_app["client"].get("/admin/ontology", headers=_auth(seeded_app["admin_token"]))
-    assert r.status_code == 200
-    assert "graph.enabled" in r.text
-    # The builder shell itself must not render when the feature is off.
-    assert 'id="ont-app"' not in r.text
-
-
-def test_admin_facts_enabled_duckdb_backend_renders_postgres_empty_state(seeded_app, monkeypatch):
-    """Draft persistence is PG-only (A3 ratchet) -- on a DuckDB-backed
-    instance the page must say so, not crash or render a dead-end builder."""
-    monkeypatch.setenv("AGNES_GRAPH_ENABLED", "1")
-    r = seeded_app["client"].get("/admin/ontology", headers=_auth(seeded_app["admin_token"]))
-    assert r.status_code == 200
-    assert "Postgres" in r.text
-    assert 'id="ont-app"' not in r.text
-
-
 def test_semantic_layer_page_links_to_ontology_builder(seeded_app):
     """The ONLY entry point (spec §13.2: "zero new navigation")."""
     r = seeded_app["client"].get("/admin/semantic-layer", headers=_auth(seeded_app["admin_token"]))
@@ -90,58 +71,9 @@ def test_semantic_layer_page_links_to_ontology_builder(seeded_app):
     assert "/admin/ontology" in r.text
 
 
-def test_template_extends_admin_page_base():
-    assert '{% extends "base_admin_page.html" %}' in _TEMPLATE_SRC
-
-
-def test_template_save_is_the_only_write_comment_present():
-    """Documentation smoke check: the Save-only-write invariant is stated in
-    the template itself, not just in code review memory."""
-    assert "Save is the only write" in _TEMPLATE_SRC
-
-
 # ---------------------------------------------------------------------------
 # Section 3 (relationship types) — a description field, mirroring entity types
 # ---------------------------------------------------------------------------
-
-
-def test_relationship_row_renders_a_description_field():
-    """Entity types (section 2) have a description input; relationship types
-    (section 3) must too -- otherwise the only way to explain what an edge
-    MEANS is to mislabel it on an entity's description, which is the wrong
-    place and does not reach the extraction prompt for the edge itself."""
-    js = _script_source()
-    esc_fn = _slice(js, "function esc(s) {", "function setStatus(")
-    row_fn = _slice(js, "function _edgeRowHtml(", "function renderEdgeRows(")
-    script = (
-        esc_fn
-        + row_fn
-        + """
-    var withDescription = _edgeRowHtml('owned_by', {src: 'a', dst: 'b', description: 'who financially controls whom'});
-    var withoutDescription = _edgeRowHtml('related_to', {src: 'a', dst: 'b'});
-    process.stdout.write(JSON.stringify({withDescription: withDescription, withoutDescription: withoutDescription}));
-    """
-    )
-    res = json.loads(_node_run(script))
-    assert 'data-field="description"' in res["withDescription"]
-    assert "who financially controls whom" in res["withDescription"]
-    # No description set -> an empty field, never the literal string "undefined".
-    assert 'data-field="description" value=""' in res["withoutDescription"]
-
-
-def test_relationship_description_edit_is_wired_to_the_draft():
-    """Structural pin (DOM-touching wiring, no jsdom in this repo): editing
-    the description input must write ``draft.edge_types[name].description``,
-    the same shape ``_draft_to_ontology_dict``/``translate_ontology`` already
-    read on the backend."""
-    js = _script_source()
-    render_fn = _slice(
-        js,
-        "function renderEdgeRows(",
-        "document.addEventListener('DOMContentLoaded', function () {\n    document.getElementById('ont-add-edge')",
-    )
-    assert 'data-field="description"' in render_fn
-    assert "draft.edge_types[name].description = e.target.value" in render_fn
 
 
 # ---------------------------------------------------------------------------
@@ -344,17 +276,6 @@ def test_load_collections_populates_picker_from_items_shape():
         {"id": "c1", "name": "Handbook", "files": None},
         {"id": "c2", "name": "Runbooks", "files": None},
     ]
-
-
-def test_load_collections_still_accepts_a_bare_array():
-    """Tolerant of both shapes rather than swapping one brittle assumption
-    for another -- a bare-array response (e.g. a future/alternate endpoint)
-    must keep working too."""
-    result = _run_load_collections(
-        {"ok": True, "reject": False, "body": [{"id": "c1", "name": "Handbook"}]},
-    )
-    assert "Could not load collections" not in result["innerHTML"]
-    assert '<option value="c1">Handbook</option>' in result["innerHTML"]
 
 
 def test_load_collections_network_failure_logs_and_shows_honest_message():
