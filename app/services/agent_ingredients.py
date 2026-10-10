@@ -141,10 +141,11 @@ def knowledge_sources_for(user: dict) -> List[Dict[str, Any]]:
         logger.warning("agent ingredients: could not resolve data stack: %s", e)
 
     try:
+        from app.api.stack_views import domain_item_audience
         from src.corporate_memory.domain_items import counts_by_domain
 
         try:
-            domain_counts = counts_by_domain()
+            domain_counts = counts_by_domain(domain_item_audience(user))
         except Exception:
             domain_counts = {}
         for entry in resolver.stack(user["id"], ResourceType.MEMORY_DOMAIN):

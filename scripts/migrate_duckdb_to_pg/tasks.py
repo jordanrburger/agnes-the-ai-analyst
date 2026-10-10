@@ -284,6 +284,14 @@ def _checksum(values: Sequence[Sequence[Any]]) -> str:
 # ---------------------------------------------------------------------------
 
 
+def _source_table_exists(duck_conn: duckdb.DuckDBPyConnection, table: str) -> bool:
+    row = duck_conn.execute(
+        "SELECT 1 FROM information_schema.tables WHERE table_schema = 'main' AND table_name = ?",
+        [table],
+    ).fetchone()
+    return row is not None
+
+
 @dataclass
 class GenericCopyTask:
     """SELECT * → INSERT … ON CONFLICT DO NOTHING + subset validate.
@@ -435,9 +443,9 @@ class GenericCopyTask:
             if idx is None:
                 # FK column not part of the copied column set — nothing to check.
                 continue
-            try:
+            if _source_table_exists(duck_conn, parent_table):
                 parent_ids = {r[0] for r in duck_conn.execute(f"SELECT {quote_ident(parent_pk)} FROM {quote_ident(parent_table)}").fetchall()}
-            except Exception:
+            else:
                 log.debug(
                     "fk-orphan check for %s.%s: parent %s absent in source, every value is an orphan",
                     self.table_name,
@@ -549,13 +557,12 @@ class GenericCopyTask:
             val = row[0]
             if val is None:
                 continue
-            try:
-                exists = duck_conn.execute(
-                    f"SELECT 1 FROM {quote_ident(parent_table)} WHERE {quote_ident(parent_pk)} = ?",
-                    [val],
-                ).fetchone()
-            except Exception:
+            if not _source_table_exists(duck_conn, parent_table):
                 return True
+            exists = duck_conn.execute(
+                f"SELECT 1 FROM {quote_ident(parent_table)} WHERE {quote_ident(parent_pk)} = ?",
+                [val],
+            ).fetchone()
             if not exists:
                 return True
         return False
