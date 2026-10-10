@@ -99,6 +99,7 @@ interface PackageDetailPageProps {
   query: QueryLike<PackageDetail>
   factsOnly?: boolean
   withProse?: boolean
+  framedAside?: boolean
   onEdit: () => void
   onAddTable: () => void
 }
@@ -107,6 +108,7 @@ function PackageDetailPage({
   query,
   factsOnly = false,
   withProse = false,
+  framedAside = false,
   onEdit,
   onAddTable,
 }: PackageDetailPageProps) {
@@ -168,7 +170,9 @@ function PackageDetailPage({
               tablesSection(pkg, onAddTable),
             ]
       }
-      aside={factSections}
+      aside={(pkg) =>
+        framedAside ? factSections(pkg).map((s) => ({ ...s, frame: true })) : factSections(pkg)
+      }
       loading={<StateView state="loading" message="Loading data package…" />}
       failed={
         <StateView
@@ -360,6 +364,10 @@ export const DraftWithNoteAndEmptySections: Story = {
 
 export const OpenProseSection: Story = {
   args: { withProse: true },
+}
+
+export const FramedAside: Story = {
+  args: { framedAside: true },
 }
 
 export const SingleColumn: Story = {
