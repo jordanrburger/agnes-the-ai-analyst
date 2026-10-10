@@ -1120,9 +1120,9 @@ describe('ArtifactsFiltersPage', () => {
     const styles = screen.getByRole('region', { name: 'Writing styles' })
     expect(within(styles).getByText('Plain language')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Filter' })).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Import worked examples' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Add worked examples' })).not.toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Add content system' }))
-    const panel = await screen.findByRole('dialog', { name: 'Add a content system' })
+    const panel = await screen.findByRole('dialog', { name: 'Add content system' })
     expect(
       within(panel).getByText(/model a document type on agnes\/design-proposal/),
     ).toBeInTheDocument()
@@ -1147,7 +1147,7 @@ describe('ArtifactsFiltersPage', () => {
       '/artifacts?view=content-systems',
       true,
     )
-    await user.click(await screen.findByRole('button', { name: 'Import worked examples' }))
+    await user.click(await screen.findByRole('button', { name: 'Add worked examples' }))
     expect(await screen.findByText('Worked examples: added 2 examples')).toBeInTheDocument()
     expect(imports).toBe(1)
   })

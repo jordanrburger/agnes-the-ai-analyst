@@ -13463,13 +13463,17 @@ async def artifacts_index_alias(request: Request):
 
 
 @router.get("/artifacts/design-systems", response_class=HTMLResponse)
-async def artifacts_design_systems_alias():
-    return RedirectResponse(url="/artifacts?view=design-systems", status_code=308)
+async def artifacts_design_systems_alias(request: Request):
+    query = request.url.query
+    target = "/artifacts?view=design-systems"
+    return RedirectResponse(url=f"{target}&{query}" if query else target, status_code=308)
 
 
 @router.get("/artifacts/content-systems", response_class=HTMLResponse)
-async def artifacts_content_systems_alias():
-    return RedirectResponse(url="/artifacts?view=content-systems", status_code=308)
+async def artifacts_content_systems_alias(request: Request):
+    query = request.url.query
+    target = "/artifacts?view=content-systems"
+    return RedirectResponse(url=f"{target}&{query}" if query else target, status_code=308)
 
 
 _ALL_CONTENT_SYSTEMS = 1_000_000

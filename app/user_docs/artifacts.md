@@ -92,7 +92,8 @@ agnes artifact create --markdown report.md --content-system agnes/data-report@2 
 Browse them all under [Content systems](/artifacts?view=content-systems), a
 tab of the Artifacts page, in two groups: **Document types** and **Writing
 styles**. Each card shows what it is for, who publishes it and whether it is
-built in or from the Store. **Open guide and example** on a document type shows
+built in or from the Store, and a document type's card also says when to use it.
+**Open guide and example** on a document type shows
 the full guide, its outline with optional sections marked, and a worked example,
 a fictional company written in that document type, which you can also copy as
 Markdown. **Open guide** on a writing style shows its rules, the words to avoid
@@ -100,7 +101,7 @@ and what to use instead, before-and-after examples and its checklist, and for a
 built-in style the same article written in that style. When an administrator has
 imported the worked examples, a document type's page also links **Open the
 example artifact**, and a style's page links the showcase article opened on that
-style. Administrators import them with **Import worked examples** on the
+style. Administrators add them with **Add worked examples** on the
 Content systems tab; importing never overwrites an example someone changed.
 
 To add your own, choose **Add content system**. A content system is best

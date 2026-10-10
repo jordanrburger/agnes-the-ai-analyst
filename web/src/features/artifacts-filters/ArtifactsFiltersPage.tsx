@@ -344,6 +344,7 @@ export function ArtifactsFiltersPage({
   })
   const installed = new Set(allDesignSystems.map((row) => row.slug))
   const missingExamples = (examples.data?.data ?? []).filter((e) => !installed.has(e.slug)).length
+  const offerStarters = isAdmin && (examples.isError || missingExamples > 0)
   const [newDesignSystemOpen, setNewDesignSystemOpen] = useState(false)
   const [newDesignSystemError, setNewDesignSystemError] = useState<string | null>(null)
   const loaded = useMemo(() => {
@@ -1420,15 +1421,18 @@ export function ArtifactsFiltersPage({
                     />
                   </div>
                   <span className="fbar__end tw:flex tw:items-center tw:gap-2">
-                    {isAdmin && missingExamples > 0 && (
+                    {offerStarters && (
                       <Button
                         type="button"
                         variant="outline"
                         size="small"
                         disabled={importExamples.isPending}
+                        title="Ready-made systems such as executive report, technical documentation and academic paper. Adding them leaves the design systems you created untouched."
                         onClick={() => importExamples.mutate()}
                       >
-                        Add {plural(missingExamples, 'starter design system')}
+                        {missingExamples > 0
+                          ? `Add ${plural(missingExamples, 'starter design system')}`
+                          : 'Add the starter design systems'}
                       </Button>
                     )}
                     {!narrow && (
@@ -1450,6 +1454,7 @@ export function ArtifactsFiltersPage({
                   }
                   narrow={narrow}
                   searching={Boolean(search.q)}
+                  canAddStarters={offerStarters}
                   onNew={openNewDesignSystem}
                   onClearSearch={() => onSearch(placeSearch('design-systems'))}
                 />
@@ -1474,10 +1479,10 @@ export function ArtifactsFiltersPage({
                         variant="outline"
                         size="small"
                         disabled={importWorkedExamples.isPending}
-                        title="Publishes one example artifact per document type and a showcase of the writing styles"
+                        title="Publishes one example artifact per document type and a showcase of the writing styles. Examples someone changed are left alone."
                         onClick={() => importWorkedExamples.mutate()}
                       >
-                        {importWorkedExamples.isPending ? 'Importing…' : 'Import worked examples'}
+                        {importWorkedExamples.isPending ? 'Adding…' : 'Add worked examples'}
                       </Button>
                     )}
                     {!narrow && (

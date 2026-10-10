@@ -2595,7 +2595,7 @@ field.
   (`src/repositories/content_system_example_imports_pg.py`); a type's page
   links "Open the example artifact" when the viewer may open it, a style's
   page links the showcase at `#style=<slug>`, and an admin imports them with
-  **Import worked examples** on the Artifacts page's Content systems tab. A
+  **Add worked examples** on the Artifacts page's Content systems tab. A
   re-import skips unchanged examples, adds a version to one still at its
   imported version, and leaves alone any artifact that has a later version.
 - **The Store.** A content system is a skill whose tree is exactly one

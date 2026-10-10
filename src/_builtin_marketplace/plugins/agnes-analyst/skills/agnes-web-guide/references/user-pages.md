@@ -100,7 +100,7 @@ user sees there, and when to send them.
   styles* (how its sentences are written), built-in and Store ones, each with
   a guide at `/artifacts/content-systems/{slug}` (a worked example only for
   built-in document types, not Store ones), *Add content system* (a prompt to
-  give an agent) and, for admins, *Import worked examples*. An
+  give an agent) and, for admins, *Add worked examples*. An
   artifact's full page is `/artifacts/{id}`, opened from its details or its
   row menu — link (copy/rotate/password), People & access (the
   Reader / Commenter / Editor roles, who may comment and who sees the

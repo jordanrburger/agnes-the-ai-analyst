@@ -49,6 +49,11 @@ function ContentSystemCard({ row }: { row: ContentSystemRow }) {
       <p className="tw:line-clamp-2 tw:text-sm" style={{ color: T.textSecondary, margin: 0 }}>
         {row.purpose}
       </p>
+      {structure && row.when_to_use && (
+        <p className="tw:line-clamp-1 tw:text-sm" style={{ color: T.textSecondary, margin: 0 }}>
+          <span style={{ color: T.text }}>When to use:</span> {row.when_to_use}
+        </p>
+      )}
       <div
         className="tw:mt-auto tw:flex tw:items-center tw:justify-between tw:gap-3 tw:pt-3 tw:text-xs"
         style={{ color: T.textMuted, borderTop: `1px solid ${T.borderLight}` }}
@@ -150,10 +155,21 @@ export function ContentSystemsList({
 }
 
 const ADD_STEPS = [
-  'Decide whether it is a document type (outline, method, checklist) or a writing style (sentence limits, rules, words to avoid), and who reads the result.',
-  'The agent drafts it, following the artifact-content-systems skill from the artifact-publisher plugin.',
-  'Check it with agnes content-system check against a sample draft.',
-  'Publish it to the Store with agnes content-system publish --payload content-system.json.',
+  <>
+    Decide whether it is a document type (outline, method, checklist) or a writing style (sentence
+    limits, rules, words to avoid), and who reads the result.
+  </>,
+  <>
+    The agent drafts it, following the <code>artifact-content-systems</code> skill from the
+    artifact-publisher plugin.
+  </>,
+  <>
+    Check it with <code>agnes content-system check</code> against a sample draft.
+  </>,
+  <>
+    Publish it to the Store with{' '}
+    <code>agnes content-system publish --payload content-system.json</code>.
+  </>,
 ]
 
 export function AddContentSystemPanel({
@@ -169,8 +185,8 @@ export function AddContentSystemPanel({
     <SidePanel
       open={open}
       onOpenChange={onOpenChange}
-      title="Add a content system"
-      subtitle={`A content system is best written with an AI agent: Claude Code, Codex or the ${instanceName} chat. A document type fixes the structure; a writing style shapes the sentences.`}
+      title="Add content system"
+      subtitle={`Write a content system with an AI agent: Claude Code, Codex or the ${instanceName} chat. A document type fixes the structure; a writing style shapes the sentences.`}
       footer={
         <span className="tw:flex tw:justify-end">
           <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
@@ -189,8 +205,8 @@ export function AddContentSystemPanel({
             className="tw:flex tw:list-decimal tw:flex-col tw:gap-2 tw:pl-5 tw:text-sm"
             style={{ color: T.textSecondary, margin: 0 }}
           >
-            {ADD_STEPS.map((step) => (
-              <li key={step}>{step}</li>
+            {ADD_STEPS.map((step, i) => (
+              <li key={i}>{step}</li>
             ))}
           </ol>
         </div>

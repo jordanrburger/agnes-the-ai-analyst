@@ -94,6 +94,7 @@ export function DesignSystemsList({
   state,
   narrow,
   searching,
+  canAddStarters,
   onNew,
   onClearSearch,
 }: {
@@ -101,6 +102,7 @@ export function DesignSystemsList({
   state: 'loading' | 'failed' | 'ready'
   narrow: boolean
   searching: boolean
+  canAddStarters: boolean
   onNew: () => void
   onClearSearch: () => void
 }) {
@@ -118,7 +120,11 @@ export function DesignSystemsList({
     ) : (
       <StateView
         state="empty"
-        message="No design systems yet. Create one, then publish its first version with agnes design-system version."
+        message={
+          canAddStarters
+            ? 'No design systems yet. Add the starter design systems, or create one and publish its first version with agnes design-system version.'
+            : 'No design systems yet. Create one, then publish its first version with agnes design-system version.'
+        }
         action={
           <Button type="button" variant="primary" size="small" onClick={onNew}>
             New design system
