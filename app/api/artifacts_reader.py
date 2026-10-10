@@ -1344,7 +1344,7 @@ def context(request: Request) -> Response:
                     "POST /api/artifacts/{id}/comments/{thread_id}/replies",
                     "PATCH /api/artifacts/{id}/comments/{thread_id} (Editors: addressed / dismissed / open)",
                     "GET /api/artifacts/by-share/{share_id} (reader link -> artifact id)",
-                    "GET /api/artifacts/design-systems",
+                    "GET /api/design-systems",
                 ],
             },
             "mcp_tools": [

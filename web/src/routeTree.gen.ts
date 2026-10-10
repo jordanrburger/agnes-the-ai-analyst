@@ -29,7 +29,6 @@ import { Route as AdminUsersRouteImport } from './routes/admin/users'
 import { Route as AgentsSchedulesRouteImport } from './routes/agents/schedules'
 import { Route as AppsIndexRouteImport } from './routes/apps/index'
 import { Route as ArtifactsIndexRouteImport } from './routes/artifacts/index'
-import { Route as ArtifactsDesignSystemsRouteImport } from './routes/artifacts/design-systems'
 import { Route as ConnectionsSource_idRouteImport } from './routes/connections/$source_id'
 import { Route as DocumentationIndexRouteImport } from './routes/documentation/index'
 import { Route as DocumentationSlugRouteImport } from './routes/documentation/$slug'
@@ -177,11 +176,6 @@ const AppsIndexRoute = AppsIndexRouteImport.update({
 const ArtifactsIndexRoute = ArtifactsIndexRouteImport.update({
   id: '/artifacts/',
   path: '/artifacts/',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const ArtifactsDesignSystemsRoute = ArtifactsDesignSystemsRouteImport.update({
-  id: '/artifacts/design-systems',
-  path: '/artifacts/design-systems',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ConnectionsSource_idRoute = ConnectionsSource_idRouteImport.update({
@@ -448,7 +442,6 @@ export interface FileRoutesByFullPath {
   '/admin/tokens': typeof AdminTokensRoute
   '/admin/users': typeof AdminUsersRoute
   '/agents/schedules': typeof AgentsSchedulesRoute
-  '/artifacts/design-systems': typeof ArtifactsDesignSystemsRoute
   '/connections/$source_id': typeof ConnectionsSource_idRoute
   '/documentation/$slug': typeof DocumentationSlugRoute
   '/marketplace/format-guide': typeof MarketplaceFormatGuideRoute
@@ -518,7 +511,6 @@ export interface FileRoutesByTo {
   '/admin/tokens': typeof AdminTokensRoute
   '/admin/users': typeof AdminUsersRoute
   '/agents/schedules': typeof AgentsSchedulesRoute
-  '/artifacts/design-systems': typeof ArtifactsDesignSystemsRoute
   '/connections/$source_id': typeof ConnectionsSource_idRoute
   '/documentation/$slug': typeof DocumentationSlugRoute
   '/marketplace/format-guide': typeof MarketplaceFormatGuideRoute
@@ -589,7 +581,6 @@ export interface FileRoutesById {
   '/admin/tokens': typeof AdminTokensRoute
   '/admin/users': typeof AdminUsersRoute
   '/agents/schedules': typeof AgentsSchedulesRoute
-  '/artifacts/design-systems': typeof ArtifactsDesignSystemsRoute
   '/connections/$source_id': typeof ConnectionsSource_idRoute
   '/documentation/$slug': typeof DocumentationSlugRoute
   '/marketplace/format-guide': typeof MarketplaceFormatGuideRoute
@@ -661,7 +652,6 @@ export interface FileRouteTypes {
     | '/admin/tokens'
     | '/admin/users'
     | '/agents/schedules'
-    | '/artifacts/design-systems'
     | '/connections/$source_id'
     | '/documentation/$slug'
     | '/marketplace/format-guide'
@@ -731,7 +721,6 @@ export interface FileRouteTypes {
     | '/admin/tokens'
     | '/admin/users'
     | '/agents/schedules'
-    | '/artifacts/design-systems'
     | '/connections/$source_id'
     | '/documentation/$slug'
     | '/marketplace/format-guide'
@@ -801,7 +790,6 @@ export interface FileRouteTypes {
     | '/admin/tokens'
     | '/admin/users'
     | '/agents/schedules'
-    | '/artifacts/design-systems'
     | '/connections/$source_id'
     | '/documentation/$slug'
     | '/marketplace/format-guide'
@@ -872,7 +860,6 @@ export interface RootRouteChildren {
   AdminTokensRoute: typeof AdminTokensRoute
   AdminUsersRoute: typeof AdminUsersRoute
   AgentsSchedulesRoute: typeof AgentsSchedulesRoute
-  ArtifactsDesignSystemsRoute: typeof ArtifactsDesignSystemsRoute
   ConnectionsSource_idRoute: typeof ConnectionsSource_idRoute
   DocumentationSlugRoute: typeof DocumentationSlugRoute
   MarketplaceFormatGuideRoute: typeof MarketplaceFormatGuideRoute
@@ -1064,13 +1051,6 @@ declare module '@tanstack/react-router' {
       path: '/artifacts'
       fullPath: '/artifacts/'
       preLoaderRoute: typeof ArtifactsIndexRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/artifacts/design-systems': {
-      id: '/artifacts/design-systems'
-      path: '/artifacts/design-systems'
-      fullPath: '/artifacts/design-systems'
-      preLoaderRoute: typeof ArtifactsDesignSystemsRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/connections/$source_id': {
@@ -1424,7 +1404,6 @@ const rootRouteChildren: RootRouteChildren = {
   AdminTokensRoute: AdminTokensRoute,
   AdminUsersRoute: AdminUsersRoute,
   AgentsSchedulesRoute: AgentsSchedulesRoute,
-  ArtifactsDesignSystemsRoute: ArtifactsDesignSystemsRoute,
   ConnectionsSource_idRoute: ConnectionsSource_idRoute,
   DocumentationSlugRoute: DocumentationSlugRoute,
   MarketplaceFormatGuideRoute: MarketplaceFormatGuideRoute,
