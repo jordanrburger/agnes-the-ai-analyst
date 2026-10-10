@@ -257,11 +257,14 @@ def test_a_restore_racing_the_conditional_delete_keeps_the_whole_conversation(re
         # exactly the sequence that kept a live row with an empty transcript.
         # A wrapper OBJECT, not a patched method: a DuckDB connection's
         # `execute` is read-only.
-        real_conn = repo._conn  # noqa: SLF001 - test-only instrumentation
+        real_conn = repo._shared_conn  # noqa: SLF001 - test-only instrumentation
 
         class _PausingConn:
             def __init__(self, inner):
                 self._inner = inner
+
+            def cursor(self):
+                return self
 
             def __getattr__(self, name):
                 return getattr(self._inner, name)

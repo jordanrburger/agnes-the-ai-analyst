@@ -1,7 +1,7 @@
 import { FileText } from '@keboola/design/icons'
 import { useEffect, useRef, useState } from 'react'
-import { T } from '../artifacts-preview/styles'
-import type { ArtifactRowData } from '../artifacts-preview/types'
+import { T } from './styles'
+import type { ArtifactRowData } from './types'
 import type { FiltersApi } from './api'
 
 const FRAME_WIDTH = 1280

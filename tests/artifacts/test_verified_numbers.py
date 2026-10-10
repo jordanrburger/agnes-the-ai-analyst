@@ -7,6 +7,8 @@ import time
 from datetime import UTC, datetime, timedelta
 
 import pytest
+
+from tests.metric_governance_helpers import enable_metric_governance
 import sqlalchemy as sa
 
 import app.api.metric_approvals  # noqa: F401
@@ -82,6 +84,11 @@ class Emails:
 class Owners:
     def get(self, metric_id):
         return None
+
+
+@pytest.fixture(autouse=True)
+def _metric_governance_on(e2e_env, monkeypatch):
+    enable_metric_governance(monkeypatch)
 
 
 @pytest.fixture

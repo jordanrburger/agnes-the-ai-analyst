@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import pytest
 
+from tests.metric_governance_helpers import enable_metric_governance
+
 from tests.db_pg._parity_sweep_util import build_seeded_client
 
 METRIC_ID = "revenue/mrr"
@@ -9,6 +11,12 @@ METRIC_ID = "revenue/mrr"
 
 def _h(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}
+
+
+@pytest.fixture(autouse=True)
+def _metric_governance_on(tmp_path, monkeypatch):
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    enable_metric_governance(monkeypatch)
 
 
 @pytest.fixture

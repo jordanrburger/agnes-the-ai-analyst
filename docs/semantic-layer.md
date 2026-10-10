@@ -1032,6 +1032,12 @@ not, so a re-synced identical metric keeps its approval. `metric_owners` holds t
 the hash with the submitted contract or the metric-only hash from
 `approval-preview`, so an approver can edit the prefilled contract.
 
+Metric governance (approvals, owners, the Metrics catalog and verified numbers) sits behind the
+`metric_governance` switch (`features.metric_governance_enabled`, off by default, read on every
+call). Off, `/api/metric-approvals/*` and `/api/admin/metric-owners/*` answer
+`404 feature_disabled`, metric responses carry no `approval` or `capabilities`, and the
+`All metrics` tab of `/semantic-layer` is the list again instead of redirecting to `/metric-catalog`.
+
 Both tables are **Postgres-only**; on the DuckDB backend the write routes answer
 `501 requires_postgres_backend` and the `approval` block of `GET
 /api/metrics/{id}` reports `state: unavailable`. The owner or an admin may
