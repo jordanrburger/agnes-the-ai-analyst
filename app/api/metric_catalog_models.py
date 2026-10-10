@@ -21,6 +21,7 @@ class ApprovalBlock(BaseModel):
     max_age_s: int | None = None
     contract: dict[str, Any] | None = None
     scope: str | None = None
+    reference: dict[str, Any] | None = None
 
 
 class MetricModelRef(BaseModel):

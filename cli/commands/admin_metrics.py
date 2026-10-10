@@ -386,3 +386,46 @@ def metric_revoke(
     if resp.status_code != 200:
         _fail(resp)
     typer.echo(f"Revoked the approval of {metric_id}.")
+
+
+@admin_metrics_app.command("reference")
+def metric_reference(
+    metric_id: str = typer.Argument(..., help="Metric id, e.g. revenue/mrr"),
+    certified_query: str | None = typer.Option(None, "--certified-query", help="Certified query slug or id"),
+    date_from: str | None = typer.Option(None, "--from", help="First day of the period (YYYY-MM-DD)"),
+    date_to: str | None = typer.Option(None, "--to", help="Day after the last day of the period (YYYY-MM-DD)"),
+    filter_: list[str] = typer.Option([], "--filter", help="Filter as column=value; repeat for several"),
+    remove: bool = typer.Option(False, "--remove", help="Remove the coupling instead of setting one"),
+):
+    """Couple an approved metric to a certified query's result (metric owner or admin).
+
+    The metric's approved contract is run for the half-open period as the query's
+    owner and its value must match the certified single-value result.
+    """
+    if remove:
+        resp = api_delete(f"/api/metric-approvals/{metric_id}/reference")
+        if resp.status_code != 204:
+            _fail(resp)
+        typer.echo(f"Removed the certified query coupling of {metric_id}.")
+        return
+    if not (certified_query and date_from and date_to):
+        typer.echo("Error: give --certified-query, --from and --to, or --remove.", err=True)
+        raise typer.Exit(2)
+    filters: dict[str, str] = {}
+    for item in filter_:
+        name, separator, value = item.partition("=")
+        if not separator or not name:
+            typer.echo(f"Error: --filter must look like column=value, got {item!r}.", err=True)
+            raise typer.Exit(2)
+        filters[name] = value
+    resp = api_put(
+        f"/api/metric-approvals/{metric_id}/reference",
+        json={
+            "certified_query_id": certified_query,
+            "reference_request": {"from": date_from, "to": date_to, "filters": filters},
+        },
+    )
+    if resp.status_code != 200:
+        _fail(resp)
+    link = resp.json().get("reference") or {}
+    typer.echo(f"{metric_id} matches certified query {link.get('certified_query_slug') or certified_query}.")

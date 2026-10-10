@@ -7,9 +7,17 @@ from uuid import uuid4
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
+from src.repositories.metric_reference_links_pg import (
+    ReferenceNotCurrent,
+    lock_current_certification,
+    lock_link,
+    lock_metric,
+)
+
 _COLUMNS = (
     "id, metric_id, definition_hash, definition, contract, owner_user_id, approved_by, approved_at, "
-    "admin_override, max_age_s, revoked_at, revoked_by, revoke_reason"
+    "admin_override, max_age_s, revoked_at, revoked_by, revoke_reason, reference_certification_id, "
+    "reference_request_hash"
 )
 
 
@@ -28,18 +36,34 @@ class MetricApprovalsPgRepository:
         approved_by: str,
         admin_override: bool,
         max_age_s: int,
+        reference: dict[str, str] | None = None,
     ) -> dict[str, Any]:
         approval_id = uuid4().hex
         with self._engine.begin() as conn:
+            lock_metric(conn, metric_id)
+            link = lock_link(conn, metric_id)
+            if reference is None:
+                if link is not None:
+                    raise ReferenceNotCurrent(metric_id)
+            else:
+                if (
+                    link is None
+                    or link["certified_query_id"] != reference["certified_query_id"]
+                    or link["reference_request_hash"] != reference["request_hash"]
+                ):
+                    raise ReferenceNotCurrent(metric_id)
+                lock_current_certification(conn, link["certified_query_id"], reference["certification_id"])
             conn.execute(
                 sa.text(
                     """
                     INSERT INTO metric_approvals
                       (id, metric_id, definition_hash, definition, contract, owner_user_id,
-                       approved_by, approved_at, admin_override, max_age_s)
+                       approved_by, approved_at, admin_override, max_age_s,
+                       reference_certification_id, reference_request_hash)
                     VALUES
                       (:id, :metric_id, :definition_hash, CAST(:definition AS JSONB), CAST(:contract AS JSONB),
-                       :owner_user_id, :approved_by, CURRENT_TIMESTAMP, :admin_override, :max_age_s)
+                       :owner_user_id, :approved_by, CURRENT_TIMESTAMP, :admin_override, :max_age_s,
+                       :reference_certification_id, :reference_request_hash)
                     """
                 ),
                 {
@@ -52,6 +76,8 @@ class MetricApprovalsPgRepository:
                     "approved_by": approved_by,
                     "admin_override": admin_override,
                     "max_age_s": max_age_s,
+                    "reference_certification_id": reference["certification_id"] if reference else None,
+                    "reference_request_hash": reference["request_hash"] if reference else None,
                 },
             )
         return self.get(approval_id)  # type: ignore[return-value]
@@ -105,6 +131,7 @@ class MetricApprovalsPgRepository:
 
     def revoke_active(self, metric_id: str, revoked_by: str, reason: str) -> list[str]:
         with self._engine.begin() as conn:
+            lock_metric(conn, metric_id)
             rows = conn.execute(
                 sa.text(
                     """

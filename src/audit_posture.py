@@ -719,6 +719,8 @@ POSTURE: dict[str, str] = {
     "DELETE /api/admin/metric-owners/{metric_id:path}": "metric.owner_remove",
     "PUT /api/admin/metric-owners/{metric_id:path}": "metric.owner_assign",
     "PUT /api/metric-approvals/{metric_id:path}": "metric.approve",
+    "PUT /api/metric-approvals/{metric_id:path}/reference": "metric.reference_set",
+    "DELETE /api/metric-approvals/{metric_id:path}/reference": "metric.reference_clear",
     "POST /api/certified-queries": "certified_query.create",
     "PATCH /api/certified-queries/{query_id}": "certified_query.update",
     "DELETE /api/certified-queries/{query_id}": "certified_query.delete",

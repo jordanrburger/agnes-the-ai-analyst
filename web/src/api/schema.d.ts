@@ -21004,6 +21004,36 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/metric-approvals/{metric_id}/reference": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set Metric Reference
+         * @description Couple the metric to a certified query's result (owner or admin).
+         *
+         *     The metric's current approved contract is run with `reference_request` as the
+         *     certification's reference owner and its `value` is compared with the certified
+         *     expected result (exactly one row with a `value` column) under the certification's
+         *     tolerance. A mismatch answers 422 `reference_mismatch` with a diff, a failed run
+         *     422 `reference_execution_failed`. Later approvals of the metric repeat the check.
+         */
+        put: operations["set_metric_reference_api_metric_approvals__metric_id__reference_put"];
+        post?: never;
+        /**
+         * Clear Metric Reference
+         * @description Remove the metric's coupling to a certified query (owner or admin). Existing approvals are kept.
+         */
+        delete: operations["clear_metric_reference_api_metric_approvals__metric_id__reference_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/metric-approvals/{metric_id}/revoke": {
         parameters: {
             query?: never;
@@ -31188,6 +31218,10 @@ export interface components {
             owner?: components["schemas"]["OwnerRef"] | null;
             /** Reason */
             reason?: string | null;
+            /** Reference */
+            reference?: {
+                [key: string]: unknown;
+            } | null;
             /** Scope */
             scope?: string | null;
             /** State */
@@ -33789,7 +33823,12 @@ export interface components {
             definition_hash: string;
             /** Id */
             id: string;
-            /** Metric Id */
+            /** Linked Metric Ids */
+            linked_metric_ids?: string[];
+            /**
+             * Metric Id
+             * @description Informational label only. It couples nothing; a metric is coupled to a query on the metric (PUT /api/metric-approvals/{metric_id}/reference) and those metrics are listed in linked_metric_ids.
+             */
             metric_id?: string | null;
             owner?: components["schemas"]["OwnerRef"] | null;
             /** Parameters */
@@ -33864,7 +33903,10 @@ export interface components {
             definition_hash: string;
             /** Id */
             id: string;
-            /** Metric Id */
+            /**
+             * Metric Id
+             * @description Informational label only. It couples nothing; a metric is coupled to a query on the metric (PUT /api/metric-approvals/{metric_id}/reference) and those metrics are listed in linked_metric_ids.
+             */
             metric_id?: string | null;
             owner?: components["schemas"]["OwnerRef"] | null;
             /** Parameters */
@@ -43566,6 +43608,15 @@ export interface components {
              * @enum {string}
              */
             status: "current" | "delayed" | "halted";
+        };
+        /** ReferenceBody */
+        ReferenceBody: {
+            /** Certified Query Id */
+            certified_query_id: string;
+            /** Reference Request */
+            reference_request: {
+                [key: string]: unknown;
+            };
         };
         /**
          * RefreshGroupsResponse
@@ -89504,6 +89555,102 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ApprovalPreview"];
                 };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_metric_reference_api_metric_approvals__metric_id__reference_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                metric_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReferenceBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApprovalBlock"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    clear_metric_reference_api_metric_approvals__metric_id__reference_delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                metric_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Not authenticated */
             401: {

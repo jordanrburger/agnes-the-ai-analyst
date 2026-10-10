@@ -13,7 +13,13 @@ from app.auth.dependencies import _get_db, get_current_user, require_person_cred
 from app.auth.session_principal import PRINCIPAL_TYPES
 from src.audit_helpers import client_kind_from_user, log_safe
 from src.rbac import get_accessible_tables, table_not_in_stack_message
-from src.repositories import certified_queries_repo, metric_repo, table_registry_repo, users_repo
+from src.repositories import (
+    certified_queries_repo,
+    metric_reference_links_repo,
+    metric_repo,
+    table_registry_repo,
+    users_repo,
+)
 from src.repositories.certified_queries_pg import DefinitionChanged, SlugTaken
 from src.semantic import certified_query as binder
 from src.semantic import certified_result as results
@@ -91,7 +97,11 @@ class CertifiedQuerySummary(BaseModel):
     title: str
     question: str
     parameters: list[dict[str, Any]]
-    metric_id: str | None = None
+    metric_id: str | None = Field(
+        default=None,
+        description="Informational label only. It couples nothing; a metric is coupled to a query on the metric "
+        "(PUT /api/metric-approvals/{metric_id}/reference) and those metrics are listed in linked_metric_ids.",
+    )
     owner: OwnerRef | None = None
     definition_hash: str
     created_by: str
@@ -105,6 +115,7 @@ class CertifiedQuerySummary(BaseModel):
 class CertifiedQueryDetail(CertifiedQuerySummary):
     sql: str
     reference: CertifiedQueryReference | None = None
+    linked_metric_ids: list[str] = Field(default_factory=list)
 
 
 class CertifiedQueryList(BaseModel):
@@ -160,6 +171,7 @@ def _query_tables(sql: str, catalog: _CatalogSnapshot) -> list[str] | None:
 class _Reach:
     def __init__(self, user: Any, conn: duckdb.DuckDBPyConnection | None):
         self.user = user
+        self.conn = conn
         self.allowed = get_accessible_tables(user, conn)
         self.allowed_set = None if self.allowed is None else set(self.allowed)
         self.catalog = _CatalogSnapshot()
@@ -260,6 +272,13 @@ def _summary(
     }
 
 
+def _linked_metric_ids(query_id: str, user: Any, reach: _Reach) -> list[str]:
+    from app.api.metric_catalog import readable_metric
+
+    links = metric_reference_links_repo().list_for_query(query_id)
+    return [link["metric_id"] for link in links if readable_metric(link["metric_id"], user, reach.conn) is not None]
+
+
 def _detail(query: dict[str, Any], user: Any, reach: _Reach) -> dict[str, Any]:
     repo = certified_queries_repo()
     cert = repo.newest_active_certifications([query["id"]]).get(query["id"])
@@ -267,6 +286,7 @@ def _detail(query: dict[str, Any], user: Any, reach: _Reach) -> dict[str, Any]:
     body = _summary(query, cert, emails, user)
     body["sql"] = query["sql"]
     body["reference"] = None
+    body["linked_metric_ids"] = _linked_metric_ids(query["id"], user, reach)
     if cert is not None and can_see_reference(user, cert):
         body["reference"] = {
             "certification_id": cert["id"],

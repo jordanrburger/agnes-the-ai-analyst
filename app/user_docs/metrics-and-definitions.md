@@ -55,6 +55,12 @@ Click a metric to open it. The **Definition** section shows what the metric is a
 
 The predicates are prefilled from the metric's filters and can be incomplete, so compare them with the canonical SQL, tick **I compared the required predicates with the canonical SQL** and then approve. With no dimensions, no breakdowns are approved; with no grains, no time breakdown is approved. The approval certifies this contract's calculation, not arbitrary SQL and not the quality of the data. If the metric changes while you are reviewing, you are shown what changed and must confirm again. **Revoke approval** withdraws every active approval of the metric. Changing or removing a metric's owner keeps its existing approvals. On an instance without the Postgres app-state backend the list still works, but approvals show as unavailable.
 
+### Coupling a metric to a certified query
+
+A metric can be checked against a certified query. The owner or an admin couples an approved metric to a certified query with `agnes admin metrics reference <metric> --certified-query <slug> --from <date> --to <date>`: the metric's approved contract is run for that period (the end date is excluded) as the query's owner and its value is compared with the certified result, within the certification's tolerance. The certified result must be a single value in a column named `value`. A difference is refused and shows the numbers, and the same check runs again every time the metric is approved. A NULL matches only a NULL, and an empty result matches only an expected empty result.
+
+The metric's page and `metric_get` show the link and the last comparison. The link shows **lapsed** when the certified query was deleted, its certification was revoked, went stale or was replaced, or its scheduled check failed; the approval itself stays in force, so treat the number as unchecked until the query is certified again. Remove the coupling with `--remove`. The label a certified query carries in its own metric field is informational and does not couple anything.
+
 ### Certified queries
 
 A **certified query** is a ready-made, parameterised SELECT that answers one business question, such as "revenue by country for a given month". Its owner has run it with a reference set of parameters and confirmed that the result matches an expected result. Agents and people can then reuse the query instead of writing their own.

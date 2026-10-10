@@ -2273,7 +2273,9 @@ def register_foundation_tools(
         pre-built breakdown variants) and `sql_variants`. The `approval` block
         says whether the number is verified: `state` is `approved` (an owner
         or admin vouched for the current definition and `contract`), `lapsed`
-        (it was approved but the definition changed since) or `none`.
+        (it was approved but the definition changed since) or `none`. When the
+        metric is coupled to a certified query, `approval.reference` carries the
+        link, the last comparison and `state` `ok` or `lapsed`.
 
         Args:
             metric_id: The metric's id as `metrics_list` reports it, i.e.
