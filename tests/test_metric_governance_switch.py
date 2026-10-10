@@ -12,7 +12,15 @@ def _auth(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}
 
 
-@pytest.mark.parametrize("path", ["/metric-catalog", "/metric-catalog/revenue/mrr"])
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/metric-catalog",
+        "/metric-catalog/revenue/mrr",
+        "/certified-queries",
+        "/certified-queries/monthly-revenue",
+    ],
+)
 def test_catalog_pages_answer_404(seeded_app, path):
     resp = seeded_app["client"].get(path, headers=_auth(seeded_app["analyst_token"]), follow_redirects=False)
     assert resp.status_code == 404
@@ -27,12 +35,6 @@ def test_approval_and_owner_apis_answer_feature_disabled(seeded_app):
     ):
         assert resp.status_code == 404
         assert resp.json()["detail"]["code"] == "feature_disabled"
-
-
-@pytest.mark.parametrize("path", ["/certified-queries", "/certified-queries/monthly-revenue"])
-def test_certified_query_pages_answer_404(seeded_app, path):
-    resp = seeded_app["client"].get(path, headers=_auth(seeded_app["analyst_token"]), follow_redirects=False)
-    assert resp.status_code == 404
 
 
 def test_certification_request_and_reference_apis_answer_feature_disabled(seeded_app):
