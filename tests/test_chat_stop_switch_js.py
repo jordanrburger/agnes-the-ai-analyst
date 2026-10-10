@@ -119,7 +119,6 @@ const currentAssistantArticle = null;
 const api = async () => ({json.dumps(status)});
 const _stopLine = () => createStopLine();
 const _noteStopTurns = () => {{}};
-const _pollStopConfirmation = () => {{}};
 const handleExpiredSession = () => {{}};
 """
         + _stop_block()
